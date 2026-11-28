@@ -6,7 +6,9 @@ import { AppearancePage } from './settings-appearance.js';
 import { NotificationsPage } from './settings-notifications.js';
 import { StoragePage } from './settings-storage.js';
 import { Appearance } from './appearance.js';
-import { canRecognize, canSpeak } from './speech.js';
+import { canRecognize, canSpeak, canTranscribe } from './speech.js';
+import { audioLanguageStatus, canDetectAudioLanguage } from './speech.js';
+import { enableAudioLanguageDetection } from './speech.js';
 import { languageOptions } from './speech-controls.js';
 import { createRow } from './settings-rows.js';
 import { optionOf } from './view.js';
@@ -60,11 +62,15 @@ class SettingsView {
       });
     }
     if (canRecognize()) {
+      const automatic = canTranscribe();
       this.setupSpeechLanguage('dictationLanguage', 'dictation-language', {
         label: 'Speech to text language',
-        note: 'Used for dictation and audio or video transcripts',
-        fallback: 'Browser default',
+        note: automatic
+          ? 'Automatic retries in other languages if the first pass is empty'
+          : 'Used for dictation and audio or video transcripts',
+        fallback: automatic ? 'Automatic' : 'Browser default',
       });
+      if (canDetectAudioLanguage()) this.setupAudioLanguageDetection();
     }
     this.appearancePage = new AppearancePage(root, this.appearance);
     this.notifications = new NotificationsPage(root, this.appearance);
@@ -106,6 +112,36 @@ class SettingsView {
     this.appearance.watch(paint);
     globalThis.speechSynthesis?.addEventListener('voiceschanged', paint);
     paint();
+  }
+
+  setupAudioLanguageDetection() {
+    const download = create('button', 'link-btn', 'Download');
+    download.type = 'button';
+    download.id = 'audio-language-download';
+    const row = createRow(
+      'Automatic language detection',
+      'Download the browser model to detect languages in audio and video',
+      download,
+    );
+    row.hidden = true;
+    this.root.querySelector('[data-group="audio"]').append(row);
+    const status = row.querySelector('.row-note');
+    status.setAttribute('aria-live', 'polite');
+    audioLanguageStatus().then((value) => {
+      row.hidden = value !== 'downloadable' && value !== 'downloading';
+    });
+    download.onclick = async () => {
+      download.disabled = true;
+      status.textContent = 'Downloading the browser model…';
+      try {
+        await enableAudioLanguageDetection();
+        status.textContent = 'Automatic detection is ready for recordings';
+        download.textContent = 'Ready';
+      } catch {
+        status.textContent = 'Could not download the browser model';
+        download.disabled = false;
+      }
+    };
   }
 
   get isHidden() {

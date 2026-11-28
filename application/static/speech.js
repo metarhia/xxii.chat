@@ -16,6 +16,30 @@ const canTranscribe = () =>
   canRecognizeTrack() &&
   typeof globalThis.HTMLMediaElement.prototype.captureStream === 'function';
 
+const AUDIO_LANGUAGE_OPTIONS = {
+  expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'audio' }],
+  expectedOutputs: [{ type: 'text', languages: ['en'] }],
+};
+const AUDIO_SAMPLE_SECONDS = 8;
+
+const canDetectAudioLanguage = () =>
+  canTranscribe() &&
+  Boolean(globalThis.LanguageModel && globalThis.MediaRecorder);
+
+const audioLanguageStatus = async () => {
+  if (!canDetectAudioLanguage()) return 'unavailable';
+  try {
+    return await globalThis.LanguageModel.availability(AUDIO_LANGUAGE_OPTIONS);
+  } catch {
+    return 'unavailable';
+  }
+};
+
+const enableAudioLanguageDetection = async () => {
+  const model = await globalThis.LanguageModel.create(AUDIO_LANGUAGE_OPTIONS);
+  model.destroy();
+};
+
 const canSpeak = () =>
   Boolean(globalThis.speechSynthesis && globalThis.SpeechSynthesisUtterance);
 
@@ -38,6 +62,18 @@ const speechError = (code) =>
 const speechMessage = (error) =>
   String(error?.message ?? error ?? '').replace(/\.(?=\s|$)/g, '');
 
+const transcriptResult = (transcript) => ({
+  transcript,
+  status: transcript ? '' : NO_TRANSCRIPT,
+  retryLanguage: !transcript,
+});
+
+const transcriptFailure = (error) => ({
+  transcript: '',
+  status: speechMessage(error),
+  retryLanguage: error?.code === 'language-not-supported',
+});
+
 const joinText = (left, right) => [left, right].filter(Boolean).join(' ');
 
 const recognize = ({ language, url, track, signal }) => {
@@ -54,6 +90,7 @@ const recognize = ({ language, url, track, signal }) => {
   let saved = '';
   let current = '';
   let active = false;
+  let noSpeech = false;
   let finishing = false;
   let settled = false;
   let finish;
@@ -91,6 +128,7 @@ const recognize = ({ language, url, track, signal }) => {
     };
     const start = () => {
       try {
+        noSpeech = false;
         clearTimeout(timer);
         timer = setTimeout(
           () => finish('Speech recognition did not start'),
@@ -126,8 +164,12 @@ const recognize = ({ language, url, track, signal }) => {
         .trim();
     };
     recognition.onerror = ({ error }) => {
-      if (settled || error === 'no-speech') return;
-      finish(speechError(error));
+      if (settled) return;
+      if (error === 'no-speech') {
+        noSpeech = true;
+        return;
+      }
+      finish(Object.assign(new Error(speechError(error)), { code: error }));
     };
     recognition.onend = () => {
       if (settled) return;
@@ -137,7 +179,9 @@ const recognize = ({ language, url, track, signal }) => {
       player?.pause();
       if (position() - startAt < 0.25) {
         finish(
-          player ? 'Speech recognition ended before the media finished' : '',
+          player && !noSpeech
+            ? 'Speech recognition ended before the media finished'
+            : '',
         );
         return;
       }
@@ -169,6 +213,147 @@ const recognize = ({ language, url, track, signal }) => {
     player.src = url;
   });
   return { result, stop };
+};
+
+const audioSample = (url, signal) =>
+  new Promise((resolve) => {
+    const player = document.createElement('video');
+    player.muted = true;
+    player.playsInline = true;
+    player.preload = 'auto';
+    let stream;
+    let recorder;
+    let settled = false;
+    const stop = () => {
+      if (recorder?.state === 'recording') recorder.stop();
+    };
+    const finish = (sample = null) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', finish);
+      stop();
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
+      stream?.getTracks().forEach((track) => track.stop());
+      resolve(signal.aborted ? null : sample);
+    };
+    const cancel = () => finish();
+    if (signal.aborted) return void cancel();
+    signal.addEventListener('abort', finish, { once: true });
+    player.onerror = cancel;
+    player.onended = stop;
+    player.ontimeupdate = () => {
+      if (player.currentTime >= AUDIO_SAMPLE_SECONDS) stop();
+    };
+    player.onloadedmetadata = () => {
+      if (settled) return;
+      try {
+        stream = player.captureStream();
+        const tracks = stream.getAudioTracks();
+        if (tracks.length === 0) return void cancel();
+        recorder = new globalThis.MediaRecorder(new MediaStream(tracks));
+        recorder.ondataavailable = ({ data }) => finish(data);
+        recorder.onerror = recorder.onstop = cancel;
+        recorder.start();
+        player.play().catch(cancel);
+      } catch {
+        cancel();
+      }
+    };
+    player.src = url;
+  });
+
+const detectAudioLanguage = async (url, clip, signal) => {
+  const timeout = AbortSignal.timeout(20000);
+  const pending = AbortSignal.any([signal, timeout]);
+  let model;
+  try {
+    const sample = clip ? clip : await audioSample(url, pending);
+    if (!sample?.size) return '';
+    pending.throwIfAborted();
+    model = await globalThis.LanguageModel.create({
+      ...AUDIO_LANGUAGE_OPTIONS,
+      signal: pending,
+    });
+    const instruction =
+      'Identify the language spoken in the audio. Return only its ISO 639 ' +
+      'language code. Return und for unclear language or no speech.';
+    const result = await model.prompt(
+      [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', value: instruction },
+            { type: 'audio', value: sample },
+          ],
+        },
+      ],
+      { signal: pending },
+    );
+    const code = result.trim().toLowerCase();
+    if (!/^[a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2})?$/.test(code)) return '';
+    const locale = new Intl.Locale(code);
+    if (['und', 'mul', 'zxx'].includes(locale.language)) return '';
+    if (locale.region) return locale.baseName;
+    const { language, region } = locale.maximize();
+    if (!region) return '';
+    const preferred = navigator.languages.find(
+      (tag) => new Intl.Locale(tag).language === language,
+    );
+    return preferred ?? `${language}-${region}`;
+  } catch {
+    return '';
+  } finally {
+    model?.destroy();
+  }
+};
+
+const automaticLanguages = (detected, fallback, skipDefault) => {
+  const preferred = navigator.languages.slice(0, 3);
+  const candidates = [detected, fallback, ...preferred];
+  const languages = new Map();
+  for (const tag of candidates) {
+    if (!tag) continue;
+    const base = new Intl.Locale(tag).language;
+    if (!languages.has(base)) languages.set(base, tag);
+  }
+  if (skipDefault) languages.delete(new Intl.Locale(fallback).language);
+  return languages.values();
+};
+
+const transcribe = async (source, options) => {
+  const { language, duration, skipDefault, signal } = options;
+  const fallback = language || defaultLanguage();
+  signal.throwIfAborted();
+  const objectUrl = typeof source !== 'string';
+  const url = objectUrl ? URL.createObjectURL(source) : source;
+  try {
+    const modelStatus = language ? null : await audioLanguageStatus();
+    const detect = modelStatus === 'available';
+    const clip = objectUrl && duration <= AUDIO_SAMPLE_SECONDS ? source : null;
+    const detected = detect ? await detectAudioLanguage(url, clip, signal) : '';
+    signal.throwIfAborted();
+    const languages = language
+      ? [language]
+      : automaticLanguages(detected, fallback, skipDefault);
+    let text;
+    let unavailable;
+    for (const lang of languages) {
+      const task = recognize({ language: lang, url, signal });
+      try {
+        text = await task.result;
+        if (text) return text;
+      } catch (error) {
+        if (language || error.code !== 'language-not-supported') throw error;
+        unavailable = error;
+      }
+    }
+    if (text === undefined && unavailable) throw unavailable;
+    return '';
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(url);
+  }
 };
 
 const detectLanguage = async (text, signal) => {
@@ -281,5 +466,8 @@ const speak = async (text, language, signal) => {
 };
 
 export { canRecognize, canRecognizeTrack, canTranscribe, canSpeak };
+export { canDetectAudioLanguage, audioLanguageStatus };
+export { enableAudioLanguageDetection, transcribe };
 export { languageOf, defaultLanguage };
-export { recognize, speak, speechMessage, NO_TRANSCRIPT };
+export { recognize, speak, speechMessage };
+export { transcriptResult, transcriptFailure };

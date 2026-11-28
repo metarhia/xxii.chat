@@ -16,6 +16,7 @@ import { videoPath } from './video-range.js';
 import { canTranscribe } from './speech.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
 import { read as readSettings } from './app-settings.js';
+import { write as writeSettings } from './app-settings.js';
 
 const KEEP_BATCH = 4;
 const byId = (id) => document.getElementById(id);
@@ -102,6 +103,10 @@ const paint = (session) => {
 bindTranscript(transcribe, transcript, {
   load: () => video.src,
   language: () => readSettings(localStorage).dictationLanguage,
+  setLanguage: (dictationLanguage) => {
+    const settings = readSettings(localStorage);
+    writeSettings(localStorage, { ...settings, dictationLanguage });
+  },
 });
 
 const serve = (port, session) => {

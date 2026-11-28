@@ -737,6 +737,83 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
   );
 
   await t.test(
+    'a received audio file can save a language and retry after no transcript',
+    async () => {
+      const message = 'Audio attachment from Ada';
+      await run(
+        ada,
+        `app.messageInput.value = ${JSON.stringify(message)};
+        await app.sendMessage();`,
+      );
+      await shown(bob, message);
+      await run(
+        bob,
+        `window.LanguageModel = {
+          availability: async () => 'available',
+          create: async () => ({
+            prompt: async () => 'fr',
+            destroy() {},
+          }),
+        };
+        window.speechLanguages = [];
+        window.SpeechRecognition = class {
+          start() {
+            window.speechLanguages.push(this.lang);
+            queueMicrotask(() => {
+              if (window.speechLanguages.length === 1) {
+                this.onerror({ error: 'language-not-supported' });
+                return;
+              }
+              this.onstart();
+              if (this.lang !== 'ru-RU') return;
+              const transcript = 'Received audio transcript';
+              const result = Object.assign([{ transcript }], { isFinal: true });
+              this.onresult({ results: [result] });
+            });
+          }
+          stop() { queueMicrotask(() => this.onend()); }
+          abort() {}
+        };
+        ${rowOf(message)}.querySelector('.speech-tool').click();`,
+      );
+      await wait(
+        bob,
+        `const row = ${rowOf(message)};
+        return Boolean(row.querySelector('.transcript-language select'));`,
+      );
+      const [languages, fallback] = await run(
+        bob,
+        'return [speechLanguages, navigator.language];',
+      );
+      assert.deepEqual(languages, ['fr-FR', fallback]);
+      await run(
+        bob,
+        `const panel = ${rowOf(message)}.querySelector('.transcript-language');
+        const select = panel.querySelector('select');
+        select.value = 'ru-RU';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        panel.querySelector('button').click();`,
+      );
+      await wait(
+        bob,
+        `const row = ${rowOf(message)};
+        const text = row.querySelector('.speech-transcript-status').textContent;
+        return text === 'Received audio transcript' &&
+          !row.querySelector('.transcript-language');`,
+      );
+      assert.deepEqual(
+        await run(
+          bob,
+          `const { read } = await import('/app-settings.js');
+          const { dictationLanguage } = read(localStorage);
+          return [speechLanguages.at(-1), dictationLanguage];`,
+        ),
+        ['ru-RU', 'ru-RU'],
+      );
+    },
+  );
+
+  await t.test(
     'read aloud starts directly and uses the saved language',
     async () => {
       await run(
