@@ -14,7 +14,8 @@ import {
 } from './watch-library.js';
 import { videoPath } from './video-range.js';
 import { canTranscribe } from './speech.js';
-import { openTranscript } from './speech-dialog.js';
+import { bindTranscript, stopTranscription } from './speech-controls.js';
+import { read as readSettings } from './app-settings.js';
 
 const KEEP_BATCH = 4;
 const byId = (id) => document.getElementById(id);
@@ -33,6 +34,7 @@ const atButton = byId('watch-time');
 const later = byId('watch-later');
 const playlist = byId('watch-playlist');
 const transcribe = byId('watch-transcribe');
+const transcript = byId('watch-transcript');
 let tracksId = '';
 let releaseTracks = null;
 let lastSaved = 0;
@@ -97,11 +99,10 @@ const paint = (session) => {
   transcribe.hidden = !canTranscribe();
 };
 
-transcribe.onclick = () => {
-  video.pause();
-  const source = { name: title.textContent, load: () => video.src };
-  openTranscript({ source });
-};
+bindTranscript(transcribe, transcript, {
+  load: () => video.src,
+  language: () => readSettings(localStorage).dictationLanguage,
+});
 
 const serve = (port, session) => {
   const manifest = session.pieces.manifest;
@@ -316,6 +317,7 @@ window.addEventListener('storage', () => {
   if (share) paintLater();
 });
 window.addEventListener('pagehide', () => {
+  stopTranscription();
   savePosition();
   releaseTracks?.();
   swarm?.close();

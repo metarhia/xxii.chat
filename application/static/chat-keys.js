@@ -11,6 +11,7 @@ const CHAT_SHORTCUTS = [
   { keys: '↑ / ↓', label: 'move between messages' },
   { keys: 'Enter', label: 'open the menu of the selected message' },
   { keys: 'R', label: 'reply to the selected message' },
+  { keys: 'L', label: 'start or stop reading the selected message aloud' },
   { keys: 'E', label: 'edit the selected message, if it is yours' },
   { keys: 'F', label: 'follow the thread of the selected message' },
   { keys: '[ / ]', label: 'previous and next message of the thread' },

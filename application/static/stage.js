@@ -1178,7 +1178,10 @@ class CallStage {
     else this.root.removeAttribute('data-side');
     this.recording?.paint();
     this.controls?.paint();
-    if (shown !== 'chat') this.hooks.closeSearch?.();
+    if (shown !== 'chat') {
+      this.hooks.closeSearch?.();
+      this.hooks.hideChat?.();
+    }
     this.paintTabs();
   }
 

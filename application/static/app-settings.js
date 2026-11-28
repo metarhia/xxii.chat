@@ -1,4 +1,5 @@
 import { readJson } from './view.js';
+import { languageOf } from './speech.js';
 
 const SETTINGS_KEY = 'xxii:settings';
 const VOLUME_MAX = 100;
@@ -14,6 +15,8 @@ const DEFAULTS = {
   notifyReplies: false,
   notifyText: true,
   callToasts: true,
+  speechLanguage: '',
+  dictationLanguage: '',
 };
 
 const OPTIONS = {
@@ -32,6 +35,15 @@ const volumeOf = (value, fallback) => {
 
 const ringGainOf = (volume) => volumeOf(volume, DEFAULTS.ringVolume) / 1000;
 
+const speechLanguageOf = (value) => {
+  if (typeof value !== 'string') return '';
+  try {
+    return languageOf(value) ?? '';
+  } catch {
+    return '';
+  }
+};
+
 const validate = (input) => {
   const source = input && typeof input === 'object' ? input : {};
   const settings = { ...DEFAULTS };
@@ -41,6 +53,8 @@ const validate = (input) => {
       settings[name] = flagOf(source[name], fallback);
     } else if (name === 'ringVolume') {
       settings.ringVolume = volumeOf(source.ringVolume, fallback);
+    } else if (name === 'speechLanguage' || name === 'dictationLanguage') {
+      settings[name] = speechLanguageOf(source[name]);
     } else if (OPTIONS[name].includes(source[name])) {
       settings[name] = source[name];
     }

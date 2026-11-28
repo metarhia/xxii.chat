@@ -3,15 +3,18 @@ const recognitionOf = () =>
 
 const canRecognize = () => Boolean(recognitionOf());
 
-const canTranscribe = () => {
+const canRecognizeTrack = () => {
   const chrome = /\b(?:Headless)?Chrome\/(\d+)/.exec(navigator.userAgent);
   return (
     canRecognize() &&
-    typeof globalThis.HTMLMediaElement.prototype.captureStream === 'function' &&
     Number(chrome?.[1]) >= 135 &&
     !/Android/.test(navigator.userAgent)
   );
 };
+
+const canTranscribe = () =>
+  canRecognizeTrack() &&
+  typeof globalThis.HTMLMediaElement.prototype.captureStream === 'function';
 
 const canSpeak = () =>
   Boolean(globalThis.speechSynthesis && globalThis.SpeechSynthesisUtterance);
@@ -20,25 +23,31 @@ const languageOf = (tag) => Intl.getCanonicalLocales(tag.trim())[0];
 const defaultLanguage = () =>
   navigator.language || document.documentElement.lang;
 
+const NO_TRANSCRIPT = 'No transcript was detected';
+
 const speechError = (code) =>
   ({
-    'audio-capture': 'Could not capture audio.',
-    'not-allowed': 'The browser denied speech recognition.',
-    'service-not-allowed': 'The browser speech service is unavailable.',
-    'language-not-supported': 'Choose a different recognition language.',
-    network: 'Could not reach the browser speech service.',
-    aborted: 'Speech recognition was interrupted.',
-  })[code] ?? 'Speech recognition failed.';
+    'audio-capture': 'Could not capture audio',
+    'not-allowed': 'The browser denied speech recognition',
+    'service-not-allowed': 'The browser speech service is unavailable',
+    'language-not-supported': 'Choose a different recognition language',
+    network: 'Could not reach the browser speech service',
+    aborted: 'Speech recognition was interrupted',
+  })[code] ?? 'Speech recognition failed';
+
+const speechMessage = (error) =>
+  String(error?.message ?? error ?? '').replace(/\.(?=\s|$)/g, '');
 
 const joinText = (left, right) => [left, right].filter(Boolean).join(' ');
 
-const recognize = ({ language, url, signal, update }) => {
+const recognize = ({ language, url, track, signal }) => {
   const Recognition = recognitionOf();
   const recognition = new Recognition();
   recognition.lang = language;
   recognition.continuous = true;
 
   const player = url ? document.createElement('video') : null;
+  const position = () => player?.currentTime ?? performance.now() / 1000;
   let stream;
   let timer;
   let startAt = 0;
@@ -55,7 +64,7 @@ const recognize = ({ language, url, signal, update }) => {
     player?.pause();
     if (!active) return void finish();
     clearTimeout(timer);
-    timer = setTimeout(() => finish('Speech recognition timed out.'), 15000);
+    timer = setTimeout(() => finish('Speech recognition timed out'), 15000);
     try {
       recognition.stop();
     } catch (error) {
@@ -84,20 +93,22 @@ const recognize = ({ language, url, signal, update }) => {
       try {
         clearTimeout(timer);
         timer = setTimeout(
-          () => finish('Speech recognition did not start.'),
+          () => finish('Speech recognition did not start'),
           15000,
         );
-        if (player) {
-          const track = stream.getAudioTracks()[0];
-          if (!track) return void finish('This media has no audio track.');
-          startAt = player.currentTime;
-          recognition.start(track);
+        const input = track ?? stream?.getAudioTracks()[0];
+        if (player && !input) {
+          return void finish('This media has no audio track');
+        }
+        if (input) {
+          startAt = position();
+          recognition.start(input);
         } else {
           recognition.start();
         }
         active = true;
         if (player) {
-          player.play().catch(() => finish('Could not play this media.'));
+          player.play().catch(() => finish('Could not play this media'));
         }
       } catch (error) {
         finish(error);
@@ -113,7 +124,6 @@ const recognize = ({ language, url, signal, update }) => {
         .map((result) => result[0].transcript)
         .join('')
         .trim();
-      update(joinText(saved, current));
     };
     recognition.onerror = ({ error }) => {
       if (settled || error === 'no-speech') return;
@@ -122,10 +132,13 @@ const recognize = ({ language, url, signal, update }) => {
     recognition.onend = () => {
       if (settled) return;
       active = false;
-      if (!player || finishing || player.ended) return void finish();
-      player.pause();
-      if (player.currentTime - startAt < 0.25) {
-        finish('Speech recognition ended before the media finished.');
+      const ended = player?.ended || track?.readyState === 'ended';
+      if ((!player && !track) || finishing || ended) return void finish();
+      player?.pause();
+      if (position() - startAt < 0.25) {
+        finish(
+          player ? 'Speech recognition ended before the media finished' : '',
+        );
         return;
       }
       saved = joinText(saved, current);
@@ -136,13 +149,13 @@ const recognize = ({ language, url, signal, update }) => {
     signal.addEventListener('abort', cancel, { once: true });
     if (!player) return void start();
     if (!canTranscribe()) {
-      return void finish('This browser cannot transcribe media files.');
+      return void finish('This browser cannot transcribe media files');
     }
     player.muted = true;
     player.playsInline = true;
     player.preload = 'auto';
     player.onended = stop;
-    player.onerror = () => finish('Could not open this audio or video.');
+    player.onerror = () => finish('Could not open this audio or video');
     player.onloadedmetadata = () => {
       if (settled) return;
       try {
@@ -152,7 +165,7 @@ const recognize = ({ language, url, signal, update }) => {
         finish(error);
       }
     };
-    timer = setTimeout(() => finish('The media took too long to load.'), 30000);
+    timer = setTimeout(() => finish('The media took too long to load'), 30000);
     player.src = url;
   });
   return { result, stop };
@@ -221,7 +234,7 @@ const speechParts = (text, language) => {
   return parts.filter(Boolean);
 };
 
-const speak = async (text, language, signal, update) => {
+const speak = async (text, language, signal) => {
   const audio = globalThis.speechSynthesis;
   const detected = language ? '' : await detectLanguage(text, signal);
   signal.throwIfAborted();
@@ -232,10 +245,9 @@ const speak = async (text, language, signal, update) => {
     : voices.find((voice) => voice.default);
   const voice = voiceOf(voices, preferred || defaultLanguage()) ?? fallback;
   if (preferred && voices.length && !voice) {
-    throw new Error(`No browser voice is available for ${preferred}.`);
+    throw new Error(`No browser voice is available for ${preferred}`);
   }
   const lang = voice?.lang || preferred || defaultLanguage();
-  update(detected);
   const parts = speechParts(text, lang);
   return new Promise((resolve, reject) => {
     const cancel = () => {
@@ -256,7 +268,7 @@ const speak = async (text, language, signal, update) => {
       if (voice) utterance.voice = voice;
       utterance.onend = next;
       utterance.onerror = ({ error }) =>
-        done(new Error(`Could not read the text aloud (${error}).`));
+        done(new Error(`Could not read the text aloud (${error})`));
       try {
         audio.speak(utterance);
       } catch (error) {
@@ -268,5 +280,6 @@ const speak = async (text, language, signal, update) => {
   });
 };
 
-export { canRecognize, canTranscribe, canSpeak, languageOf, defaultLanguage };
-export { recognize, speak };
+export { canRecognize, canRecognizeTrack, canTranscribe, canSpeak };
+export { languageOf, defaultLanguage };
+export { recognize, speak, speechMessage, NO_TRANSCRIPT };
