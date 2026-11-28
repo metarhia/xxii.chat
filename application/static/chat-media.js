@@ -4,7 +4,10 @@ import { createIcon } from './icons.js';
 import { button, element, openInline } from './collection-dialog.js';
 import { timeText } from './recording-files.js';
 import { Menu } from './overlays.js';
-import { recognize, speechMessage, NO_TRANSCRIPT } from './speech.js';
+import { audioLanguageStatus, defaultLanguage, transcribe } from './speech.js';
+import { canTranscribe } from './speech.js';
+import { recognize, speechMessage } from './speech.js';
+import { transcriptResult, transcriptFailure } from './speech.js';
 
 const FORMATS = {
   voice: ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'],
@@ -116,10 +119,6 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
     status.setAttribute('role', 'status');
     const time = element('span', 'voice-capture-time');
     time.setAttribute('aria-hidden', 'true');
-    const onSpeechError = (error) => ({
-      text: '',
-      status: speechMessage(error),
-    });
     const stop = preview ? button('Stop') : null;
     const stopRecording = () => {
       if (recorder?.state !== 'recording') return;
@@ -175,6 +174,7 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
       };
     }
     const start = async () => {
+      const detection = language === '' ? audioLanguageStatus() : null;
       const mime = FORMATS[kind].find((type) =>
         globalThis.MediaRecorder.isTypeSupported(type),
       );
@@ -183,6 +183,8 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
         audio: true,
         video: kind === 'circle' ? camera : false,
       });
+      const modelStatus = await detection;
+      const detect = modelStatus === 'available';
       if (closed) return void clean();
       if (preview) {
         preview.muted = true;
@@ -222,20 +224,34 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
           return;
         }
         const type = recorder.mimeType.split(';')[0];
+        const elapsed = (ended || Date.now()) - started;
         if (type.endsWith('/webm')) {
           const head = new Uint8Array(await chunks[0].arrayBuffer());
           const slot = durationSlotOf(head);
           if (slot) {
-            slot.bytes.set(
-              durationBytesOf((ended || Date.now()) - started, slot.scale),
-              slot.offset,
-            );
+            slot.bytes.set(durationBytesOf(elapsed, slot.scale), slot.offset);
             chunks[0] = slot.bytes;
           }
         }
         if (closed) return;
         file = new File(chunks, `${title}.${extensionOf(type)}`, { type });
         if (!preview) {
+          const duration = elapsed / SECOND_MS;
+          if (detect) {
+            transcription = transcribe(file, { duration, signal }).then(
+              transcriptResult,
+              transcriptFailure,
+            );
+          } else if (language === '' && transcription && canTranscribe()) {
+            transcription = transcription.then((result) => {
+              if (!result.retryLanguage) return result;
+              return transcribe(file, {
+                duration,
+                skipDefault: true,
+                signal,
+              }).then(transcriptResult, transcriptFailure);
+            });
+          }
           attached = true;
           close();
           const data = { presentation: kind, waveform: peaksOf(samples) };
@@ -263,15 +279,16 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
       }
       recorder.start(250);
       const track = stream.getAudioTracks()[0];
-      if (language && track) {
+      if (!detect && language !== undefined && track) {
         try {
-          speech = recognize({ language, track, signal });
+          const lang = language || defaultLanguage();
+          speech = recognize({ language: lang, track, signal });
           transcription = speech.result.then(
-            (text) => ({ text, status: text ? '' : NO_TRANSCRIPT }),
-            onSpeechError,
+            transcriptResult,
+            transcriptFailure,
           );
         } catch (error) {
-          transcription = Promise.resolve(onSpeechError(error));
+          transcription = Promise.resolve(transcriptFailure(error));
         }
       }
       if (voice) {

@@ -62,7 +62,9 @@ import { ChatMedia, captureNote, isNote } from './chat-media.js';
 import { canRecognize, canSpeak, canTranscribe } from './speech.js';
 import { canRecognizeTrack } from './speech.js';
 import { defaultLanguage, recognize, speak, speechMessage } from './speech.js';
+import { transcribe, transcriptResult, transcriptFailure } from './speech.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
+import { transcriptLanguagePicker } from './speech-controls.js';
 import {
   isContactPeer,
   inviteUrl,
@@ -4476,9 +4478,20 @@ class ChatApplication extends Application {
     tools.append(format, remove);
     const status = element('span', 'pending-voice-status muted');
     status.setAttribute('role', 'status');
+    status.tabIndex = -1;
+    let picker;
     const paint = () => {
       format.hidden = !note.transcript;
       status.textContent = note.status;
+      if (note.retryLanguage && !picker && canTranscribe()) {
+        picker = transcriptLanguagePicker((language) => {
+          if (!this.prepareTranscription()) return;
+          status.focus({ preventScroll: true });
+          this.retryVoiceTranscript(file, note, language);
+        });
+        box.append(picker);
+      }
+      if (picker) picker.hidden = !note.retryLanguage;
     };
     const audio = { name: file.name, mime: file.type, ...note.data };
     if (note.mode === 'audio') {
@@ -4490,6 +4503,28 @@ class ChatApplication extends Application {
     this.noteViews.set(file, paint);
     paint();
     return box;
+  }
+
+  async finishVoiceTranscript(file, note, transcription) {
+    Object.assign(note, await transcription);
+    note.controller = null;
+    this.noteViews.get(file)?.();
+  }
+
+  retryVoiceTranscript(file, note, language) {
+    stopTranscription();
+    const controller = new AbortController();
+    const { signal } = controller;
+    note.controller = controller;
+    note.retryLanguage = false;
+    note.status = 'Transcribing…';
+    this.settings.appearance.set('dictationLanguage', language);
+    this.noteViews.get(file)?.();
+    const transcription = transcribe(file, { language, signal }).then(
+      transcriptResult,
+      transcriptFailure,
+    );
+    this.finishVoiceTranscript(file, note, transcription);
   }
 
   switchNoteFormat(note, mode) {
@@ -4693,21 +4728,26 @@ class ChatApplication extends Application {
     const toggle = button('');
     toggle.classList.add('speech-tool');
     toggle.append(createIcon('transcript'));
-    const output = element('p', 'speech-transcript');
+    const output = element('div', 'speech-transcript');
     bindTranscript(toggle, output, {
       name: file.name,
       load,
       language: () => this.settings.appearance.settings.dictationLanguage,
-      prepare: () => {
-        if (this.composerMedia.firstElementChild) {
-          this.showNotification('Finish or cancel the recording first');
-          return false;
-        }
-        this.cancelDictation();
-        return true;
+      setLanguage: (value) => {
+        this.settings.appearance.set('dictationLanguage', value);
       },
+      prepare: () => this.prepareTranscription(),
     });
     return { toggle, output };
+  }
+
+  prepareTranscription() {
+    if (this.composerMedia.firstElementChild) {
+      this.showNotification('Finish or cancel the recording first');
+      return false;
+    }
+    this.cancelDictation();
+    return true;
   }
 
   openComposerMedia(open) {
@@ -5096,21 +5136,17 @@ class ChatApplication extends Application {
         mode: 'audio',
         transcript: '',
         status: '',
+        retryLanguage: false,
       };
       if (transcription) note.status = 'Transcribing…';
       this.noteInfo.set(file, note);
       this.addFiles([file], chat);
-      transcription?.then(({ text, status }) => {
-        note.controller = null;
-        note.transcript = text;
-        note.status = status;
-        this.noteViews.get(file)?.();
-      });
+      if (transcription) this.finishVoiceTranscript(file, note, transcription);
     };
     const trigger = kind === 'voice' ? this.voiceBtn : this.videoNoteBtn;
     const combined = kind === 'voice' && canRecognizeTrack();
     const { dictationLanguage } = this.settings.appearance.settings;
-    const language = combined ? dictationLanguage || defaultLanguage() : '';
+    const language = combined ? dictationLanguage : undefined;
     const notice = (message) => this.showNotification(message, 'warning');
     const options = { accept, trigger, language, notice };
     this.openComposerMedia((host) => captureNote(host, kind, options));

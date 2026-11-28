@@ -1740,7 +1740,8 @@ svg {
   padding-inline-start: 4px;
 }
 
-.pending-voice-status {
+.pending-voice-status,
+.pending-voice > .transcript-language {
   grid-column: 1 / -1;
 }
 
@@ -5220,7 +5221,8 @@ button.call-hand-badge:hover {
     ),
     textarea,
     select
-  ) {
+  ),
+.transcript-language select {
   padding: 6px 8px;
   background-color: var(--raised);
   color: var(--light);
@@ -5248,7 +5250,7 @@ button.call-hand-badge:hover {
   max-width: 100%;
 }
 
-:is(.row, .recording-editor) select option {
+:is(.row, .recording-editor, .transcript-language) select option {
   background: var(--raised);
   color: var(--light);
 }
@@ -5283,7 +5285,7 @@ button.call-hand-badge:hover {
   color: var(--light);
 }
 
-:is(.row, .recording-editor) select:focus-visible {
+:is(.row, .recording-editor, .transcript-language) select:focus-visible {
   outline: 2px solid var(--text);
 }
 
@@ -5497,7 +5499,7 @@ input[role='switch']:focus-visible {
     min-width: 0;
   }
 
-  .row select,
+  :is(.row, .transcript-language) select,
   .row input[type='text'] {
     flex: 1;
     min-width: 0;
@@ -5904,6 +5906,30 @@ select:not([multiple], [size]):dir(rtl) {
   -webkit-user-select: text;
   user-select: text;
   -webkit-touch-callout: default;
+}
+
+.speech-transcript-status {
+  margin: 0;
+}
+
+.transcript-language {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.speech-transcript .transcript-language {
+  margin-top: 6px;
+}
+
+.transcript-language[hidden] {
+  display: none;
+}
+
+.transcript-language select {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .note-play {

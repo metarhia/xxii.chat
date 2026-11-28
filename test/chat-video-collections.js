@@ -25,6 +25,29 @@ const statusIs = (text, root = 'dialog[open]') => `
   const status = document.querySelector(${q(`${root} [role=status]`)});
   return status?.textContent.includes(${q(text)});
 `;
+const retryLanguage = (root, language) => `
+  const panel = document.querySelector(${q(`${root} .transcript-language`)});
+  const select = panel.querySelector('select');
+  select.value = ${q(language)};
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  panel.querySelector('button').click();
+`;
+const audioLanguage = (language) => `
+  window.LanguageModel = {
+    availability: async () => 'available',
+    create: async () => ({
+      prompt: async ([{ content }]) => {
+        const audio = content.find(({ type }) => type === 'audio').value;
+        const context = new OfflineAudioContext(1, 1, 16000);
+        const bytes = await audio.arrayBuffer();
+        const decoded = await context.decodeAudioData(bytes);
+        window.languageSample = [audio.type, decoded.duration];
+        return ${q(language)};
+      },
+      destroy() {},
+    }),
+  };
+`;
 
 const open = async (browser, path = '/') => {
   const context = await browser.request('Target.createBrowserContext');
@@ -272,6 +295,7 @@ test(
             return stream;
           };
           app.settings.appearance.set('dictationLanguage', 'uk-UA');
+          ${audioLanguage('es')}
           window.SpeechRecognition = class {
             start(track) {
               window.voiceRecognition = this;
@@ -284,10 +308,17 @@ test(
               const result = Object.assign([{ transcript }], { isFinal: true });
               queueMicrotask(() => {
                 this.onstart();
+                if (window.requireVoiceLanguage && this.lang !== 'uk-UA') {
+                  return;
+                }
                 this.onresult({ results: [result] });
               });
             }
             stop() {
+              if (voiceRecognitionTrack !== voiceRecordingTrack) {
+                queueMicrotask(() => this.onend());
+                return;
+              }
               window.trackLiveAtStop = voiceRecognitionTrack.readyState;
               window.finishVoiceRecognition = () => this.onend();
             }
@@ -343,6 +374,7 @@ test(
               'ended',
               '',
             ]);
+            assert.equal(await ada.run('return !window.languageSample;'), true);
             const player = await ada.run(`
               const note = document.querySelector('.pending-voice');
               const audio = note.querySelector('audio');
@@ -482,8 +514,12 @@ test(
             ]);
             assert.match(playback[5], /^\d{2}:\d{2}$/);
             await lin.run(`
+              window.LanguageModel = {
+                availability: async () => 'unavailable',
+              };
               window.SpeechRecognition = class {
                 start() {
+                  window.transcribedLanguage = this.lang;
                   const count = window.voiceTranscriptions ?? 0;
                   window.voiceTranscriptions = count + 1;
                   const transcript = 'Voice message transcript';
@@ -491,7 +527,9 @@ test(
                     { isFinal: true });
                   queueMicrotask(() => {
                     this.onstart();
-                    if (count > 0) this.onresult({ results: [result] });
+                    if (window.languageSample) {
+                      this.onresult({ results: [result] });
+                    }
                   });
                 }
                 stop() { queueMicrotask(() => this.onend()); }
@@ -500,12 +538,14 @@ test(
               document.querySelector('.voice-note .speech-tool').click();
             `);
             await lin.wait(`const text = document.querySelector('.voice-note')
-              .querySelector('.speech-transcript').textContent;
+              .querySelector('.speech-transcript-status').textContent;
               return text === 'No transcript was detected';`);
-            await lin.run(`const toggle =
-              document.querySelector('.voice-note .speech-tool');
+            await lin.run(`
+              ${audioLanguage('fr')}
+              const toggle = document.querySelector('.voice-note .speech-tool');
               toggle.click();
-              toggle.click();`);
+              toggle.click();
+            `);
             await lin.wait(`return document.querySelector('.voice-note')
               .querySelector('.speech-transcript').textContent ===
               'Voice message transcript';`);
@@ -519,6 +559,12 @@ test(
               return [hid, output.hidden, window.voiceTranscriptions];
             `);
             assert.deepEqual(transcript, [true, false, 2]);
+            const [lang, mime, duration] = await lin.run(`
+              return [window.transcribedLanguage, ...window.languageSample];
+            `);
+            assert.equal(lang, 'fr-FR');
+            assert.match(mime, /^audio\//);
+            assert.ok(duration > 0);
           }
         }
         await ada.run(`
@@ -537,16 +583,33 @@ test(
         await ada.wait('return app.pendingOf(app.chat).length === 0;');
         await ada.run(`
           window.failVoiceRecognition = false;
+          window.requireVoiceLanguage = true;
+          app.settings.appearance.set('dictationLanguage', '');
           document.querySelector('#voice-note').click();
         `);
         await ada.wait(statusIs('Recording', inline));
         await delay(300);
         await pressMic();
         await ada.wait('return app.pendingOf(app.chat).length === 1;');
-        await ada.run('window.finishVoiceRecognition();');
+        await ada.wait(`
+          const panel = document.querySelector('.pending-voice');
+          return panel.querySelector('.transcript-language select') &&
+            panel.querySelector('.pending-voice-status').textContent ===
+              'No transcript was detected';
+        `);
+        await ada.run(retryLanguage('.pending-voice', 'uk-UA'));
         await ada.wait(
           `return !document.querySelector('.pending-voice-format').hidden;`,
         );
+        const [lang, saved, mime, duration] = await ada.run(`
+          const { dictationLanguage } = app.settings.appearance.settings;
+          return [window.voiceRecognition.lang, dictationLanguage,
+            ...window.languageSample];
+        `);
+        assert.equal(lang, 'uk-UA');
+        assert.equal(saved, lang);
+        assert.match(mime, /^audio\//);
+        assert.ok(duration > 0);
         await toggleFormat();
         await ada.run(`
           const input = app.messageInput;
@@ -667,14 +730,16 @@ test(
           'return app.messageInput.value.includes("watch.html?t=");',
         );
         await viewer.run(`
+          ${audioLanguage('ja-JP')}
           window.SpeechRecognition = class {
             start(track) {
               window.transcriptTrack = track.kind;
+              window.transcribedLanguage = this.lang;
               const transcript = 'Shared video speech';
               const result = Object.assign([{ transcript }], { isFinal: true });
               queueMicrotask(() => {
                 this.onstart();
-                this.onresult({ results: [result] });
+                if (this.lang === 'fr-FR') this.onresult({ results: [result] });
               });
             }
             stop() { queueMicrotask(() => this.onend()); }
@@ -683,10 +748,28 @@ test(
           document.querySelector('#watch-transcribe').click();
         `);
         await viewer.wait('return window.transcriptTrack === "audio";');
+        await viewer.wait(
+          `
+            const output = document.querySelector('#watch-transcript');
+            return Boolean(output.querySelector('.transcript-language'));
+        `,
+          25000,
+        );
+        await viewer.run(retryLanguage('#watch-transcript', 'fr-FR'));
         await viewer.wait(`
           const output = document.querySelector('#watch-transcript');
           return !output.hidden && output.textContent === 'Shared video speech';
         `);
+        const [lang, saved, mime, duration] = await viewer.run(`
+          const { read } = await import('/app-settings.js');
+          const { dictationLanguage } = read(localStorage);
+          return [window.transcribedLanguage, dictationLanguage,
+            ...window.languageSample];
+        `);
+        assert.equal(lang, 'fr-FR');
+        assert.equal(saved, lang);
+        assert.match(mime, /^audio\//);
+        assert.ok(duration > 0 && duration <= 8.5);
         await viewer.run(
           `document.querySelector('#watch-transcribe').click();`,
         );
