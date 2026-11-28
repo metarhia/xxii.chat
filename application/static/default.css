@@ -1663,6 +1663,20 @@ svg {
   min-width: 0;
 }
 
+.speech-tool {
+  flex: none;
+}
+
+.speech-tool svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.speech-tool[hidden] {
+  display: none;
+}
+
 .composer-info {
   min-width: 0;
   margin-left: 6px;

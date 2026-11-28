@@ -13,6 +13,8 @@ import {
   openWatchLibrary,
 } from './watch-library.js';
 import { videoPath } from './video-range.js';
+import { canTranscribe } from './speech.js';
+import { openTranscript } from './speech-dialog.js';
 
 const KEEP_BATCH = 4;
 const byId = (id) => document.getElementById(id);
@@ -30,6 +32,7 @@ const discuss = byId('watch-discuss');
 const atButton = byId('watch-time');
 const later = byId('watch-later');
 const playlist = byId('watch-playlist');
+const transcribe = byId('watch-transcribe');
 let tracksId = '';
 let releaseTracks = null;
 let lastSaved = 0;
@@ -91,6 +94,13 @@ const paint = (session) => {
   }
   video.hidden = false;
   video.src = videoPath(pieces.id);
+  transcribe.hidden = !canTranscribe();
+};
+
+transcribe.onclick = () => {
+  video.pause();
+  const source = { name: title.textContent, load: () => video.src };
+  openTranscript({ source });
 };
 
 const serve = (port, session) => {

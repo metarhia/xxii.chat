@@ -81,6 +81,16 @@ const ICONS = {
   chat: {
     paths: ['M2 2.5h12V11H8l-3.5 3V11H2z'],
   },
+  transcript: {
+    paths: ['M2 2.5h12V11H8l-3.5 3V11H2z', 'M4.5 5.5h7M4.5 8.2h5'],
+  },
+  speaker: {
+    paths: [
+      'M2 6h3l3.5-3v10L5 10H2z',
+      'M11 5.5a3.5 3.5 0 0 1 0 5',
+      'M13 3.5a6.3 6.3 0 0 1 0 9',
+    ],
+  },
   leave: {
     paths: [
       'M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3',

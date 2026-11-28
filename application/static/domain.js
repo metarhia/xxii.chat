@@ -59,6 +59,8 @@ import { createIcon } from './icons.js';
 import { ChatCollections, isSaved, saveRecord } from './chat-collections.js';
 import { isBlocked, setBlocked } from './chat-collections.js';
 import { ChatMedia, captureNote, isNote } from './chat-media.js';
+import { canRecognize, canSpeak, canTranscribe } from './speech.js';
+import { openReadAloud, openTranscript } from './speech-dialog.js';
 import {
   isContactPeer,
   inviteUrl,
@@ -187,6 +189,11 @@ const videoContent = (record) => {
   );
 };
 
+const isSpeechMedia = (file) =>
+  isVideoFile(file) ||
+  (file.type ?? file.mime)?.startsWith('audio/') ||
+  /\.(?:aac|flac|m4a|mp3|oga|ogg|opus|wav)$/i.test(file.name);
+
 const addVideoCard = (container, record) => {
   if (!record.video || isDeleted(record)) return;
   const chat = record.chat ?? record.feed;
@@ -306,6 +313,7 @@ const MESSAGE_ACTIONS = {
   save: (app, id) => app.saveMessage(id),
   follow: (app, id) => app.followMessage(id),
   copy: (app, id) => app.copyText(id),
+  'read-aloud': (app, id) => app.readMessage(id),
   'screen-comment': (app, id) => app.toggleStudioComment(id),
   share: (app, id) => app.shareMessage(id),
   forward: (app, id) => app.forwardMessages([id]),
@@ -335,7 +343,7 @@ const ITEM_KEYS = {
   e: (app, item) => app.startEdit(item.dataset.id),
 };
 
-const LAYER_ACTIONS = ['selection', 'forward', 'pick'];
+const LAYER_ACTIONS = ['selection', 'forward', 'pick', 'read-aloud'];
 
 const THREAD_KEYS = {
   '[': -1,
@@ -1133,6 +1141,18 @@ class ChatApplication extends Application {
     this.voiceBtn.onclick = () => this.openNote('voice');
     this.videoNoteBtn.onclick = () => this.openNote('circle');
     this.mentionBtn.onclick = () => this.pickMention();
+    const speechInput = document.getElementById('speech-input');
+    speechInput.hidden = !canRecognize();
+    speechInput.append(createIcon('transcript'));
+    speechInput.onclick = () => this.transcribe();
+    const speechOutput = document.getElementById('speech-output');
+    speechOutput.hidden = !canSpeak();
+    speechOutput.append(createIcon('speaker'));
+    speechOutput.onclick = () => {
+      const { value, selectionStart, selectionEnd } = this.messageInput;
+      const selected = value.slice(selectionStart, selectionEnd);
+      openReadAloud(plainOf(selected || value));
+    };
     const canRecord = typeof MediaRecorder === 'function';
     this.voiceBtn.hidden = this.videoNoteBtn.hidden = !canRecord;
     this.backdrop.onclick = () => this.closeTop();
@@ -2244,8 +2264,15 @@ class ChatApplication extends Application {
   }
 
   createFile(file) {
+    const load = () => this.loadFile(file);
+    const transcribe = this.transcribeButton(file, async () => {
+      const blob = await load();
+      return blob && new Blob([blob], { type: file.mime });
+    });
     if (isNote(file)) {
-      return this.media.create(file, (note) => this.loadFile(note));
+      const note = this.media.create(file, load);
+      if (transcribe) note.append(transcribe);
+      return note;
     }
     const element = cloneTemplate(this.fileTemplate, '.file');
     element.title = file.name;
@@ -2255,6 +2282,7 @@ class ChatApplication extends Application {
     const save = element.querySelector('[data-action="save-video"]');
     if (isVideoFile(file)) save.dataset.file = file.id;
     else save.remove();
+    if (transcribe) element.append(transcribe);
     return element;
   }
 
@@ -2539,6 +2567,9 @@ class ChatApplication extends Application {
     });
     const hasText = Boolean(record?.content || record?.title);
     if (hasText) items.push({ action: 'copy', label: 'Copy text' });
+    if (hasText && canSpeak()) {
+      items.push({ action: 'read-aloud', label: 'Read aloud' });
+    }
     for (const file of this.view.attachments.get(id) ?? []) {
       const label = `Download ${file.name}`;
       items.push({ action: 'download', label, file: file.id });
@@ -2558,6 +2589,7 @@ class ChatApplication extends Application {
       entry.glyph = icon?.cloneNode(true);
       if (action === 'save') entry.glyph = createIcon('save');
       if (action === 'follow') entry.glyph = createIcon('chat');
+      if (action === 'read-aloud') entry.glyph = createIcon('speaker');
     }
     return items;
   }
@@ -4322,7 +4354,10 @@ class ChatApplication extends Application {
       element.title = file.name;
       element.querySelector('.file-name').textContent = file.name;
       element.querySelector('.file-size').textContent = formatSize(file.size);
-      element.querySelector('.remove-file').dataset.index = index;
+      const remove = element.querySelector('.remove-file');
+      remove.dataset.index = index;
+      const transcribe = this.transcribeButton(file, () => file);
+      if (transcribe) remove.before(transcribe);
       return element;
     });
     this.pendingList.replaceChildren(...items);
@@ -4417,6 +4452,48 @@ class ChatApplication extends Application {
     const record = this.recordOf(id);
     const parts = [record?.title, record?.content].filter(Boolean);
     this.writeClipboard(parts.join('\n'), 'Copied to clipboard');
+  }
+
+  readMessage(id) {
+    const record = this.recordOf(id);
+    if (!record || isDeleted(record)) return;
+    const text = [record.title, plainOf(videoContent(record))];
+    openReadAloud(text.filter(Boolean).join('\n'));
+  }
+
+  transcribeButton(file, load) {
+    if (!isSpeechMedia(file) || !canTranscribe()) return null;
+    const transcribe = button('', () =>
+      this.transcribe({ name: file.name, load }),
+    );
+    const label = `Transcribe ${file.name}`;
+    transcribe.title = label;
+    transcribe.setAttribute('aria-label', label);
+    transcribe.classList.add('speech-tool');
+    transcribe.append(createIcon('transcript'));
+    return transcribe;
+  }
+
+  transcribe(source) {
+    this.media.close();
+    const { chat, messageInput: input } = this;
+    const insert = (text) => {
+      if (chat !== this.chat || this.contactState(chat)) return false;
+      const { value, selectionStart: start, selectionEnd: end } = input;
+      const prefix = /\S/.test(value[start - 1] ?? '') ? ' ' : '';
+      const suffix = /\S/.test(value[end] ?? '') ? ' ' : '';
+      const replacement = `${prefix}${text}${suffix}`;
+      if (value.length - (end - start) + replacement.length > input.maxLength) {
+        return false;
+      }
+      input.setRangeText(replacement, start, end, 'end');
+      this.saveDraft();
+      return true;
+    };
+    const dialog = openTranscript({ source, insert });
+    dialog.addEventListener('close', () => {
+      if (chat === this.chat && !this.contactState(chat)) input.focus();
+    });
   }
 
   downloadFile(id) {
