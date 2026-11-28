@@ -1248,6 +1248,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       `localStorage.setItem('xxii:destinations', ${kept});
       localStorage.setItem('xxii:call-volume:p-a', '150');
       localStorage.setItem('xxii:devices', '{"mic":"x"}');
+      app.settings.appearance.set('dictationLanguage', 'fr-FR');
       app.preferences.set('noise', 'strong');
       localStorage.setItem('xxii:ice', JSON.stringify({
         publicStun: true, forceRelay: false, servers: [] }));
@@ -1282,13 +1283,14 @@ test('settings screen', { timeout: 240000 }, async (t) => {
           localStorage.getItem('xxii:devices'),
           localStorage.getItem('xxii:ice'),
           localStorage.getItem('xxii:call-volume:p-a'),
+          localStorage.getItem('xxii:speech-language:fr-FR'),
           app.preferences.settings.noise,
           document.getElementById('ice-public-stun').checked,
           localStorage.getItem('xxii:nick'),
           localStorage.getItem('xxii:destinations') === ${kept},
         ].join();`,
       ),
-      ',,,,,standard,false,alex,true',
+      ',,,,,,standard,false,alex,true',
     );
     await wait(
       other,

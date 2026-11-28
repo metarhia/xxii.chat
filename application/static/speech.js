@@ -47,6 +47,63 @@ const languageOf = (tag) => Intl.getCanonicalLocales(tag.trim())[0];
 const defaultLanguage = () =>
   navigator.language || document.documentElement.lang;
 
+const SPEECH_LANGUAGE_PREFIX = 'xxii:speech-language:';
+const MAX_AUTOMATIC_LANGUAGES = 3;
+
+const validLanguage = (tag) => {
+  if (!tag) return '';
+  try {
+    return languageOf(tag);
+  } catch {
+    return '';
+  }
+};
+
+const rememberSpeechLanguage = (tag, win = globalThis) => {
+  const language = validLanguage(tag);
+  if (!language) return;
+  try {
+    const key = SPEECH_LANGUAGE_PREFIX + language;
+    win.localStorage.setItem(key, String(Date.now()));
+  } catch {
+    return;
+  }
+};
+
+const speechLanguageHistory = () => {
+  const entries = [];
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(SPEECH_LANGUAGE_PREFIX)) continue;
+      const language = validLanguage(key.slice(SPEECH_LANGUAGE_PREFIX.length));
+      const used = Number(localStorage.getItem(key));
+      if (language && used > 0 && Number.isFinite(used)) {
+        entries.push({ language, used });
+      }
+    }
+  } catch {
+    return [];
+  }
+  return entries
+    .sort((a, b) => b.used - a.used)
+    .map(({ language }) => language);
+};
+
+const preferredSpeechLanguages = (
+  voices = globalThis.speechSynthesis?.getVoices() ?? [],
+) => {
+  const local = voices.filter((voice) => voice.default && voice.localService);
+  const tags = [
+    ...speechLanguageHistory(),
+    defaultLanguage(),
+    ...navigator.languages,
+    new Intl.DateTimeFormat().resolvedOptions().locale,
+    ...local.map(({ lang }) => lang),
+  ];
+  return [...new Set(tags.map(validLanguage).filter(Boolean))];
+};
+
 const NO_TRANSCRIPT = 'No transcript was detected';
 
 const speechError = (code) =>
@@ -123,8 +180,13 @@ const recognize = ({ language, url, track, signal }) => {
         player.load();
         stream?.getTracks().forEach((track) => track.stop());
       }
-      if (error) reject(error instanceof Error ? error : new Error(error));
-      else resolve(joinText(saved, current));
+      if (error) {
+        reject(error instanceof Error ? error : new Error(error));
+        return;
+      }
+      const text = joinText(saved, current);
+      if (text) rememberSpeechLanguage(language);
+      resolve(text);
     };
     const start = () => {
       try {
@@ -298,7 +360,7 @@ const detectAudioLanguage = async (url, clip, signal) => {
     if (locale.region) return locale.baseName;
     const { language, region } = locale.maximize();
     if (!region) return '';
-    const preferred = navigator.languages.find(
+    const preferred = preferredSpeechLanguages().find(
       (tag) => new Intl.Locale(tag).language === language,
     );
     return preferred ?? `${language}-${region}`;
@@ -309,22 +371,25 @@ const detectAudioLanguage = async (url, clip, signal) => {
   }
 };
 
-const automaticLanguages = (detected, fallback, skipDefault) => {
-  const preferred = navigator.languages.slice(0, 3);
-  const candidates = [detected, fallback, ...preferred];
-  const languages = new Map();
+const automaticLanguages = (detected, skipLanguage) => {
+  const candidates = [detected, ...preferredSpeechLanguages()];
+  const tried = new Set();
+  const languages = [];
+  if (skipLanguage) tried.add(new Intl.Locale(skipLanguage).language);
+  const limit = MAX_AUTOMATIC_LANGUAGES - tried.size;
   for (const tag of candidates) {
     if (!tag) continue;
     const base = new Intl.Locale(tag).language;
-    if (!languages.has(base)) languages.set(base, tag);
+    if (tried.has(base)) continue;
+    tried.add(base);
+    languages.push(tag);
+    if (languages.length >= limit) break;
   }
-  if (skipDefault) languages.delete(new Intl.Locale(fallback).language);
-  return languages.values();
+  return languages;
 };
 
 const transcribe = async (source, options) => {
-  const { language, duration, skipDefault, signal } = options;
-  const fallback = language || defaultLanguage();
+  const { language, duration, skipLanguage, signal } = options;
   signal.throwIfAborted();
   const objectUrl = typeof source !== 'string';
   const url = objectUrl ? URL.createObjectURL(source) : source;
@@ -336,7 +401,7 @@ const transcribe = async (source, options) => {
     signal.throwIfAborted();
     const languages = language
       ? [language]
-      : automaticLanguages(detected, fallback, skipDefault);
+      : automaticLanguages(detected, skipLanguage);
     let text;
     let unavailable;
     for (const lang of languages) {
@@ -469,5 +534,7 @@ export { canRecognize, canRecognizeTrack, canTranscribe, canSpeak };
 export { canDetectAudioLanguage, audioLanguageStatus };
 export { enableAudioLanguageDetection, transcribe };
 export { languageOf, defaultLanguage };
+export { SPEECH_LANGUAGE_PREFIX, rememberSpeechLanguage };
+export { preferredSpeechLanguages };
 export { recognize, speak, speechMessage };
 export { transcriptResult, transcriptFailure };

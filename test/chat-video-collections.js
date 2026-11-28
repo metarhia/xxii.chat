@@ -308,9 +308,8 @@ test(
               const result = Object.assign([{ transcript }], { isFinal: true });
               queueMicrotask(() => {
                 this.onstart();
-                if (window.requireVoiceLanguage && this.lang !== 'uk-UA') {
-                  return;
-                }
+                const required = window.requireVoiceLanguage;
+                if (required && this.lang !== required) return;
                 this.onresult({ results: [result] });
               });
             }
@@ -559,10 +558,14 @@ test(
               return [hid, output.hidden, window.voiceTranscriptions];
             `);
             assert.deepEqual(transcript, [true, false, 2]);
-            const [lang, mime, duration] = await lin.run(`
-              return [window.transcribedLanguage, ...window.languageSample];
+            const [lang, preferred, mime, duration] = await lin.run(`
+              const select = document.querySelector('#dictation-language');
+              select.dispatchEvent(new Event('focus'));
+              return [window.transcribedLanguage, select.options[1].value,
+                ...window.languageSample];
             `);
             assert.equal(lang, 'fr-FR');
+            assert.equal(preferred, lang);
             assert.match(mime, /^audio\//);
             assert.ok(duration > 0);
           }
@@ -583,7 +586,7 @@ test(
         await ada.wait('return app.pendingOf(app.chat).length === 0;');
         await ada.run(`
           window.failVoiceRecognition = false;
-          window.requireVoiceLanguage = true;
+          window.requireVoiceLanguage = 'de-DE';
           app.settings.appearance.set('dictationLanguage', '');
           document.querySelector('#voice-note').click();
         `);
@@ -597,7 +600,7 @@ test(
             panel.querySelector('.pending-voice-status').textContent ===
               'No transcript was detected';
         `);
-        await ada.run(retryLanguage('.pending-voice', 'uk-UA'));
+        await ada.run(retryLanguage('.pending-voice', 'de-DE'));
         await ada.wait(
           `return !document.querySelector('.pending-voice-format').hidden;`,
         );
@@ -606,7 +609,7 @@ test(
           return [window.voiceRecognition.lang, dictationLanguage,
             ...window.languageSample];
         `);
-        assert.equal(lang, 'uk-UA');
+        assert.equal(lang, 'de-DE');
         assert.equal(saved, lang);
         assert.match(mime, /^audio\//);
         assert.ok(duration > 0);

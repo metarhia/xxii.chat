@@ -13,7 +13,7 @@ import {
   openWatchLibrary,
 } from './watch-library.js';
 import { videoPath } from './video-range.js';
-import { canTranscribe } from './speech.js';
+import { canTranscribe, rememberSpeechLanguage } from './speech.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
 import { read as readSettings } from './app-settings.js';
 import { write as writeSettings } from './app-settings.js';
@@ -105,7 +105,9 @@ bindTranscript(transcribe, transcript, {
   language: () => readSettings(localStorage).dictationLanguage,
   setLanguage: (dictationLanguage) => {
     const settings = readSettings(localStorage);
-    writeSettings(localStorage, { ...settings, dictationLanguage });
+    if (writeSettings(localStorage, { ...settings, dictationLanguage })) {
+      rememberSpeechLanguage(dictationLanguage);
+    }
   },
 });
 

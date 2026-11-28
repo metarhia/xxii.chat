@@ -1,4 +1,8 @@
-import { defaultLanguage, languageOf } from './speech.js';
+import {
+  defaultLanguage,
+  languageOf,
+  preferredSpeechLanguages,
+} from './speech.js';
 import { transcribe, transcriptResult, transcriptFailure } from './speech.js';
 import { button, element } from './collection-dialog.js';
 import { optionOf } from './view.js';
@@ -48,7 +52,8 @@ const languageOptions = (...extra) => {
     type: 'language',
   });
   const voices = globalThis.speechSynthesis?.getVoices() ?? [];
-  const tags = [...navigator.languages, ...COMMON_LANGUAGES, ...extra];
+  const preferred = new Set(preferredSpeechLanguages(voices));
+  const tags = [...preferred, ...COMMON_LANGUAGES, ...extra];
   const names = new Map();
   for (const tag of [...tags, ...voices.map(({ lang }) => lang)]) {
     try {
@@ -58,7 +63,13 @@ const languageOptions = (...extra) => {
       continue;
     }
   }
-  return [...names].sort((a, b) => a[1].localeCompare(b[1]));
+  const options = [...names];
+  return [
+    ...options.filter(([tag]) => preferred.has(tag)),
+    ...options
+      .filter(([tag]) => !preferred.has(tag))
+      .sort((a, b) => a[1].localeCompare(b[1])),
+  ];
 };
 
 const transcriptLanguagePicker = (choose) => {

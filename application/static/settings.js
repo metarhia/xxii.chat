@@ -109,6 +109,7 @@ class SettingsView {
       select.value = selected;
     };
     select.onchange = () => this.appearance.set(key, select.value);
+    select.addEventListener('focus', paint);
     this.appearance.watch(paint);
     globalThis.speechSynthesis?.addEventListener('voiceschanged', paint);
     paint();

@@ -4,8 +4,8 @@ import { createIcon } from './icons.js';
 import { button, element, openInline } from './collection-dialog.js';
 import { timeText } from './recording-files.js';
 import { Menu } from './overlays.js';
-import { audioLanguageStatus, defaultLanguage, transcribe } from './speech.js';
-import { canTranscribe } from './speech.js';
+import { audioLanguageStatus, transcribe, canTranscribe } from './speech.js';
+import { preferredSpeechLanguages } from './speech.js';
 import { recognize, speechMessage } from './speech.js';
 import { transcriptResult, transcriptFailure } from './speech.js';
 
@@ -186,6 +186,8 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
       const modelStatus = await detection;
       const detect = modelStatus === 'available';
       if (closed) return void clean();
+      const recognitionLanguage =
+        language === '' && !detect ? preferredSpeechLanguages()[0] : language;
       if (preview) {
         preview.muted = true;
         preview.srcObject = stream;
@@ -247,7 +249,7 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
               if (!result.retryLanguage) return result;
               return transcribe(file, {
                 duration,
-                skipDefault: true,
+                skipLanguage: recognitionLanguage,
                 signal,
               }).then(transcriptResult, transcriptFailure);
             });
@@ -279,10 +281,9 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
       }
       recorder.start(250);
       const track = stream.getAudioTracks()[0];
-      if (!detect && language !== undefined && track) {
+      if (!detect && recognitionLanguage && track) {
         try {
-          const lang = language || defaultLanguage();
-          speech = recognize({ language: lang, track, signal });
+          speech = recognize({ language: recognitionLanguage, track, signal });
           transcription = speech.result.then(
             transcriptResult,
             transcriptFailure,
