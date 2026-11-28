@@ -293,6 +293,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       'Save message',
       'Follow thread',
       'Copy text',
+      'Read aloud',
     ]);
     assert.equal(menu.icons, true);
     await press(ada, 'Escape', 'document');
@@ -606,4 +607,159 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
     await wait(ada, `app.render(); return !app.itemOf('${id}');`);
     assert.equal(await run(ada, 'return app.picked;'), null);
   });
+
+  await t.test(
+    'speech to text inserts finalized dictation into a draft',
+    async () => {
+      await run(
+        ada,
+        `window.SpeechRecognition = class {
+        start(...args) {
+          window.recognition = this;
+          window.speechInput = args;
+          queueMicrotask(() => this.onstart());
+        }
+        stop() { queueMicrotask(() => this.onend()); }
+        abort() { window.recognitionAborted = true; }
+      };
+      const input = app.messageInput;
+      input.value = 'Before replace after';
+      input.setSelectionRange(7, 14);
+      document.getElementById('speech-input').click();
+      document.querySelector('dialog[open] input[list]').value = 'uk-UA';`,
+      );
+      const control = (label) =>
+        `[...document.querySelectorAll('dialog[open] button')]
+        .find((node) => node.textContent === '${label}')`;
+      const click = (label) => run(ada, `${control(label)}.click();`);
+      await click('Start microphone');
+      const request = await run(
+        ada,
+        `const { lang, continuous } = recognition;
+        return [lang, continuous, speechInput.length];`,
+      );
+      assert.deepEqual(request, ['uk-UA', true, 0]);
+      await run(
+        ada,
+        `const final = (transcript) => Object.assign([{ transcript }],
+        { isFinal: true });
+      const first = final('Привіт');
+      recognition.onresult({ results: [first] });
+      recognition.onresult({ results: [first, final(' світе'),
+        [{ transcript: ' чернетка' }]] });`,
+      );
+      await click('Finish');
+      await wait(
+        ada,
+        `return ${control('Insert into draft')}.disabled === false;`,
+      );
+      await click('Copy text');
+      assert.equal(await run(ada, 'return window.copied;'), 'Привіт світе');
+      await click('Insert into draft');
+      const draft = await run(ada, 'return app.drafts.get(app.chat);');
+      assert.equal(draft, 'Before Привіт світе after');
+
+      await run(ada, `document.getElementById('speech-input').click();`);
+      await click('Start microphone');
+      await click('×');
+      await wait(ada, 'return window.recognitionAborted === true;');
+    },
+  );
+
+  await t.test(
+    'file transcription starts audio for the recognizer',
+    async () => {
+      await run(
+        ada,
+        `window.SpeechRecognition = class extends window.SpeechRecognition {
+        start(...args) { window.speechInput = args; }
+      };
+      const media = HTMLMediaElement.prototype;
+      window.originalPlay = media.play;
+      media.play = function () {
+        window.transcribingMedia = this;
+        return window.originalPlay.call(this);
+      };
+      const pcm = new ArrayBuffer(16044);
+      const bytes = new Uint8Array(pcm);
+      const header = new DataView(pcm);
+      const encoder = new TextEncoder();
+      bytes.set(encoder.encode('RIFF'), 0);
+      bytes.set(encoder.encode('WAVEfmt '), 8);
+      bytes.set(encoder.encode('data'), 36);
+      header.setUint32(4, 16036, true);
+      header.setUint32(16, 16, true);
+      header.setUint16(20, 1, true);
+      header.setUint16(22, 1, true);
+      header.setUint32(24, 8000, true);
+      header.setUint32(28, 16000, true);
+      header.setUint16(32, 2, true);
+      header.setUint16(34, 16, true);
+      header.setUint32(40, 16000, true);
+      app.addFiles([new File([pcm], 'speech.wav', { type: 'audio/wav' })]);
+      window.speechInput = [];
+      const file = '#pending-files [aria-label="Transcribe speech.wav"]';
+      document.querySelector(file).click();
+      [...document.querySelectorAll('dialog[open] button')]
+        .find((node) => node.textContent === 'Transcribe').click();`,
+      );
+      await wait(ada, 'return Boolean(window.transcribingMedia);');
+      const captured = await run(
+        ada,
+        `HTMLMediaElement.prototype.play = window.originalPlay;
+      return [window.speechInput[0].kind, window.transcribingMedia.muted];`,
+      );
+      assert.deepEqual(captured, ['audio', true]);
+      await run(ada, 'document.querySelector("dialog[open]").close();');
+      await wait(ada, 'return window.speechInput[0].readyState === "ended";');
+    },
+  );
+
+  await t.test(
+    'read aloud detects text language and selects its voice',
+    async () => {
+      await run(
+        ada,
+        `const english = { lang: 'en-US', default: true };
+      const ukrainian = { lang: 'uk-UA' };
+      window.SpeechSynthesisUtterance = class {
+        constructor(text) { this.text = text; }
+      };
+      speechSynthesis.getVoices = () => [english, ukrainian];
+      speechSynthesis.speak = (utterance) => {
+        window.spoken = [utterance.text, utterance.lang, utterance.voice.lang];
+        queueMicrotask(() => utterance.onend());
+      };
+      window.LanguageDetector = {
+        availability: async () => 'available',
+        create: async () => ({
+          detect: async () => [{ detectedLanguage: 'uk', confidence: 0.99 }],
+          destroy() {},
+        }),
+      };`,
+      );
+      await tool(ada, 'a line from bob', 'menu');
+      await run(
+        ada,
+        `document.querySelector('#menu [data-action="read-aloud"]').click();`,
+      );
+      const text = 'dialog[open] textarea';
+      assert.equal(
+        await run(ada, `return document.querySelector('${text}').value;`),
+        'a line from bob',
+      );
+      await run(
+        ada,
+        `document.querySelector('${text}').value = 'Привіт світе';
+      [...document.querySelectorAll('dialog[open] button')]
+        .find((node) => node.textContent === 'Read aloud').click();`,
+      );
+      await wait(ada, 'return Boolean(window.spoken);');
+      assert.deepEqual(await run(ada, 'return window.spoken;'), [
+        'Привіт світе',
+        'uk-UA',
+        'uk-UA',
+      ]);
+    },
+  );
 });

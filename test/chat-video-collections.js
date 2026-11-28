@@ -383,6 +383,32 @@ test(
         await lin.wait(
           'return app.messageInput.value.includes("watch.html?t=");',
         );
+        await viewer.run(`
+          window.SpeechRecognition = class {
+            start(track) {
+              window.transcriptTrack = track.kind;
+              const transcript = 'Shared video speech';
+              const result = Object.assign([{ transcript }], { isFinal: true });
+              queueMicrotask(() => {
+                this.onstart();
+                this.onresult({ results: [result] });
+              });
+            }
+            stop() { queueMicrotask(() => this.onend()); }
+            abort() {}
+          };
+          document.querySelector('#watch-transcribe').click();
+          ${choose('Transcribe')}
+        `);
+        await viewer.wait('return window.transcriptTrack === "audio";');
+        await viewer.run(choose('Finish'));
+        await viewer.wait(statusIs('Transcript ready'));
+        assert.equal(
+          await viewer.run(
+            'return document.querySelector("dialog textarea").value;',
+          ),
+          'Shared video speech',
+        );
       },
     );
     assert.deepEqual(browser.errors, []);
