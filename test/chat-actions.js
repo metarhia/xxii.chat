@@ -760,7 +760,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
           start() {
             window.speechLanguages.push(this.lang);
             queueMicrotask(() => {
-              if (window.speechLanguages.length === 1) {
+              if (this.lang === 'fr-FR') {
                 this.onerror({ error: 'language-not-supported' });
                 return;
               }
@@ -810,6 +810,39 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
         ),
         ['ru-RU', 'ru-RU'],
       );
+      const [options, expected] = await run(
+        bob,
+        `Object.defineProperty(navigator, 'languages', {
+          configurable: true, value: [navigator.language, 'sv-SE'],
+        });
+        speechSynthesis.getVoices = () => [
+          { lang: 'nb-NO', default: true, localService: true },
+        ];
+        const formatLocale = new Intl.DateTimeFormat().resolvedOptions().locale;
+        const prioritized = [...new Set([
+          'ru-RU', navigator.language, 'sv-SE', formatLocale, 'nb-NO',
+        ])];
+        app.settings.appearance.set('dictationLanguage', '');
+        const settings = document.querySelector('#dictation-language');
+        const options = [...settings.options].slice(1);
+        return [options.map(({ value }) => value), prioritized];`,
+      );
+      assert.deepEqual(options.slice(0, expected.length), expected);
+      await run(
+        bob,
+        `window.LanguageModel.availability = async () => 'unavailable';
+        window.speechLanguages.length = 0;
+        const toggle = ${rowOf(message)}.querySelector('.speech-tool');
+        toggle.click();
+        toggle.click();`,
+      );
+      await wait(
+        bob,
+        `const row = ${rowOf(message)};
+        return row.querySelector('.speech-transcript-status').textContent ===
+          'Received audio transcript';`,
+      );
+      assert.deepEqual(await run(bob, 'return speechLanguages;'), ['ru-RU']);
     },
   );
 

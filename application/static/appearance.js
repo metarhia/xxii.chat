@@ -1,4 +1,5 @@
 import { SETTINGS_KEY, read, write, validate } from './app-settings.js';
+import { rememberSpeechLanguage } from './speech.js';
 
 const LIGHT_QUERY = '(prefers-color-scheme: light)';
 const COLORS = { dark: '#090a0c', light: '#eef1f4' };
@@ -56,6 +57,10 @@ class Appearance {
     const saved = read(this.win.localStorage);
     this.settings = validate({ ...saved, [name]: value });
     const isSaved = write(this.win.localStorage, this.settings);
+    if (isSaved && name === 'dictationLanguage') {
+      const language = this.settings.dictationLanguage || saved[name];
+      rememberSpeechLanguage(language, this.win);
+    }
     this.apply();
     return isSaved;
   }
