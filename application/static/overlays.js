@@ -353,7 +353,8 @@ class Menu {
     const item = options.item ?? null;
     const anchor = options.anchor ?? null;
     const point = options.point ?? null;
-    const isSheet = item === null && this.#win.matchMedia(PHONE).matches;
+    const canSheet = options.sheet !== false && item === null;
+    const isSheet = canSheet && this.#win.matchMedia(PHONE).matches;
     const isKeyboard = options.keyboard ?? inputOf(this.#doc).isKeyboard;
     const active = this.#doc.activeElement;
     if (!this.contains(active)) this.#previous = active;
@@ -558,12 +559,12 @@ class Menu {
     if (item) return void this.#lift(item);
     if (this.#isSheet) return void this.#slide();
     if (options.anchor) {
-      return void this.#anchorTo(options.anchor, options.placement);
+      return void this.#anchorTo(options.anchor, options);
     }
     const trigger = options.trigger;
     const fallback = { x: MARGIN, y: MARGIN };
     if (options.point || !trigger) this.#point(options.point ?? fallback);
-    else this.#anchorTo(trigger, options.placement);
+    else this.#anchorTo(trigger, options);
   }
 
   #slide() {
@@ -576,7 +577,7 @@ class Menu {
     element.animate([from, to], { duration: LIFT_MS, easing: 'ease-out' });
   }
 
-  #anchorTo(anchor, placement) {
+  #anchorTo(anchor, { placement = 'bottom', flip = true }) {
     const element = this.#element;
     const view = this.#win;
     const rect = anchor.getBoundingClientRect();
@@ -584,8 +585,8 @@ class Menu {
     const height = element.offsetHeight;
     const above = rect.top - GAP - MARGIN;
     const below = view.innerHeight - rect.bottom - GAP - MARGIN;
-    const side = sideOf(placement, height, above, below);
-    const room = Math.max(side === 'top' ? above : below, MIN_ROOM);
+    const side = flip ? sideOf(placement, height, above, below) : placement;
+    const room = Math.max(side === 'top' ? above : below, flip ? MIN_ROOM : 0);
     const shown = Math.min(height, room);
     if (height > room) element.style.maxHeight = `${Math.round(shown)}px`;
     const near = side === 'top' ? rect.top - GAP - shown : rect.bottom + GAP;

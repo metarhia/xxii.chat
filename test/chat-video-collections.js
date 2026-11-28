@@ -15,14 +15,14 @@ const modalText = (text) => `
   const dialog = document.querySelector('dialog[open]');
   return dialog?.textContent.includes(${q(text)});
 `;
-const choose = (label) => `
-  const buttons = document.querySelectorAll('dialog[open] button');
+const choose = (label, root = 'dialog[open]') => `
+  const buttons = document.querySelectorAll(${q(`${root} button`)});
   const label = ${q(label)};
   const action = [...buttons].find((node) => node.textContent.trim() === label);
   action.click();
 `;
-const statusIs = (text) => `
-  const status = document.querySelector('dialog[open] [role=status]');
+const statusIs = (text, root = 'dialog[open]') => `
+  const status = document.querySelector(${q(`${root} [role=status]`)});
   return status?.textContent.includes(${q(text)});
 `;
 
@@ -234,31 +234,201 @@ test(
     );
 
     await t.test(
-      'voice and circle recordings arrive as playable chat media',
+      'inline voice and circle recordings arrive as playable chat media',
       async () => {
+        const inline = '#composer-media';
+        const pressMic = () => ada.run('app.voiceBtn.click();');
+        const toggleFormat = () =>
+          ada.run(`document.querySelector('.pending-voice-format').click();`);
+        await ada.run(`
+          const devices = navigator.mediaDevices;
+          window.noteCapture = devices.getUserMedia;
+          devices.getUserMedia = async function (options) {
+            const stream = await window.noteCapture.call(this, options);
+            window.noteTracks = stream.getTracks();
+            return new Promise((resolve) => {
+              window.notePermission = () => resolve(stream);
+            });
+          };
+          document.querySelector('#voice-note').click();
+        `);
+        await ada.wait('return Boolean(window.notePermission);');
+        await pressMic();
+        await ada.run(`
+          navigator.mediaDevices.getUserMedia = window.noteCapture;
+          window.notePermission();
+        `);
+        await ada.wait(`return window.noteTracks.every((track) =>
+          track.readyState === 'ended');`);
+        await ada.run(`
+          const devices = navigator.mediaDevices;
+          window.voiceCaptureCalls = 0;
+          devices.getUserMedia = async function (options) {
+            const stream = await window.noteCapture.call(this, options);
+            if (!options.video) {
+              window.voiceCaptureCalls++;
+              window.voiceRecordingTrack = stream.getAudioTracks()[0];
+            }
+            return stream;
+          };
+          app.settings.appearance.set('dictationLanguage', 'uk-UA');
+          window.SpeechRecognition = class {
+            start(track) {
+              window.voiceRecognition = this;
+              window.voiceRecognitionTrack = track;
+              if (window.failVoiceRecognition) {
+                queueMicrotask(() => this.onerror({ error: 'network' }));
+                return;
+              }
+              const transcript = 'Voice draft text';
+              const result = Object.assign([{ transcript }], { isFinal: true });
+              queueMicrotask(() => {
+                this.onstart();
+                this.onresult({ results: [result] });
+              });
+            }
+            stop() {
+              window.trackLiveAtStop = voiceRecognitionTrack.readyState;
+              window.finishVoiceRecognition = () => this.onend();
+            }
+            abort() {}
+          };
+        `);
         for (const [kind, selector] of [
           ['voice', 'audio'],
           ['circle', 'video'],
         ]) {
-          await ada.run(`app.openNote(${q(kind)});`);
-          await ada.wait(statusIs('Recording'));
-          await delay(650);
-          await ada.run(`
-        [...document.querySelectorAll('dialog[open] button')]
-          .find((button) => button.textContent === 'Stop').click();
-      `);
-          await ada.wait(statusIs('Preview'));
-          await ada.run(`
-        [...document.querySelectorAll('dialog[open] button')]
-          .find((button) => button.textContent === 'Use recording').click();
-        await app.sendMessage();
-      `);
+          const trigger = kind === 'voice' ? '#voice-note' : '#video-note';
+          const direct = await ada.run(`
+            document.querySelector(${q(trigger)}).click();
+            return app.messageInput.checkVisibility() &&
+              !document.querySelector('dialog[open]');
+          `);
+          assert.equal(direct, true);
+          await ada.wait(statusIs('Recording', inline));
           if (kind === 'voice') {
-            await lin.wait(
-              'return document.querySelector(".voice-note button");',
+            const recording = await ada.run(`
+              return [app.voiceBtn.ariaLabel, document.activeElement.id,
+                app.composerMedia.querySelectorAll('button').length];
+            `);
+            assert.deepEqual(recording, ['Stop recording', 'voice-note', 0]);
+          }
+          await delay(650);
+          if (kind === 'circle') {
+            await ada.run(choose('Stop', inline));
+            await ada.wait(statusIs('Preview', inline));
+            await ada.run(choose('Attach recording', inline));
+          } else {
+            await pressMic();
+            await ada.wait('return app.pendingOf(app.chat).length === 1;');
+          }
+          const attached = await ada.run(`
+            return !app.composerMedia.firstElementChild &&
+              app.pendingOf(app.chat).length === 1;
+          `);
+          assert.equal(attached, true);
+          if (kind === 'voice') {
+            const combined = await ada.run(`
+              return [app.speechInput.hidden, window.voiceCaptureCalls,
+                window.voiceRecognitionTrack === window.voiceRecordingTrack,
+                window.voiceRecognition.lang, window.trackLiveAtStop,
+                window.voiceRecordingTrack.readyState, app.messageInput.value];
+            `);
+            assert.deepEqual(combined, [
+              true,
+              1,
+              true,
+              'uk-UA',
+              'live',
+              'ended',
+              '',
+            ]);
+            const player = await ada.run(`
+              const note = document.querySelector('.pending-voice');
+              const audio = note.querySelector('audio');
+              const status = note.querySelector('.pending-voice-status');
+              return [audio.hidden, audio.controls, status.textContent];
+            `);
+            assert.deepEqual(player, [true, false, 'Transcribing…']);
+            await ada.run('window.finishVoiceRecognition();');
+            await ada.wait(
+              `return !document.querySelector('.pending-voice-format').hidden;`,
             );
-            await lin.run(
-              'document.querySelector(".voice-note button").click();',
+            assert.equal(
+              await ada.run(`
+              const note = document.querySelector('.pending-voice');
+              const buttons = note.querySelectorAll('button');
+              const styles = [...buttons].map((button) => {
+                const { height, borderRadius, backgroundColor } =
+                  getComputedStyle(button);
+                return [height, borderRadius, backgroundColor].join('|');
+              });
+              return buttons.length === 4 && new Set(styles).size === 1;
+            `),
+              true,
+            );
+            await ada.run(
+              `app.messageInput.value = 'Draft prefix'; app.saveDraft();`,
+            );
+            await toggleFormat();
+            assert.equal(
+              await ada.run('return app.messageInput.value;'),
+              'Draft prefix\nVoice draft text',
+            );
+            await ada.run(`
+              const input = app.messageInput;
+              input.setRangeText('New ', 0, 0, 'end');
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+            `);
+            await toggleFormat();
+            assert.equal(
+              await ada.run('return app.messageInput.value;'),
+              'New Draft prefix',
+            );
+            await ada.run(`app.messageInput.value = ''; app.saveDraft();`);
+          }
+          await ada.run('await app.sendMessage();');
+          if (kind === 'voice') {
+            await browser.request(
+              'Emulation.setDeviceMetricsOverride',
+              { width: 390, height: 780, deviceScaleFactor: 1, mobile: false },
+              lin.sessionId,
+            );
+            await lin.wait(String.raw`
+              const time = document.querySelector('.voice-note .note-time');
+              return /^\d{2}:\d{2}$/.test(time?.textContent);
+            `);
+            const controls = await lin.run(`
+              const note = document.querySelector('.voice-note');
+              const audio = note.querySelector('audio');
+              const play = note.querySelector('.note-play');
+              const speed = note.querySelector('.note-speed');
+              const before = [audio.hidden, audio.controls, play.ariaLabel];
+              const size = (button) => button.getBoundingClientRect().height;
+              const transcript = note.querySelector('.speech-tool');
+              const matched = size(speed) === size(transcript);
+              speed.click();
+              const menu = document.querySelector('.note-speed-menu');
+              const top = speed.getBoundingClientRect().top;
+              const above = menu.getBoundingClientRect().bottom <= top;
+              const options = [...menu.querySelectorAll('.menu-item')];
+              const selected = menu.querySelector('[aria-checked=true]');
+              options.find((item) => item.textContent === '0.5×').click();
+              play.click();
+              return [...before, above, selected.textContent, matched];
+            `);
+            assert.deepEqual(controls, [
+              true,
+              false,
+              'Play voice message',
+              true,
+              '1×',
+              true,
+            ]);
+            await browser.request(
+              'Emulation.clearDeviceMetricsOverride',
+              {},
+              lin.sessionId,
             );
           } else {
             await lin.wait(`
@@ -285,7 +455,120 @@ test(
             `const media = document.querySelector('.${kind}-note ${selector}');
              return media.readyState > 0;`,
           );
+          if (kind === 'voice') {
+            await lin.wait(`const play =
+              document.querySelector('.voice-note .note-play');
+              return play.ariaLabel === 'Pause voice message';`);
+            const playback = await lin.run(`
+              const note = document.querySelector('.voice-note');
+              const speed = note.querySelector('.note-speed');
+              const player = note.querySelector('audio');
+              const play = note.querySelector('.note-play');
+              play.click();
+              const seek = note.querySelector('.note-seek');
+              seek.value = 50;
+              seek.dispatchEvent(new Event('input'));
+              const position = player.currentTime / player.duration;
+              const time = note.querySelector('.note-time').textContent;
+              return [speed.textContent, player.playbackRate, player.paused,
+                player.hidden, Math.round(position * 100), time];
+            `);
+            assert.deepEqual(playback.slice(0, 5), [
+              '0.5×',
+              0.5,
+              true,
+              true,
+              50,
+            ]);
+            assert.match(playback[5], /^\d{2}:\d{2}$/);
+            await lin.run(`
+              window.SpeechRecognition = class {
+                start() {
+                  const count = window.voiceTranscriptions ?? 0;
+                  window.voiceTranscriptions = count + 1;
+                  const transcript = 'Voice message transcript';
+                  const result = Object.assign([{ transcript }],
+                    { isFinal: true });
+                  queueMicrotask(() => {
+                    this.onstart();
+                    if (count > 0) this.onresult({ results: [result] });
+                  });
+                }
+                stop() { queueMicrotask(() => this.onend()); }
+                abort() {}
+              };
+              document.querySelector('.voice-note .speech-tool').click();
+            `);
+            await lin.wait(`const text = document.querySelector('.voice-note')
+              .querySelector('.speech-transcript').textContent;
+              return text === 'No transcript was detected';`);
+            await lin.run(`const toggle =
+              document.querySelector('.voice-note .speech-tool');
+              toggle.click();
+              toggle.click();`);
+            await lin.wait(`return document.querySelector('.voice-note')
+              .querySelector('.speech-transcript').textContent ===
+              'Voice message transcript';`);
+            const transcript = await lin.run(`
+              const note = document.querySelector('.voice-note');
+              const toggle = note.querySelector('.speech-tool');
+              const output = note.querySelector('.speech-transcript');
+              toggle.click();
+              const hid = output.hidden;
+              toggle.click();
+              return [hid, output.hidden, window.voiceTranscriptions];
+            `);
+            assert.deepEqual(transcript, [true, false, 2]);
+          }
         }
+        await ada.run(`
+          window.failVoiceRecognition = true;
+          document.querySelector('#voice-note').click();
+        `);
+        await ada.wait(statusIs('Recording', inline));
+        await delay(300);
+        await pressMic();
+        await ada.wait('return app.pendingOf(app.chat).length === 1;');
+        const fallback = await ada.run(`
+          return [app.pendingOf(app.chat).length, app.messageInput.value];
+        `);
+        assert.deepEqual(fallback, [1, '']);
+        await ada.run(choose('×', '.pending-voice'));
+        await ada.wait('return app.pendingOf(app.chat).length === 0;');
+        await ada.run(`
+          window.failVoiceRecognition = false;
+          document.querySelector('#voice-note').click();
+        `);
+        await ada.wait(statusIs('Recording', inline));
+        await delay(300);
+        await pressMic();
+        await ada.wait('return app.pendingOf(app.chat).length === 1;');
+        await ada.run('window.finishVoiceRecognition();');
+        await ada.wait(
+          `return !document.querySelector('.pending-voice-format').hidden;`,
+        );
+        await toggleFormat();
+        await ada.run(`
+          const input = app.messageInput;
+          input.setRangeText('Edited', 0, 5, 'end');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        `);
+        await toggleFormat();
+        await toggleFormat();
+        assert.equal(
+          await ada.run('return app.messageInput.value;'),
+          'Edited draft text',
+        );
+        await ada.run(`
+          navigator.mediaDevices.getUserMedia = window.noteCapture;
+          await app.sendMessage();
+        `);
+        await lin.wait(`
+          const messages = [...app.messageList.querySelectorAll('.message')];
+          const message = messages.find((row) =>
+            row.querySelector('.content')?.textContent === 'Edited draft text');
+          return message && !message.querySelector('.attachments .voice-note');
+        `);
       },
     );
 
@@ -398,16 +681,17 @@ test(
             abort() {}
           };
           document.querySelector('#watch-transcribe').click();
-          ${choose('Transcribe')}
         `);
         await viewer.wait('return window.transcriptTrack === "audio";');
-        await viewer.run(choose('Finish'));
-        await viewer.wait(statusIs('Transcript ready'));
-        assert.equal(
-          await viewer.run(
-            'return document.querySelector("dialog textarea").value;',
-          ),
-          'Shared video speech',
+        await viewer.wait(`
+          const output = document.querySelector('#watch-transcript');
+          return !output.hidden && output.textContent === 'Shared video speech';
+        `);
+        await viewer.run(
+          `document.querySelector('#watch-transcribe').click();`,
+        );
+        await viewer.wait(
+          `return document.querySelector('#watch-transcript').hidden;`,
         );
       },
     );

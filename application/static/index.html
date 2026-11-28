@@ -362,12 +362,14 @@
             </button>
           </div>
           <div id="pending-files" class="pending-files hidden"></div>
+          <span id="dictation-status" class="dictation-status" role="status"></span>
           <textarea
             id="message-input"
             rows="1"
             enterkeyhint="send"
             placeholder="new message to !general"
           ></textarea>
+          <div id="composer-media" class="composer-media"></div>
           <div class="composer-bar">
             <div class="composer-tools">
               <button id="attach-btn" class="link-btn" type="button">
@@ -380,6 +382,8 @@
                 type="button"
                 title="Record voice message"
                 aria-label="Record voice message"
+                aria-controls="composer-media"
+                aria-expanded="false"
               >
                 🎙
               </button>
@@ -389,6 +393,8 @@
                 type="button"
                 title="Record video message"
                 aria-label="Record video message"
+                aria-controls="composer-media"
+                aria-expanded="false"
               >
                 ◉
               </button>
@@ -396,16 +402,18 @@
                 id="speech-input"
                 class="link-btn speech-tool"
                 type="button"
-                title="Speech to text"
-                aria-label="Speech to text"
+                title="Start dictation"
+                aria-label="Dictation"
+                aria-pressed="false"
                 hidden
               ></button>
               <button
                 id="speech-output"
-                class="link-btn speech-tool"
+                class="link-btn speech-tool read-aloud"
                 type="button"
                 title="Read aloud"
                 aria-label="Read aloud"
+                aria-pressed="false"
                 hidden
               ></button>
               <button
@@ -1712,6 +1720,17 @@
         </div>
         <span class="time"></span>
         <div class="message-tools">
+          <button
+            class="tool read-aloud"
+            type="button"
+            data-action="read-aloud"
+            tabindex="-1"
+            title="Read aloud (L)"
+            aria-label="Read aloud"
+            aria-keyshortcuts="L"
+            aria-pressed="false"
+            hidden
+          ></button>
           <button
             class="tool reply-btn"
             type="button"

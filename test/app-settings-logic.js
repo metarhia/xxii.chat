@@ -63,6 +63,8 @@ test('validate keeps known values and replaces unknown ones', async () => {
     notifyReplies: true,
     notifyText: false,
     callToasts: false,
+    speechLanguage: 'uk-UA',
+    dictationLanguage: 'en-GB',
   };
   assert.deepEqual(validate(given), given);
   const unknown = {
@@ -73,6 +75,8 @@ test('validate keeps known values and replaces unknown ones', async () => {
     ringVolume: 'loud',
     notifyCalls: 0,
     callToasts: null,
+    speechLanguage: 'not a language',
+    dictationLanguage: 5,
   };
   assert.deepEqual(validate(unknown), DEFAULTS);
 });
@@ -90,6 +94,8 @@ test('defaults follow the documented table', async () => {
     notifyReplies: false,
     notifyText: true,
     callToasts: true,
+    speechLanguage: '',
+    dictationLanguage: '',
   });
 });
 

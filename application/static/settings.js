@@ -6,6 +6,10 @@ import { AppearancePage } from './settings-appearance.js';
 import { NotificationsPage } from './settings-notifications.js';
 import { StoragePage } from './settings-storage.js';
 import { Appearance } from './appearance.js';
+import { canRecognize, canSpeak } from './speech.js';
+import { languageOptions } from './speech-controls.js';
+import { createRow } from './settings-rows.js';
+import { optionOf } from './view.js';
 
 const DEFAULT_SECTION = 'profile';
 const SAVED_MS = 1000;
@@ -48,6 +52,20 @@ class SettingsView {
     this.about = new AboutPage(root, hooks);
     this.streaming = new StreamingPage(root, hooks);
     this.appearance = new Appearance(window);
+    if (canSpeak()) {
+      this.setupSpeechLanguage('speechLanguage', 'read-aloud-language', {
+        label: 'Read aloud language',
+        note: 'Automatic detects the text language when available',
+        fallback: 'Automatic',
+      });
+    }
+    if (canRecognize()) {
+      this.setupSpeechLanguage('dictationLanguage', 'dictation-language', {
+        label: 'Speech to text language',
+        note: 'Used for dictation and audio or video transcripts',
+        fallback: 'Browser default',
+      });
+    }
     this.appearancePage = new AppearancePage(root, this.appearance);
     this.notifications = new NotificationsPage(root, this.appearance);
     this.storage = new StoragePage(root, hooks);
@@ -69,6 +87,25 @@ class SettingsView {
 
   get isOpen() {
     return this.app.dataset.view === 'settings';
+  }
+
+  setupSpeechLanguage(key, id, { label, note, fallback }) {
+    const select = create('select', '');
+    select.id = id;
+    const audio = this.root.querySelector('[data-group="audio"]');
+    audio.append(createRow(label, note, select));
+    const paint = () => {
+      const selected = this.appearance.settings[key];
+      const options = languageOptions(selected).map(([tag, name]) =>
+        optionOf(tag, name),
+      );
+      select.replaceChildren(optionOf('', fallback), ...options);
+      select.value = selected;
+    };
+    select.onchange = () => this.appearance.set(key, select.value);
+    this.appearance.watch(paint);
+    globalThis.speechSynthesis?.addEventListener('voiceschanged', paint);
+    paint();
   }
 
   get isHidden() {

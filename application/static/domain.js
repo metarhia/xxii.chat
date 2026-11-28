@@ -60,7 +60,9 @@ import { ChatCollections, isSaved, saveRecord } from './chat-collections.js';
 import { isBlocked, setBlocked } from './chat-collections.js';
 import { ChatMedia, captureNote, isNote } from './chat-media.js';
 import { canRecognize, canSpeak, canTranscribe } from './speech.js';
-import { openReadAloud, openTranscript } from './speech-dialog.js';
+import { canRecognizeTrack } from './speech.js';
+import { defaultLanguage, recognize, speak, speechMessage } from './speech.js';
+import { bindTranscript, stopTranscription } from './speech-controls.js';
 import {
   isContactPeer,
   inviteUrl,
@@ -193,6 +195,12 @@ const isSpeechMedia = (file) =>
   isVideoFile(file) ||
   (file.type ?? file.mime)?.startsWith('audio/') ||
   /\.(?:aac|flac|m4a|mp3|oga|ogg|opus|wav)$/i.test(file.name);
+
+const withTranscript = (file, transcript) => {
+  const wrapper = element('div', 'file-with-transcript');
+  wrapper.append(file, transcript);
+  return wrapper;
+};
 
 const addVideoCard = (container, record) => {
   if (!record.video || isDeleted(record)) return;
@@ -341,9 +349,12 @@ const ITEM_KEYS = {
   },
   f: (app, item) => app.selectThread(item.dataset.id),
   e: (app, item) => app.startEdit(item.dataset.id),
+  l: (app, item, event) => {
+    if (!event.repeat) app.readMessage(item.dataset.id);
+  },
 };
 
-const LAYER_ACTIONS = ['selection', 'forward', 'pick', 'read-aloud'];
+const LAYER_ACTIONS = ['selection', 'forward', 'pick'];
 
 const THREAD_KEYS = {
   '[': -1,
@@ -547,7 +558,7 @@ const createHeadingLink = (index, text) => {
   return button;
 };
 
-const CONTROLS = 'button, a, input, .message-editor';
+const CONTROLS = 'button, a, input, .message-editor, .speech-transcript';
 const SEARCH_KEEP =
   '#search-bar, #search-btn, .call-tabs-search, .message-list';
 
@@ -781,9 +792,12 @@ class ChatApplication extends Application {
     this.mentionDrafts = readMap(MENTION_DRAFTS_KEY);
     this.pending = new Map();
     this.noteInfo = new WeakMap();
+    this.noteViews = new WeakMap();
     this.media = new ChatMedia();
+    this.reading = null;
     this.collections = new ChatCollections(this);
-    this.noteDialog = null;
+    this.closeComposerMedia = () => false;
+    this.dictation = null;
     this.requestPaint = '';
     this.quotes = new Map();
     this.fragments = new Map();
@@ -970,6 +984,9 @@ class ChatApplication extends Application {
     this.jumpCount = byId('jump-count');
     this.backPill = byId('back-pill');
     this.composer = byId('composer');
+    this.composerMedia = byId('composer-media');
+    this.speechInput = byId('speech-input');
+    this.dictationStatus = byId('dictation-status');
     this.requestBar = byId('contact-request');
     this.inviteBtn = byId('contact-invite');
     this.collectionsBtn = byId('collections-btn');
@@ -1141,19 +1158,26 @@ class ChatApplication extends Application {
     this.voiceBtn.onclick = () => this.openNote('voice');
     this.videoNoteBtn.onclick = () => this.openNote('circle');
     this.mentionBtn.onclick = () => this.pickMention();
-    const speechInput = document.getElementById('speech-input');
-    speechInput.hidden = !canRecognize();
-    speechInput.append(createIcon('transcript'));
-    speechInput.onclick = () => this.transcribe();
-    const speechOutput = document.getElementById('speech-output');
-    speechOutput.hidden = !canSpeak();
-    speechOutput.append(createIcon('speaker'));
-    speechOutput.onclick = () => {
+    const canRecord = typeof MediaRecorder === 'function';
+    const combined = canRecord && canRecognizeTrack();
+    if (combined) {
+      const label = 'Record and transcribe voice message';
+      this.voiceBtn.title = label;
+      this.voiceBtn.setAttribute('aria-label', label);
+    }
+    this.speechInput.hidden = combined || !canRecognize();
+    this.speechInput.append(createIcon('transcript'));
+    this.speechInput.onclick = () => this.dictate();
+    this.speechOutput = document.getElementById('speech-output');
+    this.speechOutput.hidden = !canSpeak();
+    this.speechOutput.append(createIcon('speaker'));
+    this.speechOutput.onclick = () => {
       const { value, selectionStart, selectionEnd } = this.messageInput;
       const selected = value.slice(selectionStart, selectionEnd);
-      openReadAloud(plainOf(selected || value));
+      this.readAloud(plainOf(selected || value));
     };
-    const canRecord = typeof MediaRecorder === 'function';
+    const readTool = this.messageTemplate.content.querySelector('.read-aloud');
+    readTool.append(createIcon('speaker'));
     this.voiceBtn.hidden = this.videoNoteBtn.hidden = !canRecord;
     this.backdrop.onclick = () => this.closeTop();
 
@@ -1319,6 +1343,7 @@ class ChatApplication extends Application {
     );
     window.addEventListener('beforeunload', () => this.syncUsername());
     window.addEventListener('pagehide', () => {
+      this.closeSpeechTools();
       const session = this.callSession;
       this.callStage?.pagehide();
       if (session) session.leave().catch((error) => this.report(error));
@@ -1979,6 +2004,7 @@ class ChatApplication extends Application {
     for (const [id, { element }] of this.cache) {
       if (cache.get(id)?.element === element) continue;
       this.media.forget(element);
+      stopTranscription(element);
       for (const image of element.querySelectorAll('.image')) {
         this.observer.unobserve(image);
       }
@@ -2168,6 +2194,10 @@ class ChatApplication extends Application {
     });
     showPreviousVotes(content, previous);
     addVideoCard(content, message);
+    const read = element.querySelector('.read-aloud');
+    read.hidden =
+      !canSpeak() || isDeleted(message) || !videoContent(message)?.trim();
+    this.paintReading(message.id, read);
     element.classList.toggle('mentioned', mentions(message).has(this.peerId));
     element.querySelector('.note').textContent = noteOf(message);
     const origin = originOf(message);
@@ -2265,13 +2295,13 @@ class ChatApplication extends Application {
 
   createFile(file) {
     const load = () => this.loadFile(file);
-    const transcribe = this.transcribeButton(file, async () => {
+    const transcript = this.transcriptOf(file, async () => {
       const blob = await load();
       return blob && new Blob([blob], { type: file.mime });
     });
     if (isNote(file)) {
       const note = this.media.create(file, load);
-      if (transcribe) note.append(transcribe);
+      if (transcript) note.append(transcript.toggle, transcript.output);
       return note;
     }
     const element = cloneTemplate(this.fileTemplate, '.file');
@@ -2282,8 +2312,9 @@ class ChatApplication extends Application {
     const save = element.querySelector('[data-action="save-video"]');
     if (isVideoFile(file)) save.dataset.file = file.id;
     else save.remove();
-    if (transcribe) element.append(transcribe);
-    return element;
+    if (!transcript) return element;
+    element.append(transcript.toggle);
+    return withTranscript(element, transcript.output);
   }
 
   createImage(file) {
@@ -2465,7 +2496,8 @@ class ChatApplication extends Application {
   }
 
   startPress(event) {
-    if (event.target.closest('.message-editor')) return;
+    const controls = '.message-editor, .speech-transcript, .voice-note button';
+    if (event.target.closest(`${controls}, .note-seek`)) return;
     const item = event.target.closest(ITEMS);
     if (!item?.dataset.id) return;
     const canSwipe = item.classList.contains('message');
@@ -2473,7 +2505,7 @@ class ChatApplication extends Application {
   }
 
   handleContextMenu(event) {
-    if (event.target.closest('.message-editor')) return;
+    if (event.target.closest('.message-editor, .speech-transcript')) return;
     const item = event.target.closest(ITEMS);
     if (!item?.dataset.id) return;
     if (this.menu.isLifted) return void event.preventDefault();
@@ -2567,8 +2599,10 @@ class ChatApplication extends Application {
     });
     const hasText = Boolean(record?.content || record?.title);
     if (hasText) items.push({ action: 'copy', label: 'Copy text' });
-    if (hasText && canSpeak()) {
-      items.push({ action: 'read-aloud', label: 'Read aloud' });
+    const spoken = record && (record.title || videoContent(record)?.trim());
+    if (canSpeak() && spoken) {
+      const label = this.reading?.id === id ? 'Stop reading' : 'Read aloud';
+      items.push({ action: 'read-aloud', label });
     }
     for (const file of this.view.attachments.get(id) ?? []) {
       const label = `Download ${file.name}`;
@@ -2589,7 +2623,6 @@ class ChatApplication extends Application {
       entry.glyph = icon?.cloneNode(true);
       if (action === 'save') entry.glyph = createIcon('save');
       if (action === 'follow') entry.glyph = createIcon('chat');
-      if (action === 'read-aloud') entry.glyph = createIcon('speaker');
     }
     return items;
   }
@@ -2744,6 +2777,7 @@ class ChatApplication extends Application {
   showSettings(section) {
     if (!this.settings.isOpen) {
       this.closeMenu();
+      this.closeSpeechTools();
       this.viewScroll = this.chatMessages.scrollTop;
     }
     this.settings.open(section);
@@ -2780,6 +2814,7 @@ class ChatApplication extends Application {
   showRecordings() {
     if (!this.recordingsView.isOpen) {
       this.closeMenu();
+      this.closeSpeechTools();
       this.viewScroll = this.chatMessages.scrollTop;
       this.recordingsView.open();
       this.pushLayer('recordings');
@@ -3594,7 +3629,7 @@ class ChatApplication extends Application {
     const itemAction = isItem(event.target) && !hasModifier && ITEM_KEYS[key];
     if (itemAction) {
       event.preventDefault();
-      return void itemAction(this, event.target);
+      return void itemAction(this, event.target, event);
     }
     const chatStep = CHAT_KEYS[event.key];
     if (event.altKey && chatStep) {
@@ -3643,6 +3678,9 @@ class ChatApplication extends Application {
     if (isSearchOpen) return void this.closeSearch();
     if (this.editing) return void this.cancelEdit();
     if (this.picked) return void this.closePicking();
+    if (this.closeComposerMedia(true)) return;
+    if (this.cancelDictation()) return;
+    if (this.stopReading()) return;
     if (this.quotes.has(this.chat)) return void this.setQuote('');
     if (this.selection) return void this.closeThread();
     if (this.backTo) return void this.goBack();
@@ -3653,7 +3691,11 @@ class ChatApplication extends Application {
   }
 
   selectChat(id) {
-    if (this.chat !== id) this.media.close();
+    if (this.chat !== id) {
+      this.closeSpeechTools();
+      this.media.close();
+      this.stopReading();
+    }
     this.revealChat(id);
     this.closeSearch();
     this.clearFound();
@@ -4233,6 +4275,7 @@ class ChatApplication extends Application {
 
   saveDraft() {
     const text = this.messageInput.value;
+    this.trackNoteText(text);
     if (text) this.drafts.set(this.chat, text);
     else this.drafts.delete(this.chat);
     writeMap(DRAFTS_KEY, this.drafts);
@@ -4255,6 +4298,38 @@ class ChatApplication extends Application {
 
   pendingOf(key) {
     return this.pending.get(key) ?? [];
+  }
+
+  trackNoteText(text) {
+    const before = this.drafts.get(this.chat) ?? '';
+    if (before === text) return;
+    const notes = this.pendingOf(this.chat)
+      .map((file) => this.noteInfo.get(file))
+      .filter((note) => note?.insertion);
+    if (notes.length === 0) return;
+    let start = 0;
+    let oldEnd = before.length;
+    let newEnd = text.length;
+    while (start < oldEnd && start < newEnd && before[start] === text[start]) {
+      start++;
+    }
+    while (
+      oldEnd > start &&
+      newEnd > start &&
+      before[oldEnd - 1] === text[newEnd - 1]
+    ) {
+      oldEnd--;
+      newEnd--;
+    }
+    for (const note of notes) {
+      const insertion = note.insertion;
+      if (oldEnd <= insertion.start) {
+        insertion.start += newEnd - oldEnd;
+      } else if (start < insertion.start + insertion.text.length) {
+        note.insertion = null;
+        note.textEdited = true;
+      }
+    }
   }
 
   mentionTargets(text, selected) {
@@ -4341,14 +4416,28 @@ class ChatApplication extends Application {
   }
 
   removeFile(index) {
-    const pending = this.pendingOf(this.chat).toSpliced(index, 1);
-    this.pending.set(this.chat, pending);
+    const pending = this.pendingOf(this.chat);
+    const file = pending[index];
+    if (!file) return;
+    const note = this.noteInfo.get(file);
+    if (note) {
+      note.controller?.abort();
+      this.removeNoteText(note);
+    }
+    this.pending.set(this.chat, pending.toSpliced(index, 1));
     this.renderPending();
   }
 
   renderPending() {
+    stopTranscription(this.pendingList);
+    this.media.forget(this.pendingList);
+    this.noteViews = new WeakMap();
     const files = this.pendingOf(this.chat);
     const items = files.map((file, index) => {
+      const note = this.noteInfo.get(file);
+      if (note?.data.presentation === 'voice') {
+        return this.createPendingVoice(file, index, note);
+      }
       const template = this.pendingFileTemplate;
       const element = cloneTemplate(template, '.pending-file');
       element.title = file.name;
@@ -4356,12 +4445,91 @@ class ChatApplication extends Application {
       element.querySelector('.file-size').textContent = formatSize(file.size);
       const remove = element.querySelector('.remove-file');
       remove.dataset.index = index;
-      const transcribe = this.transcribeButton(file, () => file);
-      if (transcribe) remove.before(transcribe);
-      return element;
+      const transcript = this.transcriptOf(file, () => file);
+      if (!transcript) return element;
+      remove.before(transcript.toggle);
+      return withTranscript(element, transcript.output);
     });
     this.pendingList.replaceChildren(...items);
     this.pendingList.classList.toggle('hidden', items.length === 0);
+  }
+
+  createPendingVoice(file, index, note) {
+    const box = element('div', 'pending-voice');
+    const tools = element('div', 'pending-voice-tools');
+    const asText = note.mode === 'text';
+    const format = button('', () => {
+      this.switchNoteFormat(note, asText ? 'audio' : 'text');
+    });
+    format.classList.add('pending-voice-format');
+    format.setAttribute('aria-label', 'Send voice recording as text');
+    format.setAttribute('aria-pressed', String(asText));
+    format.title = asText ? 'Switch to audio' : 'Switch to text';
+    const audioLabel = element('span', asText ? '' : 'current', 'Audio');
+    const textLabel = element('span', asText ? 'current' : '', 'Text');
+    format.append(audioLabel, element('span', '', '/'), textLabel);
+    const remove = button('×');
+    remove.classList.add('remove-file');
+    remove.dataset.index = index;
+    remove.title = 'Remove voice recording';
+    remove.setAttribute('aria-label', remove.title);
+    tools.append(format, remove);
+    const status = element('span', 'pending-voice-status muted');
+    status.setAttribute('role', 'status');
+    const paint = () => {
+      format.hidden = !note.transcript;
+      status.textContent = note.status;
+    };
+    const audio = { name: file.name, mime: file.type, ...note.data };
+    if (note.mode === 'audio') {
+      box.append(this.media.create(audio, () => file));
+    } else {
+      box.append(element('span', 'pending-voice-text', 'Transcript in draft'));
+    }
+    box.append(tools, status);
+    this.noteViews.set(file, paint);
+    paint();
+    return box;
+  }
+
+  switchNoteFormat(note, mode) {
+    if (note.mode === mode || !note.transcript) return;
+    const input = this.messageInput;
+    if (mode === 'audio') {
+      this.removeNoteText(note);
+    } else if (!note.textEdited) {
+      const { value } = input;
+      const start = value.length;
+      const separator = value && !value.endsWith('\n') ? '\n' : '';
+      const text = separator + note.transcript;
+      if (start + text.length > input.maxLength) {
+        this.showNotification(
+          'The transcript cannot fit in this draft',
+          'warning',
+        );
+        return;
+      }
+      input.setRangeText(text, start, start, 'end');
+      this.saveDraft();
+      note.insertion = { start, text };
+    }
+    note.mode = mode;
+    this.renderPending();
+    if (mode === 'text') input.focus();
+  }
+
+  removeNoteText(note) {
+    if (!note.insertion) return;
+    const { start, text } = note.insertion;
+    note.insertion = null;
+    const input = this.messageInput;
+    const end = start + text.length;
+    if (input.value.slice(start, end) !== text) {
+      note.textEdited = true;
+      return;
+    }
+    input.setRangeText('', start, end, 'preserve');
+    this.saveDraft();
   }
 
   submit() {
@@ -4372,7 +4540,10 @@ class ChatApplication extends Application {
     const content = this.messageInput.value.trim();
     const { chat, selection } = this;
     const pending = this.pendingOf(chat);
-    const isEmpty = content === '' && pending.length === 0;
+    const media = pending.filter(
+      (file) => this.noteInfo.get(file)?.mode !== 'text',
+    );
+    const isEmpty = content === '' && media.length === 0;
     if (isEmpty || !this.hasNick() || this.contactState(chat)) return;
     const isPostMode = this.isPostMode();
     const replyTo = this.targetId() || this.article;
@@ -4384,15 +4555,16 @@ class ChatApplication extends Application {
     this.threadTarget = '';
     this.messageInput.value = '';
     this.pending.delete(chat);
+    for (const file of pending) this.noteInfo.get(file)?.controller?.abort();
     this.quotes.delete(chat);
     this.fragments.delete(chat);
     this.saveDraft();
     this.renderPending();
     this.renderComposer();
     const files = await Promise.all(
-      pending.map(async (file) => {
+      media.map(async (file) => {
         const attachment = await storeFile(file);
-        return { ...attachment, ...this.noteInfo.get(file) };
+        return { ...attachment, ...this.noteInfo.get(file)?.data };
       }),
     );
     const id = isPostMode
@@ -4458,42 +4630,179 @@ class ChatApplication extends Application {
     const record = this.recordOf(id);
     if (!record || isDeleted(record)) return;
     const text = [record.title, plainOf(videoContent(record))];
-    openReadAloud(text.filter(Boolean).join('\n'));
+    this.readAloud(text.filter(Boolean).join('\n'), id);
   }
 
-  transcribeButton(file, load) {
-    if (!isSpeechMedia(file) || !canTranscribe()) return null;
-    const transcribe = button('', () =>
-      this.transcribe({ name: file.name, load }),
-    );
-    const label = `Transcribe ${file.name}`;
-    transcribe.title = label;
-    transcribe.setAttribute('aria-label', label);
-    transcribe.classList.add('speech-tool');
-    transcribe.append(createIcon('transcript'));
-    return transcribe;
+  paintReading(id, control) {
+    const button =
+      control ??
+      (id ? this.itemOf(id)?.querySelector('.read-aloud') : this.speechOutput);
+    if (!button) return;
+    const active = this.reading?.id === id;
+    const pressed = String(active);
+    if (button.getAttribute('aria-pressed') === pressed) return;
+    button.setAttribute('aria-pressed', pressed);
+    button.replaceChildren(createIcon(active ? 'stop' : 'speaker'));
+    const label = active ? 'Stop reading' : 'Read aloud';
+    button.title = id ? `${label} (L)` : label;
   }
 
-  transcribe(source) {
-    this.media.close();
-    const { chat, messageInput: input } = this;
-    const insert = (text) => {
-      if (chat !== this.chat || this.contactState(chat)) return false;
-      const { value, selectionStart: start, selectionEnd: end } = input;
-      const prefix = /\S/.test(value[start - 1] ?? '') ? ' ' : '';
-      const suffix = /\S/.test(value[end] ?? '') ? ' ' : '';
-      const replacement = `${prefix}${text}${suffix}`;
-      if (value.length - (end - start) + replacement.length > input.maxLength) {
-        return false;
+  finishReading(reading) {
+    if (this.reading !== reading) return;
+    this.reading = null;
+    this.paintReading(reading.id);
+  }
+
+  stopReading() {
+    const reading = this.reading;
+    if (!reading) return false;
+    reading.controller.abort();
+    this.finishReading(reading);
+    return true;
+  }
+
+  async readAloud(text, id = '') {
+    if (!canSpeak()) return;
+    const isCurrent = this.reading?.id === id;
+    if (isCurrent) return void this.stopReading();
+    const value = text.trim();
+    if (!value) return;
+    this.stopReading();
+    const controller = new AbortController();
+    const reading = { id, controller };
+    this.reading = reading;
+    this.paintReading(id);
+    const { signal } = controller;
+    try {
+      await speak(
+        value,
+        this.settings.appearance.settings.speechLanguage,
+        signal,
+      );
+    } catch (error) {
+      if (!signal.aborted) {
+        this.showNotification(speechMessage(error), 'warning');
       }
-      input.setRangeText(replacement, start, end, 'end');
-      this.saveDraft();
-      return true;
-    };
-    const dialog = openTranscript({ source, insert });
-    dialog.addEventListener('close', () => {
-      if (chat === this.chat && !this.contactState(chat)) input.focus();
+    } finally {
+      this.finishReading(reading);
+    }
+  }
+
+  transcriptOf(file, load) {
+    if (!isSpeechMedia(file) || !canTranscribe()) return null;
+    const toggle = button('');
+    toggle.classList.add('speech-tool');
+    toggle.append(createIcon('transcript'));
+    const output = element('p', 'speech-transcript');
+    bindTranscript(toggle, output, {
+      name: file.name,
+      load,
+      language: () => this.settings.appearance.settings.dictationLanguage,
+      prepare: () => {
+        if (this.composerMedia.firstElementChild) {
+          this.showNotification('Finish or cancel the recording first');
+          return false;
+        }
+        this.cancelDictation();
+        return true;
+      },
     });
+    return { toggle, output };
+  }
+
+  openComposerMedia(open) {
+    const host = this.composerMedia;
+    const active = host.firstElementChild;
+    if (active) return void active.focus({ preventScroll: true });
+    this.cancelDictation();
+    stopTranscription();
+    this.media.close();
+    this.stopReading();
+    this.closeComposerMedia = open(host);
+  }
+
+  paintDictation(status = '') {
+    const listening = Boolean(this.dictation);
+    this.speechInput.setAttribute('aria-pressed', String(listening));
+    this.speechInput.title = listening ? 'Stop dictation' : 'Start dictation';
+    this.speechInput.replaceChildren(
+      createIcon(listening ? 'stop' : 'transcript'),
+    );
+    this.dictationStatus.textContent = status;
+  }
+
+  cancelDictation() {
+    if (!this.dictation) return false;
+    this.dictation.controller.abort();
+    this.dictation = null;
+    this.paintDictation();
+    return true;
+  }
+
+  closeSpeechTools() {
+    this.closeComposerMedia();
+    this.cancelDictation();
+    stopTranscription();
+  }
+
+  async dictate() {
+    if (this.dictation) {
+      this.dictation.stop();
+      this.dictationStatus.textContent = 'Finishing dictation…';
+      return;
+    }
+    if (this.contactState(this.chat)) return;
+    const recording = this.composerMedia.firstElementChild;
+    if (recording) return void recording.focus({ preventScroll: true });
+    stopTranscription();
+    this.media.close();
+    this.stopReading();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const { dictationLanguage } = this.settings.appearance.settings;
+    const language = dictationLanguage || defaultLanguage();
+    const { result, stop } = recognize({ language, signal });
+    const session = { controller, stop };
+    this.dictation = session;
+    this.paintDictation('Listening…');
+    try {
+      const text = await result;
+      if (this.dictation !== session) return;
+      if (text) {
+        this.insertDictation(text);
+      } else {
+        this.showNotification(
+          'The recognizer could not turn your dictation into text',
+        );
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        this.showNotification(speechMessage(error), 'warning');
+      }
+    } finally {
+      if (this.dictation === session) {
+        this.dictation = null;
+        this.paintDictation();
+      }
+    }
+  }
+
+  insertDictation(text) {
+    const input = this.messageInput;
+    const { value, selectionStart: start, selectionEnd: end } = input;
+    const prefix = /\S/.test(value[start - 1] ?? '') ? ' ' : '';
+    const suffix = /\S/.test(value[end] ?? '') ? ' ' : '';
+    const replacement = `${prefix}${text}${suffix}`;
+    if (value.length - (end - start) + replacement.length > input.maxLength) {
+      this.showNotification(
+        'The dictation cannot fit in this draft',
+        'warning',
+      );
+      return;
+    }
+    input.setRangeText(replacement, start, end, 'end');
+    this.saveDraft();
+    input.focus();
   }
 
   downloadFile(id) {
@@ -4730,6 +5039,7 @@ class ChatApplication extends Application {
     this.requestBar.classList.toggle('hidden', !state);
     const key = `${this.chat}/${state}`;
     if (key === this.requestPaint) return;
+    if (state) this.closeSpeechTools();
     this.requestPaint = key;
     const peer = this.peerOf(this.chat);
     const text = {
@@ -4777,16 +5087,33 @@ class ChatApplication extends Application {
   }
 
   openNote(kind) {
-    if (this.noteDialog || this.contactState(this.chat)) return;
+    if (this.contactState(this.chat)) return;
     const { chat } = this;
-    this.noteDialog = captureNote(kind, (file, data) => {
-      this.noteInfo.set(file, data);
+    const accept = (file, data, transcription, controller) => {
+      const note = {
+        data,
+        controller,
+        mode: 'audio',
+        transcript: '',
+        status: '',
+      };
+      if (transcription) note.status = 'Transcribing…';
+      this.noteInfo.set(file, note);
       this.addFiles([file], chat);
-    });
-    this.noteDialog.addEventListener('close', () => {
-      this.noteDialog = null;
-      this.messageInput.focus();
-    });
+      transcription?.then(({ text, status }) => {
+        note.controller = null;
+        note.transcript = text;
+        note.status = status;
+        this.noteViews.get(file)?.();
+      });
+    };
+    const trigger = kind === 'voice' ? this.voiceBtn : this.videoNoteBtn;
+    const combined = kind === 'voice' && canRecognizeTrack();
+    const { dictationLanguage } = this.settings.appearance.settings;
+    const language = combined ? dictationLanguage || defaultLanguage() : '';
+    const notice = (message) => this.showNotification(message, 'warning');
+    const options = { accept, trigger, language, notice };
+    this.openComposerMedia((host) => captureNote(host, kind, options));
   }
 
   saveMessage(id) {
@@ -5348,6 +5675,7 @@ class ChatApplication extends Application {
       afterPop: (run) => this.afterPop(run),
       mounted: (mode) => {
         if (mode === 'mini') return;
+        this.closeSpeechTools();
         this.closeSettings();
         this.closeRecordings();
       },
@@ -5369,6 +5697,7 @@ class ChatApplication extends Application {
       changed: () => this.scheduleRender(),
       search: () => this.toggleSearch(),
       closeSearch: () => this.closeSearch(),
+      hideChat: () => this.closeSpeechTools(),
       isSearching: () => this.isSearching(),
       fail: (error) => this.report(error),
       notice: (text, region) => this.showNotification(text, 'warning', region),

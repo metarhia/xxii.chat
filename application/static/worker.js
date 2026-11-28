@@ -31,7 +31,7 @@ const ASSETS = [
   '/chat-contacts.js',
   '/chat-media.js',
   '/speech.js',
-  '/speech-dialog.js',
+  '/speech-controls.js',
   '/replies.js',
   '/mesh.js',
   '/call.js',

@@ -37,6 +37,32 @@ const openCollection = (title, build) => {
   return dialog;
 };
 
+const openInline = (host, title, build, trigger) => {
+  let panel = element('section', 'inline-media');
+  panel.setAttribute('aria-label', title);
+  panel.tabIndex = -1;
+  panel.append(element('strong', '', title));
+  let opener = trigger;
+  let release;
+  const close = (restoreFocus = false) => {
+    if (!panel) return false;
+    release();
+    release = null;
+    panel.remove();
+    panel = null;
+    opener?.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) opener?.focus({ preventScroll: true });
+    opener = null;
+    return true;
+  };
+  release = build(panel, close);
+  host.append(panel);
+  opener?.setAttribute('aria-expanded', 'true');
+  const focus = panel.querySelector('[autofocus]') ?? panel;
+  focus.focus();
+  return close;
+};
+
 const filteredCollection = (body, groups, empty) => {
   const bar = element('div', 'collection-toolbar');
   const search = element('input');
@@ -67,4 +93,4 @@ const filteredCollection = (body, groups, empty) => {
   return render;
 };
 
-export { element, button, openCollection, filteredCollection };
+export { element, button, openCollection, openInline, filteredCollection };

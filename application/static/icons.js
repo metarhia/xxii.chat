@@ -128,6 +128,7 @@ const ICONS = {
   },
   play: { fills: ['M5 2.8v10.4l8.5-5.2z'] },
   pause: { fills: ['M4 3h3v10H4zM9 3h3v10H9z'] },
+  stop: { fills: ['M4 4h8v8H4z'] },
   undo: { paths: ['M7 3 3 6.5 7 10M3 6.5h6a3.75 3.75 0 0 1 0 7.5H7'] },
   redo: { paths: ['m9 3 4 3.5L9 10m4-3.5H7a3.75 3.75 0 0 0 0 7.5h2'] },
   fit: { paths: ['M2 3v10M14 3v10M4.5 8h7m-5-2-2 2 2 2m3-4 2 2-2 2'] },
