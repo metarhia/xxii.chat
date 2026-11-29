@@ -26,7 +26,7 @@ import { REACTION_SHOW_MS, isReaction } from './call-hands.js';
 import { orderOf, rosterOf, createLimiter } from './call-hands.js';
 import { takeReaction, createAutoLower, stepAutoLower } from './call-hands.js';
 import { shortcutOf, isTalkKey, createTalk, stepTalk } from './call-keys.js';
-import { fillDevice } from './call-preferences.js';
+import { fillDevice } from './settings-call-fields.js';
 import { CallControls, createSharing } from './call-controls.js';
 import { pipSupported, PIP_MISSING } from './call-controls.js';
 import { createIconButton, paintIconToggle } from './call-controls.js';

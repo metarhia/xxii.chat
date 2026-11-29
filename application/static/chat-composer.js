@@ -8,7 +8,140 @@ import {
   transcriptLanguagePicker,
 } from './speech-controls.js';
 import { withTranscript } from './speech-controls.js';
-import { button, cloneTemplate, element, formatSize } from './view.js';
+import {
+  button,
+  cloneTemplate,
+  element,
+  formatSize,
+  resizeInput,
+  emit,
+} from './view.js';
+
+const markup = `
+<form id="composer" class="composer">
+  <div id="reply-bar" class="reply-bar hidden">
+    <button
+      id="reply-target"
+      data-composer-action="reply"
+      class="reply-target"
+      type="button"
+      title="Show the message"
+    >
+      <span class="quote-mark" aria-hidden="true">“</span>
+      <span class="reply-label"
+        ><span class="reply-prefix">reply to</span>
+        <span class="reply-author"></span
+      ></span>
+      <span class="reply-text"></span>
+      <span class="reply-with-quote hidden">with quote</span>
+    </button>
+    <button
+      id="reply-cancel"
+      data-composer-action="cancel-reply"
+      class="link-btn"
+      type="button"
+      title="Cancel reply (Esc)"
+      aria-label="Cancel reply"
+    >
+      ×
+    </button>
+  </div>
+  <div id="pending-files" class="pending-files hidden"></div>
+  <span
+    id="dictation-status"
+    class="dictation-status"
+    role="status"
+  ></span>
+  <textarea
+    id="message-input"
+    rows="1"
+    enterkeyhint="send"
+    placeholder="new message to !general"
+  ></textarea>
+  <div id="composer-media" class="composer-media"></div>
+  <div class="composer-bar">
+    <div class="composer-tools">
+      <button
+        id="attach-btn"
+        class="link-btn"
+        type="button"
+        data-composer-action="attach"
+      >
+        attach
+      </button>
+      <input id="file-input" type="file" multiple hidden />
+      <button
+        id="voice-note"
+        data-composer-action="voice"
+        class="link-btn"
+        type="button"
+        title="Record voice message"
+        aria-label="Record voice message"
+        aria-controls="composer-media"
+        aria-expanded="false"
+      >
+        🎙
+      </button>
+      <button
+        id="video-note"
+        data-composer-action="circle"
+        class="link-btn"
+        type="button"
+        title="Record video message"
+        aria-label="Record video message"
+        aria-controls="composer-media"
+        aria-expanded="false"
+      >
+        ◉
+      </button>
+      <button
+        id="speech-input"
+        data-composer-action="dictate"
+        class="link-btn speech-tool"
+        type="button"
+        title="Start dictation"
+        aria-label="Dictation"
+        aria-pressed="false"
+        hidden
+      ></button>
+      <button
+        id="speech-output"
+        data-composer-action="read"
+        class="link-btn speech-tool read-aloud"
+        type="button"
+        title="Read aloud"
+        aria-label="Read aloud"
+        aria-pressed="false"
+        hidden
+      ></button>
+      <button
+        id="mention-btn"
+        data-composer-action="mention"
+        class="link-btn"
+        type="button"
+        title="Mention someone"
+        aria-label="Mention someone"
+      >
+        #
+      </button>
+      <button
+        id="emoji-btn"
+        class="link-btn"
+        type="button"
+        data-composer-action="emoji"
+      >
+        emoji
+      </button>
+      <span id="composer-info" class="composer-info"></span>
+    </div>
+    <span class="shortcuts"
+      ><kbd>Ctrl K</kbd> jump <kbd>↑</kbd> select
+      <kbd>Esc</kbd> sidebar</span
+    >
+    <button id="send-btn" class="send" type="submit">send</button>
+  </div>
+</form>
+`;
 
 const pendingFileTemplate = document.createElement('template');
 pendingFileTemplate.innerHTML = `
@@ -45,39 +178,95 @@ const bindSendKey = (input, accepts, submit, signal) => {
 class ChatComposer extends globalThis.HTMLElement {
   #controls = null;
   #pending = null;
+  #lifetime = null;
   #noteViews = new WeakMap();
 
-  get controls() {
-    return this.#controls;
+  connectedCallback() {
+    if (this.#lifetime) return;
+    if (!this.#controls) this.#mount();
+    this.#lifetime = new AbortController();
+    this.#bind(this.#lifetime.signal);
   }
 
-  connectedCallback() {
-    if (this.#controls) return;
-    const byId = (id) => this.querySelector(`#${id}`);
-    const replyBar = byId('reply-bar');
+  disconnectedCallback() {
+    this.#lifetime?.abort();
+    this.#lifetime = null;
+  }
+
+  #mount() {
+    this.innerHTML = markup;
+    const find = (name) => this.querySelector(`#${name}`);
+    const replyBar = find('reply-bar');
     this.#controls = {
-      form: byId('composer'),
-      input: byId('message-input'),
-      media: byId('composer-media'),
-      speechInput: byId('speech-input'),
-      speechOutput: byId('speech-output'),
-      dictationStatus: byId('dictation-status'),
-      voiceBtn: byId('voice-note'),
-      videoNoteBtn: byId('video-note'),
-      mentionBtn: byId('mention-btn'),
-      emojiBtn: byId('emoji-btn'),
-      info: byId('composer-info'),
-      files: byId('file-input'),
-      pendingList: byId('pending-files'),
+      form: find('composer'),
+      input: find('message-input'),
+      media: find('composer-media'),
+      speechInput: find('speech-input'),
+      speechOutput: find('speech-output'),
+      dictationStatus: find('dictation-status'),
+      voiceBtn: find('voice-note'),
+      videoNoteBtn: find('video-note'),
+      info: find('composer-info'),
+      files: find('file-input'),
+      pendingList: find('pending-files'),
       replyBar,
-      replyTarget: byId('reply-target'),
       replyPrefix: replyBar.querySelector('.reply-prefix'),
       replyAuthor: replyBar.querySelector('.reply-author'),
       replyText: replyBar.querySelector('.reply-text'),
       replyWithQuote: replyBar.querySelector('.reply-with-quote'),
     };
     this.#setupSpeech();
-    this.#bind();
+  }
+
+  get input() {
+    return this.#controls.input;
+  }
+
+  get mediaHost() {
+    return this.#controls.media;
+  }
+
+  get readButton() {
+    return this.#controls.speechOutput;
+  }
+
+  noteButton(kind) {
+    return kind === 'voice'
+      ? this.#controls.voiceBtn
+      : this.#controls.videoNoteBtn;
+  }
+
+  set unavailable(value) {
+    this.#controls.form.classList.toggle('hidden', value);
+  }
+
+  resize() {
+    resizeInput(this.input);
+  }
+
+  paint({ placeholder, maxLength, info, reply }) {
+    const controls = this.#controls;
+    controls.input.placeholder = placeholder;
+    controls.input.maxLength = maxLength;
+    controls.info.textContent = info;
+    controls.replyBar.classList.toggle('hidden', !reply);
+    if (!reply) return;
+    controls.replyPrefix.textContent = reply.prefix;
+    controls.replyAuthor.textContent = reply.author;
+    controls.replyText.textContent = reply.text;
+    controls.replyWithQuote.classList.toggle('hidden', !reply.hasQuote);
+  }
+
+  paintDictation(listening, status) {
+    const { speechInput } = this.#controls;
+    speechInput.setAttribute('aria-pressed', String(listening));
+    speechInput.title = listening ? 'Stop dictation' : 'Start dictation';
+    speechInput.replaceChildren(createIcon(listening ? 'stop' : 'transcript'));
+    this.dictationStatus = status;
+  }
+
+  set dictationStatus(text) {
+    this.#controls.dictationStatus.textContent = text;
   }
 
   configurePending(renderers) {
@@ -177,31 +366,37 @@ class ChatComposer extends globalThis.HTMLElement {
     speechOutput.append(createIcon('speaker'));
   }
 
-  #bind() {
+  #bind(signal) {
     const { form, input, files, pendingList } = this.#controls;
-    for (const button of form.querySelectorAll('[data-composer-action]')) {
-      button.onclick = () => this.#act(button.dataset.composerAction);
-    }
-    form.addEventListener('submit', (event) => {
+    const listen = (node, type, handler) => {
+      node.addEventListener(type, handler, { signal });
+    };
+    listen(form, 'click', (event) => {
+      if (event.defaultPrevented) return;
+      const control = event.target.closest('[data-composer-action]');
+      if (control) this.#act(control);
+    });
+    listen(form, 'submit', (event) => {
       event.preventDefault();
       this.#emit('submit');
     });
-    input.addEventListener('keydown', (event) => formatKey(event, input));
+    listen(input, 'keydown', (event) => formatKey(event, input));
     bindSendKey(
       input,
       (event) => this.acceptsEnter?.(event),
       () => this.#emit('submit'),
+      signal,
     );
-    input.addEventListener('input', () => this.#emit('draft'));
-    input.addEventListener('focus', () => this.#emit('focus'));
-    input.addEventListener('paste', ({ clipboardData }) => {
+    listen(input, 'input', () => this.#emit('draft'));
+    listen(input, 'focus', () => this.#emit('focus'));
+    listen(input, 'paste', ({ clipboardData }) => {
       if (clipboardData?.files.length) this.#emit('files', clipboardData.files);
     });
-    files.addEventListener('change', () => {
+    listen(files, 'change', () => {
       this.#emit('files', files.files);
       files.value = '';
     });
-    pendingList.addEventListener('click', ({ target }) => {
+    listen(pendingList, 'click', ({ target }) => {
       const button = target.closest('.remove-file, .pending-voice-format');
       if (!button) return;
       const action = button.matches('.remove-file')
@@ -211,26 +406,20 @@ class ChatComposer extends globalThis.HTMLElement {
     });
   }
 
-  #act(action) {
+  #act(control) {
+    const { composerAction: action } = control.dataset;
     if (action === 'attach') return void this.#controls.files.click();
     if (action === 'read') {
       const { value, selectionStart, selectionEnd } = this.#controls.input;
       const selected = value.slice(selectionStart, selectionEnd);
       this.#emit(action, selected || value);
     } else {
-      this.#emit(action);
+      this.#emit(action, action === 'emoji' ? control : undefined);
     }
   }
 
   #emit(action, value, cancelable = false) {
-    return this.dispatchEvent(
-      new globalThis.CustomEvent('xxii-composer-action', {
-        detail: { action, value },
-        bubbles: true,
-        composed: true,
-        cancelable,
-      }),
-    );
+    return emit(this, 'xxii-composer-action', { action, value }, cancelable);
   }
 }
 

@@ -72,8 +72,9 @@ test(
     const browser = await harness.launch(t, harness.MEDIA_FLAGS);
     const tab = await openTab(browser);
     await tab.run(`
-    app.usernameInput.value = 'Editor';
-    app.syncUsername();
+    const input = document.querySelector('#username-input');
+      input.value = 'Editor';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
     const { formatOf } = await import('/recorder.js');
     const format = formatOf((type) => MediaRecorder.isTypeSupported(type));
     window.fixtureExtension = format.extension;

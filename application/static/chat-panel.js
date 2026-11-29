@@ -17,15 +17,43 @@ rows.innerHTML = `
   </li>
 `;
 
+const panel = document.createElement('template');
+panel.innerHTML = `
+  <header class="panel-header">
+    <span id="panel-title" class="panel-title">Members</span>
+    <span id="panel-meta" class="panel-meta muted" hidden></span>
+    <button
+      id="panel-close-btn"
+      class="link-btn panel-close"
+      type="button"
+      title="Close panel (Esc)"
+      aria-label="Close panel"
+    >
+      ×
+    </button>
+  </header>
+  <section class="panel-body" data-panel="pins">
+    <div id="pin-list" class="pin-list"></div>
+  </section>
+  <section class="panel-body" data-panel="members">
+    <ul id="member-list" class="member-list"></ul>
+  </section>
+  <section class="panel-body capture-panel" data-panel="capture"></section>
+  <footer class="panel-bar"></footer>
+`;
+
 class ChatPanel extends globalThis.HTMLElement {
   #heading = null;
   #pins = null;
   #members = null;
 
   connectedCallback() {
-    this.#heading ??= this.querySelector('#panel-title');
-    this.#pins ??= this.querySelector('#pin-list');
-    this.#members ??= this.querySelector('#member-list');
+    if (!this.#heading) {
+      this.append(panel.content.cloneNode(true));
+      this.#heading = this.querySelector('#panel-title');
+      this.#pins = this.querySelector('#pin-list');
+      this.#members = this.querySelector('#member-list');
+    }
     this.addEventListener('click', this.#click);
   }
 
@@ -35,6 +63,10 @@ class ChatPanel extends globalThis.HTMLElement {
 
   set heading(text) {
     this.#heading.textContent = text;
+  }
+
+  get capturePanel() {
+    return this.querySelector('.capture-panel');
   }
 
   focusClose() {

@@ -1,27 +1,5 @@
 import type { Attachment, TranscriptControls } from './chat-timeline.js';
 
-interface ComposerControls {
-  form: HTMLFormElement;
-  input: HTMLTextAreaElement;
-  media: HTMLElement;
-  speechInput: HTMLButtonElement;
-  speechOutput: HTMLButtonElement;
-  dictationStatus: HTMLElement;
-  voiceBtn: HTMLButtonElement;
-  videoNoteBtn: HTMLButtonElement;
-  mentionBtn: HTMLButtonElement;
-  emojiBtn: HTMLButtonElement;
-  info: HTMLElement;
-  files: HTMLInputElement;
-  pendingList: HTMLElement;
-  replyBar: HTMLElement;
-  replyTarget: HTMLButtonElement;
-  replyPrefix: HTMLElement;
-  replyAuthor: HTMLElement;
-  replyText: HTMLElement;
-  replyWithQuote: HTMLElement;
-}
-
 interface PendingNote {
   mode: 'audio' | 'text';
   data: Pick<Attachment, 'presentation' | 'waveform'>;
@@ -44,11 +22,11 @@ type ComposerAction =
   | { action: 'remove-file' | 'voice-format'; value: number }
   | { action: 'retry-voice'; value: { file: File; language: string } }
   | { action: 'read'; value: string }
+  | { action: 'emoji'; value: HTMLButtonElement }
   | {
       action:
         | 'reply'
         | 'cancel-reply'
-        | 'emoji'
         | 'voice'
         | 'circle'
         | 'mention'
@@ -60,7 +38,25 @@ type ComposerAction =
     };
 
 interface ChatComposer extends HTMLElement {
-  readonly controls: ComposerControls;
+  readonly input: HTMLTextAreaElement;
+  readonly mediaHost: HTMLElement;
+  readonly readButton: HTMLButtonElement;
+  noteButton(kind: 'voice' | 'circle'): HTMLButtonElement;
+  set unavailable(value: boolean);
+  resize(): void;
+  paint(view: {
+    placeholder: string;
+    maxLength: number;
+    info: string;
+    reply: {
+      prefix: string;
+      author: string;
+      text: string;
+      hasQuote: boolean;
+    } | null;
+  }): void;
+  paintDictation(listening: boolean, status: string): void;
+  set dictationStatus(text: string);
   acceptsEnter?: (event: KeyboardEvent) => boolean;
   configurePending(renderers: PendingRenderers): void;
   paintPending(files: { file: File; note?: PendingNote }[]): void;

@@ -1,0 +1,35 @@
+import { CHAT_SHORTCUTS, localKeys } from './chat-keys.js';
+import { helpOf } from './call-keys.js';
+import { element as create } from './view.js';
+
+const markup = `
+<h3 class="settings-group">CHAT</h3>
+<dl id="keys-chat" class="settings-keys"></dl>
+<h3 class="settings-group">CALL</h3>
+<dl id="keys-call" class="settings-keys"></dl>
+`;
+
+const createKeyRow = ({ keys, label }) => {
+  const row = create('div', 'row');
+  row.append(create('dt', 'row-label', label));
+  const value = create('dd', 'row-keys');
+  value.append(create('kbd', '', localKeys(keys)));
+  row.append(value);
+  return row;
+};
+
+class SettingsShortcuts extends globalThis.HTMLElement {
+  #mounted = false;
+
+  connectedCallback() {
+    if (this.#mounted) return;
+    this.#mounted = true;
+    this.innerHTML = markup;
+    this.querySelector('#keys-chat').append(
+      ...CHAT_SHORTCUTS.map(createKeyRow),
+    );
+    this.querySelector('#keys-call').append(...helpOf().map(createKeyRow));
+  }
+}
+
+globalThis.customElements.define('xxii-settings-shortcuts', SettingsShortcuts);

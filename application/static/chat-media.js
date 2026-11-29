@@ -169,7 +169,8 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
     } else {
       body.append(time);
       setLabel('Cancel microphone request');
-      trigger.onclick = () => {
+      trigger.onclick = (event) => {
+        event.preventDefault();
         if (!recorder) close(true);
         else stopRecording();
       };

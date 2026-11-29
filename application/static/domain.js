@@ -20,7 +20,7 @@ import { isImage, storeFile, readFile, saveFile } from './files.js';
 import { readBlob, onFileStored } from './files.js';
 import { isVideoFile, importVideo } from './video-library.js';
 import { timeOf, dayKey, dayOf, plural } from './view.js';
-import { readSetting, writeSetting, resizeInput } from './view.js';
+import { readSetting, writeSetting } from './view.js';
 import { readMap, writeMap } from './view.js';
 import { isEditable, isReducedMotion } from './view.js';
 import { parseMarkdown, plainOf } from './markdown.js';
@@ -57,7 +57,7 @@ import { SoloCapture } from './capture.js';
 import { SettingsView } from './settings.js';
 import { MessageNotices } from './message-notice.js';
 import './recordings-screen.js';
-import { ProfilePhoto } from './profile-row.js';
+import './profile-row.js';
 import { AVATAR_KEY } from './avatar.js';
 import { isAvatar, readMentionTargets } from './chat.js';
 import { linkOf, summaryOf } from './settings-about.js';
@@ -595,20 +595,6 @@ const scrollBehavior = () => (isReducedMotion() ? 'auto' : 'smooth');
 
 const isItem = (element) => element?.matches?.(ITEMS) === true;
 
-const createIceRow = (server, index) => {
-  const row = document.createElement('li');
-  row.className = 'ice-server';
-  const url = document.createElement('span');
-  url.textContent = server.url;
-  const remove = document.createElement('button');
-  remove.type = 'button';
-  remove.className = 'link-btn';
-  remove.dataset.index = `${index}`;
-  remove.textContent = 'remove';
-  row.append(url, remove);
-  return row;
-};
-
 class ChatApplication extends Application {
   constructor(config = {}) {
     super(config);
@@ -730,14 +716,18 @@ class ChatApplication extends Application {
     seed(this.replica);
     const isSidebarHidden = readSetting(SIDEBAR_KEY, '') === 'hidden';
     this.app.classList.toggle('sidebar-hidden', isSidebarHidden);
-    this.usernameInput.value = this.username;
-    const view = document.getElementById('settings-view');
+    this.settingsScreen.pages.profile.nick = this.username;
     this.preferences = new CallPreferences(
-      view,
+      this.settingsScreen,
       () => this.callStage,
       (text) => this.showNotification(text, 'warning'),
     );
-    this.settings = new SettingsView(view, this.settingsHooks());
+    this.settings = new SettingsView(
+      this.app,
+      this.settingsScreen,
+      this.settingsNav,
+      this.settingsHooks(),
+    );
     const library = this.recordingsView;
     library.addEventListener('xxii-recordings-capture', () => {
       this.openCapture('');
@@ -776,19 +766,16 @@ class ChatApplication extends Application {
     this.app = document.querySelector('.app');
     this.sidebar = byId('sidebar');
     this.isCheckingVersion = false;
-    this.aboutDot = byId('about-dot');
     this.profileRow = this.sidebar.querySelector('xxii-profile-row');
-    const settings = byId('settings-view');
-    const profile = settings.querySelector('[data-page="profile"]');
-    this.profilePhoto = new ProfilePhoto(profile, (avatar) =>
-      this.setAvatar(avatar),
-    );
-    this.capturePanel = document.querySelector('.capture-panel');
-    this.usernameInput = byId('username-input');
+    this.settingsScreen = document.querySelector('xxii-settings');
+    this.settingsNav = this.sidebar.querySelector('xxii-settings-nav');
+    this.panelView = byId('panel');
+    this.capturePanel = this.panelView.capturePanel;
     this.header = document.querySelector('xxii-chat-header');
     this.toast = document.querySelector('xxii-toast');
     this.chatView = byId('chat-view');
-    this.chatMessages = byId('chat-messages');
+    this.chatScroll = this.chatView.querySelector('xxii-chat-scroll');
+    this.chatMessages = this.chatScroll.messages;
     this.messageList = byId('message-list');
     this.messageList.configure({
       votingFor: (record, blocks, results) =>
@@ -803,37 +790,10 @@ class ChatApplication extends Application {
         return url;
       },
     });
-    this.chatScroll = this.chatView.querySelector('xxii-chat-scroll');
     this.composerView = document.querySelector('xxii-chat-composer');
-    const composer = this.composerView.controls;
-    this.composer = composer.form;
-    this.composerMedia = composer.media;
-    this.speechInput = composer.speechInput;
-    this.speechOutput = composer.speechOutput;
-    this.dictationStatus = composer.dictationStatus;
     this.requestBar = this.chatView.querySelector('xxii-contact-request');
-    this.voiceBtn = composer.voiceBtn;
-    this.videoNoteBtn = composer.videoNoteBtn;
-    this.mentionBtn = composer.mentionBtn;
-    this.emojiBtn = composer.emojiBtn;
-    this.messageInput = composer.input;
-    this.composerInfo = composer.info;
-    this.replyBar = composer.replyBar;
-    this.replyTarget = composer.replyTarget;
-    this.replyPrefix = composer.replyPrefix;
-    this.replyAuthor = composer.replyAuthor;
-    this.replyText = composer.replyText;
-    this.replyWithQuote = composer.replyWithQuote;
     this.selectionBar = byId('selection-bar');
     this.pickBar = this.chatView.querySelector('xxii-pick-bar');
-    this.panelView = byId('panel');
-    this.icePublicStun = byId('ice-public-stun');
-    this.iceForceRelay = byId('ice-force-relay');
-    this.iceForm = byId('ice-form');
-    this.iceUrl = byId('ice-url');
-    this.iceUsername = byId('ice-username');
-    this.iceCredential = byId('ice-credential');
-    this.iceServers = byId('ice-servers');
     this.palette = document.querySelector('xxii-emoji-palette');
     this.backdrop = byId('backdrop');
     this.menuElement = byId('menu');
@@ -877,7 +837,7 @@ class ChatApplication extends Application {
     const actions = {
       reply: () => this.revealMessage(this.targetId()),
       'cancel-reply': () => this.cancelReply(),
-      emoji: () => this.palette.open(this.emojiBtn),
+      emoji: (anchor) => this.palette.open(anchor),
       voice: () => this.openNote('voice'),
       circle: () => this.openNote('circle'),
       mention: () => this.pickMention(),
@@ -965,14 +925,30 @@ class ChatApplication extends Application {
     if (action === 'block') this.toggleBlock(peer);
   }
 
-  setupEvents() {
-    const onSubmit = (form, action) => {
-      form.addEventListener('submit', (event) => {
+  setupSettingsEvents() {
+    const { profile, network } = this.settingsScreen.pages;
+    profile.addEventListener('xxii-settings-nick', ({ detail }) => {
+      this.syncUsername(detail);
+    });
+    profile.addEventListener('xxii-settings-avatar', (event) => {
+      try {
+        this.setAvatar(event.detail);
+      } catch {
         event.preventDefault();
-        action();
-      });
-    };
+      }
+    });
+    network.addEventListener('xxii-network-flags', ({ detail }) => {
+      this.saveIceFlags(detail);
+    });
+    network.addEventListener('xxii-network-add', (event) => {
+      if (!this.addIceServer(event.detail)) event.preventDefault();
+    });
+    network.addEventListener('xxii-network-remove', ({ detail }) => {
+      this.removeIceServer(detail);
+    });
+  }
 
+  setupEvents() {
     this.setupComposer();
     this.setupChatBars();
     this.profileRow.addEventListener('xxii-profile-version', () =>
@@ -984,14 +960,7 @@ class ChatApplication extends Application {
     this.profileRow.addEventListener('xxii-profile-recordings', () =>
       this.openLibrary(),
     );
-    this.icePublicStun.addEventListener('change', () => this.saveIceFlags());
-    this.iceForceRelay.addEventListener('change', () => this.saveIceFlags());
-    onSubmit(this.iceForm, () => this.addIceServer());
-    this.iceServers.addEventListener('click', (event) => {
-      const button = event.target.closest('button');
-      if (!button) return;
-      this.removeIceServer(Number(button.dataset.index));
-    });
+    this.setupSettingsEvents();
     this.panelView.addEventListener('xxii-panel-close', () =>
       this.closePanel(),
     );
@@ -1075,11 +1044,6 @@ class ChatApplication extends Application {
     this.panelView.addEventListener('xxii-panel-pin', ({ detail }) =>
       this.handlePin(detail),
     );
-    this.usernameInput.addEventListener('blur', () => this.syncUsername());
-    this.usernameInput.addEventListener('change', () => this.syncUsername());
-    this.usernameInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') this.syncUsername();
-    });
     document.addEventListener('keydown', (event) => this.handleKey(event));
     document.addEventListener(
       'pointerdown',
@@ -1899,21 +1863,21 @@ class ChatApplication extends Application {
     const to = recipient?.nick || root?.nick;
     const noun = isPostMode ? 'post' : 'message';
     const target = to ? `reply to ${to}` : `new ${noun} to ${this.chatName()}`;
-    this.messageInput.placeholder = target;
-    this.messageInput.maxLength = isPostMode ? TEXT_LENGTH : MAX_LENGTH;
     const nick = this.username ? `@${this.username}` : 'set your nick first';
     const hint = isPostMode ? ', first line is the title, Ctrl+Enter' : '';
     const keys = this.callStage?.inCall ? ' · Ctrl D mic · Ctrl E camera' : '';
-    this.composerInfo.textContent = `${nick}${hint}${keys}`;
-    this.replyBar.classList.toggle('hidden', !quote);
-    if (!quote) return;
-    const inThread = this.threads.items(this.view).includes(quote.id);
-    const prefix = inThread ? '↩ to thread:' : 'reply to';
-    this.replyPrefix.textContent = prefix;
-    this.replyAuthor.textContent = quote.nick;
-    this.replyText.textContent = quote.text;
-    const hasQuote = this.fragments.has(this.chat);
-    this.replyWithQuote.classList.toggle('hidden', !hasQuote);
+    const inThread = quote && this.threads.items(this.view).includes(quote.id);
+    this.composerView.paint({
+      placeholder: target,
+      maxLength: isPostMode ? TEXT_LENGTH : MAX_LENGTH,
+      info: `${nick}${hint}${keys}`,
+      reply: quote && {
+        prefix: inThread ? '↩ to thread:' : 'reply to',
+        author: quote.nick,
+        text: quote.text,
+        hasQuote: this.fragments.has(this.chat),
+      },
+    });
   }
 
   votingFor(record, blocks, results) {
@@ -2357,7 +2321,7 @@ class ChatApplication extends Application {
     this.settings.hide();
     this.paintSettingsButton();
     this.chatMessages.scrollTop = this.viewScroll;
-    if (!matchMedia(COARSE).matches) this.messageInput.focus();
+    if (!matchMedia(COARSE).matches) this.composerView.input.focus();
   }
 
   openLibrary() {
@@ -2391,7 +2355,7 @@ class ChatApplication extends Application {
     this.recordings.close();
     this.renderRecordingsState();
     this.chatMessages.scrollTop = this.viewScroll;
-    if (!matchMedia(COARSE).matches) this.messageInput.focus();
+    if (!matchMedia(COARSE).matches) this.composerView.input.focus();
   }
 
   renderRecordingsState() {
@@ -2658,11 +2622,7 @@ class ChatApplication extends Application {
   }
 
   renderIce() {
-    const settings = readIce(localStorage);
-    this.icePublicStun.checked = settings.publicStun;
-    this.iceForceRelay.checked = settings.forceRelay;
-    const rows = settings.servers.map(createIceRow);
-    this.iceServers.replaceChildren(...rows);
+    this.settingsScreen.pages.network.settings = readIce(localStorage);
   }
 
   commitIce(settings) {
@@ -2675,29 +2635,19 @@ class ChatApplication extends Application {
     return saved;
   }
 
-  saveIceFlags() {
+  saveIceFlags(flags) {
     const settings = readIce(localStorage);
-    const publicStun = this.icePublicStun.checked;
-    const forceRelay = this.iceForceRelay.checked;
-    this.commitIce({ ...settings, publicStun, forceRelay });
+    this.commitIce({ ...settings, ...flags });
   }
 
-  addIceServer() {
-    const url = this.iceUrl.value.trim();
-    if (!isIceUrl(url)) {
-      const text = 'Use a stun: or turn: URL';
-      return void this.showNotification(text, 'warning');
+  addIceServer(server) {
+    if (!isIceUrl(server.url)) {
+      this.showNotification('Use a stun: or turn: URL', 'warning');
+      return false;
     }
     const settings = readIce(localStorage);
-    const username = this.iceUsername.value;
-    const credential = this.iceCredential.value;
-    const server = { url, username, credential };
-    const servers = settings.servers.concat([server]);
-    const saved = this.commitIce({ ...settings, servers });
-    if (!saved) return;
-    this.iceUrl.value = '';
-    this.iceUsername.value = '';
-    this.iceCredential.value = '';
+    const servers = settings.servers.concat(server);
+    return this.commitIce({ ...settings, servers });
   }
 
   removeIceServer(index) {
@@ -2942,7 +2892,7 @@ class ChatApplication extends Application {
     if (isCard) return void this.openArticle(id);
     const isPlain = id === this.article && !this.selection && !fragment;
     this.setQuote(isPlain ? '' : id, fragment);
-    this.messageInput.focus();
+    this.composerView.input.focus();
   }
 
   startQuotedReply(id) {
@@ -3012,7 +2962,7 @@ class ChatApplication extends Application {
   selectById(id, scroll = true) {
     const item = this.itemOf(id);
     if (item) selectItem(item, scroll);
-    else this.messageInput.focus();
+    else this.composerView.input.focus();
   }
 
   selectLast() {
@@ -3024,7 +2974,7 @@ class ChatApplication extends Application {
   moveSelection(item, step) {
     const items = Array.from(this.messageList.querySelectorAll(ITEMS));
     const index = items.indexOf(item) + step;
-    if (index >= items.length) return void this.messageInput.focus();
+    if (index >= items.length) return void this.composerView.input.focus();
     if (index >= 0) return void selectItem(items[index]);
     if (!this.chatScroll.hasOlder) return;
     const { id } = item.dataset;
@@ -3035,7 +2985,7 @@ class ChatApplication extends Application {
 
   insertEmoji(emoji) {
     this.palette.close();
-    const input = this.messageInput;
+    const input = this.composerView.input;
     const position = input.selectionStart ?? input.value.length;
     const before = input.value.slice(0, position);
     const after = input.value.slice(position);
@@ -3063,8 +3013,8 @@ class ChatApplication extends Application {
       return;
     }
     const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
-    const isEmpty = this.messageInput.value === '';
-    const isComposer = event.target === this.messageInput;
+    const isEmpty = this.composerView.input.value === '';
+    const isComposer = event.target === this.composerView.input;
     const isUp = event.key === 'ArrowUp' && !hasModifier && !event.shiftKey;
     if (isComposer && isEmpty && isUp) {
       event.preventDefault();
@@ -3114,7 +3064,7 @@ class ChatApplication extends Application {
     const isOverlay = this.switcher.isOpen || this.menu.isOpen;
     const isTyping = isEditable(document.activeElement);
     if (!isPrintable || event.altKey || isOverlay || isTyping) return;
-    this.messageInput.focus();
+    this.composerView.input.focus();
   }
 
   closeTop() {
@@ -3138,7 +3088,9 @@ class ChatApplication extends Application {
     if (this.quotes.has(this.chat)) return void this.setQuote('');
     if (this.selection) return void this.closeThread();
     if (this.backTo) return void this.goBack();
-    if (isItem(document.activeElement)) return void this.messageInput.focus();
+    if (isItem(document.activeElement)) {
+      return void this.composerView.input.focus();
+    }
     if (this.article) return void this.closeArticle();
     if (this.panel && isNarrow()) return void this.closePanel();
     this.toggleSidebar();
@@ -3174,7 +3126,7 @@ class ChatApplication extends Application {
     this.restoreDraft();
     this.render();
     this.scrollToStart();
-    if (!matchMedia(COARSE).matches) this.messageInput.focus();
+    if (!matchMedia(COARSE).matches) this.composerView.input.focus();
   }
 
   scrollToStart() {
@@ -3608,8 +3560,8 @@ class ChatApplication extends Application {
     this.header.topic = null;
   }
 
-  syncUsername() {
-    const username = this.usernameInput.value.trim();
+  syncUsername(value = this.settingsScreen.pages.profile.nick) {
+    const username = value.trim();
     if (!username || username === this.username) return;
     this.username = username;
     writeSetting(NICK_KEY, username);
@@ -3629,7 +3581,7 @@ class ChatApplication extends Application {
 
   showUsername(username) {
     this.username = username;
-    this.usernameInput.value = username;
+    this.settingsScreen.pages.profile.nick = username;
     writeSetting(NICK_KEY, username);
     this.announce();
     this.scheduleRender();
@@ -3649,7 +3601,7 @@ class ChatApplication extends Application {
     if (this.username) return true;
     this.showNotification('Please enter your nick', 'warning');
     this.openSettings('profile');
-    this.afterPop(() => this.usernameInput.focus());
+    this.afterPop(() => this.settingsScreen.pages.profile.focusNick());
     return false;
   }
 
@@ -3663,7 +3615,7 @@ class ChatApplication extends Application {
   }
 
   saveDraft() {
-    const text = this.messageInput.value;
+    const text = this.composerView.input.value;
     this.trackNoteText(text);
     if (text) this.drafts.set(this.chat, text);
     else this.drafts.delete(this.chat);
@@ -3676,12 +3628,12 @@ class ChatApplication extends Application {
       else this.mentionDrafts.delete(this.chat);
       writeMap(MENTION_DRAFTS_KEY, this.mentionDrafts);
     }
-    resizeInput(this.messageInput);
+    this.composerView.resize();
   }
 
   restoreDraft() {
-    this.messageInput.value = this.drafts.get(this.chat) ?? '';
-    resizeInput(this.messageInput);
+    this.composerView.input.value = this.drafts.get(this.chat) ?? '';
+    this.composerView.resize();
     this.renderPending();
   }
 
@@ -3801,7 +3753,7 @@ class ChatApplication extends Application {
     this.pending.set(chat, pending);
     if (chat !== this.chat) return;
     this.renderPending();
-    this.messageInput.focus();
+    this.composerView.input.focus();
   }
 
   removeFile(index) {
@@ -3863,7 +3815,7 @@ class ChatApplication extends Application {
 
   switchNoteFormat(note, mode) {
     if (note.mode === mode || !note.transcript) return;
-    const input = this.messageInput;
+    const input = this.composerView.input;
     if (mode === 'audio') {
       this.removeNoteText(note);
     } else if (!note.textEdited) {
@@ -3891,7 +3843,7 @@ class ChatApplication extends Application {
     if (!note.insertion) return;
     const { start, text } = note.insertion;
     note.insertion = null;
-    const input = this.messageInput;
+    const input = this.composerView.input;
     const end = start + text.length;
     if (input.value.slice(start, end) !== text) {
       note.textEdited = true;
@@ -3906,7 +3858,7 @@ class ChatApplication extends Application {
   }
 
   async sendMessage() {
-    const content = this.messageInput.value.trim();
+    const content = this.composerView.input.value.trim();
     const { chat, selection } = this;
     const pending = this.pendingOf(chat);
     const media = pending.filter(
@@ -3922,7 +3874,7 @@ class ChatApplication extends Application {
     const isInside = this.threads.items(this.view).includes(replyTo);
     const isEnding = selection?.cleared ?? false;
     this.threads.resetReply();
-    this.messageInput.value = '';
+    this.composerView.input.value = '';
     this.pending.delete(chat);
     for (const file of pending) this.noteInfo.get(file)?.controller?.abort();
     this.quotes.delete(chat);
@@ -4004,7 +3956,9 @@ class ChatApplication extends Application {
   paintReading(id, control) {
     const button =
       control ??
-      (id ? this.itemOf(id)?.querySelector('.read-aloud') : this.speechOutput);
+      (id
+        ? this.itemOf(id)?.querySelector('.read-aloud')
+        : this.composerView.readButton);
     if (!button) return;
     const active = this.reading?.id === id;
     const pressed = String(active);
@@ -4075,7 +4029,7 @@ class ChatApplication extends Application {
   }
 
   prepareTranscription() {
-    if (this.composerMedia.firstElementChild) {
+    if (this.composerView.mediaHost.firstElementChild) {
       this.showNotification('Finish or cancel the recording first');
       return false;
     }
@@ -4084,7 +4038,7 @@ class ChatApplication extends Application {
   }
 
   openComposerMedia(open) {
-    const host = this.composerMedia;
+    const host = this.composerView.mediaHost;
     const active = host.firstElementChild;
     if (active) return void active.focus({ preventScroll: true });
     this.cancelDictation();
@@ -4095,13 +4049,7 @@ class ChatApplication extends Application {
   }
 
   paintDictation(status = '') {
-    const listening = Boolean(this.dictation);
-    this.speechInput.setAttribute('aria-pressed', String(listening));
-    this.speechInput.title = listening ? 'Stop dictation' : 'Start dictation';
-    this.speechInput.replaceChildren(
-      createIcon(listening ? 'stop' : 'transcript'),
-    );
-    this.dictationStatus.textContent = status;
+    this.composerView.paintDictation(Boolean(this.dictation), status);
   }
 
   cancelDictation() {
@@ -4121,11 +4069,11 @@ class ChatApplication extends Application {
   async dictate() {
     if (this.dictation) {
       this.dictation.stop();
-      this.dictationStatus.textContent = 'Finishing dictation…';
+      this.composerView.dictationStatus = 'Finishing dictation…';
       return;
     }
     if (this.contactState(this.chat)) return;
-    const recording = this.composerMedia.firstElementChild;
+    const recording = this.composerView.mediaHost.firstElementChild;
     if (recording) return void recording.focus({ preventScroll: true });
     stopTranscription();
     this.media.close();
@@ -4161,7 +4109,7 @@ class ChatApplication extends Application {
   }
 
   insertDictation(text) {
-    const input = this.messageInput;
+    const input = this.composerView.input;
     const { value, selectionStart: start, selectionEnd: end } = input;
     const prefix = /\S/.test(value[start - 1] ?? '') ? ' ' : '';
     const suffix = /\S/.test(value[end] ?? '') ? ' ' : '';
@@ -4317,7 +4265,7 @@ class ChatApplication extends Application {
     if (isPost(record) && this.article !== id) this.openArticle(id);
     if (!isPost(record)) this.startReply(id);
     const stamp = `[${timeText(at * 1000)}](${url})`;
-    const input = this.messageInput;
+    const input = this.composerView.input;
     input.value = input.value ? `${input.value} ${stamp} ` : `${stamp} `;
     this.saveDraft();
     input.focus();
@@ -4371,7 +4319,7 @@ class ChatApplication extends Application {
         button('Send request', () => {
           if (!this.username) {
             if (!alias.value.trim()) return void alias.focus();
-            this.usernameInput.value = alias.value;
+            this.settingsScreen.pages.profile.nick = alias.value;
             this.syncUsername();
           }
           this.updateContactRequest('requested');
@@ -4408,7 +4356,7 @@ class ChatApplication extends Application {
 
   paintContactRequest() {
     const state = this.contactState(this.chat);
-    this.composer.classList.toggle('hidden', Boolean(state));
+    this.composerView.unavailable = Boolean(state);
     this.requestBar.paint(this.chat, state);
     const key = `${this.chat}/${state}`;
     if (key !== this.requestPaint && state) this.closeSpeechTools();
@@ -4416,7 +4364,7 @@ class ChatApplication extends Application {
   }
 
   pickMention() {
-    const input = this.messageInput;
+    const input = this.composerView.input;
     const { selectionStart, selectionEnd } = input;
     const { chat } = this;
     chooseMention(this.listContacts(), (tag, peer) => {
@@ -4454,7 +4402,7 @@ class ChatApplication extends Application {
       this.addFiles([file], chat);
       if (transcription) this.finishVoiceTranscript(file, note, transcription);
     };
-    const trigger = kind === 'voice' ? this.voiceBtn : this.videoNoteBtn;
+    const trigger = this.composerView.noteButton(kind);
     const combined = kind === 'voice' && canRecognizeTrack();
     const { dictationLanguage } = this.settings.appearance.settings;
     const language = combined ? dictationLanguage : undefined;
@@ -4879,7 +4827,7 @@ class ChatApplication extends Application {
       text: summaryOf(info),
     };
     this.profileRow.paint(profile);
-    this.profilePhoto.paint(profile);
+    this.settingsScreen.pages.profile.paint(profile);
     this.settings?.refresh();
   }
 
@@ -4900,7 +4848,7 @@ class ChatApplication extends Application {
   }
 
   showVersion({ version, next }) {
-    this.aboutDot.hidden = !next;
+    this.settingsNav.updateAvailable = Boolean(next);
     this.profileRow.paintVersion({ version, next });
     this.settings?.refresh();
     if (!next || next === this.notified) return;
@@ -5021,7 +4969,7 @@ class ChatApplication extends Application {
       nick: () => this.username,
       hasNick: () => this.username !== '',
       saveNick: (nick) => {
-        this.usernameInput.value = nick;
+        this.settingsScreen.pages.profile.nick = nick;
         this.syncUsername();
       },
       titleOf: (chat) => this.chatName(chat),

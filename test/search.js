@@ -204,7 +204,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
     'composer click': async () =>
       clickAt(session, await pointOf(session, '#message-input')),
     'composer focus': () =>
-      run(session, `app.messageInput.focus(); return true;`),
+      run(session, `chatComposer.input.focus(); return true;`),
     'click outside': async () =>
       clickAt(session, await pointOf(session, '.sidebar .brand')),
     escape: () => key(session, 'Escape'),
@@ -568,7 +568,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       await clickAt(session, await pointOf(session, '#message-input'));
       await expectCallClosed(session, 'composer click');
       await callSearch(session);
-      await run(session, `app.messageInput.focus(); return true;`);
+      await run(session, `chatComposer.input.focus(); return true;`);
       await expectCallClosed(session, 'composer focus');
     },
   );

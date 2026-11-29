@@ -904,7 +904,10 @@ test('The roster menu', { timeout: 180000 }, async (t) => {
   const page = await openPage(t, browser);
   const { run, wait } = page;
   await run(
-    `app.usernameInput.value = 'alex'; app.syncUsername(); return true;`,
+    `const input = document.querySelector('#username-input');
+      input.value = 'alex';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;`,
   );
   await run(
     `app.selectChat('general');

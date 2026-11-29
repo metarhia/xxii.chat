@@ -193,13 +193,13 @@ test(
     await enter('.call-bar-menu [data-action=settings]');
     await wait(
       `return app.settings.isOpen && app.settings.section === 'media'
-        && app.settings.root.dataset.pane === 'section'
+        && document.querySelector('xxii-settings').pane === 'section'
         && app.callStage.mode === 'mini';`,
     );
     await run('history.back();');
     await wait(
       `return app.settings.isOpen &&
-        app.settings.root.dataset.pane === 'list';`,
+        document.querySelector('xxii-settings').pane === 'list';`,
     );
     await run('history.back();');
     await wait(

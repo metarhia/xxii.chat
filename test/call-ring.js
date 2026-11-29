@@ -136,8 +136,9 @@ const directOf = (peer) => {
 
 const startOf = (peer) => {
   const id = JSON.stringify(peer);
-  return `app.usernameInput.value = '${NICK}';
-    app.syncUsername();
+  return `const input = document.querySelector('#username-input');
+      input.value = '${NICK}';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
     await app.openDirect(${id});
     app.selectDirect(${id});
     await app.startCall(app.chat);

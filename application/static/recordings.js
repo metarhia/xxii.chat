@@ -10,15 +10,16 @@ import { pickExportFile, exportToFolder } from './recording-export.js';
 import { mediaNameOf } from './recording-export.js';
 import { canPickFolder, folderHandle } from './recording-folder.js';
 import { folderRecord, folderPermission } from './recording-folder.js';
-import { cloneTemplate, trimmedOf } from './view.js';
+import { trimmedOf } from './view.js';
 import { createIcon } from './icons.js';
-import { Menu, Press } from './overlays.js';
+import { Menu } from './overlays.js';
 import { RecordingWriter } from './recorder.js';
 import { RecordingEditor } from './recording-editor.js';
 import { importVideo, videoProperties } from './video-library.js';
 import { VideoShares } from './video-share.js';
 import { publishDetails } from './video-metadata.js';
 import { readMap, writeMap } from './view.js';
+import './recordings-library.js';
 
 const CARD_ACTIONS = {
   play: (list, card) => list.playCard(card),
@@ -45,7 +46,6 @@ const BADGES = {
 };
 const UNEXPECTED_END = 'Recording ended unexpectedly';
 const LOST_PART = `${UNEXPECTED_END}. The last part was lost.`;
-const ICON_ACTIONS = ['play', 'edit', 'download', 'delete'];
 const STORAGE_UNAVAILABLE = 'Storage usage is unavailable.';
 const REPAIR_CHANNEL = 'xxii-recording-repair';
 const DOWNLOAD_URL_MS = 30000;
@@ -223,30 +223,26 @@ const removeRecordings = async (storage) => {
 
 const noteOf = (isFolder) => (isFolder ? LOST_PART : UNEXPECTED_END);
 
-const paintLabels = ({ row, entry, labels }) => {
-  const { title, name, meta, badge, folder } = labels;
-  const heading = row.querySelector('.recording-title');
-  heading.textContent = title;
-  row.querySelector('.recording-meta-text').textContent = meta;
-  const mark = row.querySelector('.recording-folder');
-  mark.hidden = folder === '';
-  if (folder !== '' && mark.childElementCount === 0) {
-    mark.append(createIcon('folder'));
-  }
-  mark.title = folder;
-  mark.setAttribute('aria-label', `Saved to ${folder}`);
-  const duration = row.querySelector('.recording-duration');
-  duration.hidden = !Number.isFinite(entry.duration);
-  duration.textContent = labels.duration;
-  const state = row.querySelector('.recording-state');
-  state.hidden = badge === '';
-  state.textContent = badge;
+const modelOf = (card) => {
+  const { entry, labels } = card;
   const isInterrupted = entry.state === 'interrupted';
   const isFolder = isFolderRecording(entry);
-  state.title = isInterrupted ? noteOf(isFolder) : '';
-  row
-    .querySelector('.recording-poster-play')
-    .setAttribute('aria-label', `Play ${name}`);
+  return {
+    id: entry.id,
+    title: labels.title,
+    meta: labels.meta,
+    folder: labels.folder,
+    duration: labels.duration,
+    showDuration: Number.isFinite(entry.duration),
+    badge: labels.badge,
+    badgeTitle: isInterrupted ? noteOf(isFolder) : '',
+    playLabel: `Play ${labels.name}`,
+    posterUrl: entry.posterUrl,
+    canPlay: Boolean(card.canPlay),
+    canEdit: Boolean(card.canEdit),
+    canDelete: Boolean(card.canDelete),
+    download: card.exports.download,
+  };
 };
 
 const createCardMenu = (overlay) => {
@@ -265,12 +261,12 @@ class Recordings {
     this.publish = hooks.publish;
     this.publishing = new Set();
     this.linked = null;
-    this.list = root.querySelector('.recordings-list');
-    this.storage = root.querySelector('.recordings-storage');
-    this.status = root.querySelector('.recordings-status');
-    this.repairStatus = root.querySelector('.recordings-repair');
-    this.player = root.querySelector('video');
-    this.template = document.getElementById('recording-item-template');
+    this.view = root.querySelector('xxii-recordings-library');
+    this.list = this.view.list;
+    this.storage = this.view.storage;
+    this.status = this.view.status;
+    this.repairStatus = this.view.repairStatus;
+    this.player = this.view.player;
     this.recordings = null;
     this.selected = '';
     this.selectedPart = '';
@@ -294,10 +290,21 @@ class Recordings {
       picker.value = '';
       if (files.length) this.importFiles(files, importer);
     };
-    this.press = new Press({
-      hold: (row, x, y) => this.openMenu(row, { point: { x, y } }),
+    this.view.enableGestures();
+    this.view.addEventListener('xxii-recording-action', ({ detail }) => {
+      this.perform(detail);
     });
-    this.setupMenuEvents();
+    this.view.addEventListener('xxii-recording-rename', ({ detail }) => {
+      const card = this.cardById(detail.id);
+      if (card) this.renameTo(card, detail.title);
+    });
+    const openAt = ({ detail }) => {
+      const card = this.cardById(detail.id);
+      if (!card) return;
+      this.openMenu(card.row, { point: { x: detail.x, y: detail.y } });
+    };
+    this.view.addEventListener('xxii-recording-menu', openAt);
+    this.view.addEventListener('xxii-recording-hold', openAt);
     const canBroadcast = typeof BroadcastChannel === 'function';
     this.repairChannel = canBroadcast
       ? new BroadcastChannel(REPAIR_CHANNEL)
@@ -474,43 +481,30 @@ class Recordings {
     this.player.play().catch(() => {});
   }
 
-  setupMenuEvents() {
-    const list = this.list;
-    list.addEventListener('pointerdown', (event) => {
-      const row = event.target.closest('.recording-item');
-      if (!row || event.target.closest('form')) return;
-      this.press.start(event, row, false);
-    });
-    list.addEventListener('contextmenu', (event) => {
-      const row = event.target.closest('.recording-item');
-      if (!row || event.target.closest('form')) return;
-      event.preventDefault();
-      this.press.cancel();
-      const point = { x: event.clientX, y: event.clientY };
-      this.openMenu(row, { point });
-    });
-    document.addEventListener('pointermove', (event) => this.press.move(event));
-    document.addEventListener('pointerup', () => this.press.end());
-    document.addEventListener('pointercancel', () => this.press.abort());
-    document.addEventListener('click', (event) => this.press.suppress(event), {
-      capture: true,
-    });
+  cardById(id) {
+    const row = this.view.row(id);
+    return row ? this.cards.get(row) : undefined;
+  }
+
+  perform({ id, action, event }) {
+    const card = this.cardById(id);
+    if (!card) return;
+    if (action === 'download') {
+      card.exports.download?.run?.(event);
+      return;
+    }
+    if (action === 'play' || action === 'poster') {
+      this.playCard(card);
+      return;
+    }
+    if (action === 'edit') return void this.openEditor(card);
+    if (action === 'delete') return void this.deleteEntry(card.entry);
+    if (action === 'more') this.toggleMenu(card);
   }
 
   createRow(entry, folder) {
-    const row = cloneTemplate(this.template, '.recording-item');
-    row.dataset.id = entry.id;
     const labels = labelsOf(entry);
-    const card = { row, entry, labels, folder, exports: {} };
-    this.cards.set(row, card);
-    paintLabels(card);
-    const poster = row.querySelector('img');
-    if (entry.posterUrl) {
-      poster.addEventListener('error', () => poster.remove());
-      poster.src = entry.posterUrl;
-    } else {
-      poster.remove();
-    }
+    const card = { entry, labels, folder, exports: {} };
     const isFolder = isFolderRecording(entry);
     const isFinished = canChange(entry);
     const hasMedia =
@@ -530,39 +524,11 @@ class Recordings {
         ? this.partExports(card)
         : this.fileExports(card, folder);
     }
-    this.bindActions(card);
+    const row = this.view.createItem(modelOf(card));
+    card.row = row;
+    card.more = row.querySelector('.recording-more');
+    this.cards.set(row, card);
     return row;
-  }
-
-  bindActions(card) {
-    const { row } = card;
-    for (const name of ICON_ACTIONS) {
-      row.querySelector(`.recording-${name}`).prepend(createIcon(name));
-    }
-    row.querySelector('.recording-poster-play').append(createIcon('play'));
-    const more = row.querySelector('.recording-more');
-    more.prepend(createIcon('more'));
-    card.more = more;
-    const play = row.querySelector('.recording-play');
-    const edit = row.querySelector('.recording-edit');
-    const poster = row.querySelector('.recording-poster-play');
-    const remove = row.querySelector('.recording-delete');
-    const download = row.querySelector('.recording-download');
-    const { exports } = card;
-    play.disabled = !card.canPlay;
-    edit.hidden = !card.canEdit;
-    poster.disabled = !card.canPlay;
-    remove.disabled = !card.canDelete;
-    play.onclick = () => this.playCard(card);
-    edit.onclick = () => this.openEditor(card);
-    poster.onclick = () => this.playCard(card);
-    remove.onclick = () => this.deleteEntry(card.entry);
-    more.onclick = () => this.toggleMenu(card);
-    download.hidden = !exports.download;
-    if (exports.download) {
-      download.href = exports.download.href ?? '#';
-      download.onclick = exports.download.run ?? null;
-    }
   }
 
   playCard({ entry }) {
@@ -1111,53 +1077,37 @@ class Recordings {
   }
 
   openRename(card) {
+    this.view.beginRename(card.row, trimmedOf(card.entry.title));
+  }
+
+  async renameTo(card, title) {
     const { row, entry } = card;
-    const form = row.querySelector('form');
-    const input = form.querySelector('input');
-    const heading = row.querySelector('.recording-title');
-    const close = () => {
-      form.classList.add('hidden');
-      heading.hidden = false;
-      card.more.focus();
-    };
-    heading.hidden = true;
-    form.classList.remove('hidden');
-    input.value = trimmedOf(entry.title);
-    input.focus();
-    input.select();
-    form.querySelector('.recording-cancel').onclick = close;
-    form.onsubmit = async (event) => {
-      event.preventDefault();
-      const title = input.value.trim();
-      if (!title) {
-        this.setStatus('Enter a title for the recording.');
-        input.focus();
-        return;
+    if (!title) {
+      this.setStatus('Enter a title for the recording.');
+      this.view.focusRename(row);
+      return;
+    }
+    const saved = await this.change(entry, 'rename', async (handle, meta) => {
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(JSON.stringify({ ...meta, title }, null, 2));
+        await writable.close();
+      } catch (error) {
+        await writable.abort().catch(() => {});
+        throw error;
       }
-      const saved = await this.change(entry, 'rename', async (handle, meta) => {
-        const writable = await handle.createWritable();
-        try {
-          await writable.write(JSON.stringify({ ...meta, title }, null, 2));
-          await writable.close();
-        } catch (error) {
-          await writable.abort().catch(() => {});
-          throw error;
-        }
-      });
-      if (!saved) return;
-      entry.title = title;
-      card.labels = labelsOf(entry);
-      paintLabels(card);
-      if (!isFolderRecording(entry)) {
-        card.exports = this.fileExports(card, card.folder);
-        const download = row.querySelector('.recording-download');
-        download.href = card.exports.download.href;
-      }
-      if (this.selected === entry.id) {
-        this.player.setAttribute('aria-label', card.labels.name);
-      }
-      close();
-    };
+    });
+    if (!saved) return;
+    entry.title = title;
+    card.labels = labelsOf(entry);
+    if (!isFolderRecording(entry)) {
+      card.exports = this.fileExports(card, card.folder);
+    }
+    this.view.paint(row, modelOf(card));
+    if (this.selected === entry.id) {
+      this.player.setAttribute('aria-label', card.labels.name);
+    }
+    this.view.finishRename(row);
   }
 
   async change(entry, action, update) {

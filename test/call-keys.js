@@ -181,14 +181,14 @@ test(
     await delay(300);
     assert.equal((await state(browser, session)).hand, false);
 
-    await run(`app.messageInput.focus(); return true;`);
+    await run(`chatComposer.input.focus(); return true;`);
     await key('d', { modifiers: CTRL });
     await check('return app.callStage.media.micOn === false;');
     await key(' ', { text: ' ' });
     await key('f', { text: 'f' });
     await delay(300);
     const typed = await run(`return {
-      value: app.messageInput.value,
+      value: chatComposer.input.value,
       mic: app.callStage.media.micOn,
       full: document.fullscreenElement === null,
       held: app.callStage.talk.held,
@@ -197,7 +197,7 @@ test(
     assert.equal(typed.mic, false);
     assert.equal(typed.full, true);
     assert.equal(typed.held, false);
-    await run(`app.messageInput.value = ''; app.messageInput.blur();
+    await run(`chatComposer.input.value = ''; chatComposer.input.blur();
       return true;`);
 
     await key(' ', { text: ' ', hold: true });

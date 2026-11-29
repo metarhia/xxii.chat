@@ -587,9 +587,9 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   await t.test('moving the call chat keeps the native composer', async () => {
     await run(
       first,
-      `const form = document.getElementById('composer');
-      const input = form.querySelector('textarea');
-      window.composerBeforeMove = { form, input };
+      `const host = document.querySelector('xxii-chat-composer');
+      const { input } = host;
+      window.composerBeforeMove = { form: input.form, input };
       input.value = 'Draft through the call layout';
       input.setSelectionRange(6, 13);
       input.dispatchEvent(new Event('input'));
@@ -605,13 +605,15 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       const { form, input } = window.composerBeforeMove;
       delete window.composerBeforeMove;
       const host = form.closest('xxii-chat-composer');
-      const sameForm = form === document.getElementById('composer');
-      const sameInput = input === document.getElementById('message-input');
+      const sameForm = form === host.input.form;
+      const sameInput = input === host.input;
       const nativeForm = form instanceof HTMLFormElement && input.form === form;
       const caret = [input.selectionStart, input.selectionEnd];
       const actions = [];
-      const remember = (event) => actions.push(event.detail.action);
-      host.addEventListener('xxii-composer-action', remember);
+      const remember = (event) => {
+        actions.push([event.detail.action, event.composed]);
+      };
+      document.addEventListener('xxii-composer-action', remember);
       try {
         const key = new KeyboardEvent('keydown', {
           key: 'Enter', isComposing: true, bubbles: true, cancelable: true,
@@ -622,7 +624,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         return { sameForm, sameInput, nativeForm, caret, kept, actions,
           prevented: key.defaultPrevented };
       } finally {
-        host.removeEventListener('xxii-composer-action', remember);
+        document.removeEventListener('xxii-composer-action', remember);
       }`,
     );
     assert.deepEqual(result, {
@@ -631,7 +633,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       nativeForm: true,
       caret: [6, 13],
       kept: 'Draft through the call layout',
-      actions: ['submit'],
+      actions: [['submit', true]],
       prevented: false,
     });
   });

@@ -83,8 +83,9 @@ const open = async (browser, path = '/') => {
 const identify = async (tab, nick) => {
   await tab.wait('return app.recordings && app.connected;');
   return tab.run(`
-    app.usernameInput.value = ${q(nick)};
-    app.syncUsername();
+    const input = document.querySelector('#username-input');
+      input.value = ${q(nick)};
+      input.dispatchEvent(new Event('change', { bubbles: true }));
     return app.peerId;
   `);
 };
@@ -152,7 +153,7 @@ test(
         await ada.run(`app.selectDirect(${q(linId)});`);
         await ada.wait(
           `return app.contactState(app.chat) === 'incoming' &&
-            app.composer.classList.contains('hidden');`,
+            composerPart("#composer").classList.contains('hidden');`,
         );
         await ada.run(`
       [...document.querySelector('#contact-request').querySelectorAll('button')]
@@ -160,7 +161,7 @@ test(
     `);
         await lin.wait('return app.contactState(app.chat) === "";');
         await lin.run(
-          `app.messageInput.value = 'Hello Ada'; await app.sendMessage();`,
+          `chatComposer.input.value = 'Hello Ada'; await app.sendMessage();`,
         );
         await ada.wait(
           'return app.messageList.textContent.includes("Hello Ada");',
@@ -187,15 +188,15 @@ test(
       await ada.run('document.querySelector("dialog[open]").close();');
       await lin.run(`
         app.startReply(${q(id)});
-        const input = app.messageInput;
+        const input = chatComposer.input;
         input.value = 'A reply for ';
         input.setSelectionRange(input.value.length, input.value.length);
-        app.mentionBtn.click();
+        composerPart("#mention-btn").click();
         document.querySelector('dialog[open] select').value = ${q(adaId)};
       `);
       await lin.run(choose('Insert mention'));
       assert.equal(
-        await lin.run('return app.messageInput.value;'),
+        await lin.run('return chatComposer.input.value;'),
         'A reply for #Ada ',
       );
       await lin.run('await app.sendMessage();');
@@ -259,7 +260,7 @@ test(
       'inline voice and circle recordings arrive as playable chat media',
       async () => {
         const inline = '#composer-media';
-        const pressMic = () => ada.run('app.voiceBtn.click();');
+        const pressMic = () => ada.run('composerPart("#voice-note").click();');
         const toggleFormat = () =>
           ada.run(`document.querySelector('.pending-voice-format').click();`);
         await ada.run(`
@@ -330,15 +331,16 @@ test(
           const trigger = kind === 'voice' ? '#voice-note' : '#video-note';
           const direct = await ada.run(`
             document.querySelector(${q(trigger)}).click();
-            return app.messageInput.checkVisibility() &&
+            return chatComposer.input.checkVisibility() &&
               !document.querySelector('dialog[open]');
           `);
           assert.equal(direct, true);
           await ada.wait(statusIs('Recording', inline));
           if (kind === 'voice') {
             const recording = await ada.run(`
-              return [app.voiceBtn.ariaLabel, document.activeElement.id,
-                app.composerMedia.querySelectorAll('button').length];
+              return [composerPart("#voice-note").ariaLabel,
+                document.activeElement.id,
+                chatComposer.mediaHost.querySelectorAll('button').length];
             `);
             assert.deepEqual(recording, ['Stop recording', 'voice-note', 0]);
           }
@@ -352,16 +354,18 @@ test(
             await ada.wait('return app.pendingOf(app.chat).length === 1;');
           }
           const attached = await ada.run(`
-            return !app.composerMedia.firstElementChild &&
+            return !chatComposer.mediaHost.firstElementChild &&
               app.pendingOf(app.chat).length === 1;
           `);
           assert.equal(attached, true);
           if (kind === 'voice') {
             const combined = await ada.run(`
-              return [app.speechInput.hidden, window.voiceCaptureCalls,
+              return [composerPart("#speech-input").hidden,
+                window.voiceCaptureCalls,
                 window.voiceRecognitionTrack === window.voiceRecordingTrack,
                 window.voiceRecognition.lang, window.trackLiveAtStop,
-                window.voiceRecordingTrack.readyState, app.messageInput.value];
+                window.voiceRecordingTrack.readyState,
+                chatComposer.input.value];
             `);
             assert.deepEqual(combined, [
               true,
@@ -398,24 +402,24 @@ test(
               true,
             );
             await ada.run(
-              `app.messageInput.value = 'Draft prefix'; app.saveDraft();`,
+              `chatComposer.input.value = 'Draft prefix'; app.saveDraft();`,
             );
             await toggleFormat();
             assert.equal(
-              await ada.run('return app.messageInput.value;'),
+              await ada.run('return chatComposer.input.value;'),
               'Draft prefix\nVoice draft text',
             );
             await ada.run(`
-              const input = app.messageInput;
+              const input = chatComposer.input;
               input.setRangeText('New ', 0, 0, 'end');
               input.dispatchEvent(new Event('input', { bubbles: true }));
             `);
             await toggleFormat();
             assert.equal(
-              await ada.run('return app.messageInput.value;'),
+              await ada.run('return chatComposer.input.value;'),
               'New Draft prefix',
             );
-            await ada.run(`app.messageInput.value = ''; app.saveDraft();`);
+            await ada.run(`chatComposer.input.value = ''; app.saveDraft();`);
           }
           await ada.run('await app.sendMessage();');
           if (kind === 'voice') {
@@ -592,7 +596,7 @@ test(
         await pressMic();
         await ada.wait('return app.pendingOf(app.chat).length === 1;');
         const fallback = await ada.run(`
-          return [app.pendingOf(app.chat).length, app.messageInput.value];
+          return [app.pendingOf(app.chat).length, chatComposer.input.value];
         `);
         assert.deepEqual(fallback, [1, '']);
         await ada.run(choose('×', '.pending-voice'));
@@ -628,14 +632,14 @@ test(
         assert.ok(duration > 0);
         await toggleFormat();
         await ada.run(`
-          const input = app.messageInput;
+          const input = chatComposer.input;
           input.setRangeText('Edited', 0, 5, 'end');
           input.dispatchEvent(new Event('input', { bubbles: true }));
         `);
         await toggleFormat();
         await toggleFormat();
         assert.equal(
-          await ada.run('return app.messageInput.value;'),
+          await ada.run('return chatComposer.input.value;'),
           'Edited draft text',
         );
         await ada.run(`
@@ -743,7 +747,7 @@ test(
         assert.ok(Number(route.searchParams.get('at')) >= 2);
         await browser.request('Page.navigate', { url: reply }, lin.sessionId);
         await lin.wait(
-          'return app.messageInput.value.includes("watch.html?t=");',
+          'return chatComposer.input.value.includes("watch.html?t=");',
         );
         await viewer.run(`
           ${audioLanguage('ja-JP')}

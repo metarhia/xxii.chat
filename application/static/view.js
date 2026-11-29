@@ -222,10 +222,15 @@ export { element, button, showHosted, cloneTemplate, optionOf, labeled };
 export { syncChildren, setBadge, fillText };
 export { PHONE, isEditable, isReducedMotion };
 
-const emit = (host, type, detail) => {
+const emit = (host, type, detail, cancelable = false) => {
   const { CustomEvent } = host.ownerDocument.defaultView;
   return host.dispatchEvent(
-    new CustomEvent(type, { detail, bubbles: true, composed: true }),
+    new CustomEvent(type, {
+      detail,
+      bubbles: true,
+      composed: true,
+      cancelable,
+    }),
   );
 };
 

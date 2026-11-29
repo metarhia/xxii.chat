@@ -1,3 +1,5 @@
+import './recordings-library.js';
+
 const IN_CALL_TITLE = 'Use the record control in your call';
 const OPEN = '.app[data-view="recordings"]';
 
@@ -28,18 +30,7 @@ template.innerHTML = `
       ×
     </button>
   </header>
-  <div class="recordings-body">
-    <p class="recordings-storage muted"></p>
-    <p class="recordings-status muted hidden" role="status"></p>
-    <p class="recordings-repair muted" role="status" hidden></p>
-    <video
-      class="recordings-player hidden"
-      controls
-      playsinline
-      preload="metadata"
-    ></video>
-    <ul class="recordings-list list"></ul>
-  </div>
+  <xxii-recordings-library class="recordings-body"></xxii-recordings-library>
 `;
 
 class RecordingsScreen extends globalThis.HTMLElement {

@@ -65,8 +65,9 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
   const send = (session, nick, content) =>
     run(
       session,
-      `app.usernameInput.value = ${JSON.stringify(nick)};
-      app.messageInput.value = ${JSON.stringify(content)};
+      `const input = document.querySelector('#username-input');
+      input.value = ${JSON.stringify(nick)};
+      chatComposer.input.value = ${JSON.stringify(content)};
       await app.sendMessage();
       return true;`,
     );
@@ -177,13 +178,13 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       `${menuClick(message, '[data-action="reply"]')}
       return true;`,
     );
-    const bar = `return !app.replyBar.classList.contains('hidden')
-      && app.replyText.textContent === 'in dev chat'
-      && app.messageInput.placeholder === 'reply to ada';`;
+    const bar = `return !composerPart("#reply-bar").matches('.hidden')
+      && composerPart(".reply-text").textContent === 'in dev chat'
+      && chatComposer.input.placeholder === 'reply to ada';`;
     await wait(first, bar);
     await run(
       first,
-      `app.messageInput.value = 'thread reply';
+      `chatComposer.input.value = 'thread reply';
       await app.sendMessage();
       ${menuClick(message, '[data-action="pin"]')}
       return true;`,
@@ -196,7 +197,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     const reply = `.message[data-id="${replyId}"]`;
     const threaded = `const root = document.querySelector('${message}');
       const reply = document.querySelector('${reply}');
-      return app.replyBar.classList.contains('hidden')
+      return composerPart("#reply-bar").matches('.hidden')
         && root.classList.contains('threaded')
         && reply?.classList.contains('threaded')
         && root.style.getPropertyValue('--thread') ===
@@ -285,8 +286,9 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       await wait(second, details);
       await run(
         second,
-        `app.usernameInput.value = 'ada';
-      app.messageInput.value = 'nice post';
+        `const input = document.querySelector('#username-input');
+      input.value = 'ada';
+      chatComposer.input.value = 'nice post';
       await app.sendMessage();
       return true;`,
       );
@@ -352,21 +354,21 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     await wait(first, `return app.app.classList.contains('${toggled}');`);
     await run(first, `${press('Escape')} return true;`);
     await wait(first, `return !app.app.classList.contains('${toggled}');`);
-    await run(first, `app.messageInput.focus(); ${press('ArrowUp')}`);
+    await run(first, `chatComposer.input.focus(); ${press('ArrowUp')}`);
     const last = `const items = app.messageList.querySelectorAll('.message');
       return document.activeElement === items[items.length - 1];`;
     await wait(first, last);
     await run(first, `${press('ArrowUp')} ${press('r')} return true;`);
-    const quote = `return !app.replyBar.classList.contains('hidden')
-      && document.activeElement === app.messageInput
-      && app.replyText.textContent === 'bulk 53';`;
+    const quote = `return !composerPart("#reply-bar").matches('.hidden')
+      && document.activeElement === chatComposer.input
+      && composerPart(".reply-text").textContent === 'bulk 53';`;
     await wait(first, quote);
     await run(first, `${press('Escape')} return true;`);
-    await wait(first, `return app.replyBar.classList.contains('hidden');`);
+    await wait(first, `return composerPart("#reply-bar").matches('.hidden');`);
     await run(
       first,
-      `app.messageInput.value = 'unsent draft';
-      app.messageInput.dispatchEvent(new Event('input'));
+      `chatComposer.input.value = 'unsent draft';
+      chatComposer.input.dispatchEvent(new Event('input'));
       ${press('k', { ctrlKey: true })}
       const input = document.querySelector('#switcher input');
       input.value = 'gene';
@@ -375,15 +377,15 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       return true;`,
     );
     const switched = `return app.chat === 'general' && !app.switcher.isOpen
-      && app.messageInput.value === '';`;
+      && chatComposer.input.value === '';`;
     await wait(first, switched);
     await run(first, `app.selectChat('${chat}'); return true;`);
-    const draft = await run(first, 'return app.messageInput.value;');
+    const draft = await run(first, 'return chatComposer.input.value;');
     assert.equal(draft, 'unsent draft');
     await run(
       first,
-      `app.messageInput.value = '';
-      app.messageInput.dispatchEvent(new Event('input'));
+      `chatComposer.input.value = '';
+      chatComposer.input.dispatchEvent(new Event('input'));
       return true;`,
     );
   });
@@ -404,8 +406,8 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       ${touch('pointerup', 180, 'y')}
       return true;`,
     );
-    const quote = `return !app.replyBar.classList.contains('hidden')
-      && app.replyText.textContent === 'bulk 54';`;
+    const quote = `return !composerPart("#reply-bar").matches('.hidden')
+      && composerPart(".reply-text").textContent === 'bulk 54';`;
     await wait(first, quote);
     await run(
       first,
@@ -474,9 +476,10 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
   await t.test('direct messages go over WebRTC only', async () => {
     await run(
       grace,
-      `app.usernameInput.value = 'grace';
+      `const input = document.querySelector('#username-input');
+      input.value = 'grace';
       app.selectDirect('${linusId}');
-      app.messageInput.value = 'secret direct';
+      chatComposer.input.value = 'secret direct';
       await app.sendMessage();
       return true;`,
     );

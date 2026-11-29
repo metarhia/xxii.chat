@@ -372,9 +372,9 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   });
 
   await t.test('copy, links, and checkboxes do not select', async () => {
-    const hint = await run(bob, 'return app.messageInput.placeholder;');
+    const hint = await run(bob, 'return chatComposer.input.placeholder;');
     const state = `return [app.selection === null, app.picked === null,
-      app.messageInput.placeholder === ${JSON.stringify(hint)}];`;
+      chatComposer.input.placeholder === ${JSON.stringify(hint)}];`;
     const row = `.message[data-id="${richId}"]`;
     await run(
       bob,
@@ -429,32 +429,33 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   await t.test('Enter inside an unclosed fence adds a newline', async () => {
     await run(
       ada,
-      `app.usernameInput.value = 'ada';
-      app.messageInput.value = '\`\`\`js\\nlet a = 1;';
-      app.messageInput.focus();
-      app.messageInput.setSelectionRange(100, 100);
+      `const input = document.querySelector('#username-input');
+      input.value = 'ada';
+      chatComposer.input.value = '\`\`\`js\\nlet a = 1;';
+      chatComposer.input.focus();
+      chatComposer.input.setSelectionRange(100, 100);
       return true;`,
     );
     await pressEnter(ada);
     const kept = await run(
       ada,
-      `return [app.messageInput.value, app.messageInput.selectionStart];`,
+      `return [chatComposer.input.value, chatComposer.input.selectionStart];`,
     );
     assert.equal(kept[0], '```js\nlet a = 1;\n');
     const closed = '```js\nlet a = 1;\n```';
     await run(
       ada,
-      `app.messageInput.value = ${JSON.stringify(closed)};
-      app.messageInput.setSelectionRange(100, 100);
+      `chatComposer.input.value = ${JSON.stringify(closed)};
+      chatComposer.input.setSelectionRange(100, 100);
       return true;`,
     );
     await pressEnter(ada);
-    await wait(ada, `return app.messageInput.value === '';`);
+    await wait(ada, `return chatComposer.input.value === '';`);
     await waitMessage(ada, closed);
     await run(
       ada,
-      `app.messageInput.value = '\`\`\`\\nopen';
-      app.messageInput.setSelectionRange(100, 100);
+      `chatComposer.input.value = '\`\`\`\\nopen';
+      chatComposer.input.setSelectionRange(100, 100);
       return true;`,
     );
     await pressKey(ada, 'Enter', {
@@ -462,7 +463,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       windowsVirtualKeyCode: 13,
       modifiers: 2,
     });
-    await wait(ada, `return app.messageInput.value === '';`);
+    await wait(ada, `return chatComposer.input.value === '';`);
     await waitMessage(ada, '```\nopen');
   });
 
@@ -505,32 +506,32 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   await t.test('Ctrl+B and Ctrl+I wrap the selection', async () => {
     await run(
       ada,
-      `app.messageInput.value = 'say hello world';
-      app.messageInput.focus();
-      app.messageInput.setSelectionRange(4, 9);
+      `chatComposer.input.value = 'say hello world';
+      chatComposer.input.focus();
+      chatComposer.input.setSelectionRange(4, 9);
       return true;`,
     );
     await pressCtrl(ada, 'b');
     const bold = await run(
       ada,
-      `const input = app.messageInput;
+      `const input = chatComposer.input;
       return [input.value, input.value.slice(input.selectionStart,
         input.selectionEnd)];`,
     );
     assert.deepEqual(bold, ['say **hello** world', 'hello']);
     await run(
       ada,
-      `app.messageInput.value = '';
-      app.messageInput.setSelectionRange(0, 0);
+      `chatComposer.input.value = '';
+      chatComposer.input.setSelectionRange(0, 0);
       return true;`,
     );
     await pressCtrl(ada, 'i');
     const empty = await run(
       ada,
-      `return [app.messageInput.value, app.messageInput.selectionStart];`,
+      `return [chatComposer.input.value, chatComposer.input.selectionStart];`,
     );
     assert.deepEqual(empty, ['__', 1]);
-    await run(ada, `app.messageInput.value = ''; return true;`);
+    await run(ada, `chatComposer.input.value = ''; return true;`);
   });
 
   await t.test('replies and pins show plain text', async () => {
@@ -539,17 +540,21 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     const id = await waitMessage(bob, source);
     await run(
       bob,
-      `app.usernameInput.value = 'bob';
+      `const input = document.querySelector('#username-input');
+      input.value = 'bob';
       app.startReply(${JSON.stringify(id)});
       return true;`,
     );
-    const bar = await run(bob, 'return app.replyText.textContent;');
+    const bar = await run(
+      bob,
+      'return composerPart(".reply-text").textContent;',
+    );
     assert.equal(bar, 'bold and code link');
     await run(
       bob,
       `app.cancelReply();
       app.startQuotedReply(${JSON.stringify(id)});
-      app.messageInput.value = 'answer';
+      chatComposer.input.value = 'answer';
       await app.sendMessage();
       return true;`,
     );
@@ -679,8 +684,9 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     ].join('\n');
     await run(
       ada,
-      `app.usernameInput.value = 'ada';
-      app.messageInput.value = 'Notes\\n' + ${JSON.stringify(body)};
+      `const input = document.querySelector('#username-input');
+      input.value = 'ada';
+      chatComposer.input.value = 'Notes\\n' + ${JSON.stringify(body)};
       await app.sendMessage();
       return true;`,
     );

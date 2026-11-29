@@ -103,7 +103,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
   const sendReply = (session, content) =>
     run(
       session,
-      `app.messageInput.value = ${JSON.stringify(content)};
+      `chatComposer.input.value = ${JSON.stringify(content)};
       await app.sendMessage();
       return true;`,
     );
@@ -316,7 +316,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       `const bar = ${selectionControl('bar')}.getBoundingClientRect();
       const messages = app.chatMessages.getBoundingClientRect();
       return bar.height > 0 && bar.bottom <= messages.top &&
-        app.replyBar.matches('.hidden');`,
+        composerPart("#reply-bar").matches('.hidden');`,
     );
     assert.equal(barAtTop, true);
     assert.equal((await states(bob)).P0.opacity, '0.35');
@@ -331,7 +331,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       bob,
       `return [app.selection.root, app.selection.offset, app.selection.moved,
         app.layers.filter((layer) => layer === 'selection').length,
-        app.targetId(), app.replyBar.matches('.hidden')];`,
+        app.targetId(), composerPart("#reply-bar").matches('.hidden')];`,
     );
     const a1 = await idOf(bob, 'A1');
     assert.deepEqual(switched, [a, before, false, 1, a1, true]);
@@ -426,7 +426,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     const defaults = await run(
       bob,
       `return [app.selection.chosen, app.targetId(),
-        app.replyBar.matches('.hidden')];`,
+        composerPart("#reply-bar").matches('.hidden')];`,
     );
     const latest = await idOf(bob, 'B2');
     assert.deepEqual(defaults, [chosen, latest, true]);
@@ -437,11 +437,12 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       const selection = window.getSelection();
       selection.setBaseAndExtent(text, 0, text, 1);
       row.querySelector('.reply-btn').click();
-      const quoted = app.replyText.textContent;
+      const quoted = composerPart(".reply-text").textContent;
       selection.removeAllRanges();
       ${rowOf('B0')}.querySelector('.content').click();
       return [quoted, app.selection.chosen, app.targetId(),
-        app.replyBar.matches('.hidden'), app.fragments.has(app.chat)];`,
+        composerPart("#reply-bar").matches('.hidden'),
+        app.fragments.has(app.chat)];`,
     );
     assert.deepEqual(retargeted, ['P', root, root, true, false]);
     await press(bob, 'Escape');
@@ -624,9 +625,9 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       const bar = await run(
         bob,
         `return [
-        app.replyBar.classList.contains('hidden'),
+        composerPart("#reply-bar").matches('.hidden'),
         app.targetId(),
-        app.messageInput.placeholder,
+        chatComposer.input.placeholder,
       ];`,
       );
       assert.deepEqual(bar, [true, latest, 'reply to ada']);
@@ -636,7 +637,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       await run(
         bob,
         `app.username = 'bob';
-      app.messageInput.value = 'D4';
+      chatComposer.input.value = 'D4';
       await app.sendMessage();
       return true;`,
       );
@@ -651,7 +652,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
         bob,
         `app.render();
       return app.selection !== null && app.targetId() === '${reply}'
-        && app.replyBar.matches('.hidden')
+        && composerPart("#reply-bar").matches('.hidden')
         && ${selectionControl('position')}.textContent === '5 of 5'
         && !${rowOf('D4')}.classList.contains('dim');`,
       );
@@ -659,7 +660,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       await wait(bob, `return app.selection === null && app.pops === 0;`);
       await run(
         bob,
-        `app.messageInput.value = 'plain';
+        `chatComposer.input.value = 'plain';
       await app.sendMessage();
       return true;`,
       );
@@ -700,8 +701,9 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     run(
       session,
       `const id = app.targetId();
-      return [id, app.replyText.textContent,
-        !app.replyBar.classList.contains('hidden'), app.selection === null];`,
+      return [id, composerPart(".reply-text").textContent,
+        !composerPart("#reply-bar").matches('.hidden'),
+        app.selection === null];`,
     );
 
   const touch = async (session, row, from, to) => {
@@ -736,7 +738,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     assert.deepEqual(await target(bob), [id, 'F29', true, true]);
     const focused = await run(
       bob,
-      `return document.activeElement === app.messageInput;`,
+      `return document.activeElement === chatComposer.input;`,
     );
     assert.equal(focused, true);
     await sendReply(bob, 'hover reply');
@@ -888,9 +890,9 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     );
     await wait(
       bob,
-      `return app.replyText.textContent === 'beta'
-        && !app.replyWithQuote.classList.contains('hidden')
-        && app.replyWithQuote.textContent === 'with quote';`,
+      `return composerPart(".reply-text").textContent === 'beta'
+        && !composerPart(".reply-with-quote").matches('.hidden')
+        && composerPart(".reply-with-quote").textContent === 'with quote';`,
     );
     await sendReply(bob, 'fragment reply');
     await quoteIn(bob, 'fragment reply', 'beta');
@@ -908,11 +910,13 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     const prefix = `alpha beta gamma ${padding}`.slice(0, 300);
     await wait(
       bob,
-      `const mark = app.replyTarget.querySelector('.quote-mark');
+      `const target = composerPart("#reply-target");
+      const mark = target.querySelector('.quote-mark');
       return mark.textContent === '“'
-        && getComputedStyle(app.replyTarget).boxShadow === 'none'
-        && app.replyText.textContent === ${JSON.stringify(prefix)}
-        && !app.replyWithQuote.classList.contains('hidden');`,
+        && getComputedStyle(target).boxShadow === 'none'
+        && composerPart(".reply-text").textContent
+          === ${JSON.stringify(prefix)}
+        && !composerPart(".reply-with-quote").matches('.hidden');`,
     );
     await sendReply(bob, 'prefix reply');
     await quoteIn(bob, 'prefix reply', prefix);
@@ -1095,7 +1099,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       bob,
       `document.getElementById("feed-name-input").value = '📣 news';
       document.getElementById("feed-form").requestSubmit();
-      app.messageInput.value = 'Title\\nbody';
+      chatComposer.input.value = 'Title\\nbody';
       await app.sendMessage();
       return true;`,
     );

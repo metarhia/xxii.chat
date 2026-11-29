@@ -1,5 +1,6 @@
+import { emit } from './view.js';
 import { colorOf, initialsOf } from './avatar.js';
-import { avatarOf, showPhoto } from './avatar.js';
+import { showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
 import { plural } from './view.js';
 
@@ -68,16 +69,15 @@ class ProfileRow extends globalThis.HTMLElement {
 
   #mount() {
     this.append(template.content.cloneNode(true));
-    const byId = (id) => this.querySelector(`#${id}`);
-    this.#main = byId('profile-main');
-    this.#avatar = byId('profile-avatar');
-    this.#nick = byId('profile-nick');
-    this.#dot = byId('profile-dot');
-    this.#state = byId('profile-state');
-    this.#gear = byId('settings-btn');
-    this.#recordings = byId('recordings-btn');
-    this.#version = byId('profile-version');
-    this.#update = byId('settings-dot');
+    this.#main = this.querySelector('#profile-main');
+    this.#avatar = this.querySelector('#profile-avatar');
+    this.#nick = this.querySelector('#profile-nick');
+    this.#dot = this.querySelector('#profile-dot');
+    this.#state = this.querySelector('#profile-state');
+    this.#gear = this.querySelector('#settings-btn');
+    this.#recordings = this.querySelector('#recordings-btn');
+    this.#version = this.querySelector('#profile-version');
+    this.#update = this.querySelector('#settings-dot');
     this.#recordings.prepend(createIcon('recordings', this.ownerDocument));
     this.#gear.prepend(createIcon('settings', this.ownerDocument));
   }
@@ -86,7 +86,7 @@ class ProfileRow extends globalThis.HTMLElement {
     const button = target.closest('[data-profile-action]');
     if (!button) return;
     const type = `xxii-profile-${button.dataset.profileAction}`;
-    this.dispatchEvent(new globalThis.CustomEvent(type, { bubbles: true }));
+    emit(this, type);
   };
 
   paint({
@@ -147,49 +147,6 @@ class ProfileRow extends globalThis.HTMLElement {
   }
 }
 
-class ProfilePhoto {
-  #preview = null;
-  #remove = null;
-
-  constructor(root, setAvatar) {
-    this.#preview = root.querySelector('#profile-preview');
-    this.#remove = root.querySelector('#profile-photo-remove');
-    const choose = root.querySelector('#profile-photo-choose');
-    const file = root.querySelector('#profile-photo-input');
-    const status = root.querySelector('#profile-photo-status');
-    choose.onclick = () => file.click();
-    file.onchange = async () => {
-      const photo = file.files[0];
-      file.value = '';
-      if (!photo || choose.disabled) return;
-      choose.disabled = this.#remove.disabled = true;
-      status.textContent = 'Preparing photo…';
-      try {
-        setAvatar(await avatarOf(photo));
-        status.textContent = 'Profile photo saved.';
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        choose.disabled = this.#remove.disabled = false;
-      }
-    };
-    this.#remove.onclick = () => {
-      try {
-        setAvatar('');
-        status.textContent = 'Profile photo removed.';
-        choose.focus();
-      } catch (error) {
-        status.textContent = error.message;
-      }
-    };
-  }
-
-  paint({ nick = '', photo = '', peer = '' }) {
-    paintAvatar(this.#preview, photo, nick.trim(), peer);
-    this.#remove.hidden = !photo;
-  }
-}
-
 globalThis.customElements.define('xxii-profile-row', ProfileRow);
 
-export { ProfilePhoto, lineOf };
+export { paintAvatar, lineOf };
