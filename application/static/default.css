@@ -683,6 +683,11 @@ svg {
   background: var(--bg);
 }
 
+xxii-chat-header,
+xxii-chat-scroll {
+  display: contents;
+}
+
 .topbar,
 .panel-header {
   display: flex;

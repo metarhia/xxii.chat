@@ -499,7 +499,8 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     await press(bob, 'f');
     const notice = await run(
       bob,
-      `return [app.notification.textContent, app.selection];`,
+      `const notice = document.querySelector('#notification');
+      return [notice.textContent, app.selection];`,
     );
     assert.deepEqual(notice, ['No replies to this message yet', null]);
     await run(bob, `document.activeElement.blur();`);
@@ -930,13 +931,19 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     const reply = await idOf(bob, 'D3');
     await run(bob, `${rowOf('D3')}.querySelector('.quote').click();`);
     await wait(bob, `return app.selection !== null;`);
-    await wait(bob, `return !app.backPill.classList.contains('hidden');`);
-    await run(bob, `app.backPill.click(); return true;`);
+    await wait(
+      bob,
+      `return !document.querySelector('#back-pill').matches('.hidden');`,
+    );
+    await run(
+      bob,
+      `document.querySelector('#back-pill').click(); return true;`,
+    );
     await wait(
       bob,
       `const rect = ${rowOf('D3')}.getBoundingClientRect();
       const box = app.chatMessages.getBoundingClientRect();
-      return app.backPill.classList.contains('hidden')
+      return document.querySelector('#back-pill').matches('.hidden')
         && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1;`,
     );
     assert.ok(reply);
@@ -962,9 +969,9 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     assert.equal(rows['new standalone'].dim, true);
     const sibling = await idOf(bob, 'new sibling');
     assert.equal(await run(bob, 'return app.targetId();'), sibling);
-    await run(bob, `app.searchBtn.click();`);
+    await run(bob, `document.querySelector('#search-btn').click();`);
     await wait(bob, `return app.selection === null && app.pops === 0;`);
-    await run(bob, `app.searchBtn.click();`);
+    await run(bob, `document.querySelector('#search-btn').click();`);
   });
 
   await t.test('dragging text keeps the selected thread', async () => {
@@ -1175,7 +1182,8 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     await press(bob, 'f');
     const notice = await run(
       bob,
-      `return [app.selection, app.notification.textContent];`,
+      `const notice = document.querySelector('#notification');
+      return [app.selection, notice.textContent];`,
     );
     assert.deepEqual(notice, [null, 'No replies to this message yet']);
   });
@@ -1190,7 +1198,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       bob,
       `app.openArticle('${post}');
       ${rowOf('R2')}.click();
-      app.backBtn.click();`,
+      document.querySelector('#back-btn').click();`,
     );
     await wait(
       bob,
@@ -1221,10 +1229,10 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     await wait(bob, `return app.replica.get('${firstReply}') !== undefined;`);
     const nextReply = await writeUnread('Second unread', otherParent);
     const ready = `app.render();
-      return app.mineBtn.textContent === '↩ 2'
-        && !app.mineBtn.matches('.hidden');`;
+      return document.querySelector('#mine-btn').textContent === '↩ 2'
+        && !document.querySelector('#mine-btn').matches('.hidden');`;
     await wait(bob, ready);
-    await run(bob, `app.mineBtn.click();`);
+    await run(bob, `document.querySelector('#mine-btn').click();`);
     await wait(
       bob,
       `return app.article === '${first}'
@@ -1233,9 +1241,13 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     const selected = `return app.article === '${second}'
       && app.selection?.chosen === '${nextReply}'
       && !app.pops && history.state?.layer === 'selection';`;
-    await run(bob, `app.mineBtn.click();`);
+    await run(bob, `document.querySelector('#mine-btn').click();`);
     await wait(bob, selected);
-    await run(bob, `app.mineBtn.click(); app.mineBtn.click();`);
+    await run(
+      bob,
+      `const mine = document.querySelector('#mine-btn');
+      mine.click(); mine.click();`,
+    );
     await wait(bob, selected);
     await run(bob, `delete document.hidden; history.back();`);
     await wait(
@@ -1293,14 +1305,14 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     );
     const header = await run(
       bob,
-      `return [app.mineBtn.textContent,
-        app.mineBtn.classList.contains('hidden')];`,
+      `return [document.querySelector('#mine-btn').textContent,
+        document.querySelector('#mine-btn').classList.contains('hidden')];`,
     );
     assert.deepEqual(header, ['↩ 2', false]);
-    await run(bob, `app.mineBtn.click(); return true;`);
+    await run(bob, `document.querySelector('#mine-btn').click(); return true;`);
     const second = await idOf(bob, 'RE2');
     await wait(bob, `return app.selection?.chosen === '${second}';`);
-    await run(bob, `app.mineBtn.click(); return true;`);
+    await run(bob, `document.querySelector('#mine-btn').click(); return true;`);
     await wait(bob, `return app.selection?.chosen === '${first}';`);
     await hide(false);
     await run(bob, `app.closeThread(); return true;`);
@@ -1314,7 +1326,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     await wait(
       bob,
       `app.render();
-      return app.mineBtn.classList.contains('hidden')
+      return document.querySelector('#mine-btn').classList.contains('hidden')
         && app.repliesCount('general') === 0;`,
     );
   });

@@ -155,7 +155,7 @@ test(
             app.composer.classList.contains('hidden');`,
         );
         await ada.run(`
-      [...app.requestBar.querySelectorAll('button')]
+      [...document.querySelector('#contact-request').querySelectorAll('button')]
         .find((button) => button.textContent === 'Accept').click();
     `);
         await lin.wait('return app.contactState(app.chat) === "";');

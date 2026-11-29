@@ -554,8 +554,9 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
     const state = () =>
       run(
         ada,
-        `return [app.pickBar.classList.contains('hidden'),
-          app.pickCount.textContent, app.pickDelete.disabled,
+        `return [document.querySelector('#pick-bar').matches('.hidden'),
+          document.querySelector('#pick-count').textContent,
+          document.querySelector('#pick-delete').disabled,
           app.messageList.querySelectorAll('.picked').length];`,
       );
     const click = (text, shiftKey = false) =>
@@ -580,7 +581,10 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
     await click('reply keeps it', true);
     assert.deepEqual(await state(), [false, '3 selected', true, 3]);
     assert.equal(await run(ada, 'return app.selection;'), null);
-    await run(ada, `app.pickCopy.click(); return true;`);
+    await run(
+      ada,
+      `document.querySelector('#pick-copy').click(); return true;`,
+    );
     await wait(ada, `return window.copied.startsWith('ada: my edited');`);
     assert.equal(
       await run(ada, 'return window.copied;'),
@@ -596,7 +600,10 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
     await wait(ada, 'return app.pops === 0;');
     await run(ada, `app.startPicking('${id}'); return true;`);
     await click('a line from bob');
-    await run(ada, 'app.pickForward.click(); return true;');
+    await run(
+      ada,
+      'document.querySelector("#pick-forward").click(); return true;',
+    );
     await wait(ada, 'return app.switcher.isOpen;');
     const forward = await run(
       ada,
@@ -608,7 +615,10 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
     await wait(ada, 'return !app.switcher.isOpen && app.pops === 0;');
     assert.equal(await run(ada, 'return app.forwarding.length;'), 0);
     await run(ada, `app.startPicking('${id}'); return true;`);
-    await run(ada, `app.pickDelete.click(); return true;`);
+    await run(
+      ada,
+      `document.querySelector('#pick-delete').click(); return true;`,
+    );
     await wait(ada, `app.render(); return !app.itemOf('${id}');`);
     assert.equal(await run(ada, 'return app.picked;'), null);
   });

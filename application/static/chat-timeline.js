@@ -5,18 +5,338 @@ import {
   dayLabel,
   plural,
   syncChildren,
+  formatSize,
+  fitSize,
+  emit,
+  element,
+  resizeInput,
 } from './view.js';
-import { isAvatar, isDeleted, isPost } from './chat.js';
+import { isAvatar, isDeleted, isPost, REACTIONS } from './chat.js';
+import { isNote } from './chat-media.js';
+import { isImage } from './files.js';
+import { isVideoFile } from './video-library.js';
+import { bindSendKey } from './chat-composer.js';
+import { withTranscript } from './speech-controls.js';
 import { colorOf } from './replies.js';
 import { createIcon } from './icons.js';
 import { canSpeak } from './speech.js';
 import { mentions, markMentions } from './chat-contacts.js';
-import { element } from './view.js';
 import { videoUrlOf } from './video-pieces.js';
 import { timeText } from './recording-files.js';
 import { parseMarkdown, plainOf, plainInline } from './markdown.js';
-import { renderMarkdown, renderBlock } from './markdown-view.js';
+import { formatKey, renderMarkdown, renderBlock } from './markdown-view.js';
 import { showPreviousVotes } from './voting.js';
+
+const messageTemplate = document.createElement('template');
+messageTemplate.innerHTML = `
+<div class="message">
+  <div class="body">
+    <button class="quote hidden" type="button" data-action="quote">
+      <span class="quote-mark" aria-hidden="true">“</span>
+      <span class="quote-author"></span><span class="quote-text"></span>
+    </button>
+    <button
+      class="forwarded hidden"
+      type="button"
+      data-action="origin"
+      title="Show the original message"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
+      </svg>
+      <span class="origin"></span>
+    </button>
+    <div class="line">
+      <span class="author"></span><div class="content"></div
+      ><span class="note"></span>
+    </div>
+    <div class="attachments"></div>
+    <div class="reactions"></div>
+    <button class="replies hidden" data-action="counter">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
+      </svg>
+      <span class="count"></span>
+    </button>
+  </div>
+  <span class="time"></span>
+  <div class="message-tools">
+    <button
+      class="tool read-aloud"
+      type="button"
+      data-action="read-aloud"
+      tabindex="-1"
+      title="Read aloud (L)"
+      aria-label="Read aloud"
+      aria-keyshortcuts="L"
+      aria-pressed="false"
+      hidden
+    ></button>
+    <button
+      class="tool reply-btn"
+      type="button"
+      data-action="reply-hover"
+      tabindex="-1"
+      title="Reply (R)"
+      aria-label="Reply"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M6 3 2 7l4 4M2 7h7a5 5 0 0 1 5 5v1" />
+      </svg>
+    </button>
+    <button
+      class="tool"
+      type="button"
+      data-action="share"
+      tabindex="-1"
+      title="Share"
+      aria-label="Share"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path
+          d="M6.5 9.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-1 1
+             M9.5 6.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l1-1"
+        />
+      </svg>
+    </button>
+    <button
+      class="tool"
+      type="button"
+      data-action="forward"
+      tabindex="-1"
+      title="Forward"
+      aria-label="Forward"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
+      </svg>
+    </button>
+    <button
+      class="tool own"
+      type="button"
+      data-action="edit"
+      tabindex="-1"
+      title="Edit (E)"
+      aria-label="Edit"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M10.5 2.5l3 3-8 8h-3v-3zM8.5 4.5l3 3" />
+      </svg>
+    </button>
+    <button
+      class="tool own"
+      type="button"
+      data-action="delete"
+      tabindex="-1"
+      title="Delete"
+      aria-label="Delete"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path
+          d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 7v4M9.2 7v4"
+        />
+      </svg>
+    </button>
+    <button
+      class="tool"
+      type="button"
+      data-action="pick"
+      tabindex="-1"
+      title="Select"
+      aria-label="Select"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+        <path d="m5.5 8 1.8 1.8 3.2-3.6" />
+      </svg>
+    </button>
+    <button
+      class="tool more"
+      type="button"
+      data-action="menu"
+      tabindex="-1"
+      title="More actions"
+      aria-label="Message actions"
+      aria-haspopup="menu"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="3.5" cy="8" r="1.2" />
+        <circle cx="8" cy="8" r="1.2" />
+        <circle cx="12.5" cy="8" r="1.2" />
+      </svg>
+    </button>
+  </div>
+</div>
+`;
+
+const postTemplate = document.createElement('template');
+postTemplate.innerHTML = `
+<article class="post">
+  <h2 class="title"></h2>
+  <div class="meta">
+    <span class="nick"></span><span class="bullet">•</span
+    ><span class="date"></span>
+  </div>
+  <p class="excerpt"></p>
+  <div class="attachments"></div>
+  <div class="post-footer">
+    <button class="replies" data-action="article">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
+      </svg>
+      <span class="count"></span>
+    </button>
+    <div class="reactions"></div>
+  </div>
+  <button
+    class="more"
+    type="button"
+    data-action="menu"
+    tabindex="-1"
+    title="Actions"
+    aria-label="Message actions"
+    aria-haspopup="menu"
+  >
+    ⋯
+  </button>
+</article>
+`;
+
+const articleTemplate = document.createElement('template');
+articleTemplate.innerHTML = `
+<article class="post-article">
+  <h1 class="title"></h1>
+  <div class="meta">
+    <span class="nick"></span><span class="bullet">•</span
+    ><span class="date"></span>
+  </div>
+  <nav class="outline hidden" aria-label="Outline"></nav>
+  <div class="post-text"></div>
+  <div class="attachments"></div>
+  <div class="reactions"></div>
+  <button
+    class="more"
+    type="button"
+    data-action="menu"
+    tabindex="-1"
+    title="Actions"
+    aria-label="Message actions"
+    aria-haspopup="menu"
+  >
+    ⋯
+  </button>
+</article>
+`;
+
+const messageEditorTemplate = document.createElement('template');
+messageEditorTemplate.innerHTML = `
+<form class="message-editor">
+  <textarea
+    rows="1"
+    enterkeyhint="done"
+    aria-label="Edit message"
+  ></textarea>
+  <div class="edit-actions">
+    <button class="link-btn" type="button" title="Cancel editing (Esc)">
+      Cancel
+    </button>
+    <button class="link-btn" type="submit" title="Save changes (Enter)">
+      Save
+    </button>
+  </div>
+</form>
+`;
+
+const messageMenuIcons = document.createElement('template');
+messageMenuIcons.innerHTML = `
+<svg data-action="article" viewBox="0 0 16 16" aria-hidden="true">
+  <path
+    d="M3 2.5h10V13a.5.5 0 0 1-.5.5H3.5A.5.5 0 0 1 3 13zM5.5 6h5M5.5 9h5"
+  />
+</svg>
+<svg data-action="reply-quote" viewBox="0 0 16 16" aria-hidden="true">
+  <path
+    d="M2.5 8h4v4h-4zM9.5 8h4v4h-4zM2.5 8c0-2.5 1.5-4 4-4M9.5 8c0-2.5 1.5-4 4-4"
+  />
+</svg>
+<svg data-action="selection" viewBox="0 0 16 16" aria-hidden="true">
+  <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
+</svg>
+<svg data-action="pin" viewBox="0 0 16 16" aria-hidden="true">
+  <path d="m9 2 5 5-2 1-2 2v2l-1 1-6-6 1-1h2l2-2zM6 10l-4 4" />
+</svg>
+<svg data-action="copy" viewBox="0 0 16 16" aria-hidden="true">
+  <rect x="5" y="5" width="8.5" height="8.5" rx="1" />
+  <path d="M3 11H2.5V2.5H11V3" />
+</svg>
+<svg data-action="download" viewBox="0 0 16 16" aria-hidden="true">
+  <path d="M8 2v8m-3-3 3 3 3-3M3 11v3h10v-3" />
+</svg>
+`;
+
+const reactionButtonTemplate = document.createElement('template');
+reactionButtonTemplate.innerHTML = `
+<button class="reaction" data-action="react">
+  <span class="emoji"></span>
+  <span class="count"></span>
+</button>
+`;
+
+const imageTemplate = document.createElement('template');
+imageTemplate.innerHTML = `
+<figure class="image">
+  <button class="image-open" type="button" data-action="view">
+    <img alt="" decoding="async" />
+  </button>
+  <button
+    class="image-download"
+    type="button"
+    data-action="download"
+    title="Download"
+    aria-label="Download"
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+      <path d="m7 11 5 5 5-5" />
+      <path d="M12 4v12" />
+    </svg>
+  </button>
+</figure>
+`;
+
+const fileTemplate = document.createElement('template');
+fileTemplate.innerHTML = `
+<div class="file">
+  <svg class="file-icon" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M14 3v4a1 1 0 0 0 1 1h4" />
+    <path
+      d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"
+    />
+  </svg>
+  <span class="file-name"></span>
+  <span class="file-size"></span>
+  <button
+    class="link-btn video-library-btn"
+    type="button"
+    data-action="save-video"
+    title="Save video to Recordings"
+  >
+    save video
+  </button>
+  <button
+    class="download-btn"
+    data-action="download"
+    title="Download"
+    aria-label="Download"
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+      <path d="m7 11 5 5 5-5" />
+      <path d="M12 4v12" />
+    </svg>
+  </button>
+</div>
+`;
 
 const ITEMS = '.message, .post, .post-article';
 
@@ -96,31 +416,122 @@ const fillQuote = (button, quote) => {
   button.querySelector('.quote-text').textContent = quote.text;
 };
 
+const PREVIEW_WIDTH = 320;
+const PREVIEW_HEIGHT = 240;
+const readIcon = messageTemplate.content.querySelector('.read-aloud');
+readIcon.append(createIcon('speaker'));
+
+const toolIcon = (action) => {
+  const selector = `[data-action="${action}"]`;
+  const icon =
+    messageMenuIcons.content.querySelector(selector) ??
+    messageTemplate.content.querySelector(`.message-tools ${selector} svg`);
+  return icon?.cloneNode(true);
+};
+
+const createReaction = ({ reaction, count, mine, names }) => {
+  const button = cloneTemplate(reactionButtonTemplate, '.reaction');
+  const emoji = REACTIONS[reaction];
+  button.dataset.reaction = reaction;
+  button.dataset.count = count;
+  button.classList.toggle('mine', mine);
+  button.classList.toggle('none', count === 0);
+  button.setAttribute('aria-pressed', `${mine}`);
+  const who = `${names.join(', ')} reacted with ${emoji}`;
+  button.title = count === 0 ? `React with ${emoji}` : who;
+  button.querySelector('.emoji').textContent = emoji;
+  button.querySelector('.count').textContent = count;
+  return button;
+};
+
+const fillReactions = (container, reactions) => {
+  container.replaceChildren(...reactions.map(createReaction));
+};
+
 class ChatTimeline extends globalThis.HTMLElement {
   #days = new Map();
-  #messageTemplate = null;
-  #postTemplate = null;
-  #articleTemplate = null;
   #renderers = null;
   #isSelecting = false;
+  #editor = null;
+  #editInput = null;
+  #connection = null;
 
   connectedCallback() {
-    if (this.#messageTemplate) return;
-    this.#messageTemplate = this.querySelector('#message-template');
-    this.#postTemplate = this.querySelector('#post-template');
-    this.#articleTemplate = this.querySelector('#article-template');
-    const read = this.#messageTemplate.content.querySelector('.read-aloud');
-    read.append(createIcon('speaker', this.ownerDocument));
+    if (this.#connection) return;
+    if (!this.#editor) {
+      this.#editor = cloneTemplate(messageEditorTemplate, '.message-editor');
+      this.#editInput = this.#editor.querySelector('textarea');
+    }
+    this.#connection = new AbortController();
+    const { signal } = this.#connection;
+    const input = this.#editInput;
+    const cancel = this.#editor.querySelector('[type="button"]');
+    cancel.addEventListener(
+      'click',
+      () => {
+        emit(this, 'xxii-edit-cancel');
+      },
+      { signal },
+    );
+    this.#editor.addEventListener(
+      'submit',
+      (event) => {
+        event.preventDefault();
+        this.#save();
+      },
+      { signal },
+    );
+    input.addEventListener('input', () => resizeInput(input), { signal });
+    bindSendKey(input, (event) => !event.shiftKey, this.#save, signal);
+    input.addEventListener('keydown', (event) => formatKey(event, input), {
+      signal,
+    });
+  }
+
+  disconnectedCallback() {
+    this.#connection?.abort();
+    this.#connection = null;
+  }
+
+  #save = () => {
+    emit(this, 'xxii-edit-save', this.#editInput.value.trim());
+  };
+
+  get editorFocused() {
+    return this.#editor.contains(this.ownerDocument.activeElement);
+  }
+
+  focusEditor() {
+    this.#editInput.focus({ preventScroll: true });
+  }
+
+  openEditor(row, value, limit) {
+    const input = this.#editInput;
+    input.maxLength = limit;
+    input.value = value;
+    if (!this.placeEditor(row)) return false;
+    input.focus();
+    input.setSelectionRange(value.length, value.length);
+    return true;
+  }
+
+  placeEditor(row) {
+    const line = row?.querySelector('.line, .post-text');
+    if (!line || row.classList.contains('deleted')) return false;
+    this.#editor.closest(ITEMS)?.classList.remove('editing');
+    row.classList.add('editing');
+    if (this.#editor.parentElement !== line) line.append(this.#editor);
+    resizeInput(this.#editInput);
+    return true;
+  }
+
+  closeEditor() {
+    this.#editor.closest(ITEMS)?.classList.remove('editing');
+    this.#editor.remove();
   }
 
   configure(renderers) {
     this.#renderers = renderers;
-  }
-
-  toolIcon(selector) {
-    return this.#messageTemplate.content.querySelector(
-      `.message-tools ${selector} svg`,
-    );
   }
 
   createRecord(record, details, peer) {
@@ -178,8 +589,63 @@ class ChatTimeline extends globalThis.HTMLElement {
     }
   }
 
+  #fillFiles(container, files) {
+    const images = files.filter((file) => isImage(file.mime));
+    const others = files.filter((file) => !isImage(file.mime));
+    const items = others.map((file) => this.#createFile(file));
+    if (images.length > 0) {
+      const gallery = document.createElement('div');
+      gallery.className = 'gallery';
+      gallery.append(...images.map((file) => this.#createImage(file)));
+      items.unshift(gallery);
+    }
+    container.replaceChildren(...items);
+  }
+
+  #createFile(file) {
+    const load = () => this.#renderers.loadFile(file);
+    const transcript = this.#renderers.transcriptOf(file, async () => {
+      const blob = await load();
+      return blob && new Blob([blob], { type: file.mime });
+    });
+    if (isNote(file)) {
+      const note = this.#renderers.createNote(file, load);
+      if (transcript) note.append(transcript.toggle, transcript.output);
+      return note;
+    }
+    const element = cloneTemplate(fileTemplate, '.file');
+    element.title = file.name;
+    element.querySelector('.file-name').textContent = file.name;
+    element.querySelector('.file-size').textContent = formatSize(file.size);
+    element.querySelector('.download-btn').dataset.file = file.id;
+    const save = element.querySelector('[data-action="save-video"]');
+    if (isVideoFile(file)) save.dataset.file = file.id;
+    else save.remove();
+    if (!transcript) return element;
+    element.append(transcript.toggle);
+    return withTranscript(element, transcript.output);
+  }
+
+  #createImage(file) {
+    const element = cloneTemplate(imageTemplate, '.image');
+    const image = element.querySelector('img');
+    const { width, height } = fitSize(file, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+    image.width = width;
+    image.height = height;
+    image.alt = file.name;
+    element.title = `${file.name} ${formatSize(file.size)}`;
+    element.dataset.checksum = file.checksum;
+    element.dataset.file = file.id;
+    for (const button of element.querySelectorAll('button')) {
+      button.dataset.file = file.id;
+    }
+    const url = this.#renderers.imageSource(file, element);
+    if (url) image.src = url;
+    return element;
+  }
+
   #message(message, details, peer) {
-    const element = cloneTemplate(this.#messageTemplate, '.message');
+    const element = cloneTemplate(messageTemplate, '.message');
     element.dataset.id = message.id;
     element.classList.toggle('pinned', message.pinned === true);
     element.classList.toggle('continued', details.isContinued);
@@ -215,14 +681,8 @@ class ChatTimeline extends globalThis.HTMLElement {
     forwarded.classList.toggle('hidden', origin === '');
     forwarded.querySelector('.origin').textContent = origin;
     fillQuote(element.querySelector('.quote'), details.quote);
-    this.#renderers.fillFiles(
-      element.querySelector('.attachments'),
-      details.files,
-    );
-    this.#renderers.fillReactions(
-      element.querySelector('.reactions'),
-      details.reactions,
-    );
+    this.#fillFiles(element.querySelector('.attachments'), details.files);
+    fillReactions(element.querySelector('.reactions'), details.reactions);
     const { replyCount } = details;
     const replies = element.querySelector('.replies');
     replies.classList.toggle('hidden', replyCount === 0);
@@ -233,24 +693,21 @@ class ChatTimeline extends globalThis.HTMLElement {
   }
 
   #postCard(post, details) {
-    const element = cloneTemplate(this.#postTemplate, '.post');
+    const element = cloneTemplate(postTemplate, '.post');
     fillPostHeader(element, post);
     const excerpt = element.querySelector('.excerpt');
     excerpt.textContent = plainOf(videoContent(post));
     const attachments = element.querySelector('.attachments');
-    this.#renderers.fillFiles(attachments, details.files);
+    this.#fillFiles(attachments, details.files);
     addVideoCard(attachments, post);
     const count = plural(details.replyCount, 'reply', 'replies');
     element.querySelector('.replies .count').textContent = count;
-    this.#renderers.fillReactions(
-      element.querySelector('.reactions'),
-      details.reactions,
-    );
+    fillReactions(element.querySelector('.reactions'), details.reactions);
     return element;
   }
 
   #article(post, details) {
-    const element = cloneTemplate(this.#articleTemplate, '.post-article');
+    const element = cloneTemplate(articleTemplate, '.post-article');
     fillPostHeader(element, post);
     const blocks = parseMarkdown(videoContent(post));
     markMentions(blocks, post.mentions);
@@ -275,18 +732,12 @@ class ChatTimeline extends globalThis.HTMLElement {
     const outline = element.querySelector('.outline');
     outline.replaceChildren(...links);
     outline.classList.toggle('hidden', links.length < 2);
-    this.#renderers.fillFiles(
-      element.querySelector('.attachments'),
-      details.files,
-    );
-    this.#renderers.fillReactions(
-      element.querySelector('.reactions'),
-      details.reactions,
-    );
+    this.#fillFiles(element.querySelector('.attachments'), details.files);
+    fillReactions(element.querySelector('.reactions'), details.reactions);
     return element;
   }
 }
 
 globalThis.customElements.define('xxii-chat-timeline', ChatTimeline);
 
-export { ITEMS, videoContent };
+export { ITEMS, videoContent, toolIcon };

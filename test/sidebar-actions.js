@@ -137,8 +137,9 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
   const toast = (session) =>
     run(
       session,
-      `return app.undoToast.classList.contains('hidden') ? '' :
-        app.undoText.textContent;`,
+      `const toast = document.querySelector('#undo-toast');
+      return toast.matches('.hidden') ? '' :
+        toast.querySelector('#undo-text').textContent;`,
     );
 
   const say = (session, chat, text) =>
@@ -182,6 +183,34 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     30000,
   );
   await wait(ada, `return app.mesh.peers.has('${bobId}');`, 30000);
+
+  await t.test('sidebar reuses rows by ID across updates', async () => {
+    const result = await run(
+      ada,
+      `
+      const sidebar = document.querySelector('xxii-chat-sidebar');
+      const copy = sidebar.cloneNode(true);
+      copy.hidden = true;
+      document.body.append(copy);
+      const room = {
+        kind: 'chat', id: 'room', chat: 'room', name: 'room', icon: '#',
+        time: '', active: true, unread: 0, replies: 0, call: null,
+      };
+      const view = { chat: [room], feed: [], folders: [], naming: null };
+      copy.paintChannels(view);
+      const selector = '.chat-item[data-id="room"]';
+      const row = copy.querySelector(selector);
+      room.unread = 2;
+      view.chat.unshift({ ...room, id: 'another', chat: 'another' });
+      copy.paintChannels(view);
+      const same = row === copy.querySelector(selector);
+      const count = row.querySelector('.badge').textContent;
+      copy.remove();
+      return { same, count };
+    `,
+    );
+    assert.deepEqual(result, { same: true, count: '2' });
+  });
 
   await t.test('confirmations settle and release their dialog', async () => {
     await front(ada);
@@ -366,7 +395,11 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       return true;`,
     );
     assert.equal(await toast(ada), 'Left !design');
-    await wait(ada, `return app.undoToast.classList.contains('hidden');`, 9000);
+    await wait(
+      ada,
+      `return document.querySelector('#undo-toast').matches('.hidden');`,
+      9000,
+    );
     await run(ada, `app.revealChat('${designId}'); app.render(); return true;`);
   });
 
@@ -385,7 +418,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     await run(
       ada,
       `app.selectChat('general');
-      app.toggleNavMenu(app.chatMenuBtn);
+      app.toggleNavMenu(document.querySelector('#chat-menu-btn'));
       return true;`,
     );
     assert.deepEqual(await labels(ada), ['Add to folder…', 'Shared media']);

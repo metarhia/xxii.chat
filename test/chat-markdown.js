@@ -273,8 +273,9 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
         ada,
         `
       app.startEdit(${JSON.stringify(id)});
-      app.editInput.value = ${JSON.stringify(edited)};
-      app.saveEdit();
+      const editor = document.querySelector('.message-editor');
+      editor.querySelector('textarea').value = ${JSON.stringify(edited)};
+      editor.requestSubmit();
     `,
       );
       await waitMessage(bob, edited);
@@ -294,8 +295,9 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
         ada,
         `
       app.startEdit(${JSON.stringify(id)});
-      app.editInput.value = ${JSON.stringify(stripped)};
-      app.saveEdit();
+      const editor = document.querySelector('.message-editor');
+      editor.querySelector('textarea').value = ${JSON.stringify(stripped)};
+      editor.requestSubmit();
     `,
       );
       await waitMessage(bob, stripped);
@@ -471,18 +473,24 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     await run(ada, `app.startEdit(${JSON.stringify(id)}); return true;`);
     await run(
       ada,
-      `app.editInput.value = '\`\`\`\\nx';
-      app.editInput.focus();
-      app.editInput.setSelectionRange(100, 100);
+      `const input = document.querySelector('.message-editor textarea');
+      input.value = '\`\`\`\\nx';
+      input.focus();
+      input.setSelectionRange(100, 100);
       return true;`,
     );
     await pressEnter(ada);
-    const open = await run(ada, `return [app.editing, app.editInput.value];`);
+    const open = await run(
+      ada,
+      `const input = document.querySelector('.message-editor textarea');
+      return [app.editing, input.value];`,
+    );
     assert.deepEqual(open, [id, '```\nx\n']);
     await run(
       ada,
-      `app.editInput.value = '\`\`\`\\nx\\n\`\`\`';
-      app.editInput.setSelectionRange(100, 100);
+      `const input = document.querySelector('.message-editor textarea');
+      input.value = '\`\`\`\\nx\\n\`\`\`';
+      input.setSelectionRange(100, 100);
       return true;`,
     );
     await pressEnter(ada);
@@ -750,8 +758,10 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       ada,
       `
       app.startEdit(${JSON.stringify(id)});
-      app.editInput.value = 'Dinner\\n- [ ] Salad\\n- [ ] Soup';
-      app.saveEdit();
+      const editor = document.querySelector('.message-editor');
+      const input = editor.querySelector('textarea');
+      input.value = 'Dinner\\n- [ ] Salad\\n- [ ] Soup';
+      editor.requestSubmit();
     `,
     );
     await wait(

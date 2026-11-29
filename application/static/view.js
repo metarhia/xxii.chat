@@ -221,3 +221,24 @@ export { readJson, writeJson };
 export { element, button, showHosted, cloneTemplate, optionOf, labeled };
 export { syncChildren, setBadge, fillText };
 export { PHONE, isEditable, isReducedMotion };
+
+const emit = (host, type, detail) => {
+  const { CustomEvent } = host.ownerDocument.defaultView;
+  return host.dispatchEvent(
+    new CustomEvent(type, { detail, bubbles: true, composed: true }),
+  );
+};
+
+export { emit };
+
+const INPUT_RATIO = 0.4;
+
+const resizeInput = (input) => {
+  input.style.height = 'auto';
+  const limit = Math.round(
+    input.ownerDocument.defaultView.innerHeight * INPUT_RATIO,
+  );
+  input.style.height = `${Math.min(input.scrollHeight, limit)}px`;
+};
+
+export { resizeInput };
