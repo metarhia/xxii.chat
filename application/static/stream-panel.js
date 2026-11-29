@@ -81,14 +81,12 @@ const createDestinationRow = (destination) => {
   const { id, name, url, enabled } = destination;
   const row = document.createElement('li');
   row.dataset.id = id;
-  const label = document.createElement('label');
-  label.className = 'check';
   const check = document.createElement('input');
   check.type = 'checkbox';
   check.checked = enabled;
   check.dataset.stream = 'enabled';
   check.dataset.id = id;
-  label.append(check, name);
+  const label = labeled(check, name);
   const host = document.createElement('span');
   host.className = 'stream-host';
   host.textContent = hostOf(url);

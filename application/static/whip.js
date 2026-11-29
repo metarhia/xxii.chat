@@ -112,6 +112,17 @@ const readDestinations = (storage = globalThis.localStorage) =>
 const writeDestinations = (destinations, storage = globalThis.localStorage) =>
   writeJson(storage, STORAGE_KEY, destinations);
 
+const sameDestinations = (left, right) =>
+  JSON.stringify(left) === JSON.stringify(right);
+
+const saveDestinations = (previous, destinations) => {
+  const isSaved = writeDestinations(destinations);
+  if (isSaved && !sameDestinations(previous, destinations)) {
+    globalThis.dispatchEvent(new Event(DESTINATIONS_EVENT));
+  }
+  return isSaved;
+};
+
 const rankOf = (codec, order) => {
   const index = order.indexOf(codec.mimeType.toLowerCase());
   return index === -1 ? order.length : index;
@@ -597,6 +608,7 @@ export { MIN_BITRATE, MAX_BITRATE };
 export { WhipError, WhipStream };
 export { isEndpointUrl, problemOf, destinationOf, destinationsOf };
 export { readDestinations, writeDestinations };
+export { sameDestinations, saveDestinations };
 export { orderCodecs, iceServersOf, locationOf };
 export { isRetryStatus, verdictOf, retryOf, retryText, giveUpText };
 export { sampleOf, healthOf };

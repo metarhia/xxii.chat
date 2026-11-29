@@ -113,7 +113,6 @@ class VideoShares {
     const { signal } = control;
     this.dialog = dialog;
     dialog.querySelector('[data-share="close"]').onclick = () => dialog.close();
-    dialog.addEventListener('keydown', (event) => event.stopPropagation());
     dialog.addEventListener(
       'close',
       () => {

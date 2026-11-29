@@ -2,12 +2,9 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 const harness = require('./harness.js');
 
-const { ORIGIN, startServer, stopServer, launch } = harness;
+const { ORIGIN, launch } = harness;
 
 const DESKTOP = { width: 1200, height: 800 };
 const PHONE = { width: 390, height: 800 };
@@ -50,10 +47,7 @@ const RICH = [
 ].join('\n');
 
 test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath);
-  t.after(() => stopServer(server));
+  await harness.startCallServer(t);
   const browser = await launch(t);
 
   const run = (session, body) => harness.run(browser, session, body);
@@ -564,7 +558,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       bob,
       `app.togglePanel('pins');
       app.renderPins();
-      const pin = app.pinList.querySelector('.pin-item .text');
+      const pin = document.querySelector('#pin-list .pin-item .text');
       return pin?.textContent === 'bold and code link';`,
     );
     await run(bob, `app.closePanel(); return true;`);
@@ -660,8 +654,8 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   await t.test('a post shows Markdown in the article only', async () => {
     await run(
       ada,
-      `app.feedNameInput.value = '📣 notes';
-      app.addChannel('feed', app.feedNameInput);
+      `document.getElementById("feed-name-input").value = '📣 notes';
+      document.getElementById("feed-form").requestSubmit();
       return true;`,
     );
     const body = [

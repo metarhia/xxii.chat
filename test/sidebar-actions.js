@@ -6,10 +6,14 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, MEDIA_FLAGS, launch, startCallServer } = harness;
+const {
+  ORIGIN,
+  MEDIA_FLAGS,
+  launch,
+  startCallServer,
+  READY_SW: READY,
+} = harness;
 
-const READY = `return app.connected && navigator.serviceWorker.controller &&
-  app.mesh.peers.has(app.peerId);`;
 const DESKTOP = { width: 1280, height: 800, mobile: false };
 
 const KEYS = {
@@ -154,10 +158,10 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
 
   await run(
     ada,
-    `app.chatNameInput.value = 'design';
-    app.addChannel('chat', app.chatNameInput);
-    app.feedNameInput.value = '📢 news';
-    app.addChannel('feed', app.feedNameInput);
+    `document.getElementById("chat-name-input").value = 'design';
+    document.getElementById("chat-form").requestSubmit();
+    document.getElementById("feed-name-input").value = '📢 news';
+    document.getElementById("feed-form").requestSubmit();
     return true;`,
   );
   const designId = await run(
@@ -178,6 +182,102 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     30000,
   );
   await wait(ada, `return app.mesh.peers.has('${bobId}');`, 30000);
+
+  await t.test('confirmations settle and release their dialog', async () => {
+    await front(ada);
+    const options = {
+      title: 'Delete folder?',
+      lines: ['Items stay in their sections.'],
+      action: 'delete',
+    };
+    const openConfirm = async () => {
+      await run(
+        ada,
+        `const { askConfirm } = await import('/confirm-dialog.js');
+        document.querySelector('#settings-btn').focus();
+        window.confirmResult = null;
+        askConfirm(${JSON.stringify(options)}).then((result) => {
+          window.confirmResult = result;
+        });
+        return true;`,
+      );
+      await wait(
+        ada,
+        `const dialog = document.querySelector('xxii-confirm dialog.confirm');
+        return dialog?.open &&
+          dialog.getAttribute('aria-label') === 'Delete folder?' &&
+          document.activeElement.matches('.confirm-cancel');`,
+      );
+    };
+    const settled = (result) =>
+      wait(
+        ada,
+        `return window.confirmResult === ${result} &&
+          !document.querySelector('xxii-confirm');`,
+      );
+
+    await openConfirm();
+    await key(ada, 'Escape');
+    await settled(false);
+    assert.equal(
+      await run(ada, 'return document.activeElement.id;'),
+      'settings-btn',
+    );
+
+    await openConfirm();
+    await key(ada, 'Enter');
+    await settled(false);
+
+    await openConfirm();
+    await click(ada, '.confirm-action');
+    await settled(true);
+
+    await openConfirm();
+    await run(
+      ada,
+      `document.querySelector('xxii-confirm').remove(); return true;`,
+    );
+    await settled(false);
+
+    const emulate = (size) =>
+      browser.request(
+        'Emulation.setDeviceMetricsOverride',
+        { ...size, deviceScaleFactor: 1 },
+        ada,
+      );
+    await emulate({ width: 390, height: 844, mobile: true });
+    try {
+      await run(ada, `history.pushState({}, ''); return true;`);
+      await openConfirm();
+      await run(ada, `history.back(); return true;`);
+      await settled(false);
+    } finally {
+      await emulate(DESKTOP);
+    }
+
+    const fallback = await run(
+      ada,
+      `const { askConfirm } = await import('/confirm-dialog.js');
+      const proto = HTMLDialogElement.prototype;
+      const original = { showModal: proto.showModal, confirm: window.confirm };
+      let prompt;
+      proto.showModal = undefined;
+      window.confirm = (text) => { prompt = text; return true; };
+      try {
+        const result = await askConfirm(${JSON.stringify(options)});
+        const open = !!document.querySelector('xxii-confirm');
+        return { result, prompt, open };
+      } finally {
+        proto.showModal = original.showModal;
+        window.confirm = original.confirm;
+      }`,
+    );
+    assert.deepEqual(fallback, {
+      result: true,
+      prompt: 'Delete folder?\nItems stay in their sections.',
+      open: false,
+    });
+  });
 
   await t.test('leaving a chat hides it and its unread count', async () => {
     await front(ada);
@@ -430,10 +530,10 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
   await t.test('folders are personal and delete only themselves', async () => {
     await run(
       ada,
-      `app.folderNameInput.value = 'Work';
-      app.addFolders();
-      app.folderNameInput.value = 'Home';
-      app.addFolders();
+      `document.getElementById("folder-name-input").value = 'Work';
+      document.getElementById("folder-form").requestSubmit();
+      document.getElementById("folder-name-input").value = 'Home';
+      document.getElementById("folder-form").requestSubmit();
       app.render();
       return true;`,
     );
@@ -520,7 +620,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     const other = await run(
       bob,
       `app.render();
-      return { folders: app.folderList.children.length,
+      return { folders: document.getElementById("folder-list").children.length,
         records: [...app.replica.keys('folder')].length +
           [...app.replica.keys('entry')].length,
         listed: ${chatRow(designId)} !== null };`,
@@ -546,7 +646,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     );
     const after = await run(
       ada,
-      `const roots = [...app.folderList
+      `const roots = [...document.getElementById("folder-list")
         .querySelectorAll(':scope > .folder > .folder-row')]
         .map((row) => row.querySelector('.name').textContent).sort();
       return { roots, listed: ${chatRow(designId)} !== null,
@@ -640,8 +740,8 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     await run(
       ada,
       `app.runUndo();
-      app.folderNameInput.value = 'Shared';
-      app.addFolders();
+      document.getElementById("folder-name-input").value = 'Shared';
+      document.getElementById("folder-form").requestSubmit();
       return true;`,
     );
     await wait(

@@ -226,10 +226,7 @@ const createProgramControls = () => {
   return [state, preview, actions, note];
 };
 
-const createRecordPanel = () => {
-  const aside = document.createElement('aside');
-  aside.className = 'call-record';
-  aside.setAttribute('aria-label', 'Recording');
+const appendPanel = (panel) => {
   const fields = createRecordFields(FIELDS);
   fields.append(createBackground());
   const follows = document.createElement('p');
@@ -239,8 +236,7 @@ const createRecordPanel = () => {
   const body = createSideBody(state, preview, note, follows, capture, fields);
   body.append(createList('pinned', 'Chosen people'));
   body.append(createList('volumes', 'Volume per person'));
-  aside.append(body, createSideBar(...actions.children));
-  return aside;
+  panel.append(body, createSideBar(...actions.children));
 };
 
 const CONTROL_LABELS = { idle: 'record', recording: 'stop', paused: 'paused' };
@@ -379,10 +375,7 @@ const paintCaptureHeader = (root, text) => {
   meta.hidden = text === '';
 };
 
-const paintRecordPanel = (root, view) => {
-  const isCall = !root.matches('.capture-panel');
-  const panel = isCall ? root.querySelector('.call-record') : root;
-  if (!panel) return;
+const paintPanel = (panel, view, isCall) => {
   const state = panel.querySelector('.record-state');
   const isActive = view.state !== 'idle';
   const label = view.state === 'paused' ? 'paused' : 'recording';
@@ -410,6 +403,29 @@ const paintRecordPanel = (root, view) => {
   }
 };
 
+const TAG = 'xxii-call-record';
+
+const createRecordPanel = () => {
+  const registry = globalThis.customElements;
+  if (!registry.get(TAG)) {
+    class CallRecordPanel extends globalThis.HTMLElement {
+      connectedCallback() {
+        if (!this.firstElementChild) appendPanel(this);
+      }
+
+      paint(view) {
+        paintPanel(this, view, true);
+      }
+    }
+    registry.define(TAG, CallRecordPanel);
+  }
+  const panel = document.createElement(TAG);
+  panel.className = 'call-record';
+  panel.setAttribute('role', 'complementary');
+  panel.setAttribute('aria-label', 'Recording');
+  return panel;
+};
+
 const paintRecordControl = (root, view) => {
   for (const button of root.querySelectorAll('[data-action="record"]')) {
     paintRecordButton(button, view);
@@ -417,7 +433,8 @@ const paintRecordControl = (root, view) => {
   for (const button of root.querySelectorAll('[data-action="record-pause"]')) {
     paintPause(button, view);
   }
-  paintRecordPanel(root, view);
+  if (root.matches('.capture-panel')) paintPanel(root, view, false);
+  else root.querySelector('.call-record')?.paint(view);
   paintIndicator(root, view);
 };
 

@@ -1,4 +1,5 @@
 import { fsi } from './globalstorage.js';
+import { sha256Hex } from './hash.js';
 
 const DIRECTORY = 'files';
 const DEFAULT_NAME = 'file';
@@ -8,16 +9,10 @@ const IMAGE = /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml)$/;
 
 const stored = new BroadcastChannel(STORED_CHANNEL);
 
-const toHex = (buffer) => {
-  const bytes = Array.from(new Uint8Array(buffer));
-  return bytes.map((byte) => byte.toString(16).padStart(2, '0')).join('');
-};
+const isFileLog = ({ deltas }) =>
+  deltas.some((delta) => delta.entity === 'file');
 
-const checksumOf = async (blob) => {
-  const data = await blob.arrayBuffer();
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return toHex(digest);
-};
+const checksumOf = async (blob) => sha256Hex(await blob.arrayBuffer());
 
 const ifMissing = (error) => {
   if (error.name === 'NotFoundError') return null;
@@ -74,11 +69,8 @@ const storeFile = async (file) => {
 };
 
 const localFiles = async (files) => {
-  const local = [];
-  for (const file of files) {
-    if (await readFile(file)) local.push(file);
-  }
-  return local;
+  const found = await Promise.all(files.map(readFile));
+  return files.filter((file, index) => found[index]);
 };
 
 const writeBlob = async (stream, blob) => {
@@ -137,5 +129,13 @@ class SerialTask {
   }
 }
 
-export { isImage, checksumOf, storeFile, readFile, saveFile, onFileStored };
+export {
+  isImage,
+  isFileLog,
+  checksumOf,
+  storeFile,
+  readFile,
+  saveFile,
+  onFileStored,
+};
 export { localFiles, clearFiles, writeBlob, sendBlob, readBlob, SerialTask };

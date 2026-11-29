@@ -116,4 +116,4 @@ const importVideo = async (file, signal, chat = {}) => {
   });
 };
 
-export { isVideoFile, videoExtension, videoProperties, importVideo };
+export { isVideoFile, videoProperties, importVideo };

@@ -146,8 +146,8 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
   await t.test('new chat appears in other tab', async () => {
     await run(
       first,
-      `app.chatNameInput.value = 'dev';
-      app.addChannel('chat', app.chatNameInput);
+      `document.getElementById("chat-name-input").value = 'dev';
+      document.getElementById("chat-form").requestSubmit();
       return true;`,
     );
     const chatId = await run(first, 'return app.chat;');
@@ -206,8 +206,9 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     await run(first, `document.querySelector('${message} .replies').click();`);
     const opened = `const items = app.messageList.querySelectorAll('.message');
       const dim = app.messageList.querySelectorAll('.dim').length;
+      const position = document.getElementById('selection-position');
       return app.selection?.root === '${id}' && app.chatInfo.textContent !== ''
-        && app.selectionPosition.textContent === '1 of 2'
+        && position.textContent === '1 of 2'
         && app.backBtn.classList.contains('hidden')
         && items.length === 2 && dim === 0
         && [...items].every((row) => row.classList.contains('inside'));`;
@@ -221,7 +222,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     await run(first, `app.togglePanel('pins'); return true;`);
     await wait(
       first,
-      'return app.pinList.querySelectorAll(".pin-item").length === 1;',
+      'return document.querySelectorAll("#pin-list .pin-item").length === 1;',
     );
     await run(first, 'app.closePanel(); return true;');
   });
@@ -236,8 +237,8 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       const secondChat = await run(second, 'return app.chat;');
       await run(
         first,
-        `app.feedNameInput.value = '📣 news';
-      app.addChannel('feed', app.feedNameInput);
+        `document.getElementById("feed-name-input").value = '📣 news';
+      document.getElementById("feed-form").requestSubmit();
       return true;`,
       );
       feedId = await run(first, 'return app.chat;');
@@ -258,7 +259,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
         `return [...app.replica.keys('post')][0];`,
       );
       const listed = `app.render();
-      const item = app.feedList.querySelector('[data-id="${feedId}"]');
+      const item = document.querySelector('#feed-list [data-id="${feedId}"]');
       if (!item || !app.replica.get('${postId}')) return false;
       const name = item.querySelector('.name').textContent;
       const icon = item.querySelector('.icon').textContent;
@@ -490,11 +491,12 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       .find((folder) => folder.name === '${name}')?.id`;
     const rowOf = (id) => `document.querySelector(
       '.folder-row[data-folder="${id}"]')`;
-    const feedItem = `app.feedList.querySelector('[data-id="${feedId}"]')`;
+    const feedItem = `document.querySelector(
+      '#feed-list [data-id="${feedId}"]')`;
     await run(
       grace,
-      `app.folderNameInput.value = 'Projects/📦 alpha';
-      app.addFolders();
+      `document.getElementById("folder-name-input").value = 'Projects/📦 alpha';
+      document.getElementById("folder-form").requestSubmit();
       app.selectChat('${feedId}');
       return true;`,
     );
@@ -538,7 +540,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       linus,
       `app.render();
       return {
-        folders: app.folderList.children.length,
+        folders: document.getElementById("folder-list").children.length,
         records: [...app.replica.keys('folder')].length +
           [...app.replica.keys('entry')].length,
         listed: ${feedItem} !== null,
@@ -568,7 +570,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     const roots = await run(
       grace,
       `app.render();
-      const rows = app.folderList
+      const rows = document.getElementById("folder-list")
         .querySelectorAll(':scope > .folder > .folder-row');
       return [...rows].map((row) => row.dataset.folder)
         .filter((id) => id.startsWith('loop-')).sort();`,

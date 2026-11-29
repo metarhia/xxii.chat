@@ -6,78 +6,15 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer } = harness;
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
-const READY = 'return app.connected && app.mesh.peers.has(app.peerId);';
-const JOIN = `document.querySelector('#prejoin [data-action=join]').click();
-  return true;`;
+const { launch, startCallServer, gesture, CALL_FLAGS, JOIN, openPerson } =
+  harness;
 const CAPTURED = `const media = app.callStage.media;
   if (media.screenPending) return false;
   if (!media.screenTrack) throw new Error(media.message || 'no screen');
   return media.screenTrack.readyState === 'live';`;
 
-const openPerson = async (t, browser) => {
-  const { browserContextId } = await browser.request(
-    'Target.createBrowserContext',
-  );
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', {
-        browserContextId,
-      })
-      .catch(() => undefined),
-  );
-  const { targetId } = await browser.request('Target.createTarget', {
-    url: `${ORIGIN}/`,
-    browserContextId,
-  });
-  const { sessionId } = await browser.request('Target.attachToTarget', {
-    targetId,
-    flatten: true,
-  });
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const ready = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (ready === 'complete') break;
-    await delay(50);
-  }
-  await harness.wait(browser, sessionId, READY);
-  return sessionId;
-};
-
-const waitFor = async (browser, session, body) => {
-  const deadline = Date.now() + 20000;
-  while (Date.now() < deadline) {
-    const result = await harness.run(browser, session, body).catch(() => false);
-    if (result) return;
-    await delay(100);
-  }
-  const result = await harness.run(browser, session, body);
-  throw new Error(`Tile condition failed: ${JSON.stringify(result)}`);
-};
-
-const gesture = async (browser, session, body) => {
-  await browser.request('Page.bringToFront', {}, session);
-  const params = {
-    expression: harness.script(body),
-    userGesture: true,
-    awaitPromise: true,
-    returnByValue: true,
-  };
-  const result = await browser.request('Runtime.evaluate', params, session);
-  const details = result.exceptionDetails;
-  if (details) {
-    const description = details.exception?.description;
-    throw new Error(description ?? JSON.stringify(details));
-  }
-  return result.result.value;
-};
+const waitFor = (browser, session, body) =>
+  harness.waitUntil(browser, session, body, { timeoutMs: 20000 });
 
 const tileFor = (endpoint, slot = 'camera') => {
   const id = JSON.stringify(endpoint);
@@ -222,7 +159,7 @@ test(
   },
   async (t) => {
     await startCallServer(t);
-    const browser = await launch(t, FLAGS);
+    const browser = await launch(t, CALL_FLAGS);
     const run = (session, body) => harness.run(browser, session, body);
     const left = await openPerson(t, browser);
     const right = await openPerson(t, browser);

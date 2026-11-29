@@ -2,6 +2,7 @@ import { ringGainOf } from './app-settings.js';
 import { createCaption, createSwitch, createRange } from './settings-rows.js';
 import { createSaved } from './settings-rows.js';
 import { testRing } from './ringtone.js';
+import { element as create, button as createButton } from './view.js';
 
 const KEY = 'notify';
 const NEEDS_TEXT = 'Needs the browser permission';
@@ -9,6 +10,21 @@ const BLOCKED_TEXT =
   'Allow notifications for this site in the site settings of the browser';
 const PERMISSION_NOTE = 'Calls and messages while no tab is in front';
 const FAILED_MS = 3000;
+
+const template = document.createElement('template');
+template.innerHTML = `
+  <h3 class="settings-group">BROWSER PERMISSION</h3>
+  <div class="settings-rows" data-group="permission"></div>
+  <h3 class="settings-group">INCOMING CALLS</h3>
+  <div class="settings-rows" data-group="calls"></div>
+  <h3 class="settings-group">MESSAGES</h3>
+  <div class="settings-rows" data-group="messages"></div>
+  <p class="settings-note">
+    Messages are notified only while no xxii.chat tab is visible
+  </p>
+  <h3 class="settings-group">IN CALLS</h3>
+  <div class="settings-rows" data-group="incall"></div>
+`;
 
 const STATES = {
   granted: 'allowed',
@@ -44,19 +60,6 @@ const GROUPS = {
   incall: ['callToasts'],
 };
 
-const create = (tag, className = '', text = '') => {
-  const element = document.createElement(tag);
-  element.className = className;
-  element.textContent = text;
-  return element;
-};
-
-const createButton = (text) => {
-  const button = create('button', 'link-btn', text);
-  button.type = 'button';
-  return button;
-};
-
 const permissionOf = () => globalThis.Notification?.permission ?? 'unsupported';
 
 const askPermission = () => {
@@ -77,12 +80,41 @@ const createRow = (caption, note, ...controls) => {
   return row;
 };
 
-class NotificationsPage {
+class NotificationsPage extends globalThis.HTMLElement {
+  #lifetime = null;
+  #settings = null;
   #timer = 0;
 
-  constructor(root, appearance) {
-    this.page = root.querySelector('[data-page="notifications"]');
-    this.appearance = appearance;
+  set settings(settings) {
+    this.#settings = settings;
+    this.#paintSettings();
+    this.refreshPermission();
+  }
+
+  connectedCallback() {
+    if (this.#lifetime || !this.isConnected) return;
+    if (!this.status) this.#mount();
+    this.#lifetime = new AbortController();
+    const { signal } = this.#lifetime;
+    this.addEventListener('change', this.#change, { signal });
+    this.addEventListener('input', this.#slide, { signal });
+    this.allow.addEventListener('click', this.#request, { signal });
+    this.test.addEventListener('click', this.#ring, { signal });
+    this.#watchPermission(signal);
+    this.refreshPermission();
+    this.#paintSettings();
+  }
+
+  disconnectedCallback() {
+    if (!this.#lifetime) return;
+    this.#lifetime.abort();
+    this.#lifetime = null;
+    clearTimeout(this.#timer);
+    this.failed.textContent = '';
+  }
+
+  #mount() {
+    this.append(template.content.cloneNode(true));
     this.status = create('span', 'row-value');
     this.allow = createButton('allow');
     this.volume = createRange('ringVolume', KEY);
@@ -91,18 +123,6 @@ class NotificationsPage {
     this.failed = createSaved();
     this.switches = new Map();
     this.notes = new Map();
-    this.permissionNote = null;
-    this.fill();
-    this.page.addEventListener('change', (event) => this.change(event.target));
-    this.page.addEventListener('input', (event) => this.slide(event.target));
-    this.allow.onclick = () => this.request();
-    this.test.onclick = () => this.ring();
-    this.appearance.watch(() => this.paint());
-    this.watchPermission();
-    this.paint();
-  }
-
-  fill() {
     const permission = create('div', 'row');
     const caption = createCaption('Notifications', PERMISSION_NOTE);
     this.permissionNote = caption.querySelector('.row-note');
@@ -110,14 +130,14 @@ class NotificationsPage {
     const state = create('span', 'row-field');
     state.append(this.status, this.allow);
     permission.append(state);
-    this.page.querySelector('[data-group="permission"]').append(permission);
+    this.querySelector('[data-group="permission"]').append(permission);
     for (const group in GROUPS) {
-      const rows = GROUPS[group].map((name) => this.createRow(name));
-      this.page.querySelector(`[data-group="${group}"]`).append(...rows);
+      const rows = GROUPS[group].map((name) => this.#createRow(name));
+      this.querySelector(`[data-group="${group}"]`).append(...rows);
     }
   }
 
-  createRow(name) {
+  #createRow(name) {
     if (name === 'volume') {
       const note = 'Peak loudness of the ringtone';
       const row = createRow('Ringtone volume', note, this.volume);
@@ -134,49 +154,67 @@ class NotificationsPage {
     return row;
   }
 
-  watchPermission() {
-    const query = globalThis.navigator?.permissions?.query;
-    if (typeof query !== 'function') return;
-    const request = { name: 'notifications' };
-    query
-      .call(globalThis.navigator.permissions, request)
+  #watchPermission(signal) {
+    const permissions = globalThis.navigator?.permissions;
+    if (typeof permissions?.query !== 'function') return;
+    permissions
+      .query({ name: 'notifications' })
       .then((status) => {
-        status.onchange = () => this.paint();
+        if (signal.aborted) return;
+        status.addEventListener('change', () => this.refreshPermission(), {
+          signal,
+        });
+        this.refreshPermission();
       })
       .catch(() => undefined);
   }
 
-  change({ dataset, checked }) {
-    const name = dataset[KEY];
-    if (!name || name === 'ringVolume') return;
-    this.appearance.set(name, checked);
-    const needsPermission = SWITCHES[name]?.[2] === true;
-    if (checked && needsPermission) this.request();
+  #change = ({ target }) => {
+    const { dataset, checked } = target;
+    const name = dataset?.[KEY];
+    if (this.switches.get(name) !== target) return;
+    this.#emit(name, checked);
+    if (checked && SWITCHES[name][2]) this.#request();
+  };
+
+  #slide = ({ target }) => {
+    if (target === this.volume) this.#emit('ringVolume', Number(target.value));
+  };
+
+  #emit(name, value) {
+    this.dispatchEvent(
+      new globalThis.CustomEvent('xxii-notifications-change', {
+        detail: { name, value },
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
-  slide({ dataset, value }) {
-    if (dataset[KEY] !== 'ringVolume') return;
-    this.appearance.set('ringVolume', Number(value));
-  }
+  #request = () => {
+    const signal = this.#lifetime?.signal;
+    if (!signal || permissionOf() !== 'default') return;
+    askPermission().then(() => {
+      if (!signal.aborted) this.refreshPermission();
+    });
+  };
 
-  request() {
-    if (permissionOf() !== 'default') return;
-    askPermission().then(() => this.paint());
-  }
-
-  ring() {
-    const peak = ringGainOf(this.appearance.settings.ringVolume);
+  #ring = () => {
+    if (!this.#settings) return;
+    const { signal } = this.#lifetime;
+    const peak = ringGainOf(this.#settings.ringVolume);
     testRing(peak).catch(() => {
+      if (signal.aborted) return;
       this.failed.textContent = 'sound is unavailable';
       clearTimeout(this.#timer);
       this.#timer = setTimeout(() => {
         this.failed.textContent = '';
       }, FAILED_MS);
     });
-  }
+  };
 
-  paint() {
-    const { settings } = this.appearance;
+  refreshPermission() {
+    if (!this.#lifetime) return;
     const permission = permissionOf();
     const isMissing = permission !== 'granted';
     this.status.textContent = STATES[permission];
@@ -184,11 +222,17 @@ class NotificationsPage {
     const isBlocked = permission === 'denied';
     const text = isBlocked ? BLOCKED_TEXT : PERMISSION_NOTE;
     this.permissionNote.textContent = text;
+    for (const [name, note] of this.notes) {
+      const needsPermission = SWITCHES[name][2] && isMissing;
+      note.textContent = needsPermission ? NEEDS_TEXT : SWITCHES[name][1];
+    }
+  }
+
+  #paintSettings() {
+    const settings = this.#settings;
+    if (!this.#lifetime || !settings) return;
     for (const [name, control] of this.switches) {
       control.checked = settings[name];
-      const needsPermission = SWITCHES[name][2] && isMissing;
-      const text = needsPermission ? NEEDS_TEXT : SWITCHES[name][1];
-      this.notes.get(name).textContent = text;
     }
     this.volume.value = String(settings.ringVolume);
     this.percent.textContent = `${settings.ringVolume}%`;
@@ -196,4 +240,7 @@ class NotificationsPage {
   }
 }
 
-export { NotificationsPage, permissionOf };
+globalThis.customElements.define(
+  'xxii-settings-notifications',
+  NotificationsPage,
+);

@@ -1,6 +1,7 @@
 import { markdownLinks, parseMarkdown } from './markdown.js';
 import { MAX_MENTION_TARGETS, readMentionTargets } from './chat.js';
-import { button, element, openCollection } from './collection-dialog.js';
+import { openCollection } from './collection-dialog.js';
+import { button, element } from './view.js';
 
 const PEER = /^[a-z0-9-]{1,64}$/i;
 const MENTION = /^\/\?mention=([a-z0-9-]{1,64})$/i;

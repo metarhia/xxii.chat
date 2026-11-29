@@ -5,10 +5,14 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, MEDIA_FLAGS, launch, startCallServer } = harness;
+const {
+  ORIGIN,
+  MEDIA_FLAGS,
+  launch,
+  startCallServer,
+  READY_SW: READY,
+} = harness;
 
-const READY = `return app.connected && navigator.serviceWorker.controller &&
-  app.mesh.peers.has(app.peerId);`;
 const SECTIONS = [
   'profile',
   'appearance',
@@ -98,6 +102,12 @@ test('settings screen', { timeout: 240000 }, async (t) => {
         { key: ${JSON.stringify(key)}, bubbles: true, ${extra} }));
       return true;`,
     );
+  const pressReal = async (session, key, code, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      const event = { type, key, code, windowsVirtualKeyCode };
+      await browser.request('Input.dispatchKeyEvent', event, session);
+    }
+  };
 
   const first = await open();
   await browser.request(
@@ -772,6 +782,78 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       session,
     );
 
+  await step('an appearance deep link supports radio arrow keys', async () => {
+    const tab = await open(`${ORIGIN}/?settings=appearance`);
+    await wait(tab, `return app.settings.section === 'appearance';`);
+    const focused = await run(
+      tab,
+      `const input = document.querySelector(
+        '[data-appearance=theme][value=dark]');
+      input.focus();
+      return input.checked && document.activeElement === input;`,
+    );
+    assert.equal(focused, true);
+    await pressReal(tab, 'ArrowRight', 'ArrowRight', 39);
+    const result = await run(
+      tab,
+      `const input = document.querySelector(
+        '[data-appearance=theme][value=light]');
+      return [input.checked, document.activeElement === input,
+        document.documentElement.dataset.theme];`,
+    );
+    assert.deepEqual(result, [true, true, 'light']);
+    await choose(tab, 'theme', 'dark');
+    await wait(
+      first,
+      `return document.documentElement.dataset.theme ===
+      'dark';`,
+    );
+  });
+
+  await step('appearance emits once after reconnect', async () => {
+    await run(first, `app.openSettings('appearance'); return true;`);
+    const result = await run(
+      first,
+      `const page = document.querySelector('xxii-settings-appearance');
+      const parent = page.parentNode;
+      const next = page.nextSibling;
+      const dark = page.querySelector('[data-appearance=theme][value=dark]');
+      const light = page.querySelector('[data-appearance=theme][value=light]');
+      const system = page.querySelector(
+        '[data-appearance=theme][value=system]');
+      const changes = [];
+      const onChange = (event) => changes.push(event.detail);
+      page.addEventListener('xxii-appearance-change', onChange);
+      try {
+        page.remove();
+        app.settings.appearance.set('theme', 'light');
+        const inactive = dark.checked && !light.checked;
+        system.click();
+        parent.insertBefore(page, next);
+        for (let i = 0; i < 3; i++) {
+          page.remove();
+          parent.insertBefore(page, next);
+        }
+        const restored = light.checked;
+        const sameControl = page.querySelector(
+          '[data-appearance=theme][value=dark]') === dark;
+        dark.click();
+        return { inactive, restored, sameControl, changes,
+          theme: document.documentElement.dataset.theme };
+      } finally {
+        page.removeEventListener('xxii-appearance-change', onChange);
+        if (!page.isConnected) parent.insertBefore(page, next);
+      }`,
+    );
+    assert.deepEqual(result, {
+      inactive: true,
+      restored: true,
+      sameControl: true,
+      changes: [{ name: 'theme', value: 'dark' }],
+      theme: 'dark',
+    });
+  });
+
   await step('light theme is set before the body is parsed', async () => {
     await run(first, `app.openSettings('appearance'); return true;`);
     assert.equal(await attribute(first, 'theme'), 'dark');
@@ -961,6 +1043,139 @@ test('settings screen', { timeout: 240000 }, async (t) => {
   });
 
   await step(
+    'streaming destinations sync and preserve an open draft',
+    async () => {
+      const selector = '#settings-streaming';
+      const box = `const box = document.querySelector('${selector}');`;
+      const action = (session, name) =>
+        click(
+          session,
+          `${selector} [data-stream-action="${name}-destination"]`,
+        );
+      const hasName = (name) => `${box}
+        const label = box.querySelector('.check');
+        return label?.textContent === ${JSON.stringify(name)};`;
+      const other = await open(`${ORIGIN}/?settings=streaming`);
+      await run(first, `app.openSettings('streaming'); return true;`);
+      await action(first, 'add');
+      await run(
+        first,
+        `${box}
+      const values = {
+        name: 'Test destination', url: 'https://example.test/whip',
+        token: 'test-token', bitrate: '4',
+      };
+      for (const [name, value] of Object.entries(values)) {
+        box.querySelector('[data-stream=' + name + ']').value = value;
+      }
+      return true;`,
+      );
+      await action(first, 'save');
+      await wait(other, hasName('Test destination'));
+      await action(first, 'edit');
+      await click(first, `${selector} [data-stream-action="toggle-token"]`);
+      assert.deepEqual(
+        await run(
+          first,
+          `${box}
+        const token = box.querySelector('[data-stream=token]');
+        box.querySelector('[data-stream=name]').value = 'Unsaved draft';
+        return [token.type, token.value];`,
+        ),
+        ['text', 'test-token'],
+      );
+      await click(other, `${selector} [data-stream=enabled]`);
+      await wait(
+        first,
+        `${box}
+      return box.querySelector('[data-stream=enabled]').checked;`,
+      );
+      assert.equal(
+        await run(
+          first,
+          `${box}
+        return box.querySelector('[data-stream=name]').value;`,
+        ),
+        'Unsaved draft',
+      );
+      await action(first, 'cancel');
+      await action(first, 'edit');
+      assert.deepEqual(
+        await run(
+          first,
+          `${box}
+        return [box.querySelector('[data-stream=name]').value,
+          box.querySelector('[data-stream=token]').type];`,
+        ),
+        ['Test destination', 'password'],
+      );
+      await run(
+        first,
+        `${box}
+      box.querySelector('[data-stream=name]').value = 'Renamed destination';
+      return true;`,
+      );
+      const failed = await run(
+        first,
+        `${box}
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key === 'xxii:destinations') throw new Error('storage full');
+          write.call(this, key, value);
+        };
+        try {
+          box.querySelector('[data-stream-action=save-destination]').click();
+          return [box.querySelector('[data-stream-editor]').hidden,
+            box.querySelector('.check').textContent,
+            box.querySelector('[data-stream=name]').value,
+            box.querySelector('[role=status]').textContent];
+        } finally {
+          Storage.prototype.setItem = write;
+        }`,
+      );
+      assert.deepEqual(failed, [
+        false,
+        'Test destination',
+        'Renamed destination',
+        'Could not save destinations in this browser',
+      ]);
+      await action(first, 'save');
+      await wait(other, hasName('Renamed destination'));
+
+      const result = await run(
+        first,
+        `${box}
+      const page = box.closest('xxii-settings-streaming');
+      const parent = page.parentNode;
+      const next = page.nextSibling;
+      const list = box.querySelector('.call-roster');
+      const key = 'xxii:destinations';
+      const saved = localStorage.getItem(key);
+      const refresh = () =>
+        window.dispatchEvent(new Event('xxii:destinations-changed'));
+      try {
+        page.remove();
+        localStorage.removeItem(key);
+        refresh();
+        const inactive = list.childElementCount === 1;
+        parent.insertBefore(page, next);
+        return [inactive, list.childElementCount === 0,
+          page.querySelector('.call-roster') === list];
+      } finally {
+        if (!page.isConnected) parent.insertBefore(page, next);
+        localStorage.setItem(key, saved);
+        refresh();
+      }`,
+      );
+      assert.deepEqual(result, [true, true, true]);
+      await wait(other, hasName('Renamed destination'));
+      await action(other, 'delete');
+      await wait(first, `${box} return !box.querySelector('.check');`);
+      await run(first, 'app.closeSettings(); return true;');
+    },
+  );
+
+  await step(
     'on a phone Back closes the section, then the screen',
     async () => {
       const phone = await open(`${ORIGIN}/`, true);
@@ -1038,12 +1253,6 @@ test('settings screen', { timeout: 240000 }, async (t) => {
   const dialogGone = `return !document.querySelector('dialog.confirm');`;
   const text = (session, selector) =>
     run(session, `return document.querySelector('${selector}').textContent;`);
-  const pressReal = async (session, key, code, windowsVirtualKeyCode) => {
-    for (const type of ['keyDown', 'keyUp']) {
-      const event = { type, key, code, windowsVirtualKeyCode };
-      await browser.request('Input.dispatchKeyEvent', event, session);
-    }
-  };
   const storageRow = (kind) =>
     `[...document.querySelectorAll('[data-page=storage] .row')].find(
       (row) => row.querySelector('.row-label').textContent ===
@@ -1098,6 +1307,46 @@ test('settings screen', { timeout: 240000 }, async (t) => {
         .querySelector('.row-note').textContent.startsWith('3 recordings');`,
     );
     await run(first, `app.closeSettings(); return true;`);
+    await wait(first, 'return !app.settings.storage.isActive;');
+  });
+
+  await step('Storage cancels a detached scan and restarts it', async () => {
+    const result = await run(
+      first,
+      `const page = app.settings.storage;
+      const parent = page.parentNode;
+      const next = page.nextSibling;
+      const usage = page.querySelector('.usage-text');
+      const storage = navigator.storage;
+      const delayed = Promise.withResolvers();
+      let estimates = 0;
+      storage.estimate = () => {
+        estimates++;
+        if (estimates === 1) return delayed.promise;
+        return Promise.resolve({ usage: 4096, quota: 1024 ** 3 });
+      };
+      try {
+        app.openSettings('storage');
+        const started = page.isCounting;
+        page.remove();
+        const stopped = !page.isActive && !page.isCounting;
+        parent.insertBefore(page, next);
+        const restarted = page.isCounting;
+        await new Promise(requestAnimationFrame);
+        delayed.resolve({ usage: 4096, quota: 2 * 1024 ** 3 });
+        await new Promise(requestAnimationFrame);
+        app.settings.refresh();
+        return [started, stopped, restarted, estimates,
+          usage.textContent.endsWith('of 1.0 GB'),
+          page.querySelector('.usage-text') === usage];
+      } finally {
+        delete storage.estimate;
+        delayed.resolve(null);
+        if (!page.isConnected) parent.insertBefore(page, next);
+        app.closeSettings();
+      }`,
+    );
+    assert.deepEqual(result, [true, true, true, 2, true, true]);
     await wait(first, 'return !app.settings.storage.isActive;');
   });
 

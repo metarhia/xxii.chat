@@ -2,21 +2,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { createStorage } = require('./fakes.js');
 
 const folders = import('../application/static/folders.js');
 const hidden = import('../application/static/hidden.js');
 
 const ME = 'p-me';
 const OTHER = 'p-alex';
-
-const createStorage = (entries = {}) => {
-  const map = new Map(Object.entries(entries));
-  return {
-    map,
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => map.set(key, `${value}`),
-  };
-};
 
 const folder = (id, parent = '', name = id) => ({
   id,

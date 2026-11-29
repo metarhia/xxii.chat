@@ -2,12 +2,9 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 const harness = require('./harness.js');
 
-const { ORIGIN, startServer, stopServer, launch } = harness;
+const { ORIGIN, launch } = harness;
 
 const DESKTOP = { width: 1200, height: 800 };
 const HOVER_SETTINGS = [
@@ -41,10 +38,7 @@ const OTHER_TOOLS = [
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🤔', '💯', '👎'];
 
 test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath);
-  t.after(() => stopServer(server));
+  await harness.startCallServer(t);
   const browser = await launch(t, [`--blink-settings=${HOVER_SETTINGS}`]);
 
   const run = (session, body) => harness.run(browser, session, body);
@@ -493,8 +487,8 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
     async () => {
       await run(
         ada,
-        `app.chatNameInput.value = 'dev';
-      app.addChannel('chat', app.chatNameInput);
+        `document.getElementById("chat-name-input").value = 'dev';
+      document.getElementById("chat-form").requestSubmit();
       return true;`,
       );
       const dev = await run(ada, 'return app.chat;');

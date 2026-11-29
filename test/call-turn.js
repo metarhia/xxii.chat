@@ -13,7 +13,16 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, reservePort } = harness;
+const {
+  MEDIA_FLAGS,
+  ORIGIN,
+  launch,
+  reservePort,
+  untilLoaded,
+  front,
+  READY,
+  JOIN,
+} = harness;
 const { startServer, stopServer } = harness;
 
 const LOOPBACK = '--allow-loopback-in-peer-connection';
@@ -38,13 +47,6 @@ const REMOVE = {
   maxRetries: 5,
   retryDelay: 100,
 };
-const READY =
-  'return app.connected === true && app.mesh.peers.has(app.peerId);';
-const JOIN = `const button = document.querySelector(
-  '#prejoin [data-action=join]');
-  if (!button) throw new Error('no join');
-  button.click();
-  return true;`;
 const WATCH = `const Native = globalThis.RTCPeerConnection;
   const peers = [];
   globalThis.xxiiCallPeers = peers;
@@ -105,18 +107,6 @@ const waitForIce = async (port) => {
   throw new Error(`ICE port ${port} did not open`);
 };
 
-const untilLoaded = async (browser, sessionId) => {
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') return;
-    await delay(50);
-  }
-  throw new Error('Page did not load');
-};
-
 const openContext = async (browser, origin = ORIGIN) => {
   const created = await browser.request('Target.createBrowserContext');
   const browserContextId = created.browserContextId;
@@ -144,32 +134,8 @@ const openPerson = async (t, browser, origin = ORIGIN) => {
   return person;
 };
 
-const detailOf = async (browser, session, body) => {
-  try {
-    const value = await harness.run(browser, session, body);
-    if (value) return '';
-    return `returned ${JSON.stringify(value)}`;
-  } catch (error) {
-    return error.message;
-  }
-};
-
-const waitFor = async (browser, session, body, timeoutMs = 15000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const ready = await harness.run(browser, session, body).catch(() => false);
-    if (ready) return;
-    await delay(100);
-  }
-  const detail = await detailOf(browser, session, body);
-  const message = detail || 'condition was false';
-  throw new Error(`Browser condition timed out: ${message}`);
-};
-
-const front = async (browser, session) => {
-  await browser.request('Page.bringToFront', {}, session);
-  await harness.run(browser, session, 'app.render(); return true;');
-};
+const waitFor = (browser, session, body, timeoutMs = 15000) =>
+  harness.waitUntil(browser, session, body, { timeoutMs });
 
 const iceScript = (port, secure) => {
   const scheme = secure ? 'turns:' : 'turn:';

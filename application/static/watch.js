@@ -1,4 +1,5 @@
 import { sizeText } from './recording-files.js';
+import { plural } from './view.js';
 import { VideoSwarm } from './video-swarm.js';
 import { readShare, shareUrlOf } from './video-pieces.js';
 import { renderTracks } from './video-metadata.js';
@@ -18,24 +19,111 @@ import { bindTranscript, stopTranscription } from './speech-controls.js';
 import { read as readSettings } from './app-settings.js';
 import { write as writeSettings } from './app-settings.js';
 
+const WATCH_CONTROLS = [
+  'player',
+  'title',
+  'status',
+  'keep',
+  'retry',
+  'tools',
+  'discuss',
+  'time',
+  'later',
+  'transcribe',
+  'transcript',
+  'details',
+];
+
+class WatchView extends globalThis.HTMLElement {
+  #controls = null;
+
+  connectedCallback() {
+    this.#controls ??= Object.fromEntries(
+      WATCH_CONTROLS.map((name) => [
+        name,
+        this.querySelector(`#watch-${name}`),
+      ]),
+    );
+    this.addEventListener('click', this.#click);
+  }
+
+  disconnectedCallback() {
+    this.removeEventListener('click', this.#click);
+  }
+
+  #click = ({ target }) => {
+    const action = target.closest('[data-watch-action]')?.dataset.watchAction;
+    if (!action) return;
+    this.dispatchEvent(
+      new globalThis.CustomEvent('xxii-watch-action', { detail: action }),
+    );
+  };
+
+  get player() {
+    return this.#controls.player;
+  }
+
+  set status(text) {
+    this.#controls.status.textContent = text;
+  }
+
+  set retryVisible(visible) {
+    this.#controls.retry.hidden = !visible;
+  }
+
+  set watchLater(saved) {
+    const { later } = this.#controls;
+    later.textContent = saved ? 'Remove from Watch Later' : 'Watch Later';
+    later.setAttribute('aria-pressed', String(saved));
+  }
+
+  renderProgress({ name, status, complete, saving }) {
+    const { title, keep, tools } = this.#controls;
+    title.textContent = name;
+    this.status = status;
+    keep.hidden = false;
+    keep.disabled = saving || complete;
+    keep.textContent = complete ? 'copy saved' : 'keep a copy';
+    tools.hidden = false;
+  }
+
+  showPlayer(source, transcription) {
+    const { player, transcribe } = this.#controls;
+    player.hidden = false;
+    player.src = source;
+    transcribe.hidden = !transcription;
+  }
+
+  renderDetails(details) {
+    if (details.poster) this.player.poster = details.poster;
+    return renderTracks(this.player, this.#controls.details, details);
+  }
+
+  bindTranscription(options) {
+    const { transcribe, transcript } = this.#controls;
+    bindTranscript(transcribe, transcript, options);
+  }
+
+  enableTimeLink() {
+    this.#controls.time.disabled = false;
+  }
+
+  set discussionLink(href) {
+    const { discuss } = this.#controls;
+    discuss.href = href;
+    discuss.hidden = false;
+  }
+}
+
+globalThis.customElements.define('xxii-watch', WatchView);
+
 const KEEP_BATCH = 4;
-const byId = (id) => document.getElementById(id);
-const video = byId('watch-player');
-const title = byId('watch-title');
-const status = byId('watch-status');
-const keep = byId('watch-keep');
-const retry = byId('watch-retry');
+const view = document.querySelector('xxii-watch');
+const video = view.player;
 const share = readShare(location.hash);
 const params = new URLSearchParams(location.search);
 const chat = params.get('chat');
 const message = params.get('message');
-const tools = byId('watch-tools');
-const discuss = byId('watch-discuss');
-const atButton = byId('watch-time');
-const later = byId('watch-later');
-const playlist = byId('watch-playlist');
-const transcribe = byId('watch-transcribe');
-const transcript = byId('watch-transcript');
 let tracksId = '';
 let releaseTracks = null;
 let lastSaved = 0;
@@ -52,22 +140,20 @@ let notice = '';
 let workerReady = null;
 
 const paintLater = () => {
-  const saved = inList(LATER, share.id);
-  later.textContent = saved ? 'Remove from Watch Later' : 'Watch Later';
-  later.setAttribute('aria-pressed', String(saved));
+  view.watchLater = inList(LATER, share.id);
 };
 
 const paint = (session) => {
+  if (!session) return;
   const { pieces, links, received, uploaded } = session;
   const manifest = pieces.manifest;
   if (!manifest) {
-    status.textContent = notice || 'Waiting for a peer with this video…';
+    view.status = notice || 'Waiting for a peer with this video…';
     return;
   }
-  title.textContent = manifest.name;
   document.title = `${manifest.name} · xxii.chat`;
   const count = [...links.values()].filter(({ endpoint }) => endpoint).length;
-  const peers = count === 1 ? '1 peer' : `${count} peers`;
+  const peers = plural(count, 'peer', 'peers');
   const copies = pieces.persisted.size;
   const total = manifest.hashes.length;
   const progress = `${copies} / ${total} pieces saved`;
@@ -77,30 +163,25 @@ const paint = (session) => {
   );
   const waiting =
     !source && copies < total ? 'Waiting for a peer with this video…' : '';
-  status.textContent = [notice || waiting, peers, progress, transfer]
+  const status = [notice || waiting, peers, progress, transfer]
     .filter(Boolean)
     .join(' · ');
-  keep.hidden = false;
-  keep.disabled = saving || copies === total;
-  keep.textContent = copies === total ? 'copy saved' : 'keep a copy';
-  tools.hidden = false;
+  view.renderProgress({
+    name: manifest.name,
+    status,
+    complete: copies === total,
+    saving,
+  });
   paintLater();
   if (!controlled || video.getAttribute('src')) return;
   if (manifest.details && tracksId !== pieces.id) {
     tracksId = pieces.id;
-    if (manifest.details.poster) video.poster = manifest.details.poster;
-    releaseTracks = renderTracks(
-      video,
-      byId('watch-details'),
-      manifest.details,
-    );
+    releaseTracks = view.renderDetails(manifest.details);
   }
-  video.hidden = false;
-  video.src = videoPath(pieces.id);
-  transcribe.hidden = !canTranscribe();
+  view.showPlayer(videoPath(pieces.id), canTranscribe());
 };
 
-bindTranscript(transcribe, transcript, {
+view.bindTranscription({
   load: () => video.src,
   language: () => readSettings(localStorage).dictationLanguage,
   setLanguage: (dictationLanguage) => {
@@ -174,7 +255,7 @@ const start = async () => {
   await Promise.all([workerReady, swarm.start()]);
 };
 
-keep.onclick = async () => {
+const keepCopy = async () => {
   if (!swarm || saving) return;
   saving = true;
   notice = 'Saving a full copy';
@@ -209,13 +290,13 @@ keep.onclick = async () => {
 
 video.addEventListener('error', () => {
   notice = 'Playback paused while waiting for video pieces.';
-  retry.hidden = false;
+  view.retryVisible = true;
   paint(swarm);
 });
 
 video.addEventListener('playing', () => {
   notice = '';
-  retry.hidden = true;
+  view.retryVisible = false;
   paint(swarm);
 });
 
@@ -225,13 +306,13 @@ const failed = (error) => {
     paint(swarm);
     return;
   }
-  status.textContent = error.message;
-  retry.hidden = !share;
+  view.status = error.message;
+  view.retryVisible = Boolean(share);
 };
 
-retry.onclick = () => {
+const retryPlayback = () => {
   notice = '';
-  retry.hidden = true;
+  view.retryVisible = false;
   if (video.getAttribute('src')) {
     if (video.currentTime) initialTime = video.currentTime;
     video.load();
@@ -252,8 +333,7 @@ const paintDiscuss = () => {
     message,
     at: String(currentTime()),
   });
-  discuss.href = `/?${reply}`;
-  discuss.hidden = false;
+  view.discussionLink = `/?${reply}`;
 };
 
 const savePosition = () => {
@@ -274,7 +354,7 @@ video.addEventListener('loadedmetadata', () => {
       ? Math.min(target, video.duration)
       : target;
   }
-  atButton.disabled = false;
+  view.enableTimeLink();
   paintDiscuss();
 });
 video.addEventListener('playing', () => {
@@ -288,8 +368,7 @@ video.addEventListener('timeupdate', () => {
 });
 video.addEventListener('pause', savePosition);
 video.addEventListener('ended', savePosition);
-atButton.disabled = true;
-atButton.onclick = async () => {
+const copyTime = async () => {
   try {
     const url = shareUrlOf(share.room, share.id, { time: currentTime() });
     await navigator.clipboard.writeText(url);
@@ -299,7 +378,7 @@ atButton.onclick = async () => {
   }
   paint(swarm);
 };
-later.onclick = () => {
+const toggleLater = () => {
   try {
     const { name } = swarm.pieces.manifest;
     toggleVideo(LATER, videoOf(share, name));
@@ -309,17 +388,25 @@ later.onclick = () => {
     paint(swarm);
   }
 };
-playlist.onclick = () => {
+const showPlaylists = () => {
   addToPlaylist(share, swarm.pieces.manifest.name, (label) => {
     notice = `Saved to ${label}`;
     paint(swarm);
   });
 };
-byId('watch-lists').onclick = () => openWatchLibrary();
-byId('watch-continue').onclick = () => {
-  savePosition();
-  openWatchLibrary('Continue Watching');
+const actions = {
+  keep: keepCopy,
+  retry: retryPlayback,
+  copyTime,
+  later: toggleLater,
+  playlist: showPlaylists,
+  lists: () => openWatchLibrary(),
+  continue: () => {
+    savePosition();
+    openWatchLibrary('Continue Watching');
+  },
 };
+view.addEventListener('xxii-watch-action', ({ detail }) => actions[detail]?.());
 window.addEventListener('storage', () => {
   if (share) paintLater();
 });

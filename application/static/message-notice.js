@@ -120,4 +120,4 @@ class MessageNotices {
   }
 }
 
-export { noticeOf, bodyOf, MessageNotices, canNotify };
+export { noticeOf, bodyOf, MessageNotices };

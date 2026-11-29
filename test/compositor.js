@@ -2,31 +2,10 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer } = harness;
-
-const openPage = async (browser) => {
-  const target = { url: 'about:blank' };
-  const { targetId } = await browser.request('Target.createTarget', target);
-  const attach = { targetId, flatten: true };
-  const attached = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = attached;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  for (let attempt = 0; attempt < 150; attempt++) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState + location.href')
-      .catch(() => '');
-    if (state.startsWith('complete') && state.includes(ORIGIN)) break;
-    await delay(100);
-  }
-  await browser.request('Page.bringToFront', {}, sessionId);
-  return sessionId;
-};
+const { MEDIA_FLAGS, launch, startCallServer, openPage } = harness;
 
 const SETUP = `
   const { Compositor } = await import('/compositor.js');

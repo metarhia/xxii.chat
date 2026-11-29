@@ -6,14 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer } = harness;
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
-const READY =
-  'return app.connected === true && app.mesh.peers.has(app.peerId);';
-const JOIN = `document.querySelector('#prejoin [data-action=join]').click();
-  return true;`;
+const { ORIGIN, launch, startCallServer, CALL_FLAGS, READY, JOIN } = harness;
 
 const openPerson = async (t, browser) => {
   const created = await browser.request('Target.createBrowserContext');
@@ -49,17 +42,8 @@ const openPerson = async (t, browser) => {
   return sessionId;
 };
 
-const waitFor = async (browser, session, body) => {
-  const deadline = Date.now() + 20000;
-  while (Date.now() < deadline) {
-    await browser.request('Page.bringToFront', {}, session);
-    const result = await harness.run(browser, session, body).catch(() => false);
-    if (result) return;
-    await delay(100);
-  }
-  const detail = await harness.run(browser, session, body);
-  throw new Error(`Screen condition failed: ${JSON.stringify(detail)}`);
-};
+const waitFor = (browser, session, body) =>
+  harness.waitUntil(browser, session, body, { timeoutMs: 20000, front: true });
 
 const gesture = async (browser, session, action, root = '#call-view') => {
   await browser.request('Page.bringToFront', {}, session);
@@ -142,7 +126,7 @@ test(
   },
   async (t) => {
     await startCallServer(t);
-    const browser = await launch(t, FLAGS);
+    const browser = await launch(t, CALL_FLAGS);
     const run = (session, body) => harness.run(browser, session, body);
     const left = await openPerson(t, browser);
     const right = await openPerson(t, browser);

@@ -6,29 +6,12 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer } = harness;
+const { ORIGIN, launch, startCallServer, untilLoaded, nickScript, CALL_FLAGS } =
+  harness;
 
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
 const HIDDEN_STEPS = 7;
 const STEP_MS = 1000;
 const FRAME_TIMES = [0.5, 1.5, 2.5, 3.5, 4.5];
-
-const nickScript = (nick) =>
-  `localStorage.setItem('xxii:nick', ${JSON.stringify(nick)});`;
-
-const untilLoaded = async (browser, sessionId) => {
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') return;
-    await delay(50);
-  }
-  throw new Error('Page did not load');
-};
 
 const openPerson = async (t, browser, nick) => {
   const created = await browser.request('Target.createBrowserContext');
@@ -68,17 +51,8 @@ const coverTab = async (browser, person) => {
   await browser.request('Page.bringToFront', {}, target.sessionId);
 };
 
-const waitFor = async (browser, session, body, timeoutMs = 20000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await browser.request('Page.bringToFront', {}, session);
-    const result = await harness.run(browser, session, body).catch(() => false);
-    if (result) return;
-    await delay(100);
-  }
-  const detail = await harness.run(browser, session, body);
-  throw new Error(`Condition failed: ${JSON.stringify(detail)}`);
-};
+const waitFor = (browser, session, body, timeoutMs = 20000) =>
+  harness.waitUntil(browser, session, body, { timeoutMs, front: true });
 
 const startCall = async (t, browser) => {
   const run = (session, body) => harness.run(browser, session, body);
@@ -210,7 +184,7 @@ test(
   { timeout: 240000 },
   async (t) => {
     await startCallServer(t);
-    const browser = await launch(t, FLAGS);
+    const browser = await launch(t, CALL_FLAGS);
     const call = await startCall(t, browser);
     const left = call.left;
     const run = (body) => harness.run(browser, left, body);

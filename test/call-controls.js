@@ -6,13 +6,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer } = harness;
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
-const READY = 'return app.connected && app.mesh.peers.has(app.peerId);';
-const JOIN = `document.querySelector('#prejoin [data-action=join]').click();
-  return true;`;
+const { ORIGIN, launch, startCallServer, gesture, CALL_FLAGS, READY, JOIN } =
+  harness;
 const BAR = '#call-view .call-controls';
 const MENU = '.call-bar-menu';
 const MORE = `${BAR} [data-action=more]`;
@@ -46,47 +41,23 @@ const openPerson = async (t, browser, nick) => {
   });
   await browser.request('Runtime.enable', {}, sessionId);
   await browser.request('Page.enable', {}, sessionId);
-  const source = `localStorage.setItem('xxii:nick', ${JSON.stringify(nick)});`;
+  const source = harness.nickScript(nick);
   await browser.request(
     'Page.addScriptToEvaluateOnNewDocument',
     { source },
     sessionId,
   );
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  await delay(500);
   await harness.wait(browser, sessionId, READY, 30000);
   return sessionId;
 };
 
-const waitFor = async (browser, session, body, timeoutMs = 20000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await browser.request('Page.bringToFront', {}, session);
-    await harness.run(browser, session, 'app.render(); return true;');
-    const result = await harness.run(browser, session, body).catch(() => false);
-    if (result) return;
-    await delay(100);
-  }
-  const result = await harness.run(browser, session, body);
-  throw new Error(`Condition failed: ${JSON.stringify(result)}\n${body}`);
-};
-
-const gesture = async (browser, session, body) => {
-  await browser.request('Page.bringToFront', {}, session);
-  const params = {
-    expression: harness.script(body),
-    userGesture: true,
-    awaitPromise: true,
-    returnByValue: true,
-  };
-  const result = await browser.request('Runtime.evaluate', params, session);
-  const details = result.exceptionDetails;
-  if (details) {
-    const description = details.exception?.description;
-    throw new Error(description ?? JSON.stringify(details));
-  }
-  return result.result.value;
-};
+const waitFor = (browser, session, body, timeoutMs = 20000) =>
+  harness.waitUntil(browser, session, body, {
+    timeoutMs,
+    front: true,
+    render: true,
+  });
 
 const click = (selector) => `const node = document.querySelector(
   ${JSON.stringify(selector)});
@@ -147,7 +118,7 @@ test(
   { timeout: 240000 },
   async (t) => {
     await startCallServer(t);
-    const browser = await launch(t, FLAGS);
+    const browser = await launch(t, CALL_FLAGS);
     const run = (session, body) => harness.run(browser, session, body);
     const left = await openPerson(t, browser, 'alex');
     const right = await openPerson(t, browser, 'kim');
@@ -180,6 +151,7 @@ test(
         const camera = root.querySelector('[data-action=camera]');
         const lastGroup = root.lastElementChild.lastElementChild;
         return {
+          host: root.parentElement.localName,
           tag: root.tagName,
           role: root.getAttribute('role'),
           label: root.getAttribute('aria-label'),
@@ -192,6 +164,7 @@ test(
             'details') !== null,
         };`,
       );
+      assert.equal(bar.host, 'xxii-call-toolbar');
       assert.equal(bar.tag, 'FOOTER');
       assert.equal(bar.role, 'toolbar');
       assert.equal(bar.label, 'Call controls');
@@ -232,6 +205,41 @@ test(
       await press(browser, left, 'Home');
       assert.equal(await run(left, focused), 'mic');
     });
+
+    await t.test(
+      'toolbar controls stay bound once after reattachment',
+      async () => {
+        const state = await run(
+          left,
+          `const footer = document.querySelector('${BAR}');
+        const toolbar = footer.parentElement;
+        const { parentNode, nextSibling } = toolbar;
+        const mic = footer.querySelector('[data-action=mic]');
+        const requests = [];
+        const count = ({ detail }) => requests.push(detail.action);
+        toolbar.addEventListener('xxii-call-toolbar-menu', count);
+        const send = () => mic.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'ArrowUp', bubbles: true, cancelable: true,
+        }));
+        try {
+          toolbar.remove();
+          send();
+          parentNode.insertBefore(toolbar, nextSibling);
+          send();
+          const live = toolbar.querySelector('[data-action=mic]') === mic;
+          return { requests, live, menu: app.callStage.controls.menu.isOpen };
+        } finally {
+          toolbar.removeEventListener('xxii-call-toolbar-menu', count);
+          app.callStage.controls.menu.dismiss('escape');
+        }`,
+        );
+        assert.deepEqual(state, {
+          requests: ['mic-menu'],
+          live: true,
+          menu: true,
+        });
+      },
+    );
 
     await t.test('the device menu, choosing a mic, push-to-talk', async () => {
       await run(

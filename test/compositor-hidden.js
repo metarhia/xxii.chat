@@ -53,17 +53,8 @@ const coverTab = async (browser, person) => {
   await browser.request('Page.bringToFront', {}, target.sessionId);
 };
 
-const waitFor = async (browser, session, body) => {
-  const deadline = Date.now() + 20000;
-  while (Date.now() < deadline) {
-    await browser.request('Page.bringToFront', {}, session);
-    const result = await harness.run(browser, session, body).catch(() => false);
-    if (result) return;
-    await delay(100);
-  }
-  const detail = await harness.run(browser, session, body);
-  throw new Error(`Condition failed: ${JSON.stringify(detail)}`);
-};
+const waitFor = (browser, session, body) =>
+  harness.waitUntil(browser, session, body, { timeoutMs: 20000, front: true });
 
 const startCall = async (t, browser) => {
   const run = (session, body) => harness.run(browser, session, body);

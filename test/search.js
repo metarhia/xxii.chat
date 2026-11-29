@@ -6,13 +6,15 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, MEDIA_FLAGS, launch, startCallServer } = harness;
+const {
+  ORIGIN,
+  launch,
+  startCallServer,
+  CALL_FLAGS,
+  READY_SW: READY,
+  JOIN,
+} = harness;
 
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
-const READY = `return app.connected && navigator.serviceWorker.controller &&
-  app.mesh.peers.has(app.peerId);`;
 const DESKTOP = { width: 1280, height: 800, mobile: false };
 const PHONE = { width: 390, height: 844, mobile: true };
 const FILLERS = 40;
@@ -22,13 +24,11 @@ const KEYS = {
   Tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 },
 };
 const CTRL = 2;
-const JOIN = `document.querySelector('#prejoin [data-action=join]').click();
-  return true;`;
 const CALL_BUTTON = '.call-tabs-search';
 
 test('search closes itself', { timeout: 280000 }, async (t) => {
   await startCallServer(t);
-  const browser = await launch(t, FLAGS);
+  const browser = await launch(t, CALL_FLAGS);
 
   const open = async (viewport) => {
     const { browserContextId } = await browser.request(

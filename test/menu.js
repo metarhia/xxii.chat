@@ -6,11 +6,10 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer } = harness;
+const { MEDIA_FLAGS, ORIGIN, launch, startCallServer, READY } = harness;
 
 const DESKTOP = { width: 1000, height: 700, mobile: false };
 const PHONE = { width: 390, height: 844, mobile: true };
-const READY = 'return app.connected && app.mesh.peers.has(app.peerId);';
 const JOINED = `return app.callStage?.mode === 'call';`;
 
 const KEYS = {
@@ -515,6 +514,29 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
     assert.deepEqual(await eventsOf(page), ['other:close:test']);
     assert.equal(await isOpen(page, 'other'), false);
     assert.equal(await run(`return probe.dismissMenu('test');`), false);
+  });
+
+  await t.test('removing a menu element releases the active menu', async () => {
+    const result = await run(`
+      const element = document.createElement('xxii-menu');
+      element.className = 'menu hidden';
+      document.body.append(element);
+      const menu = element.configure({});
+      const trigger = document.getElementById('t-top');
+      menu.open({ anchor: trigger, items: probe.items(true) });
+      const hadOpened = menu.isOpen;
+      element.remove();
+      const stillOpen = menu.isOpen;
+      const expanded = trigger.getAttribute('aria-expanded');
+      const stillActive = probe.dismissMenu('test');
+      return { hadOpened, stillOpen, expanded, stillActive };
+    `);
+    assert.deepEqual(result, {
+      hadOpened: true,
+      stillOpen: false,
+      expanded: 'false',
+      stillActive: false,
+    });
   });
 
   await t.test('a pointer down outside closes the menu', async () => {

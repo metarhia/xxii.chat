@@ -1,8 +1,6 @@
-import { containerOf } from './chat.js';
+import { containerOf, byTime } from './chat.js';
 
 const THREAD_COLORS = 32;
-
-const byTime = (a, b) => a.timestamp - b.timestamp;
 
 const rootOf = (records, id, top = '') => {
   const visited = new Set([id]);
@@ -16,7 +14,7 @@ const rootOf = (records, id, top = '') => {
   }
 };
 
-const threadOf = (replies, root) => {
+const repliesOf = (replies, root) => {
   const thread = [];
   const visited = new Set([root]);
   const parents = [root];
@@ -29,8 +27,12 @@ const threadOf = (replies, root) => {
       parents.push(reply.id);
     }
   }
-  return thread.toSorted(byTime);
+  return thread;
 };
+
+const threadOf = (replies, root) => repliesOf(replies, root).toSorted(byTime);
+
+const threadSize = (replies, root) => repliesOf(replies, root).length;
 
 const threadRootOf = (view, id, top = '') => {
   if (id === top) return '';
@@ -74,4 +76,4 @@ const repliesToMe = (records, me, readAt) => {
   return mine;
 };
 
-export { rootOf, threadOf, threadRootOf, colorOf, repliesToMe };
+export { rootOf, threadOf, threadSize, threadRootOf, colorOf, repliesToMe };

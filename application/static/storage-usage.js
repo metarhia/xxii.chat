@@ -110,5 +110,5 @@ const partsText = (breakdown) =>
     .map(({ text }) => text)
     .join(' · ');
 
-export { DIRECTORIES, PARTS, estimate, measure, breakdownOf, sharesOf };
+export { PARTS, estimate, measure, breakdownOf, sharesOf };
 export { usageText, partTexts, partsText };

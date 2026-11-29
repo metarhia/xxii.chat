@@ -1,3 +1,5 @@
+import { pad, timeOf } from './view.js';
+
 const RECORDINGS = 'recordings';
 const META_FILE = 'meta.json';
 const POSTER_FILE = 'poster.jpg';
@@ -51,8 +53,6 @@ const TYPES = {
   json: 'application/json',
 };
 
-const pad = (value) => `${value}`.padStart(2, '0');
-
 const dayOf = (date) => {
   const month = pad(date.getMonth() + 1);
   return `${date.getFullYear()}-${month}-${pad(date.getDate())}`;
@@ -77,10 +77,13 @@ const fileNameOf = (chat, started, extension) => {
 const dayStartOf = (date) =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
+const isDated = (started) =>
+  Number.isFinite(started) && Number.isFinite(new Date(started).getTime());
+
 const dateText = (started, now = Date.now()) => {
   const date = new Date(started);
   const today = new Date(now);
-  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const clock = timeOf(started);
   const days = Math.round((dayStartOf(today) - dayStartOf(date)) / DAY_MS);
   if (days === 0) return `today ${clock}`;
   if (days === 1) return `yesterday ${clock}`;
@@ -283,7 +286,15 @@ const recordingsOf = async (storage) => {
 
 export { RECORDINGS, META_FILE, POSTER_FILE, STATES, TYPES };
 export { FLUSH_MS, META_MS, POSTER_MS, LOW_BYTES, STOP_BYTES };
-export { stampOf, dateText, fileNameOf, titleOf, programFileOf, dispositionOf };
+export {
+  stampOf,
+  isDated,
+  dateText,
+  fileNameOf,
+  titleOf,
+  programFileOf,
+  dispositionOf,
+};
 export { recordingUrlOf, timeText, sizeText };
 export { typeOf, extensionOf, routeOf, rangeOf };
 export { createMeta, nextMeta, isOpen, scheduleOf, markedOf, spaceOf };

@@ -2,14 +2,11 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startServer, stopServer } = harness;
+const { MEDIA_FLAGS, ORIGIN, launch } = harness;
 
 const SETUP = `
   const { createMirror } = await import('/mirror.js');
@@ -113,10 +110,7 @@ test(
   'mirror pipeline flips frames on both paths and stops cleanly',
   { timeout: 120000 },
   async (t) => {
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
+    await harness.startCallServer(t);
     const browser = await launch(t, MEDIA_FLAGS);
     const { sessionId } = await openPage(browser);
     await checkPath(browser, sessionId, 'processor');
@@ -143,10 +137,7 @@ test(
   'canvas fallback keeps its frame rate in a hidden tab',
   { timeout: 120000 },
   async (t) => {
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
+    await harness.startCallServer(t);
     const browser = await launch(t, MEDIA_FLAGS);
     const hidden = await openPage(browser);
     const session = hidden.sessionId;

@@ -35,7 +35,7 @@
   </head>
   <body>
     <div class="app">
-      <aside class="sidebar" id="sidebar">
+      <xxii-chat-sidebar class="sidebar" id="sidebar" role="complementary">
         <header class="brand">
           <img class="logo" src="/icon.svg" alt="Metarhia" />
           <h1>xxii.chat</h1>
@@ -125,52 +125,8 @@
           </button>
         </nav>
 
-        <footer class="profile-row">
-          <div id="profile-main" class="profile-main" title="offline">
-            <span id="profile-avatar" class="profile-avatar" aria-hidden="true"
-              >?</span
-            >
-            <span class="profile-text">
-              <span id="profile-nick" class="profile-nick muted"
-                >set your nick</span
-              >
-              <span class="profile-status">
-                <span
-                  id="profile-dot"
-                  class="dot"
-                  data-status="offline"
-                  role="img"
-                  aria-label="offline"
-                ></span>
-                <span id="profile-state">offline</span>
-              </span>
-            </span>
-          </div>
-          <button
-            id="recordings-btn"
-            class="icon-btn"
-            type="button"
-            title="Recordings"
-            aria-label="Recordings"
-          >
-          </button>
-          <button
-            id="settings-btn"
-            class="icon-btn"
-            type="button"
-            title="Settings"
-            aria-label="Settings"
-          >
-            <span id="settings-dot" class="update-dot" hidden>•</span>
-          </button>
-          <button
-            id="profile-version"
-            class="link-btn profile-version"
-            type="button"
-            hidden
-          ></button>
-        </footer>
-      </aside>
+        <xxii-profile-row class="profile-row"></xxii-profile-row>
+      </xxii-chat-sidebar>
 
       <main id="chat-view" class="chat-view">
         <header class="topbar">
@@ -245,7 +201,11 @@
             placeholder="filter messages in this chat"
           />
         </div>
-        <div id="selection-bar" class="selection-bar hidden" aria-live="polite">
+        <xxii-thread-bar
+          id="selection-bar"
+          class="selection-bar hidden"
+          aria-live="polite"
+        >
           <button
             id="selection-prev"
             class="link-btn"
@@ -277,13 +237,210 @@
           >
             ✕
           </button>
-        </div>
+        </xxii-thread-bar>
         <div class="timeline">
           <div id="chat-messages" class="messages">
             <button id="load-more-btn" class="link-btn load-more hidden">
               load older messages
             </button>
-            <div id="message-list" class="message-list"></div>
+            <xxii-chat-timeline id="message-list" class="message-list">
+              <template id="message-template">
+                <div class="message">
+                  <div class="body">
+                    <button class="quote hidden" type="button" data-action="quote">
+                      <span class="quote-mark" aria-hidden="true">“</span>
+                      <span class="quote-author"></span><span class="quote-text"></span>
+                    </button>
+                    <button
+                      class="forwarded hidden"
+                      type="button"
+                      data-action="origin"
+                      title="Show the original message"
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
+                      </svg>
+                      <span class="origin"></span>
+                    </button>
+                    <div class="line">
+                      <span class="author"></span><div class="content"></div
+                      ><span class="note"></span>
+                    </div>
+                    <div class="attachments"></div>
+                    <div class="reactions"></div>
+                    <button class="replies hidden" data-action="counter">
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
+                      </svg>
+                      <span class="count"></span>
+                    </button>
+                  </div>
+                  <span class="time"></span>
+                  <div class="message-tools">
+                    <button
+                      class="tool read-aloud"
+                      type="button"
+                      data-action="read-aloud"
+                      tabindex="-1"
+                      title="Read aloud (L)"
+                      aria-label="Read aloud"
+                      aria-keyshortcuts="L"
+                      aria-pressed="false"
+                      hidden
+                    ></button>
+                    <button
+                      class="tool reply-btn"
+                      type="button"
+                      data-action="reply-hover"
+                      tabindex="-1"
+                      title="Reply (R)"
+                      aria-label="Reply"
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M6 3 2 7l4 4M2 7h7a5 5 0 0 1 5 5v1" />
+                      </svg>
+                    </button>
+                    <button
+                      class="tool"
+                      type="button"
+                      data-action="share"
+                      tabindex="-1"
+                      title="Share"
+                      aria-label="Share"
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path
+                          d="M6.5 9.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-1 1M9.5 6.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l1-1"
+                        />
+                      </svg>
+                    </button>
+                    <button
+                      class="tool"
+                      type="button"
+                      data-action="forward"
+                      tabindex="-1"
+                      title="Forward"
+                      aria-label="Forward"
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
+                      </svg>
+                    </button>
+                    <button
+                      class="tool own"
+                      type="button"
+                      data-action="edit"
+                      tabindex="-1"
+                      title="Edit (E)"
+                      aria-label="Edit"
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M10.5 2.5l3 3-8 8h-3v-3zM8.5 4.5l3 3" />
+                      </svg>
+                    </button>
+                    <button
+                      class="tool own"
+                      type="button"
+                      data-action="delete"
+                      tabindex="-1"
+                      title="Delete"
+                      aria-label="Delete"
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path
+                          d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 7v4M9.2 7v4"
+                        />
+                      </svg>
+                    </button>
+                    <button
+                      class="tool"
+                      type="button"
+                      data-action="pick"
+                      tabindex="-1"
+                      title="Select"
+                      aria-label="Select"
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+                        <path d="m5.5 8 1.8 1.8 3.2-3.6" />
+                      </svg>
+                    </button>
+                    <button
+                      class="tool more"
+                      type="button"
+                      data-action="menu"
+                      tabindex="-1"
+                      title="More actions"
+                      aria-label="Message actions"
+                      aria-haspopup="menu"
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <circle cx="3.5" cy="8" r="1.2" />
+                        <circle cx="8" cy="8" r="1.2" />
+                        <circle cx="12.5" cy="8" r="1.2" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </template>
+
+              <template id="post-template">
+                <article class="post">
+                  <h2 class="title"></h2>
+                  <div class="meta">
+                    <span class="nick"></span><span class="bullet">•</span
+                    ><span class="date"></span>
+                  </div>
+                  <p class="excerpt"></p>
+                  <div class="attachments"></div>
+                  <div class="post-footer">
+                    <button class="replies" data-action="article">
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
+                      </svg>
+                      <span class="count"></span>
+                    </button>
+                    <div class="reactions"></div>
+                  </div>
+                  <button
+                    class="more"
+                    type="button"
+                    data-action="menu"
+                    tabindex="-1"
+                    title="Actions"
+                    aria-label="Message actions"
+                    aria-haspopup="menu"
+                  >
+                    ⋯
+                  </button>
+                </article>
+              </template>
+
+              <template id="article-template">
+                <article class="post-article">
+                  <h1 class="title"></h1>
+                  <div class="meta">
+                    <span class="nick"></span><span class="bullet">•</span
+                    ><span class="date"></span>
+                  </div>
+                  <nav class="outline hidden" aria-label="Outline"></nav>
+                  <div class="post-text"></div>
+                  <div class="attachments"></div>
+                  <div class="reactions"></div>
+                  <button
+                    class="more"
+                    type="button"
+                    data-action="menu"
+                    tabindex="-1"
+                    title="Actions"
+                    aria-label="Message actions"
+                    aria-haspopup="menu"
+                  >
+                    ⋯
+                  </button>
+                </article>
+              </template>
+            </xxii-chat-timeline>
           </div>
           <button
             id="jump-btn"
@@ -335,108 +492,131 @@
           class="contact-request hidden"
           aria-label="Message request"
         ></section>
-        <form id="composer" class="composer">
-          <div id="reply-bar" class="reply-bar hidden">
-            <button
-              id="reply-target"
-              class="reply-target"
-              type="button"
-              title="Show the message"
-            >
-              <span class="quote-mark" aria-hidden="true">“</span>
-              <span class="reply-label"
-                ><span class="reply-prefix">reply to</span>
-                <span class="reply-author"></span
-              ></span>
-              <span class="reply-text"></span>
-              <span class="reply-with-quote hidden">with quote</span>
-            </button>
-            <button
-              id="reply-cancel"
-              class="link-btn"
-              type="button"
-              title="Cancel reply (Esc)"
-              aria-label="Cancel reply"
-            >
-              ×
-            </button>
-          </div>
-          <div id="pending-files" class="pending-files hidden"></div>
-          <span id="dictation-status" class="dictation-status" role="status"></span>
-          <textarea
-            id="message-input"
-            rows="1"
-            enterkeyhint="send"
-            placeholder="new message to !general"
-          ></textarea>
-          <div id="composer-media" class="composer-media"></div>
-          <div class="composer-bar">
-            <div class="composer-tools">
-              <button id="attach-btn" class="link-btn" type="button">
-                attach
-              </button>
-              <input id="file-input" type="file" multiple hidden />
+        <xxii-chat-composer>
+          <form id="composer" class="composer">
+            <div id="reply-bar" class="reply-bar hidden">
               <button
-                id="voice-note"
+                id="reply-target"
+                data-composer-action="reply"
+                class="reply-target"
+                type="button"
+                title="Show the message"
+              >
+                <span class="quote-mark" aria-hidden="true">“</span>
+                <span class="reply-label"
+                  ><span class="reply-prefix">reply to</span>
+                  <span class="reply-author"></span
+                ></span>
+                <span class="reply-text"></span>
+                <span class="reply-with-quote hidden">with quote</span>
+              </button>
+              <button
+                id="reply-cancel"
+                data-composer-action="cancel-reply"
                 class="link-btn"
                 type="button"
-                title="Record voice message"
-                aria-label="Record voice message"
-                aria-controls="composer-media"
-                aria-expanded="false"
+                title="Cancel reply (Esc)"
+                aria-label="Cancel reply"
               >
-                🎙
+                ×
               </button>
-              <button
-                id="video-note"
-                class="link-btn"
-                type="button"
-                title="Record video message"
-                aria-label="Record video message"
-                aria-controls="composer-media"
-                aria-expanded="false"
-              >
-                ◉
-              </button>
-              <button
-                id="speech-input"
-                class="link-btn speech-tool"
-                type="button"
-                title="Start dictation"
-                aria-label="Dictation"
-                aria-pressed="false"
-                hidden
-              ></button>
-              <button
-                id="speech-output"
-                class="link-btn speech-tool read-aloud"
-                type="button"
-                title="Read aloud"
-                aria-label="Read aloud"
-                aria-pressed="false"
-                hidden
-              ></button>
-              <button
-                id="mention-btn"
-                class="link-btn"
-                type="button"
-                title="Mention someone"
-                aria-label="Mention someone"
-              >
-                #
-              </button>
-              <button id="emoji-btn" class="link-btn" type="button">
-                emoji
-              </button>
-              <span id="composer-info" class="composer-info"></span>
             </div>
-            <span class="shortcuts"
-              ><kbd>Ctrl K</kbd> jump <kbd>↑</kbd> select
-              <kbd>Esc</kbd> sidebar</span
-            >
-            <button id="send-btn" class="send" type="submit">send</button>
-          </div>
-        </form>
+            <div id="pending-files" class="pending-files hidden"></div>
+            <span
+              id="dictation-status"
+              class="dictation-status"
+              role="status"
+            ></span>
+            <textarea
+              id="message-input"
+              rows="1"
+              enterkeyhint="send"
+              placeholder="new message to !general"
+            ></textarea>
+            <div id="composer-media" class="composer-media"></div>
+            <div class="composer-bar">
+              <div class="composer-tools">
+                <button
+                  id="attach-btn"
+                  class="link-btn"
+                  type="button"
+                  data-composer-action="attach"
+                >
+                  attach
+                </button>
+                <input id="file-input" type="file" multiple hidden />
+                <button
+                  id="voice-note"
+                  data-composer-action="voice"
+                  class="link-btn"
+                  type="button"
+                  title="Record voice message"
+                  aria-label="Record voice message"
+                  aria-controls="composer-media"
+                  aria-expanded="false"
+                >
+                  🎙
+                </button>
+                <button
+                  id="video-note"
+                  data-composer-action="circle"
+                  class="link-btn"
+                  type="button"
+                  title="Record video message"
+                  aria-label="Record video message"
+                  aria-controls="composer-media"
+                  aria-expanded="false"
+                >
+                  ◉
+                </button>
+                <button
+                  id="speech-input"
+                  data-composer-action="dictate"
+                  class="link-btn speech-tool"
+                  type="button"
+                  title="Start dictation"
+                  aria-label="Dictation"
+                  aria-pressed="false"
+                  hidden
+                ></button>
+                <button
+                  id="speech-output"
+                  data-composer-action="read"
+                  class="link-btn speech-tool read-aloud"
+                  type="button"
+                  title="Read aloud"
+                  aria-label="Read aloud"
+                  aria-pressed="false"
+                  hidden
+                ></button>
+                <button
+                  id="mention-btn"
+                  data-composer-action="mention"
+                  class="link-btn"
+                  type="button"
+                  title="Mention someone"
+                  aria-label="Mention someone"
+                >
+                  #
+                </button>
+                <button
+                  id="emoji-btn"
+                  class="link-btn"
+                  type="button"
+                  data-composer-action="emoji"
+                >
+                  emoji
+                </button>
+                <span id="composer-info" class="composer-info"></span>
+              </div>
+              <span class="shortcuts"
+                ><kbd>Ctrl K</kbd> jump <kbd>↑</kbd> select
+                <kbd>Esc</kbd> sidebar</span
+              >
+              <button id="send-btn" class="send" type="submit">send</button>
+            </div>
+          </form>
+        </xxii-chat-composer>
       </main>
 
       <section
@@ -540,29 +720,15 @@
               </div>
             </section>
 
-            <section class="settings-page" data-page="appearance">
-              <h3 class="settings-group">THEME</h3>
-              <div class="settings-rows" data-group="theme"></div>
-              <h3 class="settings-group">MESSAGES</h3>
-              <div class="settings-rows" data-group="messages"></div>
-              <p class="settings-note">
-                Browser zoom scales the whole interface
-              </p>
-            </section>
+            <xxii-settings-appearance
+              class="settings-page"
+              data-page="appearance"
+            ></xxii-settings-appearance>
 
-            <section class="settings-page" data-page="notifications">
-              <h3 class="settings-group">BROWSER PERMISSION</h3>
-              <div class="settings-rows" data-group="permission"></div>
-              <h3 class="settings-group">INCOMING CALLS</h3>
-              <div class="settings-rows" data-group="calls"></div>
-              <h3 class="settings-group">MESSAGES</h3>
-              <div class="settings-rows" data-group="messages"></div>
-              <p class="settings-note">
-                Messages are notified only while no xxii.chat tab is visible
-              </p>
-              <h3 class="settings-group">IN CALLS</h3>
-              <div class="settings-rows" data-group="incall"></div>
-            </section>
+            <xxii-settings-notifications
+              class="settings-page"
+              data-page="notifications"
+            ></xxii-settings-notifications>
 
             <section class="settings-page" data-page="media">
               <h3 class="settings-group">AUDIO</h3>
@@ -646,24 +812,15 @@
               </div>
             </section>
 
-            <section class="settings-page" data-page="streaming">
-              <h3 class="settings-group">DESTINATIONS</h3>
-              <p class="settings-note">
-                WHIP endpoints for going live from a call. Studio chooses which
-                of them to use.
-              </p>
-              <div id="settings-streaming" class="settings-streaming"></div>
-            </section>
+            <xxii-settings-streaming
+              class="settings-page"
+              data-page="streaming"
+            ></xxii-settings-streaming>
 
-            <section class="settings-page" data-page="storage">
-              <h3 class="settings-group">USAGE</h3>
-              <div class="settings-rows" data-group="usage"></div>
-              <h3 class="settings-group">DANGER ZONE</h3>
-              <div
-                class="settings-rows danger-zone"
-                data-group="danger"
-              ></div>
-            </section>
+            <xxii-settings-storage
+              class="settings-page"
+              data-page="storage"
+            ></xxii-settings-storage>
 
             <section class="settings-page" data-page="shortcuts">
               <h3 class="settings-group">CHAT</h3>
@@ -672,122 +829,23 @@
               <dl id="keys-call" class="settings-keys"></dl>
             </section>
 
-            <section class="settings-page" data-page="about">
-              <h3 class="settings-group">APP</h3>
-              <div class="row">
-                <span class="row-text">
-                  <span class="row-label"
-                    >xxii.chat <span id="version-text">v…</span></span
-                  >
-                  <span id="version-state" class="row-note" role="status"
-                    >Version unknown</span
-                  >
-                </span>
-                <button id="version-btn" class="link-btn" type="button">
-                  check now
-                </button>
-              </div>
-              <div class="row">
-                <span class="row-text">
-                  <span class="row-label">Install</span>
-                  <span id="install-state" class="row-note"></span>
-                </span>
-                <button
-                  id="install-btn"
-                  class="link-btn hidden"
-                  type="button"
-                >
-                  install app
-                </button>
-              </div>
-              <h3 class="settings-group">CONNECTION</h3>
-              <div class="row">
-                <span class="row-label">Server</span>
-                <span id="connection-status" class="status offline"
-                  >offline</span
-                >
-              </div>
-              <div class="row">
-                <span class="row-label">Mesh</span>
-                <span id="mesh-status" class="row-value"></span>
-              </div>
-              <div class="row">
-                <span class="row-label">This tab</span>
-                <span id="tab-role" class="row-value"></span>
-              </div>
-              <div class="row">
-                <span class="row-label">Peers</span>
-                <span id="peers-linked" class="row-value"></span>
-              </div>
-              <h3 class="settings-group">DIAGNOSTICS</h3>
-              <div class="row">
-                <span class="row-text">
-                  <span class="row-label">Log</span>
-                  <span class="row-note"
-                    >Events of this tab, kept until it closes</span
-                  >
-                </span>
-                <span class="row-field">
-                  <button id="log-copy" class="link-btn" type="button">
-                    copy
-                  </button>
-                  <button id="clear-log-btn" class="link-btn" type="button">
-                    clear
-                  </button>
-                </span>
-              </div>
-              <pre id="output" class="log"></pre>
-            </section>
+            <xxii-settings-about
+              class="settings-page"
+              data-page="about"
+            ></xxii-settings-about>
           </div>
         </div>
         <footer class="settings-bar"></footer>
       </section>
 
-      <section
+      <xxii-recordings-screen
         id="recordings-view"
         class="recordings-view"
+        role="region"
         aria-label="Recordings"
-      >
-        <header class="settings-header">
-          <h2 class="settings-title">Recordings</h2>
-          <button id="recordings-capture" class="link-btn" type="button">
-            new capture
-          </button>
-          <button id="recordings-import" class="link-btn" type="button">
-            import videos
-          </button>
-          <input
-            id="recordings-files"
-            type="file"
-            accept="video/*,.m4v"
-            multiple
-            hidden
-          />
-          <button
-            id="recordings-close"
-            class="link-btn"
-            type="button"
-            title="Close recordings (Esc)"
-            aria-label="Close recordings"
-          >
-            ×
-          </button>
-        </header>
-        <div class="recordings-body">
-          <p class="recordings-storage muted"></p>
-          <p class="recordings-status muted hidden" role="status"></p>
-          <p class="recordings-repair muted" role="status" hidden></p>
-          <video
-            class="recordings-player hidden"
-            controls
-            playsinline
-            preload="metadata"
-          ></video>
-          <ul class="recordings-list list"></ul>
-        </div>
-      </section>
+      ></xxii-recordings-screen>
 
-      <aside id="panel" class="panel">
+      <xxii-chat-panel id="panel" class="panel" role="complementary">
         <header class="panel-header">
           <span id="panel-title" class="panel-title">Members</span>
           <span id="panel-meta" class="panel-meta muted" hidden></span>
@@ -821,68 +879,25 @@
           <ul class="recordings-list list"></ul>
         </section>
         <footer class="panel-bar"></footer>
-      </aside>
+      </xxii-chat-panel>
     </div>
 
     <div id="backdrop" class="backdrop hidden"></div>
-    <div id="menu" class="menu hidden" role="menu"></div>
-    <div id="nav-menu" class="menu nav-menu hidden" role="menu"></div>
-    <div
+    <xxii-menu id="menu" class="menu hidden" role="menu"></xxii-menu>
+    <xxii-menu id="nav-menu" class="menu nav-menu hidden" role="menu">
+    </xxii-menu>
+    <xxii-switcher
       id="switcher"
       class="switcher hidden"
       role="dialog"
       aria-label="Jump to chat"
-    >
-      <input
-        type="text"
-        placeholder="Jump to a chat, feed, contact or command"
-        autocomplete="off"
-        spellcheck="false"
-        aria-label="Chat name"
-      />
-      <ul class="switcher-list" role="listbox"></ul>
-    </div>
-    <div
+    ></xxii-switcher>
+    <xxii-lightbox
       id="lightbox"
       class="lightbox hidden"
       role="dialog"
       aria-label="Image viewer"
-    >
-      <header class="lightbox-bar">
-        <span class="lightbox-name"></span>
-        <span class="lightbox-count"></span>
-        <button class="link-btn" type="button" data-lightbox="download">
-          download
-        </button>
-        <button
-          class="link-btn"
-          type="button"
-          data-lightbox="close"
-          aria-label="Close"
-        >
-          ×
-        </button>
-      </header>
-      <div class="lightbox-stage" data-lightbox="close">
-        <button
-          class="lightbox-nav"
-          type="button"
-          data-lightbox="prev"
-          aria-label="Previous image"
-        >
-          ‹
-        </button>
-        <img class="lightbox-image" alt="" />
-        <button
-          class="lightbox-nav"
-          type="button"
-          data-lightbox="next"
-          aria-label="Next image"
-        >
-          ›
-        </button>
-      </div>
-    </div>
+    ></xxii-lightbox>
     <div id="palette" class="palette hidden"></div>
     <div
       id="call-announcements"
@@ -902,30 +917,6 @@
       <span aria-hidden="true">·</span>
       <button id="undo-btn" class="link-btn" type="button">undo</button>
     </div>
-
-    <template id="confirm-template">
-      <dialog class="confirm">
-        <form method="dialog">
-          <h2 class="confirm-title"></h2>
-          <div class="confirm-body"></div>
-          <div class="confirm-actions">
-            <button
-              class="link-btn confirm-cancel"
-              type="submit"
-              value="cancel"
-              autofocus
-            >
-              cancel
-            </button>
-            <button
-              class="link-btn confirm-action"
-              type="submit"
-              value="confirm"
-            ></button>
-          </div>
-        </form>
-      </dialog>
-    </template>
 
     <template id="video-share-template">
       <dialog class="confirm video-share" aria-label="Share video">
@@ -961,551 +952,6 @@
             <button type="button" class="link-btn" data-share="stop">
               stop seeding here
             </button>
-          </div>
-        </div>
-      </dialog>
-    </template>
-
-    <template id="recording-editor-template">
-      <dialog class="recording-editor" aria-label="Edit recording">
-        <header class="settings-header">
-          <h2 class="settings-title" data-edit="title"></h2>
-          <div class="recording-edit-header-actions">
-            <button class="link-btn" type="button" data-edit="chapters">
-              Chapters
-            </button>
-            <button class="link-btn" type="button" data-edit="publish">
-              Save and publish…
-            </button>
-            <button
-              class="link-btn"
-              type="button"
-              data-edit="close"
-              aria-label="Close recording editor"
-            >
-              ×
-            </button>
-          </div>
-        </header>
-        <div class="recording-edit-content">
-          <p data-edit="status" role="status"></p>
-          <button class="link-btn" type="button" data-edit="retry" hidden>
-            retry
-          </button>
-          <fieldset class="recording-edit-body" data-edit="body" hidden>
-            <legend class="visually-hidden">Recording edit</legend>
-            <div class="recording-edit-workspace">
-              <div class="recording-edit-player">
-                <div class="recording-edit-visual">
-                  <video
-                    playsinline
-                    preload="auto"
-                    aria-label="Recording preview"
-                  ></video>
-                  <canvas
-                    data-edit="frame"
-                    aria-label="Edited picture"
-                    hidden
-                  ></canvas>
-                </div>
-                <div class="recording-edit-row">
-                  <button
-                    class="link-btn recording-edit-icon"
-                    type="button"
-                    data-edit="play"
-                    aria-label="Play"
-                    title="Play"
-                  ></button>
-                  <span data-edit="time"></span>
-                </div>
-                <input
-                  class="recording-edit-scrub"
-                  type="range"
-                  min="0"
-                  step="1"
-                  value="0"
-                  aria-label="Source playhead"
-                  data-edit="scrub"
-                />
-              </div>
-              <aside
-                class="recording-edit-inspector"
-                aria-label="Editing tools"
-              >
-                <div
-                  class="call-tablist"
-                  role="tablist"
-                  aria-label="Video editing"
-                >
-                  <button
-                    id="recording-tab-cuts"
-                    class="call-tab open"
-                    type="button"
-                    role="tab"
-                    data-editor-tab="cuts"
-                    aria-controls="recording-panel-cuts"
-                    aria-selected="true"
-                  >
-                    Trim &amp; cut
-                  </button>
-                  <button
-                    id="recording-tab-clips"
-                    class="call-tab"
-                    type="button"
-                    role="tab"
-                    data-editor-tab="clips"
-                    aria-controls="recording-panel-clips"
-                    aria-selected="false"
-                    tabindex="-1"
-                  >
-                    Clips
-                  </button>
-                  <button
-                    id="recording-tab-picture"
-                    class="call-tab"
-                    type="button"
-                    role="tab"
-                    data-editor-tab="picture"
-                    aria-controls="recording-panel-picture"
-                    aria-selected="false"
-                    tabindex="-1"
-                  >
-                    Picture
-                  </button>
-                  <button
-                    id="recording-tab-output"
-                    class="call-tab"
-                    type="button"
-                    role="tab"
-                    data-editor-tab="output"
-                    aria-controls="recording-panel-output"
-                    aria-selected="false"
-                    tabindex="-1"
-                  >
-                    Output
-                  </button>
-                </div>
-                <div
-                  id="recording-panel-cuts"
-                  class="recording-edit-panel"
-                  role="tabpanel"
-                  aria-labelledby="recording-tab-cuts"
-                >
-                  <div class="recording-edit-times">
-                    <label>
-                      Trim start
-                      <input type="text" data-time="start" />
-                    </label>
-                    <label>
-                      Trim end
-                      <input type="text" data-time="end" />
-                    </label>
-                  </div>
-                  <ul class="recording-edit-cuts" data-edit="cuts"></ul>
-                  <div data-edit="cut-fields" hidden>
-                    <div class="recording-edit-times">
-                      <label>
-                        Cut start
-                        <input type="text" data-time="cut-start" />
-                      </label>
-                      <label>
-                        Cut end
-                        <input type="text" data-time="cut-end" />
-                      </label>
-                    </div>
-                    <div class="recording-edit-row">
-                      <button
-                        class="link-btn"
-                        type="button"
-                        data-edit="apply-cut"
-                      >
-                        apply cut
-                      </button>
-                      <button
-                        class="link-btn"
-                        type="button"
-                        data-edit="cancel-cut"
-                      >
-                        cancel
-                      </button>
-                      <button
-                        class="link-btn"
-                        type="button"
-                        data-edit="remove-cut"
-                      >
-                        remove cut
-                      </button>
-                    </div>
-                  </div>
-                  <div class="recording-edit-row">
-                    <label class="call-field">
-                      Minimum pause
-                      <select data-edit="pause-minimum">
-                        <option value="500">0.5 s</option>
-                        <option value="1000" selected>1 s</option>
-                        <option value="2000">2 s</option>
-                        <option value="4000">4 s</option>
-                      </select>
-                    </label>
-                    <button class="link-btn" type="button" data-edit="silence">
-                      cut silent pauses
-                    </button>
-                  </div>
-                </div>
-                <div
-                  id="recording-panel-clips"
-                  class="recording-edit-panel"
-                  role="tabpanel"
-                  aria-labelledby="recording-tab-clips"
-                  hidden
-                >
-                  <ol data-edit="clips" class="recording-edit-clips"></ol>
-                  <div class="recording-edit-row">
-                    <label class="recording-edit-library call-field">
-                      Recording
-                      <select data-edit="library-source"></select>
-                    </label>
-                    <button
-                      class="link-btn"
-                      type="button"
-                      data-edit="add-recording"
-                    >
-                      add recording
-                    </button>
-                    <button
-                      class="link-btn"
-                      type="button"
-                      data-edit="add-videos"
-                    >
-                      add video files
-                    </button>
-                    <input
-                      type="file"
-                      data-edit="video-files"
-                      accept="video/*,.m4v"
-                      multiple
-                      hidden
-                    />
-                  </div>
-                </div>
-                <div
-                  id="recording-panel-picture"
-                  class="recording-edit-panel"
-                  role="tabpanel"
-                  aria-labelledby="recording-tab-picture"
-                  hidden
-                >
-                  <div class="recording-edit-parameters">
-                    <label>
-                      Aspect ratio
-                      <select data-option="aspect">
-                        <option value="">Original</option>
-                        <option value="1:1">1:1 square</option>
-                        <option value="1:2">1:2</option>
-                        <option value="9:16">9:16 shorts</option>
-                        <option value="2:3">2:3</option>
-                        <option value="3:4">3:4</option>
-                        <option value="4:5">4:5</option>
-                        <option value="16:9">16:9</option>
-                        <option value="4:3">4:3</option>
-                        <option value="3:2">3:2</option>
-                        <option value="2:1">2:1</option>
-                        <option value="21:9">21:9</option>
-                      </select>
-                    </label>
-                    <label>
-                      Framing
-                      <select data-option="framing">
-                        <option value="fit">Fit inside</option>
-                        <option value="fill">Fill and crop</option>
-                      </select>
-                    </label>
-                    <label>
-                      Rotation
-                      <select data-option="rotation">
-                        <option value="0">0°</option>
-                        <option value="90">90°</option>
-                        <option value="180">180°</option>
-                        <option value="270">270°</option>
-                      </select>
-                    </label>
-                    <label>
-                      Mirror
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        data-option="mirror"
-                        aria-label="Mirror horizontally"
-                      />
-                    </label>
-                    <label>
-                      Crop left %
-                      <input
-                        type="number"
-                        data-option="cropLeft"
-                        min="0"
-                        max="95"
-                        step="0.1"
-                      />
-                    </label>
-                    <label>
-                      Crop right %
-                      <input
-                        type="number"
-                        data-option="cropRight"
-                        min="0"
-                        max="95"
-                        step="0.1"
-                      />
-                    </label>
-                    <label>
-                      Crop top %
-                      <input
-                        type="number"
-                        data-option="cropTop"
-                        min="0"
-                        max="95"
-                        step="0.1"
-                      />
-                    </label>
-                    <label>
-                      Crop bottom %
-                      <input
-                        type="number"
-                        data-option="cropBottom"
-                        min="0"
-                        max="95"
-                        step="0.1"
-                      />
-                    </label>
-                  </div>
-                </div>
-                <div
-                  id="recording-panel-output"
-                  class="recording-edit-panel"
-                  role="tabpanel"
-                  aria-labelledby="recording-tab-output"
-                  hidden
-                >
-                  <div class="recording-edit-parameters">
-                    <label class="recording-edit-speed">
-                      <span>
-                        Speed <output data-edit="speed-value">1×</output>
-                      </span>
-                      <input
-                        type="range"
-                        min="0.5"
-                        max="2"
-                        step="0.05"
-                        value="1"
-                        data-edit="speed"
-                        data-option="speed"
-                        aria-label="Playback speed"
-                      />
-                    </label>
-                    <label>
-                      Short edge limit
-                      <select data-option="resolution">
-                        <option value="0">Original</option>
-                        <option value="240">240 px</option>
-                        <option value="360">360 px</option>
-                        <option value="480">480 px</option>
-                        <option value="720">720 px</option>
-                        <option value="1080">1080 px</option>
-                        <option value="1440">1440 px</option>
-                        <option value="2160">2160 px</option>
-                      </select>
-                    </label>
-                    <label>
-                      Quality
-                      <select data-option="quality">
-                        <option value="small">Smaller file</option>
-                        <option value="standard" selected>Standard</option>
-                        <option value="high">High</option>
-                      </select>
-                    </label>
-                    <label>
-                      Size limit (MB)
-                      <input
-                        type="number"
-                        data-option="target"
-                        min="0"
-                        step="0.1"
-                        placeholder="No limit"
-                      />
-                    </label>
-                    <label>
-                      Export
-                      <select data-option="output">
-                        <option value="video">Video with sound</option>
-                        <option value="mute">Silent video</option>
-                        <option value="audio">Audio only</option>
-                      </select>
-                    </label>
-                  </div>
-                  <p class="muted" data-edit="format"></p>
-                </div>
-              </aside>
-            </div>
-            <section class="recording-edit-timeline" aria-label="Timeline">
-              <div class="recording-timeline-toolbar">
-                <button class="link-btn" type="button" data-edit="new-cut">
-                  new cut
-                </button>
-                <button
-                  class="link-btn recording-edit-icon"
-                  type="button"
-                  data-edit="undo"
-                  aria-label="Undo"
-                  title="Undo"
-                ></button>
-                <button
-                  class="link-btn recording-edit-icon"
-                  type="button"
-                  data-edit="redo"
-                  aria-label="Redo"
-                  title="Redo"
-                ></button>
-                <div
-                  class="recording-timeline-zoom"
-                  role="group"
-                  aria-label="Timeline zoom"
-                >
-                  <button
-                    class="link-btn"
-                    type="button"
-                    data-edit="zoom-out"
-                    aria-label="Zoom out"
-                    title="Zoom out"
-                  >
-                    −
-                  </button>
-                  <output data-edit="zoom-level">1×</output>
-                  <button
-                    class="link-btn"
-                    type="button"
-                    data-edit="zoom-in"
-                    aria-label="Zoom in"
-                    title="Zoom in"
-                  >
-                    +
-                  </button>
-                  <button
-                    class="link-btn recording-edit-icon"
-                    type="button"
-                    data-edit="zoom-fit"
-                    aria-label="Fit timeline"
-                    title="Fit timeline"
-                  ></button>
-                </div>
-              </div>
-              <div
-                class="recording-timeline-viewport"
-                data-edit="viewport"
-                tabindex="0"
-                role="region"
-                aria-label="Scrollable timeline"
-              >
-                <div class="recording-timeline-strip" data-edit="strip">
-                  <div class="recording-timeline-lanes">
-                    <div
-                      class="recording-timeline-ruler"
-                      data-edit="ruler"
-                      aria-hidden="true"
-                    ></div>
-                    <div class="recording-edit-track" data-edit="track">
-                      <div
-                        class="recording-edit-removals"
-                        data-edit="removals"
-                        aria-hidden="true"
-                      ></div>
-                      <div
-                        class="recording-edit-cut-lane"
-                        data-edit="cut-lane"
-                      ></div>
-                      <div
-                        class="recording-edit-boundaries"
-                        data-edit="boundaries"
-                      ></div>
-                      <button
-                        class="recording-edit-handle"
-                        type="button"
-                        data-handle="start"
-                        aria-label="Trim start handle"
-                      ></button>
-                      <button
-                        class="recording-edit-handle"
-                        type="button"
-                        data-handle="end"
-                        aria-label="Trim end handle"
-                      ></button>
-                      <button
-                        class="recording-edit-handle"
-                        type="button"
-                        data-handle="cut-start"
-                        aria-label="Cut start handle"
-                        hidden
-                      ></button>
-                      <button
-                        class="recording-edit-handle"
-                        type="button"
-                        data-handle="cut-end"
-                        aria-label="Cut end handle"
-                        hidden
-                      ></button>
-                    </div>
-                    <div
-                      class="recording-timeline-playhead"
-                      data-edit="playhead"
-                      aria-hidden="true"
-                    ></div>
-                  </div>
-                </div>
-              </div>
-              <label class="recording-timeline-pan" data-edit="pan-row" hidden>
-                Scroll timeline
-                <input
-                  data-edit="pan"
-                  type="range"
-                  min="0"
-                  max="1000"
-                  value="0"
-                />
-              </label>
-              <p
-                class="muted recording-timeline-hint"
-                data-edit="timeline-hint"
-              >
-                Drag a range to cut. Drag the ruler to seek.
-              </p>
-            </section>
-            <p data-edit="validation" role="status" hidden></p>
-            <div class="recording-edit-row recording-edit-save">
-              <label>
-                Copy title
-                <input type="text" data-edit="copy-title" />
-              </label>
-              <button class="link-btn" type="button" data-edit="discard">
-                discard changes
-              </button>
-              <button class="link-btn" type="button" data-edit="save">
-                save edited copy
-              </button>
-              <button class="link-btn" type="button" data-edit="save-as">
-                save as…
-              </button>
-            </div>
-          </fieldset>
-          <div data-edit="save-status" hidden>
-            <div class="recording-edit-row">
-              <progress
-                data-edit="progress"
-                aria-label="Saving edited copy"
-              ></progress>
-              <button class="link-btn" type="button" data-edit="cancel-save">
-                cancel save
-              </button>
-            </div>
           </div>
         </div>
       </dialog>
@@ -1687,146 +1133,6 @@
       </li>
     </template>
 
-    <template id="message-template">
-      <div class="message">
-        <div class="body">
-          <button class="quote hidden" type="button" data-action="quote">
-            <span class="quote-mark" aria-hidden="true">“</span>
-            <span class="quote-author"></span><span class="quote-text"></span>
-          </button>
-          <button
-            class="forwarded hidden"
-            type="button"
-            data-action="origin"
-            title="Show the original message"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
-            </svg>
-            <span class="origin"></span>
-          </button>
-          <div class="line">
-            <span class="author"></span><div class="content"></div
-            ><span class="note"></span>
-          </div>
-          <div class="attachments"></div>
-          <div class="reactions"></div>
-          <button class="replies hidden" data-action="counter">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
-            </svg>
-            <span class="count"></span>
-          </button>
-        </div>
-        <span class="time"></span>
-        <div class="message-tools">
-          <button
-            class="tool read-aloud"
-            type="button"
-            data-action="read-aloud"
-            tabindex="-1"
-            title="Read aloud (L)"
-            aria-label="Read aloud"
-            aria-keyshortcuts="L"
-            aria-pressed="false"
-            hidden
-          ></button>
-          <button
-            class="tool reply-btn"
-            type="button"
-            data-action="reply-hover"
-            tabindex="-1"
-            title="Reply (R)"
-            aria-label="Reply"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M6 3 2 7l4 4M2 7h7a5 5 0 0 1 5 5v1" />
-            </svg>
-          </button>
-          <button
-            class="tool"
-            type="button"
-            data-action="share"
-            tabindex="-1"
-            title="Share"
-            aria-label="Share"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M6.5 9.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-1 1M9.5 6.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l1-1"
-              />
-            </svg>
-          </button>
-          <button
-            class="tool"
-            type="button"
-            data-action="forward"
-            tabindex="-1"
-            title="Forward"
-            aria-label="Forward"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
-            </svg>
-          </button>
-          <button
-            class="tool own"
-            type="button"
-            data-action="edit"
-            tabindex="-1"
-            title="Edit (E)"
-            aria-label="Edit"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M10.5 2.5l3 3-8 8h-3v-3zM8.5 4.5l3 3" />
-            </svg>
-          </button>
-          <button
-            class="tool own"
-            type="button"
-            data-action="delete"
-            tabindex="-1"
-            title="Delete"
-            aria-label="Delete"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 7v4M9.2 7v4"
-              />
-            </svg>
-          </button>
-          <button
-            class="tool"
-            type="button"
-            data-action="pick"
-            tabindex="-1"
-            title="Select"
-            aria-label="Select"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-              <path d="m5.5 8 1.8 1.8 3.2-3.6" />
-            </svg>
-          </button>
-          <button
-            class="tool more"
-            type="button"
-            data-action="menu"
-            tabindex="-1"
-            title="More actions"
-            aria-label="Message actions"
-            aria-haspopup="menu"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="3.5" cy="8" r="1.2" />
-              <circle cx="8" cy="8" r="1.2" />
-              <circle cx="12.5" cy="8" r="1.2" />
-            </svg>
-          </button>
-        </div>
-      </div>
-    </template>
-
     <template id="message-editor-template">
       <form class="message-editor">
         <textarea
@@ -1869,80 +1175,6 @@
       <svg data-action="download" viewBox="0 0 16 16" aria-hidden="true">
         <path d="M8 2v8m-3-3 3 3 3-3M3 11v3h10v-3" />
       </svg>
-    </template>
-
-    <template id="post-template">
-      <article class="post">
-        <h2 class="title"></h2>
-        <div class="meta">
-          <span class="nick"></span><span class="bullet">•</span
-          ><span class="date"></span>
-        </div>
-        <p class="excerpt"></p>
-        <div class="attachments"></div>
-        <div class="post-footer">
-          <button class="replies" data-action="article">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
-            </svg>
-            <span class="count"></span>
-          </button>
-          <div class="reactions"></div>
-        </div>
-        <button
-          class="more"
-          type="button"
-          data-action="menu"
-          tabindex="-1"
-          title="Actions"
-          aria-label="Message actions"
-          aria-haspopup="menu"
-        >
-          ⋯
-        </button>
-      </article>
-    </template>
-
-    <template id="article-template">
-      <article class="post-article">
-        <h1 class="title"></h1>
-        <div class="meta">
-          <span class="nick"></span><span class="bullet">•</span
-          ><span class="date"></span>
-        </div>
-        <nav class="outline hidden" aria-label="Outline"></nav>
-        <div class="post-text"></div>
-        <div class="attachments"></div>
-        <div class="reactions"></div>
-        <button
-          class="more"
-          type="button"
-          data-action="menu"
-          tabindex="-1"
-          title="Actions"
-          aria-label="Message actions"
-          aria-haspopup="menu"
-        >
-          ⋯
-        </button>
-      </article>
-    </template>
-
-    <template id="pin-item-template">
-      <div class="pin-item">
-        <div class="who"></div>
-        <div class="text"></div>
-        <button class="link-btn unpin-btn">unpin</button>
-      </div>
-    </template>
-
-    <template id="member-item-template">
-      <li class="member">
-        <span class="member-photo" aria-hidden="true" hidden></span>
-        <span class="dot"></span>
-        <span class="name"></span>
-        <span class="state"></span>
-      </li>
     </template>
 
     <template id="reaction-button-template">

@@ -2,29 +2,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startServer, stopServer } = harness;
+const { ORIGIN, launch, front, CALL_FLAGS, READY, JOIN, JOINED } = harness;
 
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
 const CHAT = JSON.stringify('general');
-const READY =
-  'return app.connected === true && app.mesh.peers.has(app.peerId);';
-const JOINED = `const phase = app.callSession ? app.callSession.phase : '';
-  if (phase !== 'joined') throw new Error(phase);
-  return true;`;
-const JOIN = `const button = document.querySelector(
-  '#prejoin [data-action=join]');
-  if (!button) throw new Error('no join');
-  button.click();
-  return true;`;
 
 const CTRL = 2;
 const ALT = 1;
@@ -76,11 +60,6 @@ const openPage = async (browser, nick) => {
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
   await waitLoaded(browser, sessionId);
   return { browserContextId, sessionId };
-};
-
-const front = async (browser, session) => {
-  await browser.request('Page.bringToFront', {}, session);
-  await harness.run(browser, session, 'app.render(); return true;');
 };
 
 const until = async (browser, session, body, timeoutMs = 15000) => {
@@ -164,11 +143,8 @@ test(
   'call keyboard: shortcuts, push to talk, reachability, picture-in-picture',
   { timeout: 240000 },
   async (t) => {
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
-    const browser = await launch(t, FLAGS);
+    await harness.startCallServer(t);
+    const browser = await launch(t, CALL_FLAGS);
     const page = await openPage(browser, 'alex');
     const id = page.browserContextId;
     t.after(() =>

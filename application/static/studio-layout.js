@@ -2,6 +2,7 @@ import { choose, flagOf, bounded, countOf } from './layout.js';
 import { REFERENCE_HEIGHT } from './layout.js';
 import { defaultsOf, PROGRAM_FIELDS } from './record-panel.js';
 import { isHashObject } from './metautil.js';
+import { trimmedOf } from './view.js';
 
 const SCENE_TYPES = ['live', 'countdown', 'intermission'];
 const TRANSITIONS = ['fade', 'cut'];
@@ -31,8 +32,6 @@ const DEFAULT_BRAND = {
   logo: { asset: '', corner: 'top-right', size: 96 },
   chipStyle: 'block',
 };
-
-const textOf = (value) => (typeof value === 'string' ? value.trim() : '');
 
 const assetOf = (value) =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : '';
@@ -64,7 +63,7 @@ const programOf = (value, defaults) => {
         : choose(option, values, fallback);
   }
   const pins = Array.isArray(input.pinned) ? input.pinned : [];
-  const endpoints = pins.filter((pin) => pin && textOf(pin) === pin);
+  const endpoints = pins.filter((pin) => pin && trimmedOf(pin) === pin);
   program.pinned = [...new Set(endpoints)];
   const source = isHashObject(input.volumes) ? input.volumes : null;
   const volumes = {};
@@ -81,8 +80,8 @@ const programOf = (value, defaults) => {
 
 const sceneOf = (value, defaults = defaultsOf()) => {
   if (!isHashObject(value)) return null;
-  const id = textOf(value.id);
-  const name = textOf(value.name);
+  const id = trimmedOf(value.id);
+  const name = trimmedOf(value.name);
   const type = choose(value.type, SCENE_TYPES, '');
   if (!id || !name || !type) return null;
   const background = value.background;
@@ -97,7 +96,7 @@ const sceneOf = (value, defaults = defaultsOf()) => {
       image: assetOf(background?.image),
     },
     overlays: OVERLAYS.filter((overlay) => overlays.includes(overlay)),
-    text: textOf(value.text),
+    text: trimmedOf(value.text),
     minutes: countOf(value.minutes, 1, 60, 5),
     music: assetOf(value.music),
   };
@@ -193,11 +192,11 @@ const textsOf = (value) => {
   const saved = Array.isArray(source.banners) ? source.banners : [];
   const banners = new Map();
   for (const item of saved) {
-    const id = textOf(item?.id);
-    const text = textOf(item?.text);
+    const id = trimmedOf(item?.id);
+    const text = trimmedOf(item?.text);
     if (id && text) banners.set(id, { id, text });
   }
-  return { banners: [...banners.values()], ticker: textOf(source.ticker) };
+  return { banners: [...banners.values()], ticker: trimmedOf(source.ticker) };
 };
 
 const overlayOpacity = ({ from, to, started }, now, reduced = false) =>
@@ -232,7 +231,7 @@ const shorten = (characters, fits) => {
 };
 
 const commentText = (value) => {
-  const plain = textOf(value).replace(/\r\n?/g, '\n');
+  const plain = trimmedOf(value).replace(/\r\n?/g, '\n');
   const characters = Array.from(plain);
   if (characters.length <= COMMENT_LIMIT) return plain;
   return characters.slice(0, COMMENT_LIMIT - 1).join('') + '…';

@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { flush } = require('./fakes.js');
 
 const settings = import('../application/static/app-settings.js');
 const notice = import('../application/static/message-notice.js');
@@ -164,8 +165,6 @@ const stubGlobals = (t, { hidden = true, posted = [] } = {}) => {
   }
   return posted;
 };
-
-const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 test('only live messages are posted, once each', async (t) => {
   const posted = stubGlobals(t);

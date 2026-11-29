@@ -6,11 +6,17 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer } = harness;
+const {
+  MEDIA_FLAGS,
+  ORIGIN,
+  launch,
+  startCallServer,
+  untilLoaded,
+  nickScript,
+  openPage,
+  CALL_FLAGS,
+} = harness;
 
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
 const RECORD_MS = 5000;
 const FIELDS = [
   'people',
@@ -28,21 +34,6 @@ const FIELDS = [
   'background',
   'image',
 ];
-
-const nickScript = (nick) =>
-  `localStorage.setItem('xxii:nick', ${JSON.stringify(nick)});`;
-
-const untilLoaded = async (browser, sessionId) => {
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') return;
-    await delay(50);
-  }
-  throw new Error('Page did not load');
-};
 
 const openPerson = async (t, browser, nick) => {
   const created = await browser.request('Target.createBrowserContext');
@@ -74,17 +65,8 @@ const openPerson = async (t, browser, nick) => {
   return { sessionId, browserContextId };
 };
 
-const waitFor = async (browser, session, body, timeoutMs = 20000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await browser.request('Page.bringToFront', {}, session);
-    const result = await harness.run(browser, session, body).catch(() => false);
-    if (result) return;
-    await delay(100);
-  }
-  const detail = await harness.run(browser, session, body);
-  throw new Error(`Condition failed: ${JSON.stringify(detail)}`);
-};
+const waitFor = (browser, session, body, timeoutMs = 20000) =>
+  harness.waitUntil(browser, session, body, { timeoutMs, front: true });
 
 const startCall = async (t, browser) => {
   const run = (session, body) => harness.run(browser, session, body);
@@ -229,7 +211,7 @@ test(
   { timeout: 240000 },
   async (t) => {
     await startCallServer(t);
-    const browser = await launch(t, FLAGS);
+    const browser = await launch(t, CALL_FLAGS);
     const call = await startCall(t, browser);
     const left = call.left;
     const right = call.right;
@@ -425,26 +407,6 @@ test(
   },
 );
 
-const openPage = async (browser) => {
-  const target = { url: 'about:blank' };
-  const { targetId } = await browser.request('Target.createTarget', target);
-  const attach = { targetId, flatten: true };
-  const attached = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = attached;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  for (let attempt = 0; attempt < 150; attempt++) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState + location.href')
-      .catch(() => '');
-    if (state.startsWith('complete') && state.includes(ORIGIN)) break;
-    await delay(100);
-  }
-  await browser.request('Page.bringToFront', {}, sessionId);
-  return sessionId;
-};
-
 const SETUP = `
   const { Compositor } = await import('/compositor.js');
   const { Mixer } = await import('/mixer.js');
@@ -559,7 +521,7 @@ test(
   { timeout: 240000 },
   async (t) => {
     await startCallServer(t);
-    const browser = await launch(t, FLAGS);
+    const browser = await launch(t, CALL_FLAGS);
     const call = await startCall(t, browser);
     const left = call.left;
     const right = call.right;

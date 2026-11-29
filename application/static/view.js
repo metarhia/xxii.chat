@@ -36,6 +36,13 @@ const dayLabel = (timestamp) => {
   return new Date(timestamp).toLocaleDateString(undefined, DATE_OPTIONS);
 };
 
+const textOf = (value) => (typeof value === 'string' ? value : '');
+
+const trimmedOf = (value) => textOf(value).trim();
+
+const isText = (value, limit) =>
+  typeof value === 'string' && value.length <= limit;
+
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 const formatSize = (bytes) => {
@@ -103,6 +110,35 @@ const writeJson = (storage, key, value) => {
     return true;
   } catch {
     return false;
+  }
+};
+
+const element = (tag, className = '', text = '') => {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+};
+
+const button = (label, run) => {
+  const node = element('button', 'link-btn', label);
+  node.type = 'button';
+  node.onclick = run;
+  return node;
+};
+
+const showHosted = (host, dialog, signal = null) => {
+  const doc = host.ownerDocument;
+  if (signal) {
+    const close = () => dialog.close();
+    doc.defaultView.addEventListener('popstate', close, { signal });
+  }
+  doc.body.append(host);
+  try {
+    dialog.showModal();
+  } catch (error) {
+    host.remove();
+    throw error;
   }
 };
 
@@ -178,9 +214,10 @@ const isEditable = (element) => {
 
 const isReducedMotion = () => matchMedia(REDUCED_MOTION).matches;
 
-export { timeOf, dateOf, dayKey, dayOf, dayLabel, plural };
+export { pad, timeOf, dateOf, dayKey, dayOf, dayLabel, plural };
+export { textOf, trimmedOf, isText };
 export { formatSize, fitSize, readSetting, writeSetting, readMap, writeMap };
 export { readJson, writeJson };
-export { cloneTemplate, optionOf, labeled };
+export { element, button, showHosted, cloneTemplate, optionOf, labeled };
 export { syncChildren, setBadge, fillText };
 export { PHONE, isEditable, isReducedMotion };

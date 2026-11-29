@@ -141,7 +141,7 @@ test(
       'invites open a request that travels over the direct link',
       async () => {
         const url = await ada.run(`
-      app.inviteBtn.click();
+      document.getElementById('contact-invite').click();
       return document.querySelector('[aria-label="Contact link"]').value;
     `);
         assert.equal(new URL(url).searchParams.get('contact'), adaId);
@@ -150,10 +150,9 @@ test(
         await lin.wait(`return ${modal('Request contact')};`);
         await lin.run(choose('Send request'));
         await ada.run(`app.selectDirect(${q(linId)});`);
-        await ada.wait('return app.contactState(app.chat) === "incoming";');
-        assert.equal(
-          await ada.run('return app.composer.classList.contains("hidden");'),
-          true,
+        await ada.wait(
+          `return app.contactState(app.chat) === 'incoming' &&
+            app.composer.classList.contains('hidden');`,
         );
         await ada.run(`
       [...app.requestBar.querySelectorAll('button')]
@@ -434,6 +433,12 @@ test(
               const audio = note.querySelector('audio');
               const play = note.querySelector('.note-play');
               const speed = note.querySelector('.note-speed');
+              const { parentNode, nextSibling } = note;
+              note.remove();
+              parentNode.insertBefore(note, nextSibling);
+              const stable = note.localName === 'xxii-voice-note' &&
+                note.querySelector('audio') === audio &&
+                note.querySelector('.note-play') === play;
               const before = [audio.hidden, audio.controls, play.ariaLabel];
               const size = (button) => button.getBoundingClientRect().height;
               const transcript = note.querySelector('.speech-tool');
@@ -446,7 +451,7 @@ test(
               const selected = menu.querySelector('[aria-checked=true]');
               options.find((item) => item.textContent === '0.5×').click();
               play.click();
-              return [...before, above, selected.textContent, matched];
+              return [...before, above, selected.textContent, matched, stable];
             `);
             assert.deepEqual(controls, [
               true,
@@ -454,6 +459,7 @@ test(
               'Play voice message',
               true,
               '1×',
+              true,
               true,
             ]);
             await browser.request(
@@ -470,8 +476,15 @@ test(
               await lin.run(`
                 const box = document.querySelector('.circle-note');
                 const player = box.querySelector('video');
+                const source = player.src;
+                const { parentNode, nextSibling } = box;
+                box.remove();
+                parentNode.insertBefore(box, nextSibling);
                 const { width, height } = player.getBoundingClientRect();
-                return player.paused && player.checkVisibility() &&
+                return box.localName === 'xxii-circle-note' &&
+                  box.querySelector('video') === player &&
+                  player.src === source && player.paused &&
+                  player.checkVisibility() &&
                   width === height && width > 0 &&
                   box.querySelector('button').textContent === '';
               `),

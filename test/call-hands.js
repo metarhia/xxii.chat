@@ -2,119 +2,27 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startServer, stopServer } = harness;
+const {
+  ORIGIN,
+  launch,
+  front,
+  keep,
+  nickScript,
+  CALL_FLAGS,
+  READY,
+  JOIN,
+  JOINED,
+  openAt,
+} = harness;
 
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
 const CHAT = JSON.stringify('general');
-const READY =
-  'return app.connected === true && app.mesh.peers.has(app.peerId);';
-const JOINED = `const phase = app.callSession ? app.callSession.phase : '';
-  if (phase !== 'joined') throw new Error(phase);
-  return true;`;
-const JOIN = `const button = document.querySelector(
-  '#prejoin [data-action=join]');
-  if (!button) throw new Error('no join');
-  button.click();
-  return true;`;
 
-const nickScript = (nick) =>
-  `localStorage.setItem('xxii:nick', ${JSON.stringify(nick)});`;
-
-const untilLoaded = async (browser, sessionId) => {
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') return;
-    await delay(50);
-  }
-  throw new Error('Page did not load');
-};
-
-const waitHref = async (browser, sessionId, part) => {
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const href = await browser
-      .evaluate(sessionId, 'location.href')
-      .catch(() => '');
-    if (typeof href === 'string' && href.includes(part)) return;
-    await delay(50);
-  }
-  throw new Error(`Did not open ${part}`);
-};
-
-const openAt = async (browser, url, source = '') => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  const blank = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', blank);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  if (source !== '') {
-    await browser.request(
-      'Page.addScriptToEvaluateOnNewDocument',
-      { source },
-      sessionId,
-    );
-  }
-  await browser.request('Page.navigate', { url }, sessionId);
-  const part = url.includes('call=') ? 'call=' : ORIGIN;
-  await waitHref(browser, sessionId, part);
-  await untilLoaded(browser, sessionId);
-  return { browserContextId, targetId, sessionId };
-};
-
-const detailOf = async (browser, session, body) => {
-  try {
-    const value = await harness.run(browser, session, body);
-    if (value) return '';
-    return `returned ${JSON.stringify(value)}`;
-  } catch (error) {
-    return error.message;
-  }
-};
-
-const front = async (browser, session) => {
-  await browser.request('Page.bringToFront', {}, session);
-  await harness.run(browser, session, 'app.render(); return true;');
-};
-
-const waitFront = async (browser, session, body, timeoutMs = 20000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await front(browser, session);
-    const ready = await harness.run(browser, session, body).catch(() => false);
-    if (ready) return;
-    await delay(100);
-  }
-  await front(browser, session);
-  const detail = await detailOf(browser, session, body);
-  const message = detail || 'condition was false';
-  throw new Error(`Browser condition timed out: ${message}`);
-};
-
-const keep = (t, browser, person) => {
-  const id = person.browserContextId;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId: id })
-      .catch(() => undefined),
-  );
-  return person;
-};
+const waitFront = (browser, session, body, timeoutMs = 20000) =>
+  harness.waitFront(browser, session, body, timeoutMs);
 
 const links = (count) => `const session = app.callSession;
   if (!session || session.phase !== 'joined') return false;
@@ -233,11 +141,8 @@ test(
   'scenario 12: hands ordered by time, reactions on other tiles',
   { timeout: 240000 },
   async (t) => {
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
-    const browser = await launch(t, FLAGS);
+    await harness.startCallServer(t);
+    const browser = await launch(t, CALL_FLAGS);
     const host = keep(
       t,
       browser,

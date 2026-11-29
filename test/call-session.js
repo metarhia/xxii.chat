@@ -3,10 +3,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
+const { flush } = require('./fakes.js');
 
 const load = () => import('../application/static/call.js');
-
-const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 const person = (endpoint, joined) => ({
   endpoint,

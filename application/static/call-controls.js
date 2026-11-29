@@ -13,19 +13,12 @@ const MIC_HINT = 'Microphone · Ctrl D (hold Space to talk)';
 const REACT_HINT = 'Reactions and raise hand · Ctrl Alt H';
 const CAMERA_HINT = 'Camera · Ctrl E';
 const SEPARATOR = { kind: 'separator' };
-const STAYING = [
-  'setting-noise',
-  'setting-pushToTalk',
-  'setting-mirror',
-  'screen-motion',
-  'hide-self',
-  'hide-no-video',
-  'stats-overlay',
-];
 const STRIP_LAYOUTS = ['spotlight', 'sidebar'];
 const DIALOG_LAYER = 'callDialog';
 const ARROWS = { ArrowRight: 1, ArrowLeft: -1 };
 const MENU_KEYS = { mic: 'mic-menu', camera: 'camera-menu' };
+const TOOLBAR_TAG = 'xxii-call-toolbar';
+const TOOLBAR_MENU = 'xxii-call-toolbar-menu';
 
 const OPENERS = {
   'mic-menu': { kind: 'mic', label: 'Audio options', placement: 'top' },
@@ -182,8 +175,7 @@ const createLeave = () => {
   return button;
 };
 
-const createBar = () => {
-  const wrap = createElement('div', 'call-bar');
+const fillToolbar = (bar) => {
   const sound = createElement('button', 'link-btn call-sound');
   sound.type = 'button';
   sound.dataset.action = 'enable-sound';
@@ -220,8 +212,8 @@ const createBar = () => {
     ),
     createGroup('right', people, chat, createLeave()),
   );
-  wrap.append(sound, footer);
-  return wrap;
+  bar.append(sound, footer);
+  return footer;
 };
 
 const createSharing = () => {
@@ -646,9 +638,122 @@ const paintPhone = (root, isPhone) => {
   }
 };
 
+const createToolbar = () => {
+  const registry = globalThis.customElements;
+  const Registered = registry.get(TOOLBAR_TAG);
+  if (Registered) return new Registered();
+
+  class CallToolbar extends globalThis.HTMLElement {
+    #footer = null;
+
+    get footer() {
+      if (!this.#footer) {
+        this.className = 'call-bar';
+        this.#footer = fillToolbar(this);
+      }
+      return this.#footer;
+    }
+
+    connectedCallback() {
+      if (!this.isConnected) return;
+      const { footer } = this;
+      footer.addEventListener('keydown', this.#onKey);
+      footer.addEventListener('focusin', this.#onFocus);
+      this.syncStops();
+    }
+
+    disconnectedCallback() {
+      this.#footer?.removeEventListener('keydown', this.#onKey);
+      this.#footer?.removeEventListener('focusin', this.#onFocus);
+    }
+
+    #stops() {
+      const buttons = Array.from(this.footer.querySelectorAll('button'));
+      const isUsable = (button) =>
+        !button.disabled && !button.closest('.hidden, [hidden]');
+      return buttons.filter(isUsable);
+    }
+
+    syncStops() {
+      const { footer } = this;
+      const stops = this.#stops();
+      const active = footer.querySelector('button[tabindex="0"]');
+      const keep = stops.includes(active) ? active : stops[0];
+      for (const button of footer.querySelectorAll('button')) {
+        button.tabIndex = button === keep ? 0 : -1;
+      }
+    }
+
+    #onFocus = (event) => {
+      const target = event.target.closest('button');
+      if (!target) return;
+      for (const button of this.footer.querySelectorAll('button')) {
+        button.tabIndex = button === target ? 0 : -1;
+      }
+    };
+
+    #onKey = (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target.closest('button');
+      const { key } = event;
+      if (key === 'ArrowUp' && target?.dataset.action in MENU_KEYS) {
+        event.preventDefault();
+        const detail = {
+          action: MENU_KEYS[target.dataset.action],
+          trigger: target.nextElementSibling,
+        };
+        this.dispatchEvent(
+          new globalThis.CustomEvent(TOOLBAR_MENU, {
+            detail,
+            bubbles: true,
+            composed: true,
+          }),
+        );
+        return;
+      }
+      const step = ARROWS[key];
+      const isEdge = key === 'Home' || key === 'End';
+      if (!step && !isEdge) return;
+      const stops = this.#stops();
+      const index = stops.indexOf(target);
+      if (index === -1) return;
+      event.preventDefault();
+      const edge = key === 'Home' ? 0 : stops.length - 1;
+      const next = step ? (index + step + stops.length) % stops.length : edge;
+      stops[next].focus();
+    };
+
+    paintMedia(media, isPhone, isRaised) {
+      const { footer } = this;
+      paintCapture(footer, media);
+      paintShare(footer, media, isPhone);
+      paintPhone(footer, isPhone);
+      paintReaction(footer.querySelector('.call-react'), isRaised);
+    }
+
+    paintPanels({ isPhone, waiting, peopleCount, isPeople, isChat, unread }) {
+      const { footer } = this;
+      const people = footer.querySelector('[data-action="people"]');
+      const chat = footer.querySelector('[data-action="chat"]');
+      paintPanel(people, isPeople, `${peopleCount}`, 'People');
+      const peopleName = waiting > 0 ? `People, ${waiting} waiting` : 'People';
+      people.setAttribute('aria-label', peopleName);
+      people.classList.toggle('alert', waiting > 0);
+      const count = unread > 0 ? `${unread}` : '';
+      paintPanel(chat, isChat, count, 'Chat');
+      const chatName = unread > 0 ? `Chat, ${unread} unread` : 'Chat';
+      chat.setAttribute('aria-label', chatName);
+      paintMore(footer, isPhone ? waiting + unread : 0);
+    }
+  }
+
+  registry.define(TOOLBAR_TAG, CallToolbar);
+  return new CallToolbar();
+};
+
 class CallControls {
   #stage = null;
-  #root = null;
+  #toolbar = null;
   #menu = null;
   #pip = null;
   #active = null;
@@ -676,19 +781,18 @@ class CallControls {
     return this.#menu;
   }
 
-  get pipMenu() {
-    return this.#pip;
+  create() {
+    this.#toolbar?.removeEventListener(TOOLBAR_MENU, this.#onToolbarMenu);
+    const toolbar = createToolbar();
+    this.#toolbar = toolbar;
+    toolbar.addEventListener(TOOLBAR_MENU, this.#onToolbarMenu);
+    toolbar.syncStops();
+    return toolbar;
   }
 
-  create() {
-    const bar = createBar();
-    const root = bar.querySelector('.call-controls');
-    this.#root = root;
-    root.addEventListener('keydown', (event) => this.#onKey(event));
-    root.addEventListener('focusin', (event) => this.#onFocus(event));
-    this.#syncStops();
-    return bar;
-  }
+  #onToolbarMenu = ({ detail }) => {
+    this.open(detail.action, detail.trigger, { keyboard: true });
+  };
 
   get #host() {
     return this.#stage.host;
@@ -711,7 +815,7 @@ class CallControls {
     const opener = OPENERS[action];
     if (action === 'leave') return this.askLeave(button);
     if (!opener) {
-      if (this.#root?.contains(button)) dismissMenu('pointer');
+      if (this.#toolbar?.footer.contains(button)) dismissMenu('pointer');
       return false;
     }
     const isOwn = this.#active.isOpen && this.#trigger === button;
@@ -773,6 +877,8 @@ class CallControls {
   }
 
   stop() {
+    this.#toolbar?.removeEventListener(TOOLBAR_MENU, this.#onToolbarMenu);
+    this.#toolbar = null;
     this.#menu.close();
     this.#pip?.close();
     const dialog = this.#dialog;
@@ -800,9 +906,6 @@ class CallControls {
   #choose(entry, event) {
     event.stopPropagation();
     const stage = this.#stage;
-    if (!STAYING.includes(entry.action) && entry.kind !== 'radio') {
-      this.#active.dismiss('select');
-    }
     const choice = CHOICES[entry.action];
     const result = choice ? choice(stage, entry) : stage.onAction(entry.action);
     if (result?.catch) result.catch((error) => stage.hooks.fail(error));
@@ -844,8 +947,7 @@ class CallControls {
 
   askLeave(button) {
     const stage = this.#stage;
-    const isShown = stage.mode === 'call' || stage.mode === 'mini';
-    const isNeeded = stage.isAdmin && isShown;
+    const isNeeded = stage.isAdmin && stage.inCall;
     if (!isNeeded || button.ownerDocument !== document) return false;
     dismissMenu('pointer');
     if (this.#dialog) return true;
@@ -864,92 +966,32 @@ class CallControls {
     if (choice === 'end') stage.endEveryone();
   }
 
-  #stops() {
-    const root = this.#root;
-    if (!root) return [];
-    const buttons = Array.from(root.querySelectorAll('button'));
-    const isUsable = (button) =>
-      !button.disabled && !button.closest('.hidden, [hidden]');
-    return buttons.filter(isUsable);
-  }
-
-  #syncStops() {
-    const root = this.#root;
-    if (!root) return;
-    const stops = this.#stops();
-    const active = root.querySelector('button[tabindex="0"]');
-    const keep = stops.includes(active) ? active : stops[0];
-    for (const button of root.querySelectorAll('button')) {
-      button.tabIndex = button === keep ? 0 : -1;
-    }
-  }
-
-  #onFocus(event) {
-    const target = event.target.closest('button');
-    if (!target || !this.#root) return;
-    for (const button of this.#root.querySelectorAll('button')) {
-      button.tabIndex = button === target ? 0 : -1;
-    }
-  }
-
-  #onKey(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const target = event.target.closest('button');
-    const { key } = event;
-    if (key === 'ArrowUp' && target?.dataset.action in MENU_KEYS) {
-      event.preventDefault();
-      const caret = target.nextElementSibling;
-      return void this.open(MENU_KEYS[target.dataset.action], caret, {
-        keyboard: true,
-      });
-    }
-    const step = ARROWS[key];
-    const isEdge = key === 'Home' || key === 'End';
-    if (!step && !isEdge) return;
-    const stops = this.#stops();
-    const index = stops.indexOf(target);
-    if (stops.length === 0 || index === -1) return;
-    event.preventDefault();
-    const edge = key === 'Home' ? 0 : stops.length - 1;
-    const wrapped = (index + step + stops.length) % stops.length;
-    stops[step ? wrapped : edge].focus();
-  }
-
   paint() {
-    const root = this.#root;
+    const toolbar = this.#toolbar;
     const media = this.#stage.media;
-    if (!root || !media) return;
+    if (!toolbar || !media) return;
     const isPhone = this.#stage.phone?.matches === true;
-    paintCapture(root, media);
-    paintShare(root, media, isPhone);
-    paintPhone(root, isPhone);
-    paintReaction(
-      root.querySelector('.call-react'),
-      this.#stage.isHandRaised(),
-    );
-    this.#paintPanels(root, isPhone);
+    toolbar.paintMedia(media, isPhone, this.#stage.isHandRaised());
+    this.#paintPanels(isPhone);
     this.#paintSharing(media);
-    this.#syncStops();
+    toolbar.syncStops();
     this.refresh();
   }
 
-  #paintPanels(root, isPhone = this.#stage.phone?.matches === true) {
+  #paintPanels(isPhone = this.#stage.phone?.matches === true) {
     const stage = this.#stage;
     const waiting = stage.isAdmin ? stage.lobby.length : 0;
-    const people = root.querySelector('[data-action="people"]');
-    const chat = root.querySelector('[data-action="chat"]');
     const isPeople = stage.isPanelShown('people');
     const isChat = stage.isPanelShown('chat');
-    paintPanel(people, isPeople, `${stage.people.length}`, 'People');
-    const peopleName = waiting > 0 ? `People, ${waiting} waiting` : 'People';
-    people.setAttribute('aria-label', peopleName);
-    people.classList.toggle('alert', waiting > 0);
     const unread = isChat ? 0 : unreadOf(stage);
-    const count = unread > 0 ? `${unread}` : '';
-    paintPanel(chat, isChat, count, 'Chat');
-    const chatName = unread > 0 ? `Chat, ${unread} unread` : 'Chat';
-    chat.setAttribute('aria-label', chatName);
-    paintMore(root, isPhone ? waiting + unread : 0);
+    this.#toolbar.paintPanels({
+      isPhone,
+      waiting,
+      peopleCount: stage.people.length,
+      isPeople,
+      isChat,
+      unread,
+    });
     stage.paintTabs();
   }
 
@@ -962,9 +1004,8 @@ class CallControls {
   }
 
   paintCounts() {
-    const root = this.#root;
-    if (!root || !this.#stage.media) return;
-    this.#paintPanels(root);
+    if (!this.#toolbar || !this.#stage.media) return;
+    this.#paintPanels();
   }
 }
 

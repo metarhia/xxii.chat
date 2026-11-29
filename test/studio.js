@@ -7,15 +7,14 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
+const { CALL_FLAGS } = harness;
+
 const STUDIO = '.call-bar-menu [data-action=studio]';
 const MORE = '.call-controls [data-action=more]';
 const RECORD_PANEL = '.call-bar-menu [data-action=record-panel]';
 const RECORD = '.call-controls [data-action=record]';
 const STUDIO_ACTION = '[data-studio-action]';
 const COMMENT_MENU = 'button[data-action="screen-comment"]';
-const FLAGS = harness.MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
 const FIRST = '#cc2020';
 const SECOND = '#2020cc';
 const IMAGE =
@@ -26,7 +25,7 @@ const quote = JSON.stringify;
 
 const setup = async (t, settings = {}) => {
   await harness.startCallServer(t);
-  const browser = await harness.launch(t, FLAGS);
+  const browser = await harness.launch(t, CALL_FLAGS);
   const createContext = async () => {
     const { browserContextId } = await browser.request(
       'Target.createBrowserContext',
@@ -1063,8 +1062,8 @@ test(
         !window.studioCards().banner;
     `);
     const other = await host.run(`
-      app.chatNameInput.value = 'another chat';
-      app.addChannel('chat', app.chatNameInput);
+      document.getElementById("chat-name-input").value = 'another chat';
+      document.getElementById("chat-form").requestSubmit();
       return app.writeMessage(app.chat, 'Other call chat', '', []);
     `);
     assert.equal(await host.run(menuOf(other)), '');

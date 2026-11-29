@@ -5,21 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createStorage } = require('./fakes.js');
 
 const STATIC = path.join(__dirname, '..', 'application', 'static');
 const settings = import('../application/static/app-settings.js');
 const appearance = import('../application/static/appearance.js');
 
 const readStatic = (name) => fs.readFileSync(path.join(STATIC, name), 'utf8');
-
-const createStorage = (entries = {}) => {
-  const map = new Map(Object.entries(entries));
-  return {
-    map,
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => map.set(key, value),
-  };
-};
 
 const runTheme = ({ saved, light = false, broken = false }) => {
   const metas = {

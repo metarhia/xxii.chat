@@ -2,26 +2,10 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, launch, startServer, stopServer } = harness;
-
-const untilLoaded = async (browser, sessionId) => {
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') return;
-    await delay(50);
-  }
-  throw new Error('Page did not load');
-};
+const { ORIGIN, launch, untilLoaded } = harness;
 
 const openPage = async (browser) => {
   const url = `${ORIGIN}/`;
@@ -58,10 +42,7 @@ const settled = `const button = document.querySelector(
   return !open && !leaving && text === 'call' && !live;`;
 
 test('call button and timeline cards', { timeout: 120000 }, async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath);
-  t.after(() => stopServer(server));
+  await harness.startCallServer(t);
   const browser = await launch(t);
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body, timeoutMs = 15000) =>

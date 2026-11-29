@@ -1,5 +1,6 @@
 import { plainInline } from './markdown.js';
 import { plural } from './view.js';
+import { sha256Hex } from './hash.js';
 
 const choiceKey = ({ label, occurrence }) =>
   JSON.stringify([label, occurrence]);
@@ -37,11 +38,7 @@ const voteIdOf = async (message, author, choice) => {
   const data = new TextEncoder().encode(
     JSON.stringify([message, author, choice.label, choice.occurrence]),
   );
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  const hex = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('');
-  return `vote-${hex}`;
+  return `vote-${await sha256Hex(data)}`;
 };
 
 const votesOf = (replica, chat, me) => {

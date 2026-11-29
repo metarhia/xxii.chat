@@ -11,15 +11,15 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const FLAGS = harness.MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
+const { CALL_FLAGS } = harness;
+
 const STUDIO = '.call-bar-menu [data-action=studio]';
 const MORE = '.call-controls [data-action=more]';
 const GO_LIVE = '.call-studio [data-action=go-live]';
 const STOP_LIVE = '.call-bar-menu [data-action=stop-live]';
 const CHIP = '.call-topbar .call-live';
 const STATUS = '.call-studio .stream-status';
+const STUDIO_DESTINATIONS = '.call-studio [data-studio-section=destinations]';
 const TOKEN = 'test-token';
 const NAME = 'Local WHIP';
 const FRAMES = 30;
@@ -186,16 +186,20 @@ const startEndpoint = async (t, receiver, isCors = true) => {
 };
 
 const addDestination = async (page, url) => {
+  const control = (selector) => `${STUDIO_DESTINATIONS} ${selector}`;
   await page.click(MORE);
   await page.click(STUDIO);
   await page.wait(`return document.querySelector('.call-studio[data-open]')
     ?.checkVisibility();`);
-  await page.click('[data-stream-action=add-destination]');
+  await page.click(control('[data-stream-action=add-destination]'));
   await page.wait(
-    `return !document.querySelector('[data-stream-editor]').hidden;`,
+    `return !document.querySelector(
+      ${quote(control('[data-stream-editor]'))}).hidden;`,
   );
-  await page.run(`const set = (name, value) => {
-      const control = document.querySelector('[data-stream=' + name + ']');
+  await page.run(`const section = document.querySelector(
+    ${quote(STUDIO_DESTINATIONS)});
+    const set = (name, value) => {
+      const control = section.querySelector('[data-stream=' + name + ']');
       control.value = value;
       control.dispatchEvent(new Event('change', { bubbles: true }));
     };
@@ -203,11 +207,15 @@ const addDestination = async (page, url) => {
     set('url', ${quote(url)});
     set('token', ${quote(TOKEN)});
     set('bitrate', '4');`);
-  await page.click('[data-stream-action=save-destination]');
-  await page.wait(`return document.querySelector('[data-stream-list] li');`);
-  await page.click('[data-stream=enabled]');
+  await page.click(control('[data-stream-action=save-destination]'));
+  await page.wait(`const label = document.querySelector(
+    '#settings-streaming .call-roster .check');
+    return label?.textContent === ${quote(NAME)};`);
+  await page.click(control('[data-stream=enabled]'));
   await page.wait(`return app.callStage.streaming.destinations[0]?.enabled &&
-    !document.querySelector(${quote(GO_LIVE)}).disabled;`);
+    !document.querySelector(${quote(GO_LIVE)}).disabled &&
+    document.querySelector('#settings-streaming [data-stream=enabled]')
+      .checked;`);
 };
 
 const mbpsOf = (page) =>
@@ -253,7 +261,7 @@ test(
   { timeout: 240000 },
   async (t) => {
     await harness.startCallServer(t);
-    const browser = await harness.launch(t, FLAGS);
+    const browser = await harness.launch(t, CALL_FLAGS);
     const receiver = await openPage(
       t,
       browser,
@@ -277,9 +285,10 @@ test(
     await addDestination(host, endpoint.url);
     assert.equal(
       await host.run(`const text = localStorage.getItem('xxii:destinations');
+      const section = document.querySelector(${quote(STUDIO_DESTINATIONS)});
       return text.includes(${quote(TOKEN)}) &&
         JSON.parse(text)[0].bitrate === 4000000 &&
-        document.querySelector('[data-stream=token]').type === 'password';`),
+        section.querySelector('[data-stream=token]').type === 'password';`),
       true,
     );
     await host.click(GO_LIVE);
@@ -397,7 +406,7 @@ test(
   { timeout: 240000 },
   async (t) => {
     await startRelayServer(t);
-    const browser = await harness.launch(t, FLAGS);
+    const browser = await harness.launch(t, CALL_FLAGS);
     const receiver = await openPage(
       t,
       browser,

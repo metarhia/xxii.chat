@@ -5,10 +5,14 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, MEDIA_FLAGS, launch, startCallServer } = harness;
+const {
+  ORIGIN,
+  MEDIA_FLAGS,
+  launch,
+  startCallServer,
+  READY_SW: READY,
+} = harness;
 
-const READY = `return app.connected && navigator.serviceWorker.controller &&
-  app.mesh.peers.has(app.peerId);`;
 const ROW = '.recordings-list .recording-item';
 
 const library = (ids) => `

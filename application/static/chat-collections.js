@@ -4,13 +4,8 @@ import { isImage } from './files.js';
 import { plainOf } from './markdown.js';
 import { markdownLinks } from './markdown.js';
 import { videoUrlOf } from './video-pieces.js';
-import { readMap, writeMap, formatSize } from './view.js';
-import {
-  button,
-  element,
-  filteredCollection,
-  openCollection,
-} from './collection-dialog.js';
+import { readMap, writeMap, formatSize, button, element } from './view.js';
+import { filteredCollection, openCollection } from './collection-dialog.js';
 
 const SAVED = 'xxii:saved-messages';
 const FOLLOWED = 'xxii:followed-threads';
@@ -62,15 +57,24 @@ const saveRecord = (chat, record, files) => {
   return !exists;
 };
 
-const isBlocked = (peer) => Boolean(peer) && readMap(BLOCKED).has(peer);
+let blockedPeers = null;
+
+const readBlocked = () => (blockedPeers ??= readMap(BLOCKED));
+
+const forgetBlocked = () => {
+  blockedPeers = null;
+};
+
+const isBlocked = (peer) => Boolean(peer) && readBlocked().has(peer);
 
 const setBlocked = (peer, blocked) => {
-  const items = readMap(BLOCKED);
+  const items = new Map(readBlocked());
   if (blocked) items.set(peer, true);
   else items.delete(peer);
   if (!writeMap(BLOCKED, items)) {
     throw new Error('Could not update blocked contacts.');
   }
+  blockedPeers = items;
 };
 
 class ChatCollections {
@@ -256,4 +260,5 @@ class ChatCollections {
   }
 }
 
-export { ChatCollections, linksOf, isSaved, saveRecord, isBlocked, setBlocked };
+export { ChatCollections, linksOf, isSaved, saveRecord };
+export { BLOCKED, isBlocked, setBlocked, forgetBlocked };

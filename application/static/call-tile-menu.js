@@ -191,7 +191,6 @@ class TileMenu {
   choose(item, event) {
     event.stopPropagation();
     const { endpoint, slot } = this;
-    this.close();
     this.stage.onAction(item.action, endpoint, slot);
   }
 

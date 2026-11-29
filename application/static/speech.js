@@ -461,13 +461,14 @@ const voiceOf = (voices, language) => {
 
 const speechParts = (text, language) => {
   const sentences = new Intl.Segmenter(language, { granularity: 'sentence' });
+  let words = null;
   const parts = [];
   for (const { segment } of sentences.segment(text)) {
     if (segment.length <= 200) {
       parts.push(segment.trim());
       continue;
     }
-    const words = new Intl.Segmenter(language, { granularity: 'word' });
+    words ??= new Intl.Segmenter(language, { granularity: 'word' });
     let part = '';
     for (const { segment: word } of words.segment(segment)) {
       if ((part + word).length > 200) {
@@ -536,7 +537,7 @@ const speak = async (text, language, signal) => {
 export { canRecognize, canRecognizeTrack, canTranscribe, canSpeak };
 export { canDetectAudioLanguage, audioLanguageStatus };
 export { enableAudioLanguageDetection, transcribe };
-export { languageOf, defaultLanguage };
+export { languageOf, validLanguage, defaultLanguage };
 export { SPEECH_LANGUAGE_PREFIX, rememberSpeechLanguage };
 export { preferredSpeechLanguages };
 export { recognize, speak, speechMessage };

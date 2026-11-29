@@ -1,5 +1,6 @@
-import { readJson } from './view.js';
-import { languageOf } from './speech.js';
+import { readJson, writeJson } from './view.js';
+import { validLanguage } from './speech.js';
+import { flagOf, countOf } from './layout.js';
 
 const SETTINGS_KEY = 'xxii:settings';
 const VOLUME_MAX = 100;
@@ -25,24 +26,12 @@ const OPTIONS = {
   density: ['comfortable', 'compact'],
 };
 
-const flagOf = (value, fallback) =>
-  typeof value === 'boolean' ? value : fallback;
-
-const volumeOf = (value, fallback) => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  return Math.min(VOLUME_MAX, Math.max(0, Math.round(value)));
-};
+const volumeOf = (value, fallback) => countOf(value, 0, VOLUME_MAX, fallback);
 
 const ringGainOf = (volume) => volumeOf(volume, DEFAULTS.ringVolume) / 1000;
 
-const speechLanguageOf = (value) => {
-  if (typeof value !== 'string') return '';
-  try {
-    return languageOf(value) ?? '';
-  } catch {
-    return '';
-  }
-};
+const speechLanguageOf = (value) =>
+  typeof value === 'string' ? validLanguage(value) : '';
 
 const validate = (input) => {
   const source = input && typeof input === 'object' ? input : {};
@@ -62,15 +51,8 @@ const validate = (input) => {
   return settings;
 };
 
-const write = (storage, settings) => {
-  if (!storage) return false;
-  try {
-    storage.setItem(SETTINGS_KEY, JSON.stringify(validate(settings)));
-    return true;
-  } catch {
-    return false;
-  }
-};
+const write = (storage, settings) =>
+  Boolean(storage) && writeJson(storage, SETTINGS_KEY, validate(settings));
 
 const read = (storage) => {
   if (!storage) return { ...DEFAULTS };

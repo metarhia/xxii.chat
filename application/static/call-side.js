@@ -74,12 +74,6 @@ const createSideBody = (...children) => {
   return body;
 };
 
-const createSide = (hasStudio, ...panes) => {
-  const side = createElement('div', 'call-side');
-  side.append(createTabs(hasStudio), ...panes);
-  return side;
-};
-
 const tabsOf = (side) => Array.from(side.querySelectorAll('.call-tab'));
 
 const stepTab = (side, tab, step) => {
@@ -128,12 +122,45 @@ const paintSearch = (side, shown, isSearching) => {
   search.setAttribute('aria-pressed', `${isSearching}`);
 };
 
-const paintTabs = (side, shown, states, isSearching = false) => {
-  for (const tab of tabsOf(side)) {
-    paintTab(tab, shown, states[tab.dataset.tab]);
+const TAG = 'xxii-call-side';
+
+const registerSide = () => {
+  const registry = globalThis.customElements;
+  if (registry.get(TAG)) return;
+
+  class CallSide extends globalThis.HTMLElement {
+    connectedCallback() {
+      this.addEventListener('keydown', this.#onKey);
+    }
+
+    disconnectedCallback() {
+      this.removeEventListener('keydown', this.#onKey);
+    }
+
+    paint(shown, states, isSearching) {
+      for (const tab of tabsOf(this)) {
+        paintTab(tab, shown, states[tab.dataset.tab]);
+      }
+      paintSearch(this, shown, isSearching);
+    }
+
+    #onKey = (event) => {
+      const tab = nextTab(this, event);
+      if (!tab) return;
+      event.preventDefault();
+      tab.focus();
+      const detail = tab.dataset.tab;
+      this.dispatchEvent(new CustomEvent('xxii-call-tab-select', { detail }));
+    };
   }
-  paintSearch(side, shown, isSearching);
+  registry.define(TAG, CallSide);
 };
 
-export { TABS, createSide, createSideBar, createSideBody, paintTabs };
-export { nextTab };
+const createSide = (hasStudio, ...panes) => {
+  registerSide();
+  const side = createElement(TAG, 'call-side');
+  side.append(createTabs(hasStudio), ...panes);
+  return side;
+};
+
+export { createSide, createSideBar, createSideBody };
