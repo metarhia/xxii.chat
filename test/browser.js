@@ -109,7 +109,10 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
   const second = await open();
 
   await t.test('general chat exists everywhere', async () => {
-    const title = await run(first, 'return app.chatTitle.textContent;');
+    const title = await run(
+      first,
+      'return document.querySelector("#chat-title").textContent;',
+    );
     assert.equal(title, '!general');
     await untilServer((deltas) => deltas[0].target === 'general');
   });
@@ -207,9 +210,10 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     const opened = `const items = app.messageList.querySelectorAll('.message');
       const dim = app.messageList.querySelectorAll('.dim').length;
       const position = document.getElementById('selection-position');
-      return app.selection?.root === '${id}' && app.chatInfo.textContent !== ''
+      const info = document.querySelector('#chat-info');
+      return app.selection?.root === '${id}' && info.textContent !== ''
         && position.textContent === '1 of 2'
-        && app.backBtn.classList.contains('hidden')
+        && document.querySelector('#back-btn').classList.contains('hidden')
         && items.length === 2 && dim === 0
         && [...items].every((row) => row.classList.contains('inside'));`;
     await wait(first, opened);
@@ -274,8 +278,9 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       const details = `const links = document.querySelectorAll(
         '.post-article .outline button');
       const outline = [...links].map((item) => item.textContent).join('|');
+      const info = document.querySelector('#chat-info');
       return app.article === '${postId}'
-        && app.chatInfo.textContent === 'post · 0 replies'
+        && info.textContent === 'post · 0 replies'
         && outline === '→ Intro|→ Next steps';`;
       await wait(second, details);
       await run(
@@ -294,14 +299,16 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       await run(
         first,
         `app.editDescription();
-      app.topicInput.value = 'team news';
-      app.saveDescription();
+      document.querySelector('#topic-input').value = 'team news';
+      document.querySelector('#topic-form').requestSubmit();
       return true;`,
       );
       await run(second, 'app.closeArticle(); return true;');
       await wait(
         second,
-        'app.render(); return app.chatInfo.textContent === "team news";',
+        `app.render();
+        const info = document.querySelector('#chat-info');
+        return info.textContent === 'team news';`,
       );
       const keys = await run(
         second,
@@ -321,7 +328,8 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     for (let i = 0; i < 55; i++) await send(first, 'ada', `bulk ${i}`);
     const rows = 'app.messageList.querySelectorAll(".message").length';
     await wait(first, `return ${rows} === 50;`);
-    const button = 'return !app.loadMoreBtn.classList.contains("hidden");';
+    const button = `const button = document.querySelector('#load-more-btn');
+       return !button.matches('.hidden');`;
     await wait(first, button);
     await run(first, 'app.loadOlder(); return true;');
     await wait(first, `return ${rows} === 57;`);
@@ -763,7 +771,11 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     await wait(first, cleared(firstLog));
     await wait(second, cleared(secondLog));
     await focus(second);
-    await wait(second, 'return app.chatTitle.textContent === "!general";');
+    await wait(
+      second,
+      `const title = document.querySelector('#chat-title');
+      return title.textContent === '!general';`,
+    );
     await send(second, 'ada', 'after clear');
     await wait(first, hasText('after clear'));
     await wait(first, hasText('hello from tab one'));

@@ -139,26 +139,28 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       session,
       `app.closeSearch();
       app.toggleSearch();
-      app.searchInput.value = ${JSON.stringify(text)};
-      app.searchInput.dispatchEvent(new Event('input'));
+      document.querySelector('#search-input').value = ${JSON.stringify(text)};
+      document.querySelector('#search-input').dispatchEvent(new Event('input'));
       return true;`,
     );
     await wait(
       session,
       `return app.filter === ${JSON.stringify(text)} && app.isSearching()
-        && app.searchInput === document.activeElement;`,
+        && document.querySelector('#search-input') === document.activeElement;`,
     );
   };
 
   const state = (session) =>
     run(
       session,
-      `return {
-        open: app.isSearching(),
+      `const header = document.querySelector('xxii-chat-header');
+      const button = header.querySelector('#search-btn');
+      return {
+        open: header.searching,
         filter: app.filter,
-        value: app.searchInput.value,
-        active: app.searchBtn.classList.contains('active'),
-        pressed: app.searchBtn.getAttribute('aria-pressed'),
+        value: document.querySelector('#search-input').value,
+        active: button.classList.contains('active'),
+        pressed: button.getAttribute('aria-pressed'),
         rows: app.messageList.querySelectorAll('.message').length,
         focus: document.activeElement.id,
       };`,
@@ -206,7 +208,11 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
     'click outside': async () =>
       clickAt(session, await pointOf(session, '.sidebar .brand')),
     escape: () => key(session, 'Escape'),
-    'input blur': () => run(session, `app.searchInput.blur(); return true;`),
+    'input blur': () =>
+      run(
+        session,
+        `document.querySelector('#search-input').blur(); return true;`,
+      ),
     'chat change': () => run(session, `app.selectChat('random'); return true;`),
     'pins panel': () => run(session, `app.togglePanel('pins'); return true;`),
     'members panel': () =>
@@ -219,7 +225,8 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
         `app.openMenuFor(${rowOf('needle last')});
         return true;`,
       ),
-    'call pre-join': () => run(session, `app.callBtn.click(); return true;`),
+    'call pre-join': () =>
+      run(session, `document.querySelector('#call-btn').click(); return true;`),
     'search button': async () =>
       clickAt(session, await pointOf(session, '#search-btn')),
   };
@@ -272,6 +279,34 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
     await clickAt(session, await pointOf(session, '#search-btn'));
     await wait(session, `return app.isSearching();`);
   });
+
+  await t.test(
+    'the header emits one search action after reattaching',
+    async () => {
+      const result = await run(
+        session,
+        `
+      const root = document.createElement('div');
+      root.hidden = true;
+      const header = document.createElement('xxii-chat-header');
+      document.body.append(root);
+      root.append(header);
+      const button = header.querySelector('button#search-btn');
+      header.remove();
+      root.append(header);
+      const actions = [];
+      root.addEventListener('xxii-chat-header-action', (event) => {
+        actions.push([event.detail.action, event.composed]);
+      });
+      button.click();
+      const same = button === header.querySelector('button#search-btn');
+      root.remove();
+      return { same, actions };
+    `,
+      );
+      assert.deepEqual(result, { same: true, actions: [['search', true]] });
+    },
+  );
 
   await t.test('window blur closes an empty search only', async () => {
     await search(session, '');
@@ -457,12 +492,13 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
     await clickAt(session, await pointOf(session, CALL_BUTTON));
     await wait(
       session,
-      `return app.isSearching() && app.searchInput === document.activeElement;`,
+      `const header = document.querySelector('xxii-chat-header');
+      return header.searching && header.searchFocused;`,
     );
     await run(
       session,
-      `app.searchInput.value = ${JSON.stringify(text)};
-      app.searchInput.dispatchEvent(new Event('input'));
+      `document.querySelector('#search-input').value = ${JSON.stringify(text)};
+      document.querySelector('#search-input').dispatchEvent(new Event('input'));
       return true;`,
     );
     await wait(
@@ -631,7 +667,8 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
     await clickAt(session, await pointOf(session, CALL_BUTTON));
     await wait(
       session,
-      `return app.isSearching() && app.searchInput === document.activeElement;`,
+      `const header = document.querySelector('xxii-chat-header');
+      return header.searching && header.searchFocused;`,
     );
     assert.equal((await callState(session)).active, true);
     await key(session, 'Escape');

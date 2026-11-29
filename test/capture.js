@@ -367,15 +367,17 @@ test('solo capture', { timeout: 180000 }, async (t) => {
     await wait(`return app.callStage.mode === 'call';`);
     assert.deepEqual(
       await run(`
-      return [app.directCaptureBtn].map(({ disabled, title }) =>
-        [disabled, title]);
+      const { disabled, title } = document.querySelector('#direct-capture-btn');
+      return [[disabled, title]];
     `),
       [[true, 'Use the record control in your call']],
     );
     await run(`app.openCapture(''); return true;`);
     assert.equal(await run(closed), true);
     await run(`await app.closeCall(); return true;`);
-    await wait(`return !app.directCaptureBtn.disabled;`);
+    await wait(
+      `return !document.querySelector('#direct-capture-btn').disabled;`,
+    );
   });
 
   await t.test('closing releases a pending microphone', async () => {

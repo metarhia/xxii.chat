@@ -167,3 +167,11 @@ const bindTranscript = (toggle, output, options) => {
 
 export { bindTranscript, languageOptions, stopTranscription };
 export { transcriptLanguagePicker };
+
+const withTranscript = (file, transcript) => {
+  const wrapper = element('div', 'file-with-transcript');
+  wrapper.append(file, transcript);
+  return wrapper;
+};
+
+export { withTranscript };

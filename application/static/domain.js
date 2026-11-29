@@ -20,12 +20,11 @@ import { isImage, storeFile, readFile, saveFile } from './files.js';
 import { readBlob, onFileStored } from './files.js';
 import { isVideoFile, importVideo } from './video-library.js';
 import { timeOf, dayKey, dayOf, plural } from './view.js';
-import { formatSize, fitSize, readSetting, writeSetting } from './view.js';
-import { readMap, writeMap, cloneTemplate, setBadge } from './view.js';
+import { readSetting, writeSetting, resizeInput } from './view.js';
+import { readMap, writeMap } from './view.js';
 import { isEditable, isReducedMotion } from './view.js';
 import { parseMarkdown, plainOf } from './markdown.js';
-import { formatKey } from './markdown-view.js';
-import { bindSendKey } from './chat-composer.js';
+import './chat-composer.js';
 import { choicesOf, voteIdOf, votesOf } from './voting.js';
 import { voteControls } from './voting.js';
 import { CallPreferences } from './call-preferences.js';
@@ -34,7 +33,13 @@ import { Press } from './overlays.js';
 import './overlay-components.js';
 import './chat-panel.js';
 import './chat-sidebar.js';
-import { ITEMS, videoContent } from './chat-timeline.js';
+import './chat-header.js';
+import './chat-scroll.js';
+import './contact-request.js';
+import { createReactionButtons } from './emoji-palette.js';
+import './pick-bar.js';
+import './toast.js';
+import { ITEMS, videoContent, toolIcon } from './chat-timeline.js';
 import { ChatThreads } from './chat-thread.js';
 import { dismissMenu } from './overlays.js';
 import { Replica, Uplink } from './globalstorage.js';
@@ -53,7 +58,7 @@ import { SettingsView } from './settings.js';
 import { MessageNotices } from './message-notice.js';
 import './recordings-screen.js';
 import { ProfilePhoto } from './profile-row.js';
-import { AVATAR_KEY, showPhoto } from './avatar.js';
+import { AVATAR_KEY } from './avatar.js';
 import { isAvatar, readMentionTargets } from './chat.js';
 import { linkOf, summaryOf } from './settings-about.js';
 import { Folders, FOLDERS_KEY } from './folders.js';
@@ -63,13 +68,12 @@ import { createIcon } from './icons.js';
 import { ChatCollections, isSaved, saveRecord } from './chat-collections.js';
 import { BLOCKED, isBlocked, setBlocked } from './chat-collections.js';
 import { forgetBlocked } from './chat-collections.js';
-import { ChatMedia, captureNote, isNote } from './chat-media.js';
+import { ChatMedia, captureNote } from './chat-media.js';
 import { canSpeak, canTranscribe } from './speech.js';
 import { canRecognizeTrack } from './speech.js';
 import { defaultLanguage, recognize, speak, speechMessage } from './speech.js';
 import { transcribe, transcriptResult, transcriptFailure } from './speech.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
-import { transcriptLanguagePicker } from './speech-controls.js';
 import {
   isContactPeer,
   inviteUrl,
@@ -199,12 +203,6 @@ const isSpeechMedia = (file) =>
   isVideoFile(file) ||
   (file.type ?? file.mime)?.startsWith('audio/') ||
   /\.(?:aac|flac|m4a|mp3|oga|ogg|opus|wav)$/i.test(file.name);
-
-const withTranscript = (file, transcript) => {
-  const wrapper = element('div', 'file-with-transcript');
-  wrapper.append(file, transcript);
-  return wrapper;
-};
 
 const readAvatar = () => {
   const avatar = readSetting(AVATAR_KEY, '');
@@ -410,9 +408,6 @@ const FLASH_MS = 1600;
 const MENU_INDENT_PX = 48;
 const BOTTOM_PX = 40;
 const SELECTION_PAGES = 10;
-const PREVIEW_WIDTH = 320;
-const PREVIEW_HEIGHT = 240;
-const INPUT_RATIO = 0.4;
 const CHAT_KEY = 'xxii:chat';
 const NICK_KEY = 'xxii:nick';
 const PEER_KEY = 'xxii:peer';
@@ -423,14 +418,6 @@ const MENTION_DRAFTS_KEY = 'xxii:mention-drafts';
 const COLLAPSED_KEY = 'xxii:collapsed';
 const SIDEBAR_KEY = 'xxii:sidebar';
 const TAB_KEY = 'xxii:tab';
-
-const markRemovable = (item, folder, id) => {
-  const remove = item.querySelector('.remove-btn');
-  remove.classList.toggle('hidden', !folder);
-  if (!folder) return;
-  remove.dataset.folder = folder.id;
-  remove.dataset.item = id;
-};
 
 const keyOf = (target) => `${target.kind}:${target.id}`;
 
@@ -482,23 +469,9 @@ const createContact = (peer) => ({
   time: 0,
 });
 
-const createReactionButtons = () =>
-  Object.entries(REACTIONS).map(([reaction, emoji]) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.title = reaction;
-    button.dataset.action = 'react';
-    button.dataset.reaction = reaction;
-    button.textContent = emoji;
-    return button;
-  });
-
 const pickLine = (record) => `${record.nick}: ${record.content}`;
 
 const CONTROLS = 'button, a, input, .message-editor, .speech-transcript';
-const SEARCH_KEEP =
-  '#search-bar, #search-btn, .call-tabs-search, .message-list';
-
 const replyTargetOf = (event) => {
   const item = event.target.closest('.message');
   if (!item?.dataset.id) return null;
@@ -618,12 +591,6 @@ const imagesOf = (checksum) => {
 
 const isNarrow = () => matchMedia(NARROW).matches;
 
-const resizeInput = (input) => {
-  input.style.height = 'auto';
-  const limit = Math.round(window.innerHeight * INPUT_RATIO);
-  input.style.height = `${Math.min(input.scrollHeight, limit)}px`;
-};
-
 const scrollBehavior = () => (isReducedMotion() ? 'auto' : 'smooth');
 
 const isItem = (element) => element?.matches?.(ITEMS) === true;
@@ -643,8 +610,6 @@ const createIceRow = (server, index) => {
 };
 
 class ChatApplication extends Application {
-  #notificationTimer = null;
-
   constructor(config = {}) {
     super(config);
     this.peerId = loadPeerId();
@@ -655,7 +620,6 @@ class ChatApplication extends Application {
     this.chat = readSetting(CHAT_KEY, GENERAL);
     this.limit = PAGE_SIZE;
     this.filter = '';
-    this.searchPointer = false;
     this.panel = '';
     this.article = '';
     this.threads = new ChatThreads();
@@ -672,7 +636,6 @@ class ChatApplication extends Application {
     this.mentionDrafts = readMap(MENTION_DRAFTS_KEY);
     this.pending = new Map();
     this.noteInfo = new WeakMap();
-    this.noteViews = new WeakMap();
     this.media = new ChatMedia();
     this.reading = null;
     this.collections = new ChatCollections(this);
@@ -798,7 +761,6 @@ class ChatApplication extends Application {
     );
     this.recordings.repair().then(() => this.refreshRecordings());
     this.renderIce();
-    this.fillPalette();
     this.restoreDraft();
     this.mesh.start();
     this.render();
@@ -813,7 +775,6 @@ class ChatApplication extends Application {
     const byId = (id) => document.getElementById(id);
     this.app = document.querySelector('.app');
     this.sidebar = byId('sidebar');
-    this.menuBtn = byId('menu-btn');
     this.isCheckingVersion = false;
     this.aboutDot = byId('about-dot');
     this.profileRow = this.sidebar.querySelector('xxii-profile-row');
@@ -822,25 +783,10 @@ class ChatApplication extends Application {
     this.profilePhoto = new ProfilePhoto(profile, (avatar) =>
       this.setAvatar(avatar),
     );
-    this.directCaptureBtn = byId('direct-capture-btn');
     this.capturePanel = document.querySelector('.capture-panel');
     this.usernameInput = byId('username-input');
-    this.backBtn = byId('back-btn');
-    this.mineBtn = byId('mine-btn');
-    this.chatTitle = byId('chat-title');
-    this.chatInfo = byId('chat-info');
-    this.topicForm = byId('topic-form');
-    this.topicInput = byId('topic-input');
-    this.callBtn = byId('call-btn');
-    this.searchBtn = byId('search-btn');
-    this.pinsBtn = byId('pins-btn');
-    this.membersBtn = byId('members-btn');
-    this.chatMenuBtn = byId('chat-menu-btn');
-    this.undoToast = byId('undo-toast');
-    this.undoText = byId('undo-text');
-    this.undoBtn = byId('undo-btn');
-    this.searchBar = byId('search-bar');
-    this.searchInput = byId('search-input');
+    this.header = document.querySelector('xxii-chat-header');
+    this.toast = document.querySelector('xxii-toast');
     this.chatView = byId('chat-view');
     this.chatMessages = byId('chat-messages');
     this.messageList = byId('message-list');
@@ -848,14 +794,16 @@ class ChatApplication extends Application {
       votingFor: (record, blocks, results) =>
         this.votingFor(record, blocks, results),
       paintReading: (id, control) => this.paintReading(id, control),
-      fillFiles: (container, files) => this.fillFiles(container, files),
-      fillReactions: (container, reactions) =>
-        this.fillReactions(container, reactions),
+      loadFile: (file) => this.loadFile(file),
+      transcriptOf: (file, load) => this.transcriptOf(file, load),
+      createNote: (file, load) => this.media.create(file, load),
+      imageSource: (file, node) => {
+        const url = this.previews.get(file.checksum);
+        if (!url) this.observer.observe(node);
+        return url;
+      },
     });
-    this.loadMoreBtn = byId('load-more-btn');
-    this.jumpBtn = byId('jump-btn');
-    this.jumpCount = byId('jump-count');
-    this.backPill = byId('back-pill');
+    this.chatScroll = this.chatView.querySelector('xxii-chat-scroll');
     this.composerView = document.querySelector('xxii-chat-composer');
     const composer = this.composerView.controls;
     this.composer = composer.form;
@@ -863,14 +811,13 @@ class ChatApplication extends Application {
     this.speechInput = composer.speechInput;
     this.speechOutput = composer.speechOutput;
     this.dictationStatus = composer.dictationStatus;
-    this.requestBar = byId('contact-request');
+    this.requestBar = this.chatView.querySelector('xxii-contact-request');
     this.voiceBtn = composer.voiceBtn;
     this.videoNoteBtn = composer.videoNoteBtn;
     this.mentionBtn = composer.mentionBtn;
     this.emojiBtn = composer.emojiBtn;
     this.messageInput = composer.input;
     this.composerInfo = composer.info;
-    this.pendingList = composer.pendingList;
     this.replyBar = composer.replyBar;
     this.replyTarget = composer.replyTarget;
     this.replyPrefix = composer.replyPrefix;
@@ -878,12 +825,7 @@ class ChatApplication extends Application {
     this.replyText = composer.replyText;
     this.replyWithQuote = composer.replyWithQuote;
     this.selectionBar = byId('selection-bar');
-    this.pickBar = byId('pick-bar');
-    this.pickCount = byId('pick-count');
-    this.pickCopy = byId('pick-copy');
-    this.pickForward = byId('pick-forward');
-    this.pickDelete = byId('pick-delete');
-    this.pickClose = byId('pick-close');
+    this.pickBar = this.chatView.querySelector('xxii-pick-bar');
     this.panelView = byId('panel');
     this.icePublicStun = byId('ice-public-stun');
     this.iceForceRelay = byId('ice-force-relay');
@@ -892,8 +834,7 @@ class ChatApplication extends Application {
     this.iceUsername = byId('ice-username');
     this.iceCredential = byId('ice-credential');
     this.iceServers = byId('ice-servers');
-    this.palette = byId('palette');
-    this.notification = byId('notification');
+    this.palette = document.querySelector('xxii-emoji-palette');
     this.backdrop = byId('backdrop');
     this.menuElement = byId('menu');
     this.recordingsView = document.querySelector('xxii-recordings-screen');
@@ -930,25 +871,13 @@ class ChatApplication extends Application {
       if (this.forwarding.length > 0) this.forwardTo(detail);
       else this.selectEntry(detail);
     });
-    this.contactTemplate = byId('contact-item-template');
-    this.chatTemplate = byId('chat-item-template');
-    this.folderTemplate = byId('folder-item-template');
-    this.menuIcons = byId('message-menu-icons').content;
-    const editor = byId('message-editor-template');
-    this.editForm = cloneTemplate(editor, '.message-editor');
-    this.editInput = this.editForm.querySelector('textarea');
-    this.editInput.maxLength = MAX_LENGTH;
-    this.reactionTemplate = byId('reaction-button-template');
-    this.imageTemplate = byId('image-template');
-    this.fileTemplate = byId('file-template');
-    this.pendingFileTemplate = byId('pending-file-template');
   }
 
   setupComposer() {
     const actions = {
       reply: () => this.revealMessage(this.targetId()),
       'cancel-reply': () => this.cancelReply(),
-      emoji: () => this.openPalette(this.emojiBtn),
+      emoji: () => this.palette.open(this.emojiBtn),
       voice: () => this.openNote('voice'),
       circle: () => this.openNote('circle'),
       mention: () => this.pickMention(),
@@ -956,14 +885,84 @@ class ChatApplication extends Application {
       read: (text) => this.readAloud(plainOf(text)),
       files: (files) => this.addFiles(files),
       'remove-file': (index) => this.removeFile(index),
+      'voice-format': (index) => this.toggleNoteFormat(index),
+      'retry-voice': (value) => this.retryPendingVoice(value),
       draft: () => this.saveDraft(),
       focus: () => this.closeSearch(),
       submit: () => this.submit(),
     };
-    this.composerView.acceptsEnter = (event) => this.isSendKey(event);
-    this.composerView.addEventListener('xxii-composer-action', ({ detail }) => {
-      actions[detail.action]?.(detail.value);
+    this.composerView.configurePending({
+      forget: (root) => this.media.forget(root),
+      transcriptOf: (file, load) => this.transcriptOf(file, load),
+      createNote: (file, load) => this.media.create(file, load),
     });
+    this.composerView.acceptsEnter = (event) => this.isSendKey(event);
+    this.composerView.addEventListener('xxii-composer-action', (event) => {
+      const { action, value } = event.detail;
+      if (actions[action]?.(value) === false) event.preventDefault();
+    });
+  }
+
+  setupChatBars() {
+    const header = {
+      sidebar: () => this.toggleSidebar(),
+      back: () => this.closeArticle(),
+      mine: () => this.jumpToReply(this.chat),
+      call: () => beginCall(this),
+      capture: () => this.openCapture(this.chat),
+      search: () => this.toggleSearch(),
+      pins: () => this.togglePanel('pins'),
+      members: () => this.togglePanel('members'),
+      menu: (anchor) => this.toggleNavMenu(anchor),
+      'edit-topic': () => this.editDescription(),
+      'save-topic': (text) => this.saveDescription(text),
+      'close-search': () => this.closeSearch(),
+      filter: (text) => {
+        this.filter = text;
+        this.renderMessages();
+      },
+    };
+    const pick = {
+      copy: () => this.copyPicked(),
+      forward: () => this.forwardPicked(),
+      delete: () => this.deletePicked(),
+      close: () => this.closePicking(),
+    };
+    const scroll = {
+      older: () => this.loadOlder(),
+      latest: () => this.jumpToLatest(),
+      back: () => this.goBack(),
+    };
+    this.header.addEventListener('xxii-chat-header-action', ({ detail }) => {
+      header[detail.action](detail.value);
+    });
+    this.pickBar.addEventListener('xxii-pick-action', ({ detail }) => {
+      pick[detail]();
+    });
+    this.chatScroll.addEventListener(
+      'xxii-chat-scroll-action',
+      ({ detail }) => {
+        scroll[detail]();
+      },
+    );
+    this.toast.addEventListener('xxii-toast-undo', () => this.runUndo());
+    this.palette.addEventListener('xxii-emoji-pick', ({ detail }) => {
+      this.insertEmoji(detail);
+    });
+    this.requestBar.addEventListener(
+      'xxii-contact-request-action',
+      ({ detail }) => {
+        this.handleRequestAction(detail);
+      },
+    );
+  }
+
+  handleRequestAction(action) {
+    const peer = this.peerOf(this.chat);
+    if (action === 'accept') return void this.updateContactRequest('accepted');
+    if (action === 'unblock') return void this.toggleBlock(peer);
+    this.updateContactRequest('declined');
+    if (action === 'block') this.toggleBlock(peer);
   }
 
   setupEvents() {
@@ -975,7 +974,7 @@ class ChatApplication extends Application {
     };
 
     this.setupComposer();
-    this.menuBtn.onclick = () => this.toggleSidebar();
+    this.setupChatBars();
     this.profileRow.addEventListener('xxii-profile-version', () =>
       this.handleVersionClick(),
     );
@@ -985,13 +984,6 @@ class ChatApplication extends Application {
     this.profileRow.addEventListener('xxii-profile-recordings', () =>
       this.openLibrary(),
     );
-    this.callBtn.onclick = () => beginCall(this);
-    this.searchBtn.onclick = () => this.toggleSearch();
-    this.pinsBtn.onclick = () => this.togglePanel('pins');
-    this.membersBtn.onclick = () => this.togglePanel('members');
-    this.chatMenuBtn.onclick = () => this.toggleNavMenu(this.chatMenuBtn);
-    this.undoBtn.onclick = () => this.runUndo();
-    this.directCaptureBtn.onclick = () => this.openCapture(this.chat);
     this.icePublicStun.addEventListener('change', () => this.saveIceFlags());
     this.iceForceRelay.addEventListener('change', () => this.saveIceFlags());
     onSubmit(this.iceForm, () => this.addIceServer());
@@ -1003,34 +995,18 @@ class ChatApplication extends Application {
     this.panelView.addEventListener('xxii-panel-close', () =>
       this.closePanel(),
     );
-    this.backBtn.onclick = () => this.closeArticle();
-    this.mineBtn.onclick = () => this.jumpToReply(this.chat);
-    this.chatTitle.onclick = () => this.closeArticle();
     this.selectionBar.addEventListener('xxii-thread-step', ({ detail }) =>
       this.stepThread(detail),
     );
     this.selectionBar.addEventListener('xxii-thread-close', () =>
       this.closeThread(),
     );
-    this.pickCopy.onclick = () => this.copyPicked();
-    this.pickForward.onclick = () => this.forwardPicked();
-    this.pickDelete.onclick = () => this.deletePicked();
-    this.pickClose.onclick = () => this.closePicking();
-    this.editForm.querySelector('[type="button"]').onclick = () =>
+    this.messageList.addEventListener('xxii-edit-cancel', () => {
       this.cancelEdit();
-    this.editInput.addEventListener('input', () => resizeInput(this.editInput));
-    onSubmit(this.editForm, () => this.saveEdit());
-    bindSendKey(
-      this.editInput,
-      (event) => !event.shiftKey,
-      () => this.saveEdit(),
-    );
-    this.editInput.addEventListener('keydown', (event) =>
-      formatKey(event, this.editInput),
-    );
-    this.loadMoreBtn.onclick = () => this.loadOlder();
-    this.jumpBtn.onclick = () => this.jumpToLatest();
-    this.backPill.onclick = () => this.goBack();
+    });
+    this.messageList.addEventListener('xxii-edit-save', ({ detail }) => {
+      this.saveEdit(detail);
+    });
     this.sidebar.addEventListener('xxii-sidebar-invite', () =>
       this.openInvite(),
     );
@@ -1046,15 +1022,14 @@ class ChatApplication extends Application {
       event.preventDefault();
       this.addFiles(event.dataTransfer.files);
     });
-    this.searchInput.addEventListener('input', () => {
-      this.filter = this.searchInput.value.trim().toLowerCase();
-      this.renderMessages();
-    });
-    this.searchBar.addEventListener('focusout', (event) => {
-      this.handleSearchFocus(event);
-    });
     window.addEventListener('blur', () => {
       if (this.filter === '') this.closeSearch();
+    });
+    this.sidebar.addEventListener('xxii-sidebar-name', ({ detail }) => {
+      if (!this.naming) return;
+      if (detail.action === 'input') this.naming.text = detail.value;
+      if (detail.action === 'commit') this.commitNaming();
+      if (detail.action === 'cancel') this.cancelNaming();
     });
     this.sidebar.addEventListener('xxii-sidebar-create', (event) => {
       const { kind, value } = event.detail;
@@ -1064,9 +1039,6 @@ class ChatApplication extends Application {
           : this.addChannel(kind, value);
       if (!created) event.preventDefault();
     });
-    onSubmit(this.topicForm, () => this.saveDescription());
-    this.chatInfo.onclick = () => this.editDescription();
-    this.topicInput.addEventListener('blur', () => this.closeDescription());
 
     this.sidebar.addEventListener('click', (event) => {
       this.handleNavClick(event);
@@ -1103,10 +1075,6 @@ class ChatApplication extends Application {
     this.panelView.addEventListener('xxii-panel-pin', ({ detail }) =>
       this.handlePin(detail),
     );
-    this.palette.addEventListener('click', (event) => {
-      const button = event.target.closest('button');
-      if (button) this.insertEmoji(button.textContent);
-    });
     this.usernameInput.addEventListener('blur', () => this.syncUsername());
     this.usernameInput.addEventListener('change', () => this.syncUsername());
     this.usernameInput.addEventListener('keydown', (event) => {
@@ -1115,7 +1083,9 @@ class ChatApplication extends Application {
     document.addEventListener('keydown', (event) => this.handleKey(event));
     document.addEventListener(
       'pointerdown',
-      (event) => this.handlePointerDown(event),
+      (event) => {
+        this.pointerType = event.pointerType;
+      },
       true,
     );
     document.addEventListener('pointermove', (event) => {
@@ -1138,10 +1108,6 @@ class ChatApplication extends Application {
       },
       { capture: true },
     );
-    document.addEventListener('click', (event) => {
-      const isPalette = event.target.closest('#palette, #emoji-btn');
-      if (!isPalette) this.closePalette();
-    });
 
     this.on('ready', () => {
       const link = readCallLink();
@@ -1549,28 +1515,34 @@ class ChatApplication extends Application {
     this.shownContacts = new Map(
       shown.map((contact) => [contact.peer, contact]),
     );
-    const items = shown.map((contact) => this.createContactItem(contact));
-    this.sidebar.paintContacts(items);
+    this.sidebar.paintContacts(
+      shown.map((contact) => this.contactRow(contact)),
+    );
     return contacts;
   }
 
-  createContactItem(contact, folder = null) {
-    const item = cloneTemplate(this.contactTemplate, '.contact-item');
-    const pair = pairOf(this.peerId, contact.peer);
-    item.dataset.peer = contact.peer;
-    item.classList.toggle('active', pair === this.chat);
-    item.querySelector('.dot').dataset.status = contact.status;
-    item.querySelector('.dot').title = STATES[contact.status];
-    showPhoto(item.querySelector('.icon'), contact.avatar);
-    item.querySelector('.name').textContent = contact.nick;
+  navRow(chat, id, kind, name, time) {
+    const call = kind === 'feed' ? null : this.liveOf(chat);
+    return {
+      chat,
+      id,
+      kind,
+      name,
+      time,
+      active: chat === this.chat,
+      unread: this.unreadOf(chat),
+      replies: this.repliesCount(chat),
+      call: call?.count ?? null,
+    };
+  }
+
+  contactRow(contact) {
+    const { peer, nick, status, avatar } = contact;
+    const pair = pairOf(this.peerId, peer);
     const state = this.contactState(pair);
-    item.querySelector('.time').textContent =
-      state === 'incoming' ? 'request' : dayOf(contact.time);
-    setBadge(item.querySelector('.badge'), this.unreadOf(pair));
-    this.setMine(item.querySelector('.mine'), pair);
-    this.setCallMark(item, pair);
-    markRemovable(item, folder, contact.peer);
-    return item;
+    const time = state === 'incoming' ? 'request' : dayOf(contact.time);
+    const row = this.navRow(pair, peer, 'contact', nick, time);
+    return { ...row, status, avatar, statusLabel: STATES[status] };
   }
 
   renderChannels() {
@@ -1581,68 +1553,42 @@ class ChatApplication extends Application {
     for (const entity of CHANNELS) {
       for (const channel of listChannels(this.replica, entity)) {
         if (this.isHiddenChat(channel.id)) continue;
-        channels.set(channel.id, channel);
-        lists[entity].push(this.createChannelItem(channel, activity, null));
+        const { id } = channel;
+        const time = dayOf(activity.get(id) ?? channel.created);
+        const row = this.navRow(id, id, entity, labelOf(channel), time);
+        row.icon = channel.icon ?? ICONS.chat;
+        channels.set(id, row);
+        lists[entity].push(row);
       }
     }
-    this.sidebar.paintChannels(lists);
     const contacts = this.shownContacts;
-    const nav = { activity, tree, channels, contacts };
+    const nav = { tree, channels, contacts };
     const roots = tree.children.get('') ?? [];
-    const folders = roots.map((folder) => this.createFolderItem(folder, nav));
-    this.sidebar.paintFolders(folders);
+    const folders = roots.map((folder) => this.folderRow(folder, nav));
+    this.sidebar.paintChannels({ ...lists, folders, naming: this.naming });
     this.focusNaming();
   }
 
-  createChannelItem(channel, activity, folder) {
-    const item = cloneTemplate(this.chatTemplate, '.chat-item');
-    const time = activity.get(channel.id) ?? channel.created;
-    item.dataset.id = channel.id;
-    item.classList.toggle('active', channel.id === this.chat);
-    item.querySelector('.icon').textContent = channel.icon ?? ICONS.chat;
-    item.querySelector('.name').textContent = labelOf(channel);
-    item.querySelector('.time').textContent = dayOf(time);
-    setBadge(item.querySelector('.badge'), this.unreadOf(channel.id));
-    this.setMine(item.querySelector('.mine'), channel.id);
-    const chatId = channel.entity === 'chat' ? channel.id : '';
-    this.setCallMark(item, chatId);
-    markRemovable(item, folder, channel.id);
-    return item;
-  }
-
-  createFolderItem(folder, nav) {
-    const element = cloneTemplate(this.folderTemplate, '.folder');
-    const row = element.querySelector('.folder-row');
-    row.dataset.folder = folder.id;
-    element.classList.toggle('open', !this.collapsed.has(folder.id));
-    row.querySelector('.icon').textContent = folder.icon || ICONS.folder;
-    row.querySelector('.name').textContent = folder.name;
-    for (const button of row.querySelectorAll('[data-action]')) {
-      button.dataset.folder = folder.id;
-    }
-    if (this.naming?.id === folder.id) {
-      this.showNaming(row.querySelector('.name'));
-    }
-    setBadge(row.querySelector('.badge'), this.unreadIn(folder.id, nav));
-    const subfolders = nav.tree.children.get(folder.id) ?? [];
-    const placed = nav.tree.items.get(folder.id) ?? new Set();
-    const children = [];
-    if (this.naming?.id === '' && this.naming.parent === folder.id) {
-      children.push(this.createNamingItem());
-    }
-    for (const child of subfolders) {
-      children.push(this.createFolderItem(child, nav));
-    }
+  folderRow(folder, nav) {
+    const { id, name } = folder;
+    const subfolders = nav.tree.children.get(id) ?? [];
+    const placed = nav.tree.items.get(id) ?? new Set();
+    const children = subfolders.map((child) => this.folderRow(child, nav));
     for (const channel of nav.channels.values()) {
-      if (!placed.has(channel.id)) continue;
-      children.push(this.createChannelItem(channel, nav.activity, folder));
+      if (placed.has(channel.id)) children.push(channel);
     }
     for (const contact of nav.contacts.values()) {
-      if (!placed.has(contact.peer)) continue;
-      children.push(this.createContactItem(contact, folder));
+      if (placed.has(contact.peer)) children.push(this.contactRow(contact));
     }
-    element.querySelector('.folder-items').replaceChildren(...children);
-    return element;
+    return {
+      id,
+      name,
+      kind: 'folder',
+      icon: folder.icon || ICONS.folder,
+      open: !this.collapsed.has(id),
+      unread: this.unreadIn(id, nav),
+      children,
+    };
   }
 
   unreadIn(folder, nav) {
@@ -1732,7 +1678,7 @@ class ChatApplication extends Application {
     const voteFocus = active.matches('.vote-choice')
       ? { id: active.closest(ITEMS)?.dataset.id, choice: active.dataset.choice }
       : null;
-    const editorFocused = this.editForm.contains(active);
+    const editorFocused = this.messageList.editorFocused;
     const cache = new Map();
     const links = linksOf(view.items, this.localRecordings);
     const parts = [];
@@ -1785,9 +1731,9 @@ class ChatApplication extends Application {
     const empty = parts.length === 0 ? this.emptyTimelineText() : '';
     this.messageList.reconcile(parts, empty);
     if (this.editing) this.placeEditor();
-    if (editorFocused && this.editing) active.focus({ preventScroll: true });
+    if (editorFocused && this.editing) this.messageList.focusEditor();
     const hasOlder = view.shown.length > limit;
-    this.loadMoreBtn.classList.toggle('hidden', !hasOlder);
+    this.chatScroll.hasOlder = hasOlder;
     this.renderHeader(view);
     const box = this.chatMessages;
     if (isAtBottom) box.scrollTop = box.scrollHeight;
@@ -1887,35 +1833,22 @@ class ChatApplication extends Application {
     return `direct messages over webrtc: ${via}`;
   }
 
-  setMine(button, chat) {
-    const count = this.repliesCount(chat);
-    button.dataset.chat = chat;
-    button.textContent = `↩ ${count}`;
-    button.classList.toggle('hidden', count === 0);
-  }
-
   renderHeader(view) {
-    this.setMine(this.mineBtn, this.chat);
     const root = view.records.get(this.article);
-    this.chatTitle.textContent = this.chatName();
-    this.chatTitle.classList.toggle('crumb', Boolean(root));
-    this.backBtn.classList.toggle('hidden', !root);
-    const info = root ? articleInfo(view) : this.chatDescription(view.items);
-    this.chatInfo.textContent = info;
-    this.chatInfo.classList.toggle('editable', !root && this.canDescribe());
-    this.renderCallButton();
-  }
-
-  renderCallButton() {
-    const isFeedOpen = this.channelEntity() === 'feed';
-    const live = isFeedOpen ? null : this.liveOf(this.chat);
-    const label = live ? `join · ${live.count}` : 'call';
-    this.callBtn.textContent = label;
-    this.callBtn.classList.toggle(
-      'hidden',
-      isFeedOpen || Boolean(this.contactState(this.chat)),
-    );
-    this.callBtn.classList.toggle('active', live !== null);
+    const isFeed = this.channelEntity() === 'feed';
+    const live = isFeed ? null : this.liveOf(this.chat);
+    this.header.paint({
+      chat: this.chat,
+      title: this.chatName(),
+      info: root ? articleInfo(view) : this.chatDescription(view.items),
+      article: Boolean(root),
+      editable: !root && this.canDescribe(),
+      replies: this.repliesCount(this.chat),
+      call: {
+        count: live?.count ?? null,
+        hidden: isFeed || Boolean(this.contactState(this.chat)),
+      },
+    });
   }
 
   liveOf(chat) {
@@ -1923,13 +1856,6 @@ class ChatApplication extends Application {
       if (item.chat === chat) return item;
     }
     return null;
-  }
-
-  setCallMark(item, chat) {
-    const mark = item.querySelector('.call-mark');
-    const live = chat === '' ? null : this.liveOf(chat);
-    mark.classList.toggle('hidden', live === null);
-    mark.textContent = live === null ? '' : `📞 ${live.count}`;
   }
 
   createCallCard(record, recorded = []) {
@@ -2013,62 +1939,6 @@ class ChatApplication extends Application {
     setVote(replica, id, { chat, message, author, label, occurrence, active });
   }
 
-  fillFiles(container, files) {
-    const images = files.filter((file) => isImage(file.mime));
-    const others = files.filter((file) => !isImage(file.mime));
-    const items = others.map((file) => this.createFile(file));
-    if (images.length > 0) {
-      const gallery = document.createElement('div');
-      gallery.className = 'gallery';
-      gallery.append(...images.map((file) => this.createImage(file)));
-      items.unshift(gallery);
-    }
-    container.replaceChildren(...items);
-  }
-
-  createFile(file) {
-    const load = () => this.loadFile(file);
-    const transcript = this.transcriptOf(file, async () => {
-      const blob = await load();
-      return blob && new Blob([blob], { type: file.mime });
-    });
-    if (isNote(file)) {
-      const note = this.media.create(file, load);
-      if (transcript) note.append(transcript.toggle, transcript.output);
-      return note;
-    }
-    const element = cloneTemplate(this.fileTemplate, '.file');
-    element.title = file.name;
-    element.querySelector('.file-name').textContent = file.name;
-    element.querySelector('.file-size').textContent = formatSize(file.size);
-    element.querySelector('.download-btn').dataset.file = file.id;
-    const save = element.querySelector('[data-action="save-video"]');
-    if (isVideoFile(file)) save.dataset.file = file.id;
-    else save.remove();
-    if (!transcript) return element;
-    element.append(transcript.toggle);
-    return withTranscript(element, transcript.output);
-  }
-
-  createImage(file) {
-    const element = cloneTemplate(this.imageTemplate, '.image');
-    const image = element.querySelector('img');
-    const { width, height } = fitSize(file, PREVIEW_WIDTH, PREVIEW_HEIGHT);
-    image.width = width;
-    image.height = height;
-    image.alt = file.name;
-    element.title = `${file.name} ${formatSize(file.size)}`;
-    element.dataset.checksum = file.checksum;
-    element.dataset.file = file.id;
-    for (const button of element.querySelectorAll('button')) {
-      button.dataset.file = file.id;
-    }
-    const url = this.previews.get(file.checksum);
-    if (url) image.src = url;
-    else this.observer.observe(element);
-    return element;
-  }
-
   summarize(byReaction, nicks) {
     if (!byReaction) return [];
     const summary = Object.keys(REACTIONS).map((reaction) => {
@@ -2078,26 +1948,6 @@ class ChatApplication extends Application {
       return { reaction, count: authors.size, mine, names: names.toSorted() };
     });
     return summary.some((item) => item.count > 0) ? summary : [];
-  }
-
-  fillReactions(container, reactions) {
-    const buttons = reactions.map((reaction) => this.createReaction(reaction));
-    container.replaceChildren(...buttons);
-  }
-
-  createReaction({ reaction, count, mine, names }) {
-    const button = cloneTemplate(this.reactionTemplate, '.reaction');
-    const emoji = REACTIONS[reaction];
-    button.dataset.reaction = reaction;
-    button.dataset.count = count;
-    button.classList.toggle('mine', mine);
-    button.classList.toggle('none', count === 0);
-    button.setAttribute('aria-pressed', `${mine}`);
-    const who = `${names.join(', ')} reacted with ${emoji}`;
-    button.title = count === 0 ? `React with ${emoji}` : who;
-    button.querySelector('.emoji').textContent = emoji;
-    button.querySelector('.count').textContent = count;
-    return button;
   }
 
   showPreviews(entries) {
@@ -2208,24 +2058,6 @@ class ChatApplication extends Application {
       if (byReaction.get(reaction).has(this.peerId)) mine.add(reaction);
     }
     return mine;
-  }
-
-  handlePointerDown(event) {
-    this.pointerType = event.pointerType;
-    this.searchPointer = event.target.closest(SEARCH_KEEP) !== null;
-  }
-
-  handleSearchFocus({ relatedTarget }) {
-    const isPointer = this.searchPointer;
-    this.searchPointer = false;
-    if (relatedTarget) {
-      if (!relatedTarget.closest(SEARCH_KEEP)) this.closeSearch();
-      return;
-    }
-    if (isPointer) return;
-    queueMicrotask(() => {
-      if (document.activeElement !== this.searchInput) this.closeSearch();
-    });
   }
 
   startPress(event) {
@@ -2352,11 +2184,7 @@ class ChatApplication extends Application {
         continue;
       }
       const action = entry.action === 'reply' ? 'reply-hover' : entry.action;
-      const selector = `[data-action="${action}"]`;
-      const icon =
-        this.menuIcons.querySelector(selector) ??
-        this.messageList.toolIcon(selector);
-      entry.glyph = icon?.cloneNode(true);
+      entry.glyph = toolIcon(action);
     }
     return items;
   }
@@ -2500,7 +2328,7 @@ class ChatApplication extends Application {
   openSettings(section = '') {
     this.closeSearch();
     this.closeSidebar();
-    this.closePalette();
+    this.palette.close();
     if (this.callStage?.mode === 'call') this.callStage.collapse();
     this.closeRecordings();
     this.afterPop(() => this.showSettings(section));
@@ -2535,7 +2363,7 @@ class ChatApplication extends Application {
   openLibrary() {
     this.closeSearch();
     this.closeSidebar();
-    this.closePalette();
+    this.palette.close();
     if (this.callStage?.mode === 'call') this.callStage.collapse();
     this.closeSettings();
     this.afterPop(() => this.showRecordings());
@@ -2676,8 +2504,7 @@ class ChatApplication extends Application {
 
   renderPanel(contacts) {
     this.app.dataset.panel = this.panel;
-    this.pinsBtn.classList.toggle('active', this.panel === 'pins');
-    this.membersBtn.classList.toggle('active', this.panel === 'members');
+    this.header.panel = this.panel;
     this.renderCaptureButtons();
     if (!this.panel) return;
     this.panelView.heading = PANELS[this.panel];
@@ -2742,10 +2569,12 @@ class ChatApplication extends Application {
     const direct = isPair(this.chat);
     const title = inCall ? 'Use the record control in your call' : '';
     const captureChat = this.capture?.context().chat;
-    this.directCaptureBtn.classList.toggle('hidden', !supported || !direct);
-    this.directCaptureBtn.classList.toggle('active', captureChat === this.chat);
-    this.directCaptureBtn.disabled = inCall;
-    this.directCaptureBtn.title = title;
+    this.header.paintCapture({
+      hidden: !supported || !direct,
+      active: captureChat === this.chat,
+      disabled: inCall,
+      title,
+    });
     this.renderRecordingsState();
   }
 
@@ -3131,12 +2960,12 @@ class ChatApplication extends Application {
 
   hideBack() {
     this.backTo = '';
-    this.backPill.classList.add('hidden');
+    this.chatScroll.hasBack = false;
   }
 
   showBack(id) {
     this.backTo = id;
-    this.backPill.classList.remove('hidden');
+    this.chatScroll.hasBack = true;
   }
 
   revealMessage(id) {
@@ -3197,33 +3026,15 @@ class ChatApplication extends Application {
     const index = items.indexOf(item) + step;
     if (index >= items.length) return void this.messageInput.focus();
     if (index >= 0) return void selectItem(items[index]);
-    if (this.loadMoreBtn.classList.contains('hidden')) return;
+    if (!this.chatScroll.hasOlder) return;
     const { id } = item.dataset;
     this.loadOlder();
     const current = this.itemOf(id);
     if (current) this.moveSelection(current, step);
   }
 
-  fillPalette() {
-    this.palette.replaceChildren(...createReactionButtons());
-  }
-
-  openPalette(anchor) {
-    const rect = anchor.getBoundingClientRect();
-    this.palette.classList.remove('hidden');
-    const width = this.palette.offsetWidth;
-    const left = Math.min(rect.left, window.innerWidth - width - 8);
-    const top = rect.top - this.palette.offsetHeight - 4;
-    this.palette.style.left = `${Math.max(8, left)}px`;
-    this.palette.style.top = `${Math.max(8, top)}px`;
-  }
-
-  closePalette() {
-    this.palette.classList.add('hidden');
-  }
-
   insertEmoji(emoji) {
-    this.closePalette();
+    this.palette.close();
     const input = this.messageInput;
     const position = input.selectionStart ?? input.value.length;
     const before = input.value.slice(0, position);
@@ -3236,7 +3047,6 @@ class ChatApplication extends Application {
   handleKey(event) {
     if (event.isComposing) return;
     if (event.target.closest?.('dialog')) return;
-    this.searchPointer = false;
     if (event.key === 'Escape') {
       event.preventDefault();
       const isCapture = this.panel === 'capture';
@@ -3317,12 +3127,9 @@ class ChatApplication extends Application {
       if (this.recordings.dismiss()) return;
       return void this.closeRecordings();
     }
-    const isPaletteOpen = !this.palette.classList.contains('hidden');
-    if (isPaletteOpen) return void this.closePalette();
-    const isTopicOpen = !this.topicForm.classList.contains('hidden');
-    if (isTopicOpen) return void this.closeDescription();
-    const isSearchOpen = !this.searchBar.classList.contains('hidden');
-    if (isSearchOpen) return void this.closeSearch();
+    if (this.palette.isOpen) return void this.palette.close();
+    if (this.header.editingTopic) return void this.closeDescription();
+    if (this.isSearching()) return void this.closeSearch();
     if (this.editing) return void this.cancelEdit();
     if (this.picked) return void this.closePicking();
     if (this.closeComposerMedia(true)) return;
@@ -3393,8 +3200,7 @@ class ChatApplication extends Application {
   updateJump() {
     const isAway = !this.isAtBottom();
     const count = this.unreadOf(this.chat);
-    this.jumpBtn.classList.toggle('hidden', !isAway);
-    setBadge(this.jumpCount, count);
+    this.chatScroll.paintJump(isAway, count);
   }
 
   jumpToLatest() {
@@ -3412,32 +3218,24 @@ class ChatApplication extends Application {
   }
 
   isSearching() {
-    return !this.searchBar.classList.contains('hidden');
+    return this.header.searching;
   }
 
   toggleSearch() {
     if (this.isSearching()) return void this.closeSearch();
     this.callStage?.selectTab('chat');
-    this.searchBar.classList.remove('hidden');
-    this.paintSearchButton();
+    this.header.searching = true;
+    this.callStage?.paintTabs();
     this.closeThread();
-    this.searchInput.focus();
+    this.header.focusSearch();
   }
 
   closeSearch() {
     if (!this.isSearching()) return;
-    this.searchBar.classList.add('hidden');
-    this.paintSearchButton();
-    this.searchInput.value = '';
+    this.header.searching = false;
+    this.callStage?.paintTabs();
     this.filter = '';
     this.renderMessages();
-  }
-
-  paintSearchButton() {
-    const isOpen = this.isSearching();
-    this.searchBtn.classList.toggle('active', isOpen);
-    this.searchBtn.setAttribute('aria-pressed', String(isOpen));
-    this.callStage?.paintTabs();
   }
 
   settleFound(item, place) {
@@ -3592,57 +3390,11 @@ class ChatApplication extends Application {
     this.renderChannels();
   }
 
-  createNameInput() {
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'rename-input';
-    input.maxLength = 256;
-    input.value = this.naming.text;
-    input.setAttribute('aria-label', 'Folder name');
-    input.addEventListener('input', () => {
-      this.naming.text = input.value;
-    });
-    input.addEventListener('keydown', (event) => this.handleNamingKey(event));
-    input.addEventListener('blur', () => {
-      if (input.isConnected) this.commitNaming();
-    });
-    return input;
-  }
-
-  showNaming(name) {
-    name.replaceChildren(this.createNameInput());
-  }
-
-  createNamingItem() {
-    const item = document.createElement('li');
-    item.className = 'nav-item naming';
-    const icon = document.createElement('span');
-    icon.className = 'icon';
-    icon.textContent = ICONS.folder;
-    const name = document.createElement('span');
-    name.className = 'name';
-    this.showNaming(name);
-    item.append(icon, name);
-    return item;
-  }
-
   focusNaming() {
     const naming = this.naming;
     if (!naming) return;
     const focused = this.sidebar.focusNaming(naming.isFocused);
     naming.isFocused ||= focused;
-  }
-
-  handleNamingKey(event) {
-    if (event.isComposing) return;
-    event.stopPropagation();
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      this.commitNaming();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      this.cancelNaming();
-    }
   }
 
   commitNaming() {
@@ -3801,8 +3553,7 @@ class ChatApplication extends Application {
 
   showUndo(text, undo) {
     this.undo = undo;
-    this.undoText.textContent = text;
-    this.undoToast.classList.remove('hidden');
+    this.toast.undo = text;
     clearTimeout(this.undoTimer);
     this.undoTimer = setTimeout(() => this.hideUndo(), UNDO_MS);
   }
@@ -3811,7 +3562,7 @@ class ChatApplication extends Application {
     clearTimeout(this.undoTimer);
     this.undoTimer = null;
     this.undo = null;
-    this.undoToast.classList.add('hidden');
+    this.toast.undo = null;
   }
 
   runUndo() {
@@ -3842,14 +3593,10 @@ class ChatApplication extends Application {
   editDescription() {
     if (this.article || !this.canDescribe()) return;
     const { description = '' } = this.replica.get(this.chat);
-    this.topicInput.value = description;
-    this.chatInfo.classList.add('hidden');
-    this.topicForm.classList.remove('hidden');
-    this.topicInput.focus();
+    this.header.topic = description;
   }
 
-  saveDescription() {
-    const description = this.topicInput.value.trim();
+  saveDescription(description) {
     if (this.canDescribe()) {
       const entity = this.channelEntity();
       describe(this.replica, entity, this.chat, description);
@@ -3858,8 +3605,7 @@ class ChatApplication extends Application {
   }
 
   closeDescription() {
-    this.topicForm.classList.add('hidden');
-    this.chatInfo.classList.remove('hidden');
+    this.header.topic = null;
   }
 
   syncUsername() {
@@ -4072,84 +3818,31 @@ class ChatApplication extends Application {
   }
 
   renderPending() {
-    stopTranscription(this.pendingList);
-    this.media.forget(this.pendingList);
-    this.noteViews = new WeakMap();
     const files = this.pendingOf(this.chat);
-    const items = files.map((file, index) => {
-      const note = this.noteInfo.get(file);
-      if (note?.data.presentation === 'voice') {
-        return this.createPendingVoice(file, index, note);
-      }
-      const template = this.pendingFileTemplate;
-      const element = cloneTemplate(template, '.pending-file');
-      element.title = file.name;
-      element.querySelector('.file-name').textContent = file.name;
-      element.querySelector('.file-size').textContent = formatSize(file.size);
-      const remove = element.querySelector('.remove-file');
-      remove.dataset.index = index;
-      const transcript = this.transcriptOf(file, () => file);
-      if (!transcript) return element;
-      remove.before(transcript.toggle);
-      return withTranscript(element, transcript.output);
-    });
-    this.pendingList.replaceChildren(...items);
-    this.pendingList.classList.toggle('hidden', items.length === 0);
+    this.composerView.paintPending(
+      files.map((file) => ({ file, note: this.noteInfo.get(file) })),
+    );
   }
 
-  createPendingVoice(file, index, note) {
-    const box = element('div', 'pending-voice');
-    const tools = element('div', 'pending-voice-tools');
-    const asText = note.mode === 'text';
-    const format = button('', () => {
-      this.switchNoteFormat(note, asText ? 'audio' : 'text');
-    });
-    format.classList.add('pending-voice-format');
-    format.setAttribute('aria-label', 'Send voice recording as text');
-    format.setAttribute('aria-pressed', String(asText));
-    format.title = asText ? 'Switch to audio' : 'Switch to text';
-    const audioLabel = element('span', asText ? '' : 'current', 'Audio');
-    const textLabel = element('span', asText ? 'current' : '', 'Text');
-    format.append(audioLabel, element('span', '', '/'), textLabel);
-    const remove = button('×');
-    remove.classList.add('remove-file');
-    remove.dataset.index = index;
-    remove.title = 'Remove voice recording';
-    remove.setAttribute('aria-label', remove.title);
-    tools.append(format, remove);
-    const status = element('span', 'pending-voice-status muted');
-    status.setAttribute('role', 'status');
-    status.tabIndex = -1;
-    let picker;
-    const paint = () => {
-      format.hidden = !note.transcript;
-      status.textContent = note.status;
-      if (note.retryLanguage && !picker && canTranscribe()) {
-        picker = transcriptLanguagePicker((language) => {
-          if (!this.prepareTranscription()) return;
-          status.focus({ preventScroll: true });
-          this.retryVoiceTranscript(file, note, language);
-        });
-        box.append(picker);
-      }
-      if (picker) picker.hidden = !note.retryLanguage;
-    };
-    const audio = { name: file.name, mime: file.type, ...note.data };
-    if (note.mode === 'audio') {
-      box.append(this.media.create(audio, () => file));
-    } else {
-      box.append(element('span', 'pending-voice-text', 'Transcript in draft'));
+  toggleNoteFormat(index) {
+    const file = this.pendingOf(this.chat)[index];
+    const note = this.noteInfo.get(file);
+    if (note) {
+      this.switchNoteFormat(note, note.mode === 'text' ? 'audio' : 'text');
     }
-    box.append(tools, status);
-    this.noteViews.set(file, paint);
-    paint();
-    return box;
+  }
+
+  retryPendingVoice({ file, language }) {
+    const note = this.noteInfo.get(file);
+    if (!note || !this.prepareTranscription()) return false;
+    this.retryVoiceTranscript(file, note, language);
+    return true;
   }
 
   async finishVoiceTranscript(file, note, transcription) {
     Object.assign(note, await transcription);
     note.controller = null;
-    this.noteViews.get(file)?.();
+    this.composerView.paintPendingVoice(file, note);
   }
 
   retryVoiceTranscript(file, note, language) {
@@ -4160,7 +3853,7 @@ class ChatApplication extends Application {
     note.retryLanguage = false;
     note.status = 'Transcribing…';
     this.settings.appearance.set('dictationLanguage', language);
-    this.noteViews.get(file)?.();
+    this.composerView.paintPendingVoice(file, note);
     const transcription = transcribe(file, { language, signal }).then(
       transcriptResult,
       transcriptFailure,
@@ -4716,32 +4409,10 @@ class ChatApplication extends Application {
   paintContactRequest() {
     const state = this.contactState(this.chat);
     this.composer.classList.toggle('hidden', Boolean(state));
-    this.requestBar.classList.toggle('hidden', !state);
+    this.requestBar.paint(this.chat, state);
     const key = `${this.chat}/${state}`;
-    if (key === this.requestPaint) return;
-    if (state) this.closeSpeechTools();
+    if (key !== this.requestPaint && state) this.closeSpeechTools();
     this.requestPaint = key;
-    const peer = this.peerOf(this.chat);
-    const text = {
-      incoming: 'This contact wants to start a conversation.',
-      outgoing: 'Waiting for this contact to accept your request.',
-      declined: 'The contact request was declined.',
-      blocked: 'You blocked this contact.',
-    };
-    this.requestBar.replaceChildren(element('p', '', text[state]));
-    if (state === 'incoming') {
-      this.requestBar.append(
-        button('Accept', () => this.updateContactRequest('accepted')),
-        button('Decline', () => this.updateContactRequest('declined')),
-        button('Block', () => {
-          this.updateContactRequest('declined');
-          this.toggleBlock(peer);
-        }),
-      );
-    }
-    if (state === 'blocked') {
-      this.requestBar.append(button('Unblock', () => this.toggleBlock(peer)));
-    }
   }
 
   pickMention() {
@@ -4927,26 +4598,20 @@ class ChatApplication extends Application {
       });
       return;
     }
-    const input = this.editInput;
-    if (this.editing === id) return void input.focus();
+    if (this.editing === id) return void this.messageList.focusEditor();
     this.dropEdit();
-    this.editing = id;
     const post = isPost(record);
-    input.maxLength = post ? MAX_LENGTH + 1 + TEXT_LENGTH : MAX_LENGTH;
-    input.value = post ? `${record.title}\n${record.content}` : record.content;
-    this.placeEditor();
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
+    const limit = post ? MAX_LENGTH + 1 + TEXT_LENGTH : MAX_LENGTH;
+    const value = post ? `${record.title}\n${record.content}` : record.content;
+    if (this.messageList.openEditor(this.itemOf(id), value, limit)) {
+      this.editing = id;
+    }
   }
 
   placeEditor() {
-    const row = this.itemOf(this.editing);
-    const line = row?.querySelector('.line, .post-text');
-    if (!line || row.classList.contains('deleted')) return void this.dropEdit();
-    this.editForm.closest(ITEMS)?.classList.remove('editing');
-    row.classList.add('editing');
-    if (this.editForm.parentElement !== line) line.append(this.editForm);
-    resizeInput(this.editInput);
+    if (!this.messageList.placeEditor(this.itemOf(this.editing))) {
+      this.dropEdit();
+    }
   }
 
   cancelEdit() {
@@ -4958,16 +4623,14 @@ class ChatApplication extends Application {
 
   dropEdit() {
     if (!this.editing) return;
-    this.editForm.closest(ITEMS)?.classList.remove('editing');
-    this.editForm.remove();
+    this.messageList.closeEditor();
     this.editing = '';
   }
 
-  saveEdit() {
+  saveEdit(content) {
     const id = this.editing;
     const record = this.editableRecord(id);
     if (!record) return void this.cancelEdit();
-    const content = this.editInput.value.trim();
     if (isPost(record)) return void this.savePostEdit(record, content);
     const hasFiles = (this.view?.attachments.get(id) ?? []).length > 0;
     if (content === '' && !hasFiles) {
@@ -5126,8 +4789,8 @@ class ChatApplication extends Application {
   renderPicked() {
     const { picked } = this;
     this.messageList.classList.toggle('picking', picked !== null);
-    this.pickBar.classList.toggle('hidden', picked === null);
     if (!picked) {
+      this.pickBar.paint(null);
       for (const row of this.messageList.querySelectorAll('.picked')) {
         row.classList.remove('picked');
       }
@@ -5138,11 +4801,10 @@ class ChatApplication extends Application {
     for (const row of this.messageList.querySelectorAll('.message')) {
       row.classList.toggle('picked', shown.has(row.dataset.id));
     }
-    this.pickCount.textContent = `${ids.length} selected`;
-    const isOwn = this.ownRecords(ids).length === ids.length;
-    this.pickDelete.disabled = ids.length === 0 || !isOwn;
-    this.pickCopy.disabled = ids.length === 0;
-    this.pickForward.disabled = ids.length === 0;
+    this.pickBar.paint({
+      count: ids.length,
+      deletable: this.ownRecords(ids).length === ids.length,
+    });
   }
 
   leavePicking() {
@@ -5856,17 +5518,8 @@ class ChatApplication extends Application {
     this.refreshRecordings();
   }
 
-  showNotification(message, type = 'info', region = this.notification) {
-    const separate = region !== this.notification;
-    this.notification.setAttribute('aria-live', separate ? 'off' : 'polite');
-    if (separate) region.textContent = message;
-    this.notification.textContent = message;
-    this.notification.className = `notification ${type}`;
-    clearTimeout(this.#notificationTimer);
-    this.#notificationTimer = setTimeout(() => {
-      this.notification.classList.add('hidden');
-      this.#notificationTimer = null;
-    }, this.config.notificationTimeout);
+  showNotification(message, type = 'info', region = null) {
+    this.toast.show(message, type, this.config.notificationTimeout, region);
   }
 }
 

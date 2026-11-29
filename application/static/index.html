@@ -129,78 +129,7 @@
       </xxii-chat-sidebar>
 
       <main id="chat-view" class="chat-view">
-        <header class="topbar">
-          <button
-            id="menu-btn"
-            class="link-btn menu-btn"
-            title="Chats (Esc)"
-            aria-label="Chats"
-          >
-            ≡
-          </button>
-          <div class="context">
-            <button
-              id="back-btn"
-              class="link-btn back-btn hidden"
-              type="button"
-              title="Back to chat (Esc)"
-              aria-label="Back to chat"
-            >
-              ‹
-            </button>
-            <span id="chat-title" class="chat-title">!general</span>
-            <button
-              id="mine-btn"
-              class="link-btn mine hidden"
-              type="button"
-              data-action="mine"
-              title="Next unread reply to you"
-            ></button>
-            <span id="chat-info" class="description"></span>
-            <form id="topic-form" class="topic-form hidden">
-              <input
-                id="topic-input"
-                type="text"
-                maxlength="256"
-                placeholder="description, Enter to save"
-              />
-            </form>
-          </div>
-          <nav class="actions">
-            <button
-              id="call-btn"
-              class="link-btn"
-              type="button"
-              data-action="call"
-            >
-              call
-            </button>
-            <button id="direct-capture-btn" class="link-btn hidden" type="button">
-              capture
-            </button>
-            <button id="search-btn" class="link-btn">Search</button>
-            <button id="pins-btn" class="link-btn">Pin list</button>
-            <button id="members-btn" class="link-btn">Members</button>
-            <button
-              id="chat-menu-btn"
-              class="link-btn"
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded="false"
-              title="Chat actions"
-              aria-label="Chat actions"
-            >
-              ⋯
-            </button>
-          </nav>
-        </header>
-        <div id="search-bar" class="search hidden">
-          <input
-            id="search-input"
-            type="search"
-            placeholder="filter messages in this chat"
-          />
-        </div>
+        <xxii-chat-header></xxii-chat-header>
         <xxii-thread-bar
           id="selection-bar"
           class="selection-bar hidden"
@@ -238,260 +167,27 @@
             ✕
           </button>
         </xxii-thread-bar>
-        <div class="timeline">
-          <div id="chat-messages" class="messages">
-            <button id="load-more-btn" class="link-btn load-more hidden">
-              load older messages
-            </button>
-            <xxii-chat-timeline id="message-list" class="message-list">
-              <template id="message-template">
-                <div class="message">
-                  <div class="body">
-                    <button class="quote hidden" type="button" data-action="quote">
-                      <span class="quote-mark" aria-hidden="true">“</span>
-                      <span class="quote-author"></span><span class="quote-text"></span>
-                    </button>
-                    <button
-                      class="forwarded hidden"
-                      type="button"
-                      data-action="origin"
-                      title="Show the original message"
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
-                      </svg>
-                      <span class="origin"></span>
-                    </button>
-                    <div class="line">
-                      <span class="author"></span><div class="content"></div
-                      ><span class="note"></span>
-                    </div>
-                    <div class="attachments"></div>
-                    <div class="reactions"></div>
-                    <button class="replies hidden" data-action="counter">
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
-                      </svg>
-                      <span class="count"></span>
-                    </button>
-                  </div>
-                  <span class="time"></span>
-                  <div class="message-tools">
-                    <button
-                      class="tool read-aloud"
-                      type="button"
-                      data-action="read-aloud"
-                      tabindex="-1"
-                      title="Read aloud (L)"
-                      aria-label="Read aloud"
-                      aria-keyshortcuts="L"
-                      aria-pressed="false"
-                      hidden
-                    ></button>
-                    <button
-                      class="tool reply-btn"
-                      type="button"
-                      data-action="reply-hover"
-                      tabindex="-1"
-                      title="Reply (R)"
-                      aria-label="Reply"
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M6 3 2 7l4 4M2 7h7a5 5 0 0 1 5 5v1" />
-                      </svg>
-                    </button>
-                    <button
-                      class="tool"
-                      type="button"
-                      data-action="share"
-                      tabindex="-1"
-                      title="Share"
-                      aria-label="Share"
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path
-                          d="M6.5 9.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-1 1M9.5 6.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l1-1"
-                        />
-                      </svg>
-                    </button>
-                    <button
-                      class="tool"
-                      type="button"
-                      data-action="forward"
-                      tabindex="-1"
-                      title="Forward"
-                      aria-label="Forward"
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
-                      </svg>
-                    </button>
-                    <button
-                      class="tool own"
-                      type="button"
-                      data-action="edit"
-                      tabindex="-1"
-                      title="Edit (E)"
-                      aria-label="Edit"
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M10.5 2.5l3 3-8 8h-3v-3zM8.5 4.5l3 3" />
-                      </svg>
-                    </button>
-                    <button
-                      class="tool own"
-                      type="button"
-                      data-action="delete"
-                      tabindex="-1"
-                      title="Delete"
-                      aria-label="Delete"
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path
-                          d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 7v4M9.2 7v4"
-                        />
-                      </svg>
-                    </button>
-                    <button
-                      class="tool"
-                      type="button"
-                      data-action="pick"
-                      tabindex="-1"
-                      title="Select"
-                      aria-label="Select"
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-                        <path d="m5.5 8 1.8 1.8 3.2-3.6" />
-                      </svg>
-                    </button>
-                    <button
-                      class="tool more"
-                      type="button"
-                      data-action="menu"
-                      tabindex="-1"
-                      title="More actions"
-                      aria-label="Message actions"
-                      aria-haspopup="menu"
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <circle cx="3.5" cy="8" r="1.2" />
-                        <circle cx="8" cy="8" r="1.2" />
-                        <circle cx="12.5" cy="8" r="1.2" />
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-              </template>
-
-              <template id="post-template">
-                <article class="post">
-                  <h2 class="title"></h2>
-                  <div class="meta">
-                    <span class="nick"></span><span class="bullet">•</span
-                    ><span class="date"></span>
-                  </div>
-                  <p class="excerpt"></p>
-                  <div class="attachments"></div>
-                  <div class="post-footer">
-                    <button class="replies" data-action="article">
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
-                      </svg>
-                      <span class="count"></span>
-                    </button>
-                    <div class="reactions"></div>
-                  </div>
-                  <button
-                    class="more"
-                    type="button"
-                    data-action="menu"
-                    tabindex="-1"
-                    title="Actions"
-                    aria-label="Message actions"
-                    aria-haspopup="menu"
-                  >
-                    ⋯
-                  </button>
-                </article>
-              </template>
-
-              <template id="article-template">
-                <article class="post-article">
-                  <h1 class="title"></h1>
-                  <div class="meta">
-                    <span class="nick"></span><span class="bullet">•</span
-                    ><span class="date"></span>
-                  </div>
-                  <nav class="outline hidden" aria-label="Outline"></nav>
-                  <div class="post-text"></div>
-                  <div class="attachments"></div>
-                  <div class="reactions"></div>
-                  <button
-                    class="more"
-                    type="button"
-                    data-action="menu"
-                    tabindex="-1"
-                    title="Actions"
-                    aria-label="Message actions"
-                    aria-haspopup="menu"
-                  >
-                    ⋯
-                  </button>
-                </article>
-              </template>
-            </xxii-chat-timeline>
+        <xxii-chat-scroll>
+          <div class="timeline">
+            <div id="chat-messages" class="messages">
+              <xxii-chat-timeline
+                id="message-list"
+                class="message-list"
+              ></xxii-chat-timeline>
+            </div>
           </div>
-          <button
-            id="jump-btn"
-            class="jump hidden"
-            type="button"
-            title="Jump to latest"
-            aria-label="Jump to latest"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8 3v10M3 8l5 5 5-5" />
-            </svg>
-            <span id="jump-count" class="jump-count hidden"></span>
-          </button>
-        </div>
-        <button
-          id="back-pill"
-          class="jump back hidden"
-          type="button"
-          title="Back to the reply"
-        >
-          ↓ back
-        </button>
-        <div id="pick-bar" class="pick-bar hidden" aria-live="polite">
-          <span id="pick-count" class="pick-count"></span>
-          <button id="pick-copy" class="link-btn" type="button">copy</button>
-          <button id="pick-forward" class="link-btn" type="button">
-            forward
-          </button>
-          <button
-            id="pick-delete"
-            class="link-btn"
-            type="button"
-            title="Only your own messages can be deleted"
-          >
-            delete
-          </button>
-          <button
-            id="pick-close"
-            class="link-btn pick-close"
-            type="button"
-            title="Clear the selection (Esc)"
-            aria-label="Clear the selection"
-          >
-            ✕
-          </button>
-        </div>
-        <section
+        </xxii-chat-scroll>
+        <xxii-pick-bar
+          id="pick-bar"
+          class="pick-bar hidden"
+          aria-live="polite"
+        ></xxii-pick-bar>
+        <xxii-contact-request
           id="contact-request"
           class="contact-request hidden"
+          role="region"
           aria-label="Message request"
-        ></section>
+        ></xxii-contact-request>
         <xxii-chat-composer>
           <form id="composer" class="composer">
             <div id="reply-bar" class="reply-bar hidden">
@@ -634,9 +330,10 @@
             ‹ Settings
           </button>
           <h2 class="settings-title">
-            <span id="settings-section-name" class="settings-section-name"
-              ></span
-            >
+            <span
+              id="settings-section-name"
+              class="settings-section-name"
+            ></span>
           </h2>
           <button
             id="settings-close"
@@ -653,7 +350,10 @@
             <section class="settings-page" data-page="profile">
               <h3 class="settings-group">YOU</h3>
               <div class="row">
-                <span id="profile-preview" class="profile-avatar large" aria-hidden="true"
+                <span
+                  id="profile-preview"
+                  class="profile-avatar large"
+                  aria-hidden="true"
                   >?</span
                 >
                 <span class="row-text">
@@ -671,7 +371,11 @@
                     accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
                     hidden
                   />
-                  <button id="profile-photo-choose" class="link-btn" type="button">
+                  <button
+                    id="profile-photo-choose"
+                    class="link-btn"
+                    type="button"
+                  >
                     choose photo
                   </button>
                   <button
@@ -755,9 +459,7 @@
               <label class="row">
                 <span class="row-text">
                   <span class="row-label">Force relay</span>
-                  <span class="row-note"
-                    >Media goes only through TURN</span
-                  >
+                  <span class="row-note">Media goes only through TURN</span>
                 </span>
                 <input id="ice-force-relay" type="checkbox" role="switch" />
               </label>
@@ -802,11 +504,7 @@
                     >Play, rename, export, and delete them</span
                   >
                 </span>
-                <button
-                  id="open-recordings"
-                  class="link-btn"
-                  type="button"
-                >
+                <button id="open-recordings" class="link-btn" type="button">
                   open recordings library
                 </button>
               </div>
@@ -865,7 +563,10 @@
         <section class="panel-body" data-panel="members">
           <ul id="member-list" class="member-list"></ul>
         </section>
-        <section class="panel-body capture-panel" data-panel="capture"></section>
+        <section
+          class="panel-body capture-panel"
+          data-panel="capture"
+        ></section>
         <section class="panel-body" data-panel="recordings">
           <p class="recordings-storage muted"></p>
           <p class="recordings-status muted hidden" role="status"></p>
@@ -898,7 +599,10 @@
       role="dialog"
       aria-label="Image viewer"
     ></xxii-lightbox>
-    <div id="palette" class="palette hidden"></div>
+    <xxii-emoji-palette
+      id="palette"
+      class="palette hidden"
+    ></xxii-emoji-palette>
     <div
       id="call-announcements"
       class="visually-hidden"
@@ -906,17 +610,7 @@
       aria-atomic="true"
     ></div>
     <div id="call-toast" hidden></div>
-    <div
-      id="notification"
-      class="notification hidden"
-      role="status"
-      aria-live="polite"
-    ></div>
-    <div id="undo-toast" class="notification undo-toast hidden" role="status">
-      <span id="undo-text"></span>
-      <span aria-hidden="true">·</span>
-      <button id="undo-btn" class="link-btn" type="button">undo</button>
-    </div>
+    <xxii-toast></xxii-toast>
 
     <template id="video-share-template">
       <dialog class="confirm video-share" aria-label="Share video">
@@ -1022,235 +716,6 @@
           ></progress>
         </div>
       </li>
-    </template>
-
-    <template id="contact-item-template">
-      <li class="nav-item contact-item">
-        <span class="icon">👤</span>
-        <span class="dot"></span>
-        <span class="name"></span>
-        <span class="call-mark hidden"></span>
-        <button
-          class="link-btn mine hidden"
-          type="button"
-          data-action="mine"
-          title="Next unread reply to you"
-        ></button>
-        <button
-          class="link-btn remove-btn hidden"
-          type="button"
-          data-action="remove"
-          title="Remove from folder"
-          aria-label="Remove from folder"
-        >
-          ×
-        </button>
-        <button
-          class="link-btn row-more"
-          type="button"
-          data-action="more"
-          aria-haspopup="menu"
-          aria-expanded="false"
-          title="Actions"
-          aria-label="Actions"
-        >
-          ⋯
-        </button>
-        <span class="badge hidden"></span>
-        <span class="time"></span>
-      </li>
-    </template>
-
-    <template id="chat-item-template">
-      <li class="nav-item chat-item">
-        <span class="icon"></span>
-        <span class="name"></span>
-        <button
-          class="link-btn remove-btn hidden"
-          type="button"
-          data-action="remove"
-          title="Remove from folder"
-          aria-label="Remove from folder"
-        >
-          ×
-        </button>
-        <button
-          class="link-btn row-more"
-          type="button"
-          data-action="more"
-          aria-haspopup="menu"
-          aria-expanded="false"
-          title="Actions"
-          aria-label="Actions"
-        >
-          ⋯
-        </button>
-        <span class="call-mark hidden"></span>
-        <button
-          class="link-btn mine hidden"
-          type="button"
-          data-action="mine"
-          title="Next unread reply to you"
-        ></button>
-        <span class="badge hidden"></span>
-        <span class="time"></span>
-      </li>
-    </template>
-
-    <template id="folder-item-template">
-      <li class="folder">
-        <div class="nav-item folder-row">
-          <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="m4 6 4 4 4-4" />
-          </svg>
-          <span class="icon"></span>
-          <span class="name"></span>
-          <span class="folder-actions">
-            <button
-              class="link-btn"
-              type="button"
-              data-action="add"
-              title="Add the open chat"
-              aria-label="Add the open chat"
-            >
-              +
-            </button>
-          </span>
-          <button
-            class="link-btn row-more"
-            type="button"
-            data-action="more"
-            aria-haspopup="menu"
-            aria-expanded="false"
-            title="Folder actions"
-            aria-label="Folder actions"
-          >
-            ⋯
-          </button>
-          <span class="badge hidden"></span>
-        </div>
-        <ul class="list folder-items"></ul>
-      </li>
-    </template>
-
-    <template id="message-editor-template">
-      <form class="message-editor">
-        <textarea
-          rows="1"
-          enterkeyhint="done"
-          aria-label="Edit message"
-        ></textarea>
-        <div class="edit-actions">
-          <button class="link-btn" type="button" title="Cancel editing (Esc)">
-            Cancel
-          </button>
-          <button class="link-btn" type="submit" title="Save changes (Enter)">
-            Save
-          </button>
-        </div>
-      </form>
-    </template>
-
-    <template id="message-menu-icons">
-      <svg data-action="article" viewBox="0 0 16 16" aria-hidden="true">
-        <path
-          d="M3 2.5h10V13a.5.5 0 0 1-.5.5H3.5A.5.5 0 0 1 3 13zM5.5 6h5M5.5 9h5"
-        />
-      </svg>
-      <svg data-action="reply-quote" viewBox="0 0 16 16" aria-hidden="true">
-        <path
-          d="M2.5 8h4v4h-4zM9.5 8h4v4h-4zM2.5 8c0-2.5 1.5-4 4-4M9.5 8c0-2.5 1.5-4 4-4"
-        />
-      </svg>
-      <svg data-action="selection" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
-      </svg>
-      <svg data-action="pin" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="m9 2 5 5-2 1-2 2v2l-1 1-6-6 1-1h2l2-2zM6 10l-4 4" />
-      </svg>
-      <svg data-action="copy" viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="5" y="5" width="8.5" height="8.5" rx="1" />
-        <path d="M3 11H2.5V2.5H11V3" />
-      </svg>
-      <svg data-action="download" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M8 2v8m-3-3 3 3 3-3M3 11v3h10v-3" />
-      </svg>
-    </template>
-
-    <template id="reaction-button-template">
-      <button class="reaction" data-action="react">
-        <span class="emoji"></span>
-        <span class="count"></span>
-      </button>
-    </template>
-
-    <template id="image-template">
-      <figure class="image">
-        <button class="image-open" type="button" data-action="view">
-          <img alt="" decoding="async" />
-        </button>
-        <button
-          class="image-download"
-          type="button"
-          data-action="download"
-          title="Download"
-          aria-label="Download"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-            <path d="m7 11 5 5 5-5" />
-            <path d="M12 4v12" />
-          </svg>
-        </button>
-      </figure>
-    </template>
-
-    <template id="file-template">
-      <div class="file">
-        <svg class="file-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M14 3v4a1 1 0 0 0 1 1h4" />
-          <path
-            d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"
-          />
-        </svg>
-        <span class="file-name"></span>
-        <span class="file-size"></span>
-        <button
-          class="link-btn video-library-btn"
-          type="button"
-          data-action="save-video"
-          title="Save video to Recordings"
-        >
-          save video
-        </button>
-        <button
-          class="download-btn"
-          data-action="download"
-          title="Download"
-          aria-label="Download"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-            <path d="m7 11 5 5 5-5" />
-            <path d="M12 4v12" />
-          </svg>
-        </button>
-      </div>
-    </template>
-
-    <template id="pending-file-template">
-      <div class="file pending-file">
-        <span class="file-name"></span>
-        <span class="file-size"></span>
-        <button
-          class="remove-file"
-          type="button"
-          title="Remove"
-          aria-label="Remove"
-        >
-          ×
-        </button>
-      </div>
     </template>
 
     <script type="module" src="/domain.js"></script>
