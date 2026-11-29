@@ -2,7 +2,7 @@ import { MetacomProxy } from './metacom.js';
 import { Replica, SyncService, Uplink, fsi } from './globalstorage.js';
 import { validate, seed, isPair, directUnit, filesOf } from './chat.js';
 import { readFile, localFiles, clearFiles } from './files.js';
-import { sendBlob, SerialTask } from './files.js';
+import { sendBlob, SerialTask, isFileLog } from './files.js';
 import { VERSION_URL, UPDATE_CHANNEL } from './application.js';
 import { onNotificationMessage, onNotificationClick } from './notifications.js';
 import { isRecordingUrl, serveRecording } from './recording-route.js';
@@ -12,7 +12,6 @@ const CACHE_PREFIX = 'xxii-';
 const META_CACHE = 'xxii-meta';
 const VERSION_KEY = '/version';
 const DIRECT_PATH = 'dm';
-const WATCH_PAGE = '/watch.html';
 
 const ASSETS = [
   '/',
@@ -29,13 +28,21 @@ const ASSETS = [
   '/chat.js',
   '/collection-dialog.js',
   '/chat-collections.js',
+  '/chat-composer.js',
   '/chat-contacts.js',
   '/chat-media.js',
+  '/chat-panel.js',
+  '/chat-sidebar.js',
+  '/chat-thread.js',
+  '/chat-timeline.js',
   '/speech.js',
   '/speech-controls.js',
   '/replies.js',
   '/mesh.js',
   '/call.js',
+  '/call-grid.js',
+  '/call-stage-view.js',
+  '/call-tile.js',
   '/call-relay.js',
   '/relay-logic.js',
   '/media.js',
@@ -85,6 +92,7 @@ const ASSETS = [
   '/recording-edit-render.js',
   '/recording-edit-save.js',
   '/recording-editor.js',
+  '/recording-editor-view.js',
   '/recording-timeline.js',
   '/video-edit-options.js',
   '/video-edit-silence.js',
@@ -96,7 +104,7 @@ const ASSETS = [
   '/video-metadata.js',
   '/watch-library.js',
   '/watch.js',
-  WATCH_PAGE,
+  '/watch.html',
   '/recording-mp4.js',
   '/recording-webm.js',
   '/recording-worker.js',
@@ -115,6 +123,7 @@ const ASSETS = [
   '/view-hints.js',
   '/stage.js',
   '/studio.js',
+  '/studio-view.js',
   '/studio-clip.js',
   '/studio-layout.js',
   '/studio-panel.js',
@@ -124,8 +133,10 @@ const ASSETS = [
   '/whip.js',
   '/notifications.js',
   '/files.js',
+  '/hash.js',
   '/view.js',
   '/overlays.js',
+  '/overlay-components.js',
   '/metautil.js',
   '/metacom.js',
   '/globalstorage.js',
@@ -140,9 +151,6 @@ const ASSETS = [
 const report = (error) => {
   console.log('Service Worker:', error.message);
 };
-
-const isFileLog = ({ deltas }) =>
-  deltas.some((delta) => delta.entity === 'file');
 
 const fetchVersion = async () => {
   const response = await fetch(VERSION_URL, { cache: 'no-store' });
@@ -165,6 +173,7 @@ const fresh = (url) => new Request(url, { cache: 'reload' });
 class CacheManager {
   #assets = [];
   #version = null;
+  #cache = null;
   #checking = null;
   #channel = new BroadcastChannel(UPDATE_CHANNEL);
 
@@ -185,8 +194,7 @@ class CacheManager {
   }
 
   async #check() {
-    const current = await this.version;
-    const latest = await fetchVersion();
+    const [current, latest] = await Promise.all([this.version, fetchVersion()]);
     if (latest === current) return { version: current, isUpdated: false };
     await this.#install(latest);
     console.log(`Service Worker: updated from ${current} to ${latest}`);
@@ -200,12 +208,18 @@ class CacheManager {
     const meta = await caches.open(META_CACHE);
     await meta.put(VERSION_KEY, new Response(version));
     this.#version = Promise.resolve(version);
+    this.#cache = null;
     await this.cleanup();
   }
 
-  async open() {
-    const version = await this.version;
-    return caches.open(CACHE_PREFIX + version);
+  open() {
+    if (this.#cache) return this.#cache;
+    const opening = this.version.then((v) => caches.open(CACHE_PREFIX + v));
+    this.#cache = opening;
+    opening.catch(() => {
+      if (this.#cache === opening) this.#cache = null;
+    });
+    return opening;
   }
 
   async serve(request) {
@@ -227,12 +241,9 @@ class CacheManager {
     if (cachedResponse) return cachedResponse;
     if (request.mode === 'navigate') {
       const cache = await this.open();
-      const { origin, pathname } = new URL(request.url);
-      const isWatch =
-        origin === self.location.origin && pathname === WATCH_PAGE;
-      const fallbackResponse = await cache.match(
-        isWatch ? WATCH_PAGE : '/index.html',
-      );
+      const page = await cache.match(request, { ignoreSearch: true });
+      if (page) return page;
+      const fallbackResponse = await cache.match('/index.html');
       if (fallbackResponse) return fallbackResponse;
     }
     return new Response('Offline - Content not available', {
@@ -311,8 +322,7 @@ class FileUploader {
     const unknown = attached.filter((file) => !this.#stored.has(file.checksum));
     const files = await localFiles(unknown);
     if (files.length === 0) return;
-    await this.#uplink.flush();
-    await this.#server.load('files');
+    await Promise.all([this.#uplink.flush(), this.#server.load('files')]);
     const checksums = files.map((file) => file.checksum);
     const reply = await this.#server.api.files.missing({ checksums });
     const missing = new Set(reply);

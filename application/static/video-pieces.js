@@ -1,4 +1,5 @@
 import { MAX_DETAILS, detailsOf } from './video-metadata.js';
+import { hexOf, sha256Hex } from './hash.js';
 
 const PIECE_BYTES = 256 * 1024;
 const MAX_PIECES = 4096;
@@ -10,13 +11,7 @@ const MEMORY_PIECES = 16;
 
 const isHash = (value) => typeof value === 'string' && HASH.test(value);
 
-const hex = (bytes) =>
-  Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-
-const hashOf = async (bytes) =>
-  hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
-
-const newRoom = () => hex(crypto.getRandomValues(new Uint8Array(32)));
+const newRoom = () => hexOf(crypto.getRandomValues(new Uint8Array(32)));
 
 const shareUrlOf = (room, id, options = {}) => {
   const url = new URL('/watch.html', location.origin);
@@ -54,7 +49,7 @@ const sealManifest = (manifest) => {
   const { name, mime, size, hashes, details } = manifest;
   const fields = [name, mime, size, hashes];
   if (details) fields.push(details);
-  return hashOf(new TextEncoder().encode(JSON.stringify(fields)));
+  return sha256Hex(new TextEncoder().encode(JSON.stringify(fields)));
 };
 
 const checkedManifest = async (id, value) => {
@@ -102,7 +97,7 @@ const describeVideo = async (
   for (let offset = 0; offset < size; offset += PIECE_BYTES) {
     signal.throwIfAborted();
     const end = Math.min(size, offset + PIECE_BYTES);
-    hashes.push(await hashOf(await file.slice(offset, end).arrayBuffer()));
+    hashes.push(await sha256Hex(await file.slice(offset, end).arrayBuffer()));
     progress(end / size);
   }
   signal.throwIfAborted();
@@ -198,7 +193,7 @@ class VideoPieces {
     let bytes = this.memory.get(index);
     if (!bytes) bytes = await file?.arrayBuffer();
     if (bytes?.byteLength === pieceSize(manifest, index)) {
-      const hash = await hashOf(bytes);
+      const hash = await sha256Hex(bytes);
       if (hash === manifest.hashes[index]) return bytes;
     }
     this.pieces.delete(index);
@@ -214,7 +209,7 @@ class VideoPieces {
     ) {
       return false;
     }
-    const hash = await hashOf(bytes);
+    const hash = await sha256Hex(bytes);
     if (hash !== this.manifest.hashes[index]) return false;
     const directory = await this.directory;
     let persisted = false;
@@ -240,6 +235,6 @@ class VideoPieces {
   }
 }
 
-export { PIECE_BYTES, MAX_PIECES, checkedManifest, validIndex, pieceSize };
+export { PIECE_BYTES, MAX_PIECES, checkedManifest, validIndex };
 export { isHash, newRoom, shareUrlOf, readShare, describeVideo, VideoPieces };
 export { videoUrlOf };

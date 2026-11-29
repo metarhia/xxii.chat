@@ -5,10 +5,14 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, MEDIA_FLAGS, launch, startCallServer } = harness;
+const {
+  ORIGIN,
+  MEDIA_FLAGS,
+  launch,
+  startCallServer,
+  READY_SW: READY,
+} = harness;
 
-const READY = `return app.connected && navigator.serviceWorker.controller &&
-  app.mesh.peers.has(app.peerId);`;
 const ROW = '.recordings-list .recording-item';
 const CONTROL = '.call-controls';
 const MENU = '.call-bar-menu';
@@ -132,6 +136,42 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
   const first = await open();
   await run(first, `app.selectChat('general'); return true;`);
   await run(first, fixture);
+
+  await t.test('the screen reconnects with stable controls', async () => {
+    const result = await run(
+      first,
+      `const view = app.recordingsView;
+      const { parentNode, nextSibling } = view;
+      const close = view.querySelector('#recordings-close');
+      const player = view.querySelector('.recordings-player');
+      const picker = view.querySelector('#recordings-files');
+      let closed = 0;
+      const count = () => closed++;
+      view.addEventListener('xxii-recordings-close', count);
+      try {
+        for (let i = 0; i < 3; i++) {
+          view.remove();
+          close.click();
+          parentNode.insertBefore(view, nextSibling);
+        }
+        const detached = closed;
+        close.click();
+        return {
+          detached, closed,
+          player: player === view.querySelector('.recordings-player'),
+          picker: picker === view.querySelector('#recordings-files'),
+        };
+      } finally {
+        view.removeEventListener('xxii-recordings-close', count);
+      }`,
+    );
+    assert.deepEqual(result, {
+      detached: 0,
+      closed: 1,
+      player: true,
+      picker: true,
+    });
+  });
 
   await t.test('the profile row button opens the screen', async () => {
     assert.equal(await run(first, visible('#recordings-view')), false);

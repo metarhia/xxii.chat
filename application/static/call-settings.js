@@ -1,4 +1,5 @@
-import { readJson } from './view.js';
+import { readJson, writeJson } from './view.js';
+import { flagOf } from './layout.js';
 
 const SETTINGS_KEY = 'xxii:call-settings';
 const LEGACY_AUTO_LOWER_KEY = 'xxii:call-auto-lower';
@@ -36,9 +37,6 @@ const targetLabel = (target) =>
   target === 'folder' ? 'Folder' : 'Browser storage';
 const segmentLabel = (minutes) => `${minutes} minutes`;
 
-const flagOf = (value, fallback) =>
-  typeof value === 'boolean' ? value : fallback;
-
 const titleOf = (value) => {
   if (typeof value !== 'string') return '';
   const title = value.trim().slice(0, TITLE_LIMIT);
@@ -61,16 +59,9 @@ const validateSettings = (input) => {
   return settings;
 };
 
-const writeSettings = (storage, settings) => {
-  if (!storage) return false;
-  try {
-    const clean = validateSettings(settings);
-    storage.setItem(SETTINGS_KEY, JSON.stringify(clean));
-    return true;
-  } catch {
-    return false;
-  }
-};
+const writeSettings = (storage, settings) =>
+  Boolean(storage) &&
+  writeJson(storage, SETTINGS_KEY, validateSettings(settings));
 
 const readSettings = (storage) => {
   if (!storage) return { ...DEFAULTS };

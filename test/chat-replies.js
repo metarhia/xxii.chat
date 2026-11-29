@@ -2,22 +2,17 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 const harness = require('./harness.js');
 
-const { ORIGIN, startServer, stopServer, launch } = harness;
+const { ORIGIN, launch } = harness;
 
 const DESKTOP = { width: 1200, height: 800 };
 const PHONE = { width: 390, height: 800 };
+const MULTI_CLICK_RESET_MS = 650;
 const REPLY_ARROW = 'M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4';
 
 test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath);
-  t.after(() => stopServer(server));
+  await harness.startCallServer(t);
   const browser = await launch(t);
 
   const run = (session, body) => harness.run(browser, session, body);
@@ -38,6 +33,9 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     await wait(sessionId, 'return app.uplink?.link.source !== "";');
     return sessionId;
   };
+
+  const selectionControl = (name) =>
+    `document.getElementById("selection-${name}")`;
 
   const resize = (session, { width, height }, mobile = false) =>
     browser.request(
@@ -279,7 +277,10 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     );
     const root = await idOf(bob, 'B0');
     await wait(bob, `return app.selection?.root === '${root}';`);
-    const text = await run(bob, `return app.selectionPosition.textContent;`);
+    const text = await run(
+      bob,
+      `return ${selectionControl('position')}.textContent;`,
+    );
     assert.equal(text, '1 of 3');
     const rows = await states(bob);
     for (const name of ['B0', 'B1', 'B2']) {
@@ -304,14 +305,15 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     await run(bob, `${rowOf('B1')}.querySelector('.content').click();`);
     const selected = await run(
       bob,
-      `return [app.selection.root, app.selectionPosition.textContent,
-        app.selectionBar.getAttribute('aria-live'), app.selection.moved,
-        app.selection.offset, app.messageList.matches('.selecting')];`,
+      `return [app.selection.root, ${selectionControl('position')}.textContent,
+        ${selectionControl('bar')}.getAttribute('aria-live'),
+        app.selection.moved, app.selection.offset,
+        app.messageList.matches('.selecting')];`,
     );
     assert.deepEqual(selected, [b, '2 of 3', 'polite', false, before, true]);
     const barAtTop = await run(
       bob,
-      `const bar = app.selectionBar.getBoundingClientRect();
+      `const bar = ${selectionControl('bar')}.getBoundingClientRect();
       const messages = app.chatMessages.getBoundingClientRect();
       return bar.height > 0 && bar.bottom <= messages.top &&
         app.replyBar.matches('.hidden');`,
@@ -340,7 +342,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     for (const outside of [
       'app.messageList',
       'app.chatMessages',
-      'app.selectionClose',
+      selectionControl('close'),
     ]) {
       await run(
         bob,
@@ -385,7 +387,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     assert.equal(rows.D3.background, rows.D2.background);
     assert.notEqual(rows.D1.background, rows.D2.background);
     assert.equal(rows.D2.opacity, '1');
-    await run(bob, `app.selectionClose.click();`);
+    await run(bob, `${selectionControl('close')}.click();`);
     await wait(bob, `return app.selection === null && app.pops === 0;`);
   });
 
@@ -527,7 +529,8 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
   });
 
   await t.test('arrows and brackets step through the thread', async () => {
-    const position = () => run(bob, 'return app.selectionPosition.textContent');
+    const position = () =>
+      run(bob, `return ${selectionControl('position')}.textContent`);
     const chosen = async (text) => {
       const id = await idOf(bob, text);
       await wait(bob, `return app.selection.chosen === '${id}';`);
@@ -547,7 +550,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     await chosen('D1');
     await press(bob, 'ArrowRight');
     await chosen('D2');
-    await run(bob, `app.selectionPrev.click(); return true;`);
+    await run(bob, `${selectionControl('prev')}.click(); return true;`);
     await chosen('D1');
     await press(bob, '[');
     await chosen('D0');
@@ -555,7 +558,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     await chosen('D0');
     await press(bob, ']');
     await chosen('D1');
-    await run(bob, `app.selectionNext.click(); return true;`);
+    await run(bob, `${selectionControl('next')}.click(); return true;`);
     await chosen('D2');
     await press(bob, 'ArrowDown');
     await chosen('D3');
@@ -585,13 +588,16 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       return true;`,
     );
     assert.equal(await run(bob, 'return app.selection.moved;'), false);
-    await run(bob, `app.selectionNext.click(); return true;`);
-    await wait(bob, `return app.selectionPosition.textContent === '2 of 4';`);
+    await run(bob, `${selectionControl('next')}.click(); return true;`);
+    await wait(
+      bob,
+      `return ${selectionControl('position')}.textContent === '2 of 4';`,
+    );
     await wait(bob, `return app.selection.moved;`);
     await run(bob, `${rowOf('B0')}.querySelector('.content').click();`);
     const switched = await run(
       bob,
-      `return [app.selectionPosition.textContent, app.selection.moved,
+      `return [${selectionControl('position')}.textContent, app.selection.moved,
         app.selection.offset];`,
     );
     assert.deepEqual(switched, ['1 of 3', true, before]);
@@ -645,10 +651,10 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
         `app.render();
       return app.selection !== null && app.targetId() === '${reply}'
         && app.replyBar.matches('.hidden')
-        && app.selectionPosition.textContent === '5 of 5'
+        && ${selectionControl('position')}.textContent === '5 of 5'
         && !${rowOf('D4')}.classList.contains('dim');`,
       );
-      await run(bob, `app.selectionClose.click(); return true;`);
+      await run(bob, `${selectionControl('close')}.click(); return true;`);
       await wait(bob, `return app.selection === null && app.pops === 0;`);
       await run(
         bob,
@@ -1002,7 +1008,12 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     await wait(bob, `return app.selection === null && app.pops === 0;`);
   });
 
-  await t.test('phone tap, long press and back', async () => {
+  await t.test('phone tap, long press and back', async (phone) => {
+    phone.after(async () => {
+      const off = { enabled: false };
+      await browser.request('Emulation.setTouchEmulationEnabled', off, bob);
+      await resize(bob, DESKTOP);
+    });
     await resize(bob, PHONE, true);
     const enable = { enabled: true, maxTouchPoints: 1 };
     await browser.request('Emulation.setTouchEmulationEnabled', enable, bob);
@@ -1043,6 +1054,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     );
     await run(bob, `history.back();`);
     await wait(bob, `return app.selection === null && app.chat === 'general';`);
+    await new Promise((resolve) => setTimeout(resolve, MULTI_CLICK_RESET_MS));
     const before = await centerOf(bob, 'B1');
     await tap(bob, before);
     await tap(bob, before);
@@ -1069,16 +1081,13 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
     );
     await run(bob, `history.back();`);
     await wait(bob, `return app.selection === null;`);
-    const off = { enabled: false };
-    await browser.request('Emulation.setTouchEmulationEnabled', off, bob);
-    await resize(bob, DESKTOP);
   });
 
   await t.test('article comments have their own thread selection', async () => {
     await run(
       bob,
-      `app.feedNameInput.value = '📣 news';
-      app.addChannel('feed', app.feedNameInput);
+      `document.getElementById("feed-name-input").value = '📣 news';
+      document.getElementById("feed-form").requestSubmit();
       app.messageInput.value = 'Title\\nbody';
       await app.sendMessage();
       return true;`,
@@ -1139,7 +1148,7 @@ test('Thread colors and replies in Chrome', { timeout: 120000 }, async (t) => {
       return [
         article.matches('.dim, .inside'),
         ${rowOf('R3')}.classList.contains('dim'),
-        app.selectionPosition.textContent,
+        ${selectionControl('position')}.textContent,
       ];`,
     );
     assert.deepEqual(shown, [false, true, '1 of 2']);

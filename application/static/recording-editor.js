@@ -1,5 +1,5 @@
 import { askConfirm } from './confirm-dialog.js';
-import { cloneTemplate } from './view.js';
+import { createEditorView, CLOSE } from './recording-editor-view.js';
 import { createIcon } from './icons.js';
 import {
   initialEdit,
@@ -30,6 +30,7 @@ import { findSilentCuts } from './video-edit-silence.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
 import { sizeText } from './recording-files.js';
+import { optionOf } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
 
@@ -91,8 +92,8 @@ class RecordingEditor {
   constructor(entry, hooks) {
     this.entry = entry;
     this.hooks = hooks;
-    const template = document.getElementById('recording-editor-template');
-    this.dialog = cloneTemplate(template, 'dialog');
+    this.view = createEditorView();
+    this.dialog = this.view.dialog;
     this.video = this.dialog.querySelector('video');
     this.player = new PartPlayer(this.video, hooks.source);
     this.fields = new Map();
@@ -131,8 +132,7 @@ class RecordingEditor {
   }
 
   open() {
-    document.body.append(this.dialog);
-    this.dialog.showModal();
+    this.view.open();
     this.load();
   }
 
@@ -203,9 +203,8 @@ class RecordingEditor {
   }
 
   bind() {
-    const { nodes, dialog } = this;
+    const { nodes, view } = this;
     const actions = {
-      close: () => this.requestClose(),
       retry: () => this.retry(),
       play: () => this.play(),
       'new-cut': () => this.newCut(),
@@ -250,20 +249,13 @@ class RecordingEditor {
     }
     const sources = this.hooks.library();
     nodes['library-source'].replaceChildren(
-      ...sources.map(({ id, name }) => {
-        const option = document.createElement('option');
-        option.value = id;
-        option.textContent = name;
-        return option;
-      }),
+      ...sources.map(({ id, name }) => optionOf(id, name)),
     );
     nodes['add-recording'].disabled = !sources.length;
     for (const name of HANDLES) this.bindHandle(name);
     this.bindTabs();
-    dialog.addEventListener('keydown', (event) => event.stopPropagation());
-    dialog.addEventListener('cancel', (event) => {
-      event.preventDefault();
-      this.requestClose();
+    view.addEventListener(CLOSE, () => this.requestClose(), {
+      signal: this.lifetime.signal,
     });
     window.addEventListener(
       'beforeunload',
@@ -1110,8 +1102,7 @@ class RecordingEditor {
   close() {
     this.lifetime.abort();
     this.player.clear();
-    this.dialog.close();
-    this.dialog.remove();
+    this.view.close();
   }
 }
 

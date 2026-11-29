@@ -6,13 +6,17 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, MEDIA_FLAGS, launch, startCallServer } = harness;
+const {
+  ORIGIN,
+  launch,
+  startCallServer,
+  front,
+  CALL_FLAGS,
+  READY_SW: READY,
+  JOIN,
+  JOINED,
+} = harness;
 
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
-const READY = `return app.connected && navigator.serviceWorker.controller &&
-  app.mesh.peers.has(app.peerId);`;
 const GENERAL = JSON.stringify('general');
 const SETTINGS_KEY = 'xxii:settings';
 
@@ -92,11 +96,6 @@ const createPeer = async (t, browser, options = {}) => {
   return { browserContextId, open, away, tabs };
 };
 
-const front = async (browser, session) => {
-  await browser.request('Page.bringToFront', {}, session);
-  await harness.run(browser, session, 'app.render(); return true;');
-};
-
 const settingsOf = (browser, session) =>
   harness.run(
     browser,
@@ -113,7 +112,7 @@ const rowText = (name) => `${switchOf(name)}.closest('.row')
 
 test('notification settings', { timeout: 240000 }, async (t) => {
   await startCallServer(t);
-  const browser = await launch(t, FLAGS);
+  const browser = await launch(t, CALL_FLAGS);
   const peer = await createPeer(t, browser);
   const id = peer.browserContextId;
   const session = await peer.open();
@@ -189,6 +188,92 @@ test('notification settings', { timeout: 240000 }, async (t) => {
       `return ${rowText('notifyDirect')} === 'Needs the browser permission';`,
     );
   });
+
+  await t.test(
+    'reconnecting keeps controls and retires old callbacks',
+    async () => {
+      const behavior = await run(`
+      const page = document.createElement('xxii-settings-notifications');
+      const settings = { ...app.settings.appearance.settings, ringVolume: 70 };
+      page.settings = settings;
+      const permissions = navigator.permissions;
+      const original = {
+        query: permissions.query,
+        request: Notification.requestPermission,
+        audio: window.AudioContext,
+      };
+      const retired = new EventTarget();
+      const active = new EventTarget();
+      let resolveQuery;
+      let resolveRequest;
+      let rejectSound;
+      permissions.query = () => new Promise((resolve) => {
+        resolveQuery = resolve;
+      });
+      Notification.requestPermission = () => new Promise((resolve) => {
+        resolveRequest = resolve;
+      });
+      window.AudioContext = class {
+        state = 'closed';
+        resume() {
+          return new Promise((resolve, reject) => { rejectSound = reject; });
+        }
+      };
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+      let painted = 0;
+      const paint = page.refreshPermission.bind(page);
+      page.refreshPermission = () => { painted++; paint(); };
+      const changes = [];
+      page.addEventListener('xxii-notifications-change', (event) => {
+        changes.push(event.detail);
+      });
+      try {
+        document.body.append(page);
+        const volume = page.querySelector('[data-notify=ringVolume]');
+        const sliderRow = volume.closest('.row');
+        const preview = sliderRow.querySelector('button');
+        const warning = sliderRow.querySelector('.saved');
+        page.querySelector('[data-group=permission] button').click();
+        preview.click();
+        page.remove();
+        page.settings = { ...settings, ringVolume: 90 };
+        permissions.query = () => Promise.resolve(active);
+        document.body.append(page);
+        await tick();
+        const before = painted;
+        resolveQuery(retired);
+        resolveRequest('default');
+        rejectSound(new Error('Audio unavailable'));
+        await tick();
+        retired.dispatchEvent(new Event('change'));
+        const ignored = painted === before && warning.textContent === '';
+        const nextVolume = page.querySelector('[data-notify=ringVolume]');
+        const stable = volume === nextVolume;
+        const latest = volume.value;
+        active.dispatchEvent(new Event('change'));
+        const current = painted === before + 1;
+        volume.value = '60';
+        volume.dispatchEvent(new Event('input', { bubbles: true }));
+        page.remove();
+        active.dispatchEvent(new Event('change'));
+        const cleaned = painted === before + 1;
+        return { ignored, stable, latest, current, cleaned, changes };
+      } finally {
+        page.remove();
+        permissions.query = original.query;
+        Notification.requestPermission = original.request;
+        window.AudioContext = original.audio;
+      }`);
+      assert.deepEqual(behavior, {
+        ignored: true,
+        stable: true,
+        latest: '90',
+        current: true,
+        cleaned: true,
+        changes: [{ name: 'ringVolume', value: 60 }],
+      });
+    },
+  );
 
   await t.test('turning a row on and allow ask for permission', async () => {
     const asked = () => run('return window.__spy.asked;');
@@ -323,7 +408,7 @@ test(
   },
   async (t) => {
     await startCallServer(t);
-    const browser = await launch(t, FLAGS);
+    const browser = await launch(t, CALL_FLAGS);
     const peer = await createPeer(t, browser);
     await setPermission(browser, peer.browserContextId, 'granted');
     const session = await peer.open();
@@ -368,7 +453,7 @@ test(
   },
   async (t) => {
     await startCallServer(t);
-    const browser = await launch(t, FLAGS);
+    const browser = await launch(t, CALL_FLAGS);
     const ann = await createPeer(t, browser);
     const bob = await createPeer(t, browser);
     await setPermission(browser, ann.browserContextId, 'granted');
@@ -589,15 +674,6 @@ test(
   },
 );
 
-const JOIN = `const button = document.querySelector(
-  '#prejoin [data-action=join]');
-  if (!button) throw new Error('no join');
-  button.click();
-  return true;`;
-const JOINED = `const phase = app.callSession ? app.callSession.phase : '';
-  if (phase !== 'joined') throw new Error(phase);
-  return true;`;
-
 test(
   'join and leave toasts follow the setting',
   {
@@ -605,7 +681,7 @@ test(
   },
   async (t) => {
     await startCallServer(t);
-    const browser = await launch(t, FLAGS);
+    const browser = await launch(t, CALL_FLAGS);
     const waitFront = async (session, body, ms = 20000) => {
       const deadline = Date.now() + ms;
       while (Date.now() < deadline) {

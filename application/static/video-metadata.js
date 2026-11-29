@@ -1,6 +1,7 @@
 import { timeFromInput, timeInputOf } from './recording-edit-logic.js';
 import { timeText } from './recording-files.js';
-import { button, element, openCollection } from './collection-dialog.js';
+import { openCollection } from './collection-dialog.js';
+import { button, element, isText } from './view.js';
 
 const MAX_DETAILS = 64 * 1024;
 const MAX_CHAPTERS = 100;
@@ -12,8 +13,6 @@ const encoder = new TextEncoder();
 
 const isTime = (time) =>
   Number.isSafeInteger(time) && time >= 0 && time <= MAX_TIME;
-
-const isText = (text, size) => typeof text === 'string' && text.length <= size;
 
 const cleanTracks = ({ chapters = [], cues = [] }) => {
   if (!Array.isArray(chapters) || !Array.isArray(cues)) return null;

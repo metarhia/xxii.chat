@@ -2,7 +2,11 @@ import { generateUUID } from './metautil.js';
 import { MAX_ENABLED, DEFAULT_BITRATE } from './whip.js';
 import { WhipStream, problemOf, destinationOf } from './whip.js';
 import { STORAGE_KEY, DESTINATIONS_EVENT } from './whip.js';
-import { readDestinations, writeDestinations } from './whip.js';
+import {
+  readDestinations,
+  sameDestinations,
+  saveDestinations,
+} from './whip.js';
 import { createDestinationRow, fillEditor } from './stream-panel.js';
 import { readEditor } from './stream-panel.js';
 
@@ -28,7 +32,9 @@ class Streaming {
   #isDisposed = false;
   #reload = () => {
     if (this.isActive || this.#isDisposed) return;
-    this.destinations = readDestinations();
+    const destinations = readDestinations();
+    if (sameDestinations(this.destinations, destinations)) return;
+    this.destinations = destinations;
     this.#stage.recording?.paint();
   };
   #onStorage = ({ key }) => {
@@ -217,8 +223,9 @@ class Streaming {
   }
 
   #save(destinations) {
-    const isSaved = writeDestinations(destinations);
+    const previous = this.destinations;
     this.destinations = destinations;
+    const isSaved = saveDestinations(previous, destinations);
     if (!isSaved) this.#notice = 'Could not save destinations in this browser';
   }
 

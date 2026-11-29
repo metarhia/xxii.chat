@@ -1,5 +1,5 @@
 import { isHashObject } from './metautil.js';
-import { readJson, writeJson } from './view.js';
+import { readJson, writeJson, textOf } from './view.js';
 
 const ICE_KEY = 'xxii:ice';
 const PUBLIC_STUN = [
@@ -24,8 +24,6 @@ const iceDefaults = () => ({
   forceRelay: false,
   servers: [],
 });
-
-const textOf = (value) => (typeof value === 'string' ? value : '');
 
 const iceRecord = (server) => {
   if (!server || typeof server !== 'object') return null;

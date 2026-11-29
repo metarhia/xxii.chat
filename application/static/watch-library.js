@@ -1,8 +1,7 @@
-import { readMap, writeMap } from './view.js';
+import { readMap, writeMap, button, element } from './view.js';
 import { readShare, shareUrlOf } from './video-pieces.js';
 import { timeText } from './recording-files.js';
-import { button, element, openCollection } from './collection-dialog.js';
-import { filteredCollection } from './collection-dialog.js';
+import { openCollection, filteredCollection } from './collection-dialog.js';
 
 const HISTORY = 'xxii:video-history';
 const PLAYLISTS = 'xxii:video-playlists';

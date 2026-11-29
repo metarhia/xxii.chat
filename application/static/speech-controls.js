@@ -4,8 +4,7 @@ import {
   preferredSpeechLanguages,
 } from './speech.js';
 import { transcribe, transcriptResult, transcriptFailure } from './speech.js';
-import { button, element } from './collection-dialog.js';
-import { optionOf } from './view.js';
+import { button, element, optionOf } from './view.js';
 
 const COMMON_LANGUAGES = [
   'ar-SA',

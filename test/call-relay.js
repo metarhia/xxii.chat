@@ -5,9 +5,8 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 
-const FLAGS = harness.MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
+const { CALL_FLAGS } = harness;
+
 const JOIN = '#prejoin [data-action=join]';
 const SOUND = '#call-view [data-action=enable-sound]';
 const CAMERA = 'camera';
@@ -281,7 +280,7 @@ test(
   { timeout: 180000 },
   async (t) => {
     await harness.startCallServer(t);
-    const browser = await harness.launch(t, FLAGS);
+    const browser = await harness.launch(t, CALL_FLAGS);
     const c = await openPerson(t, browser, 'Casey');
     const first = await openPerson(t, browser, 'Ada');
     const second = await openPerson(t, browser, 'Bea');
@@ -417,7 +416,7 @@ test(
   { timeout: 90000 },
   async (t) => {
     await harness.startCallServer(t);
-    const browser = await harness.launch(t, FLAGS);
+    const browser = await harness.launch(t, CALL_FLAGS);
     const c = await openPerson(t, browser, 'Casey');
     const first = await openPerson(t, browser, 'Ada');
     const second = await openPerson(t, browser, 'Bea');

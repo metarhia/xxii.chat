@@ -4,13 +4,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { setTimeout: delay } = require('node:timers/promises');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startServer, stopServer } = harness;
+const { MEDIA_FLAGS, ORIGIN, launch } = harness;
 
 const page = () =>
   new Promise((resolve) => {
@@ -79,10 +76,7 @@ test('fake media devices in Chrome', { timeout: 60000 }, async (t) => {
 });
 
 test('network settings for ICE servers', { timeout: 120000 }, async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath);
-  t.after(() => stopServer(server));
+  await harness.startCallServer(t);
   const browser = await launch(t);
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body) => harness.wait(browser, session, body);

@@ -1,3 +1,5 @@
+import { isText } from './view.js';
+
 const FOLDERS_KEY = 'xxii:folders';
 const ID_LENGTH = 128;
 const NAME_LENGTH = 256;
@@ -6,9 +8,6 @@ const MAX_FOLDERS = 1000;
 const MAX_ENTRIES = 10000;
 
 const byName = (a, b) => a.name.localeCompare(b.name);
-
-const isText = (value, limit) =>
-  typeof value === 'string' && value.length <= limit;
 
 const isId = (value) => isText(value, ID_LENGTH) && value !== '';
 
@@ -259,6 +258,4 @@ class Folders {
   }
 }
 
-export { FOLDERS_KEY, Folders, parseStore, treeOf, removeFolder, ownFolders };
-export { mergeStores };
-export { isInLoop };
+export { FOLDERS_KEY, Folders, parseStore, treeOf, isId };

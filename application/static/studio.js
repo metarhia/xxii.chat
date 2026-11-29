@@ -1,6 +1,5 @@
 import { generateUUID } from './metautil.js';
-import { createButton, defaultsOf, paintSceneFields } from './record-panel.js';
-import { valueOf } from './record-panel.js';
+import { defaultsOf, valueOf } from './record-panel.js';
 import { builtInScenes, scenesOf, sceneOf, brandOf } from './studio-layout.js';
 import { brandFont, countdownUntil, fadeAlpha } from './studio-layout.js';
 import { DEFAULT_MUSIC_VOLUME, TRANSITIONS } from './studio-layout.js';
@@ -8,25 +7,12 @@ import { OVERLAYS } from './studio-layout.js';
 import { textsOf, overlayOpacity, commentText } from './studio-layout.js';
 import { StudioClip } from './studio-clip.js';
 import { countOf } from './layout.js';
-import { labeled } from './view.js';
 import { groupOf, SCENES, BRAND, MUSIC, TEXTS } from './studio-storage.js';
 import { readJSON, writeJSON, readAssets } from './studio-storage.js';
 import { readAsset } from './studio-storage.js';
 import { withStudioDirectory, addAsset } from './studio-storage.js';
 import { deleteAsset } from './studio-storage.js';
-import { createDestinationControls } from './stream-panel.js';
-import { createSideBar, createSideBody } from './call-side.js';
-import { createSceneControls, createSceneEditor } from './studio-panel.js';
-import { createBrandControls, createAssetControls } from './studio-panel.js';
-import { createSceneRow, createAssetRow, paintValues } from './studio-panel.js';
-import { createTextControls, createBannerRow } from './studio-panel.js';
-import { createLowerThird } from './studio-panel.js';
-import { paintOptions, paintList } from './studio-panel.js';
-
-const STAGES = [
-  { label: 'On stage', onStage: true },
-  { label: 'Backstage', onStage: false },
-];
+import { isLowerThirdEligible } from './studio-view.js';
 
 const BRAND_FIELDS = {
   accent: 'accent',
@@ -36,97 +22,7 @@ const BRAND_FIELDS = {
   font: 'font',
 };
 
-const isLowerThirdEligible = (person) =>
-  Boolean(person) && person.stage !== false && !person.optOut;
-
 const LOGO_FIELDS = { logoAsset: 'asset', corner: 'corner', size: 'size' };
-
-const stageMove = (person) =>
-  person.stage === false
-    ? { action: 'move-to-stage', label: 'Move to stage' }
-    : { action: 'move-to-backstage', label: 'Move to backstage' };
-
-const createStageLists = (people, createRow) =>
-  STAGES.map(({ label, onStage }) => {
-    const section = document.createElement('section');
-    section.className = 'call-stage-group';
-    const title = document.createElement('h3');
-    title.textContent = label;
-    const list = document.createElement('ul');
-    list.className = 'call-roster';
-    const members = people.filter(
-      (person) => (person.stage !== false) === onStage,
-    );
-    list.append(...members.map(createRow));
-    section.append(title, list);
-    return section;
-  });
-
-const createSwitch = (name, label) => {
-  const input = document.createElement('input');
-  input.type = 'checkbox';
-  input.dataset.studio = name;
-  input.setAttribute('role', 'switch');
-  return labeled(input, label);
-};
-
-const createRow = (person, isAdmin) => {
-  const row = document.createElement('li');
-  row.dataset.endpoint = person.endpoint;
-  const name = document.createElement('span');
-  name.textContent = person.nick || person.endpoint;
-  row.append(name);
-  if (isAdmin) {
-    const { action, label } = stageMove(person);
-    const move = createButton(action, label);
-    move.setAttribute('aria-label', `${label} (${name.textContent})`);
-    row.append(move);
-  }
-  if (isLowerThirdEligible(person)) {
-    const lowerThird = createLowerThird(person);
-    lowerThird.setAttribute('aria-label', `Lower third (${name.textContent})`);
-    row.append(lowerThird);
-  }
-  return row;
-};
-
-const createStudioPanel = () => {
-  const panel = document.createElement('aside');
-  panel.className = 'call-studio';
-  panel.setAttribute('aria-label', 'Studio');
-  const preview = document.createElement('div');
-  preview.className = 'studio-preview';
-  const note = document.createElement('p');
-  note.className = 'call-note studio-note';
-  note.setAttribute('role', 'status');
-  const status = document.createElement('p');
-  status.className = 'call-note studio-status';
-  status.setAttribute('role', 'status');
-  const permission = document.createElement('p');
-  permission.className = 'studio-permission';
-  permission.textContent = 'Only hosts can move people';
-  const stageLists = document.createElement('div');
-  stageLists.className = 'studio-stage-lists';
-  const live = createButton('go-live', 'Go live');
-  live.classList.add('stream-live');
-  const body = createSideBody(
-    createSwitch('enabled', 'Enable Studio'),
-    preview,
-    note,
-    status,
-    createDestinationControls(),
-    createSceneControls(),
-    createSceneEditor(),
-    createSwitch('join-backstage', 'New people go backstage'),
-    permission,
-    stageLists,
-    createTextControls(),
-    createBrandControls(),
-    createAssetControls(),
-  );
-  panel.append(body, createSideBar(live));
-  return panel;
-};
 
 const volumeOf = (value) => countOf(value, 0, 100, DEFAULT_MUSIC_VOLUME);
 
@@ -185,30 +81,6 @@ const brandWithAssets = (brand, assets) => ({
     ...brand.logo,
     asset: availableAsset(assets, brand.logo.asset, 'image'),
   },
-});
-
-const sceneValues = (draft) => ({
-  name: draft.name,
-  type: draft.type,
-  text: draft.text,
-  minutes: draft.minutes,
-  color: draft.background.color,
-  image: draft.background.image,
-  music: draft.music,
-  ...Object.fromEntries(
-    OVERLAYS.map((name) => [name, draft.overlays.includes(name)]),
-  ),
-});
-
-const brandValues = (brand) => ({
-  accent: brand.accent,
-  brandText: brand.text,
-  chip: brand.chip,
-  chipStyle: brand.chipStyle,
-  font: brand.font,
-  logoAsset: brand.logo.asset,
-  corner: brand.logo.corner,
-  size: brand.logo.size,
 });
 
 const editScene = (draft, control) => {
@@ -830,124 +702,48 @@ class Studio {
     this.paint();
   }
 
-  #paintControls(panel, people) {
-    const { transition, active, scenes } = this.#settings;
-    const notice = panel.querySelector('.studio-status');
-    notice.textContent = this.#notice;
-    panel.querySelector('[data-studio="enabled"]').disabled = !active;
-    const assets = this.#assets;
-    const assetKey = JSON.stringify([...assets.values()]);
-    const sceneKey = JSON.stringify(scenes.map(({ id, name }) => [id, name]));
-    paintOptions(panel, assets, assetKey);
-    paintList(panel, 'scenes', sceneKey, scenes, createSceneRow);
-    const switches = panel.querySelectorAll(
-      '[data-studio-action="switch-scene"]',
-    );
-    for (const button of switches) {
-      button.setAttribute('aria-pressed', `${button.dataset.id === active}`);
-    }
-    paintList(panel, 'assets', assetKey, [...assets.values()], createAssetRow);
-    paintValues(panel, { transition, musicVolume: this.#volume });
-    paintValues(panel, brandValues(this.#brand));
-    this.#paintTexts(panel);
-    for (const button of panel.querySelectorAll(
-      '[data-studio-list="assets"] button',
-    )) {
-      const active = this.#clip?.checksum === button.dataset.id;
-      const action = button.dataset.studioAction;
-      if (action === 'stop-clip') button.disabled = !active;
-      if (action === 'play-full' || action === 'play-tile') {
-        button.disabled = !this.enabled;
-        const mode = action === 'play-full' ? 'full' : 'tile';
-        button.setAttribute(
-          'aria-pressed',
-          `${active && this.#clip.mode === mode}`,
-        );
-      }
-    }
-    const box = panel.querySelector('[data-studio-section="editor"]');
-    const draft = this.#draft;
-    box.hidden = !draft;
-    if (!draft) return;
-    paintValues(box, sceneValues(draft));
-    box.querySelector('[data-studio="minutes"]').closest('label').hidden =
-      draft.type !== 'countdown';
-    box.querySelector('[data-studio="text"]').closest('label').hidden =
-      draft.type === 'live';
-    box.querySelector('[data-studio-action="delete-scene"]').hidden =
-      this.#isNew;
-    const endpoint = this.stage.session?.endpoint;
-    const others = people.filter((person) => person.endpoint !== endpoint);
-    paintSceneFields(box, draft.program, others);
-  }
-
-  #paintTexts(panel) {
-    const { banners, ticker } = this.#texts;
-    paintList(
-      panel,
-      'banners',
-      JSON.stringify(banners),
-      banners,
-      createBannerRow,
-    );
-    paintValues(panel, { tickerText: ticker });
-    const editor = panel.querySelector('[data-studio-section="banner-editor"]');
-    editor.hidden = !this.#bannerDraft;
-    if (this.#bannerDraft) {
-      paintValues(editor, { bannerText: this.#bannerDraft.text });
-    }
-    for (const button of panel.querySelectorAll(
-      '[data-studio-action="show-banner"]',
-    )) {
-      const shown = this.#selected('banner') === button.dataset.id;
-      const label = shown ? 'Hide' : 'Show';
-      const text = banners.find(({ id }) => id === button.dataset.id).text;
-      button.textContent = label;
-      button.setAttribute('aria-label', `${label} banner: ${text}`);
-      button.setAttribute('aria-pressed', `${shown}`);
-      button.disabled = !this.enabled;
-    }
-  }
-
   paint() {
     if (this.#disposed) return;
     const { stage, enabled } = this;
     const panel = stage.host?.querySelector('.call-studio');
     if (!panel) return;
-    panel.querySelector('[data-studio="enabled"]').checked = enabled;
-    const join = panel.querySelector('[data-studio="join-backstage"]');
     const { isAdmin, people, joinBackstage } = stage;
-    if (stage.programPanel === 'studio') {
-      this.#load();
-      this.#paintControls(panel, people);
-      stage.streaming?.paint(panel);
-    }
-    join.checked = joinBackstage;
-    join.closest('label').hidden = !isAdmin;
-    panel.querySelector('.studio-permission').hidden = isAdmin;
-    const lists = panel.querySelector('.studio-stage-lists');
-    const key = JSON.stringify([
+    const shown = stage.programPanel === 'studio';
+    if (shown) this.#load();
+    const controls = shown
+      ? {
+          settings: this.#settings,
+          assets: this.#assets,
+          notice: this.#notice,
+          clip: this.#clip && {
+            checksum: this.#clip.checksum,
+            mode: this.#clip.mode,
+          },
+          brand: this.#brand,
+          draft: this.#draft,
+          isNew: this.#isNew,
+          volume: this.#volume,
+          endpoint: stage.session?.endpoint,
+          texts: this.#texts,
+          bannerDraft: this.#bannerDraft,
+          shownBanner: this.#selected('banner'),
+        }
+      : null;
+    panel.render({
+      enabled,
       isAdmin,
-      people.map(({ endpoint, nick, stage, optOut }) => ({
-        endpoint,
-        nick,
-        stage,
-        optOut,
-      })),
-    ]);
-    if (lists.dataset.key !== key) {
-      lists.dataset.key = key;
-      const row = (person) => createRow(person, isAdmin);
-      lists.replaceChildren(...createStageLists(people, row));
-    }
-    for (const button of lists.querySelectorAll(
-      '[data-studio-action="lower-third"]',
-    )) {
-      const selected = this.#selected('lowerThird') === button.dataset.id;
-      button.setAttribute('aria-pressed', `${selected}`);
-      button.disabled = !enabled;
-    }
+      people,
+      joinBackstage,
+      lowerThird: this.#selected('lowerThird'),
+      controls,
+    });
+    if (shown) stage.streaming?.paint(panel);
   }
 }
 
-export { createStageLists, createStudioPanel, stageMove, Studio };
+export {
+  createStageLists,
+  createStudioPanel,
+  stageMove,
+} from './studio-view.js';
+export { Studio };

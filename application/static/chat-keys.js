@@ -27,4 +27,4 @@ const isApple = () => {
 const localKeys = (keys, apple = isApple()) =>
   apple ? keys.replaceAll('Ctrl', '⌘') : keys;
 
-export { CHAT_SHORTCUTS, isApple, localKeys };
+export { CHAT_SHORTCUTS, localKeys };

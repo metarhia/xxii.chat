@@ -1603,6 +1603,10 @@ svg {
   text-align: center;
 }
 
+xxii-chat-composer {
+  display: contents;
+}
+
 .composer {
   display: flex;
   flex: none;
@@ -3884,10 +3888,6 @@ svg {
   max-width: 100%;
 }
 
-.link-btn.recording .rec-dot {
-  color: var(--offline);
-}
-
 .call-lobby,
 .lobby-row,
 .knock-actions {
@@ -4579,10 +4579,6 @@ svg {
   color: var(--text);
 }
 
-.call-control.recording .rec-dot {
-  color: inherit;
-}
-
 .call-badge {
   position: absolute;
   top: 2px;
@@ -4721,10 +4717,6 @@ button.call-hand-badge:hover {
     opacity: 0;
     transform: translate(-50%, -160px);
   }
-}
-
-.call-pip-note:empty {
-  display: none;
 }
 
 .call-keys {
@@ -6059,6 +6051,7 @@ select:not([multiple], [size]):dir(rtl) {
 }
 
 .circle-note {
+  display: block;
   margin-block: 4px;
 }
 

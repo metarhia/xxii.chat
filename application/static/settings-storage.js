@@ -3,7 +3,7 @@ import { sharesOf, usageText, partTexts, partsText } from './storage-usage.js';
 import { sizeText } from './recording-files.js';
 import { askConfirm } from './confirm-dialog.js';
 import { createRow, createSwitch } from './settings-rows.js';
-import { plural } from './view.js';
+import { plural, element as create, button as createButton } from './view.js';
 
 const COUNTING = 'counting…';
 const UNAVAILABLE = 'Storage usage is unavailable in this browser';
@@ -26,18 +26,13 @@ const RESET_KEPT_TEXT =
   'Your nick, peer id, drafts, read marks, folders, and streaming ' +
   'destinations stay.';
 
-const create = (tag, className = '', text = '') => {
-  const element = document.createElement(tag);
-  element.className = className;
-  element.textContent = text;
-  return element;
-};
-
-const createButton = (text) => {
-  const button = create('button', 'link-btn', text);
-  button.type = 'button';
-  return button;
-};
+const template = document.createElement('template');
+template.innerHTML = `
+  <h3 class="settings-group">USAGE</h3>
+  <div class="settings-rows" data-group="usage"></div>
+  <h3 class="settings-group">DANGER ZONE</h3>
+  <div class="settings-rows danger-zone" data-group="danger"></div>
+`;
 
 const createBar = () => {
   const bar = create('div', 'usage-bar');
@@ -89,17 +84,60 @@ const dialogOf = (kind, { count, bytes, isOffline }) => {
   };
 };
 
-class StoragePage {
-  constructor(root, hooks) {
-    this.hooks = hooks;
-    this.page = root.querySelector('[data-page="storage"]');
-    this.walk = null;
-    this.isCounting = false;
-    this.isPersisted = false;
-    this.isDeclined = false;
-    this.estimate = null;
-    this.sizes = null;
-    this.count = 0;
+class StoragePage extends globalThis.HTMLElement {
+  #hooks = null;
+  #lifetime = null;
+  #walk = null;
+  #visible = false;
+  #pending = '';
+  isCounting = false;
+  isPersisted = false;
+  isDeclined = false;
+  estimate = null;
+  sizes = null;
+  count = 0;
+  usage = null;
+
+  set hooks(hooks) {
+    this.#hooks = hooks;
+    this.paint();
+    this.#start();
+  }
+
+  set visible(isVisible) {
+    this.#visible = isVisible;
+    if (isVisible) this.#start();
+    else this.#stop();
+  }
+
+  get isActive() {
+    return this.#walk !== null;
+  }
+
+  connectedCallback() {
+    if (this.#lifetime) return;
+    if (!this.usage) this.#mount();
+    this.#lifetime = new AbortController();
+    const { signal } = this.#lifetime;
+    this.keep.addEventListener('change', () => this.#persist(signal), {
+      signal,
+    });
+    for (const kind in this.buttons) {
+      const action = () => this.#confirm(kind, signal);
+      this.buttons[kind].addEventListener('click', action, { signal });
+    }
+    this.paint();
+    this.#start();
+  }
+
+  disconnectedCallback() {
+    this.#lifetime?.abort();
+    this.#lifetime = null;
+    this.#stop();
+  }
+
+  #mount() {
+    this.append(template.content.cloneNode(true));
     this.usage = createUsage();
     this.keep = createSwitch('keep');
     this.keepRow = createRow(
@@ -129,97 +167,106 @@ class StoragePage {
         this.buttons.reset,
       ),
     };
-    this.page
-      .querySelector('[data-group="usage"]')
-      .append(this.usage.box, this.keepRow);
-    this.page
-      .querySelector('[data-group="danger"]')
-      .append(this.rows.clear, this.rows.delete, this.rows.reset);
-    this.keep.onchange = () => this.persist();
-    for (const kind in this.buttons) {
-      this.buttons[kind].onclick = () => this.confirm(kind);
+    this.querySelector('[data-group="usage"]').append(
+      this.usage.box,
+      this.keepRow,
+    );
+    this.querySelector('[data-group="danger"]').append(
+      this.rows.clear,
+      this.rows.delete,
+      this.rows.reset,
+    );
+  }
+
+  #start() {
+    if (!this.#visible || !this.#hooks || !this.#lifetime || this.isActive) {
+      return;
     }
-    this.paint();
+    this.#measure();
   }
 
-  get isActive() {
-    return this.walk !== null;
-  }
-
-  watch(isOn) {
-    if (!isOn) return void this.stop();
-    if (this.isActive) return;
-    this.measure();
-    this.refreshPersisted();
-  }
-
-  stop() {
-    this.walk?.abort();
-    this.walk = null;
+  #stop() {
+    this.#walk?.abort();
+    this.#walk = null;
     this.isCounting = false;
   }
 
-  async measure() {
-    this.walk?.abort();
-    const walk = new AbortController();
-    this.walk = walk;
+  async #measure() {
+    this.#walk?.abort();
+    this.#walk = new AbortController();
+    const { signal } = this.#walk;
     this.isCounting = true;
     this.paint();
     const storage = globalThis.navigator?.storage;
-    const counting = this.hooks.countRecordings().catch(() => 0);
-    this.estimate = await estimate(storage);
-    if (walk.signal.aborted) return;
+    const counting = this.#hooks.countRecordings().catch(() => 0);
+    this.#refreshPersisted(signal);
+    const sizeEstimate = await estimate(storage);
+    if (signal.aborted) return;
+    this.estimate = sizeEstimate;
     this.paint();
-    const sizes = await measure(storage, walk.signal);
+    const sizes = await measure(storage, signal);
     const count = await counting;
-    if (walk.signal.aborted) return;
+    if (signal.aborted) return;
     this.sizes = sizes;
     this.count = count;
     this.isCounting = false;
     this.paint();
   }
 
-  async refreshPersisted() {
+  async #refreshPersisted(signal) {
     const storage = globalThis.navigator?.storage;
+    let persisted;
     try {
-      this.isPersisted = await storage.persisted();
+      persisted = await storage.persisted();
     } catch {
-      this.isPersisted = false;
+      persisted = false;
     }
+    if (signal.aborted) return;
+    this.isPersisted = persisted;
     this.paint();
   }
 
-  async persist() {
+  async #persist(signal) {
     const storage = globalThis.navigator?.storage;
     this.isDeclined = false;
     if (this.keep.checked) {
+      let persisted;
       try {
-        this.isPersisted = await storage.persist();
+        persisted = await storage.persist();
       } catch {
-        this.isPersisted = false;
+        persisted = false;
       }
-      this.isDeclined = !this.isPersisted;
+      if (signal.aborted) return;
+      this.isPersisted = persisted;
+      this.isDeclined = !persisted;
     }
     this.paint();
   }
 
-  context() {
+  #context() {
     const bytes = this.sizes?.recordings ?? 0;
     const { count } = this;
-    return { count, bytes, isOffline: this.hooks.isOffline() };
+    return { count, bytes, isOffline: this.#hooks.isOffline() };
   }
 
-  async confirm(kind) {
-    if (kind === 'delete' && this.hooks.isRecording()) return;
+  async #confirm(kind, signal) {
+    if (!this.#hooks || this.#pending) return;
+    if (kind === 'delete' && this.#hooks.isRecording()) return;
     const button = this.buttons[kind];
-    const isConfirmed = await askConfirm(dialogOf(kind, this.context()));
-    if (!isConfirmed) return void button.focus();
-    button.disabled = true;
+    this.#pending = kind;
+    let confirmed;
     try {
-      await this.hooks[kind]();
+      const answer = await askConfirm(dialogOf(kind, this.#context()));
+      if (signal.aborted) return;
+      confirmed = answer;
+      if (!confirmed) return;
+      button.disabled = true;
+      await this.#hooks[kind]();
     } finally {
-      if (this.isActive) this.measure();
-      this.paint();
+      this.#pending = '';
+      if (confirmed && this.isActive) this.#measure();
+      else this.paint();
+      if (confirmed === false) button.focus();
     }
   }
 
@@ -260,24 +307,26 @@ class StoragePage {
   }
 
   paintDanger() {
-    const isRecording = this.hooks.isRecording();
+    const isRecording = this.#hooks.isRecording();
     const note = this.rows.delete.querySelector('.row-note');
     const button = this.buttons.delete;
     const bytes = this.sizes?.recordings ?? 0;
     if (this.isCounting && this.sizes === null) note.textContent = COUNTING;
     else if (this.count === 0) note.textContent = NO_RECORDINGS;
     else note.textContent = `${recordingsText(this.count)}, ${sizeText(bytes)}`;
-    button.disabled = isRecording || this.count === 0;
+    const isDeleting = this.#pending === 'delete';
+    button.disabled = isDeleting || isRecording || this.count === 0;
     button.title = isRecording ? BUSY_TITLE : '';
-    this.buttons.clear.disabled = false;
-    this.buttons.reset.disabled = false;
+    this.buttons.clear.disabled = this.#pending === 'clear';
+    this.buttons.reset.disabled = this.#pending === 'reset';
   }
 
   paint() {
+    if (!this.#hooks || !this.#lifetime) return;
     this.paintUsage();
     this.paintKeep();
     this.paintDanger();
   }
 }
 
-export { StoragePage };
+globalThis.customElements.define('xxii-settings-storage', StoragePage);

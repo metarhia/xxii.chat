@@ -2,6 +2,74 @@ import { timeOf, plural } from './view.js';
 
 const STANDALONE = '(display-mode: standalone)';
 
+const template = document.createElement('template');
+template.innerHTML = `
+  <h3 class="settings-group">APP</h3>
+  <div class="row">
+    <span class="row-text">
+      <span class="row-label"
+        >xxii.chat <span id="version-text">v…</span></span
+      >
+      <span id="version-state" class="row-note" role="status"
+        >Version unknown</span
+      >
+    </span>
+    <button id="version-btn" class="link-btn" type="button">
+      check now
+    </button>
+  </div>
+  <div class="row">
+    <span class="row-text">
+      <span class="row-label">Install</span>
+      <span id="install-state" class="row-note"></span>
+    </span>
+    <button
+      id="install-btn"
+      class="link-btn hidden"
+      type="button"
+    >
+      install app
+    </button>
+  </div>
+  <h3 class="settings-group">CONNECTION</h3>
+  <div class="row">
+    <span class="row-label">Server</span>
+    <span id="connection-status" class="status offline"
+      >offline</span
+    >
+  </div>
+  <div class="row">
+    <span class="row-label">Mesh</span>
+    <span id="mesh-status" class="row-value"></span>
+  </div>
+  <div class="row">
+    <span class="row-label">This tab</span>
+    <span id="tab-role" class="row-value"></span>
+  </div>
+  <div class="row">
+    <span class="row-label">Peers</span>
+    <span id="peers-linked" class="row-value"></span>
+  </div>
+  <h3 class="settings-group">DIAGNOSTICS</h3>
+  <div class="row">
+    <span class="row-text">
+      <span class="row-label">Log</span>
+      <span class="row-note"
+        >Events of this tab, kept until it closes</span
+      >
+    </span>
+    <span class="row-field">
+      <button id="log-copy" class="link-btn" type="button">
+        copy
+      </button>
+      <button id="clear-log-btn" class="link-btn" type="button">
+        clear
+      </button>
+    </span>
+  </div>
+  <pre id="output" class="log"></pre>
+`;
+
 const versionTextOf = ({ version }) => (version ? `v${version}` : 'v…');
 
 const stateTextOf = ({ next, checkedAt }) => {
@@ -31,31 +99,67 @@ const summaryOf = (info) => {
 
 const isStandalone = () => globalThis.matchMedia?.(STANDALONE).matches === true;
 
-class AboutPage {
-  constructor(root, hooks) {
-    this.hooks = hooks;
-    this.version = root.querySelector('#version-text');
-    this.state = root.querySelector('#version-state');
-    this.action = root.querySelector('#version-btn');
-    this.install = root.querySelector('#install-btn');
-    this.installState = root.querySelector('#install-state');
-    this.server = root.querySelector('#connection-status');
-    this.mesh = root.querySelector('#mesh-status');
-    this.tab = root.querySelector('#tab-role');
-    this.peers = root.querySelector('#peers-linked');
-    this.output = root.querySelector('#output');
-    this.action.onclick = () => hooks.versionAction();
-    this.install.onclick = () => hooks.install();
-    root.querySelector('#clear-log-btn').onclick = () => hooks.clearLog();
-    root.querySelector('#log-copy').onclick = () =>
-      hooks.copy(this.output.textContent, 'Log copied');
+const serialize = (value) =>
+  typeof value === 'object' ? JSON.stringify(value, null, 2) : value;
+
+class AboutPage extends globalThis.HTMLElement {
+  #output = null;
+  #listeners = null;
+
+  connectedCallback() {
+    if (!this.#output) this.#mount();
+    this.#listeners = new AbortController();
+    const { signal } = this.#listeners;
+    const onClick = (button, action) => {
+      button.addEventListener('click', action, { signal });
+    };
+    onClick(this.action, () =>
+      this.dispatchEvent(new Event('xxii-about-version')),
+    );
+    onClick(this.install, () =>
+      this.dispatchEvent(new Event('xxii-about-install')),
+    );
+    onClick(this.querySelector('#clear-log-btn'), () => this.clear());
+    onClick(this.querySelector('#log-copy'), () => {
+      const detail = this.#output.textContent;
+      this.dispatchEvent(new CustomEvent('xxii-about-copy-log', { detail }));
+    });
   }
 
-  paint() {
-    const info = this.hooks.about();
+  disconnectedCallback() {
+    this.#listeners?.abort();
+  }
+
+  #mount() {
+    this.append(template.content.cloneNode(true));
+    this.version = this.querySelector('#version-text');
+    this.state = this.querySelector('#version-state');
+    this.action = this.querySelector('#version-btn');
+    this.install = this.querySelector('#install-btn');
+    this.installState = this.querySelector('#install-state');
+    this.server = this.querySelector('#connection-status');
+    this.mesh = this.querySelector('#mesh-status');
+    this.tab = this.querySelector('#tab-role');
+    this.peers = this.querySelector('#peers-linked');
+    this.#output = this.querySelector('#output');
+  }
+
+  log(...args) {
+    const lines = args.map(serialize);
+    const timestamp = new Date().toISOString();
+    this.#output.append(`[${timestamp}] ${lines.join(' ')}\n`);
+    this.#output.scrollTop = this.#output.scrollHeight;
+  }
+
+  clear() {
+    this.#output.textContent = '';
+  }
+
+  paint(info) {
     this.version.textContent = versionTextOf(info);
     this.state.textContent = stateTextOf(info);
     this.action.textContent = info.next ? 'restart now' : 'check now';
+    this.action.disabled = Boolean(info.isCheckingVersion);
     const link = linkOf(info);
     this.server.textContent = WORDS[link];
     this.server.className = `status ${link}`;
@@ -70,4 +174,6 @@ class AboutPage {
   }
 }
 
-export { AboutPage, meshTextOf, linkOf, summaryOf };
+globalThis.customElements.define('xxii-settings-about', AboutPage);
+
+export { linkOf, summaryOf };

@@ -2,11 +2,10 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { flush } = require('./fakes.js');
 
 const loadCall = () => import('../application/static/call.js');
 const loadRecord = () => import('../application/static/call-record.js');
-
-const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 const createSession = async () => {
   const { CallSession } = await loadCall();

@@ -1,6 +1,7 @@
 import { META_FILE, POSTER_FILE, TYPES, typeOf } from './recording-files.js';
 import { programFileOf, recordingUrlOf, routeOf } from './recording-files.js';
-import { dateText, titleOf, timeText, sizeText } from './recording-files.js';
+import { dateText, isDated, titleOf } from './recording-files.js';
+import { timeText, sizeText } from './recording-files.js';
 import { isFolderRecording, readMeta } from './recording-files.js';
 import { recordingsOf } from './recording-files.js';
 import { isPendingEdit, recordingLockOf } from './recording-files.js';
@@ -9,7 +10,7 @@ import { pickExportFile, exportToFolder } from './recording-export.js';
 import { mediaNameOf } from './recording-export.js';
 import { canPickFolder, folderHandle } from './recording-folder.js';
 import { folderRecord, folderPermission } from './recording-folder.js';
-import { cloneTemplate } from './view.js';
+import { cloneTemplate, trimmedOf } from './view.js';
 import { createIcon } from './icons.js';
 import { Menu, Press } from './overlays.js';
 import { RecordingWriter } from './recorder.js';
@@ -78,15 +79,12 @@ const startedOf = ({ started }) => (Number.isFinite(started) ? started : 0);
 const sortRecordings = (entries) =>
   entries.toSorted((left, right) => startedOf(right) - startedOf(left));
 
-const textOf = (value) => (typeof value === 'string' ? value.trim() : '');
-
 const labelsOf = (meta, now = Date.now()) => {
   const { duration, size, started, folder } = meta;
-  const state = textOf(meta.state);
-  const hasDate =
-    Number.isFinite(started) && Number.isFinite(new Date(started).getTime());
-  const chat = textOf(meta.chatName) || textOf(meta.chat) || 'No chat';
-  const saved = textOf(meta.title);
+  const state = trimmedOf(meta.state);
+  const hasDate = isDated(started);
+  const chat = trimmedOf(meta.chatName) || trimmedOf(meta.chat) || 'No chat';
+  const saved = trimmedOf(meta.title);
   const isDefault = hasDate && saved === titleOf(chat, started);
   const isRenamed = saved !== '' && !isDefault;
   const date = hasDate ? dateText(started, now) : 'Unknown date';
@@ -104,7 +102,7 @@ const labelsOf = (meta, now = Date.now()) => {
     size: sizeLabel,
     meta: parts.join(' · '),
     badge: Object.hasOwn(BADGES, state) ? BADGES[state] : '',
-    folder: textOf(folder),
+    folder: trimmedOf(folder),
   };
 };
 
@@ -584,7 +582,7 @@ class Recordings {
               this.setStatus(error.message),
             )
         : null,
-      name: textOf(entry.title) || labels.name,
+      name: trimmedOf(entry.title) || labels.name,
       library: () => this.editableSources(),
       source: (part, signal, bytes) => this.editSource(part, signal, bytes),
       withSource: (parts, run) => this.withEditSources(parts, run),
@@ -608,7 +606,7 @@ class Recordings {
       .filter((card) => card?.canEdit)
       .map(({ entry, labels }) => ({
         id: entry.id,
-        name: textOf(entry.title) || labels.name,
+        name: trimmedOf(entry.title) || labels.name,
         entry,
       }));
   }
@@ -833,7 +831,6 @@ class Recordings {
       if (fromBackdrop && outside(event)) dialog.close();
       fromBackdrop = false;
     });
-    dialog.addEventListener('keydown', (event) => event.stopPropagation());
     dialog.addEventListener(
       'close',
       () => {
@@ -925,7 +922,7 @@ class Recordings {
       point: anchor ? null : place.point,
       trigger: anchor ?? card.more,
       label: 'Recording actions',
-      select: (item) => queueMicrotask(() => this.choose(card, item)),
+      select: (item) => this.choose(card, item),
     });
   }
 
@@ -1125,7 +1122,7 @@ class Recordings {
     };
     heading.hidden = true;
     form.classList.remove('hidden');
-    input.value = textOf(entry.title);
+    input.value = trimmedOf(entry.title);
     input.focus();
     input.select();
     form.querySelector('.recording-cancel').onclick = close;
@@ -1221,4 +1218,4 @@ class Recordings {
 }
 
 export { Recordings, sortRecordings, labelsOf, storageText };
-export { countRecordings, removeRecordings };
+export { countRecordings };

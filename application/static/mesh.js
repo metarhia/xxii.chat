@@ -2,7 +2,7 @@ import { Metacom, MetacomPeer } from './metacom.js';
 import { SyncService, Uplink } from './globalstorage.js';
 import { Emitter } from './metautil.js';
 import { filesOf } from './chat.js';
-import { readFile, saveFile, localFiles } from './files.js';
+import { readFile, saveFile, localFiles, isFileLog } from './files.js';
 import { writeBlob, sendBlob, readBlob, SerialTask } from './files.js';
 
 const ICE = { iceServers: [] };
@@ -14,9 +14,6 @@ const HOLD_MS = 5000;
 const HOLD_LIMIT = 64;
 
 const isOnline = (entry) => entry.status !== 'offline';
-
-const isFileLog = ({ deltas }) =>
-  deltas.some((delta) => delta.entity === 'file');
 
 const addListener = (emitter, name, listener) => {
   if (!emitter || emitter.listeners(name).includes(listener)) return;

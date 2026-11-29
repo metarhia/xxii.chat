@@ -1,16 +1,13 @@
 import { TYPES, fileNameOf, safeChar, typeOf } from './recording-files.js';
-import { programFileOf, recordingUrlOf } from './recording-files.js';
+import { programFileOf, recordingUrlOf, isDated } from './recording-files.js';
 import { folderPermission } from './recording-folder.js';
 
 const FOLDER_EXPORT_LOCK = 'xxii:recording-export';
 
-const exportNameOf = (chat, started, extension) => {
-  const hasDate =
-    Number.isFinite(started) && Number.isFinite(new Date(started).getTime());
-  return hasDate
+const exportNameOf = (chat, started, extension) =>
+  isDated(started)
     ? fileNameOf(chat, started, extension)
     : programFileOf(extension);
-};
 
 const downloadUrlOf = (id, extension, name) => {
   const url = recordingUrlOf(id, programFileOf(extension));
@@ -120,4 +117,4 @@ const exportToFolder = async (folder, name, sourceFile, progress) => {
 export { exportNameOf, downloadUrlOf, suffixNameOf };
 export { mediaNameOf };
 export { pickExportFile, exportToFolder, exportFile };
-export { partLabel, segmentNameOf, createAvailableFile, removeEmptyExport };
+export { segmentNameOf, createAvailableFile, removeEmptyExport };

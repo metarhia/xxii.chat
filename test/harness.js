@@ -25,6 +25,21 @@ const MEDIA_FLAGS = [
   '--auto-select-desktop-capture-source=Entire screen',
   '--autoplay-policy=no-user-gesture-required',
 ];
+const CALL_FLAGS = MEDIA_FLAGS.concat([
+  '--disable-features=WebRtcHideLocalIpsWithMdns',
+]);
+const READY =
+  'return app.connected === true && app.mesh.peers.has(app.peerId);';
+const READY_SW = `return app.connected && navigator.serviceWorker.controller &&
+  app.mesh.peers.has(app.peerId);`;
+const JOIN = `const button = document.querySelector(
+  '#prejoin [data-action=join]');
+  if (!button) throw new Error('no join');
+  button.click();
+  return true;`;
+const JOINED = `const phase = app.callSession ? app.callSession.phase : '';
+  if (phase !== 'joined') throw new Error(phase);
+  return true;`;
 
 class BrowserProtocol {
   #socket = null;
@@ -183,20 +198,13 @@ const portFree = (port) =>
     server.listen(options, () => finish(true));
   });
 
-const heardPort = (output, port) => {
-  const pattern = new RegExp(`Listen port ${port}([^0-9]|$)`);
-  return pattern.test(output);
-};
+const listenPattern = (port) => new RegExp(`Listen port ${port}([^0-9]|$)`);
 
 const waitForPorts = async (ports) => {
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
-    let free = true;
-    for (let index = 0; index < ports.length; index++) {
-      const open = await portFree(ports[index]);
-      if (!open) free = false;
-    }
-    if (free) return true;
+    const states = await Promise.all(ports.map(portFree));
+    if (states.every(Boolean)) return true;
     await delay(200);
   }
   return false;
@@ -258,19 +266,21 @@ const spawnServer = async (dataPath, environment) => {
   server.xxiiPorts = ports;
   let output = '';
   server.xxiiLog = () => output;
-  const collect = (data) => {
-    output += data.toString();
-  };
-  server.stdout.on('data', collect);
-  server.stderr.on('data', collect);
-  for (let attempt = 0; attempt < 150; attempt++) {
-    const apiUp = heardPort(output, apiText);
-    const iceUp = heardPort(output, iceText);
-    const tlsUp = tlsText === '' || heardPort(output, tlsText);
-    if (apiUp && iceUp && tlsUp) return server;
-    if (server.exitCode !== null) break;
-    await delay(100);
-  }
+  const texts = [apiText, iceText, tlsText].filter((text) => text !== '');
+  const patterns = texts.map(listenPattern);
+  let timer = null;
+  const isStarted = await new Promise((resolve) => {
+    const collect = (data) => {
+      output += data.toString();
+      if (patterns.every((pattern) => pattern.test(output))) resolve(true);
+    };
+    server.stdout.on('data', collect);
+    server.stderr.on('data', collect);
+    server.once('exit', () => resolve(false));
+    timer = setTimeout(() => resolve(false), 15000);
+  });
+  clearTimeout(timer);
+  if (isStarted) return server;
   await stopServer(server);
   throw new Error(`Server did not start:\n${output}`);
 };
@@ -392,6 +402,160 @@ const wait = async (browser, session, body, timeoutMs = 15000) => {
   throw new Error(`Browser condition timed out: ${body}`);
 };
 
+const nickScript = (nick) =>
+  `localStorage.setItem('xxii:nick', ${JSON.stringify(nick)});`;
+
+const untilLoaded = async (browser, sessionId) => {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const state = await browser
+      .evaluate(sessionId, 'document.readyState')
+      .catch(() => '');
+    if (state === 'complete') return;
+    await delay(50);
+  }
+  throw new Error('Page did not load');
+};
+
+const waitHref = async (browser, sessionId, part) => {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const href = await browser
+      .evaluate(sessionId, 'location.href')
+      .catch(() => '');
+    if (typeof href === 'string' && href.includes(part)) return;
+    await delay(50);
+  }
+  throw new Error(`Did not open ${part}`);
+};
+
+const openPage = async (browser) => {
+  const target = { url: 'about:blank' };
+  const { targetId } = await browser.request('Target.createTarget', target);
+  const attach = { targetId, flatten: true };
+  const attached = await browser.request('Target.attachToTarget', attach);
+  const { sessionId } = attached;
+  await browser.request('Runtime.enable', {}, sessionId);
+  await browser.request('Page.enable', {}, sessionId);
+  await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const state = await browser
+      .evaluate(sessionId, 'document.readyState + location.href')
+      .catch(() => '');
+    if (state.startsWith('complete') && state.includes(ORIGIN)) break;
+    await delay(100);
+  }
+  await browser.request('Page.bringToFront', {}, sessionId);
+  return sessionId;
+};
+
+const openAt = async (browser, url, source = '') => {
+  const created = await browser.request('Target.createBrowserContext');
+  const { browserContextId } = created;
+  const blank = { url: 'about:blank', browserContextId };
+  const { targetId } = await browser.request('Target.createTarget', blank);
+  const attach = { targetId, flatten: true };
+  const target = await browser.request('Target.attachToTarget', attach);
+  const { sessionId } = target;
+  await browser.request('Runtime.enable', {}, sessionId);
+  await browser.request('Page.enable', {}, sessionId);
+  if (source !== '') {
+    await browser.request(
+      'Page.addScriptToEvaluateOnNewDocument',
+      { source },
+      sessionId,
+    );
+  }
+  await browser.request('Page.navigate', { url }, sessionId);
+  const part = url.includes('call=') ? 'call=' : ORIGIN;
+  await waitHref(browser, sessionId, part);
+  await untilLoaded(browser, sessionId);
+  return { browserContextId, targetId, sessionId };
+};
+
+const openPerson = async (t, browser) => {
+  const { browserContextId } = await browser.request(
+    'Target.createBrowserContext',
+  );
+  t.after(() =>
+    browser
+      .request('Target.disposeBrowserContext', { browserContextId })
+      .catch(() => undefined),
+  );
+  const target = { url: `${ORIGIN}/`, browserContextId };
+  const { targetId } = await browser.request('Target.createTarget', target);
+  const attach = { targetId, flatten: true };
+  const { sessionId } = await browser.request('Target.attachToTarget', attach);
+  await browser.request('Runtime.enable', {}, sessionId);
+  await browser.request('Page.enable', {}, sessionId);
+  await untilLoaded(browser, sessionId);
+  await wait(browser, sessionId, READY);
+  return sessionId;
+};
+
+const keep = (t, browser, person) => {
+  const id = person.browserContextId;
+  t.after(() =>
+    browser
+      .request('Target.disposeBrowserContext', { browserContextId: id })
+      .catch(() => undefined),
+  );
+  return person;
+};
+
+const detailOf = async (browser, session, body) => {
+  try {
+    const value = await run(browser, session, body);
+    if (value) return '';
+    return `returned ${JSON.stringify(value)}`;
+  } catch (error) {
+    return error.message;
+  }
+};
+
+const bringToFront = async (browser, session, render) => {
+  await browser.request('Page.bringToFront', {}, session);
+  if (render) await run(browser, session, 'app.render(); return true;');
+};
+
+const front = (browser, session) => bringToFront(browser, session, true);
+
+const waitUntil = async (browser, session, body, options = {}) => {
+  const { timeoutMs = 15000, front = false, render = false } = options;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (front) await bringToFront(browser, session, render);
+    const ready = await run(browser, session, body).catch(() => false);
+    if (ready) return;
+    await delay(100);
+  }
+  if (front) await bringToFront(browser, session, render);
+  const detail = await detailOf(browser, session, body);
+  const errors = browser.errors.slice(-3).join(' | ');
+  const message = [detail || 'condition was false', errors].join(' ').trim();
+  throw new Error(`Browser condition timed out: ${message}`);
+};
+
+const waitFront = (browser, session, body, timeoutMs = 15000) =>
+  waitUntil(browser, session, body, { timeoutMs, front: true, render: true });
+
+const gesture = async (browser, session, body) => {
+  await browser.request('Page.bringToFront', {}, session);
+  const params = {
+    expression: script(body),
+    userGesture: true,
+    awaitPromise: true,
+    returnByValue: true,
+  };
+  const result = await browser.request('Runtime.evaluate', params, session);
+  const details = result.exceptionDetails;
+  if (details) {
+    const description = details.exception?.description;
+    throw new Error(description ?? JSON.stringify(details));
+  }
+  return result.result.value;
+};
+
 const runAppOnce = (apiPort, icePort) =>
   new Promise((resolve) => {
     const env = {
@@ -468,15 +632,30 @@ if (process.argv.includes(RESERVE_FLAG)) {
 module.exports = {
   ORIGIN,
   MEDIA_FLAGS,
-  BrowserProtocol,
+  CALL_FLAGS,
+  READY,
+  READY_SW,
+  JOIN,
+  JOINED,
   script,
   stopServer,
   startServer,
   reservePort,
-  reservePair,
   startCallServer,
   launch,
   readServer,
   run,
   wait,
+  nickScript,
+  untilLoaded,
+  waitHref,
+  openPage,
+  openAt,
+  openPerson,
+  keep,
+  detailOf,
+  front,
+  waitFront,
+  waitUntil,
+  gesture,
 };

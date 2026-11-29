@@ -5,9 +5,8 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 
-const FLAGS = harness.MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
+const { CALL_FLAGS } = harness;
+
 const PROGRAM = '.call-bar-menu [data-action=record-panel]';
 const MORE = '.call-controls [data-action=more]';
 const RECORD = '.call-controls [data-action=record]';
@@ -120,7 +119,7 @@ const openStudio = async (page) => {
 
 test('scenario 20: stage and backstage', { timeout: 240000 }, async (t) => {
   await harness.startCallServer(t);
-  const browser = await harness.launch(t, FLAGS);
+  const browser = await harness.launch(t, CALL_FLAGS);
   const host = await openPerson(t, browser, 'alex');
   const { token } = await join(host);
   const guest = await openPerson(t, browser, 'kim', { phone: true });
@@ -198,6 +197,26 @@ test('scenario 20: stage and backstage', { timeout: 240000 }, async (t) => {
   await host.front();
   await host.click('[data-studio=enabled]');
   assert.equal(await host.run('return app.callStage.studio.enabled;'), true);
+  assert.equal(
+    await host.run(`
+      const panel = document.querySelector('xxii-studio-panel');
+      const { parentNode, nextSibling } = panel;
+      const { recording, studio } = app.callStage;
+      const preview = panel.querySelector('.studio-preview canvas');
+      const group = panel.querySelector('.studio-stage-group');
+      const toggle = panel.querySelector('[data-studio=enabled]');
+      panel.remove();
+      parentNode.insertBefore(panel, nextSibling);
+      studio.paint();
+      return panel.getAttribute('role') === 'complementary' &&
+        panel.getAttribute('aria-label') === 'Studio' &&
+        preview && preview === panel.querySelector('.studio-preview canvas') &&
+        group === panel.querySelector('.studio-stage-group') &&
+        toggle === panel.querySelector('[data-studio=enabled]') &&
+        recording === app.callStage.recording && recording.isActive;
+    `),
+    true,
+  );
   await host.click(`${tile} [data-action=tile-menu]`);
   await host.click('.call-tile-menu [data-action=move-to-backstage]');
   await host.wait(programHas(endpoint, false));

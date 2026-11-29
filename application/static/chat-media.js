@@ -1,7 +1,8 @@
 import { MAX_FILE_SIZE } from './chat.js';
 import { durationBytesOf, durationSlotOf } from './recording-webm.js';
 import { createIcon } from './icons.js';
-import { button, element, openInline } from './collection-dialog.js';
+import { openInline } from './collection-dialog.js';
+import { button, element } from './view.js';
 import { timeText } from './recording-files.js';
 import { Menu } from './overlays.js';
 import { audioLanguageStatus, transcribe, canTranscribe } from './speech.js';
@@ -339,6 +340,235 @@ const isNote = ({ presentation, mime }) =>
   (presentation === 'voice' && mime?.startsWith('audio/')) ||
   (presentation === 'circle' && mime?.startsWith('video/'));
 
+const VOICE_TAG = 'xxii-voice-note';
+const CIRCLE_TAG = 'xxii-circle-note';
+
+const registerNotes = () => {
+  const registry = globalThis.customElements;
+  if (registry.get(VOICE_TAG)) return;
+
+  class CircleNote extends globalThis.HTMLElement {
+    #status = null;
+
+    waitForFile() {
+      this.#status.textContent = 'Waiting for video…';
+    }
+
+    configure(file, startPlayback) {
+      this.className = 'circle-note';
+      const frame = element('div', 'circle-frame');
+      const player = element('video');
+      player.playsInline = true;
+      player.preload = 'auto';
+      player.setAttribute('aria-label', file.name);
+      const status = element('span', 'muted', 'Loading video…');
+      status.setAttribute('role', 'status');
+      const play = button('', () => {
+        if (!player.paused) return void player.pause();
+        startPlayback(player);
+        player.play().catch(() => {
+          status.hidden = false;
+          status.textContent = 'Could not play this video';
+        });
+      });
+      play.className = 'circle-toggle';
+      play.disabled = true;
+      const paint = () => {
+        const paused = player.paused;
+        const label = paused ? 'Play video message' : 'Pause video message';
+        play.setAttribute('aria-label', label);
+        play.title = label;
+        play.replaceChildren(createIcon(paused ? 'play' : 'pause'));
+        frame.classList.toggle('playing', !paused);
+      };
+      paint();
+      player.onloadedmetadata = () => {
+        play.disabled = false;
+      };
+      player.onloadeddata = () => {
+        status.hidden = true;
+      };
+      player.onerror = () => {
+        play.disabled = true;
+        status.hidden = false;
+        status.textContent = 'Could not open this video';
+      };
+      player.onplay = player.onpause = player.onended = paint;
+      frame.append(player, play);
+      this.append(frame, status);
+      this.player = player;
+      this.#status = status;
+    }
+  }
+
+  class VoiceNote extends globalThis.HTMLElement {
+    #active = null;
+    #release = null;
+
+    stopPlayback() {
+      this.#release();
+    }
+
+    configure(file, load, { activate, close, showSpeedMenu }) {
+      this.className = 'voice-note';
+      const controls = element('div', 'voice-playback');
+      const player = element('audio');
+      player.hidden = true;
+      const status = element('span', 'note-status muted');
+      status.setAttribute('role', 'status');
+      const play = button('');
+      play.className = 'note-play';
+      const track = element('div', 'note-track');
+      const timeline = element('div', 'note-timeline');
+      const wave = element('span', 'note-wave');
+      wave.setAttribute('aria-hidden', 'true');
+      for (const peak of file.waveform?.slice(0, 48) ?? '') {
+        const bar = element('i');
+        bar.style.setProperty('--peak', Number.parseInt(peak, 16) || 1);
+        wave.append(bar);
+      }
+      const seek = element('input', 'note-seek');
+      seek.type = 'range';
+      seek.min = '0';
+      seek.max = String(PERCENT);
+      seek.setAttribute('aria-label', 'Seek voice message');
+      const time = element('span', 'note-time');
+      timeline.append(wave, seek);
+      track.append(timeline, time);
+      const paintPlay = () => {
+        const paused = player.paused || player.ended;
+        const label = paused ? 'Play voice message' : 'Pause voice message';
+        if (play.getAttribute('aria-label') === label) return;
+        play.setAttribute('aria-label', label);
+        play.title = label;
+        play.replaceChildren(createIcon(paused ? 'play' : 'pause'));
+      };
+      let length = 0;
+      const paintPosition = () => {
+        const { duration, currentTime } = player;
+        const known = Number.isFinite(duration) && duration > 0;
+        if (known) length = duration;
+        const fraction = known ? currentTime / duration : 0;
+        seek.disabled = !known;
+        seek.value = String(fraction * PERCENT);
+        timeline.style.setProperty('--played', `${fraction * PERCENT}%`);
+        const at = timeText(currentTime * SECOND_MS);
+        const total = length ? timeText(Math.max(1, length) * SECOND_MS) : '';
+        const isPlaying = known && !player.paused && !player.ended;
+        time.textContent = isPlaying ? `${at} / ${total}` : total;
+        if (known) seek.setAttribute('aria-valuetext', `${at} of ${total}`);
+        else seek.removeAttribute('aria-valuetext');
+        const count = wave.children.length;
+        for (let i = 0; i < count; i++) {
+          wave.children[i].classList.toggle('played', i < fraction * count);
+        }
+      };
+      let pending;
+      const loadBlob = () => {
+        pending ??= Promise.resolve(load(file)).finally(() => {
+          pending = null;
+        });
+        return pending;
+      };
+      seek.oninput = () => {
+        player.currentTime = (Number(seek.value) / PERCENT) * player.duration;
+        paintPosition();
+      };
+      let starting = false;
+      const setStarting = (value) => {
+        starting = value;
+        play.setAttribute('aria-busy', String(value));
+      };
+      const reset = () => {
+        setStarting(false);
+        status.textContent = '';
+        paintPlay();
+        paintPosition();
+      };
+      play.onclick = async () => {
+        if (starting) return;
+        if (!player.paused && !player.ended) return void player.pause();
+        if (!this.#active) {
+          activate();
+          this.#active = { url: '' };
+        }
+        const active = this.#active;
+        setStarting(true);
+        status.textContent = '';
+        try {
+          if (!active.url) {
+            status.textContent = 'Loading voice message…';
+            const blob = await loadBlob();
+            if (this.#active !== active || !this.isConnected) return;
+            if (!blob) {
+              throw new Error('Waiting for the file');
+            }
+            active.url = URL.createObjectURL(
+              new Blob([blob], { type: file.mime }),
+            );
+            player.src = active.url;
+          }
+          await player.play();
+          if (this.#active === active) status.textContent = '';
+        } catch (error) {
+          if (this.#active !== active) return;
+          const message = active.url
+            ? 'Could not play this voice message'
+            : speechMessage(error);
+          if (player.error) close();
+          status.textContent = message;
+        } finally {
+          if (this.#active === active) setStarting(false);
+        }
+      };
+      player.onplay =
+        player.onpause =
+        player.onended =
+          () => {
+            paintPlay();
+            paintPosition();
+          };
+      player.ondurationchange = player.ontimeupdate = paintPosition;
+      reset();
+      const speed = button('');
+      speed.classList.add('note-speed');
+      speed.setAttribute('aria-haspopup', 'menu');
+      speed.setAttribute('aria-expanded', 'false');
+      const rate = element('span');
+      speed.append(rate, createIcon('caret'));
+      const paintSpeed = () => {
+        const current = `${player.playbackRate}×`;
+        const label = `Playback speed ${current}`;
+        rate.textContent = current;
+        speed.setAttribute('aria-label', label);
+        speed.title = label;
+      };
+      speed.onclick = () => showSpeedMenu(speed, player);
+      paintSpeed();
+      player.addEventListener('ratechange', paintSpeed);
+      controls.append(play, track, speed);
+      this.append(controls, status, player);
+      const paintDuration = (duration) => {
+        length = duration;
+        paintPosition();
+      };
+      this.#release = () => {
+        const active = this.#active;
+        this.#active = null;
+        if (!active) return;
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+        if (active.url) URL.revokeObjectURL(active.url);
+        reset();
+      };
+      return { load: loadBlob, paintDuration };
+    }
+  }
+  registry.define(VOICE_TAG, VoiceNote);
+  registry.define(CIRCLE_TAG, CircleNote);
+};
+
 class ChatMedia {
   #active = null;
   #playing = null;
@@ -371,16 +601,11 @@ class ChatMedia {
     this.#playing = null;
     const active = this.#active;
     this.#active = null;
-    if (!active) return;
-    active.player.pause();
-    active.player.removeAttribute('src');
-    active.player.load();
-    if (active.url) URL.revokeObjectURL(active.url);
-    active.reset();
+    active?.stopPlayback();
   }
 
   forget(row) {
-    if (this.#active && row.contains(this.#active.player)) this.close();
+    if (this.#active && row.contains(this.#active)) this.close();
     if (row.querySelector('.note-speed[aria-expanded="true"]')) {
       this.#speedMenu?.close();
     }
@@ -464,7 +689,7 @@ class ChatMedia {
   }
 
   async loadCircle(circle) {
-    const { file, load, player, status } = circle;
+    const { file, load, player, view } = circle;
     if (!circle.visible || circle.loading || circle.url) return;
     clearTimeout(circle.timer);
     circle.loading = true;
@@ -476,9 +701,9 @@ class ChatMedia {
         player.src = circle.url;
         return;
       }
-      status.textContent = 'Waiting for video…';
+      view.waitForFile();
     } catch {
-      status.textContent = 'Waiting for video…';
+      view.waitForFile();
     } finally {
       circle.loading = false;
       if (!circle.url && circle.visible && this.#circles.has(player)) {
@@ -488,205 +713,32 @@ class ChatMedia {
   }
 
   createCircle(file, load) {
-    const box = element('div', 'circle-note');
-    const frame = element('div', 'circle-frame');
-    const player = element('video');
-    player.playsInline = true;
-    player.preload = 'auto';
-    player.setAttribute('aria-label', file.name);
-    const status = element('span', 'muted', 'Loading video…');
-    status.setAttribute('role', 'status');
-    const play = button('', () => {
-      if (!player.paused) return void player.pause();
+    registerNotes();
+    const view = document.createElement(CIRCLE_TAG);
+    view.configure(file, (player) => {
       this.close();
       this.#playing = player;
-      player.play().catch(() => {
-        status.hidden = false;
-        status.textContent = 'Could not play this video';
-      });
     });
-    play.className = 'circle-toggle';
-    play.disabled = true;
-    const paint = () => {
-      const paused = player.paused;
-      const label = paused ? 'Play video message' : 'Pause video message';
-      play.setAttribute('aria-label', label);
-      play.title = label;
-      play.replaceChildren(createIcon(paused ? 'play' : 'pause'));
-      frame.classList.toggle('playing', !paused);
-    };
-    paint();
-    player.onloadedmetadata = () => {
-      play.disabled = false;
-    };
-    player.onloadeddata = () => {
-      status.hidden = true;
-    };
-    player.onerror = () => {
-      play.disabled = true;
-      status.hidden = false;
-      status.textContent = 'Could not open this video';
-    };
-    player.onplay = player.onpause = player.onended = paint;
-    frame.append(player, play);
-    box.append(frame, status);
-    this.#circles.set(player, { player, file, load, status });
+    const { player } = view;
+    this.#circles.set(player, { view, player, file, load });
     this.#observer.observe(player);
-    return box;
+    return view;
   }
 
   create(file, load) {
     if (file.presentation === 'circle') return this.createCircle(file, load);
-    const box = element('div', 'voice-note');
-    const controls = element('div', 'voice-playback');
-    const player = element('audio');
-    player.hidden = true;
-    const status = element('span', 'note-status muted');
-    status.setAttribute('role', 'status');
-    const play = button('');
-    play.className = 'note-play';
-    const track = element('div', 'note-track');
-    const timeline = element('div', 'note-timeline');
-    const wave = element('span', 'note-wave');
-    wave.setAttribute('aria-hidden', 'true');
-    for (const peak of file.waveform?.slice(0, 48) ?? '') {
-      const bar = element('i');
-      bar.style.setProperty('--peak', Number.parseInt(peak, 16) || 1);
-      wave.append(bar);
-    }
-    const seek = element('input', 'note-seek');
-    seek.type = 'range';
-    seek.min = '0';
-    seek.max = String(PERCENT);
-    seek.setAttribute('aria-label', 'Seek voice message');
-    const time = element('span', 'note-time');
-    timeline.append(wave, seek);
-    track.append(timeline, time);
-    const paintPlay = () => {
-      const paused = player.paused || player.ended;
-      const label = paused ? 'Play voice message' : 'Pause voice message';
-      if (play.getAttribute('aria-label') === label) return;
-      play.setAttribute('aria-label', label);
-      play.title = label;
-      play.replaceChildren(createIcon(paused ? 'play' : 'pause'));
-    };
-    let length = 0;
-    const paintPosition = () => {
-      const { duration, currentTime } = player;
-      const known = Number.isFinite(duration) && duration > 0;
-      if (known) length = duration;
-      const fraction = known ? currentTime / duration : 0;
-      seek.disabled = !known;
-      seek.value = String(fraction * PERCENT);
-      timeline.style.setProperty('--played', `${fraction * PERCENT}%`);
-      const at = timeText(currentTime * SECOND_MS);
-      const total = length ? timeText(Math.max(1, length) * SECOND_MS) : '';
-      const isPlaying = known && !player.paused && !player.ended;
-      time.textContent = isPlaying ? `${at} / ${total}` : total;
-      if (known) seek.setAttribute('aria-valuetext', `${at} of ${total}`);
-      else seek.removeAttribute('aria-valuetext');
-      const count = wave.children.length;
-      for (let i = 0; i < count; i++) {
-        wave.children[i].classList.toggle('played', i < fraction * count);
-      }
-    };
-    let pending;
-    const loadBlob = () => {
-      pending ??= Promise.resolve(load(file)).finally(() => {
-        pending = null;
-      });
-      return pending;
-    };
-    seek.oninput = () => {
-      player.currentTime = (Number(seek.value) / PERCENT) * player.duration;
-      paintPosition();
-    };
-    let starting = false;
-    const setStarting = (value) => {
-      starting = value;
-      play.setAttribute('aria-busy', String(value));
-    };
-    const reset = () => {
-      setStarting(false);
-      status.textContent = '';
-      paintPlay();
-      paintPosition();
-    };
-    play.onclick = async () => {
-      if (starting) return;
-      if (!player.paused && !player.ended) return void player.pause();
-      if (this.#active?.player !== player) {
+    registerNotes();
+    const box = document.createElement(VOICE_TAG);
+    const voice = box.configure(file, load, {
+      activate: () => {
         this.close();
-        this.#active = { player, url: '', reset };
-      }
-      const active = this.#active;
-      setStarting(true);
-      status.textContent = '';
-      try {
-        if (!active.url) {
-          status.textContent = 'Loading voice message…';
-          const blob = await loadBlob();
-          if (this.#active !== active || !box.isConnected) return;
-          if (!blob) {
-            throw new Error('Waiting for the file');
-          }
-          active.url = URL.createObjectURL(
-            new Blob([blob], { type: file.mime }),
-          );
-          player.src = active.url;
-        }
-        await player.play();
-        if (this.#active === active) status.textContent = '';
-      } catch (error) {
-        if (this.#active !== active) return;
-        const message = active.url
-          ? 'Could not play this voice message'
-          : speechMessage(error);
-        if (player.error) this.close();
-        status.textContent = message;
-      } finally {
-        if (this.#active === active) setStarting(false);
-      }
-    };
-    player.onplay =
-      player.onpause =
-      player.onended =
-        () => {
-          paintPlay();
-          paintPosition();
-        };
-    player.ondurationchange = player.ontimeupdate = paintPosition;
-    reset();
-    const speed = button('');
-    speed.classList.add('note-speed');
-    speed.setAttribute('aria-haspopup', 'menu');
-    speed.setAttribute('aria-expanded', 'false');
-    const rate = element('span');
-    speed.append(rate, createIcon('caret'));
-    const paintSpeed = () => {
-      const current = `${player.playbackRate}×`;
-      const label = `Playback speed ${current}`;
-      rate.textContent = current;
-      speed.setAttribute('aria-label', label);
-      speed.title = label;
-    };
-    speed.onclick = () => this.showSpeedMenu(speed, player);
-    paintSpeed();
-    player.addEventListener('ratechange', paintSpeed);
-    controls.append(play, track, speed);
-    box.append(controls, status, player);
-    const paintDuration = (duration) => {
-      length = duration;
-      paintPosition();
-    };
-    const controller = new AbortController();
-    this.#voices.set(box, {
-      box,
-      file,
-      load: loadBlob,
-      controller,
-      paintDuration,
+        this.#active = box;
+      },
+      close: () => this.close(),
+      showSpeedMenu: (anchor, player) => this.showSpeedMenu(anchor, player),
     });
+    const controller = new AbortController();
+    this.#voices.set(box, { box, file, controller, ...voice });
     this.#observer.observe(box);
     return box;
   }

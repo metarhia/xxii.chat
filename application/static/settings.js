@@ -1,28 +1,21 @@
 import { CHAT_SHORTCUTS, localKeys } from './chat-keys.js';
 import { helpOf } from './call-keys.js';
-import { AboutPage } from './settings-about.js';
-import { StreamingPage } from './settings-streaming.js';
-import { AppearancePage } from './settings-appearance.js';
-import { NotificationsPage } from './settings-notifications.js';
-import { StoragePage } from './settings-storage.js';
+import './settings-about.js';
+import './settings-streaming.js';
+import './settings-appearance.js';
+import './settings-notifications.js';
+import './settings-storage.js';
 import { Appearance } from './appearance.js';
 import { canRecognize, canSpeak, canTranscribe } from './speech.js';
 import { audioLanguageStatus, canDetectAudioLanguage } from './speech.js';
 import { enableAudioLanguageDetection } from './speech.js';
 import { languageOptions } from './speech-controls.js';
 import { createRow } from './settings-rows.js';
-import { optionOf } from './view.js';
+import { element as create, optionOf } from './view.js';
 
 const DEFAULT_SECTION = 'profile';
 const SAVED_MS = 1000;
 const PEER_LENGTH = 8;
-
-const create = (tag, className, text = '') => {
-  const element = document.createElement(tag);
-  element.className = className;
-  element.textContent = text;
-  return element;
-};
 
 const createKeyRow = ({ keys, label }) => {
   const row = create('div', 'row');
@@ -50,9 +43,14 @@ class SettingsView {
     this.buttons = Array.from(this.list.querySelectorAll('button'));
     this.pages = Array.from(root.querySelectorAll('.settings-page'));
     this.section = DEFAULT_SECTION;
-    this.last = DEFAULT_SECTION;
-    this.about = new AboutPage(root, hooks);
-    this.streaming = new StreamingPage(root, hooks);
+    this.about = root.querySelector('xxii-settings-about');
+    this.about.addEventListener('xxii-about-version', () =>
+      hooks.versionAction(),
+    );
+    this.about.addEventListener('xxii-about-install', () => hooks.install());
+    this.about.addEventListener('xxii-about-copy-log', ({ detail }) =>
+      hooks.copy(detail, 'Log copied'),
+    );
     this.appearance = new Appearance(window);
     if (canSpeak()) {
       this.setupSpeechLanguage('speechLanguage', 'read-aloud-language', {
@@ -72,9 +70,21 @@ class SettingsView {
       });
       if (canDetectAudioLanguage()) this.setupAudioLanguageDetection();
     }
-    this.appearancePage = new AppearancePage(root, this.appearance);
-    this.notifications = new NotificationsPage(root, this.appearance);
-    this.storage = new StoragePage(root, hooks);
+    const appearancePage = root.querySelector('xxii-settings-appearance');
+    this.notifications = root.querySelector('xxii-settings-notifications');
+    const paintSettings = (settings) => {
+      appearancePage.settings = settings;
+      this.notifications.settings = settings;
+    };
+    this.appearance.watch(paintSettings);
+    paintSettings(this.appearance.settings);
+    const save = ({ detail }) => {
+      this.appearance.set(detail.name, detail.value);
+    };
+    appearancePage.addEventListener('xxii-appearance-change', save);
+    this.notifications.addEventListener('xxii-notifications-change', save);
+    this.storage = root.querySelector('xxii-settings-storage');
+    this.storage.hooks = hooks;
     this.peer = root.querySelector('#peer-id');
     fillKeys(root.querySelector('#keys-chat'), CHAT_SHORTCUTS);
     fillKeys(root.querySelector('#keys-call'), helpOf());
@@ -164,22 +174,20 @@ class SettingsView {
     }
     if (section === '' && isNew && this.hooks.isNarrow()) {
       this.root.dataset.pane = 'list';
-      this.select(this.last);
+      this.select(this.section);
       return;
     }
-    this.choose(section === '' ? this.last : section);
+    this.choose(section === '' ? this.section : section);
   }
 
   hide() {
     delete this.app.dataset.view;
-    this.root.dataset.pane = 'list';
-    this.hooks.preview(false);
-    this.syncStorage();
+    this.showList();
   }
 
   syncStorage() {
     const isShown = this.isOpen && !this.isHidden;
-    this.storage.watch(this.section === 'storage' && isShown);
+    this.storage.visible = this.section === 'storage' && isShown;
   }
 
   choose(section) {
@@ -200,7 +208,6 @@ class SettingsView {
   select(section) {
     const id = this.idOf(section);
     this.section = id;
-    this.last = id;
     for (const button of this.buttons) {
       const isCurrent = button.dataset.section === id;
       if (isCurrent) button.setAttribute('aria-current', 'page');
@@ -211,7 +218,6 @@ class SettingsView {
       (button) => button.dataset.section === id,
     );
     this.title.textContent = current.firstChild.textContent.trim();
-    if (id === 'streaming') this.streaming.reload(null);
     this.refresh();
     const isShown = this.isOpen && !this.isHidden;
     this.hooks.preview(id === 'media' && isShown);
@@ -221,9 +227,10 @@ class SettingsView {
 
   refresh() {
     this.peer.textContent = this.hooks.peer().slice(0, PEER_LENGTH);
-    this.about.paint();
-    if (this.section === 'streaming') this.streaming.paint();
-    if (this.section === 'notifications') this.notifications.paint();
+    this.about.paint(this.hooks.about());
+    if (this.section === 'notifications') {
+      this.notifications.refreshPermission();
+    }
     if (this.section === 'storage') this.storage.paint();
   }
 
@@ -244,7 +251,6 @@ class SettingsView {
   sync(key) {
     const isMedia = key === null || key.startsWith('xxii:devices');
     if (this.section === 'media' && isMedia) this.hooks.devices();
-    if (this.section === 'streaming') this.streaming.reload(key);
     this.refresh();
   }
 }

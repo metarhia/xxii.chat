@@ -1,10 +1,8 @@
+import { isId } from './folders.js';
+
 const HIDDEN_KEY = 'xxii:hidden';
 const KINDS = ['chats', 'feeds', 'contacts'];
-const ID_LENGTH = 128;
 const MAX_HIDDEN = 10000;
-
-const isId = (value) =>
-  typeof value === 'string' && value !== '' && value.length <= ID_LENGTH;
 
 const idOf = (value) => (typeof value === 'object' ? value?.id : value);
 
@@ -118,4 +116,4 @@ class Hidden {
   }
 }
 
-export { HIDDEN_KEY, KINDS, Hidden, parseHidden, dumpHidden, isReturning };
+export { HIDDEN_KEY, Hidden, parseHidden, isReturning };

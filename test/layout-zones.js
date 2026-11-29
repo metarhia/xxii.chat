@@ -6,13 +6,14 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, MEDIA_FLAGS, launch, startCallServer } = harness;
+const {
+  ORIGIN,
+  launch,
+  startCallServer,
+  CALL_FLAGS,
+  READY_SW: READY,
+} = harness;
 
-const FLAGS = MEDIA_FLAGS.concat([
-  '--disable-features=WebRtcHideLocalIpsWithMdns',
-]);
-const READY = `return app.connected && navigator.serviceWorker.controller &&
-  app.mesh.peers.has(app.peerId);`;
 const DESKTOP = { width: 1280, height: 800, mobile: false };
 const PHONE = { width: 390, height: 844, mobile: true };
 const MAX_ZONES = 3;
@@ -109,7 +110,7 @@ const checkAligned = (state, label) => {
 
 test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   await startCallServer(t);
-  const browser = await launch(t, FLAGS);
+  const browser = await launch(t, CALL_FLAGS);
 
   const open = async (viewport) => {
     const { browserContextId } = await browser.request(
@@ -581,6 +582,58 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       'people',
     );
     await run(first, `app.callStage.selectTab('chat'); return true;`);
+  });
+
+  await t.test('moving the call chat keeps the native composer', async () => {
+    await run(
+      first,
+      `const form = document.getElementById('composer');
+      const input = form.querySelector('textarea');
+      window.composerBeforeMove = { form, input };
+      input.value = 'Draft through the call layout';
+      input.setSelectionRange(6, 13);
+      input.dispatchEvent(new Event('input'));
+      app.callStage.collapse();
+      return true;`,
+    );
+    await wait(first, `return app.callStage.mode === 'mini';`);
+    await run(first, `app.callStage.expand(); return true;`);
+    await wait(first, `return app.callStage.mode === 'call';`);
+    const result = await run(
+      first,
+      `
+      const { form, input } = window.composerBeforeMove;
+      delete window.composerBeforeMove;
+      const host = form.closest('xxii-chat-composer');
+      const sameForm = form === document.getElementById('composer');
+      const sameInput = input === document.getElementById('message-input');
+      const nativeForm = form instanceof HTMLFormElement && input.form === form;
+      const caret = [input.selectionStart, input.selectionEnd];
+      const actions = [];
+      const remember = (event) => actions.push(event.detail.action);
+      host.addEventListener('xxii-composer-action', remember);
+      try {
+        const key = new KeyboardEvent('keydown', {
+          key: 'Enter', isComposing: true, bubbles: true, cancelable: true,
+        });
+        input.dispatchEvent(key);
+        const kept = input.value;
+        form.requestSubmit();
+        return { sameForm, sameInput, nativeForm, caret, kept, actions,
+          prevented: key.defaultPrevented };
+      } finally {
+        host.removeEventListener('xxii-composer-action', remember);
+      }`,
+    );
+    assert.deepEqual(result, {
+      sameForm: true,
+      sameInput: true,
+      nativeForm: true,
+      caret: [6, 13],
+      kept: 'Draft through the call layout',
+      actions: ['submit'],
+      prevented: false,
+    });
   });
 
   await t.test('the composer placeholder has no prompt sign', async () => {

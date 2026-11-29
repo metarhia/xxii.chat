@@ -1,40 +1,62 @@
-const element = (tag, className = '', text = '') => {
-  const node = document.createElement(tag);
-  node.className = className;
-  node.textContent = text;
-  return node;
-};
+import { element, button, showHosted } from './view.js';
 
-const button = (label, run) => {
-  const node = element('button', 'link-btn', label);
-  node.type = 'button';
-  node.onclick = run;
-  return node;
+const COLLECTION_TAG = 'xxii-collection-dialog';
+
+const collectionDialogType = () => {
+  const registry = globalThis.customElements;
+  const known = registry.get(COLLECTION_TAG);
+  if (known) return known;
+
+  class CollectionDialog extends globalThis.HTMLElement {
+    #dialog = null;
+    #lifetime = null;
+
+    open(title, build) {
+      const dialog = element('dialog', 'collection-dialog');
+      const header = element('header');
+      const dismiss = () => dialog.close();
+      const close = button('×', dismiss);
+      close.setAttribute('aria-label', 'Close');
+      header.append(element('h2', '', title), close);
+      const body = element('div', 'collection-body');
+      dialog.setAttribute('aria-label', title);
+      dialog.append(header, body);
+      build(body, dismiss);
+      this.#dialog = dialog;
+      this.#lifetime = new AbortController();
+      const { signal } = this.#lifetime;
+      dialog.addEventListener(
+        'click',
+        (event) => {
+          if (event.target === dialog) dismiss();
+        },
+        { signal },
+      );
+      dialog.addEventListener(
+        'close',
+        () => {
+          this.remove();
+          dialog.remove();
+        },
+        { signal },
+      );
+      this.append(dialog);
+      showHosted(this, dialog, signal);
+      return dialog;
+    }
+
+    disconnectedCallback() {
+      this.#lifetime?.abort();
+      this.#dialog?.close();
+    }
+  }
+  registry.define(COLLECTION_TAG, CollectionDialog);
+  return CollectionDialog;
 };
 
 const openCollection = (title, build) => {
-  const dialog = element('dialog', 'collection-dialog');
-  const header = element('header');
-  const close = button('×', () => dialog.close());
-  close.setAttribute('aria-label', 'Close');
-  header.append(element('h2', '', title), close);
-  const body = element('div', 'collection-body');
-  dialog.setAttribute('aria-label', title);
-  dialog.append(header, body);
-  const dismiss = () => dialog.close();
-  dialog.addEventListener('keydown', (event) => event.stopPropagation());
-  dialog.addEventListener('click', (event) => {
-    if (event.target === dialog) dismiss();
-  });
-  dialog.addEventListener('close', () => {
-    window.removeEventListener('popstate', dismiss);
-    dialog.remove();
-  });
-  window.addEventListener('popstate', dismiss);
-  build(body, dismiss);
-  document.body.append(dialog);
-  dialog.showModal();
-  return dialog;
+  const Dialog = collectionDialogType();
+  return new Dialog().open(title, build);
 };
 
 const openInline = (host, title, build, trigger) => {
@@ -93,4 +115,4 @@ const filteredCollection = (body, groups, empty) => {
   return render;
 };
 
-export { element, button, openCollection, openInline, filteredCollection };
+export { openCollection, openInline, filteredCollection };

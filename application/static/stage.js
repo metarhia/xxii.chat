@@ -1,7 +1,7 @@
 import { ParticipantVolume } from './call-volume.js';
 import { TileMenu } from './call-tile-menu.js';
 import { dismissMenu, isInMenu } from './overlays.js';
-import { peerOf, colorOf, initialsOf } from './avatar.js';
+import { peerOf, colorOf } from './avatar.js';
 import { statsText } from './call-stats.js';
 import { liveOf, shownOf, trackOf } from './members.js';
 import { MediaCapture, CallLevels, isMobile } from './media.js';
@@ -13,12 +13,15 @@ import { CallRecording } from './call-record.js';
 import { Streaming } from './streaming.js';
 import { createRecordPanel } from './record-panel.js';
 import { createSide, createSideBar, createSideBody } from './call-side.js';
-import { nextTab, paintTabs } from './call-side.js';
 import { createButton } from './record-panel.js';
-import { PHONE, optionOf, labeled } from './view.js';
+import { PHONE, optionOf, labeled, textOf } from './view.js';
 import { Studio, createStudioPanel, createStageLists } from './studio.js';
 import { CALL_LAYOUTS, STRIP_POSITIONS } from './call-layout.js';
 import { tileId, callLayout } from './call-layout.js';
+import { createCallGrid } from './call-grid.js';
+import { createStageView } from './call-stage-view.js';
+import { createTile, streamOf, paintPerson } from './call-tile.js';
+import { createVideo, createAvatar } from './call-tile.js';
 import { REACTION_SHOW_MS, isReaction } from './call-hands.js';
 import { orderOf, rosterOf, createLimiter } from './call-hands.js';
 import { takeReaction, createAutoLower, stepAutoLower } from './call-hands.js';
@@ -37,6 +40,7 @@ import { TONE_HZ, audioContext, closeContext } from './ringtone.js';
 import { shapeBeat } from './ringtone.js';
 import { titleOf } from './call-settings.js';
 
+const SPEAKING_RING = '--speaking-ring';
 const LEAVE_RECORDING =
   'You are recording this call. Stop the recording and leave?';
 const LEAVE_LIVE = 'You are live. Stop the stream and leave?';
@@ -142,54 +146,7 @@ const createField = (id, label, values = []) => {
   return labeled(select, label);
 };
 
-const createVideo = (muted) => {
-  const video = document.createElement('video');
-  video.autoplay = true;
-  video.muted = muted;
-  video.playsInline = true;
-  return video;
-};
-
-const createAvatar = () => {
-  const wrap = document.createElement('div');
-  wrap.className = 'avatar-wrap';
-  const avatar = document.createElement('div');
-  avatar.className = 'avatar';
-  wrap.append(avatar);
-  return wrap;
-};
-
-const streamOf = (track) => {
-  const Stream = globalThis.MediaStream;
-  if (!Stream || !track) return null;
-  return new Stream([track]);
-};
-
-const showTrack = (video, track) => {
-  const current = video.srcObject?.getVideoTracks?.()[0] ?? null;
-  if (current === track) return;
-  video.srcObject = streamOf(track);
-  if (track) video.play().catch(() => undefined);
-};
-
-const paintPerson = (root, track, name, color) => {
-  const video = root.querySelector('video');
-  const wrap = root.querySelector('.avatar-wrap');
-  const avatar = wrap?.querySelector('.avatar');
-  const live = Boolean(track);
-  if (video) {
-    video.classList.toggle('hidden', !live);
-    showTrack(video, track);
-  }
-  wrap?.classList.toggle('hidden', live);
-  if (!avatar || live) return;
-  avatar.style.background = color;
-  avatar.textContent = initialsOf(name);
-};
-
 const BLOCKED = ['locked', 'full'];
-
-const textOf = (value) => (typeof value === 'string' ? value : '');
 
 const admissionOf = (preview, token) => {
   if (!preview) return { action: 'join', reason: '' };
@@ -225,7 +182,7 @@ const createPrejoin = (title, hasNick) => {
   micButton.setAttribute('aria-pressed', 'true');
   cameraButton.setAttribute('aria-pressed', 'true');
   actions.append(micButton, cameraButton);
-  preview.append(createVideo(true), createAvatar(), level, actions);
+  preview.append(createVideo(), createAvatar(), level, actions);
   const side = document.createElement('div');
   side.className = 'prejoin-side';
   const heading = document.createElement('p');
@@ -364,15 +321,7 @@ const createCall = (title, bar) => {
     optOut,
     createSharing(),
   );
-  const grid = document.createElement('div');
-  grid.className = 'call-grid';
-  const strip = document.createElement('div');
-  strip.className = 'phone-strip';
-  strip.tabIndex = 0;
-  strip.setAttribute('aria-label', 'Other call tiles');
-  strip.setAttribute('role', 'region');
-  strip.hidden = true;
-  grid.append(strip);
+  const grid = createCallGrid();
   const note = document.createElement('p');
   note.className = 'call-note hidden';
   note.setAttribute('role', 'status');
@@ -398,7 +347,7 @@ const createMini = () => {
     createIconButton('expand', 'expand', 'Expand the call', 'Expand'),
     createButton('enable-sound', 'enable sound'),
   );
-  tile.append(createVideo(true), createAvatar(), controls);
+  tile.append(createVideo(), createAvatar(), controls);
   return tile;
 };
 
@@ -421,7 +370,7 @@ const createPip = () => {
     createIconButton('leave', 'leave', 'Leave call', 'Leave'),
     createButton('enable-sound', 'enable sound'),
   );
-  root.append(createVideo(true), createAvatar(), name, controls);
+  root.append(createVideo(), createAvatar(), name, controls);
   return root;
 };
 
@@ -444,42 +393,6 @@ const copyStyles = (target) => {
       target.head.append(link);
     }
   }
-};
-
-const createHandBadge = (isLocal) => {
-  if (!isLocal) {
-    const badge = document.createElement('span');
-    badge.className = 'call-hand-badge hidden';
-    return badge;
-  }
-  const badge = createButton('hand', '');
-  badge.className = 'call-hand-badge hidden';
-  badge.title = 'Lower hand';
-  badge.setAttribute('aria-label', 'Lower hand');
-  return badge;
-};
-
-const createTile = (endpoint, isLocal = false) => {
-  const tile = document.createElement('article');
-  tile.className = 'call-tile';
-  tile.dataset.endpoint = endpoint;
-  const name = document.createElement('span');
-  name.className = 'call-name';
-  const menu = createButton('tile-menu', '⋯');
-  menu.setAttribute('aria-label', 'Participant options');
-  menu.setAttribute('aria-haspopup', 'true');
-  menu.setAttribute('aria-expanded', 'false');
-  const bars = document.createElement('span');
-  bars.className = 'connection-bars';
-  bars.setAttribute('role', 'img');
-  const stats = document.createElement('pre');
-  stats.className = 'tile-stats hidden';
-  const poor = createButton('audio-only', 'Poor connection · try audio only');
-  poor.classList.add('call-poor', 'hidden');
-  const hand = createHandBadge(isLocal);
-  tile.append(createVideo(true), createAvatar(), name, bars, menu, stats, poor);
-  tile.append(hand);
-  return tile;
 };
 
 const notify = async (registration, title, options) => {
@@ -751,6 +664,8 @@ class RingAlert {
 
 class CallStage {
   #onKey = null;
+  #people = [];
+  #byEndpoint = new Map();
   #onPhase = null;
   #onTrack = null;
   #onRelay = null;
@@ -1110,6 +1025,10 @@ class CallStage {
     this.syncSide();
   }
 
+  get inCall() {
+    return this.mode === 'call' || this.mode === 'mini';
+  }
+
   get shownTab() {
     if (this.mode !== 'call') return '';
     if (this.phone?.matches) return this.sheet;
@@ -1132,7 +1051,9 @@ class CallStage {
   dockChat() {
     const side = createCallSide(Boolean(this.studio));
     const chat = this.root.querySelector('#chat-view');
-    side.addEventListener('keydown', (event) => this.onTabKey(event));
+    side.addEventListener('xxii-call-tab-select', ({ detail }) =>
+      this.selectTab(detail),
+    );
     this.host.append(side);
     if (chat) side.append(chat);
   }
@@ -1217,16 +1138,7 @@ class CallStage {
     const side = this.host?.querySelector('.call-side');
     if (!side) return;
     const isSearching = this.hooks.isSearching?.() ?? false;
-    paintTabs(side, this.shownTab, this.tabStates(), isSearching);
-  }
-
-  onTabKey(event) {
-    const side = event.currentTarget;
-    const tab = nextTab(side, event);
-    if (!tab) return;
-    event.preventDefault();
-    tab.focus();
-    this.selectTab(tab.dataset.tab);
+    side.paint(this.shownTab, this.tabStates(), isSearching);
   }
 
   openSheet(name) {
@@ -1261,8 +1173,7 @@ class CallStage {
 
   async updateVisibility() {
     if (document.hidden) this.talkStep('blur');
-    const active = this.mode === 'call' || this.mode === 'mini';
-    if (!active) return;
+    if (!this.inCall) return;
     if (pausesCameraInBackground()) {
       this.media
         ?.setCameraPaused(document.hidden)
@@ -1542,8 +1453,7 @@ class CallStage {
   onPhase(phase) {
     if (phase === 'lobby' && this.mode !== 'lobby') this.showLobby();
     if (phase === 'joined' && this.mode === 'lobby') this.showCall();
-    const showing = this.mode === 'call' || this.mode === 'mini';
-    if (phase === 'joined' && showing) {
+    if (phase === 'joined' && this.inCall) {
       this.updateServer(true).catch((error) => this.hooks.fail(error));
     }
     const idle = phase === 'idle';
@@ -1573,7 +1483,7 @@ class CallStage {
         title: titleOf(item.title),
       });
     }
-    if (this.mode === 'call' || this.mode === 'mini') {
+    if (this.inCall) {
       this.announceChanges(people);
     }
     const me = this.session.endpoint;
@@ -1610,7 +1520,7 @@ class CallStage {
     for (const endpoint of this.remote.keys()) {
       this.attachScreenAudio(endpoint);
     }
-    if (this.mode === 'call' || this.mode === 'mini') {
+    if (this.inCall) {
       this.renderTiles();
       this.syncControls();
     }
@@ -1885,8 +1795,7 @@ class CallStage {
 
   ensureHost() {
     if (this.host) return;
-    const host = document.createElement('div');
-    host.className = 'call-stage';
+    const host = createStageView();
     this.hooks.before(host);
     host.addEventListener('click', this.#onClick);
     host.addEventListener(
@@ -1896,19 +1805,14 @@ class CallStage {
       },
       true,
     );
-    host.addEventListener('contextmenu', (event) => {
-      const tile = event.target.closest('.call-tile');
-      if (!tile) return;
-      event.preventDefault();
+    host.addEventListener('xxii-call-tile-menu', ({ detail }) => {
+      const { tile, x, y } = detail;
       this.tileMenu?.press.abort();
-      this.tileMenu?.open(tile, { x: event.clientX, y: event.clientY });
+      this.tileMenu?.open(tile, { x, y });
     });
-    host.addEventListener('dblclick', (event) => {
-      if (event.target.closest('button, select')) return;
-      const tile = event.target.closest('.call-tile');
-      if (!tile) return;
-      this.togglePin(tile.dataset.endpoint, tile.dataset.slot ?? 'camera');
-    });
+    host.addEventListener('xxii-call-tile-pin', ({ detail }) =>
+      this.togglePin(detail.endpoint, detail.slot),
+    );
     host.addEventListener('change', (event) => {
       if (!event.target.closest('#chat-view')) this.onDevice(event);
     });
@@ -2325,11 +2229,19 @@ class CallStage {
     media.stopScreen();
   }
 
+  get people() {
+    return this.#people;
+  }
+
+  set people(people) {
+    this.#people = people;
+    this.#byEndpoint = new Map(
+      people.toReversed().map((person) => [person.endpoint, person]),
+    );
+  }
+
   personOf(endpoint) {
-    for (const person of this.people) {
-      if (person.endpoint === endpoint) return person;
-    }
-    return null;
+    return this.#byEndpoint.get(endpoint) ?? null;
   }
 
   isBackstage(endpoint) {
@@ -2655,35 +2567,18 @@ class CallStage {
       hideSelf: this.hideSelf,
       hideNoVideo: this.hideNoVideo,
     });
-    const placed = new Map(result.tiles.map((tile) => [tile.id, tile]));
-    grid.dataset.layout = result.layout;
-    const tray = grid.querySelector('.phone-strip');
-    tray.hidden = !result.strip;
-    if (result.strip) {
-      tray.style.top = `${result.strip.y + 8}px`;
-      tray.style.height = `${result.strip.height}px`;
-    }
-    for (const tile of grid.querySelectorAll('.call-tile')) {
-      const id = tileId(tile.dataset.endpoint, tile.dataset.slot);
-      const position = placed.get(id);
-      tile.hidden = !position;
-      tile.classList.toggle('pinned', id === this.pin);
-      tile.classList.toggle('featured', position?.featured === true);
-      const parent = position?.strip ? tray : grid;
-      if (tile.parentNode !== parent) parent.append(tile);
-      if (!position) continue;
-      tile.style.left = `${position.x + 8}px`;
-      tile.style.top = `${position.y + (position.strip ? 0 : 8)}px`;
-      tile.style.width = `${position.width}px`;
-      tile.style.height = `${position.height}px`;
-    }
+    grid.place(result, this.pin);
   }
 
   paintSpeakingTile(tile, endpoint) {
     const participant = this.levels?.state.participants.get(endpoint);
     const level = participant?.level ?? 0;
     tile.classList.toggle('speaking', participant?.speaking === true);
-    tile.style.setProperty('--speaking-ring', `${Math.round(level * 20)}px`);
+    const ring = `${Math.round(level * 20)}px`;
+    const { style } = tile;
+    if (style.getPropertyValue(SPEAKING_RING) !== ring) {
+      style.setProperty(SPEAKING_RING, ring);
+    }
   }
 
   paintSpeaking() {
@@ -2716,32 +2611,21 @@ class CallStage {
       tile = createTile(endpoint, local);
       grid.append(tile);
     }
-    tile.classList.toggle('local', local);
-    tile.dataset.slot = 'camera';
     const name = this.nameOf(endpoint);
     const color = colorOf(endpoint);
-    paintPerson(tile, this.videoTrack(endpoint), name, color);
-    const chip = tile.querySelector('.call-name');
     const mic = local ? this.media?.micOn : this.personOf(endpoint)?.mic;
     const paused = local && this.media?.cameraOn && this.media?.cameraPaused;
     const status = paused ? ' · camera paused' : '';
     const via = this.relaySuffix(endpoint);
     const tags = status + this.backstageSuffix(endpoint) + via;
-    if (chip) {
-      chip.textContent = `${name} · mic ${mic ? 'on' : 'off'}${tags}`;
-    }
     const poor =
       !local &&
       this.quality.get(endpoint)?.poor === true &&
       !this.session?.isAudioOnly(endpoint);
-    tile.querySelector('.call-poor').classList.toggle('hidden', !poor);
-    const badge = tile.querySelector('.call-hand-badge');
+    const line = `${name} · mic ${mic ? 'on' : 'off'}${tags}`;
+    const track = this.videoTrack(endpoint);
     const order = this.hands.get(endpoint);
-    badge.classList.toggle('hidden', !order);
-    badge.textContent = order ? `✋ ${order}` : '';
-    if (order && !local) {
-      badge.setAttribute('aria-label', `hand raised, number ${order}`);
-    }
+    tile.paintCamera({ track, name, color, line, local, poor, order });
   }
 
   peerOf(endpoint) {
@@ -2821,7 +2705,7 @@ relaying for ${from} and ${to}`;
         kept.set(tile.dataset.endpoint, tile);
         continue;
       }
-      showTrack(tile.querySelector('video'), null);
+      tile.clearVideo();
       tile.remove();
     }
     for (const endpoint of endpoints) {
@@ -2829,20 +2713,16 @@ relaying for ${from} and ${to}`;
       if (!track) continue;
       let tile = kept.get(endpoint);
       if (!tile) {
-        tile = createTile(endpoint);
-        tile.classList.add('screen-tile');
-        tile.dataset.slot = 'screen';
-        tile.querySelector('.avatar-wrap').remove();
+        tile = createTile(endpoint, false, 'screen');
         grid.append(tile);
       }
-      showTrack(tile.querySelector('video'), track);
       const local = endpoint === this.session?.endpoint;
       const localOnly = local && !this.media.screenShared;
       const label = localOnly ? 'captured, not shared' : 'screen';
       const backstage = this.backstageSuffix(endpoint);
       const via = this.relaySuffix(endpoint);
-      tile.querySelector('.call-name').textContent =
-        `${this.nameOf(endpoint)} · ${label}${backstage}${via}`;
+      const text = `${this.nameOf(endpoint)} · ${label}${backstage}${via}`;
+      tile.paintScreen(track, text);
     }
   }
 
@@ -2927,8 +2807,9 @@ relaying for ${from} and ${to}`;
 
   featured() {
     const speaker = this.levels?.state.speaker;
-    if (speaker && this.tileList().includes(speaker)) return speaker;
-    for (const endpoint of this.tileList()) {
+    const endpoints = this.tileList();
+    if (speaker && endpoints.includes(speaker)) return speaker;
+    for (const endpoint of endpoints) {
       if (endpoint === this.session?.endpoint) continue;
       if (this.videoTrack(endpoint)) return endpoint;
     }

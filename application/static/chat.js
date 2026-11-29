@@ -602,7 +602,7 @@ const activityOf = (replica) => {
 
 export { REACTIONS, ICONS, CHANNELS, TIMELINE, GENERAL };
 export { MAX_LENGTH, TEXT_LENGTH, QUOTE_LENGTH, MAX_FILE_SIZE, validate, seed };
-export { pairOf, isPair, directUnit };
+export { pairOf, isPair, directUnit, byTime };
 export { isFeed, isPost, containerOf, labelOf, parseTitle };
 export { saveAuthor, createChannel, describe };
 export { isAvatar };

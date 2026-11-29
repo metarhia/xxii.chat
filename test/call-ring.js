@@ -9,7 +9,16 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startServer, stopServer } = harness;
+const {
+  MEDIA_FLAGS,
+  ORIGIN,
+  launch,
+  startServer,
+  stopServer,
+  untilLoaded,
+  front,
+  waitFront,
+} = harness;
 
 const EXTRA = '--disable-features=WebRtcHideLocalIpsWithMdns';
 const FLAGS = MEDIA_FLAGS.concat([EXTRA]);
@@ -22,18 +31,6 @@ const READY = `const connected = app.connected === true;
   const call = app.api ? app.api.call : null;
   const on = call ? typeof call.on : 'none';
   throw new Error('b=' + bound + ' on=' + on);`;
-
-const untilLoaded = async (browser, sessionId) => {
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') return;
-    await delay(50);
-  }
-  throw new Error('Page did not load');
-};
 
 const openTab = async (browser, browserContextId, source = '') => {
   const url = source ? 'about:blank' : `${ORIGIN}/`;
@@ -56,47 +53,8 @@ const openTab = async (browser, browserContextId, source = '') => {
   return { browserContextId, targetId, sessionId };
 };
 
-const detailOf = async (browser, session, body) => {
-  try {
-    const value = await harness.run(browser, session, body);
-    if (value) return '';
-    return `returned ${JSON.stringify(value)}`;
-  } catch (error) {
-    return error.message;
-  }
-};
-
-const waitFor = async (browser, session, body, timeoutMs = 15000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const ready = await harness.run(browser, session, body).catch(() => false);
-    if (ready) return;
-    await delay(100);
-  }
-  const detail = await detailOf(browser, session, body);
-  const message = detail || 'condition was false';
-  const errors = browser.errors.slice(-3).join(' | ');
-  throw new Error(`Browser condition timed out: ${message} ${errors}`);
-};
-
-const front = async (browser, session) => {
-  await browser.request('Page.bringToFront', {}, session);
-  await harness.run(browser, session, 'app.render(); return true;');
-};
-
-const waitFront = async (browser, session, body, timeoutMs = 15000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await front(browser, session);
-    const ready = await harness.run(browser, session, body).catch(() => false);
-    if (ready) return;
-    await delay(100);
-  }
-  await front(browser, session);
-  const detail = await detailOf(browser, session, body);
-  const message = detail || 'condition was false';
-  throw new Error(`Browser condition timed out: ${message}`);
-};
+const waitFor = (browser, session, body, timeoutMs = 15000) =>
+  harness.waitUntil(browser, session, body, { timeoutMs });
 
 const grantNotes = async (browser, browserContextId) => {
   const permission = { name: 'notifications' };
