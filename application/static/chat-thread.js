@@ -1,3 +1,4 @@
+import { emit } from './view.js';
 import { threadOf } from './replies.js';
 
 class ChatThreads {
@@ -78,12 +79,47 @@ class ChatThreads {
   }
 }
 
+const markup = `
+<button
+  id="selection-prev"
+  class="link-btn"
+  type="button"
+  title="Previous message in the thread ([)"
+  aria-label="Previous message in the thread"
+>
+  ‹
+</button>
+<span aria-atomic="true">
+  <span class="visually-hidden">Thread, </span>
+  <span id="selection-position"></span>
+</span>
+<button
+  id="selection-next"
+  class="link-btn"
+  type="button"
+  title="Next message in the thread (])"
+  aria-label="Next message in the thread"
+>
+  ›
+</button>
+<button
+  id="selection-close"
+  class="link-btn selection-close"
+  type="button"
+  title="Clear thread selection (Esc)"
+  aria-label="Clear thread selection"
+>
+  ✕
+</button>
+`;
+
 class ThreadBar extends globalThis.HTMLElement {
   #position = null;
   #prev = null;
   #next = null;
 
   connectedCallback() {
+    if (!this.#position) this.innerHTML = markup;
     this.#position ??= this.querySelector('#selection-position');
     this.#prev ??= this.querySelector('#selection-prev');
     this.#next ??= this.querySelector('#selection-next');
@@ -98,12 +134,12 @@ class ThreadBar extends globalThis.HTMLElement {
     const button = target.closest('button');
     if (!button || button.disabled) return;
     if (button.id === 'selection-close') {
-      this.dispatchEvent(new Event('xxii-thread-close'));
+      emit(this, 'xxii-thread-close');
       return;
     }
     if (button !== this.#prev && button !== this.#next) return;
     const detail = button === this.#prev ? -1 : 1;
-    this.dispatchEvent(new CustomEvent('xxii-thread-step', { detail }));
+    emit(this, 'xxii-thread-step', detail);
   };
 
   paint(isOpen, ids, chosen) {

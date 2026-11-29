@@ -1,4 +1,4 @@
-import { cloneTemplate } from './view.js';
+import './video-share-dialog.js';
 import {
   describeVideo,
   newRoom,
@@ -101,57 +101,34 @@ class VideoShares {
 
   async open({ key, name, mime, source, details: metadata }) {
     if (this.dialog) return;
-    const template = document.getElementById('video-share-template');
-    const dialog = cloneTemplate(template, 'dialog');
-    const status = dialog.querySelector('[data-share="status"]');
-    const details = dialog.querySelector('[data-share="details"]');
-    const input = dialog.querySelector('input');
-    const watch = dialog.querySelector('a');
-    const progress = dialog.querySelector('progress');
-    const stop = dialog.querySelector('[data-share="stop"]');
+    const view = document.createElement('xxii-video-share');
     const control = new AbortController();
     const { signal } = control;
-    this.dialog = dialog;
-    dialog.querySelector('[data-share="close"]').onclick = () => dialog.close();
-    dialog.addEventListener(
-      'close',
-      () => {
-        control.abort();
-        dialog.remove();
-        this.dialog = null;
-        this.layers?.pop('video-share');
-      },
-      { once: true },
-    );
-    document.body.append(dialog);
+    let seed = null;
+    let shown = null;
+    this.dialog = view;
+    view.addEventListener('xxii-video-share-close', () => {
+      control.abort();
+      view.remove();
+      if (this.dialog === view) this.dialog = null;
+      this.layers?.pop('video-share');
+    });
+    view.addEventListener('xxii-video-share-stop', () => {
+      if (!shown) return;
+      shown.close();
+      this.seeds.delete(key);
+      view.close();
+    });
+    document.body.append(view);
     this.layers?.push('video-share');
-    dialog.showModal();
-    const show = (seed) => {
-      const url = shareUrlOf(seed.room, seed.pieces.id);
-      input.value = url;
-      watch.href = url;
-      details.hidden = false;
-      progress.hidden = true;
-      status.textContent = 'Sharing while this tab stays open.';
-      stop.onclick = () => {
-        seed.close();
-        this.seeds.delete(key);
-        dialog.close();
-      };
-    };
-    dialog.querySelector('[data-share="copy"]').onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(input.value);
-        status.textContent = 'Video link copied.';
-      } catch {
-        input.focus();
-        input.select();
-        status.textContent = 'Select and copy the video link.';
-      }
+    view.open();
+    const show = (active) => {
+      shown = active;
+      view.showLink(shareUrlOf(active.room, active.pieces.id));
+      view.status = 'Sharing while this tab stays open.';
     };
     const active = this.seeds.get(key);
     if (active) return void show(active);
-    let seed = null;
     try {
       const file = await source(signal);
       const { id, manifest } = await describeVideo(
@@ -159,7 +136,7 @@ class VideoShares {
         name,
         mime,
         (value) => {
-          progress.value = value;
+          view.progress = value;
         },
         signal,
         metadata,
@@ -176,8 +153,8 @@ class VideoShares {
     } catch (error) {
       seed?.close();
       if (signal.aborted) return;
-      progress.hidden = true;
-      status.textContent = error.message;
+      view.hideProgress();
+      view.status = error.message;
     }
   }
 }

@@ -76,7 +76,9 @@ test('solo capture', { timeout: 180000 }, async (t) => {
   const elapsed = (ms) => `return app.capture?.recorder?.activeMs >= ${ms};`;
   await wait(`return app.connected && navigator.serviceWorker.controller &&
     app.mesh.peers.has(app.peerId);`);
-  await run(`app.usernameInput.value = 'alex'; app.syncUsername();
+  await run(`const input = document.querySelector('#username-input');
+      input.value = 'alex';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
     app.selectChat('general'); return true;`);
 
   await t.test(

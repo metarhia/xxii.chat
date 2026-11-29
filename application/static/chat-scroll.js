@@ -45,22 +45,31 @@ class ChatScroll extends globalThis.HTMLElement {
   #back = null;
 
   connectedCallback() {
-    if (!this.#older) {
-      this.querySelector('.messages').insertAdjacentHTML(
-        'afterbegin',
-        olderMarkup,
-      );
-      this.querySelector('.timeline').insertAdjacentHTML(
-        'beforeend',
-        jumpMarkup,
-      );
-      this.insertAdjacentHTML('beforeend', backMarkup);
-      this.#older = this.querySelector('#load-more-btn');
-      this.#jump = this.querySelector('#jump-btn');
-      this.#count = this.querySelector('#jump-count');
-      this.#back = this.querySelector('#back-pill');
-    }
+    if (!this.#older) this.#mount();
     this.addEventListener('click', this.#click);
+  }
+
+  #mount() {
+    const list = this.querySelector('xxii-chat-timeline');
+    let messages = this.querySelector('#chat-messages');
+    if (!messages) {
+      const timeline = this.ownerDocument.createElement('div');
+      timeline.className = 'timeline';
+      messages = this.ownerDocument.createElement('div');
+      messages.id = 'chat-messages';
+      messages.className = 'messages';
+      timeline.append(messages);
+      if (list) list.before(timeline);
+      else this.prepend(timeline);
+      if (list) messages.append(list);
+    }
+    messages.insertAdjacentHTML('afterbegin', olderMarkup);
+    this.querySelector('.timeline').insertAdjacentHTML('beforeend', jumpMarkup);
+    this.insertAdjacentHTML('beforeend', backMarkup);
+    this.#older = this.querySelector('#load-more-btn');
+    this.#jump = this.querySelector('#jump-btn');
+    this.#count = this.querySelector('#jump-count');
+    this.#back = this.querySelector('#back-pill');
   }
 
   disconnectedCallback() {
@@ -71,6 +80,10 @@ class ChatScroll extends globalThis.HTMLElement {
     const action = ACTIONS[target.closest('button')?.id];
     if (action) emit(this, 'xxii-chat-scroll-action', action);
   };
+
+  get messages() {
+    return this.querySelector('#chat-messages');
+  }
 
   get hasOlder() {
     return !this.#older.classList.contains('hidden');

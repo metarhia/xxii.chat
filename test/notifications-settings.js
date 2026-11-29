@@ -465,13 +465,17 @@ test(
       harness.wait(browser, session, body, ms);
     await runIn(
       bobTab,
-      `app.usernameInput.value = 'bob';
-    app.syncUsername(); return true;`,
+      `const input = document.querySelector('#username-input');
+      input.value = 'bob';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;`,
     );
     await runIn(
       annTab,
-      `app.usernameInput.value = 'ann';
-    app.syncUsername(); return true;`,
+      `const input = document.querySelector('#username-input');
+      input.value = 'ann';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;`,
     );
     const annPeer = await runIn(annTab, 'return app.peerId;');
     const bobPeer = await runIn(bobTab, 'return app.peerId;');
@@ -517,7 +521,7 @@ test(
     const send = (text) =>
       runIn(
         bobTab,
-        `app.messageInput.value = ${JSON.stringify(text)};
+        `chatComposer.input.value = ${JSON.stringify(text)};
       await app.sendMessage();
       return [...app.replica.keys('message'), ...[...app.directs.values()]
         .flatMap((direct) => [...direct.replica.keys('message')])]
@@ -606,7 +610,7 @@ test(
       await runIn(
         annTab,
         `app.selectChat(${GENERAL});
-      app.messageInput.value = 'question for bob';
+      chatComposer.input.value = 'question for bob';
       await app.sendMessage(); return true;`,
       );
       await runIn(bobTab, `app.selectChat(${GENERAL}); return true;`);
@@ -617,7 +621,7 @@ test(
       );
       await runIn(
         bobTab,
-        `app.messageInput.value = 'plain chatter';
+        `chatComposer.input.value = 'plain chatter';
       await app.sendMessage(); return true;`,
       );
       await runIn(
@@ -698,8 +702,10 @@ test(
       const peer = await createPeer(t, browser);
       const session = await peer.open();
       const run = (body) => harness.run(browser, session, body);
-      await run(`app.usernameInput.value = ${JSON.stringify(nick)};
-      app.syncUsername(); return true;`);
+      await run(`const input = document.querySelector('#username-input');
+      input.value = ${JSON.stringify(nick)};
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;`);
       const options = token ? `, { token: ${JSON.stringify(token)} }` : '';
       const started = await run(
         `app.selectChat(${GENERAL});

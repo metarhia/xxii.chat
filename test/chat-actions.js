@@ -235,7 +235,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       const display = (session, chip) =>
         run(session, `return getComputedStyle(${chip}).display;`);
       assert.equal(await display(ada, like), 'none');
-      await moveTo('app.messageInput');
+      await moveTo('chatComposer.input');
       assert.equal(await display(bob, like), 'none');
       assert.notEqual(await display(bob, hundred), 'none');
       await moveTo(content);
@@ -337,7 +337,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       const other = await idOf(ada, 'a line from bob');
       await run(
         ada,
-        `app.messageInput.value = 'draft text';
+        `chatComposer.input.value = 'draft text';
       app.saveDraft();
       app.startEdit('${other}');
       return true;`,
@@ -350,14 +350,14 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
         `const row = app.itemOf('${id}');
       const editor = row.querySelector('.message-editor textarea');
       const visible = getComputedStyle(row.querySelector('.content')).display;
-      return [app.editing, app.messageInput.value, editor.value,
+      return [app.editing, chatComposer.input.value, editor.value,
         editor === document.activeElement, visible];`,
       );
       assert.deepEqual(state, [id, 'draft text', 'my own line', true, 'none']);
       await press(ada, 'Escape');
       const restored = await run(
         ada,
-        `return [app.editing, app.messageInput.value,
+        `return [app.editing, chatComposer.input.value,
         app.itemOf('${id}').querySelector('.message-editor') === null];`,
       );
       assert.deepEqual(restored, ['', 'draft text', true]);
@@ -379,7 +379,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       const saved = await run(
         ada,
         `const record = app.replica.get('${id}');
-      return [record.content, typeof record.edited, app.messageInput.value,
+      return [record.content, typeof record.edited, chatComposer.input.value,
         app.drafts.get(app.chat)];`,
       );
       assert.deepEqual(saved, [
@@ -394,7 +394,10 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       return ${rowOf('my edited line')}
         ?.querySelector('.note').textContent === 'edited';`,
       );
-      await run(ada, `app.messageInput.value = ''; app.saveDraft(); return 1;`);
+      await run(
+        ada,
+        `chatComposer.input.value = ''; app.saveDraft(); return 1;`,
+      );
     },
   );
 
@@ -669,17 +672,17 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       await run(
         ada,
         `
-      const input = app.messageInput;
+      const input = chatComposer.input;
       input.value = 'Before replace after';
       input.setSelectionRange(7, 14);`,
       );
-      const click = () => run(ada, `app.speechInput.click();`);
+      const click = () => run(ada, `composerPart("#speech-input").click();`);
       await click();
       const request = await run(
         ada,
         `const { lang, continuous } = recognition;
         return [lang, continuous, speechInput.length,
-          app.composerMedia.childElementCount];`,
+          chatComposer.mediaHost.childElementCount];`,
       );
       assert.deepEqual(request, ['uk-UA', true, 0, 0]);
       await run(
@@ -751,7 +754,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
         ada,
         `const output = document.querySelector(
           '#pending-files .speech-transcript');
-        return [output.hidden, app.composerMedia.childElementCount];`,
+        return [output.hidden, chatComposer.mediaHost.childElementCount];`,
       );
       assert.deepEqual(state, [true, 0]);
     },
@@ -763,7 +766,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       const message = 'Audio attachment from Ada';
       await run(
         ada,
-        `app.messageInput.value = ${JSON.stringify(message)};
+        `chatComposer.input.value = ${JSON.stringify(message)};
         await app.sendMessage();`,
       );
       await shown(bob, message);
@@ -937,7 +940,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       await wait(ada, `return ${action}.ariaPressed === 'false';`);
       await run(
         ada,
-        `const input = app.messageInput;
+        `const input = chatComposer.input;
         input.value = 'Read draft selection';
         input.setSelectionRange(5, 10);
         document.getElementById('speech-output').click();`,

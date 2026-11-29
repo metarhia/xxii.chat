@@ -31,10 +31,12 @@ declare global {
   }
 }
 
-export class ProfilePhoto {
-  constructor(root: Element, setAvatar: (avatar: string) => void);
-  paint(state: ProfilePhotoState): void;
-}
+export function paintAvatar(
+  avatar: HTMLElement,
+  photo: string,
+  nick: string,
+  peer: string,
+): void;
 
 export function lineOf(state: {
   link: string;

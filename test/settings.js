@@ -429,6 +429,40 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     );
   });
 
+  await step(
+    'network form emits its fields across the host boundary',
+    async () => {
+      const result = await run(
+        first,
+        `
+      const root = document.createElement('div');
+      const page = document.createElement('xxii-settings-network');
+      root.hidden = true;
+      root.append(page);
+      document.body.append(root);
+      const form = page.querySelector('form');
+      const input = form.querySelector('input');
+      input.value = ' turn:example.test ';
+      const actions = [];
+      root.addEventListener('xxii-network-add', (event) => {
+        actions.push([event.detail.url, event.composed]);
+        event.preventDefault();
+      });
+      page.remove();
+      root.append(page);
+      form.requestSubmit();
+      const preserved = input.value;
+      root.remove();
+      return { actions, preserved };
+    `,
+      );
+      assert.deepEqual(result, {
+        actions: [['turn:example.test', true]],
+        preserved: ' turn:example.test ',
+      });
+    },
+  );
+
   await step('Esc closes the screen and keeps the chat and draft', async () => {
     await run(
       first,
@@ -1185,7 +1219,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       await wait(
         phone,
         `return app.settings.isOpen && app.pops === 0 &&
-        app.settings.root.dataset.pane === 'list'
+        document.querySelector('xxii-settings').pane === 'list'
         && !app.layers.includes('sidebar');`,
       );
       await wait(
@@ -1204,7 +1238,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       await click(phone, '.settings-list [data-section="network"]');
       await wait(
         phone,
-        `return app.settings.root.dataset.pane === 'section' &&
+        `return document.querySelector('xxii-settings').pane === 'section' &&
         document.getElementById('ice-url').offsetWidth > 0 &&
         app.layers.join() === 'settings,settings-section';`,
       );
@@ -1222,7 +1256,8 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       await run(phone, 'history.back(); return true;');
       await wait(
         phone,
-        `return app.settings.isOpen && app.settings.root.dataset.pane === 'list'
+        `const settings = document.querySelector('xxii-settings');
+        return app.settings.isOpen && settings.pane === 'list'
         && app.layers.join() === 'settings';`,
       );
       await run(phone, 'history.back(); return true;');
@@ -1236,7 +1271,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       await wait(
         phone,
         `return app.settings.isOpen && app.settings.section === 'profile' &&
-        app.settings.root.dataset.pane === 'section' &&
+        document.querySelector('xxii-settings').pane === 'section' &&
         app.layers.join() === 'settings,settings-section';`,
       );
       await click(phone, '#settings-close');
@@ -1426,6 +1461,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       true,
     );
     await click(first, '.confirm-cancel');
+    await wait(first, dialogGone);
     await run(first, `delete navigator.onLine; return true;`);
     assert.equal(
       await run(

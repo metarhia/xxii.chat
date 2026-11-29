@@ -106,7 +106,12 @@ class BrowserProtocol {
 }
 
 const script = (body) =>
-  `(async () => { const { app } = await import('/domain.js'); ${body} })()`;
+  `(async () => {
+    const { app } = await import('/domain.js');
+    const chatComposer = document.querySelector('xxii-chat-composer');
+    const composerPart = (selector) => chatComposer.querySelector(selector);
+    ${body}
+  })()`;
 
 const BLOCKED_PORTS = [0, 3478, 8000, 8001];
 

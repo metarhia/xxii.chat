@@ -1,5 +1,5 @@
 import { sizeText } from './recording-files.js';
-import { plural } from './view.js';
+import { plural, emit } from './view.js';
 import { VideoSwarm } from './video-swarm.js';
 import { readShare, shareUrlOf } from './video-pieces.js';
 import { renderTracks } from './video-metadata.js';
@@ -18,6 +18,94 @@ import { canTranscribe, rememberSpeechLanguage } from './speech.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
 import { read as readSettings } from './app-settings.js';
 import { write as writeSettings } from './app-settings.js';
+
+const markup = `
+<header>
+  <a class="link-btn" href="/">xxii.chat</a>
+  <h1 id="watch-title">Shared video</h1>
+</header>
+<video id="watch-player" controls playsinline hidden></video>
+<p id="watch-status" role="status">Connecting to peers…</p>
+<div class="watch-actions">
+  <button
+    id="watch-keep"
+    class="link-btn"
+    type="button"
+    data-watch-action="keep"
+    hidden
+  >
+    keep a copy
+  </button>
+  <button
+    id="watch-retry"
+    class="link-btn"
+    type="button"
+    data-watch-action="retry"
+    hidden
+  >
+    retry playback
+  </button>
+</div>
+<div class="watch-actions" id="watch-tools" hidden>
+  <button
+    id="watch-time"
+    class="link-btn"
+    type="button"
+    data-watch-action="copyTime"
+    disabled
+  >
+    Copy link at current time
+  </button>
+  <a id="watch-discuss" class="link-btn" hidden>Reply at current time</a>
+  <button
+    id="watch-later"
+    class="link-btn"
+    type="button"
+    data-watch-action="later"
+  >
+    Watch Later
+  </button>
+  <button
+    id="watch-playlist"
+    class="link-btn"
+    type="button"
+    data-watch-action="playlist"
+  >
+    Add to playlist
+  </button>
+  <button
+    id="watch-transcribe"
+    class="link-btn"
+    type="button"
+    aria-controls="watch-transcript"
+    aria-expanded="false"
+    hidden
+  >
+    Show transcript
+  </button>
+</div>
+<div id="watch-transcript" class="speech-transcript" hidden></div>
+<div class="watch-actions">
+  <button
+    id="watch-lists"
+    class="link-btn"
+    type="button"
+    data-watch-action="lists"
+  >
+    Playlists
+  </button>
+  <button
+    id="watch-continue"
+    class="link-btn"
+    type="button"
+    data-watch-action="continue"
+  >
+    Continue Watching
+  </button>
+</div>
+<div id="watch-details" hidden></div>
+<p class="muted">This tab shares verified video pieces while open.</p>
+`;
 
 const WATCH_CONTROLS = [
   'player',
@@ -38,6 +126,7 @@ class WatchView extends globalThis.HTMLElement {
   #controls = null;
 
   connectedCallback() {
+    if (!this.#controls) this.innerHTML = markup;
     this.#controls ??= Object.fromEntries(
       WATCH_CONTROLS.map((name) => [
         name,
@@ -49,14 +138,13 @@ class WatchView extends globalThis.HTMLElement {
 
   disconnectedCallback() {
     this.removeEventListener('click', this.#click);
+    stopTranscription(this);
   }
 
   #click = ({ target }) => {
     const action = target.closest('[data-watch-action]')?.dataset.watchAction;
     if (!action) return;
-    this.dispatchEvent(
-      new globalThis.CustomEvent('xxii-watch-action', { detail: action }),
-    );
+    emit(this, 'xxii-watch-action', action);
   };
 
   get player() {

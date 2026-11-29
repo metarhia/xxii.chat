@@ -8,6 +8,70 @@ import {
   syncChildren,
 } from './view.js';
 
+const markup = `
+<header class="brand">
+  <img class="logo" src="/icon.svg" alt="Metarhia" />
+  <h1>xxii.chat</h1>
+</header>
+
+<section class="section">
+  <button id="collections-btn" class="link-btn" type="button">
+    Collections
+  </button>
+  <h3>CONTACTS</h3>
+  <button id="contact-invite" class="link-btn" type="button">
+    Invite contact
+  </button>
+  <ul id="contact-list" class="list"></ul>
+  <p id="contacts-empty" class="hint">
+    Peers appear here when they come online
+  </p>
+</section>
+
+<section class="section">
+  <h3>FEEDS</h3>
+  <ul id="feed-list" class="list"></ul>
+  <form id="feed-form" class="inline-form">
+    <input
+      id="feed-name-input"
+      type="text"
+      maxlength="64"
+      placeholder="+ new feed"
+    />
+  </form>
+</section>
+
+<section class="section">
+  <h3 class="small">CHATS</h3>
+  <ul id="chat-list" class="list"></ul>
+  <form id="chat-form" class="inline-form">
+    <input
+      id="chat-name-input"
+      type="text"
+      maxlength="64"
+      placeholder="+ new chat"
+    />
+  </form>
+</section>
+
+<section class="section">
+  <h3 class="small">FOLDERS</h3>
+  <ul id="folder-list" class="list"></ul>
+  <form id="folder-form" class="inline-form">
+    <input
+      id="folder-name-input"
+      type="text"
+      maxlength="256"
+      placeholder="+ new folder, a/b for nested"
+    />
+  </form>
+</section>
+
+<xxii-settings-nav></xxii-settings-nav>
+
+<xxii-profile-row class="profile-row"></xxii-profile-row>
+`;
+
 const contactItemTemplate = document.createElement('template');
 contactItemTemplate.innerHTML = `
 <li class="nav-item contact-item">
@@ -194,6 +258,7 @@ class ChatSidebar extends globalThis.HTMLElement {
   #rows = new WeakMap();
 
   connectedCallback() {
+    if (!this.#contacts) this.innerHTML = markup;
     this.#contacts ??= this.querySelector('#contact-list');
     this.#empty ??= this.querySelector('#contacts-empty');
     this.#feeds ??= this.querySelector('#feed-list');
@@ -309,17 +374,15 @@ class ChatSidebar extends globalThis.HTMLElement {
     event.preventDefault();
     const input = form.querySelector('input');
     const detail = { kind, value: input.value };
-    const accepted = this.dispatchEvent(
-      new CustomEvent('xxii-sidebar-create', { detail, cancelable: true }),
-    );
+    const accepted = emit(this, 'xxii-sidebar-create', detail, true);
     if (accepted) input.value = '';
   };
 
   #click = ({ target }) => {
     if (target.closest('#contact-invite')) {
-      this.dispatchEvent(new Event('xxii-sidebar-invite'));
+      emit(this, 'xxii-sidebar-invite');
     } else if (target.closest('#collections-btn')) {
-      this.dispatchEvent(new Event('xxii-sidebar-collections'));
+      emit(this, 'xxii-sidebar-collections');
     }
   };
 }
