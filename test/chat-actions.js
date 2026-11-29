@@ -619,6 +619,23 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
     assert.equal(await run(ada, 'return app.picked;'), null);
   });
 
+  await t.test('speech settings handle an invalid locale', async () => {
+    const language = await run(
+      ada,
+      `const { defaultLanguage } = await import('/speech.js');
+      const { languageOptions } = await import('/speech-controls.js');
+      Object.defineProperty(navigator, 'language', {
+        configurable: true, value: 'C',
+      });
+      try {
+        return [defaultLanguage(), languageOptions().length > 0];
+      } finally {
+        delete navigator.language;
+      }`,
+    );
+    assert.deepEqual(language, ['en', true]);
+  });
+
   await t.test(
     'speech to text inserts finalized dictation into a draft',
     async () => {

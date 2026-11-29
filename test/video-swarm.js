@@ -49,7 +49,7 @@ test(
     timeout: 140000,
   },
   async (t) => {
-    await harness.startCallServer(t);
+    const server = await harness.startCallServer(t);
     const browser = await harness.launch(t, harness.MEDIA_FLAGS);
     const owner = await openTab(browser);
     const expected = await owner.run(`
@@ -113,6 +113,26 @@ test(
       range: `bytes ${expected.start}-${expected.end}/${expected.size}`,
       bytes: expected.bytes,
     });
+    await harness.stopServer(server);
+    await browser.request('Page.reload', {}, viewer.sessionId);
+    await viewer.wait('video?.videoWidth === 128 && keep.disabled');
+    const deepLink = new URL(link);
+    deepLink.searchParams.set('t', '0.1');
+    deepLink.searchParams.set('chat', 'general');
+    deepLink.searchParams.set('message', 'shared-video');
+    const navigate = { url: deepLink.href };
+    await browser.request('Page.navigate', navigate, viewer.sessionId);
+    await viewer.wait(`document.readyState === 'complete' &&
+      location.search === ${q(deepLink.search)}`);
+    assert.equal(await viewer.run('return video?.id;'), 'watch-player');
+    await viewer.wait(`video?.videoWidth === 128 && keep.disabled &&
+      !video.seeking && Math.abs(video.currentTime - 0.1) < 0.01`);
+    assert.equal(
+      await viewer.run(`
+        const discuss = document.querySelector('#watch-discuss');
+        return discuss.hidden ? '' : discuss.getAttribute('href');`),
+      '/?chat=general&message=shared-video&at=0.1',
+    );
     assert.deepEqual(browser.errors, []);
   },
 );

@@ -303,7 +303,9 @@ test(
     const again = await grantNotes(browser, contextId);
     const permission = await readPermission(browser, backTab.sessionId);
     const noteTry = `${grant}; ${again}; permission=${permission}`;
-    await fs.writeFile('/tmp/xxii-calls/grant.txt', noteTry);
+    const logs = path.join(os.tmpdir(), 'xxii-calls');
+    await fs.mkdir(logs, { recursive: true });
+    await fs.writeFile(path.join(logs, 'grant.txt'), noteTry);
     await run(caller.sessionId, startOf(room.calleePeer));
     await waitFront(browser, frontTab.sessionId, toastOf());
     await waitFront(browser, frontTab.sessionId, TONE);

@@ -337,8 +337,7 @@ const expectFlow = async (browser, session, endpoint) => {
   await front(browser, session);
   const frames = await harness.run(browser, session, countFrames(endpoint));
   assert.equal(frames >= 10, true);
-  const relay = await harness.run(browser, session, selectedRelay(endpoint));
-  assert.equal(relay, true);
+  await waitFor(browser, session, selectedRelay(endpoint), 5000);
 };
 
 const startPair = async (run, left, right) => {

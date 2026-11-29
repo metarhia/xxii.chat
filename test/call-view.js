@@ -56,6 +56,7 @@ const snapshotBody = `const view = document.getElementById('call-view');
   return { phase, tiles };`;
 
 const awaitTile = async (browser, session, endpoint) => {
+  await browser.request('Page.bringToFront', {}, session);
   const body = tileBody(endpoint);
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline) {

@@ -109,6 +109,7 @@ test('meta starts recording and follows the state machine', async () => {
     duration: 0,
     size: 0,
     state: 'recording',
+    videoDetails: undefined,
     folder: '',
   });
   assert.deepEqual(STATES, ['recording', 'paused', 'done', 'interrupted']);
