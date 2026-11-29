@@ -372,7 +372,19 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
   });
 
   await t.test('a plain click outside search leaves no highlight', async () => {
+    await run(
+      session,
+      `${rowOf('filler 9')}.scrollIntoView({
+        block: 'center', behavior: 'instant',
+      });`,
+    );
     const point = await rowPoint(session, 'filler 9');
+    const hit = await run(
+      session,
+      `return document.elementFromPoint(${point.x}, ${point.y})
+        ?.closest('.message') === ${rowOf('filler 9')};`,
+    );
+    assert.equal(hit, true);
     await clickAt(session, point);
     await delay(200);
     const plain = await run(

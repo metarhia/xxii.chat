@@ -44,8 +44,6 @@ const canSpeak = () =>
   Boolean(globalThis.speechSynthesis && globalThis.SpeechSynthesisUtterance);
 
 const languageOf = (tag) => Intl.getCanonicalLocales(tag.trim())[0];
-const defaultLanguage = () =>
-  navigator.language || document.documentElement.lang;
 
 const SPEECH_LANGUAGE_PREFIX = 'xxii:speech-language:';
 const MAX_AUTOMATIC_LANGUAGES = 3;
@@ -58,6 +56,11 @@ const validLanguage = (tag) => {
     return '';
   }
 };
+
+const defaultLanguage = () =>
+  validLanguage(navigator.language) ||
+  validLanguage(document.documentElement.lang) ||
+  'en';
 
 const rememberSpeechLanguage = (tag, win = globalThis) => {
   const language = validLanguage(tag);

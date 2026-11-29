@@ -206,6 +206,7 @@ test(
       'Play',
       'Edit',
       'Share video',
+      'Publish to chat or feed…',
       'Properties',
       'Attach to chat',
       'Download',

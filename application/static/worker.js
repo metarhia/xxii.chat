@@ -12,6 +12,7 @@ const CACHE_PREFIX = 'xxii-';
 const META_CACHE = 'xxii-meta';
 const VERSION_KEY = '/version';
 const DIRECT_PATH = 'dm';
+const WATCH_PAGE = '/watch.html';
 
 const ASSETS = [
   '/',
@@ -95,7 +96,7 @@ const ASSETS = [
   '/video-metadata.js',
   '/watch-library.js',
   '/watch.js',
-  '/watch.html',
+  WATCH_PAGE,
   '/recording-mp4.js',
   '/recording-webm.js',
   '/recording-worker.js',
@@ -226,7 +227,12 @@ class CacheManager {
     if (cachedResponse) return cachedResponse;
     if (request.mode === 'navigate') {
       const cache = await this.open();
-      const fallbackResponse = await cache.match('/index.html');
+      const { origin, pathname } = new URL(request.url);
+      const isWatch =
+        origin === self.location.origin && pathname === WATCH_PAGE;
+      const fallbackResponse = await cache.match(
+        isWatch ? WATCH_PAGE : '/index.html',
+      );
       if (fallbackResponse) return fallbackResponse;
     }
     return new Response('Offline - Content not available', {
