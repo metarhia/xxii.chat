@@ -68,7 +68,7 @@ class SettingsView {
   }
 
   get isOpen() {
-    return this.app.dataset.view === 'settings';
+    return this.app.viewName === 'settings';
   }
 
   get isHidden() {
@@ -83,7 +83,7 @@ class SettingsView {
   open(section = '') {
     const isNew = !this.isOpen;
     if (isNew) {
-      this.app.dataset.view = 'settings';
+      this.app.setView('settings');
       this.hooks.pushLayer('settings');
     }
     if (section === '' && isNew && this.hooks.isNarrow()) {
@@ -95,7 +95,7 @@ class SettingsView {
   }
 
   hide() {
-    delete this.app.dataset.view;
+    this.app.setView('');
     this.showList();
   }
 

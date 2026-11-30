@@ -248,6 +248,13 @@ const paintControlLabel = (button, view) => {
 };
 
 const paintIndicator = (root, view) => {
+  const screen = root.matches?.('xxii-call-view')
+    ? root
+    : root.querySelector?.('xxii-call-view');
+  if (screen?.paintOwnRecording) {
+    screen.paintOwnRecording(view);
+    return;
+  }
   const indicator = root.querySelector('.call-recording');
   if (!indicator) return;
   if (view.state === 'idle') {
@@ -415,6 +422,21 @@ const createRecordPanel = () => {
 
       paint(view) {
         paintPanel(this, view, true);
+      }
+
+      get preview() {
+        return this.querySelector('.record-preview');
+      }
+
+      paintLocalCapture(media) {
+        const button = this.querySelector('[data-action="capture-local"]');
+        if (!button) return;
+        const isLocal = Boolean(media.screenTrack) && !media.screenShared;
+        button.textContent = isLocal
+          ? 'Stop adding the screen'
+          : 'Add a screen to my recording';
+        button.disabled = media.screenPending || media.screenShared;
+        button.classList.toggle('hidden', !media.canScreen);
       }
     }
     registry.define(TAG, CallRecordPanel);

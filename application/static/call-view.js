@@ -1,0 +1,230 @@
+import { createCallGrid } from './call-grid.js';
+
+const CALL_MARKUP = `
+<header class="call-topbar">
+  <button type="button" class="link-btn" data-action="back"
+    aria-label="back">‹</button>
+  <span class="chat-title"></span>
+  <span class="call-duration" aria-hidden="true"></span>
+  <button type="button" class="call-recording hidden"
+    data-action="record-panel" title="Recording options"></button>
+  <span class="call-live hidden"></span>
+  <span class="call-backstage" hidden>backstage</span>
+  <button type="button" class="link-btn call-opt-out hidden"
+    data-action="opt-out" aria-pressed="false">opt out</button>
+</header>
+<p class="call-note hidden" role="status"></p>
+<div class="call-prompt hidden">
+  <span></span>
+  <button type="button" class="link-btn" data-action="accept-unmute"
+    >unmute</button>
+</div>
+`;
+
+const TAG = 'xxii-call-view';
+
+const register = () => {
+  const registry = globalThis.customElements;
+  if (!registry || registry.get(TAG)) return;
+
+  class CallView extends globalThis.HTMLElement {
+    #title = null;
+    #duration = null;
+    #recording = null;
+    #live = null;
+    #backstage = null;
+    #optOut = null;
+    #note = null;
+    #prompt = null;
+    #promptText = null;
+    #grid = null;
+
+    connectedCallback() {
+      this.#mount();
+    }
+
+    prepare(title, sharing, bar) {
+      this.#mount(title, sharing, bar);
+    }
+
+    set title(text) {
+      if (this.#title) this.#title.textContent = text;
+    }
+
+    setDuration(text) {
+      if (!this.isConnected || !this.#duration) return;
+      this.#duration.textContent = text;
+    }
+
+    setNote(text) {
+      if (!this.isConnected || !this.#note) return;
+      this.#note.textContent = text;
+      this.#note.classList.toggle('hidden', text === '');
+    }
+
+    setPrompt(text) {
+      if (!this.isConnected || !this.#prompt) return;
+      this.#promptText.textContent = text;
+      this.#prompt.classList.toggle('hidden', text === '');
+    }
+
+    setBackstage(shown) {
+      if (this.#backstage) this.#backstage.hidden = !shown;
+    }
+
+    setLive({ text, title }) {
+      if (!this.#live) return;
+      this.#live.textContent = text;
+      this.#live.title = title;
+      this.#live.classList.toggle('hidden', text === '');
+    }
+
+    setOthersRecording(text) {
+      const note = this.#recording;
+      if (!note || note.dataset.own !== undefined) return;
+      note.textContent = text;
+      note.classList.toggle('hidden', text === '');
+    }
+
+    paintOwnRecording(view) {
+      const note = this.#recording;
+      if (!note) return;
+      if (view.state === 'idle') {
+        if (note.dataset.own === undefined) return;
+        delete note.dataset.own;
+        note.textContent = '';
+        note.classList.add('hidden');
+        return;
+      }
+      const sign = view.state === 'paused' ? 'paused ' : '';
+      note.dataset.own = '';
+      note.textContent = `● ${sign}${view.text}`;
+      note.classList.remove('hidden');
+    }
+
+    setOptOut({ hidden, pressed, text }) {
+      const button = this.#optOut;
+      if (!button) return;
+      button.classList.toggle('hidden', hidden);
+      button.textContent = text;
+      button.setAttribute('aria-pressed', `${pressed}`);
+    }
+
+    get grid() {
+      return this.#grid;
+    }
+
+    retainCameras(endpoints) {
+      return this.#grid.retainCameras(endpoints);
+    }
+
+    retainScreens(endpoints) {
+      return this.#grid.retainScreens(endpoints);
+    }
+
+    addTile(tile) {
+      this.#grid.append(tile);
+    }
+
+    tile(endpoint, slot) {
+      return this.#grid.tile(endpoint, slot);
+    }
+
+    remoteTiles(self) {
+      return this.#grid.remoteTiles(self);
+    }
+
+    showReaction(endpoint, text) {
+      this.#grid.showReaction(endpoint, text);
+    }
+
+    paintSpeaking(levelOf) {
+      this.#grid.paintSpeaking(levelOf);
+    }
+
+    paintStats(describe) {
+      this.#grid.paintStats(describe);
+    }
+
+    place(result, pin) {
+      this.#grid.place(result, pin);
+    }
+
+    box() {
+      const grid = this.#grid;
+      return {
+        width: Math.max(0, grid.clientWidth - 16),
+        height: Math.max(0, grid.clientHeight - 16),
+      };
+    }
+
+    watchSize(callback) {
+      return this.#grid.watchSize(callback);
+    }
+
+    unwatchSize() {
+      this.#grid?.unwatchSize();
+    }
+
+    async enterFullscreen(endpoint, slot, notice) {
+      const target = endpoint ? this.tile(endpoint, slot) : this;
+      if (!target) return;
+      const doc = this.ownerDocument;
+      const active = doc.fullscreenElement;
+      if (active === target && typeof doc.exitFullscreen === 'function') {
+        try {
+          await doc.exitFullscreen();
+        } catch {
+          notice('The browser could not exit full screen.');
+        }
+        return;
+      }
+      if (typeof target.requestFullscreen !== 'function') {
+        notice('Full screen is unavailable in this browser.');
+        return;
+      }
+      try {
+        await target.requestFullscreen();
+      } catch {
+        notice('The browser could not enter full screen.');
+      }
+    }
+
+    #mount(title = '', sharing = null, bar = null) {
+      if (this.#title) return;
+      const doc = this.ownerDocument;
+      const template = doc.createElement('template');
+      template.innerHTML = CALL_MARKUP;
+      const fragment = template.content;
+      const topbar = fragment.querySelector('.call-topbar');
+      if (sharing) topbar.append(sharing);
+      const grid = createCallGrid();
+      fragment.append(grid);
+      if (bar) fragment.append(bar);
+      this.#title = fragment.querySelector('.chat-title');
+      this.#title.textContent = title;
+      this.#duration = fragment.querySelector('.call-duration');
+      this.#recording = fragment.querySelector('.call-recording');
+      this.#live = fragment.querySelector('.call-live');
+      this.#backstage = fragment.querySelector('.call-backstage');
+      this.#optOut = fragment.querySelector('.call-opt-out');
+      this.#note = fragment.querySelector('.call-note');
+      this.#prompt = fragment.querySelector('.call-prompt');
+      this.#promptText = this.#prompt.querySelector('span');
+      this.#grid = grid;
+      this.append(fragment);
+    }
+  }
+
+  registry.define(TAG, CallView);
+};
+
+const createCallScreen = (title, sharing, bar) => {
+  register();
+  const view = document.createElement(TAG);
+  view.id = 'call-view';
+  view.prepare(title, sharing, bar);
+  return view;
+};
+
+export { createCallScreen };

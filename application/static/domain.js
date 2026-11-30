@@ -18,6 +18,7 @@ import { rootOf, threadOf, threadRootOf } from './replies.js';
 import { threadSize, repliesToMe } from './replies.js';
 import { isImage, storeFile, readFile, saveFile } from './files.js';
 import { readBlob, onFileStored } from './files.js';
+import { PreviewCache } from './preview-cache.js';
 import { isVideoFile, importVideo } from './video-library.js';
 import { timeOf, dayKey, dayOf, plural } from './view.js';
 import { readSetting, writeSetting } from './view.js';
@@ -55,6 +56,7 @@ import { linksOf, callLinkText } from './recording-links.js';
 import { resetSettings } from './settings-reset.js';
 import { SoloCapture } from './capture.js';
 import { SettingsView } from './settings.js';
+import './app-shell.js';
 import { MessageNotices } from './message-notice.js';
 import './recordings-screen.js';
 import './profile-row.js';
@@ -90,7 +92,6 @@ import { button, element } from './view.js';
 import { readShare, videoUrlOf } from './video-pieces.js';
 import { openWatchLibrary } from './watch-library.js';
 import { timeText } from './recording-files.js';
-import { createButton } from './record-panel.js';
 
 const CLOSING_REASONS = ['escape', 'tab', 'select'];
 const MENU_GLYPHS = { save: 'save', follow: 'chat' };
@@ -348,9 +349,14 @@ const LAYERS = {
     app.hideMenu();
     dismissMenu('back');
   },
-  lightbox: (app) => app.lightbox.close(),
+  lightbox: (app) => {
+    app.lightbox.close();
+    app.previewCache.trim();
+  },
   switcher: (app) => app.hideSwitcher(),
-  sidebar: (app) => app.app.classList.remove('menu-open'),
+  sidebar: (app) => {
+    app.app.menuOpen = false;
+  },
   panel: (app) => app.hidePanel(),
   call: (app) => app.callStage?.collapse(),
   callSheet: (app) => app.callStage?.hideSheet(),
@@ -391,7 +397,6 @@ const UNITS = [
 const PERSON_FLAGS = ['mic', 'camera', 'screen', 'hand'];
 const PROGRAM_FLAGS = ['recording', 'live', 'optOut'];
 const CALL_FLAGS = PERSON_FLAGS.concat(PROGRAM_FLAGS);
-const CHAT_ITEMS = '.nav-item[data-id], .nav-item[data-peer]';
 const TITLE = 'XXII Chat';
 const NARROW = '(max-width: 900px)';
 const COARSE = '(pointer: coarse)';
@@ -402,8 +407,6 @@ const GROUP_MS = 5 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const REVOKE_MS = 10000;
 const UNDO_MS = 5000;
-const RETRY_MS = 2000;
-const MAX_RETRY_MS = 30000;
 const FLASH_MS = 1600;
 const MENU_INDENT_PX = 48;
 const BOTTOM_PX = 40;
@@ -508,24 +511,9 @@ const pointBelow = (item) => {
   return { x: rect.left + MENU_INDENT_PX, y: rect.bottom };
 };
 
-const selectItem = (item, scroll = true) => {
-  item.tabIndex = -1;
-  item.addEventListener('blur', () => item.removeAttribute('tabindex'), {
-    once: true,
-  });
-  item.focus({ preventScroll: true });
-  if (scroll) item.scrollIntoView({ block: 'nearest' });
-};
-
 const readCollapsed = () => {
   const saved = readSetting(COLLAPSED_KEY, '');
   return new Set(saved.split(',').filter(Boolean));
-};
-
-const kindOf = (item) => {
-  if (item.classList.contains('message')) return 'message';
-  if (item.classList.contains('post')) return 'post';
-  return 'article';
 };
 
 const isGrouped = (previous, message, isSameThread) => {
@@ -584,16 +572,13 @@ const callAction = (record, live) => {
   return { action: 'call-back', label: 'call back' };
 };
 
-const imagesOf = (checksum) => {
-  const selector = `.image[data-checksum="${checksum}"]`;
-  return document.querySelectorAll(selector);
-};
-
 const isNarrow = () => matchMedia(NARROW).matches;
 
 const scrollBehavior = () => (isReducedMotion() ? 'auto' : 'smooth');
 
 const isItem = (element) => element?.matches?.(ITEMS) === true;
+
+const cardKey = (view) => JSON.stringify([view.label, view.action, view.watch]);
 
 class ChatApplication extends Application {
   constructor(config = {}) {
@@ -646,12 +631,18 @@ class ChatApplication extends Application {
     this.undoTimer = null;
     this.cache = new Map();
     this.iceCache = null;
-    this.previews = new Map();
-    this.loading = new Map();
-    this.waiting = new Map();
+    this.previewCache = new PreviewCache({
+      pins: () => this.previewPins(),
+      show: (checksum, url) => {
+        this.messageList.showPreview(checksum, url);
+        const open = this.lightbox?.file;
+        if (open?.checksum === checksum) this.lightbox.present(url);
+      },
+      markWaiting: (checksum) => this.messageList.markWaiting(checksum),
+      load: (file) => this.loadFile(file),
+    });
     this.layers = [];
     this.pops = 0;
-    this.menuItem = null;
     this.pointerType = 'mouse';
     this.hasConnected = false;
     this.isRenderScheduled = false;
@@ -715,7 +706,7 @@ class ChatApplication extends Application {
     });
     seed(this.replica);
     const isSidebarHidden = readSetting(SIDEBAR_KEY, '') === 'hidden';
-    this.app.classList.toggle('sidebar-hidden', isSidebarHidden);
+    this.app.setSidebarHidden(isSidebarHidden);
     this.settingsScreen.pages.profile.nick = this.username;
     this.preferences = new CallPreferences(
       this.settingsScreen,
@@ -762,21 +753,21 @@ class ChatApplication extends Application {
   }
 
   getElements() {
-    const byId = (id) => document.getElementById(id);
-    this.app = document.querySelector('.app');
-    this.sidebar = byId('sidebar');
+    const shell = document.querySelector('xxii-app');
+    this.app = shell;
+    this.sidebar = shell.sidebar;
     this.isCheckingVersion = false;
-    this.profileRow = this.sidebar.querySelector('xxii-profile-row');
-    this.settingsScreen = document.querySelector('xxii-settings');
-    this.settingsNav = this.sidebar.querySelector('xxii-settings-nav');
-    this.panelView = byId('panel');
+    this.profileRow = this.sidebar.profile;
+    this.settingsScreen = shell.settings;
+    this.settingsNav = this.sidebar.settingsNav;
+    this.panelView = shell.panel;
     this.capturePanel = this.panelView.capturePanel;
-    this.header = document.querySelector('xxii-chat-header');
-    this.toast = document.querySelector('xxii-toast');
-    this.chatView = byId('chat-view');
-    this.chatScroll = this.chatView.querySelector('xxii-chat-scroll');
+    this.header = shell.header;
+    this.toast = shell.toast;
+    this.chatView = shell.chat;
+    this.chatScroll = shell.scroll;
     this.chatMessages = this.chatScroll.messages;
-    this.messageList = byId('message-list');
+    this.messageList = shell.timeline;
     this.messageList.configure({
       votingFor: (record, blocks, results) =>
         this.votingFor(record, blocks, results),
@@ -785,19 +776,19 @@ class ChatApplication extends Application {
       transcriptOf: (file, load) => this.transcriptOf(file, load),
       createNote: (file, load) => this.media.create(file, load),
       imageSource: (file, node) => {
-        const url = this.previews.get(file.checksum);
+        const url = this.previewCache.get(file.checksum);
         if (!url) this.observer.observe(node);
         return url;
       },
     });
-    this.composerView = document.querySelector('xxii-chat-composer');
-    this.requestBar = this.chatView.querySelector('xxii-contact-request');
-    this.selectionBar = byId('selection-bar');
-    this.pickBar = this.chatView.querySelector('xxii-pick-bar');
-    this.palette = document.querySelector('xxii-emoji-palette');
-    this.backdrop = byId('backdrop');
-    this.menuElement = byId('menu');
-    this.recordingsView = document.querySelector('xxii-recordings-screen');
+    this.composerView = shell.composer;
+    this.requestBar = shell.request;
+    this.selectionBar = shell.thread;
+    this.pickBar = shell.pick;
+    this.palette = shell.palette;
+    this.backdrop = shell.backdrop;
+    this.menuElement = shell.menu;
+    this.recordingsView = shell.recordings;
     this.overlay = {
       backdrop: this.backdrop,
       layers: {
@@ -806,7 +797,7 @@ class ChatApplication extends Application {
       },
     };
     this.menu = this.menuElement.configure(this.overlay);
-    this.navMenu = byId('nav-menu').configure(this.overlay);
+    this.navMenu = shell.navMenu.configure(this.overlay);
     this.navPress = new Press({
       hold: (item, x, y) => this.openNavMenu(item, { point: { x, y } }),
       swipe: () => undefined,
@@ -818,15 +809,19 @@ class ChatApplication extends Application {
         this.startReply(id, fragmentOf(id));
       },
     });
-    this.lightbox = byId('lightbox');
-    this.lightbox.loadImage = (file) => this.previewOf(file);
+    this.lightbox = shell.lightbox;
+    this.lightbox.loadImage = (file) => {
+      const task = this.previewCache.request(file);
+      this.previewCache.trim();
+      return task;
+    };
     this.lightbox.addEventListener('xxii-lightbox-close', () =>
       this.closeLayer('lightbox'),
     );
     this.lightbox.addEventListener('xxii-lightbox-download', ({ detail }) =>
       this.downloadFile(detail.id),
     );
-    this.switcher = byId('switcher');
+    this.switcher = shell.switcher;
     this.switcher.addEventListener('xxii-switcher-select', ({ detail }) => {
       if (this.forwarding.length > 0) this.forwardTo(detail);
       else this.selectEntry(detail);
@@ -1380,9 +1375,7 @@ class ChatApplication extends Application {
     this.fragments.clear();
     this.forget(new Map());
     this.cache.clear();
-    for (const url of this.previews.values()) URL.revokeObjectURL(url);
-    this.previews.clear();
-    this.waiting.clear();
+    this.dropPreviews();
     writeSetting(CHAT_KEY, GENERAL);
     this.saveAuthor();
     this.restoreDraft();
@@ -1639,9 +1632,7 @@ class ChatApplication extends Application {
     const visible = view.shown.slice(-limit);
     const active = document.activeElement;
     const focused = isItem(active) ? active.dataset.id : '';
-    const voteFocus = active.matches('.vote-choice')
-      ? { id: active.closest(ITEMS)?.dataset.id, choice: active.dataset.choice }
-      : null;
+    const voteFocus = this.messageList.voteFocus(active);
     const editorFocused = this.messageList.editorFocused;
     const cache = new Map();
     const links = linksOf(view.items, this.localRecordings);
@@ -1667,12 +1658,17 @@ class ChatApplication extends Application {
         previous = null;
       }
       if (message.kind === 'call') {
-        nodes.push(this.createCallCard(message, links.get(message.id)));
+        const recorded = links.get(message.id) ?? [];
+        const view = this.callCardView(message, recorded);
+        const create = () => this.messageList.createCallCard(view);
+        nodes.push(this.placeCard(message.id, view, cache, create));
         previous = null;
         continue;
       }
       if (message.kind === 'recording') {
-        nodes.push(this.createRecordingCard(message));
+        const view = this.recordingCardView(message);
+        const create = () => this.messageList.createRecordingCard(view);
+        nodes.push(this.placeCard(message.id, view, cache, create));
         previous = null;
         continue;
       }
@@ -1694,6 +1690,7 @@ class ChatApplication extends Application {
     this.cache = cache;
     const empty = parts.length === 0 ? this.emptyTimelineText() : '';
     this.messageList.reconcile(parts, empty);
+    this.previewCache.trim();
     if (this.editing) this.placeEditor();
     if (editorFocused && this.editing) this.messageList.focusEditor();
     const hasOlder = view.shown.length > limit;
@@ -1706,12 +1703,7 @@ class ChatApplication extends Application {
     this.updateJump();
     if (focused) this.selectById(focused, false);
     if (voteFocus && !active.isConnected) {
-      const row = voteFocus.id ? this.itemOf(voteFocus.id) : null;
-      const boxes = row?.querySelectorAll('.vote-choice') ?? [];
-      const box = Array.from(boxes).find(
-        (input) => input.dataset.choice === voteFocus.choice,
-      );
-      box?.focus({ preventScroll: true });
+      this.messageList.focusVote(voteFocus.id, voteFocus.choice);
     }
     this.revealLinked();
   }
@@ -1740,9 +1732,7 @@ class ChatApplication extends Application {
       if (cache.get(id)?.element === element) continue;
       this.media.forget(element);
       stopTranscription(element);
-      for (const image of element.querySelectorAll('.image')) {
-        this.observer.unobserve(image);
-      }
+      this.messageList.ignoreImages(element, this.observer);
     }
   }
 
@@ -1822,36 +1812,47 @@ class ChatApplication extends Application {
     return null;
   }
 
-  createCallCard(record, recorded = []) {
-    const live = this.liveCalls.get(record.id) ?? null;
-    const element = document.createElement('div');
-    element.className = 'call-card';
-    element.dataset.id = record.id;
-    const text = document.createElement('span');
-    text.textContent = callLabel(record, live);
-    element.append(text);
-    const choice = callAction(record, live);
-    if (choice) element.append(createButton(choice.action, choice.label));
-    if (recorded.length === 0) return element;
-    const link = createButton('watch-recording', callLinkText(recorded.length));
-    link.dataset.ids = recorded.join(',');
-    element.append(link);
+  placeCard(id, view, cache, create) {
+    const key = cardKey(view);
+    const saved = this.cache.get(id);
+    const element = saved?.key === key ? saved.element : create();
+    cache.set(id, { key, element });
     return element;
   }
 
+  callCardView(record, recorded = []) {
+    const live = this.liveCalls.get(record.id) ?? null;
+    const watch =
+      recorded.length === 0
+        ? null
+        : { label: callLinkText(recorded.length), ids: recorded.join(',') };
+    return {
+      id: record.id,
+      label: callLabel(record, live),
+      action: callAction(record, live),
+      watch,
+    };
+  }
+
+  recordingCardView(record) {
+    const watch = this.localRecordings.has(record.id)
+      ? { label: '▶ watch', ids: record.id }
+      : null;
+    return {
+      id: record.id,
+      label: recordingLabel(record, this.liveCalls.has(record.call)),
+      watch,
+    };
+  }
+
+  createCallCard(record, recorded = []) {
+    const view = this.callCardView(record, recorded);
+    return this.messageList.createCallCard(view);
+  }
+
   createRecordingCard(record) {
-    const isLive = this.liveCalls.has(record.call);
-    const element = document.createElement('div');
-    element.className = 'call-card recording-card';
-    element.dataset.id = record.id;
-    const text = document.createElement('span');
-    text.textContent = recordingLabel(record, isLive);
-    element.append(text);
-    if (!this.localRecordings.has(record.id)) return element;
-    const link = createButton('watch-recording', '▶ watch');
-    link.dataset.ids = record.id;
-    element.append(link);
-    return element;
+    const view = this.recordingCardView(record);
+    return this.messageList.createRecordingCard(view);
   }
 
   renderComposer() {
@@ -1924,65 +1925,48 @@ class ChatApplication extends Application {
     }
   }
 
+  get previews() {
+    return this.previewCache.urls;
+  }
+
+  previewPins() {
+    const used = new Set();
+    const list = this.messageList;
+    if (list) {
+      const nodes = list.querySelectorAll('.image[data-checksum]');
+      for (const node of nodes) used.add(node.dataset.checksum);
+    }
+    const open = this.lightbox?.isOpen ? this.lightbox.file : null;
+    if (open?.checksum) used.add(open.checksum);
+    return used;
+  }
+
   previewOf(file) {
-    const ready = this.previews.get(file.checksum);
-    if (ready) return Promise.resolve(ready);
-    const loading = this.loading.get(file.checksum) ?? this.loadPreview(file);
-    this.loading.set(file.checksum, loading);
-    return loading;
+    return this.previewCache.request(file);
   }
 
-  async loadPreview(file) {
-    try {
-      const blob = await this.loadFile(file);
-      if (!blob) return this.waitPreview(file);
-      const url = URL.createObjectURL(blob);
-      this.previews.set(file.checksum, url);
-      this.waiting.delete(file.checksum);
-      for (const element of imagesOf(file.checksum)) {
-        element.classList.remove('waiting');
-        element.querySelector('img').src = url;
-      }
-      return url;
-    } finally {
-      this.loading.delete(file.checksum);
-    }
+  rememberPreview(checksum, url) {
+    this.previewCache.remember(checksum, url);
   }
 
-  waitPreview(file) {
-    const { checksum } = file;
-    const previous = this.waiting.get(checksum) ?? RETRY_MS / 2;
-    const delay = Math.min(previous * 2, MAX_RETRY_MS);
-    this.waiting.set(checksum, delay);
-    for (const element of imagesOf(checksum)) {
-      element.classList.add('waiting');
-    }
-    setTimeout(() => this.retryPreview(file), delay);
-    return '';
-  }
-
-  retryPreview(file) {
-    if (!this.waiting.has(file.checksum)) return;
-    const isShown = imagesOf(file.checksum).length > 0;
-    if (!isShown) return void this.waiting.delete(file.checksum);
-    this.previewOf(file).catch(() => {});
+  dropPreviews() {
+    this.previewCache.drop();
   }
 
   observePending(element) {
-    for (const image of element.querySelectorAll('.image')) {
-      const isLoaded = image.querySelector('img').hasAttribute('src');
-      if (!isLoaded) this.observer.observe(image);
-    }
+    this.messageList.watchImages(element, this.observer);
     return element;
   }
 
   fileStored(checksum) {
     this.media.fileStored(checksum);
-    if (!this.waiting.has(checksum)) return;
-    for (const files of this.view?.attachments.values() ?? []) {
-      const file = files.find((item) => item.checksum === checksum);
-      if (file) return void this.previewOf(file).catch(() => {});
-    }
+    this.previewCache.stored(checksum, () => {
+      for (const files of this.view?.attachments.values() ?? []) {
+        const file = files.find((item) => item.checksum === checksum);
+        if (file) return file;
+      }
+      return null;
+    });
   }
 
   handleMessageClick(event) {
@@ -2002,13 +1986,13 @@ class ChatApplication extends Application {
     if (!window.getSelection().isCollapsed) return;
     const item = target.closest(`${ITEMS}, .call-card`);
     const id = item?.dataset.id ?? '';
+    const kind = item ? this.messageList.kind(item) : '';
     if (this.picked) {
-      const isMessage = item?.classList.contains('message') ?? false;
-      if (isMessage) this.togglePick(id, event.shiftKey);
+      if (kind === 'message') this.togglePick(id, event.shiftKey);
       return;
     }
-    if (item?.classList.contains('post')) return void this.openArticle(id);
-    const isMessage = item?.classList.contains('message');
+    if (kind === 'post') return void this.openArticle(id);
+    const isMessage = kind === 'message';
     if (isMessage && event.detail > 1) return;
     if (isMessage && this.isSearching()) return void this.openFound(id);
     this.clickThread(isMessage ? id : '');
@@ -2029,7 +2013,7 @@ class ChatApplication extends Application {
     if (event.target.closest(`${controls}, .note-seek`)) return;
     const item = event.target.closest(ITEMS);
     if (!item?.dataset.id) return;
-    const canSwipe = item.classList.contains('message');
+    const canSwipe = this.messageList.kind(item) === 'message';
     this.press.start(event, item, canSwipe);
   }
 
@@ -2068,15 +2052,14 @@ class ChatApplication extends Application {
   }
 
   openMenu(item, place, isLifted, fragment = fragmentOf(item.dataset.id)) {
-    if (item.classList.contains('deleted')) return;
     const { id } = item.dataset;
+    const record = this.recordOf(id);
+    if (!record || isDeleted(record)) return;
     const spot = this.settleFound(item, place);
     this.menuFragment = fragment;
     const items = this.menuItems(item);
     const mine = this.mineOf(id);
-    this.menuItem?.classList.remove('targeted');
-    this.menuItem = item;
-    item.classList.add('targeted');
+    this.messageList.aim(item);
     const anchor = spot.anchor ?? null;
     const point = anchor ? null : spot;
     const reactions = createReactionButtons;
@@ -2092,7 +2075,7 @@ class ChatApplication extends Application {
   menuItems(item) {
     const { id } = item.dataset;
     const record = this.recordOf(id);
-    const kind = kindOf(item);
+    const kind = this.messageList.kind(item);
     const items = [];
     if (kind === 'post') {
       items.push({ action: 'article', label: 'Open post' });
@@ -2206,8 +2189,7 @@ class ChatApplication extends Application {
 
   hideMenu() {
     this.menu.close();
-    this.menuItem?.classList.remove('targeted');
-    this.menuItem = null;
+    this.messageList.aim(null);
     this.updateBackdrop();
   }
 
@@ -2252,18 +2234,16 @@ class ChatApplication extends Application {
 
   toggleSidebar() {
     if (!isNarrow()) {
-      const isHidden = this.app.classList.toggle('sidebar-hidden');
+      const isHidden = this.app.toggleSidebarHidden();
       return void writeSetting(SIDEBAR_KEY, isHidden ? 'hidden' : '');
     }
-    const isOpen = this.app.classList.contains('menu-open');
-    if (isOpen) return void this.closeLayer('sidebar');
-    this.app.classList.add('menu-open');
+    if (this.app.menuOpen) return void this.closeLayer('sidebar');
+    this.app.menuOpen = true;
     this.pushLayer('sidebar');
   }
 
   closeSidebar() {
-    const isOpen = this.app.classList.contains('menu-open');
-    if (isOpen) this.closeLayer('sidebar');
+    if (this.app.menuOpen) this.closeLayer('sidebar');
   }
 
   settingsHooks() {
@@ -2338,7 +2318,7 @@ class ChatApplication extends Application {
       this.closeMenu();
       this.closeSpeechTools();
       this.viewScroll = this.chatMessages.scrollTop;
-      this.app.dataset.view = 'recordings';
+      this.app.setView('recordings');
       this.pushLayer('recordings');
     }
     this.renderRecordingsState();
@@ -2351,7 +2331,7 @@ class ChatApplication extends Application {
   }
 
   leaveRecordings() {
-    if (this.recordingsView.isOpen) delete this.app.dataset.view;
+    if (this.recordingsView.isOpen) this.app.setView('');
     this.recordings.close();
     this.renderRecordingsState();
     this.chatMessages.scrollTop = this.viewScroll;
@@ -2442,22 +2422,10 @@ class ChatApplication extends Application {
   }
 
   moveChat(step) {
-    const items = this.sidebar.querySelectorAll(CHAT_ITEMS);
-    const seen = new Set();
-    const visible = Array.from(items).filter((item) => {
-      const key = item.dataset.peer ?? item.dataset.id;
-      if (!item.offsetParent || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    if (visible.length === 0) return;
-    const isActive = (item) => item.classList.contains('active');
-    const current = visible.findIndex(isActive);
-    const count = visible.length;
-    const index = current < 0 ? 0 : (current + step + count) % count;
-    const { peer, id } = visible[index].dataset;
-    if (peer) this.selectDirect(peer);
-    else this.selectChat(id);
+    const target = this.sidebar.step(step);
+    if (!target) return;
+    if (target.peer) this.selectDirect(target.peer);
+    else this.selectChat(target.id);
   }
 
   handlePin({ id, isUnpin }) {
@@ -2467,7 +2435,7 @@ class ChatApplication extends Application {
   }
 
   renderPanel(contacts) {
-    this.app.dataset.panel = this.panel;
+    this.app.setPanel(this.panel);
     this.header.panel = this.panel;
     this.renderCaptureButtons();
     if (!this.panel) return;
@@ -2477,8 +2445,7 @@ class ChatApplication extends Application {
   }
 
   scrollToHeading(index) {
-    const selector = `[data-heading="${index}"]`;
-    const heading = this.messageList.querySelector(selector);
+    const heading = this.messageList.heading(index);
     const behavior = scrollBehavior();
     heading?.scrollIntoView({ block: 'start', behavior });
   }
@@ -2833,7 +2800,9 @@ class ChatApplication extends Application {
     const element = this.itemOf(id);
     if (!element) return;
     this.scrollToSelection(element);
-    if (isItem(document.activeElement)) selectItem(element, false);
+    if (isItem(document.activeElement)) {
+      this.messageList.focusEntry(element, false);
+    }
   }
 
   scrollToSelection(element) {
@@ -2955,27 +2924,24 @@ class ChatApplication extends Application {
   }
 
   itemOf(id) {
-    const selector = `[data-id="${CSS.escape(id)}"]`;
-    return this.messageList.querySelector(selector);
+    return this.messageList.item(id);
   }
 
   selectById(id, scroll = true) {
     const item = this.itemOf(id);
-    if (item) selectItem(item, scroll);
+    if (item) this.messageList.focusEntry(item, scroll);
     else this.composerView.input.focus();
   }
 
   selectLast() {
-    const items = this.messageList.querySelectorAll(ITEMS);
-    const last = items[items.length - 1];
-    if (last) selectItem(last);
+    const last = this.messageList.lastEntry();
+    if (last) this.messageList.focusEntry(last);
   }
 
   moveSelection(item, step) {
-    const items = Array.from(this.messageList.querySelectorAll(ITEMS));
-    const index = items.indexOf(item) + step;
-    if (index >= items.length) return void this.composerView.input.focus();
-    if (index >= 0) return void selectItem(items[index]);
+    const next = this.messageList.move(item, step);
+    if (next === 'composer') return void this.composerView.input.focus();
+    if (next !== 'older') return void this.messageList.focusEntry(next);
     if (!this.chatScroll.hasOlder) return;
     const { id } = item.dataset;
     this.loadOlder();
@@ -3104,7 +3070,7 @@ class ChatApplication extends Application {
     }
     this.revealChat(id);
     this.closeSearch();
-    this.clearFound();
+    this.messageList.clearFound();
     this.closeSettings();
     this.closeRecordings();
     const stage = this.callStage;
@@ -3130,7 +3096,7 @@ class ChatApplication extends Application {
   }
 
   scrollToStart() {
-    const divider = this.messageList.querySelector('.new-divider');
+    const divider = this.messageList.divider();
     const box = this.chatMessages;
     if (divider) divider.scrollIntoView({ block: 'center' });
     else box.scrollTop = box.scrollHeight;
@@ -3197,20 +3163,6 @@ class ChatApplication extends Application {
     return place.anchor ? place : pointBelow(item);
   }
 
-  markFound(item) {
-    this.clearFound();
-    item.classList.add('found');
-    item.addEventListener('blur', () => item.classList.remove('found'), {
-      once: true,
-    });
-  }
-
-  clearFound() {
-    for (const item of this.messageList.querySelectorAll('.found')) {
-      item.classList.remove('found');
-    }
-  }
-
   openFound(id) {
     const root = threadRootOf(this.view, id, this.article);
     this.closeSearch();
@@ -3218,8 +3170,8 @@ class ChatApplication extends Application {
     const item = this.itemOf(id);
     if (!item) return;
     this.scrollToSelection(item);
-    this.markFound(item);
-    selectItem(item, false);
+    this.messageList.markFound(item);
+    this.messageList.focusEntry(item, false);
   }
 
   handleNavClick(event) {
@@ -3956,9 +3908,7 @@ class ChatApplication extends Application {
   paintReading(id, control) {
     const button =
       control ??
-      (id
-        ? this.itemOf(id)?.querySelector('.read-aloud')
-        : this.composerView.readButton);
+      (id ? this.messageList.readControl(id) : this.composerView.readButton);
     if (!button) return;
     const active = this.reading?.id === id;
     const pressed = String(active);
@@ -4701,8 +4651,7 @@ class ChatApplication extends Application {
   }
 
   pickRange(from, to) {
-    const rows = Array.from(this.messageList.querySelectorAll('.message'));
-    const ids = rows.map((row) => row.dataset.id);
+    const ids = this.messageList.messageIds();
     const start = ids.indexOf(from);
     const end = ids.indexOf(to);
     if (start < 0 || end < 0) return [to];
@@ -4736,19 +4685,13 @@ class ChatApplication extends Application {
 
   renderPicked() {
     const { picked } = this;
-    this.messageList.classList.toggle('picking', picked !== null);
     if (!picked) {
+      this.messageList.paintPicked(null);
       this.pickBar.paint(null);
-      for (const row of this.messageList.querySelectorAll('.picked')) {
-        row.classList.remove('picked');
-      }
       return;
     }
     const ids = this.pickedIds();
-    const shown = new Set(ids);
-    for (const row of this.messageList.querySelectorAll('.message')) {
-      row.classList.toggle('picked', shown.has(row.dataset.id));
-    }
+    this.messageList.paintPicked(new Set(ids));
     this.pickBar.paint({
       count: ids.length,
       deletable: this.ownRecords(ids).length === ids.length,

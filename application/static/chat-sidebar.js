@@ -279,6 +279,14 @@ class ChatSidebar extends globalThis.HTMLElement {
     this.removeEventListener('focusout', this.#blur);
   }
 
+  get profile() {
+    return this.querySelector('xxii-profile-row');
+  }
+
+  get settingsNav() {
+    return this.querySelector('xxii-settings-nav');
+  }
+
   paintContacts(contacts) {
     this.#reconcile(this.#contacts, contacts);
     this.#empty.classList.toggle('hidden', contacts.length > 0);
@@ -353,6 +361,24 @@ class ChatSidebar extends globalThis.HTMLElement {
 
   #name(action, value) {
     emit(this, 'xxii-sidebar-name', { action, value });
+  }
+
+  step(direction) {
+    const selector = '.nav-item[data-id], .nav-item[data-peer]';
+    const seen = new Set();
+    const visible = [...this.querySelectorAll(selector)].filter((item) => {
+      const key = item.dataset.peer ?? item.dataset.id;
+      if (!item.offsetParent || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (visible.length === 0) return null;
+    const active = (item) => item.classList.contains('active');
+    const current = visible.findIndex(active);
+    const count = visible.length;
+    const index = current < 0 ? 0 : (current + direction + count) % count;
+    const { peer, id } = visible[index].dataset;
+    return peer ? { peer } : { id };
   }
 
   focusNaming(wasFocused) {

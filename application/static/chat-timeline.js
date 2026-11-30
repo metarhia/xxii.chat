@@ -26,6 +26,7 @@ import { timeText } from './recording-files.js';
 import { parseMarkdown, plainOf, plainInline } from './markdown.js';
 import { formatKey, renderMarkdown, renderBlock } from './markdown-view.js';
 import { showPreviousVotes } from './voting.js';
+import './timeline-cards.js';
 
 const messageTemplate = document.createElement('template');
 messageTemplate.innerHTML = `
@@ -450,6 +451,7 @@ const fillReactions = (container, reactions) => {
 
 class ChatTimeline extends globalThis.HTMLElement {
   #days = new Map();
+  #aimed = null;
   #renderers = null;
   #isSelecting = false;
   #editor = null;
@@ -538,6 +540,18 @@ class ChatTimeline extends globalThis.HTMLElement {
     if (!isPost(record)) return this.#message(record, details, peer);
     if (details.isArticle) return this.#article(record, details);
     return this.#postCard(record, details);
+  }
+
+  createCallCard(view) {
+    const element = this.ownerDocument.createElement('xxii-call-card');
+    element.paint(view);
+    return element;
+  }
+
+  createRecordingCard(view) {
+    const element = this.ownerDocument.createElement('xxii-recording-card');
+    element.paint(view);
+    return element;
   }
 
   label(className, text) {
@@ -735,6 +749,154 @@ class ChatTimeline extends globalThis.HTMLElement {
     this.#fillFiles(element.querySelector('.attachments'), details.files);
     fillReactions(element.querySelector('.reactions'), details.reactions);
     return element;
+  }
+
+  item(id) {
+    if (!id) return null;
+    const selector = `[data-id="${CSS.escape(id)}"]`;
+    return this.querySelector(selector);
+  }
+
+  kind(node) {
+    if (node.isConnected && !this.contains(node)) return '';
+    if (node.classList.contains('message')) return 'message';
+    if (node.classList.contains('post-article')) return 'article';
+    if (node.classList.contains('post')) return 'post';
+    return '';
+  }
+
+  entries() {
+    return [...this.querySelectorAll(ITEMS)];
+  }
+
+  focusEntry(node, scroll = true) {
+    if (!this.contains(node)) return;
+    node.tabIndex = -1;
+    node.addEventListener(
+      'blur',
+      () => {
+        node.removeAttribute('tabindex');
+      },
+      { once: true },
+    );
+    node.focus({ preventScroll: true });
+    if (scroll) node.scrollIntoView({ block: 'nearest' });
+  }
+
+  voteFocus(node) {
+    const choice = node?.matches?.('.vote-choice') === true;
+    if (!choice || !this.contains(node)) return null;
+    const row = node.closest(ITEMS);
+    return { id: row?.dataset.id ?? '', choice: node.dataset.choice ?? '' };
+  }
+
+  focusVote(id, choice) {
+    const row = this.item(id);
+    if (!row) return false;
+    for (const input of row.querySelectorAll('.vote-choice')) {
+      if (input.dataset.choice !== choice) continue;
+      input.focus({ preventScroll: true });
+      return true;
+    }
+    return false;
+  }
+
+  markFound(node) {
+    this.clearFound();
+    node.classList.add('found');
+    node.addEventListener(
+      'blur',
+      () => {
+        node.classList.remove('found');
+      },
+      { once: true },
+    );
+  }
+
+  clearFound() {
+    for (const node of this.querySelectorAll('.found')) {
+      node.classList.remove('found');
+    }
+  }
+
+  divider() {
+    return this.querySelector('.new-divider');
+  }
+
+  messageIds() {
+    const rows = this.querySelectorAll('.message');
+    return [...rows].map((row) => row.dataset.id);
+  }
+
+  paintPicked(ids) {
+    const picking = ids !== null;
+    this.classList.toggle('picking', picking);
+    for (const row of this.querySelectorAll('.message')) {
+      const picked = picking && ids.has(row.dataset.id);
+      row.classList.toggle('picked', picked);
+    }
+  }
+
+  readControl(id) {
+    return this.item(id)?.querySelector('.read-aloud') ?? null;
+  }
+
+  images(checksum) {
+    const selector = `.image[data-checksum="${CSS.escape(checksum)}"]`;
+    return [...this.querySelectorAll(selector)];
+  }
+
+  showsImage(checksum) {
+    return this.images(checksum).length > 0;
+  }
+
+  showPreview(checksum, url) {
+    for (const node of this.images(checksum)) {
+      node.classList.remove('waiting');
+      const image = node.querySelector('img');
+      if (image.getAttribute('src') !== url) image.src = url;
+    }
+  }
+
+  markWaiting(checksum) {
+    for (const node of this.images(checksum)) node.classList.add('waiting');
+  }
+
+  watchImages(node, observer) {
+    if (node.isConnected && !this.contains(node)) return;
+    for (const image of node.querySelectorAll('.image')) {
+      const loaded = image.querySelector('img').hasAttribute('src');
+      if (!loaded) observer.observe(image);
+    }
+  }
+
+  ignoreImages(node, observer) {
+    if (node.isConnected && !this.contains(node)) return;
+    for (const image of node.querySelectorAll('.image')) {
+      observer.unobserve(image);
+    }
+  }
+
+  heading(index) {
+    return this.querySelector(`[data-heading="${index}"]`);
+  }
+
+  move(current, delta) {
+    const items = this.entries();
+    const index = items.indexOf(current) + delta;
+    if (index >= 0 && index < items.length) return items[index];
+    return index < 0 ? 'older' : 'composer';
+  }
+
+  lastEntry() {
+    return this.entries().at(-1) ?? null;
+  }
+
+  aim(node = null) {
+    if (this.#aimed === node) return;
+    this.#aimed?.classList.remove('targeted');
+    this.#aimed = node;
+    node?.classList.add('targeted');
   }
 }
 

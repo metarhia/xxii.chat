@@ -44,6 +44,7 @@ class Lightbox extends globalThis.HTMLElement {
   #startX = 0;
   #isSwiped = false;
   #loadImage = null;
+  #showId = 0;
 
   set loadImage(load) {
     this.#loadImage = load;
@@ -56,6 +57,7 @@ class Lightbox extends globalThis.HTMLElement {
       this.#name = this.querySelector('.lightbox-name');
       this.#count = this.querySelector('.lightbox-count');
     }
+    this.#listeners?.abort();
     this.#listeners = new AbortController();
     const { signal } = this.#listeners;
     this.addEventListener(
@@ -82,6 +84,8 @@ class Lightbox extends globalThis.HTMLElement {
 
   disconnectedCallback() {
     this.#listeners?.abort();
+    this.#listeners = null;
+    this.#showId++;
   }
 
   #handleClick(event) {
@@ -110,6 +114,11 @@ class Lightbox extends globalThis.HTMLElement {
     return this.#files[this.#index] ?? null;
   }
 
+  present(url) {
+    if (!url || !this.#image) return;
+    if (this.#image.getAttribute('src') !== url) this.#image.src = url;
+  }
+
   open(files, index) {
     this.#files = files;
     this.#index = index;
@@ -127,12 +136,14 @@ class Lightbox extends globalThis.HTMLElement {
 
   async #show() {
     const { file } = this;
+    const showId = ++this.#showId;
     this.#name.textContent = file.name;
     this.#count.textContent = `${this.#index + 1} / ${this.#files.length}`;
     this.#image.removeAttribute('src');
     this.#image.alt = file.name;
     const url = await this.#loadImage(file);
-    if (url && this.file === file) this.#image.src = url;
+    const current = showId === this.#showId && this.isConnected;
+    if (url && current && this.file === file) this.#image.src = url;
   }
 
   close() {
@@ -165,6 +176,7 @@ class Switcher extends globalThis.HTMLElement {
       this.#placeholder = this.#input.placeholder;
       this.#list = this.querySelector('ul');
     }
+    this.#listeners?.abort();
     this.#listeners = new AbortController();
     const { signal } = this.#listeners;
     this.#input.addEventListener('input', () => this.#render(), { signal });
@@ -191,6 +203,7 @@ class Switcher extends globalThis.HTMLElement {
 
   disconnectedCallback() {
     this.#listeners?.abort();
+    this.#listeners = null;
   }
 
   get isOpen() {

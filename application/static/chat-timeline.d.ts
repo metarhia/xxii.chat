@@ -86,6 +86,40 @@ interface ChatTimeline extends HTMLElement {
   placeEditor(row: HTMLElement | null): boolean;
   closeEditor(): void;
   focusEditor(): void;
+  item(id: string): HTMLElement | null;
+  kind(node: HTMLElement): '' | 'message' | 'post' | 'article';
+  entries(): HTMLElement[];
+  focusEntry(node: HTMLElement, scroll?: boolean): void;
+  voteFocus(node: EventTarget | null): { id: string; choice: string } | null;
+  focusVote(id: string, choice: string): boolean;
+  markFound(node: HTMLElement): void;
+  clearFound(): void;
+  divider(): HTMLElement | null;
+  messageIds(): string[];
+  paintPicked(ids: Set<string> | null): void;
+  readControl(id: string): HTMLButtonElement | null;
+  images(checksum: string): HTMLElement[];
+  showsImage(checksum: string): boolean;
+  showPreview(checksum: string, url: string): void;
+  markWaiting(checksum: string): void;
+  watchImages(node: HTMLElement, observer: IntersectionObserver): void;
+  ignoreImages(node: HTMLElement, observer: IntersectionObserver): void;
+  heading(index: number | string): HTMLElement | null;
+  move(current: HTMLElement, delta: number): HTMLElement | 'older' | 'composer';
+  lastEntry(): HTMLElement | null;
+  aim(node?: HTMLElement | null): void;
+  createCallCard(view: {
+    id: string;
+    label: string;
+    action: { action: string; label: string } | null;
+    watch: { label: string; ids: string } | null;
+  }): HTMLElement;
+  createRecordingCard(view: {
+    id: string;
+    label: string;
+    action?: { action: string; label: string } | null;
+    watch: { label: string; ids: string } | null;
+  }): HTMLElement;
 }
 
 export function toolIcon(action: string): SVGElement | undefined;

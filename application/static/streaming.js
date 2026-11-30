@@ -7,8 +7,6 @@ import {
   sameDestinations,
   saveDestinations,
 } from './whip.js';
-import { createDestinationRow, fillEditor } from './stream-panel.js';
-import { readEditor } from './stream-panel.js';
 
 const OWNER = 'stream';
 const LIMIT_TEXT = `At most ${MAX_ENABLED} destinations can go live at once`;
@@ -24,7 +22,6 @@ class Streaming {
   #stage = null;
   #streams = new Map();
   #draft = null;
-  #shown = null;
   #notice = '';
   #queue = Promise.resolve();
   #isFlagged = false;
@@ -162,57 +159,21 @@ class Streaming {
   }
 
   paint(panel) {
-    const section = panel.querySelector('[data-studio-section="destinations"]');
-    if (!section) return;
-    const list = section.querySelector('[data-stream-list]');
-    const key = JSON.stringify(
-      this.destinations.map(({ id, name, url }) => [id, name, url]),
-    );
-    if (list.dataset.key !== key) {
-      list.dataset.key = key;
-      list.replaceChildren(...this.destinations.map(createDestinationRow));
-    }
+    const destinations = panel.destinations;
+    if (!destinations) return;
     const isActive = this.isActive;
-    for (const row of list.children) {
-      this.#paintRow(row, isActive);
-    }
-    this.#paintEditor(section);
-    const button = panel.querySelector('[data-action="go-live"]');
-    button.textContent = isActive ? 'Stop live' : 'Go live';
-    button.setAttribute('aria-pressed', `${isActive}`);
-    button.disabled = !isActive && !this.canGoLive;
-    const note = section.querySelector('.stream-note');
-    note.textContent = this.#noteText();
-    note.hidden = note.textContent === '';
-  }
-
-  #paintRow(row, isActive) {
-    const destination = this.destinations.find(
-      (item) => item.id === row.dataset.id,
-    );
-    if (!destination) return;
-    const check = row.querySelector('[data-stream="enabled"]');
-    check.checked = destination.enabled;
-    check.disabled = isActive;
-    for (const button of row.querySelectorAll('button')) {
-      button.disabled = isActive;
-    }
-    const text = this.#streams.get(destination.id)?.text ?? '';
-    const status = row.querySelector('.stream-status');
-    if (status.textContent !== text) status.textContent = text;
-  }
-
-  #paintEditor(section) {
-    const editor = section.querySelector('[data-stream-editor]');
-    const draft = this.#draft;
-    editor.hidden = !draft;
-    if (!draft) {
-      this.#shown = null;
-      return;
-    }
-    if (this.#shown === draft) return;
-    this.#shown = draft;
-    fillEditor(editor, draft);
+    destinations.paint({
+      destinations: this.destinations,
+      status: (id) => this.#streams.get(id)?.text ?? '',
+      isActive,
+      draft: this.#draft,
+      note: this.#noteText(),
+    });
+    panel.setLive({
+      label: isActive ? 'Stop live' : 'Go live',
+      pressed: isActive,
+      disabled: !isActive && !this.canGoLive,
+    });
   }
 
   #noteText() {
@@ -232,9 +193,13 @@ class Streaming {
   #saveDraft() {
     const draft = this.#draft;
     const stage = this.#stage;
-    const editor = stage.host?.querySelector('[data-stream-editor]');
-    if (!draft || !editor) return;
-    const raw = { id: draft.id, enabled: draft.enabled, ...readEditor(editor) };
+    const destinations = stage.side?.studio?.destinations;
+    if (!draft || !destinations) return;
+    const raw = {
+      id: draft.id,
+      enabled: draft.enabled,
+      ...destinations.readDraft(),
+    };
     const problem = problemOf(raw);
     const destination = destinationOf(raw);
     if (problem || !destination) {

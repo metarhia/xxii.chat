@@ -375,3 +375,44 @@ test('the service worker caches the appearance files', () => {
   const files = ['theme', 'app-settings', 'appearance', 'settings-appearance'];
   for (const name of files) assert.ok(worker.includes(`'/${name}.js'`), name);
 });
+
+test('the service worker caches the static module graph', () => {
+  const worker = readStatic('worker.js');
+  const start = worker.indexOf('const ASSETS = [');
+  const end = worker.indexOf('];', start);
+  const listed = new Set(
+    [...worker.slice(start, end).matchAll(/'([^']+)'/g)].map((item) => item[1]),
+  );
+  const specifier =
+    /(?:from\s+|import\s*\(\s*|import\s+)['"](\.[^'"]+|\/[^'"]+)['"]/g;
+  const seen = new Set();
+  const missing = [];
+  const visit = (name) => {
+    if (!name || seen.has(name) || name.includes('..')) return;
+    const file = path.join(STATIC, name);
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return;
+    seen.add(name);
+    const key = `/${name}`;
+    if (!listed.has(key)) missing.push(key);
+    const source = fs.readFileSync(file, 'utf8');
+    for (const match of source.matchAll(specifier)) {
+      const spec = match[1].split('?')[0];
+      const next = spec.startsWith('/')
+        ? spec.slice(1)
+        : path.posix.normalize(path.posix.join(path.posix.dirname(name), spec));
+      visit(next);
+    }
+    if (!name.endsWith('.html')) return;
+    const scripts = source.matchAll(
+      /<(?:script|link)\s+[^>]*(?:src|href)="([^"]+)"/g,
+    );
+    for (const match of scripts) {
+      const spec = match[1].split('?')[0];
+      if (spec.startsWith('/')) visit(spec.slice(1));
+    }
+  };
+  visit('index.html');
+  visit('watch.html');
+  visit('worker.js');
+  assert.deepEqual(missing, []);
+});

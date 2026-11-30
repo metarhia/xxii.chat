@@ -23,7 +23,10 @@ class EmojiPalette extends globalThis.HTMLElement {
   disconnectedCallback() {
     this.removeEventListener('click', this.#pick);
     this.ownerDocument.removeEventListener('click', this.#outside);
-    this.close();
+    queueMicrotask(() => {
+      if (this.isConnected) return;
+      this.close();
+    });
   }
 
   #pick = ({ target }) => {

@@ -624,7 +624,14 @@ test('stage restores retained receivers after partial resume', async (t) => {
   const stage = new CallStage(null, { nick: () => 'Ada' });
   stage.session = session;
   stage.media = { level: 0, micOn: false, applySink: async () => undefined };
-  stage.volume = new volume.ParticipantVolume(assert.fail);
+  const saved = new Map();
+  const storage = {
+    getItem: (key) => (saved.has(key) ? saved.get(key) : null),
+    setItem: (key, value) => {
+      saved.set(key, `${value}`);
+    },
+  };
+  stage.volume = new volume.ParticipantVolume(assert.fail, storage);
   stage.volume.set('bob', 50);
   stage.levels = new CallLevels(session, stage.media, () => stage.people);
   const initial = stateOf(call, 1, [ada, bob]);

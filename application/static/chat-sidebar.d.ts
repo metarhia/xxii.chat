@@ -43,8 +43,11 @@ type SidebarNameAction =
   | { action: 'commit' | 'cancel' };
 
 interface ChatSidebar extends HTMLElement {
+  readonly profile: HTMLElement;
+  readonly settingsNav: HTMLElement;
   paintContacts(items: SidebarContact[]): void;
   paintChannels(view: SidebarView): void;
+  step(direction: number): { peer: string } | { id: string } | null;
   focusNaming(wasFocused: boolean): boolean;
 }
 
