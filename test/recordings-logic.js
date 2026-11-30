@@ -117,10 +117,17 @@ test('formats partial metadata and storage estimates', async () => {
   assert.equal(labelsOf({ duration: 65000 }).duration, '01:05');
   assert.equal(labelsOf({ size: 0 }).size, '0 B');
   assert.equal(labelsOf({ size: 2048 }).size, '2 KB');
-  assert.equal(storageText({}), 'Storage usage is unavailable.');
+  assert.equal(storageText({}), 'Browser storage estimate unavailable');
   assert.equal(
     storageText({ usage: 2048, quota: 4096 }),
-    '2 KB used · 2 KB free',
+    'Browser storage · 2 KB used · 2 KB available of 4 KB',
   );
-  assert.equal(storageText({ usage: 1024, quota: 0 }), '1 KB used · 0 B free');
+  assert.equal(
+    storageText({ usage: 1024, quota: 0 }),
+    'Browser storage · 1 KB used',
+  );
+  assert.equal(
+    storageText({ usage: 2048, quota: 1024 }, 4096),
+    'Browser storage · 2 KB used · 0 B available of 1 KB · 4 KB on disk',
+  );
 });

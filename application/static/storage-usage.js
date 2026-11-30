@@ -95,8 +95,9 @@ const sharesOf = ({ messages, files, recordings, app, total, quota }) => {
 };
 
 const usageText = ({ total, quota }) => {
-  if (quota === 0) return sizeText(total);
-  return `${sizeText(total)} of ${sizeText(quota)}`;
+  const used = `Browser storage · ${sizeText(total)} used`;
+  if (!Number.isFinite(quota) || quota <= 0) return used;
+  return `${used} · ${sizeText(quota - total)} available of ${sizeText(quota)}`;
 };
 
 const partTexts = (breakdown) =>

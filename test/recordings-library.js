@@ -125,8 +125,10 @@ test(
     await wait(`
       const row = document.querySelector('${LIBRARY}');
       const hasPoster = row?.querySelector('img')?.naturalWidth > 0;
+      const capacity = document.querySelector('.recordings-storage');
       return row?.querySelector('.recording-state').hidden && hasPoster &&
-        !row.querySelector('.recording-play').disabled;
+        !row.querySelector('.recording-play').disabled &&
+        capacity.textContent.startsWith('Browser storage');
     `);
     const listed = await run(`
       const row = document.querySelector('${LIBRARY}');
@@ -156,7 +158,13 @@ test(
       'More actions|More actions',
     ]);
     assert.equal(listed.poster, `/recordings/${listed.id}/poster.jpg`);
-    assert.match(listed.storage, /^[\d.]+ \w+ used · [\d.]+ \w+ free$/);
+    const size = String.raw`[\d.]+ \w+`;
+    assert.match(
+      listed.storage,
+      new RegExp(
+        `^Browser storage · ${size} used · ${size} available of ${size}$`,
+      ),
+    );
 
     await click('.recording-poster-play');
     await wait(`

@@ -90,12 +90,22 @@ test('texts show the total, the quota, and each part', async () => {
   const { breakdownOf, usageText, partsText } = await usage;
   const sizes = { chat: 2 * MB, dm: 0, files: 81 * MB, recordings: 0 };
   const parts = breakdownOf({ usage: 100 * MB, quota: 1024 * MB, sizes });
-  assert.equal(usageText(parts), '100.0 MB of 1.0 GB');
+  assert.equal(
+    usageText(parts),
+    'Browser storage · 100.0 MB used · 924.0 MB available of 1.0 GB',
+  );
   assert.equal(
     partsText(parts),
     'Messages 2.0 MB · Files 81.0 MB · Recordings 0 B · App 17.0 MB',
   );
-  assert.equal(usageText({ total: 2048, quota: 0 }), '2 KB');
+  assert.equal(
+    usageText({ total: 2048, quota: 0 }),
+    'Browser storage · 2 KB used',
+  );
+  assert.equal(
+    usageText({ total: 11 * 1024 * MB, quota: 64 * 1024 * MB }),
+    'Browser storage · 11.0 GB used · 53.0 GB available of 64.0 GB',
+  );
 });
 
 test('estimate is feature detected and survives failures', async () => {

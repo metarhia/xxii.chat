@@ -239,6 +239,7 @@ class StoragePage extends globalThis.HTMLElement {
       if (signal.aborted) return;
       this.isPersisted = persisted;
       this.isDeclined = !persisted;
+      if (persisted && this.isActive) this.#measure();
     }
     this.paint();
   }
@@ -285,7 +286,8 @@ class StoragePage extends globalThis.HTMLElement {
       parts.replaceChildren();
       return void bar.removeAttribute('aria-label');
     }
-    text.textContent = usageText(breakdown);
+    const total = this.estimate?.usage ?? breakdown.total;
+    text.textContent = usageText({ total, quota: breakdown.quota });
     if (sizes === null) {
       parts.textContent = COUNTING;
       return void bar.setAttribute('aria-label', text.textContent);

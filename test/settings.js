@@ -1385,6 +1385,51 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     await wait(first, 'return !app.settings.storage.isActive;');
   });
 
+  await step(
+    'Storage refreshes the browser limit after persistence',
+    async () => {
+      await run(
+        first,
+        `
+      const storage = navigator.storage;
+      let kept = false;
+      storage.persisted = async () => kept;
+      storage.persist = async () => { kept = true; return kept; };
+      storage.estimate = async () => ({
+        usage: 2 * 1024 ** 3, quota: (kept ? 40 : 12) * 1024 ** 3,
+      });
+      app.openSettings('storage');
+      return true;
+    `,
+      );
+      try {
+        await wait(
+          first,
+          `return document.querySelector('.usage-text')
+        .textContent.includes('10.0 GB available of 12.0 GB');`,
+        );
+        await click(first, '[data-setting=keep]');
+        await wait(
+          first,
+          `return document.querySelector('.usage-text')
+        .textContent.includes('38.0 GB available of 40.0 GB');`,
+        );
+      } finally {
+        await run(
+          first,
+          `
+        const storage = navigator.storage;
+        delete storage.persisted;
+        delete storage.persist;
+        delete storage.estimate;
+        app.closeSettings();
+        return true;
+      `,
+        );
+      }
+    },
+  );
+
   await step('Keep data asks the browser and reports the answer', async () => {
     await run(first, `app.openSettings('storage'); return true;`);
     await wait(first, `return !app.settings.storage.isCounting;`, 30000);
