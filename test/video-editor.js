@@ -149,6 +149,10 @@ test(
     await tab.wait(
       `return !document.querySelector(${q(edit('body'))})?.hidden;`,
     );
+    await tab.run(`
+      const add = document.querySelector(${q(edit('new-cut'))});
+      for (let i = 0; i < 20; i++) add.click();
+    `);
     for (const [width, height] of [
       [1024, 600],
       [390, 844],
@@ -168,12 +172,14 @@ test(
           const panel = document.getElementById(panelId);
           const editor = document.querySelector('.recording-edit-content');
           const preview = document.querySelector('.recording-edit-visual');
+          const cuts = panel.querySelector('[data-edit=cuts]');
           return {
             tab: tab.dataset.editorTab,
             visible: panel.checkVisibility(),
             overflow: editor.scrollHeight - editor.clientHeight,
             panelWidth: panel.scrollWidth - panel.clientWidth,
             preview: Math.round(preview.getBoundingClientRect().height),
+            scrolls: cuts?.scrollHeight > cuts?.clientHeight,
           };
         `);
         assert.equal(layout.tab, tool);
@@ -181,6 +187,7 @@ test(
         assert.equal(layout.overflow, 0, JSON.stringify({ width, ...layout }));
         assert.equal(layout.panelWidth, 0);
         assert.ok(layout.preview >= 100);
+        if (tool === 'cuts') assert.equal(layout.scrolls, true);
       }
     }
     await browser.request(
@@ -188,6 +195,10 @@ test(
       {},
       tab.sessionId,
     );
+    await tab.run(`
+      const editor = app.recordings.editor;
+      while (editor.history.canUndo) editor.nodes.undo.click();
+    `);
     await tab.run(`
       const tab = document.querySelector(${q(toolTab('output'))});
       tab.focus();
@@ -374,14 +385,27 @@ test(
       if (canTranscribe()) icons.push('transcript');
       const inline = [seek, ...actions].every((action) =>
         Math.abs(center(action) - center(play)) < 1);
+      seek.focus();
+      seek.value = '50';
+      seek.dispatchEvent(new Event('input'));
+      const style = getComputedStyle(seek);
       return {
         rectangle: borderRadius === '6px' && outlineStyle === 'solid',
         inline,
         order: play.querySelector('[data-icon=play]') !== null &&
           seek.type === 'range' && glyphs.join() === icons.join(),
+        progress: style.appearance === 'none' && style.borderWidth === '0px' &&
+          style.boxShadow === 'none' &&
+          Math.abs(parseFloat(style.getPropertyValue('--played')) - 50) < 0.1 &&
+          style.getPropertyValue('--scrub-track').includes('linear-gradient'),
       };
     `);
-    assert.deepEqual(toolbar, { rectangle: true, inline: true, order: true });
+    assert.deepEqual(toolbar, {
+      rectangle: true,
+      inline: true,
+      order: true,
+      progress: true,
+    });
     await click(tab, '.attachments [data-action="save-video"]');
     await tab.wait(`return app.localRecordings.size === 4;`);
     assert.equal(

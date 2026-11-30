@@ -449,7 +449,11 @@ test(
             index: 1,
           },
         );
-        for (let i = 0; i < 6; i++) await clickEdit(tab, 'new-cut');
+        const cutCount = 32;
+        await tab.run(`
+          const add = document.querySelector(${q(control('new-cut'))});
+          for (let i = 2; i < ${cutCount}; i++) add.click();
+        `);
         assert.equal(
           await tab.run(`
             const list = document.querySelector(${q(control('cuts'))});
@@ -458,8 +462,18 @@ test(
             const remove = list.querySelector('[data-cut="remove"]');
             const pause = document.querySelector('[data-edit="pause-minimum"]');
             const silence = document.querySelector(${q(control('silence'))});
+            const [startHeading, endHeading] = list.previousElementSibling
+              .children;
             return list.scrollHeight > list.clientHeight &&
+              list.clientHeight > 240 &&
               list.scrollWidth === list.clientWidth &&
+              !list.querySelector('label') &&
+              start.getAttribute('aria-label') === 'Cut 1 start' &&
+              end.getAttribute('aria-label') === 'Cut 1 end' &&
+              start.getBoundingClientRect().left ===
+                startHeading.getBoundingClientRect().left &&
+              end.getBoundingClientRect().left ===
+                endHeading.getBoundingClientRect().left &&
               start.getBoundingClientRect().bottom ===
                 end.getBoundingClientRect().bottom &&
               end.getBoundingClientRect().right <=
@@ -475,7 +489,7 @@ test(
         );
         assert.equal(
           await tab.run('return app.recordings.editor.draft.cuts.length;'),
-          7,
+          cutCount - 1,
         );
         await clickEdit(tab, 'undo');
         assert.deepEqual(

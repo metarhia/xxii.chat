@@ -446,6 +446,7 @@ const registerNotes = () => {
         stop.disabled = paused && currentTime === 0;
         progress.disabled = !known;
         progress.value = String(known ? (currentTime / duration) * PERCENT : 0);
+        progress.style.setProperty('--played', `${progress.value}%`);
         const at = timeText(currentTime * SECOND_MS);
         if (known) {
           const total = timeText(duration * SECOND_MS);
