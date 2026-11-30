@@ -51,6 +51,7 @@ class VideoLink {
     const endpoint = new RtcChannelEndpoint(channel, {
       maxMessageSize,
       maxMessageBytes: MAX_PIECES * 77 + MAX_DETAILS,
+      assemblyTimeout: PIECE_WAIT_MS,
     });
     this.endpoint = endpoint;
     endpoint.on('close', () => this.close());

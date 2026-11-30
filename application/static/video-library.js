@@ -13,6 +13,7 @@ import {
 } from './recording-files.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { posterOf } from './recording-edit-render.js';
+import { folderHandle } from './recording-folder.js';
 
 const VIDEO_TYPES = new Map([
   ['video/mp4', 'mp4'],
@@ -63,7 +64,7 @@ const videoProperties = async (source, signal, makePoster = false) => {
   }
 };
 
-const importVideo = async (file, signal, chat = {}) => {
+const importVideo = async (file, signal, chat = {}, disk = null) => {
   const extension = videoExtension(file);
   if (!extension) throw new Error('Choose an MP4, WebM, MOV, or Ogg video.');
   if (!navigator.locks?.request || !navigator.storage?.getDirectory) {
@@ -102,7 +103,15 @@ const importVideo = async (file, signal, chat = {}) => {
       state: 'done',
     };
     try {
-      await writeBlob(directory, programFileOf(extension), file, signal);
+      if (disk) {
+        await folderHandle(disk, id);
+        meta.external = true;
+        meta.folder = 'On disk';
+        const { name, size, lastModified } = file;
+        meta.segments = [{ name, size, duration, lastModified }];
+      } else {
+        await writeBlob(directory, programFileOf(extension), file, signal);
+      }
       await writeBlob(directory, POSTER_FILE, poster, signal);
       const json = new Blob([JSON.stringify(meta)], {
         type: 'application/json',
@@ -111,6 +120,7 @@ const importVideo = async (file, signal, chat = {}) => {
       return id;
     } catch (error) {
       await recordings.removeEntry(id, { recursive: true }).catch(() => {});
+      if (disk) await folderHandle(null, id).catch(() => {});
       throw error;
     }
   });

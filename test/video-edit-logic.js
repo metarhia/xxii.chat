@@ -23,6 +23,14 @@ const {
   lacesOf,
   opusDuration,
 } = require('../application/static/recording-webm-audio.js');
+const { sha256Hex } = require('../application/static/hash.js');
+const {
+  checkedManifest,
+  describeVideo,
+  MAX_PIECES,
+  PIECE_BYTES,
+  VideoPieces,
+} = require('../application/static/video-pieces.js');
 
 test('reads AAC packets and respects the MP4 priming edit', async () => {
   const fixture = fs.readFileSync(
@@ -106,6 +114,52 @@ test('separates every WebM lace format and reads Opus frame durations', () => {
   assert.equal(opusDuration(new Uint8Array([0xf8])), 20000);
   assert.equal(opusDuration(new Uint8Array([0xfb, 3])), 60000);
   assert.throws(() => lacesOf(new Uint8Array([2, 6, 1, 2]), 0, 1));
+});
+
+test('a six GiB video manifest can serve its final piece', async () => {
+  const size = 6 * 1024 ** 3;
+  assert.equal(MAX_PIECES, size / PIECE_BYTES);
+  const bytes = new Uint8Array(PIECE_BYTES);
+  const hash = await sha256Hex(bytes);
+  const hashes = Array(MAX_PIECES).fill(hash);
+  const manifest = { name: 'Large video', mime: 'video/mp4', size, hashes };
+  const fields = [manifest.name, manifest.mime, size, hashes];
+  const id = await sha256Hex(new TextEncoder().encode(JSON.stringify(fields)));
+  assert.deepEqual(await checkedManifest(id, manifest), manifest);
+  assert.equal(
+    await checkedManifest(id, { ...manifest, size: size + 1 }),
+    null,
+  );
+  const pieces = new VideoPieces(id, {
+    slice(start, end) {
+      assert.deepEqual([start, end], [size - PIECE_BYTES, size]);
+      return new Blob([bytes]);
+    },
+  });
+  await pieces.install(manifest);
+  assert.equal((await pieces.get(MAX_PIECES - 1)).byteLength, PIECE_BYTES);
+  await assert.rejects(
+    describeVideo({ size: size + 1 }),
+    /between 1 byte and 6 GiB/,
+  );
+});
+
+test('hashes batched reads in the original piece order', async () => {
+  const first = await sha256Hex(new Uint8Array(PIECE_BYTES));
+  const extra = new Uint8Array([37]);
+  const end = await sha256Hex(extra);
+  const data = new Blob([new Uint8Array(32 * PIECE_BYTES), extra]);
+  const advances = [];
+  const { id, manifest } = await describeVideo(
+    data,
+    'Batched video',
+    'video/mp4',
+    (progress) => advances.push(progress),
+    new AbortController().signal,
+  );
+  assert.deepEqual(manifest.hashes, [...Array(32).fill(first), end]);
+  assert.deepEqual(await checkedManifest(id, manifest), manifest);
+  assert.equal(advances.at(-1), 1);
 });
 
 test('resizes and frames turned, cropped video for shorts', () => {

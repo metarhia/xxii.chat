@@ -5157,6 +5157,10 @@ xxii-call-status {
   font-weight: 600;
 }
 
+xxii-recordings-screen > .settings-header {
+  flex-wrap: wrap;
+}
+
 .settings-back {
   display: none;
 }
