@@ -130,3 +130,4 @@ const mp4DurationOf = (read, size) => {
 };
 
 export { mp4DurationOf };
+export { boxAt, boxesOf, viewOf, fieldAt, afterDates };

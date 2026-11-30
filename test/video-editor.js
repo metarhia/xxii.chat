@@ -1,9 +1,18 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { test } = require('node:test');
 const harness = require('./harness.js');
 const { openTab, fixture } = require('./recording-edit-fixture.js');
+
+const waveform = fs
+  .readFileSync(path.join(__dirname, 'fixtures/waveform.mp4'))
+  .toString('base64');
+const fragmentedWaveform = fs
+  .readFileSync(path.join(__dirname, 'fixtures/waveform-fragmented.mp4'))
+  .toString('base64');
 
 const q = JSON.stringify;
 const editor = '.recording-editor';
@@ -102,15 +111,83 @@ test(
         };
         const signal = new AbortController().signal;
         const part = { audio: true, start: 0, duration: 4200 };
-        const analyze = (file) =>
-          levelsOf(part, source(file), signal, () => {});
+        const analyze = async (file) =>
+          [...await levelsOf(part, source(file), signal, () => {})];
         return {
           compact: await analyze(videoFixture),
           large: await analyze(new Blob([videoFixture, header, padding])),
         };
       `);
-      assert.ok(compact.some(({ level }) => level > 0.01));
+      assert.ok(compact.some((level) => level > 0.01));
       assert.deepEqual(large, compact);
+    });
+    await t.test('streams MP4 audio into waveform buckets', async (t) => {
+      const result = await tab.run(`
+        const { levelsOf } = await import('/video-edit-silence.js');
+        const { mp4AudioOf } = await import('/recording-mp4-audio.js');
+        const bytes = Uint8Array.fromBase64(${q(waveform)});
+        const file = new File([bytes], 'waveform.mp4');
+        const { config } = await mp4AudioOf(file);
+        const Decoder = globalThis.AudioDecoder;
+        const support = await Decoder?.isConfigSupported(config);
+        if (!support?.supported) return null;
+        const part = { audio: true, start: 0, duration: 121000 };
+        const controller = new AbortController();
+        const read = async (input) => {
+          const source = (part, signal, bytes) => {
+            if (!bytes) throw new Error('Unexpected playback for the waveform');
+            return input;
+          };
+          return [...await levelsOf(part, source, controller.signal, () => {})];
+        };
+        const fragmented = Uint8Array.fromBase64(${q(fragmentedWaveform)});
+        return [await read(file), await read(new File([fragmented], 'f.mp4'))];
+      `);
+      if (!result) {
+        t.skip('AAC WebCodecs support is unavailable');
+        return;
+      }
+      const [levels, fragmented] = result;
+      assert.deepEqual(fragmented, levels);
+      assert.ok(levels[8] < 0.01);
+      assert.ok(levels[24] > 0.1);
+      assert.ok(levels[25] >= levels[24]);
+    });
+    await t.test('streams WebM Opus without opening a video', async () => {
+      const result = await tab.run(`
+        const { levelsOf } = await import('/video-edit-silence.js');
+        const audio = new AudioContext();
+        const tone = audio.createOscillator();
+        const output = audio.createMediaStreamDestination();
+        tone.connect(output);
+        await audio.resume();
+        const recorder = new MediaRecorder(output.stream, {
+          mimeType: 'audio/webm;codecs=opus',
+        });
+        const payload = Promise.withResolvers();
+        recorder.ondataavailable = ({ data }) => payload.resolve(data);
+        tone.start();
+        recorder.start();
+        const stop = audio.createOscillator();
+        stop.onended = () => recorder.stop();
+        stop.start();
+        stop.stop(audio.currentTime + 0.5);
+        const blob = await payload.promise;
+        tone.stop();
+        for (const track of output.stream.getTracks()) track.stop();
+        await audio.close();
+        const file = new File([blob], 'tone.webm');
+        const signal = new AbortController().signal;
+        const part = { audio: true, start: 0, duration: 121000 };
+        const source = (part, signal, bytes) => {
+          if (!bytes) throw new Error('Unexpected playback for the waveform');
+          return file;
+        };
+        const levels = await levelsOf(part, source, signal, () => {});
+        return { rms: levels[6], peak: levels[7] };
+      `);
+      assert.ok(result.rms > 0.25);
+      assert.ok(result.peak >= result.rms);
     });
     await click(tab, '#recordings-btn');
     await transfer(tab, '#recordings-files', ['First clip', 'Second clip']);
@@ -119,6 +196,32 @@ test(
   `);
     const first = await originalOf(tab, 'First clip');
     const second = await originalOf(tab, 'Second clip');
+    await t.test('reuses and validates persisted audio analysis', async () => {
+      const result = await tab.run(`
+        ${readEntries}
+        const { audioCacheOf, readAudioCache } =
+          await import('/recording-audio-cache.js');
+        const { levelsOf } = await import('/video-edit-silence.js');
+        const { file, meta } = await media(${q(first)});
+        const part = { entry: meta, localIndex: 0, audio: true, start: 0,
+          duration: meta.duration };
+        const signal = new AbortController().signal;
+        const progress = () => {};
+        const values = await levelsOf(part, () => file, signal, progress);
+        const { name, size, lastModified } = file;
+        const noReads = { name, size, lastModified, arrayBuffer: () => {
+          throw new Error('A cache hit should not read the video');
+        } };
+        const reopened = await levelsOf(part, () => noReads, signal, progress);
+        const modified = { ...noReads, lastModified: lastModified + 1 };
+        const cache = await audioCacheOf(part, modified);
+        const stale = await readAudioCache(cache,
+          new Float32Array(values.length));
+        const same = values.every((value, index) => value === reopened[index]);
+        return { same, stale };
+      `);
+      assert.deepEqual(result, { same: true, stale: false });
+    });
     await choose(tab, first, 'properties');
     await tab.wait(`
     return document.querySelector('.recording-properties dl')?.textContent

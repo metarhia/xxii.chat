@@ -1,4 +1,5 @@
 import { timeInputOf } from './recording-edit-logic.js';
+import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
 
 const MAX_ZOOM = 128;
 const MIN_TICK_WIDTH = 72;
@@ -29,28 +30,6 @@ const tickText = (time, step) => {
   if (step < 1000) return text;
   if (text.startsWith('00:')) return text.slice(3, -4);
   return text.slice(0, -4);
-};
-
-const firstLevel = (levels, time) => {
-  let left = 0;
-  let right = levels.length;
-  while (left < right) {
-    const middle = (left + right) >>> 1;
-    if (levels[middle].time <= time) left = middle + 1;
-    else right = middle;
-  }
-  return Math.max(0, left - 1);
-};
-
-const summarize = (levels) => {
-  const summary = [];
-  for (let i = 0; i < levels.length; i += WAVEFORM_BLOCK) {
-    const end = Math.min(i + WAVEFORM_BLOCK, levels.length);
-    let peak = levels[i].level;
-    for (let j = i + 1; j < end; j++) peak = Math.max(peak, levels[j].level);
-    summary.push({ time: levels[i].time, level: peak });
-  }
-  return summary;
 };
 
 class RecordingTimeline {
@@ -112,6 +91,28 @@ class RecordingTimeline {
       };
       return { move, end };
     });
+  }
+
+  summarize(levels) {
+    const { buffer } = levels;
+    if (!this.summaries.has(buffer)) {
+      const capacity = Math.ceil(buffer.byteLength / 8 / WAVEFORM_BLOCK);
+      this.summaries.set(buffer, {
+        peaks: new Float32Array(capacity),
+        full: 0,
+      });
+    }
+    const summary = this.summaries.get(buffer);
+    const count = Math.ceil(levels.length / 2 / WAVEFORM_BLOCK);
+    for (let i = summary.full; i < count; i++) {
+      const start = i * WAVEFORM_BLOCK * 2 + 1;
+      const end = Math.min(start + 2 * WAVEFORM_BLOCK, levels.length);
+      let peak = 0;
+      for (let j = start; j < end; j += 2) peak = Math.max(peak, levels[j]);
+      summary.peaks[i] = peak;
+    }
+    summary.full = Math.floor(levels.length / 2 / WAVEFORM_BLOCK);
+    return summary.peaks.subarray(0, count);
   }
 
   get scrollRange() {
@@ -255,22 +256,22 @@ class RecordingTimeline {
       if (part.end <= from || part.start >= to) continue;
       const preview =
         this.preview?.key === part.key ? this.preview.levels : null;
-      let levels = this.levels.get(part.key) ?? preview;
+      const levels = this.levels.get(part.key) ?? preview;
       if (!levels?.length) continue;
-      const samplesPerPixel = levels.length / (part.duration * pixelsPerMs);
-      if (!preview && samplesPerPixel >= WAVEFORM_BLOCK) {
-        if (!this.summaries.has(levels)) {
-          this.summaries.set(levels, summarize(levels));
-        }
-        levels = this.summaries.get(levels);
-      }
-      const first = firstLevel(levels, from - part.start);
-      const end = preview ? levels.at(-1).time : part.duration;
-      for (let i = first; i < levels.length; i++) {
-        const { time, level } = levels[i];
-        const start = part.start + time;
+      const summary = 1 / (AUDIO_WINDOW_MS * pixelsPerMs) >= WAVEFORM_BLOCK;
+      const data = summary ? this.summarize(levels) : levels;
+      const step = AUDIO_WINDOW_MS * (summary ? WAVEFORM_BLOCK : 1);
+      const first = Math.max(0, Math.floor((from - part.start) / step));
+      const end = Math.min(
+        part.end,
+        part.start + (levels.length / 2) * AUDIO_WINDOW_MS,
+      );
+      const count = summary ? data.length : data.length / 2;
+      for (let i = first; i < count; i++) {
+        const start = part.start + i * step;
         if (start >= to) break;
-        const stop = part.start + Math.min(levels[i + 1]?.time ?? end, end);
+        const level = data[summary ? i : i * 2 + 1];
+        const stop = Math.min(start + step, end);
         const left = Math.max(0, Math.floor((start - from) * pixelsPerMs));
         const right = Math.min(
           peaks.length,

@@ -251,3 +251,6 @@ const webmDurationOf = (read, size) => {
 
 export { encodeSize, durationSlotOf, durationBytesOf };
 export { webmDurationOf };
+export { EBML_HEADER, SEGMENT, INFO, CLUSTER, TRACKS, TIMECODE };
+export { SEGMENT_CHILDREN, storedElementAt, childrenOf, unsignedOf };
+export { scaleOf, readSize };

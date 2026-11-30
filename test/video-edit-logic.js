@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { test } = require('node:test');
 const {
   editOptionsOf,
@@ -16,6 +18,95 @@ const {
   remapEdit,
 } = require('../application/static/recording-edit-logic.js');
 const { silenceCuts } = require('../application/static/video-edit-silence.js');
+const { mp4AudioOf } = require('../application/static/recording-mp4-audio.js');
+const {
+  lacesOf,
+  opusDuration,
+} = require('../application/static/recording-webm-audio.js');
+
+test('reads AAC packets and respects the MP4 priming edit', async () => {
+  const fixture = fs.readFileSync(
+    path.join(__dirname, 'fixtures/waveform.mp4'),
+  );
+  const file = new Blob([fixture]);
+  const { config, edit, samples } = await mp4AudioOf(file);
+  assert.equal(config.codec, 'mp4a.40.2');
+  assert.equal(config.sampleRate, 16000);
+  assert.equal(edit.trim, 0.064);
+  const packets = [...samples];
+  assert.deepEqual(packets.slice(0, 2), [
+    { at: 894, size: 19, timestamp: -64000, duration: 64000 },
+    { at: 913, size: 4, timestamp: 0, duration: 64000 },
+  ]);
+  assert.equal(packets.at(-1).timestamp, 960000);
+  assert.equal(packets.at(-1).at + packets.at(-1).size, file.size);
+});
+
+test('reads MP4 audio offsets above four GiB', async () => {
+  const fixture = fs.readFileSync(
+    path.join(__dirname, 'fixtures/waveform.mp4'),
+  );
+  const type = fixture.indexOf('stco');
+  assert.equal(fixture.readUInt32BE(type + 8), 1);
+  const entry = type + 12;
+  const offset = 5 * 1024 ** 3;
+  const address = Buffer.alloc(8);
+  address.writeBigUInt64BE(BigInt(offset));
+  const head = Buffer.concat([
+    fixture.subarray(0, entry),
+    address,
+    fixture.subarray(entry + 4),
+  ]);
+  for (const name of ['stco', 'stbl', 'minf', 'mdia', 'trak', 'moov']) {
+    const size = head.indexOf(name) - 4;
+    head.writeUInt32BE(head.readUInt32BE(size) + 4, size);
+  }
+  head.write('co64', type, 4);
+  const file = {
+    size: 6 * 1024 ** 3,
+    slice(start, end) {
+      assert.ok(end <= head.length);
+      return new Blob([head.subarray(start, end)]);
+    },
+  };
+  const { samples } = await mp4AudioOf(file);
+  assert.equal(samples.next().value.at, offset);
+  assert.equal(samples.next().value.at, offset + 19);
+});
+
+test('fragmented MP4 audio preserves timestamps and bytes', async () => {
+  const packetsOf = async (name) => {
+    const data = fs.readFileSync(path.join(__dirname, 'fixtures', name));
+    const { samples } = await mp4AudioOf(new Blob([data]));
+    const packets = [];
+    for await (const { at, size, timestamp, duration } of samples) {
+      packets.push({ data: data.subarray(at, at + size), timestamp, duration });
+    }
+    return packets;
+  };
+  assert.deepEqual(
+    await packetsOf('waveform-fragmented.mp4'),
+    await packetsOf('waveform.mp4'),
+  );
+});
+
+test('separates every WebM lace format and reads Opus frame durations', () => {
+  const frames = [[1, 2], [3, 4, 5], [6]];
+  const xiph = new Uint8Array([2, 2, 3, ...frames.flat()]);
+  const ebml = new Uint8Array([2, 0x82, 0xc0, ...frames.flat()]);
+  const fixed = new Uint8Array([2, ...frames.flat()]);
+  const laces = (bytes, mode) => lacesOf(bytes, 0, mode).map((a) => [...a]);
+  assert.deepEqual(laces(xiph, 1), frames);
+  assert.deepEqual(laces(ebml, 3), frames);
+  assert.deepEqual(laces(fixed, 2), [
+    [1, 2],
+    [3, 4],
+    [5, 6],
+  ]);
+  assert.equal(opusDuration(new Uint8Array([0xf8])), 20000);
+  assert.equal(opusDuration(new Uint8Array([0xfb, 3])), 60000);
+  assert.throws(() => lacesOf(new Uint8Array([2, 6, 1, 2]), 0, 1));
+});
 
 test('resizes and frames turned, cropped video for shorts', () => {
   const part = { width: 1920, height: 1080 };
@@ -85,13 +176,11 @@ test('reordering keeps cuts and seeking follows output speed', () => {
 });
 
 test('silence detection keeps padding and ignores short gaps', () => {
-  const levels = [
-    { time: 0, level: 0.4 },
-    { time: 500, level: 0.005 },
-    { time: 700, level: 0.4 },
-    { time: 1000, level: 0.005 },
-    { time: 2250, level: 0.4 },
-  ];
+  const levels = new Float32Array(120);
+  for (let at = 0; at < 60; at++) {
+    const quiet = (at >= 10 && at < 14) || (at >= 20 && at < 45);
+    levels[at * 2] = quiet ? 0.005 : 0.4;
+  }
   assert.deepEqual(silenceCuts(levels, 3000, 1000), [
     { start: 1125, end: 2125 },
   ]);

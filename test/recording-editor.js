@@ -292,6 +292,27 @@ test(
       },
     );
     await t.test(
+      'silence detection shares the in-flight waveform analysis',
+      async () => {
+        await tab.run(holdWaveform);
+        try {
+          await clickEdit(tab, 'silence');
+          assert.equal(
+            await tab.run('return heldWaveform.controller.signal.aborted;'),
+            false,
+          );
+          await waitStatus(tab, 'Detecting silent pauses');
+        } finally {
+          await tab.run('waveformGate.resolve();');
+        }
+        await tab.wait(`
+          const editor = app.recordings.editor;
+          return !editor.tool && editor.waveforms.has(editor.parts[0].key);
+        `);
+        await waitStatus(tab, 'No additional silent pauses');
+      },
+    );
+    await t.test(
       'changing clips waits for canceled waveform work',
       async () => {
         await tab.run(holdWaveform);

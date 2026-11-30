@@ -486,6 +486,11 @@ audio only. **Save edited copy** renders a separate file to the browser
 library. **Save as** also saves it to a file or downloads it. Keep the tab
 visible while rendering.
 
+The editor decodes MP4/AAC and WebM/Opus audio in a worker and draws the
+waveform as analysis progresses. It saves the analysis for library recordings
+in browser storage so silent cuts and subsequent editor sessions can reuse it.
+Short clips can also use the browser’s Web Audio decoder.
+
 Use **Import videos** to bring videos into Recordings. A card's menu shows
 **Properties** for the format, dimensions, duration, size, bitrate, and audio
 track. **Attach to chat** adds the file to the current chat's composer for
