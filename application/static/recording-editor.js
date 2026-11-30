@@ -27,6 +27,7 @@ import {
   encodingOf,
 } from './video-edit-options.js';
 import { findSilentCuts, levelsOf } from './video-edit-silence.js';
+import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
 import { sizeText } from './recording-files.js';
@@ -39,7 +40,6 @@ const EDGES = ['start', 'end'];
 const DEFAULT_CUT_MS = 1000;
 const KEY_STEP_MS = 100;
 const WAVEFORM_REFRESH_MS = 500;
-const WAVEFORM_LEVELS = 65536;
 const RANGE_ERROR = 'Enter a time within the recording, with start before end.';
 const PICTURE_OPTIONS = [
   'aspect',
@@ -200,9 +200,6 @@ class RecordingEditor {
   async paintWaveforms(signal) {
     if (signal.aborted) return;
     const { parts, waveforms, timelineView } = this;
-    const interval = Math.ceil(this.duration / WAVEFORM_LEVELS);
-    if (interval !== this.waveformInterval) waveforms.clear();
-    this.waveformInterval = interval;
     const keys = new Set(parts.map(({ key }) => key));
     for (const key of waveforms.keys()) {
       if (!keys.has(key)) waveforms.delete(key);
@@ -213,7 +210,7 @@ class RecordingEditor {
       if (!part.audio || waveforms.has(part.key)) continue;
       let last = 0;
       const sampled = (levels) => {
-        const time = levels.at(-1).time;
+        const time = (levels.length / 2) * AUDIO_WINDOW_MS;
         if (signal.aborted || time - last < WAVEFORM_REFRESH_MS) return;
         last = time;
         timelineView.setWaveform(parts, waveforms, { key: part.key, levels });
@@ -224,9 +221,10 @@ class RecordingEditor {
             part,
             this.hooks.source,
             signal,
-            () => {},
+            (time) => {
+              if (this.silenceProgress) this.showToolProgress(time);
+            },
             sampled,
-            interval,
           ),
         );
         if (signal.aborted) return;
@@ -402,13 +400,21 @@ class RecordingEditor {
     if (recording) this.addParts(descriptorsOf(recording.entry));
   }
 
-  async runTool(title, run) {
+  async runTool(title, run, useWaveforms = false) {
     if (this.tool || this.saving) return;
     this.commitFocusedCut();
-    const waveform = this.stopWaveforms();
+    const waveform = useWaveforms
+      ? this.waveformJob?.done
+      : this.stopWaveforms();
     const control = new AbortController();
     const signal = AbortSignal.any([control.signal, this.lifetime.signal]);
     this.tool = control;
+    this.silenceProgress = useWaveforms;
+    if (useWaveforms) {
+      control.signal.addEventListener('abort', () => this.stopWaveforms(), {
+        once: true,
+      });
+    }
     this.playback?.abort();
     this.setPlaying(false);
     this.nodes.body.disabled = true;
@@ -427,11 +433,17 @@ class RecordingEditor {
       }
     } finally {
       this.tool = null;
+      this.silenceProgress = false;
       this.nodes.body.disabled = false;
       this.nodes['save-status'].hidden = true;
       this.paintSave();
       this.loadWaveforms();
     }
+  }
+
+  showToolProgress(time) {
+    this.nodes.progress.max = this.duration;
+    this.nodes.progress.value = time;
   }
 
   addParts(descriptors) {
@@ -458,36 +470,38 @@ class RecordingEditor {
 
   cutSilence() {
     const minimum = Number(this.nodes['pause-minimum'].value);
-    this.runTool('Detecting silent pauses…', async (signal) => {
-      const cuts = await this.hooks.withSource(this.parts, () =>
-        findSilentCuts(
-          this.parts,
-          this.hooks.source,
-          minimum,
-          signal,
-          (time) => {
-            this.nodes.progress.max = this.duration;
-            this.nodes.progress.value = time;
-          },
-        ),
-      );
-      signal.throwIfAborted();
-      const combined = [...this.draft.cuts, ...cuts];
-      const draft = { ...this.draft, cuts: combined };
-      const next = timelineOf(this.duration, draft);
-      if (
-        !cuts.length ||
-        next.error ||
-        next.duration === timelineOf(this.duration, this.draft).duration
-      ) {
-        this.setStatus('No additional silent pauses to cut.');
-        return;
-      }
-      this.history.apply(draft);
-      this.cutIndex = -1;
-      this.paint();
-      this.setStatus(`${cuts.length} silent sections marked for removal.`);
-    });
+    this.runTool(
+      'Detecting silent pauses…',
+      async (signal) => {
+        const cuts = await this.hooks.withSource(this.parts, () =>
+          findSilentCuts(
+            this.parts,
+            this.hooks.source,
+            minimum,
+            signal,
+            (time) => this.showToolProgress(time),
+            this.waveforms,
+          ),
+        );
+        signal.throwIfAborted();
+        const combined = [...this.draft.cuts, ...cuts];
+        const draft = { ...this.draft, cuts: combined };
+        const next = timelineOf(this.duration, draft);
+        if (
+          !cuts.length ||
+          next.error ||
+          next.duration === timelineOf(this.duration, this.draft).duration
+        ) {
+          this.setStatus('No additional silent pauses to cut.');
+          return;
+        }
+        this.history.apply(draft);
+        this.cutIndex = -1;
+        this.paint();
+        this.setStatus(`${cuts.length} silent sections marked for removal.`);
+      },
+      true,
+    );
   }
 
   bindHandle(edge) {

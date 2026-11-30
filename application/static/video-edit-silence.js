@@ -1,147 +1,178 @@
-import { PartPlayer, playUntil } from './recording-edit-media.js';
+import { audioCacheOf, readAudioCache } from './recording-audio-cache.js';
+import { writeAudioCache } from './recording-audio-cache.js';
 
-const WINDOW_MS = 50;
+const AUDIO_WINDOW_MS = 50;
 const QUIET_LEVEL = 0.0126;
 const EDGE_MS = 125;
 const MAX_DECODE_MS = 120000;
 const MAX_DECODE_BYTES = 128 * 1024 * 1024;
-const AUDIO_START_MS = 3000;
+const WAVEFORM_WORKER = new URL(
+  './recording-waveform-worker.js',
+  import.meta.url,
+);
 
-const silenceCuts = (levels, duration, minimum) => {
+const silenceCuts = (values, duration, minimum) => {
   const cuts = [];
   let start = null;
+  let audible = false;
   const finish = (end) => {
-    if (start !== null && end - start >= minimum) {
+    if (start !== null && end - start >= minimum && end - start > 2 * EDGE_MS) {
       cuts.push({ start: start + EDGE_MS, end: end - EDGE_MS });
     }
     start = null;
   };
-  for (const { time, level } of levels) {
-    if (level < QUIET_LEVEL) start ??= time;
-    else finish(time);
+  for (let index = 0; index < values.length; index += 2) {
+    const time = (index / 2) * AUDIO_WINDOW_MS;
+    if (values[index] < QUIET_LEVEL) {
+      start ??= time;
+    } else {
+      audible = true;
+      finish(time);
+    }
   }
   finish(duration);
-  return cuts;
+  return audible ? cuts : [];
 };
 
-const audioLevels = (audio, signal, interval) => {
-  const levels = [];
-  const channels = Array.from(
-    { length: audio.numberOfChannels },
-    (v, channel) => audio.getChannelData(channel),
+const audioLevels = (audio, values, signal) => {
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, index) =>
+    audio.getChannelData(index),
   );
-  const step = Math.ceil((audio.sampleRate * interval) / 1000);
-  for (let offset = 0; offset < audio.length; offset += step) {
+  const step = (audio.sampleRate * AUDIO_WINDOW_MS) / 1000;
+  for (let index = 0; index < values.length / 2; index++) {
     signal.throwIfAborted();
-    const end = Math.min(audio.length, offset + step);
-    let level = 0;
+    const start = Math.ceil(index * step);
+    const end = Math.min(audio.length, Math.ceil((index + 1) * step));
+    if (start >= end) break;
+    let rms = 0;
+    let peak = 0;
     for (const samples of channels) {
       let square = 0;
-      for (let i = offset; i < end; i++) square += samples[i] ** 2;
-      level = Math.max(level, Math.sqrt(square / (end - offset)));
-    }
-    levels.push({
-      time: Math.round((offset * 1000) / audio.sampleRate),
-      level,
-    });
-  }
-  return levels;
-};
-
-const sampledLevels = async (
-  part,
-  source,
-  signal,
-  progress,
-  sampled,
-  interval,
-) => {
-  signal.throwIfAborted();
-  const video = document.createElement('video');
-  const player = new PartPlayer(video, source);
-  const levels = [];
-  let last = -interval;
-  let audio = null;
-  const stop = new AbortController();
-  const ready = AbortSignal.any([signal, AbortSignal.timeout(AUDIO_START_MS)]);
-  const aborted = new Promise((resolve, reject) => {
-    ready.addEventListener('abort', () => reject(ready.reason), {
-      signal: stop.signal,
-    });
-  });
-  try {
-    audio = new globalThis.AudioContext();
-    const analyser = audio.createAnalyser();
-    const mute = audio.createGain();
-    mute.gain.value = 0;
-    audio.createMediaElementSource(video).connect(analyser).connect(mute);
-    mute.connect(audio.destination);
-    const samples = new Float32Array(analyser.fftSize);
-    await Promise.race([audio.resume(), aborted]);
-    stop.abort();
-    await player.seek(part, 0, signal);
-    video.playbackRate = 2;
-    await playUntil(video, part.duration, signal, null, (time) => {
-      if (time - last < interval) return;
-      last = time;
-      progress(part.start + time);
-      analyser.getFloatTimeDomainData(samples);
-      const square = samples.reduce((sum, value) => sum + value ** 2, 0);
-      levels.push({
-        time: Math.round(time),
-        level: Math.sqrt(square / samples.length),
-      });
-      sampled?.(levels);
-    });
-    return levels;
-  } finally {
-    stop.abort();
-    player.clear();
-    await audio?.close().catch(() => {});
-  }
-};
-
-const levelsOf = async (
-  part,
-  source,
-  signal,
-  progress,
-  sampled,
-  interval = 0,
-) => {
-  if (!part.audio) return [{ time: 0, level: 0 }];
-  const step = Math.max(WINDOW_MS, interval);
-  if (part.duration <= MAX_DECODE_MS && globalThis.OfflineAudioContext) {
-    try {
-      const file = await source(part, signal, true);
-      if (typeof file !== 'string' && file.size <= MAX_DECODE_BYTES) {
-        const audio = new globalThis.OfflineAudioContext(1, 1, 16000);
-        const bytes = await file.arrayBuffer();
-        signal.throwIfAborted();
-        return audioLevels(await audio.decodeAudioData(bytes), signal, step);
+      for (let i = start; i < end; i++) {
+        const value = samples[i];
+        square += value * value;
+        peak = Math.max(peak, Math.abs(value));
       }
-    } catch {
-      signal.throwIfAborted();
+      rms = Math.max(rms, Math.sqrt(square / (end - start)));
     }
+    values[index * 2] = rms;
+    values[index * 2 + 1] = peak;
   }
-  return sampledLevels(part, source, signal, progress, sampled, step);
 };
 
-const findSilentCuts = async (parts, source, minimum, signal, progress) => {
+const workerLevels = (file, part, values, signal, progress, sampled) => {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(WAVEFORM_WORKER, { type: 'module' });
+    const listeners = new AbortController();
+    const finish = (error) => {
+      if (listeners.signal.aborted) return;
+      listeners.abort();
+      worker.terminate();
+      if (error) reject(error);
+      else resolve();
+    };
+    signal.addEventListener('abort', () => finish(signal.reason), {
+      once: true,
+      signal: listeners.signal,
+    });
+    worker.onerror = (event) => finish(new Error(event.message));
+    worker.onmessageerror = () =>
+      finish(new Error('Could not read the waveform.'));
+    let received = 0;
+    worker.onmessage = ({ data }) => {
+      if (data.error) return void finish(new Error(data.error));
+      const end = received + data.values.length;
+      if (data.start * 2 !== received || end > values.length) {
+        return void finish(new Error('Unexpected audio analysis data.'));
+      }
+      values.set(data.values, received);
+      received = end;
+      const time = Math.min(part.duration, (received / 2) * AUDIO_WINDOW_MS);
+      progress(part.start + time);
+      sampled?.(values.subarray(0, received));
+      if (data.done) finish();
+    };
+    try {
+      worker.postMessage({ file, duration: part.duration });
+    } catch (error) {
+      finish(error);
+    }
+  });
+};
+
+const decode = async (file, part, values, signal, progress, sampled) => {
+  if (globalThis.AudioDecoder && globalThis.Worker) {
+    try {
+      await workerLevels(file, part, values, signal, progress, sampled);
+      return values;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (part.duration > MAX_DECODE_MS || file.size > MAX_DECODE_BYTES) {
+        throw error;
+      }
+      values = new Float32Array(values.length);
+    }
+  }
+  if (
+    !globalThis.OfflineAudioContext ||
+    part.duration > MAX_DECODE_MS ||
+    file.size > MAX_DECODE_BYTES
+  ) {
+    throw new Error('Audio analysis is unavailable for this video.');
+  }
+  signal.throwIfAborted();
+  const audio = new globalThis.OfflineAudioContext(1, 1, 16000);
+  const bytes = await file.arrayBuffer();
+  signal.throwIfAborted();
+  audioLevels(await audio.decodeAudioData(bytes), values, signal);
+  return values;
+};
+
+const levelsOf = async (part, source, signal, progress, sampled) => {
+  signal.throwIfAborted();
+  const count = Math.ceil(part.duration / AUDIO_WINDOW_MS);
+  let values = new Float32Array(count * 2);
+  if (!part.audio) return values;
+  const file = await source(part, signal, true);
+  signal.throwIfAborted();
+  const cache = await audioCacheOf(part, file).catch(() => null);
+  let hit = false;
+  if (cache) hit = await readAudioCache(cache, values).catch(() => false);
+  signal.throwIfAborted();
+  if (!hit) {
+    values = await decode(file, part, values, signal, progress, sampled);
+    if (cache) await writeAudioCache(cache, values, signal).catch(() => {});
+  }
+  signal.throwIfAborted();
+  progress(part.start + part.duration);
+  return values;
+};
+
+const findSilentCuts = async (
+  parts,
+  source,
+  minimum,
+  signal,
+  progress,
+  cache,
+) => {
   const cuts = [];
   for (const part of parts) {
     signal.throwIfAborted();
     if (!part.audio) continue;
     progress(part.start);
-    const levels = await levelsOf(part, source, signal, progress);
+    let levels = cache.get(part.key);
+    if (!levels) {
+      levels = await levelsOf(part, source, signal, progress);
+      cache.set(part.key, levels);
+    }
     progress(part.end);
-    if (!levels.some(({ level }) => level >= QUIET_LEVEL)) continue;
-    const ranges = silenceCuts(levels, part.duration, minimum);
-    for (const { start, end } of ranges) {
+    for (const { start, end } of silenceCuts(levels, part.duration, minimum)) {
       cuts.push({ start: part.start + start, end: part.start + end });
     }
   }
   return cuts;
 };
 
-export { silenceCuts, findSilentCuts, levelsOf };
+export { AUDIO_WINDOW_MS, silenceCuts, findSilentCuts, levelsOf };
