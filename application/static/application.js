@@ -8,20 +8,30 @@ const MIN_CHECK_MS = 60 * 1000;
 const IDLE_MS = 60 * 1000;
 const IDLE_CHECK_MS = 10 * 1000;
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel'];
+const RESTART_KEY = 'xxii:restart-attempt';
 
 const CONFIG_DEFAULTS = {
   notificationTimeout: 3000,
-  serviceWorker: './worker.js',
+  serviceWorker: '/worker.js',
   units: [],
 };
 
+const versionMeta = () => document.querySelector('meta[name="xxii-version"]');
+
 const readVersion = async () => {
+  const loaded = versionMeta()?.content;
+  if (loaded) return decodeURIComponent(loaded);
   const response = await fetch(VERSION_URL);
   const { version = '' } = await response.json();
   return version;
 };
 
 class Application extends Emitter {
+  #versionLoaded = null;
+  #hasActivity = false;
+  #release = versionMeta()?.dataset.release ?? '';
+  #nextRelease = '';
+
   constructor(config = {}) {
     super();
     this.config = { ...CONFIG_DEFAULTS, ...config };
@@ -57,9 +67,12 @@ class Application extends Emitter {
   async #setupServiceWorker() {
     const { serviceWorker } = navigator;
     const options = { type: 'module', updateViaCache: 'none' };
-    await serviceWorker.register(this.serviceWorker, options);
-    const registration = await serviceWorker.ready;
-    const worker = registration.active;
+    const registration = await serviceWorker.getRegistration();
+    if (!registration?.active) {
+      await serviceWorker.register(this.serviceWorker, options);
+    }
+    const { active } = await serviceWorker.ready;
+    const worker = serviceWorker.controller ?? active;
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${protocol}//${location.host}`;
     const metacom = Metacom.create(url, { worker });
@@ -78,76 +91,91 @@ class Application extends Emitter {
   }
 
   #setupUpdates() {
+    sessionStorage.removeItem('xxii:starting');
+    this.#versionLoaded = readVersion()
+      .then((version) => {
+        this.version = version;
+        this.emit('version', { version, next: this.nextVersion });
+      })
+      .catch((error) => this.logger.log('Version unknown:', error.message));
     const channel = new BroadcastChannel(UPDATE_CHANNEL);
-    channel.addEventListener('message', ({ data }) => {
-      this.#prepareUpdate(data.version);
+    channel.addEventListener('message', async ({ data }) => {
+      await this.#versionLoaded;
+      this.#prepareUpdate(data);
     });
     const touch = () => {
       this.activeAt = Date.now();
+      this.#hasActivity = true;
     };
     for (const type of ACTIVITY) {
       window.addEventListener(type, touch, { capture: true, passive: true });
     }
-    const check = () => {
-      this.checkUpdate().catch((error) => {
+    const check = (isStarting = false) => {
+      this.checkUpdate(isStarting, isStarting).catch((error) => {
         this.logger.log('Update check failed:', error.message);
       });
     };
-    this.on('ready', check);
+    this.on('ready', () => check(true));
     this.on('status', ({ connected }) => {
       if (connected && this.api) check();
     });
-    window.addEventListener('online', check);
+    window.addEventListener('online', () => check());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.#applyUpdate();
       else check();
     });
     setInterval(check, CHECK_MS);
     setInterval(() => this.#applyUpdate(), IDLE_CHECK_MS);
-    readVersion()
-      .then((version) => {
-        this.version = version;
-        this.emit('version', { version, next: this.nextVersion });
-      })
-      .catch((error) => this.logger.log('Version unknown:', error.message));
   }
 
-  async checkUpdate(isForced = false) {
+  async checkUpdate(isForced = false, isStarting = false) {
     if (!this.api) throw new Error('Service worker is not connected');
     const isRecent = Date.now() - this.checkedAt < MIN_CHECK_MS;
     if (isRecent && !isForced) return this.nextVersion;
     this.checkedAt = Date.now();
-    const { version } = await this.api.cache.check();
-    this.#prepareUpdate(version);
+    const release = await this.api.cache.check();
+    await this.#versionLoaded;
+    this.#prepareUpdate(release, isStarting);
     return this.nextVersion;
   }
 
-  #prepareUpdate(version) {
-    const next = version === this.version ? '' : version;
-    if (!this.version || next === this.nextVersion) return;
-    this.nextVersion = next;
-    this.emit('version', { version: this.version, next });
-    if (!next) return;
-    this.logger.log(`Version ${next} is ready, restarting when idle`);
-    this.#applyUpdate();
+  #prepareUpdate({ id, version }, isStarting = false) {
+    if (!this.version) return;
+    const next = id === this.#release ? '' : id;
+    if (next !== this.#nextRelease) {
+      this.#nextRelease = next;
+      this.nextVersion = next ? version : '';
+      this.emit('version', { version: this.version, next: this.nextVersion });
+      if (next) this.logger.log(`Version ${version} is ready`);
+    }
+    this.#applyUpdate(isStarting && !this.#hasActivity);
   }
 
-  #applyUpdate() {
+  #applyUpdate(isStarting = false) {
     if (!this.nextVersion) return;
     const isIdle = Date.now() - this.activeAt > IDLE_MS;
-    const isAway = document.hidden || isIdle;
-    if (isAway && this.canRestart()) this.restart().catch(() => {});
+    if (isStarting || !this.#hasActivity || document.hidden || isIdle) {
+      this.restart(true).catch((error) => {
+        this.logger.log('Update could not be applied:', error.message);
+      });
+    }
   }
 
   canRestart() {
     return !this.isRestarting;
   }
 
-  async restart() {
+  async restart(automatic = false) {
+    if (!this.#nextRelease || !this.canRestart()) return;
+    const attempt = `${RESTART_KEY}:${this.#nextRelease}`;
+    if (automatic && sessionStorage.getItem(attempt)) return;
+    const activeAt = this.activeAt;
+    const release = await this.api?.cache.current();
+    if (release?.id !== this.#nextRelease || !this.canRestart()) return;
+    if (automatic && activeAt !== this.activeAt) return;
+    sessionStorage.setItem(attempt, '1');
     this.isRestarting = true;
-    this.logger.log(`Restarting with version ${this.nextVersion}`);
-    const registration = await navigator.serviceWorker.getRegistration();
-    await registration?.update().catch(() => {});
+    this.logger.log(`Restarting with version ${release.version}`);
     location.reload();
   }
 

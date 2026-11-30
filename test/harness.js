@@ -7,6 +7,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 
@@ -137,6 +138,7 @@ class BrowserProtocol {
 
 const script = (body) =>
   `(async () => {
+    if (!document.querySelector('xxii-app')) return false;
     const { app } = await import('/domain.js');
     const chatComposer = document.querySelector('xxii-chat-composer');
     const composerPart = (selector) => chatComposer.querySelector(selector);
@@ -597,6 +599,7 @@ const snapshotOf = async (browser, session) => {
       controller: Boolean(navigator.serviceWorker?.controller),
       output: text,
     };
+    if (!base.messages) return base;
     try {
       const loaded = await import('/domain.js');
       const { app } = loaded;
@@ -672,11 +675,12 @@ const nickScript = (nick) =>
 
 const untilLoaded = async (browser, sessionId) => {
   const deadline = Date.now() + 15000;
+  const loaded = `document.readyState === 'complete' &&
+    location.href !== 'about:blank' &&
+    !document.querySelector('script[src="/bootstrap.js"]')`;
   while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') return;
+    const ready = await browser.evaluate(sessionId, loaded).catch(() => '');
+    if (ready) return;
     await delay(50);
   }
   throw new Error('Page did not load');
@@ -703,13 +707,8 @@ const openPage = async (browser) => {
   await browser.request('Runtime.enable', {}, sessionId);
   await browser.request('Page.enable', {}, sessionId);
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  for (let attempt = 0; attempt < 150; attempt++) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState + location.href')
-      .catch(() => '');
-    if (state.startsWith('complete') && state.includes(ORIGIN)) break;
-    await delay(100);
-  }
+  await waitHref(browser, sessionId, ORIGIN);
+  await untilLoaded(browser, sessionId);
   await browser.request('Page.bringToFront', {}, sessionId);
   return sessionId;
 };
@@ -917,6 +916,69 @@ if (process.argv.includes(RESERVE_FLAG)) {
   });
 }
 
+const mockRelease = async (browser, worker, version, change = null) => {
+  const root = path.join(ROOT, 'application/static');
+  const read = (file) => fs.readFile(path.join(root, file), 'utf8');
+  const { assets } = JSON.parse(await read('.release.json'));
+  const manifest = JSON.parse(await read('manifest.json'));
+  const updates = new Map([
+    [
+      '/manifest.json',
+      ['application/json', JSON.stringify({ ...manifest, version })],
+    ],
+    [
+      '/domain.js',
+      [
+        'application/javascript',
+        `${await read('domain.js')}\nglobalThis.__xxiiRelease = '${version}';`,
+      ],
+    ],
+    [
+      '/default.css',
+      [
+        'text/css',
+        `${await read('default.css')}\n:root { --test-release: '${version}'; }`,
+      ],
+    ],
+    [
+      '/chat-shell.html',
+      [
+        'text/html',
+        (await read('chat-shell.html')).replace(
+          '<head>',
+          `<head><meta name="test-release" content="${version}">`,
+        ),
+      ],
+    ],
+  ]);
+  for (const [url, [, source]] of updates) {
+    const hash = createHash('sha256').update(source).digest('base64');
+    assets[url] = `sha256-${hash}`;
+  }
+  const id = createHash('sha256').update(JSON.stringify(assets)).digest('hex');
+  updates.set('/.release.json', [
+    'application/json',
+    JSON.stringify({ id, assets }),
+  ]);
+  browser.on('Fetch.requestPaused', async ({ requestId, request }, session) => {
+    if (session !== worker) return;
+    const url = new URL(request.url).pathname;
+    const [mime, source] = updates.get(url);
+    const text = change ? await change(url, source) : source;
+    const body = Buffer.from(text).toString('base64');
+    const responseHeaders = [{ name: 'Content-Type', value: mime }];
+    const params = { requestId, responseCode: 200, body, responseHeaders };
+    await browser
+      .request('Fetch.fulfillRequest', params, worker)
+      .catch(() => {});
+  });
+  const patterns = [...updates.keys()].map((url) => ({
+    urlPattern: ORIGIN + url,
+  }));
+  await browser.request('Fetch.enable', { patterns }, worker);
+  return id;
+};
+
 module.exports = {
   ORIGIN,
   MEDIA_FLAGS,
@@ -946,4 +1008,5 @@ module.exports = {
   waitFront,
   waitUntil,
   gesture,
+  mockRelease,
 };

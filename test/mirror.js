@@ -6,7 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch } = harness;
+const { MEDIA_FLAGS, launch } = harness;
 
 const SETUP = `
   const { createMirror } = await import('/mirror.js');
@@ -52,24 +52,9 @@ const SETUP = `
 const probe = (browser, session, body) => harness.run(browser, session, body);
 
 const openPage = async (browser) => {
-  const target = { url: 'about:blank' };
-  const { targetId } = await browser.request('Target.createTarget', target);
-  const attach = { targetId, flatten: true };
-  const attached = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = attached;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  for (let attempt = 0; attempt < 150; attempt++) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState + location.href')
-      .catch(() => '');
-    if (state.startsWith('complete') && state.includes(ORIGIN)) break;
-    await delay(100);
-  }
-  await browser.request('Page.bringToFront', {}, sessionId);
+  const sessionId = await harness.openPage(browser);
   await probe(browser, sessionId, SETUP);
-  return { targetId, sessionId };
+  return sessionId;
 };
 
 const checkPath = async (browser, session, requested) => {
@@ -112,7 +97,7 @@ test(
   async (t) => {
     await harness.startCallServer(t);
     const browser = await launch(t, MEDIA_FLAGS);
-    const { sessionId } = await openPage(browser);
+    const sessionId = await openPage(browser);
     await checkPath(browser, sessionId, 'processor');
     await checkPath(browser, sessionId, 'canvas');
 
@@ -139,8 +124,7 @@ test(
   async (t) => {
     await harness.startCallServer(t);
     const browser = await launch(t, MEDIA_FLAGS);
-    const hidden = await openPage(browser);
-    const session = hidden.sessionId;
+    const session = await openPage(browser);
     await probe(
       browser,
       session,
@@ -163,7 +147,7 @@ test(
       return true;`,
     );
     const other = await openPage(browser);
-    await browser.request('Page.bringToFront', {}, other.sessionId);
+    await browser.request('Page.bringToFront', {}, other);
     await delay(500);
     const state = await probe(browser, session, 'return document.hidden;');
     assert.equal(state, true);

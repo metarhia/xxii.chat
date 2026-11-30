@@ -28,18 +28,6 @@ const ARROWS = {
 };
 Object.assign(CODES, ARROWS);
 
-const waitLoaded = async (browser, sessionId) => {
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState + location.href')
-      .catch(() => '');
-    if (state.startsWith('complete') && state.includes(ORIGIN)) return;
-    await delay(50);
-  }
-  throw new Error('Page did not load');
-};
-
 const openPage = async (browser, nick) => {
   const created = await browser.request('Target.createBrowserContext');
   const { browserContextId } = created;
@@ -58,7 +46,7 @@ const openPage = async (browser, nick) => {
     sessionId,
   );
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  await waitLoaded(browser, sessionId);
+  await harness.untilLoaded(browser, sessionId);
   return { browserContextId, sessionId };
 };
 

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createStorage } = require('./fakes.js');
+const { describeRelease } = require('../release-assets.js');
 
 const STATIC = path.join(__dirname, '..', 'application', 'static');
 const settings = import('../application/static/app-settings.js');
@@ -363,38 +364,34 @@ test('neighboring light surfaces are told apart without borders', () => {
   assert.deepEqual(failures, []);
 });
 
-test('index.html loads theme.js before the stylesheets', () => {
-  const html = readStatic('index.html');
+test('the chat shell loads theme.js before the stylesheets', () => {
+  const html = readStatic('chat-shell.html');
   const script = html.indexOf('<script src="/theme.js"></script>');
   const sheet = html.indexOf('rel="stylesheet"');
   assert.ok(script > 0 && script < sheet);
 });
 
-test('the service worker caches the appearance files', () => {
-  const worker = readStatic('worker.js');
+test('the release includes the appearance files with integrity', () => {
+  const { assets } = describeRelease(STATIC);
   const files = ['theme', 'app-settings', 'appearance', 'settings-appearance'];
-  for (const name of files) assert.ok(worker.includes(`'/${name}.js'`), name);
+  for (const name of files) assert.match(assets[`/${name}.js`], /^sha256-/);
 });
 
-test('the service worker caches the static module graph', () => {
-  const worker = readStatic('worker.js');
-  const start = worker.indexOf('const ASSETS = [');
-  const end = worker.indexOf('];', start);
-  const listed = new Set(
-    [...worker.slice(start, end).matchAll(/'([^']+)'/g)].map((item) => item[1]),
-  );
+test('the release includes every file in the static module graph', () => {
+  const { assets } = describeRelease(STATIC);
   const specifier =
     /(?:from\s+|import\s*\(\s*|import\s+)['"](\.[^'"]+|\/[^'"]+)['"]/g;
   const seen = new Set();
   const missing = [];
   const visit = (name) => {
     if (!name || seen.has(name) || name.includes('..')) return;
-    const file = path.join(STATIC, name);
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return;
     seen.add(name);
     const key = `/${name}`;
-    if (!listed.has(key)) missing.push(key);
-    const source = fs.readFileSync(file, 'utf8');
+    if (!assets[key]) {
+      missing.push(key);
+      return;
+    }
+    const source = readStatic(name);
     for (const match of source.matchAll(specifier)) {
       const spec = match[1].split('?')[0];
       const next = spec.startsWith('/')
@@ -413,6 +410,8 @@ test('the service worker caches the static module graph', () => {
   };
   visit('index.html');
   visit('watch.html');
+  visit('chat-shell.html');
+  visit('watch-shell.html');
   visit('worker.js');
   assert.deepEqual(missing, []);
 });

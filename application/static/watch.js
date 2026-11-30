@@ -309,6 +309,7 @@ const serve = (port, session) => {
 };
 
 const worker = async () => {
+  sessionStorage.removeItem('xxii:starting');
   const service = navigator.serviceWorker;
   service.addEventListener('message', (event) => {
     const { type, id } = event.data ?? {};
@@ -316,10 +317,13 @@ const worker = async () => {
       serve(event.ports[0], swarm);
     }
   });
-  await service.register('/worker.js', {
-    type: 'module',
-    updateViaCache: 'none',
-  });
+  const registration = await service.getRegistration();
+  if (!registration?.active) {
+    await service.register('/worker.js', {
+      type: 'module',
+      updateViaCache: 'none',
+    });
+  }
   await service.ready;
   if (!service.controller) {
     await new Promise((resolve) => {
