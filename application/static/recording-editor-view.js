@@ -128,6 +128,10 @@ const markup = `
               role="tabpanel"
               aria-labelledby="recording-tab-cuts"
             >
+              <div class="recording-edit-cut-columns" aria-hidden="true">
+                <span>Start</span>
+                <span>End</span>
+              </div>
               <ul
                 class="recording-edit-cuts"
                 data-edit="cuts"
@@ -568,14 +572,8 @@ const cutRowOf = () => {
   const element = document.createElement('li');
   element.innerHTML = `
     <button class="link-btn" type="button" data-cut="select"></button>
-    <label>
-      Start
-      <input type="text" data-time="cut-start" />
-    </label>
-    <label>
-      End
-      <input type="text" data-time="cut-end" />
-    </label>
+    <input type="text" data-time="cut-start" />
+    <input type="text" data-time="cut-end" />
     <button class="link-btn" type="button" data-cut="remove">×</button>
   `;
   const marker = document.createElement('button');

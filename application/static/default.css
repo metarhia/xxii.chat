@@ -2004,7 +2004,15 @@ xxii-chat-composer {
   background: var(--surface);
 }
 
+.recording-edit-inspector:has(#recording-panel-cuts:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  min-height: 0;
+}
+
 .recording-edit-inspector .call-tablist {
+  flex: none;
   min-height: 36px;
   border-radius: 6px 6px 0 0;
   background: var(--raised);
@@ -2040,6 +2048,13 @@ xxii-chat-composer {
   padding: 8px;
 }
 
+#recording-panel-cuts:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .recording-edit-panel .recording-edit-row {
   align-items: end;
   margin: 6px 0 0;
@@ -2056,8 +2071,7 @@ xxii-chat-composer {
   gap: 6px 8px;
 }
 
-.recording-edit-parameters label,
-.recording-edit-cuts label {
+.recording-edit-parameters label {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2159,30 +2173,51 @@ xxii-chat-composer {
 
 .recording-edit-cuts {
   display: grid;
+  flex: 1;
+  align-content: start;
   gap: 4px;
-  max-height: clamp(58px, 24dvh, 240px);
+  min-height: 36px;
+  contain: size;
   overflow: auto;
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   margin: 0 0 6px;
   padding: 0;
   list-style: none;
 }
 
+.recording-edit-cut-columns,
 .recording-edit-cuts li {
   display: grid;
-  grid-template-columns: minmax(44px, auto) repeat(2, minmax(0, 1fr)) 28px;
-  align-items: end;
+  grid-template-columns: 9ch repeat(2, minmax(0, 1fr)) 28px;
+  align-items: center;
   gap: 4px;
   padding: 4px;
   border-radius: 4px;
+}
+
+.recording-edit-cut-columns {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  color: var(--muted);
+}
+
+.recording-edit-cut-columns span {
+  font-size: 11px;
+}
+
+.recording-edit-cut-columns span:first-child {
+  grid-column: 2;
 }
 
 .recording-edit-cuts li.selected {
   background: var(--panel);
 }
 
-.recording-edit-cuts:empty {
+.recording-edit-cuts:empty,
+.recording-edit-cut-columns:has(+ .recording-edit-cuts:empty) {
   display: none;
 }
 
@@ -2232,7 +2267,9 @@ xxii-chat-composer {
   display: none;
 }
 
-:is(.recording-edit-scrub, .recording-edit-speed input) {
+.recording-edit-scrub,
+.recording-edit-speed input,
+.video-attachment-controls input {
   --scrub-track: linear-gradient(
     to right,
     var(--text) var(--played, 0%),
@@ -2261,31 +2298,35 @@ xxii-chat-composer {
   margin: 0 8px 6px;
 }
 
-.recording-editor input[type='range'] {
+:is(.recording-editor, .video-attachment-controls) input[type='range'] {
   height: 18px;
   appearance: none;
   cursor: pointer;
   box-shadow: none;
 }
 
-.recording-editor input[type='range']:focus-visible {
+:is(.recording-editor, .video-attachment-controls)
+  input[type='range']:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 2px;
 }
 
-.recording-editor input[type='range']::-webkit-slider-runnable-track {
+:is(.recording-editor, .video-attachment-controls)
+  input[type='range']::-webkit-slider-runnable-track {
   height: 8px;
   border-radius: 8px;
   background: var(--scrub-track, var(--raised));
 }
 
-.recording-editor input[type='range']::-moz-range-track {
+:is(.recording-editor, .video-attachment-controls)
+  input[type='range']::-moz-range-track {
   height: 8px;
   border-radius: 8px;
   background: var(--scrub-track, var(--raised));
 }
 
-.recording-editor input[type='range']::-webkit-slider-thumb {
+:is(.recording-editor, .video-attachment-controls)
+  input[type='range']::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   margin-top: -3px;
@@ -2295,7 +2336,8 @@ xxii-chat-composer {
   appearance: none;
 }
 
-.recording-editor input[type='range']::-moz-range-thumb {
+:is(.recording-editor, .video-attachment-controls)
+  input[type='range']::-moz-range-thumb {
   width: 14px;
   height: 14px;
   border: 0;
@@ -2528,6 +2570,12 @@ xxii-chat-composer {
   .recording-edit-workspace {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .recording-edit-workspace:has(
+    #recording-panel-cuts:not([hidden]) .recording-edit-cuts:not(:empty)
+  ) {
+    grid-template-rows: repeat(2, minmax(min-content, 1fr));
   }
 
   .recording-edit-save label {
@@ -6395,7 +6443,6 @@ select:not([multiple], [size]):dir(rtl) {
 .video-attachment-controls input {
   flex: 1;
   min-width: 0;
-  cursor: pointer;
 }
 
 .note-wave {
