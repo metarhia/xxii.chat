@@ -588,6 +588,12 @@ test(
         return [...document.querySelectorAll('.recording-title')]
           .some((title) => title.textContent === 'Disk video');
       `);
+        await tab.wait(`
+          const { sizeText } = await import('/recording-files.js');
+          const storage = document.querySelector('.recordings-storage');
+          return storage.textContent.endsWith(sizeText(videoFixture.size) +
+            ' on disk');
+        `);
         const id = await tab.run(`
         return [...document.querySelectorAll('.recording-title')]
           .find((title) => title.textContent === 'Disk video')

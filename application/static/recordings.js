@@ -19,6 +19,7 @@ import { importVideo, videoProperties } from './video-library.js';
 import { VideoShares } from './video-share.js';
 import { publishDetails } from './video-metadata.js';
 import { readMap, writeMap } from './view.js';
+import { estimate, usageText } from './storage-usage.js';
 import './recordings-library.js';
 
 const CARD_ACTIONS = {
@@ -46,7 +47,7 @@ const BADGES = {
 };
 const UNEXPECTED_END = 'Recording ended unexpectedly';
 const LOST_PART = `${UNEXPECTED_END}. The last part was lost.`;
-const STORAGE_UNAVAILABLE = 'Storage usage is unavailable.';
+const STORAGE_UNAVAILABLE = 'Browser storage estimate unavailable';
 const REPAIR_CHANNEL = 'xxii-recording-repair';
 const DOWNLOAD_URL_MS = 30000;
 const PUBLICATIONS = 'xxii:published-recordings';
@@ -106,12 +107,12 @@ const labelsOf = (meta, now = Date.now()) => {
   };
 };
 
-const storageText = (estimate = {}) => {
-  const { usage, quota } = estimate;
-  if (!Number.isFinite(usage) || !Number.isFinite(quota)) {
-    return STORAGE_UNAVAILABLE;
-  }
-  return `${sizeText(usage)} used · ${sizeText(quota - usage)} free`;
+const storageText = (capacity, onDisk = 0) => {
+  const text =
+    capacity && Number.isFinite(capacity.usage)
+      ? usageText({ total: capacity.usage, quota: capacity.quota ?? 0 })
+      : STORAGE_UNAVAILABLE;
+  return onDisk > 0 ? `${text} · ${sizeText(onDisk)} on disk` : text;
 };
 
 const canChange = (meta) =>
@@ -381,11 +382,7 @@ class Recordings {
       this.setStatus('Browser storage for recordings is unavailable.');
       return;
     }
-    this.refreshStorage(storage, revision).catch(() => {
-      if (revision === this.revision) {
-        this.storage.textContent = STORAGE_UNAVAILABLE;
-      }
-    });
+    const capacity = estimate(storage);
     try {
       const recordings = await recordingsOf(storage);
       const entries = await entriesOf(recordings);
@@ -403,17 +400,23 @@ class Recordings {
       this.setStatus(entries.length ? '' : 'No recordings yet.');
       this.onList?.(entries.filter(canChange).map(({ id }) => id));
       this.showLinked();
+      const onDisk = entries.reduce((total, entry) => {
+        const size = isFolderRecording(entry) ? entry.size : 0;
+        return Number.isFinite(size) && size > 0 ? total + size : total;
+      }, 0);
+      this.refreshStorage(capacity, revision, onDisk);
     } catch {
       if (revision === this.revision) {
         this.setStatus('Could not read the recordings in browser storage.');
+        this.refreshStorage(capacity, revision, 0);
       }
     }
   }
 
-  async refreshStorage(storage, revision) {
-    const estimate = await storage.estimate?.();
+  async refreshStorage(capacity, revision, onDisk) {
+    const info = await capacity;
     if (revision === this.revision) {
-      this.storage.textContent = storageText(estimate);
+      this.storage.textContent = storageText(info, onDisk);
     }
   }
 
@@ -622,7 +625,13 @@ class Recordings {
           const file = disk ? await disk.getFile() : item;
           ids.push(await importVideo(file, signal, {}, disk));
         } catch (error) {
-          errors.push(`${item.name}. ${error.message}`);
+          const canLink = typeof globalThis.showOpenFilePicker === 'function';
+          const quota = !disk && error.name === 'QuotaExceededError';
+          const message =
+            quota && canLink
+              ? 'Browser storage is full. Use Link videos from disk.'
+              : error.message;
+          errors.push(`${item.name}. ${message}`);
         }
       }
       const shell = this.root.closest('xxii-app');
