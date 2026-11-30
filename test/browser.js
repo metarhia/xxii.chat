@@ -497,117 +497,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     assert.equal(serverHas('secret direct')(deltas), false);
   });
 
-  await t.test('folders stay personal and items stay listed', async () => {
-    const folderOf = (name) => `app.folders.list()
-      .find((folder) => folder.name === '${name}')?.id`;
-    const rowOf = (id) => `document.querySelector(
-      '.folder-row[data-folder="${id}"]')`;
-    const feedItem = `document.querySelector(
-      '#feed-list [data-id="${feedId}"]')`;
-    await run(
-      grace,
-      `document.getElementById("folder-name-input").value = 'Projects/📦 alpha';
-      document.getElementById("folder-form").requestSubmit();
-      app.selectChat('${feedId}');
-      return true;`,
-    );
-    const projects = await run(grace, `return ${folderOf('Projects')};`);
-    const alpha = await run(grace, `return ${folderOf('alpha')};`);
-    const folder = await run(
-      grace,
-      `return app.folders.list().find((item) => item.id === '${alpha}');`,
-    );
-    assert.equal(folder.parent, projects);
-    assert.equal(folder.icon, '📦');
-    const local = await run(
-      grace,
-      `return {
-        saved: JSON.parse(localStorage.getItem('xxii:folders')).folders.length,
-        records: [...app.replica.keys('folder')].length +
-          [...app.replica.keys('entry')].length,
-      };`,
-    );
-    assert.deepEqual(local, { saved: 2, records: 0 });
-    await run(
-      grace,
-      `app.render();
-      ${rowOf(alpha)}.querySelector('[data-action="add"]').click();
-      return true;`,
-    );
-    const placed = `app.render();
-      const nested = ${rowOf(projects)}?.closest('.folder')
-        .querySelector('.folder-row[data-folder="${alpha}"]');
-      const item = nested?.closest('.folder')
-        .querySelector('.chat-item[data-id="${feedId}"]');
-      return Boolean(item) && ${feedItem} !== null;`;
-    await wait(grace, placed);
-    const entries = await run(
-      grace,
-      `return [...app.replica.keys('entry')].length;`,
-    );
-    assert.equal(entries, 0);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    const hidden = await run(
-      linus,
-      `app.render();
-      return {
-        folders: document.getElementById("folder-list").children.length,
-        records: [...app.replica.keys('folder')].length +
-          [...app.replica.keys('entry')].length,
-        listed: ${feedItem} !== null,
-      };`,
-    );
-    assert.deepEqual(hidden, { folders: 0, records: 0, listed: true });
-    await run(grace, `app.toggleFolder('${projects}'); return true;`);
-    const collapsed = await run(
-      grace,
-      `const isOpen = ${rowOf(projects)}.closest('.folder')
-        .classList.contains('open');
-      const saved = localStorage.getItem('xxii:collapsed');
-      return !isOpen && saved === '${projects}';`,
-    );
-    assert.equal(collapsed, true);
-    await run(
-      grace,
-      `const created = Date.now();
-      const loop = (id, parent) => {
-        const name = id.replace('-', ' ');
-        app.folders.create({ id, name, icon: '📁', parent, created });
-      };
-      loop('loop-a', 'loop-b');
-      loop('loop-b', 'loop-a');
-      return true;`,
-    );
-    const roots = await run(
-      grace,
-      `app.render();
-      const rows = document.getElementById("folder-list")
-        .querySelectorAll(':scope > .folder > .folder-row');
-      return [...rows].map((row) => row.dataset.folder)
-        .filter((id) => id.startsWith('loop-')).sort();`,
-    );
-    assert.deepEqual(roots, ['loop-a', 'loop-b']);
-    await run(
-      grace,
-      `app.toggleFolder('${projects}');
-      app.render();
-      document.querySelector(
-        '.folder .chat-item[data-id="${feedId}"] .remove-btn').click();
-      return true;`,
-    );
-    const left = await run(
-      grace,
-      `app.render();
-      return {
-        inFolder: document.querySelector(
-          '.folder .chat-item[data-id="${feedId}"]') !== null,
-        listed: ${feedItem} !== null,
-      };`,
-    );
-    assert.deepEqual(left, { inFolder: false, listed: true });
-    await run(grace, `app.selectChat('general'); return true;`);
-  });
-
   const attach = (session, name, text) =>
     run(
       session,
@@ -633,6 +522,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       const text = 'notes for the team';
       const checksum = checksumOf(text);
       await run(first, `app.selectChat('general'); return true;`);
+      await run(grace, `app.selectChat('general'); return true;`);
       await attach(first, 'notes.txt', text);
       const uploaded = async () => {
         const deadline = Date.now() + 15000;

@@ -99,9 +99,6 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     `document.querySelector('#feed-list [data-id="${id}"]')`;
   const contactRow = (peer) =>
     `document.querySelector('#contact-list [data-peer="${peer}"]')`;
-  const folderRow = (id) =>
-    `document.querySelector('.folder-row[data-folder="${id}"]')`;
-
   const labels = (session) =>
     run(
       session,
@@ -196,7 +193,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
         kind: 'chat', id: 'room', chat: 'room', name: 'room', icon: '#',
         time: '', active: true, unread: 0, replies: 0, call: null,
       };
-      const view = { chat: [room], feed: [], folders: [], naming: null };
+      const view = { chat: [room], feed: [] };
       copy.paintChannels(view);
       const selector = '.chat-item[data-id="room"]';
       const row = copy.querySelector(selector);
@@ -322,7 +319,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     );
     await openRowMenu(ada, chatRow(designId));
     const items = await labels(ada);
-    assert.deepEqual(items, ['Add to folder…', 'Leave chat']);
+    assert.deepEqual(items, ['Pin', 'Leave chat']);
     await choose(ada, 'leave');
     await wait(ada, `app.render(); return ${chatRow(designId)} === null;`);
     assert.equal(await toast(ada), 'Left !design');
@@ -405,7 +402,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
 
   await t.test('unsubscribe hides a feed', async () => {
     await openRowMenu(ada, feedRow(newsId));
-    assert.deepEqual(await labels(ada), ['Add to folder…', 'Unsubscribe']);
+    assert.deepEqual(await labels(ada), ['Pin', 'Unsubscribe']);
     await choose(ada, 'leave');
     await wait(ada, `app.render(); return ${feedRow(newsId)} === null;`);
     assert.equal(await toast(ada), 'Unsubscribed from #news');
@@ -421,7 +418,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       app.toggleNavMenu(document.querySelector('#chat-menu-btn'));
       return true;`,
     );
-    assert.deepEqual(await labels(ada), ['Add to folder…', 'Shared media']);
+    assert.deepEqual(await labels(ada), ['Pin', 'Shared media']);
     await run(ada, `app.navMenu.close(); return true;`);
   });
 
@@ -429,11 +426,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     await run(ada, `app.selectChat('${designId}'); return true;`);
     await click(ada, '#chat-menu-btn');
     await wait(ada, `return app.navMenu.isOpen;`);
-    assert.deepEqual(await labels(ada), [
-      'Add to folder…',
-      'Shared media',
-      'Leave chat',
-    ]);
+    assert.deepEqual(await labels(ada), ['Pin', 'Shared media', 'Leave chat']);
     await choose(ada, 'leave');
     await wait(ada, `app.render(); return app.chat === 'general';`);
     await click(ada, '#undo-btn');
@@ -463,7 +456,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     );
     await openRowMenu(ada, contactRow(bobId));
     assert.deepEqual(await labels(ada), [
-      'Add to folder…',
+      'Pin',
       'Request contact',
       'Block contact',
       'Remove contact',
@@ -560,205 +553,184 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     );
   });
 
-  await t.test('folders are personal and delete only themselves', async () => {
-    await run(
+  await t.test('collections open directly from the sidebar', async () => {
+    const commands = {
+      saved: 'Saved Messages',
+      followed: 'Followed threads',
+      playlists: 'Playlists',
+      later: 'Watch Later',
+      continueWatching: 'Continue Watching',
+    };
+    const titles = await run(
       ada,
-      `document.getElementById("folder-name-input").value = 'Work';
-      document.getElementById("folder-form").requestSubmit();
-      document.getElementById("folder-name-input").value = 'Home';
-      document.getElementById("folder-form").requestSubmit();
-      app.render();
-      return true;`,
+      `const buttons = document.querySelectorAll('#collection-list button');
+      return [...buttons].map((button) =>
+        [button.dataset.collection, button.lastChild.textContent]);`,
     );
-    const work = await run(
-      ada,
-      `return app.folders.list().find((item) => item.name === 'Work').id;`,
-    );
-    await openRowMenu(ada, folderRow(work));
-    assert.deepEqual(await labels(ada), [
-      'Add the open chat',
-      'New subfolder',
-      'Rename',
-      'Delete folder',
-    ]);
-    await choose(ada, 'folder-rename');
+    assert.deepEqual(titles, Object.entries(commands));
+    for (const [id, title] of Object.entries(commands)) {
+      const result = await run(
+        ada,
+        `const item = document.querySelector('[data-collection="${id}"]');
+        item.click();
+        return {
+          title: document.querySelector('#collections-title').textContent,
+          focused: document.activeElement.id,
+          current: item.getAttribute('aria-current'),
+          view: app.app.viewName,
+        };`,
+      );
+      assert.deepEqual(result, {
+        title,
+        focused: 'collections-title',
+        current: 'page',
+        view: 'collections',
+      });
+    }
+    await run(ada, 'history.back();');
     await wait(
       ada,
-      `return document.activeElement.className === 'rename-input';`,
+      `return !app.app.viewName &&
+      !document.querySelector('.sidebar-collection[aria-current]');`,
     );
-    await browser.request('Input.insertText', { text: '💼 Jobs' }, ada);
-    await key(ada, 'Enter');
-    await wait(
+    const emulate = (size) =>
+      browser.request(
+        'Emulation.setDeviceMetricsOverride',
+        { ...size, deviceScaleFactor: 1 },
+        ada,
+      );
+    await emulate({ width: 390, height: 844, mobile: true });
+    try {
+      const state = await run(ada, `return history.state;`);
+      await run(
+        ada,
+        `
+        app.toggleSidebar();
+        document.querySelector('[data-collection="saved"]').click();
+      `,
+      );
+      await wait(ada, `return app.app.viewName === 'collections';`);
+      await click(ada, '.collections-sidebar');
+      await wait(
+        ada,
+        `return app.app.menuOpen &&
+        document.querySelector('#sidebar').getBoundingClientRect().left === 0;`,
+      );
+      await click(ada, '[data-collection="followed"]');
+      await wait(
+        ada,
+        `return !app.app.menuOpen &&
+        document.querySelector('#collections-title').textContent ===
+          'Followed threads' &&
+        document.querySelector('#sidebar').getBoundingClientRect().right <= 0;`,
+      );
+      await click(ada, '.collections-sidebar');
+      await wait(ada, `return app.app.menuOpen;`);
+      await run(ada, `app.selectChat('general');`);
+      await wait(
+        ada,
+        `return !app.app.menuOpen && !app.app.viewName &&
+        app.pops === 0;`,
+      );
+      assert.deepEqual(await run(ada, `return history.state;`), state);
+    } finally {
+      await emulate(DESKTOP);
+    }
+  });
+
+  await t.test('each section expands independently beyond ten', async () => {
+    const result = await run(
       ada,
-      `app.render();
-      return ${folderRow(work)}.querySelector('.name').textContent === 'Jobs'
-        && ${folderRow(work)}.querySelector('.icon').textContent === '💼';`,
+      `const copy = document.createElement('xxii-chat-sidebar');
+      copy.hidden = true;
+      document.body.append(copy);
+      const items = (kind) => Array.from({ length: 12 }, (_, index) => ({
+        id: kind + index, kind, name: kind, chat: kind + index, time: '',
+        active: false, pinned: index === 11, unread: 0, replies: 0,
+        call: null, icon: '#', status: 'online',
+      }));
+      copy.paintContacts(items('contact'));
+      copy.paintChannels({ feed: items('feed'), chat: items('chat') });
+      const sections = ['contact', 'feed', 'chat'];
+      const list = (kind) => copy.querySelector('#' + kind + '-list');
+      const counts = () => sections.map((kind) => list(kind).children.length);
+      const start = counts();
+      const first = sections.map((kind) => {
+        const row = list(kind).firstElementChild;
+        return row.dataset.id ?? row.dataset.peer;
+      });
+      const toggle = copy.querySelector('[aria-controls="contact-list"]');
+      toggle.click();
+      const expanded = counts();
+      const invite = copy.querySelector('#contact-invite');
+      const followsList = Boolean(list('contact').compareDocumentPosition(
+        invite) & Node.DOCUMENT_POSITION_FOLLOWING);
+      toggle.click();
+      const collapsed = counts();
+      const chat = items('chat').map((row, index) => ({
+        ...row, pinned: index < 11, active: index === 11,
+      }));
+      copy.paintChannels({ chat, feed: [] });
+      const pinned = list('chat').children.length;
+      const active = list('chat').querySelector('[aria-current=true]');
+      copy.remove();
+      return { start, first, expanded, followsList, collapsed, pinned,
+        active: active.textContent };`,
     );
-    await openRowMenu(ada, folderRow(work));
-    await choose(ada, 'folder-new');
-    await wait(
-      ada,
-      `return document.activeElement.className === 'rename-input';`,
-    );
-    await browser.request('Input.insertText', { text: 'Sub' }, ada);
-    await key(ada, 'Enter');
-    await wait(
-      ada,
-      `return app.folders.list().some((item) =>
-        item.name === 'Sub' && item.parent === '${work}');`,
-    );
-    const sub = await run(
-      ada,
-      `return app.folders.list().find((item) => item.name === 'Sub').id;`,
-    );
-    await run(ada, `app.selectChat('${designId}'); return true;`);
-    await openRowMenu(ada, chatRow(designId));
-    assert.deepEqual(await labels(ada), [
-      'Home',
-      'Jobs',
-      'Jobs / Sub',
-      'Leave chat',
-    ]);
-    await run(
-      ada,
-      `[...document.querySelectorAll('#nav-menu .menu-item')]
-        .find((item) => item.textContent.trim() === 'Jobs / Sub').click();
-      return true;`,
-    );
-    await run(ada, `app.navMenu.close(); app.render(); return true;`);
-    const placed = await run(
-      ada,
-      `const inFolder = ${folderRow(sub)}.closest('.folder')
-        .querySelector('.chat-item[data-id="${designId}"]');
-      return { inFolder: inFolder !== null,
-        listed: ${chatRow(designId)} !== null,
-        records: [...app.replica.keys('folder')].length +
-          [...app.replica.keys('entry')].length };`,
-    );
-    assert.deepEqual(placed, { inFolder: true, listed: true, records: 0 });
-    await run(
-      ada,
-      `app.selectDirect('${bobId}');
-      app.addToFolder('${work}');
-      app.render();
-      return true;`,
-    );
-    const contact = await run(
-      ada,
-      `return ${folderRow(work)}.closest('.folder')
-        .querySelector(':scope > .folder-items > .contact-item') !== null &&
-        ${contactRow(bobId)} !== null;`,
-    );
-    assert.equal(contact, true);
-    const other = await run(
-      bob,
-      `app.render();
-      return { folders: document.getElementById("folder-list").children.length,
-        records: [...app.replica.keys('folder')].length +
-          [...app.replica.keys('entry')].length,
-        listed: ${chatRow(designId)} !== null };`,
-    );
-    assert.deepEqual(other, { folders: 0, records: 0, listed: true });
-    await openRowMenu(ada, folderRow(work));
-    await choose(ada, 'folder-delete');
-    await wait(ada, `return document.querySelector('dialog.confirm')?.open;`);
-    const lines = await run(
-      ada,
-      `return [...document.querySelectorAll('.confirm-body p')]
-        .map((line) => line.textContent);`,
-    );
-    assert.deepEqual(lines, [
-      'Jobs will be deleted.',
-      'Items stay in their sections.',
-    ]);
-    await click(ada, '.confirm-action');
-    await wait(
-      ada,
-      `app.render();
-      return ${folderRow(work)} === null && ${folderRow(sub)} !== null;`,
-    );
-    const after = await run(
-      ada,
-      `const roots = [...document.getElementById("folder-list")
-        .querySelectorAll(':scope > .folder > .folder-row')]
-        .map((row) => row.querySelector('.name').textContent).sort();
-      return { roots, listed: ${chatRow(designId)} !== null,
-        contact: ${contactRow(bobId)} !== null,
-        inFolder: ${folderRow(sub)}.closest('.folder')
-          .querySelector('.chat-item') !== null };`,
-    );
-    assert.deepEqual(after, {
-      roots: ['Home', 'Sub'],
-      listed: true,
-      contact: true,
-      inFolder: true,
+    assert.deepEqual(result, {
+      start: [10, 10, 10],
+      first: ['contact11', 'feed11', 'chat11'],
+      expanded: [12, 10, 10],
+      followsList: true,
+      collapsed: [10, 10, 10],
+      pinned: 12,
+      active: 'chat',
     });
   });
 
   await t.test(
-    'a folder item that is left disappears from folders',
+    'pins are personal and switch between Pin and Unpin',
     async () => {
-      await run(ada, `app.selectChat('general'); return true;`);
-      await run(
-        ada,
-        `app.hideTarget({ kind: 'chat', id: '${designId}' });
-      return true;`,
-      );
-      const gone = await run(
-        ada,
-        `app.render();
-      return document.querySelectorAll('.chat-item[data-id="${designId}"]')
-        .length;`,
-      );
-      assert.equal(gone, 0);
-      await click(ada, '#undo-btn');
-      await wait(
-        ada,
-        `app.render();
-      return document.querySelectorAll('.chat-item[data-id="${designId}"]')
-        .length === 2;`,
+      const rows = [contactRow(bobId), feedRow(newsId), chatRow(designId)];
+      for (const row of rows) {
+        await openRowMenu(ada, row);
+        assert.equal((await labels(ada))[0], 'Pin');
+        await choose(ada, 'pin');
+        await wait(ada, `return !${row}.querySelector('.sidebar-pin').hidden;`);
+        assert.equal(
+          await run(
+            ada,
+            `return !${row}.querySelector('.sidebar-pin').hidden;`,
+          ),
+          true,
+        );
+        await openRowMenu(ada, row);
+        assert.equal((await labels(ada))[0], 'Unpin');
+        await run(ada, 'app.navMenu.close(); return true;');
+      }
+      assert.equal(
+        await run(
+          bob,
+          `return ${feedRow(newsId)}.querySelector('.sidebar-pin').hidden;`,
+        ),
+        true,
       );
     },
   );
 
-  await t.test('folders migrate once from own replica records', async () => {
-    await run(
-      ada,
-      `const created = Date.now();
-      app.replica.assign('folder', 'old-own', { name: 'Old', icon: '📦',
-        owner: app.peerId, parent: '', created, visibility: 'public' });
-      app.replica.assign('folder', 'old-other', { name: 'Theirs', icon: '📁',
-        owner: '${bobId}', parent: '', created, visibility: 'public' });
-      app.replica.assign('entry', 'old-own/${newsId}', { folder: 'old-own',
-        item: '${newsId}', active: true });
-      app.replica.assign('entry', 'old-own/gone', { folder: 'old-own',
-        item: 'gone', active: false });
-      localStorage.removeItem('xxii:folders');
-      app.folders.reload();
-      app.migrateFolders();
-      app.render();
-      return true;`,
-    );
-    const migrated = await run(
-      ada,
-      `return { folders: app.folders.list().map((item) => item.id),
-        items: [...(app.folders.tree().items.get('old-own') ?? [])],
-        saved: localStorage.getItem('xxii:folders') !== null };`,
-    );
-    assert.deepEqual(migrated, {
-      folders: ['old-own'],
-      items: [newsId],
-      saved: true,
-    });
-    await run(
-      ada,
-      `app.folders.remove('old-own'); app.migrateFolders(); return true;`,
-    );
-    assert.equal(await run(ada, `return app.folders.list().length;`), 0);
-  });
-
-  await t.test('another tab follows hidden ids and folders', async () => {
+  await t.test('another tab follows pins and hidden items', async () => {
     const tab = await open(adaContext, 'ada');
+    await wait(
+      tab,
+      `return ${feedRow(newsId)}?.querySelector('.sidebar-pin').hidden
+        === false;`,
+    );
+    await openRowMenu(ada, feedRow(newsId));
+    await choose(ada, 'pin');
+    await wait(
+      tab,
+      `return ${feedRow(newsId)}.querySelector('.sidebar-pin').hidden;`,
+    );
     await run(
       ada,
       `app.hideTarget({ kind: 'feed', id: '${newsId}' });
@@ -770,42 +742,63 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       return app.hidden.has('feeds', '${newsId}') &&
         ${feedRow(newsId)} === null;`,
     );
-    await run(
-      ada,
-      `app.runUndo();
-      document.getElementById("folder-name-input").value = 'Shared';
-      document.getElementById("folder-form").requestSubmit();
-      return true;`,
-    );
+    await run(ada, 'app.runUndo(); return true;');
     await wait(
       tab,
       `app.render();
       return !app.hidden.has('feeds', '${newsId}') &&
-        app.folders.list().some((item) => item.name === 'Shared') &&
         ${feedRow(newsId)} !== null;`,
     );
-  });
-
-  await t.test('Escape cancels a folder name', async () => {
-    await front(ada);
-    const home = await run(
+    await run(
       ada,
-      `app.render();
-      return app.folders.list().find((item) => item.name === 'Shared').id;`,
+      `
+      window.pinGate = Promise.withResolvers();
+      navigator.locks.request('xxii:sidebar-pins', () => pinGate.promise);
+    `,
     );
-    await openRowMenu(ada, folderRow(home));
-    await choose(ada, 'folder-rename');
     await wait(
       ada,
-      `return document.activeElement.className === 'rename-input';`,
+      `const { held } = await navigator.locks.query();
+      return held.some(({ name }) => name === 'xxii:sidebar-pins');`,
     );
-    await browser.request('Input.insertText', { text: 'Changed' }, ada);
-    await key(ada, 'Escape');
-    await wait(ada, `return !document.querySelector('.rename-input');`);
-    const name = await run(
+    const pin = (kind, id) => `await app.setSidebarPin({ kind: '${kind}',
+      id: '${id}' }, true);`;
+    const writes = Promise.all([
+      run(ada, pin('chat', 'general')),
+      run(tab, pin('feed', newsId)),
+      run(tab, pin('chat', 'general')),
+    ]);
+    try {
+      await wait(
+        tab,
+        `const { pending } = await navigator.locks.query();
+        return pending.filter(({ name }) => name === 'xxii:sidebar-pins')
+          .length === 3;`,
+      );
+    } finally {
+      await run(ada, 'pinGate.resolve();');
+      await writes;
+    }
+    for (const session of [ada, tab]) {
+      await wait(
+        session,
+        `return app.sidebarPins.has('chat:general') &&
+        app.sidebarPins.has('feed:${newsId}');`,
+      );
+    }
+    await front(ada);
+    const focused = await run(
       ada,
-      `return ${folderRow(home)}.querySelector('.name').textContent;`,
+      `
+      app.selectChat('${newsId}');
+      const name = ${chatRow('general')}.querySelector('button.name');
+      name.focus();
+      await app.setSidebarPin({ kind: 'chat', id: 'general' }, false);
+      return document.activeElement === name;
+    `,
     );
-    assert.equal(name, 'Shared');
+    assert.equal(focused, true);
+    await key(ada, 'Enter');
+    await wait(ada, `return app.chat === 'general';`);
   });
 });

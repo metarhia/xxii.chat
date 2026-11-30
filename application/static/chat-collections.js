@@ -5,7 +5,7 @@ import { plainOf } from './markdown.js';
 import { markdownLinks } from './markdown.js';
 import { videoUrlOf } from './video-pieces.js';
 import { readMap, writeMap, formatSize, button, element } from './view.js';
-import { filteredCollection, openCollection } from './collection-dialog.js';
+import { filteredCollection } from './collections-screen.js';
 
 const SAVED = 'xxii:saved-messages';
 const FOLLOWED = 'xxii:followed-threads';
@@ -15,6 +15,14 @@ const rowOf = (primary, ...actions) => {
   const row = element('li', 'collection-row');
   row.append(primary, ...actions);
   return row;
+};
+
+const entryOf = (title, details, open) => {
+  const entry = button('', open);
+  entry.className = 'collection-entry';
+  entry.append(element('span', 'collection-entry-title', title));
+  entry.append(element('span', 'collection-entry-meta', details));
+  return entry;
 };
 
 const descriptionOf = (record, files = []) =>
@@ -84,50 +92,74 @@ class ChatCollections {
 
   openSaved() {
     const { app } = this;
-    openCollection('Saved Messages', (body, close) => {
+    app.openCollectionView('saved', 'Saved Messages', (body) => {
       let render = () => {};
+      const editor = element('section', 'collections-note');
       const note = element('textarea');
       note.placeholder = 'Write a private note';
       note.setAttribute('aria-label', note.placeholder);
       note.maxLength = 4096;
-      note.rows = 2;
+      note.rows = 3;
       let noteKey = '';
-      const add = button('Save note', () => {
+      const status = element('p', 'collection-status');
+      status.setAttribute('role', 'status');
+      const add = button('Save note');
+      const cancel = button('Cancel edit');
+      const reset = () => {
+        noteKey = '';
+        note.value = '';
+        add.textContent = 'Save note';
+        cancel.hidden = true;
+        status.textContent = '';
+      };
+      add.onclick = () => {
         const text = note.value.trim();
         if (!text) return void note.focus();
         const items = readMap(SAVED);
         const key = noteKey || `note-${crypto.randomUUID()}`;
         items.set(key, { text });
-        if (!writeMap(SAVED, items)) return;
-        noteKey = '';
-        note.value = '';
-        add.textContent = 'Save note';
+        if (!writeMap(SAVED, items)) {
+          status.textContent = 'Could not save the note.';
+          return;
+        }
+        reset();
         render();
-      });
+      };
+      cancel.onclick = reset;
+      cancel.hidden = true;
+      const actions = element('div', 'collection-toolbar');
+      actions.append(add, cancel);
       const rows = () =>
         [...readMap(SAVED)].reverse().map(([key, item]) => {
           const { chat, id, text, nick } = item;
-          const label = nick ? `${nick} · ${text}` : text;
+          const details = chat
+            ? [nick, app.chatName(chat)].filter(Boolean).join(' · ')
+            : 'Private note';
           const edit = () => {
             note.value = text;
             noteKey = key;
             note.focus();
             add.textContent = 'Update note';
+            cancel.hidden = false;
           };
-          const open = chat
-            ? button(label, () => {
-                close();
-                app.openLink({ chat, message: id });
-              })
-            : button(label, edit);
+          const open = entryOf(text, details, () => {
+            if (chat) app.openLink({ chat, message: id });
+            else edit();
+          });
           const remove = button('Remove', () => {
             const items = readMap(SAVED);
             items.delete(key);
-            if (writeMap(SAVED, items)) render();
+            if (!writeMap(SAVED, items)) {
+              status.textContent = 'Could not remove the saved item.';
+              return;
+            }
+            if (noteKey === key) reset();
+            render();
           });
-          return { text: label, row: rowOf(open, remove) };
+          return { text: `${text} ${details}`, row: rowOf(open, remove) };
         });
-      body.append(note, add);
+      editor.append(note, actions, status);
+      body.append(editor);
       render = filteredCollection(body, { Saved: rows }, 'No saved messages.');
     });
   }
@@ -140,10 +172,9 @@ class ChatCollections {
       (item) => !isDeleted(item),
     );
     entries.sort((a, b) => b.timestamp - a.timestamp);
-    openCollection('Shared media', (body, close) => {
+    app.openCollectionView('media', 'Shared media', (body) => {
       const origin = (id) =>
         button('Go to message', () => {
-          close();
           app.openLink({ chat, message: id });
         });
       const files = (media) =>
@@ -218,7 +249,7 @@ class ChatCollections {
 
   openFollowed() {
     const { app } = this;
-    openCollection('Followed threads', (body, close) => {
+    app.openCollectionView('followed', 'Followed threads', (body) => {
       let render = () => {};
       const rows = () =>
         [...readMap(FOLLOWED)].reverse().flatMap(([key, at]) => {
@@ -234,22 +265,23 @@ class ChatCollections {
               !isDeleted(reply),
           );
           const text = descriptionOf(root);
-          const label = unread.length ? `${text} · ${unread.length} new` : text;
-          const open = button(label, () => {
+          const details = [root.nick, app.chatName(chat)];
+          if (unread.length) details.push(`${unread.length} new`);
+          const label = details.filter(Boolean).join(' · ');
+          const open = entryOf(text, label, () => {
             const follows = readMap(FOLLOWED);
             follows.set(
               key,
               Math.max(at, ...unread.map(({ timestamp }) => timestamp)),
             );
             writeMap(FOLLOWED, follows);
-            close();
             app.openLink({ chat, message: unread[0]?.id ?? id });
           });
           const remove = button('Unfollow', () => {
             this.follow(chat, id);
             render();
           });
-          return [{ text: label, row: rowOf(open, remove) }];
+          return [{ text: `${text} ${label}`, row: rowOf(open, remove) }];
         });
       render = filteredCollection(
         body,

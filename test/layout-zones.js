@@ -46,8 +46,7 @@ const HELPERS = `
     '#lobby .side-bar'];
   const PANELS = ['.panel-body', '.side-body', '.timeline', '.call-grid',
     '.settings-content', '.settings-list', '.recordings-body',
-    '.prejoin-side',
-    '.sidebar .section'];
+    '.prejoin-side', '.sidebar-scroll'];
   const barHeight = () => parseFloat(
     getComputedStyle(document.documentElement).getPropertyValue(
       '--bar-height'));
@@ -313,12 +312,37 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       assert.equal(await brandShown(first), false);
       const top = await run(
         first,
-        `return document.querySelector('.sidebar > .section')
+        `return document.querySelector('.sidebar-scroll > .section')
         .getBoundingClientRect().top < 40;`,
       );
       assert.equal(top, true);
       await installed(first, false);
       assert.equal(await brandShown(first), true);
+    },
+  );
+
+  await t.test(
+    'sidebar scrolling keeps the brand and profile in view',
+    async () => {
+      const result = await run(
+        first,
+        `const scroll = document.querySelector('.sidebar-scroll');
+      const section = scroll.querySelector('.section');
+      const brand = document.querySelector('.sidebar > .brand');
+      const profile = document.querySelector('.sidebar > .profile-row');
+      const positions = () => [brand, profile].map((node) =>
+        node.getBoundingClientRect().top);
+      const before = positions();
+      section.style.minHeight = '200vh';
+      scroll.scrollTop = scroll.scrollHeight;
+      const offset = scroll.scrollTop;
+      const after = positions();
+      scroll.scrollTop = 0;
+      section.style.removeProperty('min-height');
+      return { before, after, offset };`,
+      );
+      assert.ok(result.offset > 0);
+      assert.deepEqual(result.after, result.before);
     },
   );
 
@@ -365,6 +389,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   });
 
   await t.test('the composer grows upward, the other bars stay', async () => {
+    await run(first, `document.activeElement.blur(); return true;`);
     const before = await measure(first);
     await run(
       first,
@@ -380,6 +405,15 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     const grown = find(after, 'composer');
     const normal = find(before, 'composer');
     assert.ok(grown.height > normal.height + 10, `${grown.height}`);
+    assert.notEqual(grown.background, normal.background);
+    assert.equal(
+      await run(
+        first,
+        `return getComputedStyle(document.getElementById('composer'))
+          .boxShadow;`,
+      ),
+      'none',
+    );
     near(grown.top + grown.height, normal.top + normal.height, 'bottom edge');
     for (const name of ['profile-row', 'panel-bar']) {
       const was = find(before, name);
@@ -393,6 +427,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       `const input = document.getElementById('message-input');
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.blur();
       app.hidePanel(false);
       return true;`,
     );

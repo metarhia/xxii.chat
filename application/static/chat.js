@@ -11,7 +11,7 @@ const REACTIONS = {
 };
 
 const REACTION_NAMES = Object.keys(REACTIONS).concat('done');
-const ICONS = { chat: '💬', feed: '📢', folder: '📁' };
+const ICONS = { chat: '💬', feed: '📢' };
 const PREFIXES = { chat: '!', feed: '#' };
 const CHANNELS = ['feed', 'chat'];
 const TIMELINE = ['message', 'post'];

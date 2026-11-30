@@ -128,6 +128,21 @@ const read = async (dir, name) => {
   return handle?.getFile();
 };
 
+const readManifest = async (directory, id) => {
+  const file = await read(directory, 'manifest.json');
+  if (!file || file.size > MAX_PIECES * 70 + MAX_DETAILS) return null;
+  return checkedManifest(id, JSON.parse(await file.text()));
+};
+
+const cachedVideoDetails = async (id) => {
+  if (!isHash(id)) return null;
+  const root = await navigator.storage.getDirectory();
+  const parent = await root.getDirectoryHandle(CACHE_DIR);
+  const directory = await parent.getDirectoryHandle(id);
+  const manifest = await readManifest(directory, id);
+  return manifest?.details ?? null;
+};
+
 class VideoPieces {
   constructor(id, source = null) {
     this.id = id;
@@ -146,14 +161,8 @@ class VideoPieces {
   }
 
   async restore() {
-    const file = await read(await this.directory, 'manifest.json').catch(
-      () => null,
-    );
-    if (!file || file.size > MAX_PIECES * 70 + MAX_DETAILS) return null;
-    const manifest = await checkedManifest(
-      this.id,
-      JSON.parse(await file.text()),
-    );
+    const directory = await this.directory;
+    const manifest = await readManifest(directory, this.id).catch(() => null);
     if (manifest) await this.install(manifest);
     return this.manifest;
   }
@@ -237,4 +246,4 @@ class VideoPieces {
 
 export { PIECE_BYTES, MAX_PIECES, checkedManifest, validIndex };
 export { isHash, newRoom, shareUrlOf, readShare, describeVideo, VideoPieces };
-export { videoUrlOf };
+export { videoUrlOf, cachedVideoDetails };

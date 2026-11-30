@@ -32,7 +32,7 @@ const UNIT = [
   'capture-logic.js',
   'chat-records.js',
   'compositor-logic.js',
-  'folders-logic.js',
+  'hidden-logic.js',
   'ice.js',
   'layout.js',
   'markdown.js',
