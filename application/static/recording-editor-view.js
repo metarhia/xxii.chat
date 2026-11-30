@@ -128,62 +128,21 @@ const markup = `
               role="tabpanel"
               aria-labelledby="recording-tab-cuts"
             >
-              <div class="recording-edit-times">
-                <label>
-                  Trim start
-                  <input type="text" data-time="start" />
-                </label>
-                <label>
-                  Trim end
-                  <input type="text" data-time="end" />
-                </label>
-              </div>
-              <ul class="recording-edit-cuts" data-edit="cuts"></ul>
-              <div data-edit="cut-fields" hidden>
-                <div class="recording-edit-times">
-                  <label>
-                    Cut start
-                    <input type="text" data-time="cut-start" />
-                  </label>
-                  <label>
-                    Cut end
-                    <input type="text" data-time="cut-end" />
-                  </label>
-                </div>
-                <div class="recording-edit-row">
-                  <button
-                    class="link-btn"
-                    type="button"
-                    data-edit="apply-cut"
-                  >
-                    apply cut
-                  </button>
-                  <button
-                    class="link-btn"
-                    type="button"
-                    data-edit="cancel-cut"
-                  >
-                    cancel
-                  </button>
-                  <button
-                    class="link-btn"
-                    type="button"
-                    data-edit="remove-cut"
-                  >
-                    remove cut
-                  </button>
-                </div>
-              </div>
-              <div class="recording-edit-row">
-                <label class="call-field">
+              <ul
+                class="recording-edit-cuts"
+                data-edit="cuts"
+                aria-label="Cut ranges"
+              ></ul>
+              <div class="recording-edit-pause">
+                <label for="recording-pause-minimum">
                   Minimum pause
-                  <select data-edit="pause-minimum">
-                    <option value="500">0.5 s</option>
-                    <option value="1000" selected>1 s</option>
-                    <option value="2000">2 s</option>
-                    <option value="4000">4 s</option>
-                  </select>
                 </label>
+                <select id="recording-pause-minimum" data-edit="pause-minimum">
+                  <option value="500">0.5 s</option>
+                  <option value="1000" selected>1 s</option>
+                  <option value="2000">2 s</option>
+                  <option value="4000">4 s</option>
+                </select>
                 <button class="link-btn" type="button" data-edit="silence">
                   cut silent pauses
                 </button>
@@ -451,11 +410,11 @@ const markup = `
                   aria-hidden="true"
                 ></div>
                 <div class="recording-edit-track" data-edit="track">
-                  <div
-                    class="recording-edit-removals"
-                    data-edit="removals"
+                  <canvas
+                    class="recording-edit-waveform"
+                    data-edit="waveform"
                     aria-hidden="true"
-                  ></div>
+                  ></canvas>
                   <div
                     class="recording-edit-cut-lane"
                     data-edit="cut-lane"
@@ -464,18 +423,6 @@ const markup = `
                     class="recording-edit-boundaries"
                     data-edit="boundaries"
                   ></div>
-                  <button
-                    class="recording-edit-handle"
-                    type="button"
-                    data-handle="start"
-                    aria-label="Trim start handle"
-                  ></button>
-                  <button
-                    class="recording-edit-handle"
-                    type="button"
-                    data-handle="end"
-                    aria-label="Trim end handle"
-                  ></button>
                   <button
                     class="recording-edit-handle"
                     type="button"
@@ -513,7 +460,8 @@ const markup = `
             class="muted recording-timeline-hint"
             data-edit="timeline-hint"
           >
-            Drag a range to cut. Drag the ruler to seek.
+            Drag a range to cut, including from either end to trim.
+            Drag the ruler to seek.
           </p>
         </section>
         <p data-edit="validation" role="status" hidden></p>
@@ -616,4 +564,32 @@ const createEditorView = () => {
   return new View();
 };
 
-export { createEditorView, CLOSE };
+const cutRowOf = () => {
+  const element = document.createElement('li');
+  element.innerHTML = `
+    <button class="link-btn" type="button" data-cut="select"></button>
+    <label>
+      Start
+      <input type="text" data-time="cut-start" />
+    </label>
+    <label>
+      End
+      <input type="text" data-time="cut-end" />
+    </label>
+    <button class="link-btn" type="button" data-cut="remove">×</button>
+  `;
+  const marker = document.createElement('button');
+  marker.type = 'button';
+  marker.className = 'recording-edit-cut-range';
+  return {
+    element,
+    marker,
+    select: element.querySelector('[data-cut="select"]'),
+    remove: element.querySelector('[data-cut="remove"]'),
+    start: element.querySelector('[data-time="cut-start"]'),
+    end: element.querySelector('[data-time="cut-end"]'),
+    invalid: false,
+  };
+};
+
+export { createEditorView, cutRowOf, CLOSE };

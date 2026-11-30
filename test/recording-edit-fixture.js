@@ -90,25 +90,30 @@ const fixture = async (mime, silent = false, pause = false) => {
   return new Blob(chunks, { type: mime });
 };
 
-const readTones = async (blob, audio) => {
-  const pcm = await audio.decodeAudioData(await blob.arrayBuffer());
-  const channel = pcm.getChannelData(0);
-  const size = 1024;
-  const hop = 480;
-  const tones = [];
+const toneDetector = (audio, video) => {
+  const analyser = audio.createAnalyser();
+  analyser.fftSize = 1024;
+  const mute = audio.createGain();
+  mute.gain.value = 0;
+  audio.createMediaElementSource(video).connect(analyser).connect(mute);
+  mute.connect(audio.destination);
+  const size = analyser.fftSize;
+  const samples = new Float32Array(size);
   const waves = [8, 12, 16, 20, 24].map((pitch) => {
-    const phase = (2 * Math.PI * pitch) / size;
+    const phase = (2 * Math.PI * pitch * 48000) / (size * audio.sampleRate);
     const basis = (fn) => Array.from({ length: size }, (v, i) => fn(phase * i));
     return { pitch, real: basis(Math.cos), imaginary: basis(Math.sin) };
   });
-  for (let offset = 0; offset + size <= channel.length; offset += hop) {
+  return () => {
+    const time = Math.max(0, video.currentTime - size / (2 * audio.sampleRate));
+    analyser.getFloatTimeDomainData(samples);
     let marker = null;
     let strength = size * 0.08;
     for (const { pitch, real, imaginary } of waves) {
       let x = 0;
       let y = 0;
       for (let i = 0; i < size; i++) {
-        const value = channel[offset + i];
+        const value = samples[i];
         x += value * real[i];
         y += value * imaginary[i];
       }
@@ -117,9 +122,8 @@ const readTones = async (blob, audio) => {
       strength = power;
       marker = pitch;
     }
-    if (marker) tones.push([(offset + size / 2) / pcm.sampleRate, marker]);
-  }
-  return tones;
+    return [time, marker];
+  };
 };
 
 const inspect = async (blob, videoOnly = false, detect = null) => {
@@ -133,7 +137,9 @@ const inspect = async (blob, videoOnly = false, detect = null) => {
   frame.height = 1;
   const context = frame.getContext('2d', { willReadFrequently: true });
   const frames = [];
+  const tones = [];
   let callback;
+  let audioTimer;
   try {
     const ready = new Promise((resolve, reject) => {
       video.onloadeddata = resolve;
@@ -144,8 +150,15 @@ const inspect = async (blob, videoOnly = false, detect = null) => {
     const stream = video.captureStream();
     const hasAudio = stream.getAudioTracks().length > 0;
     stream.getTracks().forEach((track) => track.stop());
-    const tones = audio ? await detect(blob, audio) : [];
-    video.muted = true;
+    if (audio) {
+      const read = detect(audio, video);
+      await audio.resume();
+      audioTimer = setInterval(() => {
+        if (!video.paused) tones.push(read());
+      }, 10);
+    } else {
+      video.muted = true;
+    }
     const sample = (now, { mediaTime }) => {
       context.drawImage(video, 64, 36, 1, 1, 0, 0, 1, 1);
       const pixel = context.getImageData(0, 0, 1, 1).data;
@@ -175,6 +188,7 @@ const inspect = async (blob, videoOnly = false, detect = null) => {
       height: video.videoHeight,
     };
   } finally {
+    clearInterval(audioTimer);
     video.cancelVideoFrameCallback(callback);
     video.removeAttribute('src');
     video.load();
@@ -194,12 +208,18 @@ const assertMedia = (t, result, duration, seams, silent = false) => {
         samples.find(([, value]) => value === marker)[0],
       ]),
     );
+  const transitionOf = (samples, marker) => {
+    const index = samples.findIndex(([, value]) => value === marker);
+    if (index < 0) return null;
+    const after = samples[index][0];
+    return { before: samples[index - 1]?.[0] ?? after, after };
+  };
   t.diagnostic(
     JSON.stringify({
       duration: result.duration,
       frames: frames.length,
       picture: firstOf(frames),
-      tones: firstOf(tones),
+      tones: firstOf(tones.filter(([, pitch]) => pitch !== null)),
     }),
   );
   assert.equal(result.width, 128);
@@ -211,16 +231,19 @@ const assertMedia = (t, result, duration, seams, silent = false) => {
   assert.ok(frames.every(([, color]) => colors.includes(color)));
   assert.ok(tones.every(([, pitch]) => ![12, 20].includes(pitch)));
   const errors = seams.map((seam, index) => {
-    const picture = frames.find(([, color]) => color === colors[index + 1]);
+    const picture = transitionOf(frames, colors[index + 1]);
     assert.ok(picture, 'kept picture marker');
-    const tone = tones.find(([, pitch]) => pitch === pitches[index + 1]);
+    const tone = transitionOf(tones, pitches[index + 1]);
     if (!silent) assert.ok(tone, 'kept tone marker');
-    const video = Math.round((picture[0] - seam) * 1000);
-    const audio = tone ? Math.round((tone[0] - seam) * 1000) : null;
+    const video = Math.round((picture.after - seam) * 1000);
+    const audio = tone ? Math.round((tone.after - seam) * 1000) : null;
     assert.ok(Math.abs(video) <= 100, `picture seam error ${video} ms`);
     if (!silent) {
       assert.ok(Math.abs(audio) <= 100, `tone seam error ${audio} ms`);
-      const sync = Math.abs(audio - video);
+      const sync = Math.round(
+        1000 *
+          Math.max(0, tone.before - picture.after, picture.before - tone.after),
+      );
       assert.ok(sync <= 100, `picture and tone differ by ${sync} ms`);
     }
     return { video, audio };
@@ -230,4 +253,4 @@ const assertMedia = (t, result, duration, seams, silent = false) => {
   t.diagnostic(JSON.stringify({ duration: result.duration, errors }));
 };
 
-module.exports = { open, openTab, fixture, inspect, readTones, assertMedia };
+module.exports = { open, openTab, fixture, inspect, toneDetector, assertMedia };

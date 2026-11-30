@@ -7,7 +7,7 @@ const {
   openTab,
   fixture,
   inspect,
-  readTones,
+  toneDetector,
   assertMedia,
 } = require('./recording-edit-fixture.js');
 
@@ -82,7 +82,7 @@ const click = (tab, selector) =>
 
 const clickEdit = (tab, name) => click(tab, control(name));
 
-const drag = async (browser, tab, start, end) => {
+const drag = async (browser, tab, start, end, cancel = null) => {
   const send = (type, point, buttons) =>
     browser.request(
       'Input.dispatchMouseEvent',
@@ -97,10 +97,11 @@ const drag = async (browser, tab, start, end) => {
     );
   await send('mousePressed', start, 1);
   await send('mouseMoved', end, 1);
+  if (cancel) await cancel();
   await send('mouseReleased', end, 0);
 };
 
-const trackDrag = async (browser, tab, from, to) => {
+const trackDrag = async (browser, tab, from, to, cancel) => {
   const area = await tab.run(`
     const track = document.querySelector(${q(control('track'))});
     track.scrollIntoView({ block: 'center', inline: 'nearest' });
@@ -111,7 +112,7 @@ const trackDrag = async (browser, tab, from, to) => {
     x: area.left + area.width * fraction,
     y: area.y,
   });
-  await drag(browser, tab, point(from), point(to));
+  await drag(browser, tab, point(from), point(to), cancel);
 };
 
 const input = (tab, selector, value, type) =>
@@ -121,15 +122,20 @@ const input = (tab, selector, value, type) =>
   input.dispatchEvent(new Event(${q(type)}, { bubbles: true }));
 `);
 
-const time = (tab, name, value) =>
-  input(tab, `${dialog} [data-time="${name}"]`, value, 'change');
+const cutField = (name) =>
+  `${dialog} .recording-edit-cuts li.selected [data-time="cut-${name}"]`;
+
+const time = (tab, name, value) => input(tab, cutField(name), value, 'change');
 
 const cut = async (tab, start, end) => {
   await clickEdit(tab, 'new-cut');
-  await time(tab, 'cut-start', '00:00:00.000');
-  await time(tab, 'cut-end', end);
-  await time(tab, 'cut-start', start);
-  await clickEdit(tab, 'apply-cut');
+  await tab.run(`
+    const start = document.querySelector(${q(cutField('start'))});
+    const end = document.querySelector(${q(cutField('end'))});
+    start.value = ${q(start)};
+    end.value = ${q(end)};
+    start.dispatchEvent(new Event('change', { bubbles: true }));
+  `);
 };
 
 const edit = async (tab, id, ready = true) => {
@@ -163,7 +169,7 @@ const savedMedia = (id, silent = false) => `
   const response = await fetch('/recordings/' + meta.id + '/' + name, {
     headers: { Range: 'bytes=0-15' },
   });
-  const result = await (${inspect})(file, ${silent}, ${readTones});
+  const result = await (${inspect})(file, ${silent}, ${toneDetector});
   return { meta, result, size: file.size, poster: poster.size,
     range: response.status };
 `;
@@ -194,6 +200,24 @@ const folderSeed = `
   return { hash: await digest(source), meta };
 `;
 
+const holdWaveform = `
+  const editor = app.recordings.editor;
+  await editor.waveformJob?.done;
+  const open = editor.hooks.withSource;
+  const started = Promise.withResolvers();
+  window.waveformGate = Promise.withResolvers();
+  editor.hooks.withSource = async (parts, run) => {
+    editor.hooks.withSource = open;
+    started.resolve();
+    await waveformGate.promise;
+    return open(parts, run);
+  };
+  editor.waveforms.clear();
+  editor.loadWaveforms();
+  await started.promise;
+  window.heldWaveform = editor.waveformJob;
+`;
+
 test(
   'scenario 24: edit and save a new recording from the library',
   {
@@ -210,6 +234,28 @@ test(
     await tab.wait(`return !!document.querySelector(${q(row('original'))});`);
     await edit(tab, 'original');
     await t.test(
+      'changing clips waits for canceled waveform work',
+      async () => {
+        await tab.run(holdWaveform);
+        try {
+          const state = await tab.run(`
+          const editor = app.recordings.editor;
+          const signal = editor.lifetime.signal;
+          const file = await editor.hooks.source(editor.parts[0], signal, true);
+          editor.addParts([{ file, key: crypto.randomUUID(), name: 'Copy' }]);
+          return [heldWaveform.controller.signal.aborted, editor.parts.length];
+        `);
+          assert.deepEqual(state, [true, 1]);
+        } finally {
+          await tab.run('waveformGate.resolve();');
+        }
+        await tab.wait(`const editor = app.recordings.editor;
+        return !editor.tool && editor.parts.length === 2;`);
+        await clickEdit(tab, 'undo');
+        await tab.wait('return app.recordings.editor.parts.length === 1;');
+      },
+    );
+    await t.test(
       'full-screen editor cuts, zooms and scrolls by mouse',
       async () => {
         assert.equal(
@@ -221,12 +267,42 @@ test(
       `),
           true,
         );
+        await tab.wait(`
+          const canvas = document.querySelector('[data-edit="waveform"]');
+          const { width, height } = canvas;
+          const context = canvas.getContext('2d');
+          const image = context.getImageData(0, 0, width, height);
+          const row = Math.floor(height / 4);
+          for (let x = 0; x < width; x++) {
+            if (image.data[(row * width + x) * 4 + 3]) return true;
+          }
+          return false;
+        `);
+        await tab.run(`
+          const track = document.querySelector(${q(control('track'))});
+          track.addEventListener('pointerdown', ({ pointerId }) => {
+            window.cutPointer = pointerId;
+          }, { once: true });
+        `);
+        await trackDrag(browser, tab, 0.16, 0.29, async () => {
+          await tab.wait('return Boolean(app.recordings.editor.drawnCut);');
+          await tab.run(`
+            const track = document.querySelector(${q(control('track'))});
+            track.dispatchEvent(new PointerEvent('pointercancel', {
+              pointerId: cutPointer,
+            }));
+          `);
+        });
+        assert.deepEqual(
+          await tab.run('return app.recordings.editor.draft.cuts;'),
+          [],
+        );
         await trackDrag(browser, tab, 0.16, 0.29);
-        const first = await tab.run('return app.recordings.editor.pendingCut;');
+        const first = await tab.run(
+          'return app.recordings.editor.draft.cuts[0];',
+        );
         assert.ok(first.end > first.start);
-        await clickEdit(tab, 'apply-cut');
         await trackDrag(browser, tab, 0.7, 0.55);
-        await clickEdit(tab, 'apply-cut');
         assert.equal(
           await tab.run(`
         return document.querySelectorAll('.recording-edit-cut-range').length;
@@ -242,10 +318,9 @@ test(
         await drag(browser, tab, edge, { x: edge.x + 28, y: edge.y });
         assert.ok(
           await tab.run(`
-        return app.recordings.editor.pendingCut.end > ${first.end};
+        return app.recordings.editor.draft.cuts[0].end > ${first.end};
       `),
         );
-        await clickEdit(tab, 'apply-cut');
         await clickEdit(tab, 'zoom-in');
         await clickEdit(tab, 'zoom-in');
         await tab.wait(`
@@ -289,92 +364,106 @@ test(
       },
     );
     await t.test(
-      'New cut applies the current range and starts another',
+      'inline times autosave on selection change and × removes a cut',
       async () => {
         await cut(tab, '00:00:01.000', '00:00:01.500');
+        await cut(tab, '00:00:02.000', '00:00:02.500');
         await click(tab, `${control('cuts')} li:first-child button`);
-        await time(tab, 'cut-end', '00:00:01.700');
-        await time(tab, 'cut-start', 'invalid');
-        await clickEdit(tab, 'new-cut');
+        await time(tab, 'start', 'invalid');
         await waitStatus(tab, 'start before end');
+        assert.equal(
+          await tab.run(`return document.querySelector(${q(cutField('start'))})
+            .getAttribute('aria-invalid');`),
+          'true',
+        );
+        await time(tab, 'start', '00:00:01.000');
+        await tab.run(`
+          const input = document.querySelector(${q(cutField('end'))});
+          input.focus();
+          input.select();
+        `);
+        await browser.request(
+          'Input.insertText',
+          { text: '00:00:01.700' },
+          tab.sessionId,
+        );
+        await click(tab, `${control('cut-lane')} button:nth-child(2)`);
         assert.deepEqual(
           await tab.run(`
             const editor = app.recordings.editor;
-            return {
-              enabled: !editor.nodes['new-cut'].disabled,
-              pending: editor.pendingCut,
-              applied: editor.draft.cuts,
-            };
+            return { cuts: editor.draft.cuts, index: editor.cutIndex };
           `),
           {
-            enabled: true,
-            pending: { start: 1000, end: 1700 },
-            applied: [{ start: 1000, end: 1500 }],
+            cuts: [
+              { start: 1000, end: 1700 },
+              { start: 2000, end: 2500 },
+            ],
+            index: 1,
           },
         );
-        await time(tab, 'cut-start', '00:00:01.000');
-        const state = await tab.run(`
-          const editor = app.recordings.editor;
-          const button = editor.nodes['new-cut'];
-          editor.seek(1700);
-          button.click();
-          const fromApplied = editor.pendingCut;
-          editor.seek(2400);
-          button.click();
-          return {
-            enabled: !button.disabled, fromApplied,
-            fresh: editor.pendingCut, index: editor.cutIndex,
-            applied: editor.draft.cuts,
-          };
-        `);
-        assert.deepEqual(state, {
-          enabled: true,
-          fromApplied: { start: 1700, end: 2700 },
-          fresh: { start: 2400, end: 3400 },
-          index: 2,
-          applied: [
-            { start: 1000, end: 1700 },
-            { start: 1700, end: 2700 },
-          ],
-        });
-        await clickEdit(tab, 'cancel-cut');
-        await clickEdit(tab, 'undo');
-        assert.deepEqual(
-          await tab.run('return app.recordings.editor.draft.cuts;'),
-          [{ start: 1000, end: 1700 }],
+        for (let i = 0; i < 6; i++) await clickEdit(tab, 'new-cut');
+        assert.equal(
+          await tab.run(`
+            const list = document.querySelector(${q(control('cuts'))});
+            const start = list.querySelector('[data-time="cut-start"]');
+            const end = list.querySelector('[data-time="cut-end"]');
+            const remove = list.querySelector('[data-cut="remove"]');
+            const pause = document.querySelector('[data-edit="pause-minimum"]');
+            const silence = document.querySelector(${q(control('silence'))});
+            return list.scrollHeight > list.clientHeight &&
+              list.scrollWidth === list.clientWidth &&
+              start.getBoundingClientRect().bottom ===
+                end.getBoundingClientRect().bottom &&
+              end.getBoundingClientRect().right <=
+                remove.getBoundingClientRect().left &&
+              remove.offsetWidth === remove.offsetHeight &&
+              pause.offsetHeight === silence.offsetHeight;
+          `),
+          true,
+        );
+        await click(
+          tab,
+          `${control('cuts')} li:nth-child(2) [data-cut="remove"]`,
+        );
+        assert.equal(
+          await tab.run('return app.recordings.editor.draft.cuts.length;'),
+          7,
         );
         await clickEdit(tab, 'undo');
-        await clickEdit(tab, 'undo');
+        assert.deepEqual(
+          await tab.run('return app.recordings.editor.draft.cuts[1];'),
+          { start: 2000, end: 2500 },
+        );
+        await tab.run(`
+          const editor = app.recordings.editor;
+          while (editor.history.canUndo) editor.nodes.undo.click();
+        `);
       },
     );
     await t.test(
-      'play skips applied cuts and the selected cut being adjusted',
+      'play skips cuts at the recording edges and inside',
       async () => {
-        assert.equal(
-          await tab.run(`
-      const handle = document.querySelector('[data-handle=start]');
-      handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
-      return handle.getAttribute('aria-valuenow');
-    `),
-          '100',
+        const duration = await tab.run(
+          'return app.recordings.editor.duration;',
         );
-        await clickEdit(tab, 'undo');
-        await time(tab, 'start', '00:00:05.000');
-        await waitStatus(tab, 'start before end');
-        await time(tab, 'start', '00:00:00.300');
-        await time(tab, 'end', '00:00:04.020');
+        const { timeInputOf } =
+          await import('../application/static/recording-edit-logic.js');
+        await cut(tab, '00:00:00.000', '00:00:00.300');
+        await cut(tab, '00:00:04.020', timeInputOf(duration));
         await cut(tab, '00:00:01.110', '00:00:01.910');
         await cut(tab, '00:00:02.460', '00:00:03.260');
+        await clickEdit(tab, 'undo');
         await clickEdit(tab, 'undo');
         assert.equal(
           await tab.run(`
       return document.querySelectorAll('.recording-edit-cuts li').length;
     `),
-          1,
+          3,
         );
         await clickEdit(tab, 'redo');
-        await click(tab, `${control('cuts')} li:nth-child(2) button`);
-        await time(tab, 'cut-end', '00:00:03.410');
+        await clickEdit(tab, 'redo');
+        await click(tab, `${control('cuts')} li:nth-child(4) button`);
+        await time(tab, 'end', '00:00:03.410');
         await tab.run(`
           const { video } = app.recordings.editor;
           const play = video.play.bind(video);
@@ -402,7 +491,7 @@ test(
         `),
           true,
         );
-        await clickEdit(tab, 'cancel-cut');
+        await clickEdit(tab, 'undo');
         await tab.run('history.back();');
         await tab.wait(
           'return Boolean(document.querySelector(".confirm[open]"));',
@@ -417,7 +506,17 @@ test(
     await t.test(
       'another tab cannot repair or publish an active save',
       async () => {
-        await clickEdit(tab, 'save');
+        await tab.run(holdWaveform);
+        try {
+          await clickEdit(tab, 'save');
+          assert.equal(
+            await tab.run('return heldWaveform.controller.signal.aborted;'),
+            true,
+          );
+          assert.deepEqual(await tab.run(library + keys), ['original']);
+        } finally {
+          await tab.run('waveformGate.resolve();');
+        }
         assert.equal(
           await tab.run(`
             const progress = document.querySelector('[data-edit=progress]');
@@ -531,13 +630,23 @@ test(
         const reopened = await tab.run(savedMedia(id));
         assert.equal(reopened.result.duration, saved.result.duration);
         await edit(tab, id);
-        await clickEdit(tab, 'close');
-        await tab.wait('return !app.recordings.editor;');
+        await tab.run(holdWaveform);
+        try {
+          await clickEdit(tab, 'close');
+          await tab.wait('return !app.recordings.editor;');
+          assert.equal(
+            await tab.run('return heldWaveform.controller.signal.aborted;'),
+            true,
+          );
+        } finally {
+          await tab.run('waveformGate.resolve(); await heldWaveform.done;');
+        }
       },
     );
     await t.test(
       'startup repair deletes an abandoned editor write',
       async () => {
+        const existing = await tab.run(library + keys);
         await tab.run(`
       ${library}
       const { RecordingWriter } = await import('/recorder.js');
@@ -565,10 +674,7 @@ test(
       }
       finally { writer.stop(); }
     `);
-        const names = await tab.run(library + keys);
-        assert.equal(names.includes('edited-abandoned'), false);
-        assert.equal(names.includes('edited-ended'), false);
-        assert.equal(names.length, 1);
+        assert.deepEqual(await tab.run(library + keys), existing);
       },
     );
   },
@@ -615,8 +721,9 @@ test(
     const editor =
       await import('../application/static/recording-edit-logic.js');
     const text = editor.timeInputOf;
-    await time(tab, 'start', text(boundary - 700));
-    await time(tab, 'end', text(boundary + 700));
+    const duration = await tab.run('return app.recordings.editor.duration;');
+    await cut(tab, text(0), text(boundary - 700));
+    await cut(tab, text(boundary + 700), text(duration));
     await cut(tab, text(boundary - 200), text(boundary + 200));
     await input(tab, control('scrub'), boundary - 300, 'input');
     await clickEdit(tab, 'play');

@@ -5,7 +5,7 @@ const {
   open,
   fixture,
   inspect,
-  readTones,
+  toneDetector,
   assertMedia,
 } = require('./recording-edit-fixture.js');
 
@@ -46,7 +46,7 @@ test(
           write: async chunk => chunks.push(chunk),
         });
         const output = new Blob(chunks, { type: mime });
-        return (${inspect})(output, false, ${readTones});
+        return (${inspect})(output, false, ${toneDetector});
       `);
         if (!result) return void t.skip('format encoder unavailable');
         assertMedia(t, result, 2.12, [0.81, 1.36]);

@@ -2022,22 +2022,14 @@ xxii-chat-composer {
   font-size: 11px;
 }
 
-.recording-edit-parameters,
-.recording-edit-times {
+.recording-edit-parameters {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
   gap: 6px 8px;
 }
 
-.recording-edit-parameters {
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-}
-
-.recording-edit-times {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .recording-edit-parameters label,
-.recording-edit-times label {
+.recording-edit-cuts label {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2119,12 +2111,7 @@ xxii-chat-composer {
   font-weight: 600;
 }
 
-.video-library-btn {
-  white-space: nowrap;
-}
-
-.recording-edit-row,
-.recording-edit-cuts {
+.recording-edit-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2143,20 +2130,60 @@ xxii-chat-composer {
 }
 
 .recording-edit-cuts {
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  display: grid;
+  gap: 4px;
+  max-height: clamp(58px, 24dvh, 240px);
+  overflow: auto;
   scrollbar-width: thin;
-  margin-block: 6px;
-  padding: 2px;
+  overscroll-behavior: contain;
+  margin: 0 0 6px;
+  padding: 0;
   list-style: none;
+}
+
+.recording-edit-cuts li {
+  display: grid;
+  grid-template-columns: minmax(44px, auto) repeat(2, minmax(0, 1fr)) 28px;
+  align-items: end;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 4px;
+}
+
+.recording-edit-cuts li.selected {
+  background: var(--panel);
 }
 
 .recording-edit-cuts:empty {
   display: none;
 }
 
-.recording-edit-times input[type='text'] {
+.recording-edit-cuts input {
   width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.recording-edit-cuts input[aria-invalid='true'] {
+  box-shadow: inset 0 0 0 1px var(--offline);
+}
+
+.recording-edit-cuts [data-cut='remove'] {
+  width: 100%;
+  aspect-ratio: 1;
+  padding-inline: 0;
+  line-height: 1;
+}
+
+.recording-edit-pause {
+  display: grid;
+  grid-template-columns: minmax(70px, 110px) max-content;
+  gap: 3px 8px;
+}
+
+.recording-edit-pause label {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .recording-edit-save label {
@@ -2352,16 +2379,25 @@ xxii-chat-composer {
   touch-action: none;
 }
 
+.recording-edit-waveform {
+  position: absolute;
+  height: 100%;
+  color: var(--text);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
 .recording-edit-cut-range {
   position: absolute;
-  top: 19px;
-  bottom: 3px;
+  inset-block: 2px;
   min-width: 2px;
   padding: 0;
   overflow: hidden;
+  border-block: 2px solid var(--offline);
   border-radius: 3px;
-  background: color-mix(in srgb, var(--offline) 32%, var(--panel));
-  color: var(--light);
+  background: color-mix(in srgb, #b91c1c 85%, transparent);
+  color: #fff;
+  cursor: pointer;
   text-align: center;
   text-overflow: clip;
   white-space: nowrap;
@@ -2370,8 +2406,13 @@ xxii-chat-composer {
 
 .recording-edit-cut-range[aria-pressed='true'],
 .recording-edit-cut-range.pending {
-  background: color-mix(in srgb, var(--offline) 55%, var(--panel));
+  z-index: 1;
+  background: color-mix(in srgb, #dc2626 88%, transparent);
   font-weight: 600;
+}
+
+.recording-edit-cut-range.pending {
+  pointer-events: none;
 }
 
 .recording-timeline-playhead {
@@ -2413,24 +2454,9 @@ xxii-chat-composer {
   font-size: 11px;
 }
 
-.recording-edit-removals span,
 .recording-edit-boundaries span {
   position: absolute;
-  top: 0;
-  bottom: 0;
   pointer-events: none;
-}
-
-.recording-edit-removals span {
-  background: repeating-linear-gradient(
-    135deg,
-    transparent 0 4px,
-    var(--muted) 4px 6px
-  );
-}
-
-.recording-edit-boundaries span {
-  top: auto;
   bottom: -16px;
   padding-left: 3px;
   border-left: 1px solid var(--muted);
@@ -2440,29 +2466,17 @@ xxii-chat-composer {
 
 .recording-edit-handle {
   position: absolute;
-  top: 0;
+  top: 50%;
   z-index: 2;
-  width: 22px;
-  height: 19px;
+  width: 12px;
+  height: 28px;
   padding: 0;
-  transform: translateX(-50%);
-  background: var(--text);
+  transform: translate(-50%, -50%);
+  border: 2px solid #fff;
+  border-radius: 3px;
+  background: #dc2626;
   cursor: ew-resize;
   touch-action: none;
-}
-
-.recording-edit-handle[data-handle^='cut-'] {
-  top: auto;
-  bottom: 0;
-  background: var(--offline);
-}
-
-.recording-edit-handle[data-handle$='start'] {
-  clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%);
-}
-
-.recording-edit-handle[data-handle$='end'] {
-  clip-path: polygon(0 38%, 50% 0, 100% 38%, 100% 100%, 0 100%);
 }
 
 .recording-edit-handle:focus-visible {
@@ -2477,8 +2491,8 @@ xxii-chat-composer {
   }
 
   .recording-edit-handle {
-    width: 32px;
-    height: 24px;
+    width: 22px;
+    height: 36px;
   }
 }
 

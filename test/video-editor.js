@@ -319,9 +319,44 @@ test(
       await tab.run('return app.pendingOf(app.chat)[0].name;'),
       `Edited square.${result.meta.extension}`,
     );
+    const controlsFor = (root) => `
+      const note = document.querySelector(${q(root)});
+      const video = note?.querySelector('video');
+      const controls = note?.querySelector('.video-attachment-controls');
+      return video?.readyState >= 2 && !video.controls &&
+        !controls.querySelector('input').disabled &&
+        controls.querySelector('a[download]').download ===
+          ${q(`Edited square.${result.meta.extension}`)};
+    `;
+    await tab.wait(controlsFor('.pending-video xxii-video-attachment'));
     await tab.run('await app.sendMessage();');
-    await tab.wait(`return Boolean(document.querySelector(
-    '.attachments [data-action="save-video"]')); `);
+    await tab.wait(controlsFor('.attachments xxii-video-attachment'));
+    const toolbar = await tab.run(`
+      const note = document.querySelector('.attachments xxii-video-attachment');
+      const bar = note.querySelector('.video-attachment-controls');
+      const [play, seek, ...actions] = bar.children;
+      const center = (node) => {
+        const { top, height } = node.getBoundingClientRect();
+        return top + height / 2;
+      };
+      play.focus();
+      const frame = note.querySelector('.video-attachment-frame');
+      const { borderRadius, outlineStyle } = getComputedStyle(frame);
+      const glyphs = actions.map((action) =>
+        action.firstElementChild.dataset.icon);
+      const { canTranscribe } = await import('/speech.js');
+      const icons = ['stop', 'speaker', 'download', 'save'];
+      if (canTranscribe()) icons.push('transcript');
+      const inline = [seek, ...actions].every((action) =>
+        Math.abs(center(action) - center(play)) < 1);
+      return {
+        rectangle: borderRadius === '6px' && outlineStyle === 'solid',
+        inline,
+        order: play.querySelector('[data-icon=play]') !== null &&
+          seek.type === 'range' && glyphs.join() === icons.join(),
+      };
+    `);
+    assert.deepEqual(toolbar, { rectangle: true, inline: true, order: true });
     await click(tab, '.attachments [data-action="save-video"]');
     await tab.wait(`return app.localRecordings.size === 4;`);
     assert.equal(
