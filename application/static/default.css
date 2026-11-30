@@ -453,6 +453,10 @@ svg {
   text-align: left;
 }
 
+.sidebar-collection > svg {
+  flex: none;
+}
+
 .sidebar-collection:hover,
 .sidebar-collection[aria-current='page'] {
   background: var(--active-bg);

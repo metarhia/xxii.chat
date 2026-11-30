@@ -81,6 +81,22 @@ const ICONS = {
   chat: {
     paths: ['M2 2.5h12V11H8l-3.5 3V11H2z'],
   },
+  bookmark: { paths: ['M4 2h8v12l-4-3-4 3z'] },
+  threads: {
+    paths: ['M2 2.5h9v6H6L3 11V8.5H2z', 'M11 5.5h3v6h-1V14l-3-2.5H7'],
+  },
+  playlist: {
+    paths: ['M2 3.5h11M2 7.5h6M2 11.5h6'],
+    fills: ['M10 7v7l5-3.5z'],
+  },
+  clock: { paths: [CIRCLE, 'M8 4.5V8l2.5 1.5'] },
+  resume: {
+    paths: ['M1.5 2.5h13v9h-13zM2 14h12'],
+    fills: [
+      'M6.5 4.5v5l4-2.5z',
+      'M7 12.7a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6z',
+    ],
+  },
   transcript: {
     paths: ['M2 2.5h12V11H8l-3.5 3V11H2z', 'M4.5 5.5h7M4.5 8.2h5'],
   },

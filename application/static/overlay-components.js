@@ -1,3 +1,4 @@
+import { createIcon } from './icons.js';
 import { Menu } from './overlays.js';
 
 const SWIPE_PX = 50;
@@ -255,7 +256,8 @@ class Switcher extends globalThis.HTMLElement {
       item.setAttribute('role', 'option');
       const icon = document.createElement('span');
       icon.className = 'icon';
-      icon.textContent = entry.icon;
+      if (entry.iconName) icon.append(createIcon(entry.iconName));
+      else icon.textContent = entry.icon;
       const label = document.createElement('span');
       label.className = 'name';
       label.textContent = entry.label;

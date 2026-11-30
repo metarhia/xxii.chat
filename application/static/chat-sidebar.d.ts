@@ -29,7 +29,7 @@ interface SidebarView {
 
 interface SidebarCollection {
   id: string;
-  icon: string;
+  iconName: string;
   label: string;
 }
 

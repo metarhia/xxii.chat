@@ -120,27 +120,27 @@ const COLLECTION_COMMANDS = [
 
 const COMMANDS = {
   playlists: {
-    icon: '▶',
+    iconName: 'playlist',
     label: 'Playlists',
     run: (app) => app.openWatchCollection('playlists'),
   },
   later: {
-    icon: '◷',
+    iconName: 'clock',
     label: 'Watch Later',
     run: (app) => app.openWatchCollection('later'),
   },
   continueWatching: {
-    icon: '▶',
+    iconName: 'resume',
     label: 'Continue Watching',
     run: (app) => app.openWatchCollection('continueWatching'),
   },
   saved: {
-    icon: '★',
+    iconName: 'bookmark',
     label: 'Saved Messages',
     run: (app) => app.collections.openSaved(),
   },
   followed: {
-    icon: '↩',
+    iconName: 'threads',
     label: 'Followed threads',
     run: (app) => app.collections.openFollowed(),
   },
@@ -243,7 +243,7 @@ const commandEntries = () => {
   const entries = [];
   for (const command in COMMANDS) {
     if (command === 'capture' && !canRecord) continue;
-    const { icon, label } = COMMANDS[command];
+    const { icon, iconName, label } = COMMANDS[command];
     const kind = 'command';
     const id = command;
     const searchOnly = COLLECTION_COMMANDS.includes(command);
@@ -252,6 +252,7 @@ const commandEntries = () => {
       command,
       kind,
       icon,
+      iconName,
       label,
       unread: 0,
       time: 0,
@@ -969,8 +970,8 @@ class ChatApplication extends Application {
       this.openInvite(),
     );
     const collections = COLLECTION_COMMANDS.map((id) => {
-      const { icon, label } = COMMANDS[id];
-      return { id, icon, label };
+      const { iconName, label } = COMMANDS[id];
+      return { id, iconName, label };
     });
     this.sidebar.paintCollections(collections);
     this.sidebar.addEventListener('xxii-sidebar-collection', ({ detail }) =>
