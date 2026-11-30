@@ -187,26 +187,18 @@ class RecordingEditor {
   }
 
   loadWaveforms() {
-    if (
-      this.lifetime.signal.aborted ||
-      this.tool ||
-      this.saving ||
-      this.playing
-    ) {
-      return;
-    }
+    if (this.lifetime.signal.aborted || this.tool || this.saving) return;
     const previous = this.stopWaveforms();
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.lifetime.signal]);
-    const playback = this.work;
-    const done = Promise.all([previous, playback]).then(() =>
+    const done = Promise.resolve(previous).then(() =>
       this.paintWaveforms(signal),
     );
     this.waveformJob = { controller, done };
   }
 
   async paintWaveforms(signal) {
-    if (signal.aborted || this.playing) return;
+    if (signal.aborted) return;
     const { parts, waveforms, timelineView } = this;
     const interval = Math.ceil(this.duration / WAVEFORM_LEVELS);
     if (interval !== this.waveformInterval) waveforms.clear();
@@ -656,7 +648,7 @@ class RecordingEditor {
     if (this.parts !== previous) this.loadWaveforms();
   }
 
-  runPlayback(run) {
+  runPlayback(retry, run) {
     this.playback?.abort();
     if (!this.nodes.retry.hidden) this.setStatus('');
     this.nodes.retry.hidden = true;
@@ -671,24 +663,25 @@ class RecordingEditor {
         if (!signal.aborted) {
           this.setStatus(error.message);
           this.nodes.retry.hidden = false;
-          this.retry = () => this.runPlayback(run);
+          this.retry = retry;
         }
       }
     });
   }
 
   seek(time) {
-    const wasPlaying = this.playing;
     this.paintTime(time);
     const part =
       this.parts.find(({ end }) => this.time < end) ?? this.parts.at(-1);
     const offset = this.time - part.start;
-    this.runPlayback(async (signal) => {
-      await this.player.seek(part, offset, signal);
-      this.paintFrame();
-    });
+    this.runPlayback(
+      () => this.seek(this.time),
+      async (signal) => {
+        await this.player.seek(part, offset, signal);
+        this.paintFrame();
+      },
+    );
     this.setPlaying(false);
-    if (wasPlaying) this.loadWaveforms();
   }
 
   setPlaying(playing) {
@@ -712,12 +705,7 @@ class RecordingEditor {
     );
     const elapsed = first < 0 ? 0 : this.time;
     const { speed, output } = this.options;
-    const waveform = this.stopWaveforms();
-    this.setPlaying(true);
-    this.runPlayback(async (signal) => {
-      await waveform;
-      signal.throwIfAborted();
-      this.setPlaying(true);
+    const run = async (signal) => {
       this.video.muted = output === 'mute';
       let callback = null;
       const frame = () => {
@@ -738,12 +726,11 @@ class RecordingEditor {
         }
       } finally {
         if (callback !== null) this.video.cancelVideoFrameCallback(callback);
-        if (!signal.aborted) {
-          this.setPlaying(false);
-          this.loadWaveforms();
-        }
+        if (!signal.aborted) this.setPlaying(false);
       }
-    });
+    };
+    this.setPlaying(true);
+    this.runPlayback(() => this.play(), run);
   }
 
   paintTime(value, follow = false) {

@@ -218,6 +218,15 @@ const holdWaveform = `
   window.heldWaveform = editor.waveformJob;
 `;
 
+const waveformDrawn = `
+  const canvas = document.querySelector('[data-edit="waveform"]');
+  const { width, height } = canvas;
+  const context = canvas.getContext('2d');
+  const row = Math.floor(height / 4);
+  const image = context.getImageData(0, row, width, 1);
+  return image.data.some((alpha, index) => index % 4 === 3 && alpha > 0);
+`;
+
 test(
   'scenario 24: edit and save a new recording from the library',
   {
@@ -232,7 +241,56 @@ test(
     const meta = await tab.run('return original;');
     await click(tab, '#recordings-btn');
     await tab.wait(`return !!document.querySelector(${q(row('original'))});`);
-    await edit(tab, 'original');
+    await t.test(
+      'draws the waveform while the preview is loading',
+      async () => {
+        await tab.run(`
+        const recordings = app.recordings;
+        const source = recordings.editSource;
+        const preview = Promise.withResolvers();
+        let reads = 0;
+        recordings.editSource = async (part, signal, bytes) => {
+          if (part.entry?.id === original.id && !bytes && ++reads === 2) {
+            window.previewLoading = true;
+            await preview.promise;
+          }
+          return source.call(recordings, part, signal, bytes);
+        };
+        window.releasePreview = () => {
+          recordings.editSource = source;
+          preview.resolve();
+        };
+      `);
+        try {
+          await edit(tab, 'original');
+          await tab.wait('return window.previewLoading;');
+          await tab.wait(waveformDrawn);
+        } finally {
+          await tab.run('releasePreview();');
+        }
+      },
+    );
+    await t.test(
+      'preview playback keeps waveform generation running',
+      async () => {
+        await tab.run(holdWaveform);
+        try {
+          await clickEdit(tab, 'play');
+          assert.equal(
+            await tab.run('return heldWaveform.controller.signal.aborted;'),
+            false,
+          );
+          await tab.wait(`
+            const { video } = app.recordings.editor;
+            return !video.paused && video.currentTime > 0;
+          `);
+        } finally {
+          await tab.run(
+            'waveformGate.resolve(); app.recordings.editor.seek(0);',
+          );
+        }
+      },
+    );
     await t.test(
       'changing clips waits for canceled waveform work',
       async () => {
@@ -267,17 +325,7 @@ test(
       `),
           true,
         );
-        await tab.wait(`
-          const canvas = document.querySelector('[data-edit="waveform"]');
-          const { width, height } = canvas;
-          const context = canvas.getContext('2d');
-          const image = context.getImageData(0, 0, width, height);
-          const row = Math.floor(height / 4);
-          for (let x = 0; x < width; x++) {
-            if (image.data[(row * width + x) * 4 + 3]) return true;
-          }
-          return false;
-        `);
+        await tab.wait(waveformDrawn);
         await tab.run(`
           const track = document.querySelector(${q(control('track'))});
           track.addEventListener('pointerdown', ({ pointerId }) => {
