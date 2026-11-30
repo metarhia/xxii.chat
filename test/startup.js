@@ -54,6 +54,204 @@ const attachWorker = async (browser) => {
   return sessionId;
 };
 
+const startupPage = async (t, browser, source) => {
+  const { browserContextId } = await browser.request(
+    'Target.createBrowserContext',
+  );
+  t.after(() =>
+    browser.request('Target.disposeBrowserContext', { browserContextId }),
+  );
+  const { targetId } = await browser.request('Target.createTarget', {
+    url: 'about:blank',
+    browserContextId,
+  });
+  const { sessionId } = await browser.request('Target.attachToTarget', {
+    targetId,
+    flatten: true,
+  });
+  const send = (method, params) => browser.request(method, params, sessionId);
+  await send('Runtime.enable', {});
+  await send('Page.enable', {});
+  await send('Page.addScriptToEvaluateOnNewDocument', { source });
+  return {
+    sessionId,
+    send,
+    navigate: async (path = '/') => {
+      const url = ORIGIN + path;
+      await send('Page.navigate', { url });
+      await harness.waitHref(browser, sessionId, url);
+    },
+    evaluate: (expression) => browser.evaluate(sessionId, expression),
+  };
+};
+
+const startupClock = `
+  const clock = new AbortController();
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => ms === 35000 ? clock.signal : timeout(ms);
+  window.expireStartup = () => clock.abort();
+`;
+
+const startupFailure = `(() => {
+  const status = document.querySelector('[role="status"]');
+  return status.textContent.includes('Could not start XXII Chat') &&
+    !document.querySelector('main button').hidden &&
+    document.querySelector('[role="progressbar"]').hidden;
+})()`;
+
+test(
+  'startup offers recovery when the browser cannot finish',
+  {
+    timeout: 60000,
+  },
+  async (t) => {
+    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-boot-'));
+    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
+    const server = await startServer(dataPath);
+    t.after(() => stopServer(server));
+    const browser = await launch(t);
+
+    await t.test(
+      'registration has a deadline and can be retried',
+      async (t) => {
+        const page = await startupPage(
+          t,
+          browser,
+          `
+      if (!sessionStorage.getItem('test:startup-retry')) {
+        ${startupClock}
+        window.registrationStarted = Promise.withResolvers();
+        window.pendingRegistration = Promise.withResolvers();
+        navigator.serviceWorker.getRegistration = async () => undefined;
+        navigator.serviceWorker.register = () => {
+          registrationStarted.resolve();
+          return pendingRegistration.promise;
+        };
+      }
+    `,
+        );
+        await page.navigate();
+        await page.evaluate('registrationStarted.promise');
+        const style = await page.evaluate(`(() => {
+      const progress = document.querySelector('[role="progressbar"]');
+      return [getComputedStyle(progress).height,
+        getComputedStyle(progress, '::before').backgroundColor,
+        getComputedStyle(document.documentElement).backgroundColor];
+    })()`);
+        assert.deepEqual(style, ['3px', 'rgb(255, 255, 255)', 'rgb(0, 0, 0)']);
+        assert.equal(
+          await page.evaluate(`(async () => {
+      expireStartup();
+      pendingRegistration.resolve({ active: { state: 'activated' } });
+      await new Promise(requestAnimationFrame);
+      return ${startupFailure} && !sessionStorage.getItem('xxii:starting');
+    })()`),
+          true,
+        );
+        await page.evaluate(`
+          sessionStorage.setItem('test:startup-retry', 'yes');
+          document.querySelector('main button').click();
+        `);
+        await untilLoaded(browser, page.sessionId);
+        await harness.wait(browser, page.sessionId, harness.READY);
+      },
+    );
+
+    await t.test(
+      'a stalled startup script can show the recovery screen',
+      async (t) => {
+        const page = await startupPage(t, browser, startupClock);
+        const paused = Promise.withResolvers();
+        browser.on('Fetch.requestPaused', ({ requestId }, session) => {
+          if (session === page.sessionId) paused.resolve(requestId);
+        });
+        await page.send('Fetch.enable', {
+          patterns: [{ urlPattern: '*/bootstrap.js' }],
+        });
+        await page.navigate('/watch.html');
+        const requestId = await paused.promise;
+        await page.evaluate(`(async () => {
+          await new Promise(requestAnimationFrame);
+          expireStartup();
+        })()`);
+        assert.equal(await page.evaluate(startupFailure), true);
+        await page.send('Fetch.continueRequest', { requestId });
+      },
+    );
+
+    await t.test(
+      'a redundant worker reports a failed installation',
+      async (t) => {
+        const page = await startupPage(
+          t,
+          browser,
+          `
+      const worker = new EventTarget();
+      worker.state = 'installing';
+      const registration = new EventTarget();
+      registration.installing = worker;
+      window.registrationStarted = Promise.withResolvers();
+      const listen = worker.addEventListener.bind(worker);
+      worker.addEventListener = (name, ...args) => {
+        listen(name, ...args);
+        if (name === 'statechange') registrationStarted.resolve();
+      };
+      navigator.serviceWorker.getRegistration = async () => registration;
+      window.failInstallation = () => {
+        registration.installing = null;
+        worker.state = 'redundant';
+        worker.dispatchEvent(new Event('statechange'));
+      };
+    `,
+        );
+        await page.navigate();
+        await page.evaluate('registrationStarted.promise');
+        assert.equal(
+          await page.evaluate(`(async () => {
+      failInstallation();
+      await new Promise(requestAnimationFrame);
+      return ${startupFailure};
+    })()`),
+          true,
+        );
+      },
+    );
+
+    await t.test(
+      'an already-active worker gets one reload attempt',
+      async (t) => {
+        const page = await startupPage(
+          t,
+          browser,
+          `
+      const loads = Number(sessionStorage.getItem('test:startup-loads')) + 1;
+      sessionStorage.setItem('test:startup-loads', loads);
+      const registration = new EventTarget();
+      registration.active = { state: 'activated' };
+      navigator.serviceWorker.getRegistration = async () => registration;
+    `,
+        );
+        const loaded = Promise.withResolvers();
+        browser.on('Page.loadEventFired', (_, session) => {
+          if (session !== page.sessionId) return;
+          page
+            .evaluate(
+              `${startupFailure} &&
+        sessionStorage.getItem('test:startup-loads') === '2'`,
+            )
+            .then((ready) => {
+              if (ready) loaded.resolve();
+            })
+            .catch(() => {});
+        });
+        await page.navigate('/watch.html#startup');
+        await loaded.promise;
+        assert.equal(await page.evaluate('location.hash'), '#startup');
+      },
+    );
+  },
+);
+
 test('application starts and joins the mesh', { timeout: 60000 }, async (t) => {
   const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-startup-'));
   t.after(() => fs.rm(dataPath, { recursive: true, force: true }));

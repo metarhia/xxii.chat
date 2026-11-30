@@ -677,7 +677,7 @@ const untilLoaded = async (browser, sessionId) => {
   const deadline = Date.now() + 15000;
   const loaded = `document.readyState === 'complete' &&
     location.href !== 'about:blank' &&
-    !document.querySelector('script[src="/bootstrap.js"]')`;
+    !document.querySelector('[data-startup], script[src="/bootstrap.js"]')`;
   while (Date.now() < deadline) {
     const ready = await browser.evaluate(sessionId, loaded).catch(() => '');
     if (ready) return;
