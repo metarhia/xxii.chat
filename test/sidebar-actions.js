@@ -555,20 +555,23 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
 
   await t.test('collections open directly from the sidebar', async () => {
     const commands = {
-      saved: 'Saved Messages',
-      followed: 'Followed threads',
-      playlists: 'Playlists',
-      later: 'Watch Later',
-      continueWatching: 'Continue Watching',
+      saved: ['Saved Messages', 'bookmark'],
+      followed: ['Followed threads', 'threads'],
+      playlists: ['Playlists', 'playlist'],
+      later: ['Watch Later', 'clock'],
+      continueWatching: ['Continue Watching', 'resume'],
     };
-    const titles = await run(
+    const rows = await run(
       ada,
       `const buttons = document.querySelectorAll('#collection-list button');
-      return [...buttons].map((button) =>
-        [button.dataset.collection, button.lastChild.textContent]);`,
+      return [...buttons].map((button) => {
+        const icon = button.querySelector('svg[aria-hidden="true"]');
+        const entry = [button.textContent, icon?.dataset.icon];
+        return [button.dataset.collection, entry];
+      });`,
     );
-    assert.deepEqual(titles, Object.entries(commands));
-    for (const [id, title] of Object.entries(commands)) {
+    assert.deepEqual(rows, Object.entries(commands));
+    for (const [id, [title]] of Object.entries(commands)) {
       const result = await run(
         ada,
         `const item = document.querySelector('[data-collection="${id}"]');
@@ -636,6 +639,26 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     } finally {
       await emulate(DESKTOP);
     }
+    const expected = Object.values(commands);
+    const icons = await run(
+      ada,
+      `app.toggleSwitcher();
+      const input = document.querySelector('#switcher input');
+      const commands = ${JSON.stringify(expected)};
+      const icons = commands.map(([title]) => {
+        input.value = title;
+        input.dispatchEvent(new Event('input'));
+        const icon = document.querySelector('.switcher-list svg');
+        return icon?.dataset.icon;
+      });
+      app.toggleSwitcher();
+      return icons;`,
+    );
+    assert.deepEqual(
+      icons,
+      expected.map(([, icon]) => icon),
+    );
+    await wait(ada, 'return app.pops === 0;');
   });
 
   await t.test('each section expands independently beyond ten', async () => {

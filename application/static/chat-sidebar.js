@@ -1,4 +1,5 @@
 import { showPhoto } from './avatar.js';
+import { createIcon } from './icons.js';
 import {
   cloneTemplate,
   element,
@@ -207,14 +208,12 @@ class ChatSidebar extends globalThis.HTMLElement {
   }
 
   paintCollections(commands) {
-    const rows = commands.map(({ id, icon, label }) => {
+    const rows = commands.map(({ id, iconName, label }) => {
       const row = element('li');
       const button = element('button', 'sidebar-collection');
       button.type = 'button';
       button.dataset.collection = id;
-      const mark = element('span', 'icon', icon);
-      mark.setAttribute('aria-hidden', 'true');
-      button.append(mark, document.createTextNode(label));
+      button.append(createIcon(iconName), document.createTextNode(label));
       row.append(button);
       return row;
     });

@@ -17,6 +17,7 @@ interface LightboxElement extends HTMLElement {
 interface SwitchEntry {
   label: string;
   icon?: string;
+  iconName?: string;
   kind?: string;
   id?: string;
   peer?: string;
