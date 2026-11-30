@@ -15,6 +15,11 @@ interface PendingRenderers {
     file: Pick<Attachment, 'name' | 'mime' | 'presentation' | 'waveform'>,
     load: () => File,
   ): HTMLElement;
+  createVideo(
+    file: File,
+    circle: boolean,
+    transcript: TranscriptControls | null,
+  ): HTMLElement;
 }
 
 type ComposerAction =

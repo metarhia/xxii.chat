@@ -91,6 +91,9 @@ const ICONS = {
       'M13 3.5a6.3 6.3 0 0 1 0 9',
     ],
   },
+  'speaker-off': {
+    paths: ['M2 6h3l3.5-3v10L5 10H2z', 'M11 6l4 4m0-4-4 4'],
+  },
   leave: {
     paths: [
       'M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3',

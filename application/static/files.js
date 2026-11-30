@@ -8,6 +8,18 @@ const STORED_CHANNEL = 'xxii:files';
 const IMAGE = /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml)$/;
 
 const stored = new BroadcastChannel(STORED_CHANNEL);
+let fileWork = 0;
+
+const hasFileWork = () => fileWork > 0;
+
+const withFileWork = async (run) => {
+  fileWork++;
+  try {
+    return await run();
+  } finally {
+    fileWork--;
+  }
+};
 
 const isFileLog = ({ deltas }) =>
   deltas.some((delta) => delta.entity === 'file');
@@ -73,30 +85,41 @@ const localFiles = async (files) => {
   return files.filter((file, index) => found[index]);
 };
 
-const writeBlob = async (stream, blob) => {
-  for await (const chunk of blob.stream()) {
-    if (!stream.write(chunk)) await stream.toPromise('drain');
-  }
-  stream.end();
-};
+const writeBlob = (stream, blob) =>
+  withFileWork(async () => {
+    for await (const chunk of blob.stream()) {
+      if (!stream.write(chunk)) await stream.toPromise('drain');
+    }
+    stream.end();
+  });
 
-const sendBlob = async (client, blob, call) => {
-  const uploader = client.createBlobUploader(blob);
-  const results = await Promise.all([call(uploader.id), uploader.upload()]);
-  return results[0];
-};
+const sendBlob = (client, blob, call) =>
+  withFileWork(async () => {
+    const uploader = client.createBlobUploader(blob);
+    const results = await Promise.all([
+      call(uploader.id),
+      withFileWork(uploader.upload),
+    ]);
+    return results[0];
+  });
 
-const readBlob = async (client, call) => {
-  const readable = client.createReadable();
-  const reading = readable.toBlob();
-  try {
-    await call(readable.id);
-  } catch (error) {
-    await readable.terminate();
-    throw error;
-  }
-  return reading;
-};
+const readBlob = (client, call, signal) =>
+  withFileWork(async () => {
+    signal?.throwIfAborted();
+    const readable = client.createReadable();
+    const stop = () => readable.terminate().catch(() => {});
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      const result = await Promise.all([readable.toBlob(), call(readable.id)]);
+      signal?.throwIfAborted();
+      return result[0];
+    } catch (error) {
+      await stop();
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', stop);
+    }
+  });
 
 const clearFiles = async () => {
   const names = await fsi.list(DIRECTORY);
@@ -139,3 +162,4 @@ export {
   onFileStored,
 };
 export { localFiles, clearFiles, writeBlob, sendBlob, readBlob, SerialTask };
+export { hasFileWork, withFileWork };

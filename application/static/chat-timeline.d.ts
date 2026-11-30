@@ -61,12 +61,19 @@ interface TimelineRenderers {
     results: unknown[],
   ): { previous: unknown[]; tasks: Map<string, unknown> };
   paintReading(id: string, control: HTMLButtonElement): void;
-  loadFile(file: Attachment): Promise<Blob | undefined>;
+  loadFile(file: Attachment, signal?: AbortSignal): Promise<Blob | undefined>;
   transcriptOf(
     file: Attachment,
     load: LoadAttachment,
   ): TranscriptControls | null;
-  createNote(file: Attachment, load: LoadAttachment): HTMLElement;
+  createNote(
+    file: Attachment,
+    load: LoadAttachment,
+    actions: {
+      save?: HTMLButtonElement;
+      transcript: TranscriptControls | null;
+    },
+  ): HTMLElement;
   imageSource(file: Attachment, node: HTMLElement): string | undefined;
 }
 

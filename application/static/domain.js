@@ -17,6 +17,7 @@ import { lineageOf } from './chat.js';
 import { rootOf, threadOf, threadRootOf } from './replies.js';
 import { threadSize, repliesToMe } from './replies.js';
 import { isImage, storeFile, readFile, saveFile } from './files.js';
+import { hasFileWork, withFileWork } from './files.js';
 import { readBlob, onFileStored } from './files.js';
 import { PreviewCache } from './preview-cache.js';
 import { isVideoFile, importVideo } from './video-library.js';
@@ -762,9 +763,10 @@ class ChatApplication extends Application {
       votingFor: (record, blocks, results) =>
         this.votingFor(record, blocks, results),
       paintReading: (id, control) => this.paintReading(id, control),
-      loadFile: (file) => this.loadFile(file),
+      loadFile: (file, signal) => this.loadFile(file, signal),
       transcriptOf: (file, load) => this.transcriptOf(file, load),
-      createNote: (file, load) => this.media.create(file, load),
+      createNote: (file, load, actions) =>
+        this.media.create(file, load, actions),
       imageSource: (file, node) => {
         const url = this.previewCache.get(file.checksum);
         if (!url) this.observer.observe(node);
@@ -840,6 +842,8 @@ class ChatApplication extends Application {
       forget: (root) => this.media.forget(root),
       transcriptOf: (file, load) => this.transcriptOf(file, load),
       createNote: (file, load) => this.media.create(file, load),
+      createVideo: (file, circle, transcript) =>
+        this.media.previewVideo(file, circle, transcript),
     });
     this.composerView.acceptsEnter = (event) => this.isSendKey(event);
     this.composerView.addEventListener('xxii-composer-action', (event) => {
@@ -1950,8 +1954,10 @@ class ChatApplication extends Application {
   }
 
   startPress(event) {
-    const controls = '.message-editor, .speech-transcript, .voice-note button';
-    if (event.target.closest(`${controls}, .note-seek`)) return;
+    const controls = '.message-editor, .speech-transcript, .video-attachment';
+    if (event.target.closest(`${controls}, .voice-note button, .note-seek`)) {
+      return;
+    }
     const item = event.target.closest(ITEMS);
     if (!item?.dataset.id) return;
     const canSwipe = this.messageList.kind(item) === 'message';
@@ -3670,6 +3676,12 @@ class ChatApplication extends Application {
     );
     const isEmpty = content === '' && media.length === 0;
     if (isEmpty || !this.hasNick() || this.contactState(chat)) return;
+    await withFileWork(() =>
+      this.sendDraft(content, chat, selection, pending, media),
+    );
+  }
+
+  async sendDraft(content, chat, selection, pending, media) {
     const isPostMode = this.isPostMode();
     const replyTo = this.targetId() || this.article;
     const quote = this.fragments.get(chat) ?? '';
@@ -3993,15 +4005,17 @@ class ChatApplication extends Application {
     this.logger.log('Saved file:', file.name);
   }
 
-  async loadFile(file) {
+  async loadFile(file, signal) {
     const local = await readFile(file);
+    signal?.throwIfAborted();
     if (local) return local;
     const isServed = !isPair(file.chat) && this.connected;
     if (!isServed) return null;
     const { checksum } = file;
     const { download } = this.api.files;
     const call = (id) => download({ id, checksum });
-    const blob = await readBlob(this.metacom, call).catch(() => null);
+    const blob = await readBlob(this.metacom, call, signal).catch(() => null);
+    signal?.throwIfAborted();
     if (!blob) return null;
     await saveFile(file, blob);
     return blob;
@@ -4621,6 +4635,7 @@ class ChatApplication extends Application {
     this.logger.log(text);
     if (isReconnect) this.showNotification(text, type);
     this.updateInterface();
+    if (connected) this.media.refresh();
     this.mesh.serverChanged();
   }
 
