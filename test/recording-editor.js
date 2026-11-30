@@ -271,6 +271,50 @@ test(
       },
     );
     await t.test(
+      'zoomed-out waveform shows quiet and loud audio under high peaks',
+      async () => {
+        const bars = await tab.run(`
+          const { timelineView: view } = app.recordings.editor;
+          const { duration, parts, levels, preview } = view;
+          const samples = new Float32Array(32000);
+          const long = { key: 'test', start: 0, end: 800000, duration: 800000 };
+          for (let i = 0; i < samples.length; i += 2) {
+            samples[i] = i < 16000 ? 0.04 : 0.36;
+            samples[i + 1] = 0.95;
+          }
+          const heightAt = (fraction) => {
+            const canvas = view.nodes.waveform;
+            const x = Math.floor(canvas.width * fraction);
+            const ctx = canvas.getContext('2d');
+            const pixels = ctx.getImageData(x, 0, 1, canvas.height).data;
+            let rows = 0;
+            for (let i = 3; i < pixels.length; i += 4) {
+              if (pixels[i]) rows++;
+            }
+            return rows / canvas.height;
+          };
+          try {
+            view.setDuration(long.duration);
+            view.setWaveform([long], new Map(), {
+              key: long.key, levels: samples.subarray(0, 16000),
+            });
+            view.paintWaveform();
+            const partial = [heightAt(0.25), heightAt(0.75)];
+            view.setWaveform([long], new Map([[long.key, samples]]));
+            view.paintWaveform();
+            return { partial, full: [heightAt(0.25), heightAt(0.75)] };
+          } finally {
+            view.setDuration(duration);
+            view.setWaveform(parts, levels, preview);
+          }
+        `);
+        const [quiet, loud] = bars.full;
+        assert.deepEqual(bars.partial, [quiet, 0]);
+        assert.ok(quiet > 0.1 && quiet < 0.3, quiet);
+        assert.ok(loud > 0.45 && loud < 0.7, loud);
+      },
+    );
+    await t.test(
       'preview playback keeps waveform generation running',
       async () => {
         await tab.run(holdWaveform);
