@@ -7,310 +7,242 @@ import { VERSION_URL, UPDATE_CHANNEL } from './application.js';
 import { onNotificationMessage, onNotificationClick } from './notifications.js';
 import { isRecordingUrl, serveRecording } from './recording-route.js';
 import { isSharedVideo, sendRange } from './video-range.js';
+import { sha256Hex } from './hash.js';
 
-const CACHE_PREFIX = 'xxii-';
-const META_CACHE = 'xxii-meta';
-const VERSION_KEY = '/version';
+const CACHE_PREFIX = 'xxii.release-';
+const META_CACHE = 'xxii.release.meta';
+const RELEASE_URL = '/.release.json';
+const RELEASE_KEY = '/release';
+const COMPLETE_KEY = '/complete';
+const CLIENTS = '/clients/';
+const BINDINGS = 'xxii.release-bindings';
 const DIRECT_PATH = 'dm';
-
-const ASSETS = [
-  '/',
-  '/index.html',
-  '/default.css',
-  '/markdown.css',
-  '/application.js',
-  '/app-shell.js',
-  '/domain.js',
-  '/preview-cache.js',
-  '/markdown.js',
-  '/syntax.js',
-  '/markdown-view.js',
-  '/voting.js',
-  '/ice.js',
-  '/chat.js',
-  '/collection-dialog.js',
-  '/collections-screen.js',
-  '/chat-collections.js',
-  '/chat-composer.js',
-  '/chat-contacts.js',
-  '/chat-media.js',
-  '/chat-panel.js',
-  '/chat-sidebar.js',
-  '/chat-header.js',
-  '/chat-scroll.js',
-  '/contact-request.js',
-  '/emoji-palette.js',
-  '/pick-bar.js',
-  '/pip-call.js',
-  '/toast.js',
-  '/chat-thread.js',
-  '/chat-timeline.js',
-  '/speech.js',
-  '/speech-controls.js',
-  '/replies.js',
-  '/mesh.js',
-  '/call.js',
-  '/call-grid.js',
-  '/call-knocks.js',
-  '/call-lobby.js',
-  '/call-people.js',
-  '/call-prejoin.js',
-  '/call-stage-view.js',
-  '/call-tile.js',
-  '/call-view.js',
-  '/call-relay.js',
-  '/relay-logic.js',
-  '/media.js',
-  '/mini-call.js',
-  '/mirror.js',
-  '/mirror-worker.js',
-  '/clock-worker.js',
-  '/clock.js',
-  '/call-hands.js',
-  '/call-settings.js',
-  '/call-status.js',
-  '/call-preferences.js',
-  '/call-keys.js',
-  '/call-controls.js',
-  '/call-side.js',
-  '/icons.js',
-  '/incoming-call.js',
-  '/layout.js',
-  '/avatar.js',
-  '/settings-screen.js',
-  '/settings-nav.js',
-  '/settings-profile.js',
-  '/settings-media.js',
-  '/settings-network.js',
-  '/settings-recordings.js',
-  '/settings-shortcuts.js',
-  '/settings-call-fields.js',
-  '/settings.js',
-  '/settings-about.js',
-  '/hidden.js',
-  '/settings-rows.js',
-  '/settings-appearance.js',
-  '/appearance.js',
-  '/app-settings.js',
-  '/settings-notifications.js',
-  '/ringtone.js',
-  '/message-notice.js',
-  '/theme.js',
-  '/timeline-cards.js',
-  '/settings-streaming.js',
-  '/settings-storage.js',
-  '/settings-reset.js',
-  '/storage-usage.js',
-  '/confirm-dialog.js',
-  '/chat-keys.js',
-  '/profile-row.js',
-  '/recordings-screen.js',
-  '/recordings-library.js',
-  '/device-preview.js',
-  '/members.js',
-  '/compositor.js',
-  '/mixer.js',
-  '/recording-files.js',
-  '/recording-folder.js',
-  '/recording-export.js',
-  '/recording-duration.js',
-  '/recording-edit-logic.js',
-  '/recording-edit-media.js',
-  '/recording-edit-render.js',
-  '/recording-edit-save.js',
-  '/recording-editor.js',
-  '/recording-editor-view.js',
-  '/recording-timeline.js',
-  '/video-edit-options.js',
-  '/video-edit-silence.js',
-  '/video-library.js',
-  '/video-pieces.js',
-  '/video-swarm.js',
-  '/video-range.js',
-  '/video-share.js',
-  '/video-share-dialog.js',
-  '/video-metadata.js',
-  '/watch-library.js',
-  '/watch.js',
-  '/watch.html',
-  '/recording-mp4.js',
-  '/recording-webm.js',
-  '/recording-worker.js',
-  '/recording-route.js',
-  '/recordings.js',
-  '/recording-links.js',
-  '/recorder.js',
-  '/record-panel.js',
-  '/call-record.js',
-  '/recording-session.js',
-  '/capture.js',
-  '/capture-panel.js',
-  '/call-layout.js',
-  '/call-stats.js',
-  '/call-volume.js',
-  '/call-tile-menu.js',
-  '/view-hints.js',
-  '/stage.js',
-  '/studio.js',
-  '/studio-view.js',
-  '/studio-clip.js',
-  '/studio-layout.js',
-  '/studio-panel.js',
-  '/studio-storage.js',
-  '/stream-panel.js',
-  '/streaming.js',
-  '/whip.js',
-  '/notifications.js',
-  '/files.js',
-  '/hash.js',
-  '/view.js',
-  '/overlays.js',
-  '/overlay-components.js',
-  '/metautil.js',
-  '/metacom.js',
-  '/globalstorage.js',
-  '/worker.js',
-  '/manifest.json',
-  '/icon.svg',
-  '/favicon.ico',
-  '/favicon.png',
-  '/.404.html',
-];
+const NAVIGATION_MS = 3000;
+const DOWNLOAD_MS = 30000;
+const PAGES = new Map([
+  ['/', '/chat-shell.html'],
+  ['/index.html', '/chat-shell.html'],
+  ['/watch.html', '/watch-shell.html'],
+]);
 
 const report = (error) => {
   console.log('Service Worker:', error.message);
 };
 
-const fetchVersion = async () => {
-  const response = await fetch(VERSION_URL, { cache: 'no-store' });
-  if (!response.ok) throw new Error(`Version check: HTTP ${response.status}`);
-  const { version } = await response.json();
-  if (typeof version !== 'string' || version === '') {
-    throw new Error('Version check: no version in the manifest');
+const fetchRelease = async () => {
+  const signal = AbortSignal.timeout(NAVIGATION_MS);
+  const response = await fetch(RELEASE_URL, { cache: 'no-store', signal });
+  if (!response.ok) throw new Error(`Release check: HTTP ${response.status}`);
+  const { id, assets } = await response.json();
+  if (!/^[a-f0-9]{64}$/.test(id) || !assets?.[VERSION_URL]) {
+    throw new Error('Invalid release manifest');
   }
-  return version;
+  const bytes = new TextEncoder().encode(JSON.stringify(assets));
+  const calculated = await sha256Hex(bytes);
+  if (calculated !== id) throw new Error('Invalid release ID');
+  return { id, assets };
 };
 
-const readVersion = async () => {
+const readRelease = async (key = RELEASE_KEY) => {
   const meta = await caches.open(META_CACHE);
-  const response = await meta.match(VERSION_KEY);
-  return response ? response.text() : '';
+  const response = await meta.match(key);
+  return response ? response.json() : null;
 };
 
-const fresh = (url) => new Request(url, { cache: 'reload' });
+const writeRelease = async (key, release) => {
+  const meta = await caches.open(META_CACHE);
+  await meta.put(key, Response.json(release));
+};
 
-const storeAsset = async (cache, url) => {
-  let response = null;
-  try {
-    response = await fetch(fresh(url));
-  } catch (error) {
-    throw new Error(`Asset ${url} failed: ${error.message}`, { cause: error });
+const clientKey = (id) => CLIENTS + id;
+
+const bind = (run) => navigator.locks.request(BINDINGS, run);
+
+const offlineFallback = () =>
+  new Response('Offline - Content not available', {
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: { 'Content-Type': 'text/plain' },
+  });
+
+const discardIncomplete = async () => {
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(CACHE_PREFIX)) continue;
+    const complete = await caches.match(COMPLETE_KEY, { cacheName: name });
+    if (!complete) {
+      await caches.delete(name);
+    }
   }
-  if (!response.ok) {
-    const status = response.status;
-    throw new Error(`Asset ${url} returned HTTP ${status}`);
+};
+
+const pruneReleases = async () => {
+  const meta = await caches.open(META_CACHE);
+  const dead = [];
+  for (const request of await meta.keys()) {
+    const { pathname } = new URL(request.url);
+    if (!pathname.startsWith(CLIENTS)) continue;
+    const client = await self.clients.get(pathname.slice(CLIENTS.length));
+    if (!client) {
+      dead.push(request);
+    }
   }
+  const prune = () =>
+    bind(async () => {
+      await Promise.all(dead.map((request) => meta.delete(request)));
+      const current = await readRelease();
+      const used = new Set([current?.id]);
+      for (const request of await meta.keys()) {
+        const release = await readRelease(request);
+        used.add(release?.id);
+      }
+      for (const name of await caches.keys()) {
+        if (!name.startsWith(CACHE_PREFIX)) continue;
+        if (used.has(name.slice(CACHE_PREFIX.length))) continue;
+        if (await caches.match(COMPLETE_KEY, { cacheName: name })) {
+          await caches.delete(name);
+        }
+      }
+    });
+  await navigator.locks.request(META_CACHE, prune);
+};
+
+const storeAsset = async (cache, url, integrity, signal) => {
+  if (!/^\/[\w.-]+$/.test(url) || !/^sha256-[\w+/]{43}=$/.test(integrity)) {
+    throw new Error(`Invalid release asset: ${url}`);
+  }
+  const response = await fetch(url, { cache: 'no-store', integrity, signal });
+  if (!response.ok) throw new Error(`Asset ${url}: HTTP ${response.status}`);
   await cache.put(url, response);
 };
 
+const installShell = async ({ id, assets }) => {
+  const name = CACHE_PREFIX + id;
+  const cache = await caches.open(name);
+  const complete = await cache.match(COMPLETE_KEY);
+  if (complete) return complete.json();
+  const signal = AbortSignal.timeout(DOWNLOAD_MS);
+  const stores = Object.entries(assets).map(([url, integrity]) =>
+    storeAsset(cache, url, integrity, signal),
+  );
+  const missing = (await Promise.allSettled(stores)).find(
+    (result) => result.status === 'rejected',
+  );
+  if (missing) {
+    await caches.delete(name);
+    throw missing.reason;
+  }
+  const manifest = await cache.match(VERSION_URL);
+  const { version } = await manifest.json();
+  const chat = await cache.match('/chat-shell.html');
+  const watch = await cache.match('/watch-shell.html');
+  if (typeof version !== 'string' || !version || !chat || !watch) {
+    throw new Error('Incomplete release');
+  }
+  const release = { id, version };
+  await cache.put(COMPLETE_KEY, Response.json(release));
+  return release;
+};
+
+const withDeadline = (task, duration) => {
+  let timer = null;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(resolve, duration);
+  });
+  return Promise.race([task, deadline]).finally(() => clearTimeout(timer));
+};
+
+const versionedPage = async (response, { id, version }) => {
+  const html = await response.text();
+  const encoded = encodeURIComponent(version);
+  const attrs = `content="${encoded}" data-release="${id}"`;
+  const tag = `<meta name="xxii-version" ${attrs}>`;
+  const body = html.replace('<head>', `<head>${tag}`);
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Length');
+  headers.delete('Content-Encoding');
+  return new Response(body, { headers });
+};
+
+const navigate = async (event, checking) => {
+  await withDeadline(checking, NAVIGATION_MS);
+  const { request, resultingClientId } = event;
+  const release = await bind(async () => {
+    const current = await readRelease();
+    if (current && resultingClientId) {
+      await writeRelease(clientKey(resultingClientId), current);
+    }
+    return current;
+  });
+  if (!release) return offlineFallback();
+  const path = new URL(request.url).pathname;
+  const page = await caches.match(PAGES.get(path), {
+    cacheName: CACHE_PREFIX + release.id,
+  });
+  return page ? versionedPage(page, release) : offlineFallback();
+};
+
+const respond = async ({ request, clientId, resultingClientId }) => {
+  const select = async () => {
+    const bound = clientId ? await readRelease(clientKey(clientId)) : null;
+    let release = bound;
+    if (!release) release = await readRelease();
+    if (release && resultingClientId) {
+      await writeRelease(clientKey(resultingClientId), release);
+    }
+    return { bound, release };
+  };
+  const { bound, release } = await (resultingClientId
+    ? bind(select)
+    : select());
+  if (release) {
+    const options = {
+      cacheName: CACHE_PREFIX + release.id,
+      ignoreSearch: true,
+    };
+    const cached = await caches.match(request, options);
+    if (cached) return cached;
+    if (bound) return offlineFallback();
+  }
+  const signal = AbortSignal.timeout(NAVIGATION_MS);
+  return fetch(request, { signal }).catch(offlineFallback);
+};
+
 class CacheManager {
-  #assets = [];
-  #version = null;
-  #cache = null;
   #checking = null;
+  #pruning = null;
   #channel = new BroadcastChannel(UPDATE_CHANNEL);
 
-  constructor(assets = ASSETS) {
-    this.#assets = assets;
-  }
-
-  get version() {
-    this.#version ??= readVersion();
-    return this.#version;
-  }
-
   check() {
-    this.#checking ??= this.#check().finally(() => {
+    this.#checking ??= this.#runCheck().finally(() => {
       this.#checking = null;
     });
     return this.#checking;
   }
 
+  #runCheck() {
+    return navigator.locks.request(META_CACHE, () => this.#check());
+  }
+
   async #check() {
-    const [current, latest] = await Promise.all([this.version, fetchVersion()]);
-    if (latest === current) return { version: current, isUpdated: false };
-    await this.#install(latest);
-    console.log(`Service Worker: updated from ${current} to ${latest}`);
-    this.#channel.postMessage({ version: latest });
-    return { version: latest, isUpdated: true };
-  }
-
-  async #install(version) {
-    const cache = await caches.open(CACHE_PREFIX + version);
-    const stores = this.#assets.map((url) => storeAsset(cache, url));
-    await Promise.all(stores);
-    const meta = await caches.open(META_CACHE);
-    await meta.put(VERSION_KEY, new Response(version));
-    this.#version = Promise.resolve(version);
-    this.#cache = null;
-    await this.cleanup();
-  }
-
-  open() {
-    if (this.#cache) return this.#cache;
-    const opening = this.version.then((v) => caches.open(CACHE_PREFIX + v));
-    this.#cache = opening;
-    opening.catch(() => {
-      if (this.#cache === opening) this.#cache = null;
-    });
-    return opening;
-  }
-
-  async serve(request) {
-    const cache = await this.open();
-    return cache.match(request);
-  }
-
-  async fetchFromNetwork(request) {
-    const response = await fetch(request);
-    if (response.status === 200) {
-      const cache = await this.open();
-      await cache.put(request, response.clone());
+    await discardIncomplete();
+    const [current, manifest] = await Promise.all([
+      readRelease(),
+      fetchRelease(),
+    ]);
+    if (manifest.id === current?.id) {
+      const cacheName = CACHE_PREFIX + current.id;
+      if (await caches.match(COMPLETE_KEY, { cacheName })) return current;
     }
-    return response;
-  }
-
-  async offlineFallback(request) {
-    const cachedResponse = await this.serve(request);
-    if (cachedResponse) return cachedResponse;
-    if (request.mode === 'navigate') {
-      const cache = await this.open();
-      const page = await cache.match(request, { ignoreSearch: true });
-      if (page) return page;
-      const fallbackResponse = await cache.match('/index.html');
-      if (fallbackResponse) return fallbackResponse;
-    }
-    return new Response('Offline - Content not available', {
-      status: 503,
-      statusText: 'Service Unavailable',
-      headers: { 'Content-Type': 'text/plain' },
-    });
-  }
-
-  async cleanup() {
-    const version = await this.version;
-    const active = CACHE_PREFIX + version;
-    const names = await caches.keys();
-    const kept = [active, META_CACHE];
-    const obsolete = names.filter((name) => !kept.includes(name));
-    await Promise.all(obsolete.map((name) => caches.delete(name)));
+    const release = await installShell(manifest);
+    await bind(() => writeRelease(RELEASE_KEY, release));
+    this.#channel.postMessage(release);
+    return release;
   }
 
   handleInstall(event) {
     const install = async () => {
       try {
         await this.check();
-        await self.skipWaiting();
       } catch (error) {
         console.log(`Service Worker: ${error.message}`);
         throw error;
@@ -322,24 +254,30 @@ class CacheManager {
   handleFetch(event) {
     const { request } = event;
     if (request.method !== 'GET') return;
-    if (!request.url.startsWith('http')) return;
     const url = new URL(request.url);
+    if (url.origin !== self.location.origin) return;
     if (isRecordingUrl(url)) {
       return void event.respondWith(serveRecording(request, url));
     }
     if (isSharedVideo(url)) {
       return void event.respondWith(sendRange(event, url));
     }
-    const respond = async () => {
-      try {
-        const response = await this.serve(request);
-        if (response) return response;
-        return await this.fetchFromNetwork(request);
-      } catch {
-        return await this.offlineFallback(request);
-      }
-    };
-    event.respondWith(respond());
+    if (request.mode === 'navigate' && PAGES.has(url.pathname)) {
+      const checking = this.check().catch((error) => {
+        report(error);
+        return null;
+      });
+      event.waitUntil(checking);
+      this.#pruning ??= checking
+        .then(pruneReleases)
+        .catch(report)
+        .finally(() => {
+          this.#pruning = null;
+        });
+      event.waitUntil(this.#pruning);
+      return void event.respondWith(navigate(event, checking));
+    }
+    event.respondWith(respond(event));
   }
 }
 
@@ -471,6 +409,7 @@ proxy.register('chat', {
 
 proxy.register('cache', {
   check: () => cacheManager.check(),
+  current: () => readRelease(),
 });
 
 self.addEventListener('message', (event) => {
@@ -486,7 +425,7 @@ self.addEventListener('fetch', (event) => cacheManager.handleFetch(event));
 
 const activate = async () => {
   try {
-    await Promise.all([cacheManager.cleanup(), self.clients.claim()]);
+    await self.clients.claim();
     console.log('Service Worker: Activated successfully');
   } catch (error) {
     console.error('Service Worker: Activation failed:', error);

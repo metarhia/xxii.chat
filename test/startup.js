@@ -25,16 +25,32 @@ const NAMES = [
   'xxii-toast',
 ];
 
-const openPage = async (browser) => {
-  const url = `${ORIGIN}/`;
-  const created = await browser.request('Target.createTarget', { url });
+const openPage = async (browser, path = '/') => {
+  const url = `${ORIGIN}${path}`;
+  const blank = { url: 'about:blank' };
+  const created = await browser.request('Target.createTarget', blank);
   const targetId = created.targetId;
   const attach = { targetId, flatten: true };
   const target = await browser.request('Target.attachToTarget', attach);
   const sessionId = target.sessionId;
   await browser.request('Runtime.enable', {}, sessionId);
   await browser.request('Page.enable', {}, sessionId);
+  const navigation = await browser.request('Page.navigate', { url }, sessionId);
+  assert.equal(navigation.errorText, undefined);
+  await harness.waitHref(browser, sessionId, url);
   await untilLoaded(browser, sessionId);
+  return sessionId;
+};
+
+const attachWorker = async (browser) => {
+  const { targetInfos } = await browser.request('Target.getTargets');
+  const worker = targetInfos.find(
+    (info) =>
+      info.type === 'service_worker' && info.url === `${ORIGIN}/worker.js`,
+  );
+  assert.ok(worker);
+  const attach = { targetId: worker.targetId, flatten: true };
+  const { sessionId } = await browser.request('Target.attachToTarget', attach);
   return sessionId;
 };
 
@@ -71,5 +87,164 @@ test('application starts and joins the mesh', { timeout: 60000 }, async (t) => {
   assert.equal(
     browser.errors.some((line) => /SyntaxError/.test(line)),
     false,
+  );
+
+  const first = '9.9.9';
+  const next = '9.9.10';
+  const worker = await attachWorker(browser);
+  const run = (tab, body) => harness.run(browser, tab, body);
+  const releaseOf = (tab) =>
+    run(
+      tab,
+      `
+    const manifest = await fetch('/manifest.json').then((r) => r.json());
+    const css = getComputedStyle(document.documentElement);
+    return {
+      version: app.version,
+      manifest: manifest.version,
+      script: globalThis.__xxiiRelease,
+      style: css.getPropertyValue('--test-release').trim().replaceAll("'", ''),
+      html: document.querySelector('[name="test-release"]')?.content,
+    };`,
+    );
+  const expected = (version) => ({
+    version,
+    manifest: version,
+    script: version,
+    style: version,
+    html: version,
+  });
+  const opening = await releaseOf(session);
+  let previous = null;
+  let updated = null;
+
+  await t.test(
+    'deployment during asset download leaves the current release',
+    async () => {
+      const id = await harness.mockRelease(
+        browser,
+        worker,
+        first,
+        (url, text) =>
+          url === '/default.css' ? text + '\n/* next deployment */' : text,
+      );
+      await assert.rejects(run(session, 'return app.checkUpdate(true);'));
+      assert.deepEqual(await releaseOf(session), opening);
+      const names = await run(session, 'return caches.keys();');
+      assert.ok(!names.includes('xxii.release-' + id));
+    },
+  );
+
+  await t.test(
+    'active operations pin a tab while new tabs load a release',
+    async () => {
+      await run(session, 'app.callOpening = true;');
+      await harness.mockRelease(browser, worker, first);
+      previous = await openPage(browser);
+      assert.deepEqual(await releaseOf(previous), expected(first));
+      await harness.wait(
+        browser,
+        session,
+        `return app.nextVersion === '${first}';`,
+      );
+      assert.deepEqual(await releaseOf(session), opening);
+      const blocked = await run(
+        session,
+        `
+      const { withFileWork } = await import('/files.js');
+      const call = app.canRestart();
+      app.callOpening = false;
+      const transfer = await withFileWork(async () => {
+        await app.restart(true);
+        return app.canRestart();
+      });
+      const host = app.composerView.mediaHost;
+      host.append(document.createElement('div'));
+      await app.restart(true);
+      const recording = app.canRestart();
+      host.replaceChildren();
+      const { input } = app.composerView;
+      input.value = 'unsaved draft';
+      await app.restart(true);
+      const draft = app.canRestart();
+      input.value = '';
+      app.callOpening = true;
+      return [call, transfer, recording, draft];
+    `,
+      );
+      assert.deepEqual(blocked, [false, false, false, false]);
+      assert.deepEqual(await releaseOf(session), opening);
+    },
+  );
+
+  await t.test('slow releases apply after using the cached shell', async () => {
+    const download = Promise.withResolvers();
+    await harness.mockRelease(browser, worker, next, async (url, source) => {
+      if (url === '/domain.js') await download.promise;
+      return source;
+    });
+    await run(previous, 'app.callOpening = true;');
+    try {
+      updated = await openPage(browser);
+      assert.deepEqual(await releaseOf(updated), expected(first));
+    } finally {
+      download.resolve();
+    }
+    await harness.wait(browser, updated, `return app.version === '${next}';`);
+    assert.deepEqual(await releaseOf(updated), expected(next));
+    assert.deepEqual(await releaseOf(previous), expected(first));
+  });
+
+  await t.test(
+    'interrupted installation recovers offline after worker restart',
+    async () => {
+      const started = Promise.withResolvers();
+      const download = Promise.withResolvers();
+      const id = await harness.mockRelease(
+        browser,
+        worker,
+        '9.9.11',
+        async (url, source) => {
+          if (url === '/domain.js') {
+            started.resolve();
+            await download.promise;
+          }
+          return source;
+        },
+      );
+      try {
+        await run(updated, 'app.checkUpdate(true).catch(() => {});');
+        await started.promise;
+        const names = await run(updated, 'return caches.keys();');
+        assert.ok(names.includes('xxii.release-' + id));
+        await stopServer(server);
+        await browser.request('ServiceWorker.enable', {}, updated);
+        await browser.request('ServiceWorker.stopAllWorkers', {}, updated);
+        await browser.request('Fetch.disable', {}, worker).catch(() => {});
+        assert.deepEqual(await releaseOf(previous), expected(first));
+        await browser.evaluate(updated, 'globalThis.beforeReload = true;');
+        await browser.request('Page.reload', {}, updated);
+        const ready = `return !globalThis.beforeReload && app.api &&
+          !app.connected && app.version === '${next}';`;
+        await harness.wait(browser, updated, ready);
+        assert.deepEqual(await releaseOf(updated), expected(next));
+        const linked = await openPage(browser, '/?offline=1');
+        await harness.wait(browser, linked, ready);
+        assert.equal(
+          await browser.evaluate(linked, 'location.search'),
+          '?offline=1',
+        );
+        await harness.wait(
+          browser,
+          linked,
+          `
+          const names = await caches.keys();
+          return !names.includes('xxii.release-${id}');
+        `,
+        );
+      } finally {
+        download.resolve();
+      }
+    },
   );
 });

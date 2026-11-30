@@ -603,23 +603,25 @@ Settings > Network still holds public STUN, user servers, and force relay.
 
 ## Releases
 
-The app version lives in `application/static/manifest.json` as `"version"`;
-increase it with every release that changes static files, nothing else is
-needed:
+Set the displayed version in `application/static/manifest.json` for each
+release. Start `node server` from a complete application checkout. It writes
+`application/static/.release.json` with the release ID and a SHA-256 digest for
+each shell asset before starting Impress. A deployment that ships this
+descriptor can use a read-only static directory.
 
-- The service worker keeps one cache per version (`xxii-<version>`) and a
-  record of the active one in `xxii-meta`
-- Tabs ask the worker to check on start, on server reconnect (a deploy), when
-  the tab becomes visible, when the network returns, and every 30 minutes;
-  the worker reads `manifest.json` from the network bypassing the HTTP cache
-- A new version is downloaded into a new cache in one `addAll`, becomes
-  active, old caches are removed, and every tab is told over
-  `BroadcastChannel`
-- A tab restarts itself when hidden or after a minute without input, once
-  unsent attachments and open editors allow it. Chat drafts survive the
-  restart. The version button below Settings shows the new version with an
-  up arrow when an update is ready. A click applies that update or checks
-  for updates.
+- The worker verifies every shell asset and publishes the new release only
+  after the cache is complete. Each tab keeps its HTML, scripts, styles, and
+  manifest on that release across service worker restarts.
+- Navigation waits up to three seconds for a release check, then uses the
+  latest complete cache. First-time setup and a hard reload that bypasses the
+  worker require a connection.
+- The worker discards abandoned partial caches and retains complete releases
+  used by open tabs. It broadcasts updates after publication. Tabs check on
+  startup, reconnect, foregrounding, and every 30 minutes.
+- An idle tab can restart when an update is ready. Calls and streaming, media
+  recording, file transfers, active editors, and unsent attachments postpone
+  restart. Chat drafts are saved locally. The version button below Settings
+  applies a ready release or checks for updates.
 
 ## Sync
 

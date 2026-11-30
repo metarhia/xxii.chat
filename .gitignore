@@ -3,6 +3,7 @@ node_modules
 /docs/
 /application/tasks
 /application/data
+/application/static/.release.json
 *.log
 *.done
 *.pem

@@ -4683,9 +4683,25 @@ class ChatApplication extends Application {
     );
     const isBusy = this.lightbox.isOpen || this.menu.isOpen;
     const isFree = !hasFiles && !isBusy && !this.switcher.isOpen;
+    const draft = this.composerView.input.value;
+    const savedDraft = readMap(DRAFTS_KEY).get(this.chat) ?? '';
+    const isEditingNote =
+      this.app.viewName === 'collections' &&
+      this.collectionsView.querySelector('textarea')?.value;
     return (
       isFree &&
+      !hasFileWork() &&
+      !this.callOpening &&
+      !this.callSession &&
+      !this.recordingsView.isOpen &&
+      !this.videoSaves?.size &&
       !this.editing &&
+      draft === savedDraft &&
+      !this.settingsScreen.pages.streaming.isEditing &&
+      !isEditingNote &&
+      !this.dictation &&
+      !this.composerView.mediaHost.firstElementChild &&
+      !document.querySelector('dialog[open]') &&
       !this.recordings?.editor &&
       !this.recordings?.shares.active &&
       !this.capture?.isActive &&

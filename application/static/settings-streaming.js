@@ -51,6 +51,10 @@ class StreamingPage extends globalThis.HTMLElement {
   #destinations = null;
   #key = '';
 
+  get isEditing() {
+    return this.#draft !== null;
+  }
+
   connectedCallback() {
     if (!this.#list) this.#mount();
     this.addEventListener('click', this.#click);

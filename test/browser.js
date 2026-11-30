@@ -697,16 +697,8 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       attach,
     );
     const next = '9.9.9';
-    const manifest = JSON.stringify({ name: 'XXII Chat', version: next });
-    const body = Buffer.from(manifest).toString('base64');
-    const headers = [{ name: 'Content-Type', value: 'application/json' }];
-    browser.on('Fetch.requestPaused', ({ requestId }, session) => {
-      const reply = { requestId, responseCode: 200, body };
-      const params = { ...reply, responseHeaders: headers };
-      browser.request('Fetch.fulfillRequest', params, session).catch(() => {});
-    });
-    const patterns = [{ urlPattern: '*/manifest.json' }];
-    await browser.request('Fetch.enable', { patterns }, sessionId);
+    const release = await harness.mockRelease(browser, sessionId, next);
+    await run(first, `window.dispatchEvent(new PointerEvent('pointerdown'));`);
     const ready = await run(first, 'return app.checkUpdate(true);');
     assert.equal(ready, next);
     const label = await run(
@@ -715,7 +707,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     );
     assert.equal(label, `Version ${next} is ready`);
     const keys = await run(first, 'return caches.keys();');
-    assert.deepEqual(keys.toSorted(), [`xxii-${next}`, 'xxii-meta']);
+    assert.ok(keys.includes(`xxii.release-${release}`));
     await run(first, 'setTimeout(() => app.restart(), 0); return true;');
     const restarted = (value) => `return app.version === '${value}'
       && app.uplink?.link.source !== ''
