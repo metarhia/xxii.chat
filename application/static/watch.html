@@ -6,10 +6,85 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="robots" content="noindex,nofollow" />
     <title>Watch · xxii.chat</title>
+    <style>
+      html {
+        color-scheme: dark;
+        background: #000;
+        color: #fff;
+        font:
+          16px system-ui,
+          sans-serif;
+      }
+
+      body {
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        place-items: center;
+      }
+
+      main {
+        width: min(16rem, calc(100% - 2rem));
+        text-align: center;
+      }
+
+      .progress {
+        height: 3px;
+        overflow: hidden;
+      }
+
+      .progress::before {
+        display: block;
+        width: 33.33%;
+        height: 100%;
+        background: #fff;
+        animation: slide 1s ease-in-out infinite alternate;
+        content: '';
+      }
+
+      @keyframes slide {
+        to {
+          transform: translateX(200%);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .progress::before {
+          animation: none;
+        }
+      }
+    </style>
     <script src="/bootstrap.js" defer></script>
   </head>
   <body>
-    <p role="status">Starting XXII Chat…</p>
-    <button type="button" hidden>Try again</button>
+    <main data-startup>
+      <p role="status">Starting XXII Chat…</p>
+      <div class="progress" role="progressbar" aria-label="Startup"></div>
+      <button type="button" hidden>Try again</button>
+    </main>
+    <script>
+      {
+        const status = document.querySelector('[role="status"]');
+        const progress = document.querySelector('[role="progressbar"]');
+        const retry = document.querySelector('button');
+        const script = document.querySelector('script[src="/bootstrap.js"]');
+        const deadline = AbortSignal.timeout(35000);
+        const failed = () => {
+          status.textContent = 'Could not start XXII Chat.';
+          progress.hidden = true;
+          retry.hidden = false;
+        };
+        retry.onclick = () => {
+          try {
+            sessionStorage.removeItem('xxii:starting');
+          } finally {
+            location.reload();
+          }
+        };
+        script.startup = { deadline, failed };
+        script.addEventListener('error', failed, { once: true });
+        deadline.addEventListener('abort', failed, { once: true });
+      }
+    </script>
   </body>
 </html>
