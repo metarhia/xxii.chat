@@ -32,6 +32,17 @@ const tickText = (time, step) => {
   return text.slice(0, -4);
 };
 
+const energyAt = (levels, sums, at) => {
+  const sample = Math.floor(at);
+  const block = Math.floor(sample / WAVEFORM_BLOCK);
+  let energy = sums[block];
+  for (let i = block * WAVEFORM_BLOCK; i < sample; i++) {
+    energy += levels[i * 2] ** 2;
+  }
+  if (sample < at) energy += (at - sample) * levels[sample * 2] ** 2;
+  return energy;
+};
+
 class RecordingTimeline {
   constructor(nodes, hooks, signal) {
     this.nodes = nodes;
@@ -96,23 +107,23 @@ class RecordingTimeline {
   summarize(levels) {
     const { buffer } = levels;
     if (!this.summaries.has(buffer)) {
-      const capacity = Math.ceil(buffer.byteLength / 8 / WAVEFORM_BLOCK);
+      const capacity = Math.floor(buffer.byteLength / 8 / WAVEFORM_BLOCK);
       this.summaries.set(buffer, {
-        peaks: new Float32Array(capacity),
+        sums: new Float64Array(capacity + 1),
         full: 0,
       });
     }
     const summary = this.summaries.get(buffer);
-    const count = Math.ceil(levels.length / 2 / WAVEFORM_BLOCK);
+    const count = Math.floor(levels.length / 2 / WAVEFORM_BLOCK);
     for (let i = summary.full; i < count; i++) {
-      const start = i * WAVEFORM_BLOCK * 2 + 1;
-      const end = Math.min(start + 2 * WAVEFORM_BLOCK, levels.length);
-      let peak = 0;
-      for (let j = start; j < end; j += 2) peak = Math.max(peak, levels[j]);
-      summary.peaks[i] = peak;
+      const start = i * WAVEFORM_BLOCK * 2;
+      const end = start + WAVEFORM_BLOCK * 2;
+      let energy = summary.sums[i];
+      for (let j = start; j < end; j += 2) energy += levels[j] ** 2;
+      summary.sums[i + 1] = energy;
     }
-    summary.full = Math.floor(levels.length / 2 / WAVEFORM_BLOCK);
-    return summary.peaks.subarray(0, count);
+    summary.full = count;
+    return summary.sums;
   }
 
   get scrollRange() {
@@ -250,41 +261,39 @@ class RecordingTimeline {
     const pixelsPerMs = (box.width * scale) / this.duration;
     const from = (offset * scale) / pixelsPerMs;
     const to = from + waveform.width / pixelsPerMs;
-    if (this.peaks?.length !== pixels) this.peaks = new Float32Array(pixels);
-    const peaks = this.peaks.fill(-1);
+    if (this.bars?.length !== pixels) this.bars = new Float32Array(pixels);
+    const bars = this.bars.fill(-1);
     for (const part of this.parts) {
       if (part.end <= from || part.start >= to) continue;
       const preview =
         this.preview?.key === part.key ? this.preview.levels : null;
       const levels = this.levels.get(part.key) ?? preview;
       if (!levels?.length) continue;
-      const summary = 1 / (AUDIO_WINDOW_MS * pixelsPerMs) >= WAVEFORM_BLOCK;
-      const data = summary ? this.summarize(levels) : levels;
-      const step = AUDIO_WINDOW_MS * (summary ? WAVEFORM_BLOCK : 1);
-      const first = Math.max(0, Math.floor((from - part.start) / step));
-      const end = Math.min(
-        part.end,
-        part.start + (levels.length / 2) * AUDIO_WINDOW_MS,
+      const sums = this.summarize(levels);
+      const count = Math.min(
+        levels.length / 2,
+        part.duration / AUDIO_WINDOW_MS,
       );
-      const count = summary ? data.length : data.length / 2;
-      for (let i = first; i < count; i++) {
-        const start = part.start + i * step;
-        if (start >= to) break;
-        const level = data[summary ? i : i * 2 + 1];
-        const stop = Math.min(start + step, end);
-        const left = Math.max(0, Math.floor((start - from) * pixelsPerMs));
-        const right = Math.min(
-          peaks.length,
-          Math.ceil((stop - from) * pixelsPerMs),
-        );
-        for (let x = left; x < right; x++) peaks[x] = Math.max(peaks[x], level);
+      const start = Math.max(from, part.start);
+      const end = Math.min(to, part.start + count * AUDIO_WINDOW_MS);
+      const left = Math.floor((start - from) * pixelsPerMs);
+      const right = Math.min(pixels, Math.ceil((end - from) * pixelsPerMs));
+      const first = (from - part.start) / AUDIO_WINDOW_MS;
+      const perPixel = 1 / (pixelsPerMs * AUDIO_WINDOW_MS);
+      for (let x = left; x < right; x++) {
+        const a = Math.max(0, first + x * perPixel);
+        const b = Math.min(count, first + (x + 1) * perPixel);
+        if (a >= b) continue;
+        const mean =
+          (energyAt(levels, sums, b) - energyAt(levels, sums, a)) / (b - a);
+        bars[x] = Math.max(bars[x], Math.sqrt(Math.max(0, mean)));
       }
     }
     const middle = height / 2;
     context.fillStyle = getComputedStyle(waveform).color;
-    for (const [x, peak] of peaks.entries()) {
-      if (peak < 0) continue;
-      const bar = Math.max(1, middle * Math.min(1, 2 * Math.sqrt(peak)));
+    for (const [x, level] of bars.entries()) {
+      if (level < 0) continue;
+      const bar = Math.max(1, middle * 0.9 * Math.sqrt(Math.min(1, level)));
       context.fillRect(x, middle - bar, 1, bar * 2);
     }
   }
