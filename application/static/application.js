@@ -43,7 +43,9 @@ class Application extends Emitter {
   #init() {
     this.getElements();
     this.#setupServiceWorker().catch((error) => {
-      this.logger.log('Service worker setup failed:', error.message);
+      const text = `Service worker setup failed: ${error.message}`;
+      console.error(text);
+      if (this.logger) this.logger.log(text);
     });
     this.#setupUpdates();
     this.#setupNetworkStatus();
@@ -92,7 +94,9 @@ class Application extends Emitter {
       });
     };
     this.on('ready', check);
-    this.on('status', ({ connected }) => connected && check());
+    this.on('status', ({ connected }) => {
+      if (connected && this.api) check();
+    });
     window.addEventListener('online', check);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.#applyUpdate();

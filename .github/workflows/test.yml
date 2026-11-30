@@ -1,15 +1,36 @@
 name: Testing CI
 on: pull_request
 jobs:
-  build:
-    runs-on: ${{ matrix.os }}
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+      - run: npm ci
+      - name: Install Chrome
+        run: sudo apt-get update && sudo apt-get install -y google-chrome-stable
+      - run: npm run test:smoke
+        env:
+          MODE: test
+          CHROME_BIN: /usr/bin/google-chrome
+  unit:
+    needs: smoke
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         node:
           - 24
           - 25
-        os:
-          - ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Use Node.js ${{ matrix.node }}
@@ -26,3 +47,84 @@ jobs:
       - run: npm t
         env:
           MODE: test
+      - run: npm run test:unit
+  backend:
+    needs: unit
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node:
+          - 24
+          - 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+      - run: npm ci
+      - run: npm run test:backend
+        env:
+          MODE: test
+  browser:
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+      - run: npm ci
+      - name: Install Chrome
+        run: sudo apt-get update && sudo apt-get install -y google-chrome-stable
+      - name: Fetch metaice fixtures
+        run: git clone --depth 1 https://github.com/metarhia/metaice.git "$GITHUB_WORKSPACE/../metaice"
+      - run: node test/run.js browser --shard ${{ matrix.shard }}
+        env:
+          MODE: test
+          CHROME_BIN: /usr/bin/google-chrome
+  media:
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ['1/2', '2/2']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+      - run: npm ci
+      - name: Install Chrome
+        run: sudo apt-get update && sudo apt-get install -y google-chrome-stable
+      - run: node test/run.js media --shard ${{ matrix.shard }}
+        env:
+          MODE: test
+          CHROME_BIN: /usr/bin/google-chrome
