@@ -199,6 +199,20 @@ const readVersion = async () => {
 
 const fresh = (url) => new Request(url, { cache: 'reload' });
 
+const storeAsset = async (cache, url) => {
+  let response = null;
+  try {
+    response = await fetch(fresh(url));
+  } catch (error) {
+    throw new Error(`Asset ${url} failed: ${error.message}`, { cause: error });
+  }
+  if (!response.ok) {
+    const status = response.status;
+    throw new Error(`Asset ${url} returned HTTP ${status}`);
+  }
+  await cache.put(url, response);
+};
+
 class CacheManager {
   #assets = [];
   #version = null;
@@ -233,7 +247,8 @@ class CacheManager {
 
   async #install(version) {
     const cache = await caches.open(CACHE_PREFIX + version);
-    await cache.addAll(this.#assets.map(fresh));
+    const stores = this.#assets.map((url) => storeAsset(cache, url));
+    await Promise.all(stores);
     const meta = await caches.open(META_CACHE);
     await meta.put(VERSION_KEY, new Response(version));
     this.#version = Promise.resolve(version);
@@ -293,8 +308,13 @@ class CacheManager {
 
   handleInstall(event) {
     const install = async () => {
-      await this.check();
-      await self.skipWaiting();
+      try {
+        await this.check();
+        await self.skipWaiting();
+      } catch (error) {
+        console.log(`Service Worker: ${error.message}`);
+        throw error;
+      }
     };
     event.waitUntil(install());
   }

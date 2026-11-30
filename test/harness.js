@@ -1,6 +1,7 @@
 'use strict';
 
 const dgram = require('node:dgram');
+const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const net = require('node:net');
 const os = require('node:os');
@@ -10,6 +11,7 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const CHROME = process.env.CHROME_BIN ?? '/usr/bin/google-chrome';
+const CHROME_START_MS = 30000;
 const ROOT = path.join(__dirname, '..');
 const RESERVE_FLAG = '--reserve-ports';
 const APP_FLAG = '--app-tests';
@@ -17,6 +19,7 @@ const APP_ATTEMPTS = 4;
 
 let apiPort = 0;
 let icePort = 0;
+let activeServer = null;
 let ORIGIN = '';
 const MEDIA_FLAGS = [
   '--use-fake-ui-for-media-stream',
@@ -47,16 +50,14 @@ class BrowserProtocol {
   #pending = new Map();
   #listeners = new Map();
   errors = [];
+  logs = [];
+  network = [];
 
   constructor(socket) {
     this.#socket = socket;
     socket.addEventListener('message', ({ data }) => {
       const message = JSON.parse(data);
-      if (message.method === 'Runtime.exceptionThrown') {
-        const { exceptionDetails } = message.params;
-        const description = exceptionDetails.exception?.description;
-        this.errors.push(description ?? exceptionDetails.text);
-      }
+      this.#record(message);
       const listener = this.#listeners.get(message.method);
       if (listener) listener(message.params, message.sessionId);
       const request = this.#pending.get(message.id);
@@ -66,6 +67,35 @@ class BrowserProtocol {
       if (message.error) request.reject(new Error(message.error.message));
       else request.resolve(message.result);
     });
+  }
+
+  #record(message) {
+    if (message.method === 'Runtime.exceptionThrown') {
+      const { exceptionDetails } = message.params;
+      const description = exceptionDetails.exception?.description;
+      this.errors.push(description ?? exceptionDetails.text);
+    }
+    if (message.method === 'Runtime.consoleAPICalled') {
+      const args = message.params.args ?? [];
+      const text = args
+        .map((arg) => arg.value ?? arg.description ?? '')
+        .join(' ');
+      this.logs.push(`${message.params.type}: ${text}`);
+      if (this.logs.length > 40) this.logs.shift();
+    }
+    if (message.method === 'Network.loadingFailed') {
+      const reason = message.params.errorText || 'network failed';
+      this.network.push(reason);
+    }
+    if (message.method === 'Network.responseReceived') {
+      const { response } = message.params;
+      const status = response?.status ?? 0;
+      if (status >= 400) this.network.push(`${status} ${response.url}`);
+    }
+    if (message.method === 'Log.entryAdded') {
+      const entry = message.params.entry;
+      if (entry.level === 'error') this.logs.push(`log: ${entry.text}`);
+    }
   }
 
   on(method, listener) {
@@ -171,11 +201,11 @@ const reservePort = async () => {
   return held.port;
 };
 
-const reservePair = async () => {
-  const first = await takePort([]);
+const reservePair = async (excluded = []) => {
+  const first = await takePort(excluded);
   let second = null;
   try {
-    second = await takePort([first.port]);
+    second = await takePort(excluded.concat(first.port));
   } catch (error) {
     await releaseHeld(first);
     throw error;
@@ -183,6 +213,103 @@ const reservePair = async () => {
   await releaseHeld(first);
   await releaseHeld(second);
   return [first.port, second.port];
+};
+
+const REGISTRY = path.join(os.tmpdir(), 'xxii-port-registry.json');
+const LOCK = path.join(os.tmpdir(), 'xxii-port-lock');
+
+const sleepSync = (ms) => {
+  const idle = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(idle, 0, 0, ms);
+};
+
+const isAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const lockPid = () => {
+  try {
+    const file = path.join(LOCK, 'pid');
+    return Number(fsSync.readFileSync(file, 'utf8'));
+  } catch {
+    return 0;
+  }
+};
+
+const lockStale = () => {
+  const pid = lockPid();
+  if (pid && isAlive(pid)) return false;
+  try {
+    const stat = fsSync.statSync(LOCK);
+    return Date.now() - stat.mtimeMs > 1000;
+  } catch {
+    return true;
+  }
+};
+
+const acquireLock = () => {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    try {
+      fsSync.mkdirSync(LOCK);
+      fsSync.writeFileSync(path.join(LOCK, 'pid'), `${process.pid}`);
+      return;
+    } catch {
+      if (lockStale()) {
+        fsSync.rmSync(LOCK, { recursive: true, force: true });
+        continue;
+      }
+      sleepSync(25);
+    }
+  }
+  throw new Error('Port lock timed out');
+};
+
+const releaseLock = () => {
+  fsSync.rmSync(LOCK, { recursive: true, force: true });
+};
+
+const readRegistry = () => {
+  try {
+    const data = JSON.parse(fsSync.readFileSync(REGISTRY, 'utf8'));
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeRegistry = (entries) => {
+  fsSync.writeFileSync(REGISTRY, JSON.stringify(entries));
+};
+
+const liveEntries = () => readRegistry().filter((entry) => isAlive(entry.pid));
+
+const rememberPorts = (ports) => {
+  const live = liveEntries().filter((entry) => entry.pid !== process.pid);
+  const taken = new Set(live.flatMap((entry) => entry.ports));
+  if (ports.some((port) => taken.has(port))) return false;
+  live.push({ pid: process.pid, ports });
+  writeRegistry(live);
+  return true;
+};
+
+const releaseClaim = () => {
+  try {
+    fsSync.mkdirSync(LOCK);
+  } catch {
+    return;
+  }
+  try {
+    const live = readRegistry().filter((entry) => entry.pid !== process.pid);
+    const current = live.filter((entry) => isAlive(entry.pid));
+    writeRegistry(current);
+  } finally {
+    releaseLock();
+  }
 };
 
 const portFree = (port) =>
@@ -210,7 +337,7 @@ const waitForPorts = async (ports) => {
   while (Date.now() < deadline) {
     const states = await Promise.all(ports.map(portFree));
     if (states.every(Boolean)) return true;
-    await delay(200);
+    await delay(40);
   }
   return false;
 };
@@ -261,10 +388,13 @@ const spawnServer = async (dataPath, environment) => {
   const env = {
     ...process.env,
     ...environment,
+    MODE: 'prod',
     XXII_PORT: apiText,
     XXII_ICE_PORT: iceText,
     XXII_DATA: dataPath,
   };
+  if (Object.hasOwn(environment, 'MODE')) env.MODE = environment.MODE;
+  delete env.NODE_TEST_CONTEXT;
   const stdio = ['ignore', 'pipe', 'pipe'];
   const options = { cwd: ROOT, env, stdio };
   const server = spawn(process.execPath, ['server.js'], options);
@@ -294,7 +424,9 @@ const startServer = async (dataPath, environment = {}) => {
   let last = new Error('Server did not start');
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      return await spawnServer(dataPath, environment);
+      const server = await spawnServer(dataPath, environment);
+      activeServer = server;
+      return server;
     } catch (error) {
       last = error;
       const busy = `${error.message}`.includes('EADDRINUSE');
@@ -323,13 +455,14 @@ const startCallServer = async (t) => {
   return server;
 };
 
-const launch = async (t, flags, env = null) => {
-  const extra = flags ?? [];
+const openChrome = async (extra, env) => {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-chrome-'));
   const chromeArgs = [
     '--headless=new',
     '--no-sandbox',
+    '--disable-dev-shm-usage',
     '--disable-gpu',
+    '--no-proxy-server',
     '--no-first-run',
     '--no-default-browser-check',
     '--remote-debugging-port=0',
@@ -337,42 +470,61 @@ const launch = async (t, flags, env = null) => {
   ];
   const args = chromeArgs.concat(extra, 'about:blank');
   const stdio = ['ignore', 'ignore', 'pipe'];
-  const options = { stdio };
-  if (env) options.env = { ...process.env, ...env };
+  const chromeEnv = { ...process.env, ...env };
+  delete chromeEnv.DBUS_SESSION_BUS_ADDRESS;
+  delete chromeEnv.NODE_TEST_CONTEXT;
+  const options = { stdio, env: chromeEnv };
   const chrome = spawn(CHROME, args, options);
   const stderr = { text: '' };
-  const readStderr = () => stderr.text;
   chrome.stderr.on('data', (chunk) => {
     stderr.text += chunk.toString();
   });
   const ended = () => chrome.exitCode !== null || chrome.signalCode !== null;
-  const stopChrome = async () => {
+  const stop = async () => {
     if (ended()) return;
     chrome.kill();
     await Promise.race([once(chrome, 'exit'), delay(2000)]);
     if (!ended()) chrome.kill('SIGKILL');
   };
-  t.after(async () => {
-    await stopChrome();
-    const remove = { recursive: true, force: true, maxRetries: 5 };
-    await fs.rm(profile, remove);
-  });
   const file = path.join(profile, 'DevToolsActivePort');
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const data = await fs.readFile(file, 'utf8').catch(() => '');
-    const lines = data.trim().split('\n');
-    if (lines.length === 2) {
-      const socket = new WebSocket(`ws://127.0.0.1:${lines[0]}${lines[1]}`);
+  const logged = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/\S+)/;
+  const deadline = Date.now() + CHROME_START_MS;
+  while (Date.now() < deadline) {
+    const found = stderr.text.match(logged);
+    let url = found ? found[1] : '';
+    if (!url) {
+      const data = await fs.readFile(file, 'utf8').catch(() => '');
+      const lines = data.trim().split('\n');
+      if (lines.length >= 2 && lines[0] && lines[1]) {
+        url = `ws://127.0.0.1:${lines[0]}${lines[1]}`;
+      }
+    }
+    if (url) {
+      const socket = new WebSocket(url);
       await once(socket, 'open');
       const browser = new BrowserProtocol(socket);
-      browser.stderrText = readStderr;
-      browser.stopChrome = stopChrome;
-      t.after(() => browser.close());
-      return browser;
+      browser.stderrText = () => stderr.text;
+      browser.stopChrome = stop;
+      return { browser, stop, profile };
     }
-    await delay(100);
+    if (ended()) break;
+    await delay(40);
   }
-  throw new Error('Chrome did not start');
+  await stop();
+  await fs.rm(profile, { recursive: true, force: true });
+  throw new Error(`Chrome did not start\n${stderr.text}`);
+};
+
+const launch = async (t, flags, env = null) => {
+  const extra = flags ?? [];
+  const opened = await openChrome(extra, env);
+  t.after(async () => {
+    await opened.stop();
+    const remove = { recursive: true, force: true, maxRetries: 5 };
+    await fs.rm(opened.profile, remove);
+  });
+  t.after(() => opened.browser.close());
+  return opened.browser;
 };
 
 const readServer = async () => {
@@ -397,14 +549,122 @@ const readServer = async () => {
 
 const run = (browser, session, body) => browser.evaluate(session, script(body));
 
+const FATAL = new RegExp(
+  [
+    'Failed to fetch dynamically imported module',
+    'chrome-error://',
+    'Failed to register a ServiceWorker',
+    'Service worker setup failed',
+    'SyntaxError',
+    'Asset /\\S+ (failed|returned)',
+  ].join('|'),
+);
+
+const observed = new WeakMap();
+
+const observe = async (browser, session) => {
+  let sessions = observed.get(browser);
+  if (!sessions) {
+    sessions = new Set();
+    observed.set(browser, sessions);
+  }
+  if (sessions.has(session)) return;
+  sessions.add(session);
+  await browser.request('Runtime.enable', {}, session).catch(() => {});
+  await browser.request('Network.enable', {}, session).catch(() => {});
+  await browser.request('Log.enable', {}, session).catch(() => {});
+};
+
+const tail = (text, count = 20) => {
+  const lines = `${text}`.trim().split('\n');
+  return lines.slice(-count).join('\n');
+};
+
+const fatalLine = (browser) => {
+  const lines = browser.errors.concat(browser.logs, browser.network);
+  return lines.find((line) => FATAL.test(line)) ?? '';
+};
+
+const snapshotOf = async (browser, session) => {
+  const expression = `(async () => {
+    const output = document.querySelector('#output');
+    const text = output ? output.textContent.slice(-400) : '';
+    const base = {
+      href: location.href,
+      state: document.readyState,
+      defined: Boolean(customElements.get('xxii-app')),
+      messages: Boolean(document.querySelector('#chat-messages')),
+      controller: Boolean(navigator.serviceWorker?.controller),
+      output: text,
+    };
+    try {
+      const loaded = await import('/domain.js');
+      const { app } = loaded;
+      return {
+        ...base,
+        connected: app.connected,
+        api: Boolean(app.api),
+        peer: app.mesh.peers.has(app.peerId),
+      };
+    } catch (error) {
+      return { ...base, importError: error.message };
+    }
+  })()`;
+  return browser.evaluate(session, expression).catch((error) => error.message);
+};
+
+const pageFault = async (browser, session) => {
+  const expression = `document.querySelector('#output')?.textContent ?? ''`;
+  const text = await browser.evaluate(session, expression).catch(() => '');
+  return FATAL.test(text) ? text : '';
+};
+
+const faultOf = async (browser, session, failure) => {
+  const logged = fatalLine(browser);
+  if (logged) return logged;
+  if (FATAL.test(failure)) return failure;
+  return pageFault(browser, session);
+};
+
+const diagnosis = async (browser, session, reason) => {
+  const snapshot = await snapshotOf(browser, session);
+  const output = typeof snapshot === 'object' ? snapshot.output : '';
+  const logged = FATAL.test(output) ? output : '';
+  const server = activeServer?.xxiiLog?.() ?? '';
+  const chrome = browser.stderrText?.() ?? '';
+  const requests = browser.network.slice(-5).join(' | ');
+  const parts = [
+    reason,
+    logged && `Failure: ${tail(logged, 8)}`,
+    `Page: ${JSON.stringify(snapshot)}`,
+    requests && `Network: ${requests}`,
+    server && `Server:\n${tail(server)}`,
+    chrome && `Chrome:\n${tail(chrome, 12)}`,
+  ];
+  return parts.filter(Boolean).join('\n');
+};
+
+const settled = async (browser, session, body) => {
+  try {
+    const value = await run(browser, session, body);
+    return value ? '' : 'condition returned false';
+  } catch (error) {
+    return error.message;
+  }
+};
+
 const wait = async (browser, session, body, timeoutMs = 15000) => {
+  await observe(browser, session);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const isReady = await run(browser, session, body).catch(() => false);
-    if (isReady) return;
+    const failure = await settled(browser, session, body);
+    const fatal = await faultOf(browser, session, failure);
+    if (fatal) throw new Error(await diagnosis(browser, session, fatal));
+    if (!failure) return;
     await delay(100);
   }
-  throw new Error(`Browser condition timed out: ${body}`);
+  const detail = await diagnosis(browser, session, `timed out: ${body}`);
+  throw new Error(`Browser condition timed out: ${detail}`);
 };
 
 const nickScript = (nick) =>
@@ -528,17 +788,19 @@ const front = (browser, session) => bringToFront(browser, session, true);
 const waitUntil = async (browser, session, body, options = {}) => {
   const { timeoutMs = 15000, front = false, render = false } = options;
   const deadline = Date.now() + timeoutMs;
+  await observe(browser, session);
   while (Date.now() < deadline) {
     if (front) await bringToFront(browser, session, render);
-    const ready = await run(browser, session, body).catch(() => false);
-    if (ready) return;
+    const failure = await settled(browser, session, body);
+    const fatal = await faultOf(browser, session, failure);
+    if (fatal) throw new Error(await diagnosis(browser, session, fatal));
+    if (!failure) return;
     await delay(100);
   }
   if (front) await bringToFront(browser, session, render);
   const detail = await detailOf(browser, session, body);
-  const errors = browser.errors.slice(-3).join(' | ');
-  const message = [detail || 'condition was false', errors].join(' ').trim();
-  throw new Error(`Browser condition timed out: ${message}`);
+  const reason = `timed out: ${detail || body}`;
+  throw new Error(await diagnosis(browser, session, reason));
 };
 
 const waitFront = (browser, session, body, timeoutMs = 15000) =>
@@ -613,8 +875,22 @@ const readReserved = () => {
   return [Number(lines[0]), Number(lines[1])];
 };
 
+const reserveOwned = () => {
+  acquireLock();
+  try {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const ports = readReserved();
+      if (rememberPorts(ports)) return ports;
+    }
+    throw new Error('No free port');
+  } finally {
+    releaseLock();
+  }
+};
+
 if (process.argv.includes(RESERVE_FLAG)) {
-  reservePair()
+  const excluded = liveEntries().flatMap((entry) => entry.ports);
+  reservePair(excluded)
     .then((ports) => {
       process.stdout.write(`${ports[0]}\n${ports[1]}\n`);
     })
@@ -628,10 +904,17 @@ if (process.argv.includes(RESERVE_FLAG)) {
     process.exitCode = 1;
   });
 } else {
-  const reserved = readReserved();
+  const reserved = reserveOwned();
   apiPort = reserved[0];
   icePort = reserved[1];
   ORIGIN = `http://127.0.0.1:${apiPort}`;
+  process.on('exit', () => {
+    try {
+      releaseClaim();
+    } catch {
+      return;
+    }
+  });
 }
 
 module.exports = {
