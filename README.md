@@ -149,10 +149,11 @@ sync. Terminal-like UI follows the
   bookmark it, or open **Collections > Saved Messages** to write a private
   note. Bookmarks and notes are kept in this browser.
 - Use the microphone or circle in the composer to record a voice or video
-  message up to 60 seconds. Stop to preview it, then use the recording and
-  send it from the composer. Voice messages play inline with a waveform and
-  playback speed. Circular video messages show their first frame inline.
-  Tap the video to play or pause it.
+  message up to 60 seconds. Use the same button again to stop and attach the
+  recording. Use **×** to remove it before sending. Voice messages play
+  inline with a waveform and playback speed. Attached videos and circular
+  messages have inline playback, seek, stop, mute, and download controls
+  in the composer and chat history.
 - Use **Follow thread** in a message's menu to track replies in
   **Collections > Followed threads**. Type a contact's nickname with `#`
   or choose the contact from the **#** button in the composer. The reply

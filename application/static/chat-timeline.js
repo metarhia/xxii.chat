@@ -10,6 +10,7 @@ import {
   emit,
   element,
   resizeInput,
+  button,
 } from './view.js';
 import { isAvatar, isDeleted, isPost, REACTIONS } from './chat.js';
 import { isNote } from './chat-media.js';
@@ -317,14 +318,6 @@ fileTemplate.innerHTML = `
   <span class="file-name"></span>
   <span class="file-size"></span>
   <button
-    class="link-btn video-library-btn"
-    type="button"
-    data-action="save-video"
-    title="Save video to Recordings"
-  >
-    save video
-  </button>
-  <button
     class="download-btn"
     data-action="download"
     title="Download"
@@ -617,24 +610,29 @@ class ChatTimeline extends globalThis.HTMLElement {
   }
 
   #createFile(file) {
-    const load = () => this.#renderers.loadFile(file);
+    const load = (signal) => this.#renderers.loadFile(file, signal);
     const transcript = this.#renderers.transcriptOf(file, async () => {
       const blob = await load();
       return blob && new Blob([blob], { type: file.mime });
     });
-    if (isNote(file)) {
-      const note = this.#renderers.createNote(file, load);
-      if (transcript) note.append(transcript.toggle, transcript.output);
-      return note;
+    const video = isVideoFile(file);
+    if (video || isNote(file)) {
+      let save;
+      if (video && file.presentation !== 'circle') {
+        save = button('');
+        save.append(createIcon('save'));
+        save.title = 'Save video to Recordings';
+        save.setAttribute('aria-label', save.title);
+        save.dataset.action = 'save-video';
+        save.dataset.file = file.id;
+      }
+      return this.#renderers.createNote(file, load, { save, transcript });
     }
     const element = cloneTemplate(fileTemplate, '.file');
     element.title = file.name;
     element.querySelector('.file-name').textContent = file.name;
     element.querySelector('.file-size').textContent = formatSize(file.size);
     element.querySelector('.download-btn').dataset.file = file.id;
-    const save = element.querySelector('[data-action="save-video"]');
-    if (isVideoFile(file)) save.dataset.file = file.id;
-    else save.remove();
     if (!transcript) return element;
     element.append(transcript.toggle);
     return withTranscript(element, transcript.output);

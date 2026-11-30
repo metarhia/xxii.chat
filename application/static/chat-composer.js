@@ -8,6 +8,7 @@ import {
   transcriptLanguagePicker,
 } from './speech-controls.js';
 import { withTranscript } from './speech-controls.js';
+import { isVideoFile } from './video-library.js';
 import {
   button,
   cloneTemplate,
@@ -175,6 +176,15 @@ const bindSendKey = (input, accepts, submit, signal) => {
   );
 };
 
+const removeNoteButton = (index, label) => {
+  const remove = button('×');
+  remove.classList.add('remove-file');
+  remove.dataset.index = index;
+  remove.title = label;
+  remove.setAttribute('aria-label', label);
+  return remove;
+};
+
 class ChatComposer extends globalThis.HTMLElement {
   #controls = null;
   #pending = null;
@@ -282,13 +292,20 @@ class ChatComposer extends globalThis.HTMLElement {
       if (note?.data.presentation === 'voice') {
         return this.#createPendingVoice(file, index, note);
       }
+      const transcript = this.#pending.transcriptOf(file, () => file);
+      const circle = note?.data.presentation === 'circle';
+      if (circle || isVideoFile(file)) {
+        const row = element('div', 'pending-video');
+        const player = this.#pending.createVideo(file, circle, transcript);
+        row.append(player, removeNoteButton(index, 'Remove video attachment'));
+        return row;
+      }
       const row = cloneTemplate(pendingFileTemplate, '.pending-file');
       row.title = file.name;
       row.querySelector('.file-name').textContent = file.name;
       row.querySelector('.file-size').textContent = formatSize(file.size);
       const remove = row.querySelector('.remove-file');
       remove.dataset.index = index;
-      const transcript = this.#pending.transcriptOf(file, () => file);
       if (!transcript) return row;
       remove.before(transcript.toggle);
       return withTranscript(row, transcript.output);
@@ -314,11 +331,7 @@ class ChatComposer extends globalThis.HTMLElement {
     const audioLabel = element('span', asText ? '' : 'current', 'Audio');
     const textLabel = element('span', asText ? 'current' : '', 'Text');
     format.append(audioLabel, element('span', '', '/'), textLabel);
-    const remove = button('×');
-    remove.classList.add('remove-file');
-    remove.dataset.index = index;
-    remove.title = 'Remove voice recording';
-    remove.setAttribute('aria-label', remove.title);
+    const remove = removeNoteButton(index, 'Remove voice recording');
     tools.append(format, remove);
     const status = element('span', 'pending-voice-status muted');
     status.setAttribute('role', 'status');

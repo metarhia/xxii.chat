@@ -2,8 +2,9 @@ import { MAX_FILE_SIZE } from './chat.js';
 import { durationBytesOf, durationSlotOf } from './recording-webm.js';
 import { createIcon } from './icons.js';
 import { openInline } from './collection-dialog.js';
-import { button, element } from './view.js';
+import { button, element, formatSize } from './view.js';
 import { timeText } from './recording-files.js';
+import { isVideoFile } from './video-library.js';
 import { Menu } from './overlays.js';
 import { audioLanguageStatus, transcribe, canTranscribe } from './speech.js';
 import { preferredSpeechLanguages } from './speech.js';
@@ -18,12 +19,18 @@ const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const PERCENT = 100;
 const SECOND_MS = 1000;
 const METADATA_TIMEOUT = 10000;
+const VIDEO_LIMIT = 12;
+
+const mediaUrl = (blob, mime) =>
+  URL.createObjectURL(
+    blob.type === mime ? blob : blob.slice(0, blob.size, mime),
+  );
 
 const audioDuration = (blob, type, signal) =>
   new Promise((resolve) => {
     if (signal.aborted) return void resolve(0);
     const audio = element('audio');
-    const url = URL.createObjectURL(new Blob([blob], { type }));
+    const url = mediaUrl(blob, type);
     const timeout = AbortSignal.timeout(METADATA_TIMEOUT);
     const pending = AbortSignal.any([signal, timeout]);
     const finish = () => {
@@ -89,8 +96,6 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
   let recorder;
   let clock;
   let release = () => {};
-  let url;
-  let file;
   let size = 0;
   let closed = false;
   let tooLarge = false;
@@ -120,25 +125,13 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
     status.setAttribute('role', 'status');
     const time = element('span', 'voice-capture-time');
     time.setAttribute('aria-hidden', 'true');
-    const stop = preview ? button('Stop') : null;
     const stopRecording = () => {
       if (recorder?.state !== 'recording') return;
-      if (stop && document.activeElement === stop) {
-        body.focus({ preventScroll: true });
-      }
       ended = Date.now();
       clearInterval(clock);
       recorder.stop();
-      status.textContent = voice ? 'Adding recording…' : 'Preparing preview…';
-      if (stop) stop.disabled = true;
+      status.textContent = 'Adding recording…';
     };
-    const attach = () => {
-      if (!file) return;
-      close();
-      const data = { presentation: kind, waveform: peaksOf(samples) };
-      accept(file, data);
-    };
-    const use = preview ? button('Attach recording', attach) : null;
     const label = trigger.title;
     const click = trigger.onclick;
     const icon = [...trigger.childNodes];
@@ -147,34 +140,17 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
       trigger.setAttribute('aria-label', value);
     };
     const fail = (message) => {
-      if (voice) {
-        close(true);
-        notice(message);
-      } else {
-        status.textContent = message;
-        stop.disabled = true;
-      }
+      close(true);
+      notice(message);
     };
-    body.append(status);
-    if (preview) {
-      const controls = element('div', 'collection-toolbar');
-      stop.onclick = stopRecording;
-      stop.disabled = true;
-      use.className = 'send';
-      use.hidden = true;
-      const cancel = button('Cancel', () => close(true));
-      cancel.setAttribute('aria-label', 'Cancel recording');
-      controls.append(stop, use, cancel);
-      body.append(preview, controls);
-    } else {
-      body.append(time);
-      setLabel('Cancel microphone request');
-      trigger.onclick = (event) => {
-        event.preventDefault();
-        if (!recorder) close(true);
-        else stopRecording();
-      };
-    }
+    body.append(status, time);
+    if (preview) body.append(preview);
+    setLabel(voice ? 'Cancel microphone request' : 'Cancel camera request');
+    trigger.onclick = (event) => {
+      event.preventDefault();
+      if (!recorder) close(true);
+      else stopRecording();
+    };
     const start = async () => {
       const detection = language === '' ? audioLanguageStatus() : null;
       const mime = FORMATS[kind].find((type) =>
@@ -219,7 +195,6 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
         speech?.stop();
         clean();
         if (closed || failed) return;
-        if (stop) stop.hidden = true;
         if (tooLarge || size === 0) {
           const message = tooLarge
             ? 'Recording exceeded 10 MB'
@@ -238,43 +213,30 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
           }
         }
         if (closed) return;
-        file = new File(chunks, `${title}.${extensionOf(type)}`, { type });
-        if (!preview) {
-          const duration = elapsed / SECOND_MS;
-          if (detect) {
-            transcription = transcribe(file, { duration, signal }).then(
-              transcriptResult,
-              transcriptFailure,
-            );
-          } else if (language === '' && transcription && canTranscribe()) {
-            transcription = transcription.then((result) => {
-              if (!result.retryLanguage) return result;
-              return transcribe(file, {
-                duration,
-                skipLanguage: recognitionLanguage,
-                signal,
-              }).then(transcriptResult, transcriptFailure);
-            });
-          }
-          attached = true;
-          close();
-          const data = { presentation: kind, waveform: peaksOf(samples) };
-          accept(file, data, transcription, speechController);
-          return;
+        const name = `${title}.${extensionOf(type)}`;
+        const file = new File(chunks, name, { type });
+        const duration = elapsed / SECOND_MS;
+        if (detect) {
+          transcription = transcribe(file, { duration, signal }).then(
+            transcriptResult,
+            transcriptFailure,
+          );
+        } else if (language === '' && transcription && canTranscribe()) {
+          transcription = transcription.then((result) => {
+            if (!result.retryLanguage) return result;
+            return transcribe(file, {
+              duration,
+              skipLanguage: recognitionLanguage,
+              signal,
+            }).then(transcriptResult, transcriptFailure);
+          });
         }
-        url = URL.createObjectURL(file);
-        preview.srcObject = null;
-        preview.src = url;
-        preview.muted = false;
-        preview.controls = true;
-        preview.hidden = false;
-        status.textContent = 'Preview your recording';
-        use.hidden = false;
-        if (body.contains(document.activeElement)) {
-          use.focus({ preventScroll: true });
-        }
+        attached = true;
+        close();
+        const data = { presentation: kind, waveform: peaksOf(samples) };
+        accept(file, data, transcription, speechController);
       };
-      if (kind === 'voice') {
+      if (voice) {
         try {
           release = waveform(stream, samples);
         } catch {
@@ -294,19 +256,14 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
           transcription = Promise.resolve(transcriptFailure(error));
         }
       }
-      if (voice) {
-        setLabel('Stop recording');
-        trigger.replaceChildren(createIcon('stop'));
-      } else {
-        stop.disabled = false;
-      }
+      setLabel(voice ? 'Stop recording' : 'Stop video recording');
+      trigger.replaceChildren(createIcon('stop'));
       started = Date.now();
       status.textContent = 'Recording';
       time.textContent = '00:00';
       clock = setInterval(() => {
         const elapsed = Date.now() - started;
-        if (voice) time.textContent = timeText(elapsed);
-        else status.textContent = `Recording · ${Math.floor(elapsed / 1000)}s`;
+        time.textContent = timeText(elapsed);
         if (elapsed >= 60000) stopRecording();
       }, 250);
     };
@@ -323,17 +280,14 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
       if (preview) {
         preview.pause();
         preview.srcObject = null;
-        preview.removeAttribute('src');
-      } else {
-        trigger.onclick = click;
-        trigger.replaceChildren(...icon);
-        setLabel(label);
       }
-      if (url) URL.revokeObjectURL(url);
+      trigger.onclick = click;
+      trigger.replaceChildren(...icon);
+      setLabel(label);
     };
   };
   const close = openInline(host, title, build, trigger);
-  if (kind === 'voice') trigger.focus({ preventScroll: true });
+  trigger.focus({ preventScroll: true });
   return close;
 };
 
@@ -343,17 +297,18 @@ const isNote = ({ presentation, mime }) =>
 
 const VOICE_TAG = 'xxii-voice-note';
 const CIRCLE_TAG = 'xxii-circle-note';
+const VIDEO_TAG = 'xxii-video-attachment';
+const NOTES = [VOICE_TAG, CIRCLE_TAG, VIDEO_TAG].join(', ');
 
 const registerNotes = () => {
   const registry = globalThis.customElements;
   if (!registry || registry.get(VOICE_TAG)) return;
 
-  class CircleNote extends globalThis.HTMLElement {
-    #token = 0;
-    #timer = 0;
+  class VideoAttachment extends globalThis.HTMLElement {
     #url = '';
     #player = null;
     #status = null;
+    #download = null;
     #hooks = null;
 
     connectedCallback() {
@@ -371,99 +326,175 @@ const registerNotes = () => {
       return this.#player;
     }
 
-    get token() {
-      return this.#token;
-    }
-
     get url() {
       return this.#url;
     }
 
     waitForFile() {
-      if (this.#status) this.#status.textContent = 'Waiting for video…';
+      this.#status.hidden = false;
+      this.#status.textContent = 'Waiting for video…';
     }
 
     retain(url) {
-      if (this.#url) URL.revokeObjectURL(this.#url);
       this.#url = url;
       this.#player.src = url;
-    }
-
-    schedule(delay, run) {
-      clearTimeout(this.#timer);
-      this.#timer = setTimeout(run, delay);
-    }
-
-    cancel() {
-      clearTimeout(this.#timer);
-      this.#timer = 0;
+      this.#download.href = url;
     }
 
     release() {
-      this.#token++;
-      clearTimeout(this.#timer);
-      this.#timer = 0;
-      const player = this.#player;
-      if (player) {
-        player.pause();
-        player.removeAttribute('src');
-        player.load();
-      }
-      if (this.#url) {
-        URL.revokeObjectURL(this.#url);
-        this.#url = '';
-      }
       this.#hooks?.detach();
     }
 
-    configure(file, startPlayback, hooks) {
+    unload() {
+      if (!this.#url) return;
+      const url = this.#url;
+      this.#url = '';
+      const player = this.#player;
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
+      this.#download.removeAttribute('href');
+      URL.revokeObjectURL(url);
+    }
+
+    configure(file, hooks, { save, transcript }) {
       if (this.#player) return;
       this.#hooks = hooks;
-      this.className = 'circle-note';
-      const frame = element('div', 'circle-frame');
+      const circle = file.presentation === 'circle';
+      this.className = 'video-attachment';
+      const frame = element('div', 'video-attachment-frame');
       const player = element('video');
       player.playsInline = true;
-      player.preload = 'auto';
+      player.preload = 'metadata';
       player.setAttribute('aria-label', file.name);
       const status = element('span', 'muted', 'Loading video…');
       status.setAttribute('role', 'status');
-      const play = button('', () => {
+      const play = button('', async () => {
         if (!player.paused) return void player.pause();
-        startPlayback(player);
-        player.play().catch(() => {
+        if (!this.#url) await hooks.load();
+        if (!this.#url || !this.isConnected) return;
+        hooks.play();
+        const url = this.#url;
+        player.play().catch((error) => {
+          hooks.pause();
+          if (error.name === 'AbortError' || url !== this.#url) return;
           status.hidden = false;
           status.textContent = 'Could not play this video';
         });
       });
-      play.className = 'circle-toggle';
-      play.disabled = true;
+      play.classList.add('video-attachment-toggle');
+      player.onclick = () => {
+        play.focus({ preventScroll: true });
+        play.click();
+      };
       const paint = () => {
         const paused = player.paused;
         const label = paused ? 'Play video message' : 'Pause video message';
         play.setAttribute('aria-label', label);
         play.title = label;
         play.replaceChildren(createIcon(paused ? 'play' : 'pause'));
-        frame.classList.toggle('playing', !paused);
       };
       paint();
       player.onloadedmetadata = () => {
-        play.disabled = false;
-      };
-      player.onloadeddata = () => {
         status.hidden = true;
       };
       player.onerror = () => {
-        play.disabled = true;
+        if (!this.#url) return;
         status.hidden = false;
         status.textContent = 'Could not open this video';
       };
-      player.onplay = player.onpause = player.onended = paint;
-      frame.append(player, play);
-      this.append(frame, status);
+      player.onplay = paint;
+      player.onpause = player.onended = () => {
+        paint();
+        hooks.pause();
+      };
+      if (circle) {
+        this.classList.add('circle-note');
+        frame.classList.add('circle-frame');
+        play.classList.add('circle-toggle');
+      } else {
+        const info = element('div', 'video-attachment-info');
+        const name = element('span', 'file-name', file.name);
+        name.title = file.name;
+        info.append(name, element('span', 'file-size', formatSize(file.size)));
+        this.append(info);
+      }
+      frame.append(player);
+      const controls = this.#createControls(file, player, play);
+      if (save) controls.append(save);
+      if (transcript) controls.append(transcript.toggle);
+      this.append(frame, controls, status);
+      if (transcript) this.append(transcript.output);
       this.#player = player;
       this.#status = status;
     }
+
+    #createControls(file, player, play) {
+      const controls = element('div', 'video-attachment-controls');
+      const stop = button('');
+      stop.title = 'Stop video message';
+      stop.setAttribute('aria-label', stop.title);
+      stop.append(createIcon('stop'));
+      const progress = element('input');
+      progress.type = 'range';
+      progress.max = String(PERCENT);
+      progress.step = 'any';
+      progress.setAttribute('aria-label', 'Seek video message');
+      const paintTime = () => {
+        const { duration, currentTime, paused } = player;
+        const known = Number.isFinite(duration) && duration > 0;
+        stop.disabled = paused && currentTime === 0;
+        progress.disabled = !known;
+        progress.value = String(known ? (currentTime / duration) * PERCENT : 0);
+        const at = timeText(currentTime * SECOND_MS);
+        if (known) {
+          const total = timeText(duration * SECOND_MS);
+          progress.setAttribute('aria-valuetext', `${at} of ${total}`);
+        } else {
+          progress.removeAttribute('aria-valuetext');
+        }
+      };
+      stop.onclick = () => {
+        player.pause();
+        player.currentTime = 0;
+        paintTime();
+      };
+      progress.oninput = () => {
+        player.currentTime =
+          (Number(progress.value) / PERCENT) * player.duration;
+        paintTime();
+      };
+      for (const event of ['durationchange', 'timeupdate', 'play', 'pause']) {
+        player.addEventListener(event, paintTime);
+      }
+      paintTime();
+      const mute = button('', () => {
+        player.muted = !player.muted;
+      });
+      const paintMute = () => {
+        const label = player.muted
+          ? 'Unmute video message'
+          : 'Mute video message';
+        mute.title = label;
+        mute.setAttribute('aria-label', label);
+        mute.replaceChildren(
+          createIcon(player.muted ? 'speaker-off' : 'speaker'),
+        );
+      };
+      player.addEventListener('volumechange', paintMute);
+      paintMute();
+      const download = element('a', 'link-btn');
+      download.download = file.name;
+      download.title = 'Download video message';
+      download.setAttribute('aria-label', download.title);
+      download.append(createIcon('download'));
+      this.#download = download;
+      controls.append(play, progress, stop, mute, download);
+      return controls;
+    }
   }
+
+  class CircleNote extends VideoAttachment {}
 
   class VoiceNote extends globalThis.HTMLElement {
     #active = null;
@@ -550,7 +581,7 @@ const registerNotes = () => {
       };
       let pending;
       const loadBlob = () => {
-        pending ??= Promise.resolve(load(file)).finally(() => {
+        pending ??= Promise.resolve(load()).finally(() => {
           pending = null;
         });
         return pending;
@@ -588,9 +619,7 @@ const registerNotes = () => {
             if (!blob) {
               throw new Error('Waiting for the file');
             }
-            active.url = URL.createObjectURL(
-              new Blob([blob], { type: file.mime }),
-            );
+            active.url = mediaUrl(blob, file.mime);
             player.src = active.url;
           }
           await player.play();
@@ -652,6 +681,7 @@ const registerNotes = () => {
     }
   }
   registry.define(VOICE_TAG, VoiceNote);
+  registry.define(VIDEO_TAG, VideoAttachment);
   registry.define(CIRCLE_TAG, CircleNote);
 };
 
@@ -660,7 +690,8 @@ registerNotes();
 class ChatMedia {
   #active = null;
   #playing = null;
-  #circles = new Map();
+  #videos = new Map();
+  #prepared = new Set();
   #voices = new Map();
   #specs = new WeakMap();
   #speedMenu = null;
@@ -675,12 +706,13 @@ class ChatMedia {
           if (isIntersecting) this.loadVoiceDuration(voice);
           continue;
         }
-        const circle = this.#circles.get(target);
-        if (!circle) continue;
-        circle.visible = isIntersecting;
-        if (isIntersecting) this.loadCircle(circle);
-        else circle.view.cancel();
+        const video = this.#videos.get(target);
+        if (!video) continue;
+        video.visible = isIntersecting;
+        if (!isIntersecting && video !== this.#playing) this.#unload(video);
+        if (isIntersecting) video.attempted = false;
       }
+      this.#prepareVideos();
     },
     { rootMargin: '160px' },
   );
@@ -688,8 +720,10 @@ class ChatMedia {
   close() {
     this.#speedMenu?.close();
     this.#speedAnchor = null;
-    this.#playing?.pause();
+    const playing = this.#playing;
     this.#playing = null;
+    playing?.view.player.pause();
+    if (playing && !playing.visible) this.#unload(playing);
     const active = this.#active;
     this.#active = null;
     active?.stopPlayback();
@@ -697,7 +731,7 @@ class ChatMedia {
 
   forget(row) {
     if (this.#active && row.contains(this.#active)) this.close();
-    const notes = row.querySelectorAll('xxii-voice-note, xxii-circle-note');
+    const notes = row.querySelectorAll(NOTES);
     for (const box of notes) box.release();
   }
 
@@ -738,39 +772,42 @@ class ChatMedia {
     this.#observer.observe(box);
   }
 
-  #detachCircle(view) {
-    const player = view.player;
-    if (!player) return;
-    if (this.#circles.has(player)) {
-      this.#circles.delete(player);
-      this.#observer.unobserve(player);
-    }
-    view.cancel();
-    if (this.#playing === player) this.#playing = null;
+  #detachVideo(view) {
+    const video = this.#videos.get(view);
+    if (!video) return;
+    this.#videos.delete(view);
+    this.#observer.unobserve(view);
+    if (this.#playing === video) this.#playing = null;
+    this.#unload(video);
+    this.#prepareVideos();
   }
 
-  #attachCircle(view) {
-    const player = view.player;
+  #attachVideo(view) {
     const spec = this.#specs.get(view);
-    if (!player || !spec || view.url || this.#circles.has(player)) return;
-    this.#circles.set(player, {
+    if (!spec || this.#videos.has(view)) return;
+    this.#videos.set(view, {
+      ...spec,
       view,
-      player,
-      file: spec.file,
-      load: spec.load,
       visible: false,
-      loading: false,
+      attempted: false,
+      job: null,
     });
-    this.#observer.observe(player);
+    this.#observer.observe(view);
   }
 
   fileStored(checksum) {
     for (const voice of this.#voices.values()) {
       if (voice.file.checksum === checksum) this.loadVoiceDuration(voice);
     }
-    for (const circle of this.#circles.values()) {
-      if (circle.file.checksum === checksum) this.loadCircle(circle);
+    for (const video of this.#videos.values()) {
+      if (video.file.checksum === checksum) video.attempted = false;
     }
+    this.#prepareVideos();
+  }
+
+  refresh() {
+    for (const video of this.#videos.values()) video.attempted = false;
+    this.#prepareVideos();
   }
 
   async loadVoiceDuration(voice) {
@@ -827,63 +864,98 @@ class ChatMedia {
     });
   }
 
-  async loadCircle(circle) {
-    const { file, load, player, view } = circle;
-    if (!circle.visible || circle.loading || view.url) return;
-    if (!view.isConnected) return;
-    const token = view.token;
-    circle.loading = true;
-    try {
-      const blob = await load(file);
-      if (view.token !== token || !this.#circles.has(player)) return;
-      if (blob) {
-        const url = URL.createObjectURL(new Blob([blob], { type: file.mime }));
-        if (view.token !== token || !this.#circles.has(player)) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-        view.retain(url);
-        view.cancel();
-        this.#circles.delete(player);
-        this.#observer.unobserve(player);
-        return;
-      }
-      view.waitForFile();
-    } catch {
-      if (view.token === token && this.#circles.has(player)) view.waitForFile();
-    } finally {
-      const current = view.token === token && this.#circles.has(player);
-      if (current) circle.loading = false;
-      const pending = current && !view.url && circle.visible;
-      if (pending && view.isConnected) {
-        view.schedule(1800, () => {
-          const next = this.#circles.get(player);
-          if (next) this.loadCircle(next);
-        });
-      }
+  #unload(video) {
+    video.job?.controller.abort();
+    video.job = null;
+    this.#prepared.delete(video);
+    video.view.unload();
+  }
+
+  #prepareVideos() {
+    for (const video of this.#videos.values()) {
+      if (this.#prepared.size >= VIDEO_LIMIT) return;
+      if (video.visible && !video.attempted) this.#prepareVideo(video);
     }
   }
 
-  createCircle(file, load) {
-    const view = document.createElement(CIRCLE_TAG);
+  #prepareVideo(video) {
+    if (!video?.view.isConnected) return false;
+    if (video.view.url) return true;
+    if (video.job) return video.job.ready;
+    if (this.#prepared.size >= VIDEO_LIMIT) {
+      const stale = [...this.#prepared].find((item) => item !== this.#playing);
+      this.#unload(stale);
+    }
+    const controller = new AbortController();
+    const job = { controller, ready: null };
+    this.#prepared.add(video);
+    video.attempted = true;
+    video.job = job;
+    job.ready = this.#loadVideo(video, job);
+    return job.ready;
+  }
+
+  async #loadVideo(video, job) {
+    const { load, file, view } = video;
+    const { signal } = job.controller;
+    try {
+      const blob = await load(signal);
+      if (signal.aborted || !view.isConnected) return false;
+      if (blob) {
+        view.retain(mediaUrl(blob, file.mime));
+        return true;
+      }
+    } catch {
+      if (signal.aborted) return false;
+    } finally {
+      if (video.job === job) {
+        video.job = null;
+        if (!view.url) {
+          this.#prepared.delete(video);
+          this.#prepareVideos();
+        }
+      }
+    }
+    if (view.isConnected) view.waitForFile();
+    return false;
+  }
+
+  createVideo(file, load, actions, local = null) {
+    const tag = file.presentation === 'circle' ? CIRCLE_TAG : VIDEO_TAG;
+    const view = document.createElement(tag);
+    this.#specs.set(view, { file, load: local ? () => local : load });
     view.configure(
       file,
-      (player) => {
-        this.close();
-        this.#playing = player;
-      },
       {
-        attach: () => this.#attachCircle(view),
-        detach: () => this.#detachCircle(view),
+        attach: () => this.#attachVideo(view),
+        detach: () => this.#detachVideo(view),
+        load: () => this.#prepareVideo(this.#videos.get(view)),
+        play: () => {
+          this.close();
+          this.#playing = this.#videos.get(view);
+        },
+        pause: () => {
+          const video = this.#videos.get(view);
+          if (!video || this.#playing !== video || !view.player.paused) return;
+          this.#playing = null;
+          if (!video.visible) this.#unload(video);
+          this.#prepareVideos();
+        },
       },
+      actions,
     );
-    this.#specs.set(view, { file, load });
-    this.#attachCircle(view);
     return view;
   }
 
-  create(file, load) {
-    if (file.presentation === 'circle') return this.createCircle(file, load);
+  previewVideo(file, circle, transcript) {
+    const { name, type: mime, size } = file;
+    const presentation = circle ? 'circle' : undefined;
+    const info = { name, mime, size, presentation };
+    return this.createVideo(info, null, { transcript }, file);
+  }
+
+  create(file, load, actions = {}) {
+    if (isVideoFile(file)) return this.createVideo(file, load, actions);
     const box = document.createElement(VOICE_TAG);
     const voice = box.configure(file, load, {
       attach: () => this.#attachVoice(box),
@@ -896,7 +968,8 @@ class ChatMedia {
       showSpeedMenu: (anchor, player) => this.showSpeedMenu(anchor, player),
     });
     this.#specs.set(box, { file, load, settled: false, ...voice });
-    this.#attachVoice(box);
+    const { transcript } = actions;
+    if (transcript) box.append(transcript.toggle, transcript.output);
     return box;
   }
 }

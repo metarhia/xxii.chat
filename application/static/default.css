@@ -1416,9 +1416,20 @@ xxii-settings-nav {
 .remove-file {
   display: flex;
   flex: none;
-  padding: 2px;
   border-radius: 4px;
   color: var(--light);
+}
+
+.download-btn {
+  padding: 2px;
+}
+
+.remove-file {
+  width: 22px;
+  aspect-ratio: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
 }
 
 .download-btn:hover,
@@ -1688,8 +1699,25 @@ xxii-chat-composer {
   padding: 8px 12px 0;
 }
 
+.pending-files:has(.pending-video) {
+  max-height: min(48dvh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .pending-file {
   gap: 8px;
+}
+
+.pending-video {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.pending-video .remove-file {
+  margin-top: 4px;
 }
 
 .pending-voice {
@@ -1761,7 +1789,7 @@ xxii-chat-composer {
   color: var(--text);
 }
 
-#voice-note > svg {
+:is(#voice-note, #video-note) > svg {
   display: block;
   width: 16px;
   height: 16px;
@@ -3433,9 +3461,12 @@ xxii-chat-composer {
     min-height: 32px;
   }
 
-  .download-btn,
-  .remove-file {
+  .download-btn {
     padding: 8px;
+  }
+
+  .remove-file {
+    width: 34px;
   }
 
   .composer textarea,
@@ -6255,6 +6286,11 @@ select:not([multiple], [size]):dir(rtl) {
   display: none;
 }
 
+.pending-voice-tools > .remove-file {
+  width: 32px;
+  padding: 0;
+}
+
 .voice-note .note-speed {
   gap: 2px;
   min-width: 4em;
@@ -6284,15 +6320,47 @@ select:not([multiple], [size]):dir(rtl) {
 
 .circle-preview,
 .circle-note {
-  width: min(220px, 100%);
+  max-width: 220px;
+}
+
+.video-attachment {
+  display: block;
+  width: min(320px, 100%);
+  min-width: 0;
+  margin-block: 4px;
+}
+
+.video-attachment-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.video-attachment-frame {
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #000;
+}
+
+.video-attachment:focus-within .video-attachment-frame {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }
 
 .circle-preview,
 .circle-frame {
   aspect-ratio: 1;
   border-radius: 50%;
-  overflow: hidden;
   background: #000;
+}
+
+.video-attachment-frame video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .circle-preview,
@@ -6300,54 +6368,34 @@ select:not([multiple], [size]):dir(rtl) {
   object-fit: cover;
 }
 
-.circle-note {
-  display: block;
-  margin-block: 4px;
-}
-
-.circle-frame {
-  position: relative;
-}
-
-.circle-frame video {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.circle-toggle {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: #fff;
+.video-attachment:has(.video-attachment-toggle:enabled) video {
   cursor: pointer;
 }
 
-.circle-toggle:disabled {
-  visibility: hidden;
+.video-attachment-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
 }
 
-.circle-toggle:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: -4px;
+.video-attachment-controls > .link-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
 }
 
-.circle-toggle svg {
-  width: 42px;
-  height: 42px;
-  padding: 10px;
-  border-radius: 50%;
-  background: rgb(0 0 0 / 60%);
+.video-attachment-controls > a:not([href]) {
+  opacity: 0.4;
 }
 
-.circle-frame.playing:not(:hover) .circle-toggle:not(:focus-visible) svg {
-  opacity: 0;
+.video-attachment-controls input {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
 }
 
 .note-wave {

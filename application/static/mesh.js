@@ -4,6 +4,7 @@ import { Emitter } from './metautil.js';
 import { filesOf } from './chat.js';
 import { readFile, saveFile, localFiles, isFileLog } from './files.js';
 import { writeBlob, sendBlob, readBlob, SerialTask } from './files.js';
+import { withFileWork } from './files.js';
 
 const ICE = { iceServers: [] };
 const LOCK = 'xxii:mesh';
@@ -178,9 +179,11 @@ class PeerLink extends Emitter {
       await stream.terminate();
       throw new Error('File is not attached to any message');
     }
-    const blob = await stream.toBlob();
-    await saveFile(file, blob);
-    this.emit('file', file);
+    await withFileWork(async () => {
+      const blob = await stream.toBlob();
+      await saveFile(file, blob);
+      this.emit('file', file);
+    });
     return true;
   }
 

@@ -26,6 +26,62 @@ const statusIs = (text, root = 'dialog[open]') => `
   const status = document.querySelector(${q(`${root} [role=status]`)});
   return status?.textContent.includes(${q(text)});
 `;
+const readyVideo = (root) => `
+  const note = document.querySelector(${q(root)});
+  const video = note?.querySelector('video');
+  return video?.readyState > 0 && !note.querySelector('input').disabled;
+`;
+const checkVideo = async (tab, root) => {
+  await tab.wait(readyVideo(root));
+  const controls = await tab.run(`
+    const note = document.querySelector(${q(root)});
+    const video = note.querySelector('video');
+    const bar = note.querySelector('.video-attachment-controls');
+    const play = bar.querySelector('.circle-toggle');
+    const frame = note.querySelector('.circle-frame');
+    play.focus();
+    const { borderRadius, outlineStyle } = getComputedStyle(frame);
+    const download = bar.querySelector('a[download]');
+    const transcript = bar.querySelector('.speech-tool [data-icon=transcript]');
+    const blob = await (await fetch(download.href)).blob();
+    video.pause();
+    bar.querySelector('[aria-label="Mute video message"]').click();
+    const seek = bar.querySelector('input');
+    seek.value = 20;
+    seek.dispatchEvent(new Event('input'));
+    return { native: video.controls, download: blob.size > 0,
+      muted: video.muted, position: Math.round(100 * video.currentTime /
+        video.duration), round: borderRadius === '50%', outlineStyle,
+      first: play === bar.firstElementChild && play.nextElementSibling === seek,
+      transcript: Boolean(transcript) };
+  `);
+  assert.deepEqual(controls, {
+    native: false,
+    download: true,
+    muted: true,
+    position: 20,
+    round: true,
+    outlineStyle: 'solid',
+    first: true,
+    transcript: true,
+  });
+  await tab.run(`
+    const note = document.querySelector(${q(root)});
+    const video = note.querySelector('video');
+    const stop = note.querySelector('[aria-label="Stop video message"]');
+    stop.click();
+    await new Promise((resolve) => {
+      video.addEventListener('playing', () => {
+        stop.click();
+        resolve();
+      }, { once: true });
+      video.click();
+    });
+    if (!video.paused || video.currentTime !== 0) {
+      throw new Error('Stop did not reset playback');
+    }
+  `);
+};
 const retryLanguage = (root, language) => `
   const panel = document.querySelector(${q(`${root} .transcript-language`)});
   const select = panel.querySelector('select');
@@ -76,7 +132,12 @@ const open = async (browser, path = '/') => {
       if (await run(code).catch(() => false)) return;
       await delay(100);
     }
-    throw new Error(`Watch condition timed out: ${code}`);
+    const state = await run(`
+      return { href: location.href, title: document.title,
+        status: document.querySelector('[role=status]')?.textContent,
+        media: document.querySelector('video')?.error?.message };`);
+    const detail = JSON.stringify(state);
+    throw new Error(`Watch condition timed out: ${code}\n${detail}`);
   };
   return { sessionId, browserContextId, run, wait };
 };
@@ -150,6 +211,10 @@ test(
         await ada.run('document.querySelector("dialog[open]").close();');
         await browser.request('Page.navigate', { url }, lin.sessionId);
         await lin.wait(`return ${modal('Request contact')};`);
+        await ada.wait(
+          `return app.mesh.links.get(${q(linId)})?.connected;`,
+          30000,
+        );
         await lin.run(choose('Send request'));
         await ada.run(`app.selectDirect(${q(linId)});`);
         await ada.wait(
@@ -276,6 +341,8 @@ test(
       async () => {
         const inline = '#composer-media';
         const pressMic = () => ada.run('composerPart("#voice-note").click();');
+        const pressCamera = () =>
+          ada.run('composerPart("#video-note").click();');
         const toggleFormat = () =>
           ada.run(`document.querySelector('.pending-voice-format').click();`);
         await ada.run(`
@@ -361,13 +428,18 @@ test(
           }
           await delay(650);
           if (kind === 'circle') {
-            await ada.run(choose('Stop', inline));
-            await ada.wait(statusIs('Preview', inline));
-            await ada.run(choose('Attach recording', inline));
+            assert.deepEqual(
+              await ada.run(`
+                return [composerPart('#video-note').ariaLabel,
+                  chatComposer.mediaHost.querySelectorAll('button').length];
+              `),
+              ['Stop video recording', 0],
+            );
+            await pressCamera();
           } else {
             await pressMic();
-            await ada.wait('return app.pendingOf(app.chat).length === 1;');
           }
+          await ada.wait('return app.pendingOf(app.chat).length === 1;');
           const attached = await ada.run(`
             return !chatComposer.mediaHost.firstElementChild &&
               app.pendingOf(app.chat).length === 1;
@@ -435,6 +507,8 @@ test(
               'New Draft prefix',
             );
             await ada.run(`chatComposer.input.value = ''; app.saveDraft();`);
+          } else {
+            await checkVideo(ada, '.pending-video .circle-note');
           }
           await ada.run('await app.sendMessage();');
           if (kind === 'voice') {
@@ -489,7 +563,7 @@ test(
           } else {
             await lin.wait(`
               const player = document.querySelector('.circle-note video');
-              return player?.readyState >= 2 && player.videoWidth > 0;
+              return player?.readyState > 0 && player.videoWidth > 0;
             `);
             assert.equal(
               await lin.run(`
@@ -513,6 +587,7 @@ test(
             await lin.wait(
               'return !document.querySelector(".circle-note video").paused;',
             );
+            await checkVideo(lin, '.attachments .circle-note');
           }
           await lin.wait(
             `const media = document.querySelector('.${kind}-note ${selector}');
@@ -602,6 +677,13 @@ test(
             assert.ok(duration > 0);
           }
         }
+        await pressCamera();
+        await ada.wait(statusIs('Recording', inline));
+        await delay(300);
+        await pressCamera();
+        await ada.wait('return app.pendingOf(app.chat).length === 1;');
+        await ada.run(choose('×', '.pending-video'));
+        await ada.wait('return app.pendingOf(app.chat).length === 0;');
         await ada.run(`
           window.failVoiceRecognition = true;
           document.querySelector('#voice-note').click();
@@ -667,6 +749,53 @@ test(
             row.querySelector('.content')?.textContent === 'Edited draft text');
           return message && !message.querySelector('.attachments .voice-note');
         `);
+      },
+    );
+
+    await t.test(
+      'inline video URLs follow the viewport and reconnect safely',
+      async () => {
+        await browser.request('Page.bringToFront', {}, ada.sessionId);
+        await ada.run(`
+          const { ChatMedia } = await import('/chat-media.js');
+          const media = new ChatMedia();
+          const host = document.createElement('section');
+          host.id = 'media-stress';
+          host.style.cssText = 'position:fixed;inset:0;z-index:50;' +
+            'overflow:auto';
+          document.body.append(host);
+          const local = new File(['video'], 'test.mp4', { type: 'video/mp4' });
+          window.stressVideos = Array.from({ length: 240 }, () => {
+            const video = media.previewVideo(local, false);
+            host.append(video);
+            return video;
+          });
+          window.stressHost = host;
+        `);
+        for (const index of [0, 80, 160, 239]) {
+          await ada.run(`stressVideos[${index}].scrollIntoView();`);
+          await ada.wait(`return Boolean(stressVideos[${index}].url);`);
+          const active = await ada.run(`
+            return stressVideos.filter(({ url }) => url).length;`);
+          assert.ok(active <= 12, `${active} video URLs retained`);
+        }
+        const disconnected = await ada.run(`
+          const local = stressVideos.at(-1);
+          window.previousUrl = local.url;
+          local.remove();
+          return Boolean(previousUrl);
+        `);
+        assert.equal(disconnected, true);
+        await ada.wait(`return !stressVideos.at(-1).url;`);
+        await ada.run(`
+          const local = stressVideos.at(-1);
+          stressHost.append(local);
+          local.scrollIntoView();
+        `);
+        await ada.wait(`const { url } = stressVideos.at(-1);
+          return url && url !== previousUrl;`);
+        await ada.run('stressHost.remove();');
+        await ada.wait('return stressVideos.every(({ url }) => !url);');
       },
     );
 
@@ -747,7 +876,9 @@ test(
       const video = document.querySelector('#watch-player');
       await video.play();
     `);
-        await delay(250);
+        await viewer.wait(`
+          return document.querySelector('#watch-player').currentTime > 2;
+        `);
         await viewer.run(`
       document.querySelector('#watch-player').pause();
     `);
