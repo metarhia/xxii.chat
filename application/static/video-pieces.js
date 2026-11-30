@@ -2,8 +2,10 @@ import { MAX_DETAILS, detailsOf } from './video-metadata.js';
 import { hexOf, sha256Hex } from './hash.js';
 
 const PIECE_BYTES = 256 * 1024;
-const MAX_PIECES = 4096;
-const MAX_VIDEO_BYTES = PIECE_BYTES * MAX_PIECES;
+const MAX_VIDEO_GIB = 6;
+const MAX_VIDEO_BYTES = MAX_VIDEO_GIB * 1024 ** 3;
+const MAX_PIECES = MAX_VIDEO_BYTES / PIECE_BYTES;
+const HASH_BATCH = 32;
 const HASH = /^[0-9a-f]{64}$/;
 const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg'];
 const CACHE_DIR = 'shared-videos';
@@ -87,17 +89,24 @@ const describeVideo = async (
 ) => {
   const { size } = file;
   if (!size || size > MAX_VIDEO_BYTES) {
-    throw new Error('Share a video between 1 byte and 1 GB.');
+    throw new Error(`Share a video between 1 byte and ${MAX_VIDEO_GIB} GiB.`);
   }
   if (!VIDEO_TYPES.includes(mime)) {
     throw new Error('Share an MP4, WebM, MOV, or Ogg video.');
   }
   const name = title.trim().slice(0, 160) || 'Shared video';
   const hashes = [];
-  for (let offset = 0; offset < size; offset += PIECE_BYTES) {
+  const batchBytes = HASH_BATCH * PIECE_BYTES;
+  for (let offset = 0; offset < size; offset += batchBytes) {
     signal.throwIfAborted();
-    const end = Math.min(size, offset + PIECE_BYTES);
-    hashes.push(await sha256Hex(await file.slice(offset, end).arrayBuffer()));
+    const end = Math.min(size, offset + batchBytes);
+    const data = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+    const batch = [];
+    for (let at = 0; at < data.length; at += PIECE_BYTES) {
+      batch.push(sha256Hex(data.subarray(at, at + PIECE_BYTES)));
+    }
+    const digests = await Promise.all(batch);
+    hashes.push(...digests);
     progress(end / size);
   }
   signal.throwIfAborted();

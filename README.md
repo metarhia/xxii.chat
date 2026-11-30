@@ -496,6 +496,9 @@ Use **Import videos** to bring videos into Recordings. A card's menu shows
 track. **Attach to chat** adds the file to the current chat's composer for
 review and sending. Attachments use the existing 10 MB limit. A video in a
 chat can be downloaded or saved to the browser library with **save video**.
+In browsers with a file picker, **Link videos from disk** adds videos to
+Recordings while keeping the media in its original location. Deleting the
+library entry leaves the file on disk.
 
 Choose **Share video** from a recording's menu to copy an unlisted watch
 link. Anyone with the link can open the player without a chat account.
@@ -505,7 +508,8 @@ Keep a sharing or watch tab open to serve pieces. A viewer with a saved copy
 can reopen the link and share the video after the publisher leaves. Playback
 requires an online peer with the requested pieces. Select **Stop seeding
 here** to disconnect your own publishing tab. Each link supports up to 12
-peers and one video of up to 1 GB.
+peers and one video of up to 6 GiB. Total browser storage is limited by the
+browser’s site quota and available disk space.
 
 **Publish to chat or feed** in a recording's menu, or **Save and publish**
 in the editor, creates a video card with a title, poster and duration.

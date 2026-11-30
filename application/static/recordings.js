@@ -117,7 +117,10 @@ const storageText = (estimate = {}) => {
 const canChange = (meta) =>
   meta?.state === 'done' || meta?.state === 'interrupted';
 
-const missingPart = (entry) => `Part not found in ${entry.folder}.`;
+const missingPart = (entry) =>
+  entry.external
+    ? 'The linked video is missing.'
+    : `Part not found in ${entry.folder}.`;
 
 const partFileOf = async (entry, part, isCurrent) => {
   const folder = await folderHandle(undefined, entry.id);
@@ -126,11 +129,21 @@ const partFileOf = async (entry, part, isCurrent) => {
   const permission = await folderPermission(folder, 'read', isCurrent);
   if (!isCurrent()) return null;
   if (permission !== 'granted') {
+    if (entry.external) throw new Error('Allow access to the linked video.');
     throw new Error(`Allow access to ${entry.folder} to open this part.`);
   }
   try {
-    const handle = await folder.getFileHandle(part.name);
-    return await handle.getFile();
+    const handle = entry.external
+      ? folder
+      : await folder.getFileHandle(part.name);
+    const file = await handle.getFile();
+    if (entry.external) {
+      const { size, lastModified } = entry.segments[0];
+      if (file.size !== size || file.lastModified !== lastModified) {
+        throw new Error('This file changed on disk. Link it again.');
+      }
+    }
+    return file;
   } catch (error) {
     if (error.name === 'NotFoundError' || error.name === 'TypeMismatchError') {
       throw new Error(missingPart(entry));
@@ -274,6 +287,7 @@ class Recordings {
     this.playRequest = 0;
     this.revision = 0;
     this.isChanging = false;
+    this.importing = 0;
     this.cards = new WeakMap();
     this.parts = new Map();
     this.partRevision = 0;
@@ -289,6 +303,22 @@ class Recordings {
       const files = Array.from(picker.files);
       picker.value = '';
       if (files.length) this.importFiles(files, importer);
+    };
+    const linker = root.querySelector('#recordings-link');
+    linker.hidden =
+      !navigator.storage?.getDirectory ||
+      !globalThis.indexedDB ||
+      typeof globalThis.showOpenFilePicker !== 'function';
+    linker.onclick = async () => {
+      try {
+        const handles = await globalThis.showOpenFilePicker({
+          multiple: true,
+          startIn: 'videos',
+        });
+        await this.importFiles(handles, linker);
+      } catch (error) {
+        if (error.name !== 'AbortError') this.setStatus(error.message);
+      }
     };
     this.view.enableGestures();
     this.view.addEventListener('xxii-recording-action', ({ detail }) => {
@@ -580,16 +610,19 @@ class Recordings {
   async importFiles(files, button) {
     if (button.disabled) return;
     button.disabled = true;
+    this.importing++;
     const ids = [];
     const errors = [];
     const signal = new AbortController().signal;
     try {
-      for (const file of files) {
-        this.setStatus(`Importing ${file.name}…`);
+      for (const item of files) {
+        const disk = item.kind === 'file' ? item : null;
+        this.setStatus(`${disk ? 'Linking' : 'Importing'} ${item.name}…`);
         try {
-          ids.push(await importVideo(file, signal));
+          const file = disk ? await disk.getFile() : item;
+          ids.push(await importVideo(file, signal, {}, disk));
         } catch (error) {
-          errors.push(`${file.name}. ${error.message}`);
+          errors.push(`${item.name}. ${error.message}`);
         }
       }
       const shell = this.root.closest('xxii-app');
@@ -600,6 +633,7 @@ class Recordings {
         if (errors.length) this.setStatus(errors.join(' '));
       }
     } finally {
+      this.importing--;
       button.disabled = false;
     }
   }
@@ -1155,9 +1189,11 @@ class Recordings {
     if (this.isChanging) return;
     const { name } = labelsOf(entry);
     const isFolder = isFolderRecording(entry);
-    const message = isFolder
-      ? `Delete “${name}” from the library? Files stay in ${entry.folder}.`
-      : `Delete “${name}” from browser storage?`;
+    let message = `Delete “${name}” from browser storage?`;
+    if (isFolder) {
+      const location = entry.external ? 'on disk' : `in ${entry.folder}`;
+      message = `Delete “${name}” from the library? Files stay ${location}.`;
+    }
     if (!window.confirm(message)) return;
     const revision = this.revision;
     const removed = await this.change(entry, 'delete', async () => {

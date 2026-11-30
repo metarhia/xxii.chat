@@ -3950,7 +3950,7 @@ class ChatApplication extends Application {
       const file = await read();
       if (file.size > MAX_FILE_SIZE) {
         const size = `This file exceeds ${MAX_FILE_MB} MB.`;
-        const tip = 'Set a size limit in Edit to attach a smaller copy.';
+        const tip = 'Use Publish to chat or feed to share the full video.';
         const message = `${size} ${tip}`;
         this.showNotification(message, 'warning');
         return;
@@ -4694,6 +4694,8 @@ class ChatApplication extends Application {
       !this.callOpening &&
       !this.callSession &&
       !this.recordingsView.isOpen &&
+      !this.recordings?.importing &&
+      !this.recordings?.publishing.size &&
       !this.videoSaves?.size &&
       !this.editing &&
       draft === savedDraft &&

@@ -570,5 +570,60 @@ test(
     assert.match(sound.mime, /^audio\//);
     assert.equal(sound.width, 0);
     assert.equal(sound.audio, true);
+    await t.test(
+      'links and edits a disk video without copying it',
+      async () => {
+        await tab.run(`
+        const storage = await navigator.storage.getDirectory();
+        const dir = await storage.getDirectoryHandle('external', {create:true});
+        const name = 'Disk video.' + fixtureExtension;
+        const handle = await dir.getFileHandle(name, {create:true});
+        await videoFixture.stream().pipeTo(await handle.createWritable());
+        window.diskSource = handle;
+        window.showOpenFilePicker = async () => [handle];
+        const button = document.querySelector('#recordings-link');
+        button.click();
+      `);
+        await tab.wait(`
+        return [...document.querySelectorAll('.recording-title')]
+          .some((title) => title.textContent === 'Disk video');
+      `);
+        const id = await tab.run(`
+        return [...document.querySelectorAll('.recording-title')]
+          .find((title) => title.textContent === 'Disk video')
+          .closest('.recording-item').dataset.id;
+      `);
+        assert.deepEqual(
+          await tab.run(`
+        ${readEntries}
+        const dir = await recordings.getDirectoryHandle(${q(id)});
+        return (await Array.fromAsync(dir.keys())).sort();
+      `),
+          ['meta.json', 'poster.jpg'],
+        );
+        await choose(tab, id, 'edit');
+        await tab.wait(
+          `return !document.querySelector(${q(edit('body'))})?.hidden;`,
+        );
+        assert.equal(
+          await tab.run(`
+        return app.recordings.editor.parts[0].file.size === videoFixture.size;
+      `),
+          true,
+        );
+        await tab.run('await app.recordings.editor.waveformJob?.done;');
+        await click(tab, edit('close'));
+        await tab.wait('return !app.recordings.editor;');
+        await tab.run('window.confirm = () => true;');
+        await choose(tab, id, 'delete');
+        await tab.wait(`return !document.querySelector(${q(row(id))});`);
+        assert.equal(
+          await tab.run(`
+        return (await diskSource.getFile()).size === videoFixture.size;
+      `),
+          true,
+        );
+      },
+    );
   },
 );
