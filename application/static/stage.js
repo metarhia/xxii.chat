@@ -11,36 +11,37 @@ import { notificationClient } from './notifications.js';
 import { ViewHints } from './view-hints.js';
 import { CallRecording } from './call-record.js';
 import { Streaming } from './streaming.js';
+import { createSide } from './call-side.js';
 import { createRecordPanel } from './record-panel.js';
-import { createSide, createSideBar, createSideBody } from './call-side.js';
-import { createButton } from './record-panel.js';
-import { PHONE, optionOf, labeled, textOf } from './view.js';
-import { Studio, createStudioPanel, createStageLists } from './studio.js';
+import { createPrejoin } from './call-prejoin.js';
+import { createLobby } from './call-lobby.js';
+import { createCallScreen } from './call-view.js';
+import { createMini } from './mini-call.js';
+import { createPip } from './pip-call.js';
+import { createIncoming } from './incoming-call.js';
+import { createPeople } from './call-people.js';
+import { createKnocks } from './call-knocks.js';
+import { PHONE, textOf } from './view.js';
+import { Studio, createStudioPanel } from './studio.js';
 import { CALL_LAYOUTS, STRIP_POSITIONS } from './call-layout.js';
 import { tileId, callLayout } from './call-layout.js';
-import { createCallGrid } from './call-grid.js';
 import { createStageView } from './call-stage-view.js';
-import { createTile, streamOf, paintPerson } from './call-tile.js';
-import { createVideo, createAvatar } from './call-tile.js';
-import { REACTION_SHOW_MS, isReaction } from './call-hands.js';
-import { orderOf, rosterOf, createLimiter } from './call-hands.js';
+import { createTile, streamOf } from './call-tile.js';
+import { isReaction } from './call-hands.js';
+import { orderOf, createLimiter } from './call-hands.js';
 import { takeReaction, createAutoLower, stepAutoLower } from './call-hands.js';
 import { shortcutOf, isTalkKey, createTalk, stepTalk } from './call-keys.js';
-import { fillDevice } from './settings-call-fields.js';
 import { CallControls, createSharing } from './call-controls.js';
 import { pipSupported, PIP_MISSING } from './call-controls.js';
-import { createIconButton, paintIconToggle } from './call-controls.js';
-import { paintReaction, MIC_HINT, CAMERA_HINT } from './call-controls.js';
-import { REACT_HINT } from './call-controls.js';
 import { timeText } from './recording-files.js';
 import { DEFAULTS, createToast, addToast } from './call-settings.js';
-import { showsToast, toastText, TOAST_SHOW_MS } from './call-settings.js';
+import { showsToast, toastText } from './call-settings.js';
+import './call-status.js';
 import { read, ringGainOf } from './app-settings.js';
 import { TONE_HZ, audioContext, closeContext } from './ringtone.js';
 import { shapeBeat } from './ringtone.js';
 import { titleOf } from './call-settings.js';
 
-const SPEAKING_RING = '--speaking-ring';
 const LEAVE_RECORDING =
   'You are recording this call. Stop the recording and leave?';
 const LEAVE_LIVE = 'You are live. Stop the stream and leave?';
@@ -51,7 +52,6 @@ const leaveText = (isRecording, isLive) => {
   return isLive ? LEAVE_LIVE : LEAVE_RECORDING;
 };
 
-const LOBBY = 'waiting for an admin to let you in';
 const LOCKED = 'Call is locked';
 const FULL = 'Call is full';
 const ADMISSION = {
@@ -63,7 +63,6 @@ const RING_MS = 1600;
 const RING_PATTERN = [280, 120, 280, 920];
 const PIP_SIZE = { width: 360, height: 300 };
 const STOP_RECORDING = 'Stop the recording?';
-const MORE_BUTTON = '.call-controls [data-action="more"]';
 const STAGE_ONLY = ['fullscreen', 'layout', 'shortcuts'];
 
 const ACTIONS = {
@@ -137,15 +136,6 @@ const REMOTE_REQUEST = {
   stopScreen: (nick) => `${nick} stopped your screen`,
 };
 
-const POLICIES = ['open', 'link', 'approval'];
-
-const createField = (id, label, values = []) => {
-  const select = document.createElement('select');
-  select.id = id;
-  for (const value of values) select.append(optionOf(value, value));
-  return labeled(select, label);
-};
-
 const BLOCKED = ['locked', 'full'];
 
 const admissionOf = (preview, token) => {
@@ -160,97 +150,30 @@ const admissionOf = (preview, token) => {
   return { action, reason: '' };
 };
 
-const createPrejoin = (title, hasNick) => {
-  const section = document.createElement('section');
-  section.id = 'prejoin';
-  const preview = document.createElement('div');
-  preview.className = 'preview';
-  const level = document.createElement('div');
-  level.className = 'level';
-  const bar = document.createElement('div');
-  bar.className = 'level-bar';
-  level.append(bar);
-  const actions = document.createElement('div');
-  actions.className = 'prejoin-actions';
-  const micButton = createIconButton('mic', 'mic', 'Microphone', MIC_HINT);
-  const cameraButton = createIconButton(
-    'camera',
-    'camera',
-    'Camera',
-    CAMERA_HINT,
-  );
-  micButton.setAttribute('aria-pressed', 'true');
-  cameraButton.setAttribute('aria-pressed', 'true');
-  actions.append(micButton, cameraButton);
-  preview.append(createVideo(), createAvatar(), level, actions);
-  const side = document.createElement('div');
-  side.className = 'prejoin-side';
-  const heading = document.createElement('p');
-  heading.className = 'chat-title';
-  heading.textContent = title;
-  const note = document.createElement('p');
-  note.className = 'call-note hidden';
-  const nick = document.createElement('label');
-  nick.className = 'call-field nick-field';
-  nick.classList.toggle('hidden', hasNick);
-  const nickCaption = document.createElement('span');
-  nickCaption.textContent = 'nick';
-  const input = document.createElement('input');
-  input.id = 'prejoin-nick';
-  input.type = 'text';
-  input.maxLength = 32;
-  input.placeholder = 'your name';
-  nick.append(nickCaption, input);
-  const camera = createField('prejoin-camera', 'camera');
-  const mic = createField('prejoin-mic', 'mic');
-  const speaker = createField('prejoin-speaker', 'speaker');
-  speaker.classList.add('speaker-field');
-  side.append(heading, note, nick, camera, mic, speaker);
-  const footer = createSideBar(
-    createButton('join', 'join'),
-    createButton('cancel', 'cancel'),
-  );
-  section.append(preview, side, footer);
-  return section;
+const setCall = (root, mode) => {
+  if (!root) return;
+  if (typeof root.setCall === 'function') {
+    root.setCall(mode);
+    return;
+  }
+  if (mode) root.dataset.call = mode;
+  else root.removeAttribute('data-call');
 };
 
-const createLobby = () => {
-  const section = document.createElement('section');
-  section.id = 'lobby';
-  section.className = 'lobby';
-  const text = document.createElement('p');
-  text.textContent = LOBBY;
-  const body = createSideBody(text);
-  section.append(body, createSideBar(createButton('cancel', 'cancel')));
-  return section;
+const setSide = (root, name) => {
+  if (!root) return;
+  if (typeof root.setSide === 'function') {
+    root.setSide(name);
+    return;
+  }
+  if (name) root.dataset.side = name;
+  else root.removeAttribute('data-side');
 };
 
-const createHostControls = () => {
-  const box = document.createElement('div');
-  box.className = 'call-host hidden';
-  const policy = createField('call-policy', 'policy', POLICIES);
-  const muteAll = createButton('mute-all', 'Mute all');
-  const lock = createButton('lock', 'Lock');
-  const lower = createButton('lower-hands', 'Lower all hands');
-  box.append(muteAll, lower, lock, policy);
-  return box;
-};
-
-const createPeople = () => {
-  const aside = document.createElement('aside');
-  aside.className = 'call-people';
-  const lobby = document.createElement('div');
-  lobby.className = 'call-lobby hidden';
-  const roster = document.createElement('div');
-  roster.className = 'call-people-roster';
-  const copy = createButton('copy-link', 'copy link');
-  copy.classList.add('hidden');
-  const optOut = createButton('opt-out', 'opt out of recordings');
-  optOut.classList.add('people-opt-out');
-  optOut.setAttribute('aria-pressed', 'false');
-  const body = createSideBody(lobby, roster, createHostControls());
-  aside.append(body, createSideBar(copy, optOut));
-  return aside;
+const createCallSide = (hasStudio) => {
+  const panes = [createPeople(), createRecordPanel()];
+  if (hasStudio) panes.push(createStudioPanel());
+  return createSide(hasStudio, ...panes);
 };
 
 const isControl = (element) =>
@@ -261,118 +184,6 @@ const isBeside = (element) =>
 
 const isChatText = (element, isText) =>
   Boolean(element?.closest?.('#chat-view')) && isText(element);
-
-const createPrompt = () => {
-  const row = document.createElement('div');
-  row.className = 'call-prompt hidden';
-  const text = document.createElement('span');
-  row.append(text, createButton('accept-unmute', 'unmute'));
-  return row;
-};
-
-const createKnock = (item) => {
-  const toast = document.createElement('aside');
-  toast.className = 'knock';
-  toast.dataset.endpoint = item.endpoint;
-  const text = document.createElement('p');
-  const nick = item.nick || 'someone';
-  text.textContent = `${nick} wants to join`;
-  const actions = document.createElement('div');
-  actions.className = 'knock-actions';
-  const admit = createButton('admit', 'admit');
-  const deny = createButton('deny', 'deny');
-  actions.append(admit, deny);
-  toast.append(text, actions);
-  return toast;
-};
-
-const createCall = (title, bar) => {
-  const section = document.createElement('section');
-  section.id = 'call-view';
-  const topbar = document.createElement('header');
-  topbar.className = 'call-topbar';
-  const back = createButton('back', '‹');
-  back.setAttribute('aria-label', 'back');
-  const heading = document.createElement('span');
-  heading.className = 'chat-title';
-  heading.textContent = title;
-  const duration = document.createElement('span');
-  duration.className = 'call-duration';
-  duration.setAttribute('aria-hidden', 'true');
-  const recording = createButton('record-panel', '');
-  recording.className = 'call-recording hidden';
-  recording.title = 'Recording options';
-  const live = document.createElement('span');
-  live.className = 'call-live hidden';
-  const backstage = document.createElement('span');
-  backstage.className = 'call-backstage';
-  backstage.textContent = 'backstage';
-  backstage.hidden = true;
-  const optOut = createButton('opt-out', 'opt out');
-  optOut.classList.add('call-opt-out', 'hidden');
-  optOut.setAttribute('aria-pressed', 'false');
-  topbar.append(
-    back,
-    heading,
-    duration,
-    recording,
-    live,
-    backstage,
-    optOut,
-    createSharing(),
-  );
-  const grid = createCallGrid();
-  const note = document.createElement('p');
-  note.className = 'call-note hidden';
-  note.setAttribute('role', 'status');
-  section.append(topbar, note, createPrompt(), grid, bar);
-  return section;
-};
-
-const createCallSide = (hasStudio) => {
-  const panes = [createPeople(), createRecordPanel()];
-  if (hasStudio) panes.push(createStudioPanel());
-  return createSide(hasStudio, ...panes);
-};
-
-const createMini = () => {
-  const tile = document.createElement('div');
-  tile.id = 'mini-call';
-  const controls = document.createElement('div');
-  controls.className = 'mini-controls';
-  controls.append(
-    createIconButton('mic', 'mic', 'Microphone', MIC_HINT),
-    createIconButton('camera', 'camera', 'Camera', CAMERA_HINT),
-    createIconButton('leave', 'leave', 'Leave call', 'Leave'),
-    createIconButton('expand', 'expand', 'Expand the call', 'Expand'),
-    createButton('enable-sound', 'enable sound'),
-  );
-  tile.append(createVideo(), createAvatar(), controls);
-  return tile;
-};
-
-const createPip = () => {
-  const root = document.createElement('div');
-  root.id = 'pip-call';
-  const name = document.createElement('span');
-  name.className = 'pip-name';
-  const controls = document.createElement('div');
-  controls.className = 'pip-controls';
-  const back = 'Back to the call';
-  const react = createIconButton('reactions', 'react', 'Reactions', REACT_HINT);
-  react.setAttribute('aria-haspopup', 'menu');
-  react.setAttribute('aria-expanded', 'false');
-  controls.append(
-    createIconButton('pip-back', 'back', back, back),
-    createIconButton('mic', 'mic', 'Microphone', MIC_HINT),
-    createIconButton('camera', 'camera', 'Camera', CAMERA_HINT),
-    react,
-    createIconButton('leave', 'leave', 'Leave call', 'Leave'),
-    createButton('enable-sound', 'enable sound'),
-  );
-  root.append(createVideo(), createAvatar(), name, controls);
-  return root;
-};
 
 const copyStyles = (target) => {
   const { dataset } = document.documentElement;
@@ -418,26 +229,6 @@ const dismissNotes = (tag) => {
   run().catch(() => undefined);
 };
 
-const createIncoming = (ring) => {
-  const toast = document.createElement('aside');
-  toast.id = 'incoming-call';
-  toast.className = 'incoming';
-  const text = document.createElement('p');
-  text.className = 'incoming-text';
-  text.textContent = `${ring.nick} is calling`;
-  const note = document.createElement('p');
-  note.className = 'incoming-note hidden';
-  const actions = document.createElement('div');
-  actions.className = 'incoming-actions';
-  const video = createButton('video', 'video');
-  const audio = createButton('audio', 'audio');
-  const decline = createButton('decline', 'decline');
-  actions.append(video, audio, decline);
-  toast.append(text, note, actions);
-  toast.addEventListener('click', (event) => ring.onClick(event));
-  return toast;
-};
-
 class RingAlert {
   constructor(hooks) {
     this.hooks = hooks;
@@ -466,7 +257,10 @@ class RingAlert {
     this.nick = textOf(ring.nick);
     this.tag = `${call}:${textOf(ring.tab)}`;
     this.noteError = '';
-    this.root = createIncoming(this);
+    this.root = createIncoming(this.nick);
+    this.root.addEventListener('xxii-call-action', ({ detail }) => {
+      this.onAction(detail.action);
+    });
     document.body.append(this.root);
     const generation = this.generation;
     const settings = read(globalThis.localStorage);
@@ -494,10 +288,8 @@ class RingAlert {
     dismissNotes(tag);
   }
 
-  onClick(event) {
-    const button = event.target.closest('[data-action]');
-    if (!button || this.call === '') return;
-    const action = button.dataset.action;
+  onAction(action) {
+    if (this.call === '') return;
     if (action === 'decline') {
       this.hooks.decline();
       return;
@@ -516,10 +308,7 @@ class RingAlert {
   }
 
   setNotice(text) {
-    const note = this.root?.querySelector('.incoming-note');
-    if (!note) return;
-    note.textContent = text;
-    note.classList.toggle('hidden', text === '');
+    this.root?.setNotice(text);
   }
 
   async play(generation) {
@@ -733,7 +522,6 @@ class CallStage {
     this.hideNoVideo = false;
     this.pin = '';
     this.spotlight = '';
-    this.resizeObserver = null;
     this.resizeTimer = null;
     this.trackListeners = new Map();
     this.hands = new Map();
@@ -742,15 +530,13 @@ class CallStage {
     this.wakeRequest = null;
     this.wakeLock = null;
     this.toast = createToast();
-    this.toastTimer = null;
-    this.announcements = null;
+    this.status = null;
     this.onVisibility = () => this.updateVisibility();
     this.phone = null;
     this.onPhone = () => this.updatePhone();
     this.lowerState = createAutoLower();
     this.sendLimiter = createLimiter();
     this.limiters = new Map();
-    this.floats = new Set();
     this.pip = null;
     this.talk = createTalk();
     this.#onKey = (event) => this.onKey(event);
@@ -791,7 +577,8 @@ class CallStage {
     this.tileMenu = new TileMenu(this);
     this.controls = new CallControls(this);
     this.media = new MediaCapture();
-    this.announcements = document.getElementById('call-announcements');
+    this.status =
+      this.root?.callStatus ?? document.querySelector('xxii-call-status');
     this.phone = matchMedia(PHONE);
     this.preferences = this.hooks.preferences.settings;
     this.recording = new CallRecording(this, this.preferences);
@@ -853,9 +640,8 @@ class CallStage {
     this.hooks.closeSearch?.();
     this.closeSheet();
     this.hooks.popLayer('call');
-    clearTimeout(this.toastTimer);
     this.toast = createToast();
-    document.getElementById('call-toast').hidden = true;
+    this.status?.hideToast();
     this.closePip(false);
     if (session) {
       session.off('state', this.#onPhase);
@@ -869,8 +655,6 @@ class CallStage {
       session.off('removed', this.#onRemoved);
       session.off('message', this.#onMessage);
     }
-    for (const timer of this.floats) clearTimeout(timer);
-    this.floats.clear();
     this.tileMenu?.stop();
     this.tileMenu = null;
     this.controls?.stop();
@@ -928,10 +712,12 @@ class CallStage {
     this.prompt = '';
     this.kind = '';
     this.mediaNote = '';
+    this.surface = null;
+    this.side = null;
     this.knocks?.remove();
     this.knocks = null;
     this.remote = new Map();
-    this.root.removeAttribute('data-call');
+    setCall(this.root, '');
     this.hooks.closed();
     this.hooks.changed();
   }
@@ -942,13 +728,14 @@ class CallStage {
     this.ensureHost();
     this.host.classList.remove('hidden');
     const title = this.hooks.titleOf(this.chat);
-    const view = this.viewOf(mode, title);
     this.stopLayout();
     this.stopDuration();
     this.undockChat();
+    const view = this.viewOf(mode, title);
+    this.surface = view;
     this.host.replaceChildren(view);
     if (mode === 'call') this.dockChat();
-    this.root.dataset.call = mode;
+    setCall(this.root, mode);
     this.hooks.mounted?.(mode);
     this.closePip(false);
     this.mini?.remove();
@@ -997,12 +784,13 @@ class CallStage {
     this.closeSheet();
     this.hooks.popLayer('call');
     this.mode = 'mini';
+    this.surface = null;
     this.stopLayout();
     this.stopDuration();
     this.undockChat();
     this.host.classList.add('hidden');
     this.host.replaceChildren();
-    this.root.dataset.call = 'mini';
+    setCall(this.root, 'mini');
     this.mini = createMini();
     this.mini.addEventListener('click', (event) => this.onMiniClick(event));
     document.body.append(this.mini);
@@ -1050,17 +838,17 @@ class CallStage {
 
   dockChat() {
     const side = createCallSide(Boolean(this.studio));
-    const chat = this.root.querySelector('#chat-view');
+    this.side = side;
     side.addEventListener('xxii-call-tab-select', ({ detail }) =>
       this.selectTab(detail),
     );
     this.host.append(side);
-    if (chat) side.append(chat);
+    this.root?.dockChat?.(side);
   }
 
   undockChat() {
-    const chat = this.host?.querySelector('.call-side > #chat-view');
-    if (chat) this.host.after(chat);
+    this.root?.releaseChat?.(this.host);
+    this.side = null;
   }
 
   selectTab(name) {
@@ -1095,8 +883,8 @@ class CallStage {
 
   syncSide() {
     const shown = this.shownTab;
-    if (shown) this.root.dataset.side = shown;
-    else this.root.removeAttribute('data-side');
+    if (shown) setSide(this.root, shown);
+    else setSide(this.root, '');
     this.recording?.paint();
     this.controls?.paint();
     if (shown !== 'chat') {
@@ -1135,7 +923,7 @@ class CallStage {
   }
 
   paintTabs() {
-    const side = this.host?.querySelector('.call-side');
+    const side = this.side;
     if (!side) return;
     const isSearching = this.hooks.isSearching?.() ?? false;
     side.paint(this.shownTab, this.tabStates(), isSearching);
@@ -1148,14 +936,13 @@ class CallStage {
     this.tab = name;
     this.syncSide();
     if (isFirst) this.hooks.pushLayer('callSheet');
-    this.host.querySelector('.call-tabs-close')?.focus();
+    this.side?.focusClose();
   }
 
   hideSheet() {
     if (!this.sheet) return;
-    const trigger = this.host?.querySelector(MORE_BUTTON);
     this.sheet = '';
-    trigger?.focus();
+    this.controls?.focusMore();
     this.syncSide();
   }
 
@@ -1435,10 +1222,8 @@ class CallStage {
   }
 
   paintDuration() {
-    const node = this.host?.querySelector('.call-duration');
-    if (!node) return;
     const started = this.started || Date.now();
-    node.textContent = timeText(Date.now() - started);
+    this.surface?.setDuration?.(timeText(Date.now() - started));
   }
 
   async toggle(kind) {
@@ -1534,36 +1319,33 @@ class CallStage {
       const text = local.stage
         ? 'You are on stage'
         : 'You are backstage, not in the recording or stream';
-      this.hooks.notice?.(text, this.announcements);
+      this.hooks.notice?.(text, this.status.region);
     }
   }
 
   paintBackstage() {
-    const chip = this.host?.querySelector('.call-backstage');
-    if (chip) chip.hidden = !this.isBackstage(this.session?.endpoint);
+    const shown = this.isBackstage(this.session?.endpoint);
+    this.surface?.setBackstage?.(shown);
   }
 
   paintRecording() {
-    const note = this.host?.querySelector('.call-recording');
-    if (!note) return;
     const recorders = this.people.filter((person) => person.recording);
     const names = recorders.map((person) => person.nick || 'guest');
     const text = names.length > 0 ? `● ${names.join(', ')} recording` : '';
     if (this.recording?.isActive !== true) {
-      note.textContent = text;
-      note.classList.toggle('hidden', text === '');
+      this.surface?.setOthersRecording?.(text);
     }
     const me = this.session?.endpoint;
     const makers = this.people.filter(
       (person) => person.recording || person.live,
     );
     const byOthers = makers.some((person) => person.endpoint !== me);
-    const optOut = this.host?.querySelector('.call-opt-out');
-    if (!optOut) return;
     const isOut = this.isOptedOut();
-    optOut.classList.toggle('hidden', !byOthers);
-    optOut.textContent = isOut ? 'opted out · undo' : 'opt out';
-    optOut.setAttribute('aria-pressed', `${isOut}`);
+    this.surface?.setOptOut?.({
+      hidden: !byOthers,
+      pressed: isOut,
+      text: isOut ? 'opted out · undo' : 'opt out',
+    });
   }
 
   paintCounts() {
@@ -1571,14 +1353,13 @@ class CallStage {
   }
 
   paintLive() {
-    const chip = this.host?.querySelector('.call-live');
-    if (!chip) return;
     const names = this.people
       .filter((person) => person.live)
       .map((person) => person.nick || 'guest');
-    chip.textContent = names.length > 0 ? '● LIVE' : '';
-    chip.title = names.length > 0 ? `${names.join(', ')} is live` : '';
-    chip.classList.toggle('hidden', names.length === 0);
+    this.surface?.setLive?.({
+      text: names.length > 0 ? '● LIVE' : '',
+      title: names.length > 0 ? `${names.join(', ')} is live` : '',
+    });
   }
 
   announceChanges(people) {
@@ -1623,17 +1404,12 @@ class CallStage {
         this.toast = addToast(this.toast, event, now);
       }
       lines.unshift(toastText(recent));
-      const toast = document.getElementById('call-toast');
       const count = Math.max(this.people.length, people.length);
       const isAllowed = read(globalThis.localStorage).callToasts;
-      toast.hidden = !isAllowed || !showsToast(count);
-      toast.textContent = toastText(this.toast);
-      clearTimeout(this.toastTimer);
-      this.toastTimer = setTimeout(() => {
-        toast.hidden = true;
-      }, TOAST_SHOW_MS);
+      const hidden = !isAllowed || !showsToast(count);
+      this.status.paintToast(toastText(this.toast), hidden);
     }
-    if (lines.length) this.announcements.textContent = lines.join('. ');
+    if (lines.length) this.status.announce(lines.join('. '));
   }
 
   restoreRemote() {
@@ -1753,11 +1529,8 @@ class CallStage {
   }
 
   readNick() {
-    const input = this.host?.querySelector('#prejoin-nick');
-    if (!input || input.closest('.nick-field')?.classList.contains('hidden')) {
-      return this.hooks.nick();
-    }
-    const nick = input.value.trim();
+    const nick = this.mode === 'prejoin' ? this.surface?.nick : null;
+    if (nick === null) return this.hooks.nick();
     if (nick) this.hooks.saveNick(nick);
     return nick || this.hooks.nick();
   }
@@ -1816,6 +1589,9 @@ class CallStage {
     host.addEventListener('change', (event) => {
       if (!event.target.closest('#chat-view')) this.onDevice(event);
     });
+    host.addEventListener('xxii-prejoin-device', ({ detail }) => {
+      this.onPrejoinDevice(detail);
+    });
     this.host = host;
   }
 
@@ -1857,7 +1633,9 @@ class CallStage {
   viewOf(mode, title) {
     if (mode === 'prejoin') return createPrejoin(title, this.hooks.hasNick());
     if (mode === 'lobby') return createLobby();
-    return createCall(title, this.controls.create());
+    const sharing = createSharing();
+    this.controls?.attachSharing(sharing);
+    return createCallScreen(title, sharing, this.controls.create());
   }
 
   onDevice(event) {
@@ -1869,111 +1647,63 @@ class CallStage {
       return;
     }
     if (record || pin || volume) return void this.recording?.change(select);
-    if (select.id === 'call-policy') {
-      this.command('policy', '', select.value);
-      return;
-    }
+    if (select.id === 'call-policy') this.command('policy', '', select.value);
+  }
+
+  onPrejoinDevice({ kind, id }) {
     const media = this.media;
     if (!media) return;
-    if (select.id === 'prejoin-camera') media.setCamera(select.value);
-    if (select.id === 'prejoin-mic') media.setMic(select.value);
-    if (select.id === 'prejoin-speaker') media.setSpeaker(select.value);
+    if (kind === 'camera') media.setCamera(id);
+    if (kind === 'mic') media.setMic(id);
+    if (kind === 'speaker') media.setSpeaker(id);
   }
 
   fillSelects() {
-    const media = this.media;
-    const host = this.host;
-    if (!media || !host) return;
-    const camera = host.querySelector('#prejoin-camera');
-    const mic = host.querySelector('#prejoin-mic');
-    fillDevice(camera, media.cameras, media.cameraId, 'camera');
-    fillDevice(mic, media.mics, media.micId, 'microphone');
-    fillDevice(
-      host.querySelector('#prejoin-speaker'),
-      media.speakers,
-      media.speakerId,
-      'speaker',
-    );
-    const speaker = host.querySelector('.speaker-field');
-    speaker?.classList.toggle('hidden', !media.canSink);
+    if (!this.media || this.mode !== 'prejoin') return;
+    this.surface?.fillDevices?.(this.media);
   }
 
   syncControls() {
     this.recording?.paint();
     this.paintSound();
-    const roots = [this.host, ...this.miniRoots()];
-    for (const root of roots) {
-      if (root) this.paintButtons(root);
-    }
+    this.controls?.paint();
+    this.paintCapture();
     const media = this.media;
-    const host = this.host;
-    if (!media || !host) return;
-    const cameraSelect = host.querySelector('#prejoin-camera');
-    const micSelect = host.querySelector('#prejoin-mic');
-    const camera = cameraSelect?.closest('.call-field');
-    const mic = micSelect?.closest('.call-field');
-    camera?.classList.toggle('warn', media.cameraMissing);
-    mic?.classList.toggle('warn', media.micMissing);
-    const join = host.querySelector('[data-action="join"]');
-    if (!join) return;
-    const admission = admissionOf(this.preview, this.token);
-    const blocked = BLOCKED.includes(admission.action);
-    join.disabled = this.joining || blocked;
-    const asking = admission.action === 'lobby';
-    join.textContent = asking ? 'ask to join' : 'join';
+    if (media && this.mode === 'prejoin') {
+      this.surface?.setDevices?.(media);
+      this.surface?.paintToggles?.(media);
+      const admission = admissionOf(this.preview, this.token);
+      const blocked = BLOCKED.includes(admission.action);
+      const asking = admission.action === 'lobby';
+      this.surface?.setJoin?.({
+        disabled: this.joining || blocked,
+        label: asking ? 'ask to join' : 'join',
+      });
+    }
+    if (media) {
+      this.mini?.paintToggles?.(media);
+      this.pip?.root?.paintToggles?.(media, this.isHandRaised());
+    }
     this.paintNote();
   }
 
-  paintButtons(root) {
+  paintCapture() {
     const media = this.media;
     if (!media) return;
-    if (root === this.host) this.controls?.paint();
-    this.paintCapture(root);
-    this.paintIcons(root, media);
-  }
-
-  paintIcons(root, media) {
-    const mic = root.querySelector('.call-icon[data-action="mic"]');
-    const camera = root.querySelector('.call-icon[data-action="camera"]');
-    if (mic) {
-      paintIconToggle(mic, media.micOn, ['mic', 'mic-off'], media.micMissing);
-    }
-    if (camera) {
-      const icons = ['camera', 'camera-off'];
-      paintIconToggle(camera, media.cameraOn, icons, media.cameraMissing);
-    }
-    const react = root.querySelector('.call-icon[data-action="reactions"]');
-    if (react) paintReaction(react, this.isHandRaised());
-  }
-
-  paintCapture(root) {
-    const media = this.media;
-    const button = root.querySelector('[data-action="capture-local"]');
-    if (!button) return;
-    const isLocal = Boolean(media.screenTrack) && !media.screenShared;
-    button.textContent = isLocal
-      ? 'Stop adding the screen'
-      : 'Add a screen to my recording';
-    button.disabled = media.screenPending || media.screenShared;
-    button.classList.toggle('hidden', !media.canScreen);
+    this.side?.record?.paintLocalCapture(media);
   }
 
   paintLevel(level) {
-    const bar = this.host?.querySelector('.level-bar');
-    if (!bar) return;
-    const width = Math.round(level * 100);
-    bar.style.width = `${width}%`;
+    this.surface?.setLevel?.(level);
   }
 
   paintPreview() {
-    const preview = this.host?.querySelector('.preview');
-    if (!preview || !this.media) return;
+    if (!this.media || this.mode !== 'prejoin') return;
     const track = this.media.cameraOn ? this.media.cameraTrack : null;
     const live = track && track.readyState === 'live' ? track : null;
-    preview.classList.toggle('local', true);
     const nick = this.hooks.nick() || 'you';
     const color = colorOf(this.session?.endpoint);
-    paintPerson(preview, live, nick, color);
+    this.surface?.paintPreview?.({ track: live, name: nick, color });
   }
 
   showNote(text) {
@@ -1982,8 +1712,6 @@ class CallStage {
   }
 
   paintNote() {
-    const note = this.host?.querySelector('.call-note');
-    if (!note) return;
     const admission = admissionOf(this.preview, this.token);
     const reason = this.mode === 'prejoin' ? admission.reason : '';
     const unavailable = this.media && !this.media.canScreen;
@@ -1996,8 +1724,7 @@ class CallStage {
     }
     const parts = [reason, this.mediaNote, message].concat(notices);
     const value = parts.filter(Boolean).join(' ');
-    note.textContent = value;
-    note.classList.toggle('hidden', value === '');
+    this.surface?.setNote?.(value);
   }
 
   applyPreview(preview) {
@@ -2007,8 +1734,7 @@ class CallStage {
     this.syncControls();
     if (this.mode !== 'prejoin') return;
     const chat = typeof preview?.chat === 'string' ? preview.chat : '';
-    const title = this.host?.querySelector('#prejoin .chat-title');
-    if (title && chat) title.textContent = this.hooks.titleOf(chat);
+    if (chat) this.surface.title = this.hooks.titleOf(chat);
   }
 
   async admit(endpoint) {
@@ -2150,31 +1876,16 @@ class CallStage {
     this.showReaction(endpoint, message.emoji);
   }
 
-  floatOn(target, text) {
-    const float = document.createElement('span');
-    float.className = 'call-reaction';
-    float.textContent = text;
-    float.setAttribute('aria-hidden', 'true');
-    target.append(float);
-    const timer = setTimeout(() => {
-      this.floats.delete(timer);
-      float.remove();
-    }, REACTION_SHOW_MS);
-    this.floats.add(timer);
-  }
-
   showReaction(endpoint, emoji) {
     if (this.mode === 'mini') {
       const root = this.pip ? this.pip.root : this.mini;
-      if (!root) return;
-      const own = root.dataset.endpoint === endpoint;
+      if (!root?.endpoint) return;
+      const own = root.endpoint === endpoint;
       const text = own ? emoji : `${emoji} ${this.nameOf(endpoint)}`;
-      return void this.floatOn(root, text);
+      root.showReaction(text);
+      return;
     }
-    const tiles = this.host?.querySelectorAll('.call-tile:not(.screen-tile)');
-    for (const tile of tiles ?? []) {
-      if (tile.dataset.endpoint === endpoint) this.floatOn(tile, emoji);
-    }
+    this.surface?.showReaction?.(endpoint, emoji);
   }
 
   async acceptUnmute() {
@@ -2191,7 +1902,7 @@ class CallStage {
     const nick = this.nickOf(data.by);
     if (data.action === 'unmute') {
       this.prompt = `${nick} asks you to unmute`;
-      this.announcements.textContent = this.prompt;
+      this.status.announce(this.prompt);
       this.paintPrompt();
       return;
     }
@@ -2202,12 +1913,12 @@ class CallStage {
     if (data.action === 'stopScreen') this.forceStopScreen();
     this.prompt = '';
     this.paintPrompt();
-    this.hooks.notice?.(text(nick), this.announcements);
+    this.hooks.notice?.(text(nick), this.status.region);
   }
 
   onRemoved(data) {
     const nick = this.nickOf(data?.by);
-    this.hooks.notice?.(`removed by ${nick}`, this.announcements);
+    this.hooks.notice?.(`removed by ${nick}`, this.status.region);
   }
 
   async forceMute() {
@@ -2227,6 +1938,10 @@ class CallStage {
     const sharing = Boolean(media?.screenTrack || media?.screenShared);
     if (!sharing) return;
     media.stopScreen();
+  }
+
+  get announcements() {
+    return this.status?.region ?? null;
   }
 
   get people() {
@@ -2261,133 +1976,31 @@ class CallStage {
   }
 
   paintPrompt() {
-    const row = this.host?.querySelector('.call-prompt');
-    if (!row) return;
-    const label = row.querySelector('span');
-    if (label) label.textContent = this.prompt;
-    row.classList.toggle('hidden', this.prompt === '');
+    this.surface?.setPrompt?.(this.prompt);
   }
 
   paintPeople() {
-    const aside = this.host?.querySelector('.call-people');
-    if (!aside) return;
+    const people = this.side?.people;
+    if (!people) return;
     this.paintTabs();
-    this.paintLobby(aside);
-    this.paintRoster(aside);
-    this.paintHost(aside);
-    const copy = aside.querySelector('[data-action="copy-link"]');
-    const showCopy = this.isAdmin && this.kind !== 'direct';
-    copy?.classList.toggle('hidden', !showCopy);
-    const optOut = aside.querySelector('.people-opt-out');
-    if (!optOut) return;
-    const isOut = this.isOptedOut();
-    optOut.textContent = isOut
-      ? 'opted out of recordings · undo'
-      : 'opt out of recordings';
-    optOut.setAttribute('aria-pressed', `${isOut}`);
-  }
-
-  paintHost(aside) {
-    const box = aside.querySelector('.call-host');
-    if (!box) return;
-    box.classList.toggle('hidden', !this.isAdmin);
-    if (!this.isAdmin) return;
-    const lock = box.querySelector('[data-action="lock"]');
-    if (lock) lock.textContent = this.locked ? 'Unlock' : 'Lock';
-    const select = box.querySelector('#call-policy');
-    const current = POLICIES.includes(this.policy) ? this.policy : 'link';
-    if (select && document.activeElement !== select) select.value = current;
-  }
-
-  paintLobby(aside) {
-    const box = aside.querySelector('.call-lobby');
-    box.replaceChildren();
-    const show = this.isAdmin && this.lobby.length > 0;
-    box.classList.toggle('hidden', !show);
-    if (!show) return;
-    box.append(createButton('admit-all', 'admit all'));
-    for (const item of this.lobby) {
-      const row = document.createElement('div');
-      row.className = 'lobby-row';
-      row.dataset.endpoint = item.endpoint;
-      const name = document.createElement('span');
-      const nick = item.nick || 'someone';
-      name.textContent = nick;
-      const admit = createButton('admit', 'admit');
-      const deny = createButton('deny', 'deny');
-      row.append(name, admit, deny);
-      box.append(row);
-    }
-  }
-
-  paintRoster(aside) {
-    const roster = aside.querySelector('.call-people-roster');
-    const people = rosterOf(this.people);
-    const group =
-      this.joinBackstage || people.some(({ stage }) => stage === false);
-    const key = JSON.stringify([
-      this.isAdmin,
-      group,
-      people.map((person) => ({
-        endpoint: person.endpoint,
-        nick: person.nick,
-        stage: person.stage,
-        optOut: person.optOut,
-        order: this.hands.get(person.endpoint),
-      })),
-    ]);
-    if (roster.dataset.key === key) return;
-    roster.dataset.key = key;
-    const row = (person) => this.createRosterRow(person);
-    if (group) {
-      roster.replaceChildren(...createStageLists(people, row));
-    } else {
-      const list = document.createElement('ul');
-      list.className = 'call-roster';
-      list.append(...people.map(row));
-      roster.replaceChildren(list);
-    }
-  }
-
-  createRosterRow(person) {
-    const item = document.createElement('li');
-    item.dataset.endpoint = person.endpoint;
-    const name = document.createElement('span');
-    name.textContent = person.nick || person.endpoint;
-    item.append(name);
-    const order = this.hands.get(person.endpoint);
-    if (order) {
-      const hand = document.createElement('span');
-      hand.className = 'roster-hand';
-      hand.textContent = `✋ ${order}`;
-      hand.setAttribute('aria-label', `hand raised, number ${order}`);
-      item.append(hand);
-      if (this.isAdmin) item.append(createButton('lower-hand', 'lower'));
-    }
-    if (person.optOut) {
-      const opted = document.createElement('span');
-      opted.className = 'roster-opted';
-      opted.textContent = 'opted out';
-      item.append(opted);
-    }
-    const menu = createButton('roster-menu', '⋯');
-    menu.classList.add('roster-menu');
-    menu.setAttribute('aria-label', `Options for ${name.textContent}`);
-    menu.setAttribute('aria-haspopup', 'menu');
-    menu.setAttribute('aria-expanded', 'false');
-    item.append(menu);
-    return item;
+    people.paint({
+      people: this.people,
+      hands: this.hands,
+      isAdmin: this.isAdmin,
+      locked: this.locked,
+      policy: this.policy,
+      lobby: this.lobby,
+      showCopy: this.isAdmin && this.kind !== 'direct',
+      optedOut: this.isOptedOut(),
+      joinBackstage: this.joinBackstage,
+    });
   }
 
   ensureKnocks() {
     if (this.knocks) return;
-    const root = document.createElement('div');
-    root.id = 'knock-toasts';
-    root.addEventListener('click', (event) => {
-      const button = event.target.closest('[data-action]');
-      if (!button) return;
-      const endpoint = button.closest('[data-endpoint]')?.dataset.endpoint;
-      this.onAction(button.dataset.action, endpoint ?? '');
+    const root = createKnocks();
+    root.addEventListener('xxii-call-action', ({ detail }) => {
+      this.onAction(detail.action, detail.endpoint);
     });
     document.body.append(root);
     this.knocks = root;
@@ -2395,32 +2008,11 @@ class CallStage {
 
   paintKnocks() {
     if (!this.isAdmin) {
-      this.knocks?.replaceChildren();
+      this.knocks?.paint([]);
       return;
     }
     this.ensureKnocks();
-    const root = this.knocks;
-    const seen = new Set();
-    for (const item of this.lobby) {
-      seen.add(item.endpoint);
-      let toast = null;
-      for (const node of root.children) {
-        if (node.dataset.endpoint === item.endpoint) toast = node;
-      }
-      const nick = item.nick || 'someone';
-      const text = `${nick} wants to join`;
-      if (!toast) {
-        root.append(createKnock(item));
-        continue;
-      }
-      const label = toast.querySelector('p');
-      if (label) label.textContent = text;
-    }
-    const stale = [];
-    for (const node of root.children) {
-      if (!seen.has(node.dataset.endpoint)) stale.push(node);
-    }
-    for (const node of stale) node.remove();
+    this.knocks.paint(this.lobby);
   }
 
   renderTiles() {
@@ -2430,21 +2022,14 @@ class CallStage {
       this.updateViewHints();
       return;
     }
-    const grid = this.host?.querySelector('.call-grid');
-    if (!grid) return;
+    const view = this.surface;
+    if (!view?.retainCameras) return;
     const endpoints = this.tileList();
-    const seen = new Set(endpoints);
-    const kept = new Map();
-    const tiles = grid.querySelectorAll('.call-tile:not(.screen-tile)');
-    for (const tile of tiles) {
-      const endpoint = tile.dataset.endpoint;
-      if (seen.has(endpoint)) kept.set(endpoint, tile);
-      else tile.remove();
-    }
+    const kept = view.retainCameras(new Set(endpoints));
     for (const endpoint of endpoints) {
-      this.paintTile(grid, endpoint, kept.get(endpoint));
+      this.paintTile(view, endpoint, kept.get(endpoint));
     }
-    this.paintScreens(grid, endpoints);
+    this.paintScreens(view, endpoints);
     this.paintStats();
     this.applyLayout();
     this.paintSpeaking();
@@ -2453,29 +2038,23 @@ class CallStage {
   }
 
   stopLayout() {
-    this.resizeObserver?.disconnect();
-    this.resizeObserver = null;
+    this.surface?.unwatchSize?.();
     clearInterval(this.resizeTimer);
     this.resizeTimer = null;
   }
 
   observeLayout() {
-    const grid = this.host?.querySelector('.call-grid');
-    if (!grid) return;
+    const view = this.surface;
+    if (!view?.watchSize) return;
     const resize = () => {
       this.applyLayout();
       this.updateViewHints();
     };
-    const Observer = globalThis.ResizeObserver;
-    if (typeof Observer === 'function') {
-      this.resizeObserver = new Observer(resize);
-      this.resizeObserver.observe(grid);
-    } else {
-      this.#onNotice(
-        'Stage resize detection is unavailable; checking each second.',
-      );
-      this.resizeTimer = setInterval(resize, 1000);
-    }
+    if (view.watchSize(resize)) return;
+    this.#onNotice(
+      'Stage resize detection is unavailable; checking each second.',
+    );
+    this.resizeTimer = setInterval(resize, 1000);
   }
 
   setLayout(layout) {
@@ -2509,38 +2088,13 @@ class CallStage {
   }
 
   async fullscreen(endpoint = '', slot = 'camera') {
-    let target = this.host?.querySelector('#call-view');
-    if (endpoint) {
-      const tiles = this.host?.querySelectorAll('.call-tile') ?? [];
-      target = [...tiles].find(
-        (tile) =>
-          tile.dataset.endpoint === endpoint && tile.dataset.slot === slot,
-      );
-    }
-    if (!target) return;
-    const active = document.fullscreenElement;
-    if (active === target && typeof document.exitFullscreen === 'function') {
-      try {
-        await document.exitFullscreen();
-      } catch {
-        this.#onNotice('The browser could not exit full screen.');
-      }
-      return;
-    }
-    if (typeof target.requestFullscreen !== 'function') {
-      this.#onNotice('Full screen is unavailable in this browser.');
-      return;
-    }
-    try {
-      await target.requestFullscreen();
-    } catch {
-      this.#onNotice('The browser could not enter full screen.');
-    }
+    const notice = (text) => this.#onNotice(text);
+    await this.surface?.enterFullscreen?.(endpoint, slot, notice);
   }
 
   applyLayout() {
-    const grid = this.host?.querySelector('.call-grid');
-    if (!grid) return;
+    const view = this.surface;
+    if (!view?.box) return;
     const people = this.tileList().map((endpoint) => ({
       endpoint,
       video: Boolean(this.videoTrack(endpoint)),
@@ -2555,8 +2109,7 @@ class CallStage {
     const hint = this.spotlight;
     const spotlight = ids.has(hint) ? hint : tileId(hint);
     const result = callLayout(people, {
-      width: Math.max(0, grid.clientWidth - 16),
-      height: Math.max(0, grid.clientHeight - 16),
+      ...view.box(),
       mobile: this.phone?.matches,
       self: this.session?.endpoint,
       layout: this.layout,
@@ -2567,49 +2120,44 @@ class CallStage {
       hideSelf: this.hideSelf,
       hideNoVideo: this.hideNoVideo,
     });
-    grid.place(result, this.pin);
+    view.place(result, this.pin);
   }
 
-  paintSpeakingTile(tile, endpoint) {
+  levelOf(endpoint) {
     const participant = this.levels?.state.participants.get(endpoint);
-    const level = participant?.level ?? 0;
-    tile.classList.toggle('speaking', participant?.speaking === true);
-    const ring = `${Math.round(level * 20)}px`;
-    const { style } = tile;
-    if (style.getPropertyValue(SPEAKING_RING) !== ring) {
-      style.setProperty(SPEAKING_RING, ring);
-    }
+    return {
+      speaking: participant?.speaking === true,
+      level: participant?.level ?? 0,
+    };
   }
 
   paintSpeaking() {
-    const tiles =
-      this.host?.querySelectorAll('.call-tile:not(.screen-tile)') ?? [];
-    for (const tile of tiles) {
-      this.paintSpeakingTile(tile, tile.dataset.endpoint);
-    }
+    const levelOf = (endpoint) => this.levelOf(endpoint);
+    this.surface?.paintSpeaking?.(levelOf);
     for (const root of this.miniRoots()) {
-      this.paintSpeakingTile(root, root.dataset.endpoint);
+      if (!root.endpoint) continue;
+      const { speaking, level } = this.levelOf(root.endpoint);
+      root.setSpeaking(speaking, level);
     }
   }
 
   updateViewHints() {
-    const mini = this.pip ? this.pip.root : this.mini;
-    const root = this.mode === 'mini' ? mini : this.host;
-    const tiles = root ? Array.from(root.querySelectorAll('.call-tile')) : [];
-    if (this.mode === 'mini' && root) tiles.push(root);
-    const remote = tiles.filter((tile) => {
-      const endpoint = tile.dataset.endpoint;
-      return endpoint && endpoint !== this.session?.endpoint;
-    });
-    this.viewHints?.update(remote);
+    const self = this.session?.endpoint;
+    if (this.mode === 'mini') {
+      const root = this.pip ? this.pip.root : this.mini;
+      const remote = root?.endpoint && root.endpoint !== self ? [root] : [];
+      this.viewHints?.update(remote);
+      return;
+    }
+    this.viewHints?.update(this.surface?.remoteTiles?.(self) ?? []);
   }
 
-  paintTile(grid, endpoint, found) {
+  paintTile(view, endpoint, found) {
     const local = endpoint === this.session?.endpoint;
     let tile = found;
     if (!tile) {
       tile = createTile(endpoint, local);
-      grid.append(tile);
+      view.addTile(tile);
     }
     const name = this.nameOf(endpoint);
     const color = colorOf(endpoint);
@@ -2666,28 +2214,18 @@ relaying for ${from} and ${to}`;
   }
 
   paintStats(only = '') {
-    const tiles = this.host?.querySelectorAll('.call-tile') ?? [];
-    for (const tile of tiles) {
-      const endpoint = tile.dataset.endpoint;
-      if (only && endpoint !== only) continue;
+    this.surface?.paintStats?.((tile) => {
+      const endpoint = tile.endpoint;
+      if (only && endpoint !== only) return null;
       const local = endpoint === this.session?.endpoint;
-      const sample = this.stats.get(endpoint);
-      const overlay = tile.querySelector('.tile-stats');
-      const shown = this.statsVisible(endpoint);
-      overlay.classList.toggle('hidden', !shown);
-      if (shown) overlay.textContent = this.statsOf(local, sample);
-      const bars = tile.querySelector('.connection-bars');
-      bars.classList.toggle('hidden', local);
-      const count = sample?.bars ?? 0;
-      bars.textContent = '▮'.repeat(count) + '▯'.repeat(4 - count);
-      const label = count
-        ? `Connection quality ${count} of 4`
-        : 'Connection quality unavailable';
-      bars.setAttribute('aria-label', label);
-      bars.title = label;
-    }
-    const button = this.host?.querySelector('[data-action="stats-overlay"]');
-    button?.setAttribute('aria-pressed', `${this.statsAll}`);
+      return {
+        shown: this.statsVisible(endpoint),
+        text: this.statsOf(local, this.stats.get(endpoint)),
+        local,
+        count: this.stats.get(endpoint)?.bars ?? 0,
+      };
+    });
+    this.controls?.setStatsPressed(this.statsAll);
   }
 
   screenTrack(endpoint) {
@@ -2698,23 +2236,15 @@ relaying for ${from} and ${to}`;
     return liveOf(trackOf(this, endpoint, 'screen'));
   }
 
-  paintScreens(grid, endpoints) {
-    const kept = new Map();
-    for (const tile of grid.querySelectorAll('.screen-tile')) {
-      if (this.screenTrack(tile.dataset.endpoint)) {
-        kept.set(tile.dataset.endpoint, tile);
-        continue;
-      }
-      tile.clearVideo();
-      tile.remove();
-    }
-    for (const endpoint of endpoints) {
+  paintScreens(view, endpoints) {
+    const live = endpoints.filter((endpoint) => this.screenTrack(endpoint));
+    const kept = view.retainScreens(new Set(live));
+    for (const endpoint of live) {
       const track = this.screenTrack(endpoint);
-      if (!track) continue;
       let tile = kept.get(endpoint);
       if (!tile) {
         tile = createTile(endpoint, false, 'screen');
-        grid.append(tile);
+        view.addTile(tile);
       }
       const local = endpoint === this.session?.endpoint;
       const localOnly = local && !this.media.screenShared;
@@ -2740,14 +2270,19 @@ relaying for ${from} and ${to}`;
     const local = endpoint === this.session.endpoint;
     const name = this.nameOf(endpoint);
     const color = colorOf(endpoint);
+    const tags = this.backstageSuffix(endpoint) + this.relaySuffix(endpoint);
+    const { speaking, level } = this.levelOf(endpoint);
     for (const root of roots) {
-      root.dataset.endpoint = endpoint;
-      root.classList.toggle('local', local);
-      paintPerson(root, this.videoTrack(endpoint), name, color);
-      this.paintSpeakingTile(root, endpoint);
-      const chip = root.querySelector('.pip-name');
-      const tags = this.backstageSuffix(endpoint) + this.relaySuffix(endpoint);
-      if (chip) chip.textContent = name + tags;
+      root.paint({
+        endpoint,
+        local,
+        track: this.videoTrack(endpoint),
+        name,
+        color,
+        label: name + tags,
+        speaking,
+        level,
+      });
     }
   }
 
@@ -2757,7 +2292,7 @@ relaying for ${from} and ${to}`;
     if (!pipSupported()) return void this.hooks.notice?.(PIP_MISSING);
     const popup = await api.requestWindow(PIP_SIZE);
     if (!this.session || this.pip) return void popup.close();
-    const root = createPip();
+    const root = createPip(popup.document);
     copyStyles(popup.document);
     popup.document.body.append(root);
     this.controls?.attachPip(popup.document);
@@ -2768,7 +2303,7 @@ relaying for ${from} and ${to}`;
     popup.addEventListener('pagehide', this.#onPipClose);
     this.pip = { window: popup, root };
     if (this.mode === 'call') this.collapse();
-    this.mini?.classList.add('hidden');
+    this.mini?.conceal(true);
     this.syncControls();
     this.paintMini();
     this.updateViewHints();
@@ -2787,7 +2322,7 @@ relaying for ${from} and ${to}`;
     popup.document.removeEventListener('keyup', this.#onKeyUp, true);
     pip.root.removeEventListener('click', this.#onClick);
     popup.close();
-    this.mini?.classList.remove('hidden');
+    this.mini?.conceal(false);
     if (expand) return void this.expand();
     this.updateViewHints();
   }
@@ -2889,10 +2424,9 @@ relaying for ${from} and ${to}`;
 
   paintSound() {
     const blocked = this.soundBlocked || this.session?.relaySoundBlocked;
-    for (const root of [this.host, ...this.miniRoots()]) {
-      const button = root?.querySelector('[data-action="enable-sound"]');
-      if (button) button.classList.toggle('hidden', !blocked);
-    }
+    this.controls?.setSoundBlocked(blocked);
+    this.mini?.setSoundBlocked(blocked);
+    this.pip?.root?.setSoundBlocked(blocked);
   }
 
   resumeAudio(enableRelay = false) {

@@ -137,16 +137,14 @@ class TileMenu {
   }
 
   tileOf(endpoint, slot) {
-    const tiles = this.stage.host?.querySelectorAll('.call-tile') ?? [];
-    const isTile = (tile) =>
-      tile.dataset.endpoint === endpoint && tile.dataset.slot === slot;
-    return Array.from(tiles).find(isTile) ?? null;
+    return this.stage.surface?.tile?.(endpoint, slot) ?? null;
   }
 
   toggle(tile, trigger) {
     if (this.menu.isOpen && this.trigger === trigger) return void this.close();
-    const { endpoint, slot } = tile.dataset;
-    this.show(endpoint, slot ?? 'camera', { tile, anchor: trigger });
+    const endpoint = tile.endpoint;
+    const slot = tile.slot || 'camera';
+    this.show(endpoint, slot, { tile, anchor: trigger });
   }
 
   toggleRoster(endpoint, trigger) {
@@ -156,8 +154,7 @@ class TileMenu {
   }
 
   open(tile, point) {
-    const { endpoint, slot } = tile.dataset;
-    this.show(endpoint, slot ?? 'camera', { tile, point });
+    this.show(tile.endpoint, tile.slot || 'camera', { tile, point });
   }
 
   show(endpoint, slot, place) {

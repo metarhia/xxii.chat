@@ -30,8 +30,12 @@ class Toast extends globalThis.HTMLElement {
 
   disconnectedCallback() {
     this.removeEventListener('click', this.#click);
-    clearTimeout(this.#timer);
-    this.#notice.classList.add('hidden');
+    queueMicrotask(() => {
+      if (this.isConnected) return;
+      clearTimeout(this.#timer);
+      this.#timer = null;
+      this.#notice?.classList.add('hidden');
+    });
   }
 
   #click = ({ target }) => {

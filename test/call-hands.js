@@ -43,16 +43,25 @@ const tileAction = (endpoint, action) => {
     return true;`;
 };
 
-const openReactions = `const control = document.querySelector(
-  '#call-view .call-controls [data-action="reactions"]');
-  if (!control) throw new Error('no reactions control');
-  control.click();`;
+const menuClick = (selector) => {
+  const target = JSON.stringify(selector);
+  return `const target = ${target};
+    let item = document.querySelector(
+      '.call-bar-menu:not(.hidden) ' + target);
+    if (!item) {
+      const control = document.querySelector(
+        '#call-view .call-controls [data-action="reactions"]');
+      if (!control) throw new Error('no reactions control');
+      control.click();
+      item = document.querySelector(
+        '.call-bar-menu:not(.hidden) ' + target);
+    }
+    if (!item) throw new Error('no ' + target);
+    item.click();
+    return true;`;
+};
 
-const clickHand = `${openReactions}
-  const item = document.querySelector('.call-bar-menu [data-action="hand"]');
-  if (!item) throw new Error('no raise hand item');
-  item.click();
-  return true;`;
+const clickHand = menuClick('[data-action="hand"]');
 
 const rosterIs = (endpoints) => {
   const expected = JSON.stringify(endpoints);
@@ -206,17 +215,12 @@ test(
       await wait(person, badgeIs(hostId, '✋ 2'));
     }
     await wait(sam, handLabel(false));
+    await wait(kim, handLabel(true));
     await click(kim, clickHand);
     await wait(host, rosterIs([hostId]));
     await wait(kim, handLabel(false));
 
-    await click(
-      kim,
-      `${openReactions}
-      document.querySelector(
-      '.call-bar-menu [data-action="react"][data-reaction="🎉"]').click();
-      return true;`,
-    );
+    await click(kim, menuClick('[data-action="react"][data-reaction="🎉"]'));
     await wait(kim, floats(kim.endpoint, 1, '🎉'));
     await wait(host, floats(kim.endpoint, 1, '🎉'));
     await wait(sam, floats(kim.endpoint, 1, '🎉'));

@@ -346,16 +346,79 @@ const CIRCLE_TAG = 'xxii-circle-note';
 
 const registerNotes = () => {
   const registry = globalThis.customElements;
-  if (registry.get(VOICE_TAG)) return;
+  if (!registry || registry.get(VOICE_TAG)) return;
 
   class CircleNote extends globalThis.HTMLElement {
+    #token = 0;
+    #timer = 0;
+    #url = '';
+    #player = null;
     #status = null;
+    #hooks = null;
 
-    waitForFile() {
-      this.#status.textContent = 'Waiting for video…';
+    connectedCallback() {
+      this.#hooks?.attach();
     }
 
-    configure(file, startPlayback) {
+    disconnectedCallback() {
+      queueMicrotask(() => {
+        if (this.isConnected) return;
+        this.release();
+      });
+    }
+
+    get player() {
+      return this.#player;
+    }
+
+    get token() {
+      return this.#token;
+    }
+
+    get url() {
+      return this.#url;
+    }
+
+    waitForFile() {
+      if (this.#status) this.#status.textContent = 'Waiting for video…';
+    }
+
+    retain(url) {
+      if (this.#url) URL.revokeObjectURL(this.#url);
+      this.#url = url;
+      this.#player.src = url;
+    }
+
+    schedule(delay, run) {
+      clearTimeout(this.#timer);
+      this.#timer = setTimeout(run, delay);
+    }
+
+    cancel() {
+      clearTimeout(this.#timer);
+      this.#timer = 0;
+    }
+
+    release() {
+      this.#token++;
+      clearTimeout(this.#timer);
+      this.#timer = 0;
+      const player = this.#player;
+      if (player) {
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+      }
+      if (this.#url) {
+        URL.revokeObjectURL(this.#url);
+        this.#url = '';
+      }
+      this.#hooks?.detach();
+    }
+
+    configure(file, startPlayback, hooks) {
+      if (this.#player) return;
+      this.#hooks = hooks;
       this.className = 'circle-note';
       const frame = element('div', 'circle-frame');
       const player = element('video');
@@ -397,20 +460,41 @@ const registerNotes = () => {
       player.onplay = player.onpause = player.onended = paint;
       frame.append(player, play);
       this.append(frame, status);
-      this.player = player;
+      this.#player = player;
       this.#status = status;
     }
   }
 
   class VoiceNote extends globalThis.HTMLElement {
     #active = null;
-    #release = null;
+    #api = null;
+    #stop = null;
+    #hooks = null;
 
-    stopPlayback() {
-      this.#release();
+    connectedCallback() {
+      this.#hooks?.attach();
     }
 
-    configure(file, load, { activate, close, showSpeedMenu }) {
+    disconnectedCallback() {
+      queueMicrotask(() => {
+        if (this.isConnected) return;
+        this.release();
+      });
+    }
+
+    stopPlayback() {
+      this.#stop?.();
+    }
+
+    release() {
+      this.#stop?.();
+      this.#hooks?.detach();
+    }
+
+    configure(file, load, hooks) {
+      if (this.#api) return this.#api;
+      const { activate, close, showSpeedMenu } = hooks;
+      this.#hooks = hooks;
       this.className = 'voice-note';
       const controls = element('div', 'voice-playback');
       const player = element('audio');
@@ -553,7 +637,7 @@ const registerNotes = () => {
         length = duration;
         paintPosition();
       };
-      this.#release = () => {
+      this.#stop = () => {
         const active = this.#active;
         this.#active = null;
         if (!active) return;
@@ -563,19 +647,24 @@ const registerNotes = () => {
         if (active.url) URL.revokeObjectURL(active.url);
         reset();
       };
-      return { load: loadBlob, paintDuration };
+      this.#api = { load: loadBlob, paintDuration };
+      return this.#api;
     }
   }
   registry.define(VOICE_TAG, VoiceNote);
   registry.define(CIRCLE_TAG, CircleNote);
 };
 
+registerNotes();
+
 class ChatMedia {
   #active = null;
   #playing = null;
   #circles = new Map();
   #voices = new Map();
+  #specs = new WeakMap();
   #speedMenu = null;
+  #speedAnchor = null;
 
   #observer = new IntersectionObserver(
     (entries) => {
@@ -590,7 +679,7 @@ class ChatMedia {
         if (!circle) continue;
         circle.visible = isIntersecting;
         if (isIntersecting) this.loadCircle(circle);
-        else clearTimeout(circle.timer);
+        else circle.view.cancel();
       }
     },
     { rootMargin: '160px' },
@@ -598,6 +687,7 @@ class ChatMedia {
 
   close() {
     this.#speedMenu?.close();
+    this.#speedAnchor = null;
     this.#playing?.pause();
     this.#playing = null;
     const active = this.#active;
@@ -607,26 +697,71 @@ class ChatMedia {
 
   forget(row) {
     if (this.#active && row.contains(this.#active)) this.close();
-    if (row.querySelector('.note-speed[aria-expanded="true"]')) {
-      this.#speedMenu?.close();
-    }
-    for (const box of row.querySelectorAll('.voice-note')) {
-      const voice = this.#voices.get(box);
-      if (!voice) continue;
+    const notes = row.querySelectorAll('xxii-voice-note, xxii-circle-note');
+    for (const box of notes) box.release();
+  }
+
+  #releaseMenu(node) {
+    const anchor = this.#speedAnchor;
+    if (!anchor || !node.contains(anchor)) return;
+    this.#speedMenu?.close();
+    this.#speedAnchor = null;
+  }
+
+  #detachVoice(box) {
+    const voice = this.#voices.get(box);
+    if (voice) {
       voice.controller.abort();
       this.#voices.delete(box);
       this.#observer.unobserve(box);
     }
-    for (const player of row.querySelectorAll('.circle-note video')) {
-      const circle = this.#circles.get(player);
-      if (!circle) continue;
+    if (this.#active === box) this.#active = null;
+    this.#releaseMenu(box);
+  }
+
+  #attachVoice(box) {
+    const spec = this.#specs.get(box);
+    if (!spec || spec.settled || this.#voices.has(box)) return;
+    const controller = new AbortController();
+    this.#voices.set(box, {
+      box,
+      file: spec.file,
+      load: spec.load,
+      controller,
+      visible: false,
+      loading: false,
+      paintDuration: (duration) => {
+        spec.paintDuration(duration);
+        spec.settled = true;
+      },
+    });
+    this.#observer.observe(box);
+  }
+
+  #detachCircle(view) {
+    const player = view.player;
+    if (!player) return;
+    if (this.#circles.has(player)) {
       this.#circles.delete(player);
       this.#observer.unobserve(player);
-      clearTimeout(circle.timer);
-      player.pause();
-      if (this.#playing === player) this.#playing = null;
-      if (circle.url) URL.revokeObjectURL(circle.url);
     }
+    view.cancel();
+    if (this.#playing === player) this.#playing = null;
+  }
+
+  #attachCircle(view) {
+    const player = view.player;
+    const spec = this.#specs.get(view);
+    if (!player || !spec || view.url || this.#circles.has(player)) return;
+    this.#circles.set(player, {
+      view,
+      player,
+      file: spec.file,
+      load: spec.load,
+      visible: false,
+      loading: false,
+    });
+    this.#observer.observe(player);
   }
 
   fileStored(checksum) {
@@ -666,8 +801,10 @@ class ChatMedia {
     }
     if (anchor.getAttribute('aria-expanded') === 'true') {
       this.#speedMenu.close();
+      this.#speedAnchor = null;
       return;
     }
+    this.#speedAnchor = anchor;
     const items = PLAYBACK_RATES.map((rate) => ({
       kind: 'radio',
       label: `${rate}×`,
@@ -683,6 +820,7 @@ class ChatMedia {
       sheet: false,
       keyboard: true,
       select: ({ rate }) => {
+        if (!player.isConnected) return;
         player.defaultPlaybackRate = rate;
         player.playbackRate = rate;
       },
@@ -691,46 +829,65 @@ class ChatMedia {
 
   async loadCircle(circle) {
     const { file, load, player, view } = circle;
-    if (!circle.visible || circle.loading || circle.url) return;
-    clearTimeout(circle.timer);
+    if (!circle.visible || circle.loading || view.url) return;
+    if (!view.isConnected) return;
+    const token = view.token;
     circle.loading = true;
     try {
       const blob = await load(file);
-      if (!this.#circles.has(player)) return;
+      if (view.token !== token || !this.#circles.has(player)) return;
       if (blob) {
-        circle.url = URL.createObjectURL(new Blob([blob], { type: file.mime }));
-        player.src = circle.url;
+        const url = URL.createObjectURL(new Blob([blob], { type: file.mime }));
+        if (view.token !== token || !this.#circles.has(player)) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        view.retain(url);
+        view.cancel();
+        this.#circles.delete(player);
+        this.#observer.unobserve(player);
         return;
       }
       view.waitForFile();
     } catch {
-      view.waitForFile();
+      if (view.token === token && this.#circles.has(player)) view.waitForFile();
     } finally {
-      circle.loading = false;
-      if (!circle.url && circle.visible && this.#circles.has(player)) {
-        circle.timer = setTimeout(() => this.loadCircle(circle), 1800);
+      const current = view.token === token && this.#circles.has(player);
+      if (current) circle.loading = false;
+      const pending = current && !view.url && circle.visible;
+      if (pending && view.isConnected) {
+        view.schedule(1800, () => {
+          const next = this.#circles.get(player);
+          if (next) this.loadCircle(next);
+        });
       }
     }
   }
 
   createCircle(file, load) {
-    registerNotes();
     const view = document.createElement(CIRCLE_TAG);
-    view.configure(file, (player) => {
-      this.close();
-      this.#playing = player;
-    });
-    const { player } = view;
-    this.#circles.set(player, { view, player, file, load });
-    this.#observer.observe(player);
+    view.configure(
+      file,
+      (player) => {
+        this.close();
+        this.#playing = player;
+      },
+      {
+        attach: () => this.#attachCircle(view),
+        detach: () => this.#detachCircle(view),
+      },
+    );
+    this.#specs.set(view, { file, load });
+    this.#attachCircle(view);
     return view;
   }
 
   create(file, load) {
     if (file.presentation === 'circle') return this.createCircle(file, load);
-    registerNotes();
     const box = document.createElement(VOICE_TAG);
     const voice = box.configure(file, load, {
+      attach: () => this.#attachVoice(box),
+      detach: () => this.#detachVoice(box),
       activate: () => {
         this.close();
         this.#active = box;
@@ -738,9 +895,8 @@ class ChatMedia {
       close: () => this.close(),
       showSpeedMenu: (anchor, player) => this.showSpeedMenu(anchor, player),
     });
-    const controller = new AbortController();
-    this.#voices.set(box, { box, file, controller, ...voice });
-    this.#observer.observe(box);
+    this.#specs.set(box, { file, load, settled: false, ...voice });
+    this.#attachVoice(box);
     return box;
   }
 }

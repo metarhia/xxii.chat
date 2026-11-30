@@ -646,6 +646,8 @@ class Menu {
   }
 
   #handleClick(event) {
+    const handlers = this.#handlers;
+    if (!handlers) return;
     const button = event.target.closest('button');
     const entry = button ? this.#items.get(button) : null;
     if (!entry) return;
@@ -656,9 +658,11 @@ class Menu {
     if (entry.kind === 'checkbox') toggleChecked(button, entry);
     if (entry.kind === 'radio') this.#pick(entry);
     const isStaying = entry.kind === 'checkbox' || entry.keepOpen === true;
-    const { select } = this.#handlers;
-    if (!isStaying) this.dismiss('select');
+    const { select } = handlers;
+    this.#reason = isStaying ? '' : 'select';
+    if (!isStaying && this.#isOpen) this.close();
     select?.(entry, button, event);
+    this.#reason = '';
   }
 
   #pick(entry) {

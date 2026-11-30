@@ -592,7 +592,9 @@ class Recordings {
           errors.push(`${file.name}. ${error.message}`);
         }
       }
-      if (this.root.closest('.app').dataset.view === 'recordings') {
+      const shell = this.root.closest('xxii-app');
+      const view = shell?.viewName ?? this.root.closest('.app')?.dataset.view;
+      if (view === 'recordings') {
         if (ids.length) this.link(ids);
         await this.refresh();
         if (errors.length) this.setStatus(errors.join(' '));

@@ -15,7 +15,7 @@ const tileHint = (tile, hidden) => {
     style.display === 'none' ||
     rect.width <= 0 ||
     rect.height <= 0;
-  const slot = tile.dataset.slot ?? 'camera';
+  const slot = tile.slot || 'camera';
   const width = invisible ? 0 : Math.ceil(rect.width);
   const height = invisible ? 0 : Math.ceil(rect.height);
   const fps = invisible ? 0 : 30;
@@ -57,7 +57,7 @@ class ViewHints {
   refresh() {
     const hints = new Map();
     for (const tile of this.tiles) {
-      const endpoint = tile.dataset.endpoint;
+      const endpoint = tile.endpoint ?? tile.dataset.endpoint;
       const hint = tileHint(tile, globalThis.document?.hidden === true);
       const key = `${endpoint}\n${hint.slot}`;
       const previous = hints.get(key);

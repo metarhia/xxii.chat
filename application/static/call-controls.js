@@ -567,11 +567,27 @@ const paintSplit = (wrap, isOn, icons) => {
   setIcon(main, isOn ? icons[0] : icons[1]);
 };
 
+const DEVICE_ICONS = {
+  mic: ['mic', 'mic-off'],
+  camera: ['camera', 'camera-off'],
+};
+
 const paintIconToggle = (button, isOn, icons, isMissing) => {
   button.classList.toggle('off', !isOn);
   button.classList.toggle('warn', isMissing);
   button.setAttribute('aria-pressed', `${isOn}`);
   setIcon(button, isOn ? icons[0] : icons[1]);
+};
+
+const paintDeviceToggles = (mic, camera, media) => {
+  if (!mic || !camera) return;
+  paintIconToggle(mic, media.micOn, DEVICE_ICONS.mic, media.micMissing);
+  paintIconToggle(
+    camera,
+    media.cameraOn,
+    DEVICE_ICONS.camera,
+    media.cameraMissing,
+  );
 };
 
 const paintReaction = (button, isRaised) => {
@@ -595,8 +611,8 @@ const paintPanel = (button, isShown, count, name) => {
 const paintCapture = (root, media) => {
   const mic = root.querySelector('.call-mic');
   const camera = root.querySelector('.call-camera');
-  paintSplit(mic, media.micOn, ['mic', 'mic-off']);
-  paintSplit(camera, media.cameraOn, ['camera', 'camera-off']);
+  paintSplit(mic, media.micOn, DEVICE_ICONS.mic);
+  paintSplit(camera, media.cameraOn, DEVICE_ICONS.camera);
   mic.classList.toggle('warn', media.micMissing);
   camera.classList.toggle('warn', media.cameraMissing);
   const micNote = media.micMissing ? ' · No microphone found' : '';
@@ -723,6 +739,15 @@ const createToolbar = () => {
       stops[next].focus();
     };
 
+    focusMore() {
+      this.querySelector('.call-more')?.focus();
+    }
+
+    setSoundBlocked(blocked) {
+      const button = this.querySelector('.call-sound');
+      button?.classList.toggle('hidden', !blocked);
+    }
+
     paintMedia(media, isPhone, isRaised) {
       const { footer } = this;
       paintCapture(footer, media);
@@ -754,6 +779,7 @@ const createToolbar = () => {
 class CallControls {
   #stage = null;
   #toolbar = null;
+  #sharing = null;
   #menu = null;
   #pip = null;
   #active = null;
@@ -781,6 +807,23 @@ class CallControls {
     return this.#menu;
   }
 
+  attachSharing(pill) {
+    this.#sharing = pill;
+  }
+
+  focusMore() {
+    this.#toolbar?.focusMore();
+  }
+
+  setSoundBlocked(blocked) {
+    this.#toolbar?.setSoundBlocked(blocked);
+  }
+
+  setStatsPressed(pressed) {
+    const button = this.element.querySelector('[data-action="stats-overlay"]');
+    button?.setAttribute('aria-pressed', `${pressed}`);
+  }
+
   create() {
     this.#toolbar?.removeEventListener(TOOLBAR_MENU, this.#onToolbarMenu);
     const toolbar = createToolbar();
@@ -793,10 +836,6 @@ class CallControls {
   #onToolbarMenu = ({ detail }) => {
     this.open(detail.action, detail.trigger, { keyboard: true });
   };
-
-  get #host() {
-    return this.#stage.host;
-  }
 
   attachPip(doc) {
     const element = createElement('div', 'menu pip-menu hidden', doc);
@@ -909,6 +948,7 @@ class CallControls {
     const choice = CHOICES[entry.action];
     const result = choice ? choice(stage, entry) : stage.onAction(entry.action);
     if (result?.catch) result.catch((error) => stage.hooks.fail(error));
+    if (entry.action === 'hand') this.#active.close();
   }
 
   #present(dialog, decide, onShown) {
@@ -996,7 +1036,7 @@ class CallControls {
   }
 
   #paintSharing(media) {
-    const pill = this.#host?.querySelector('.call-sharing');
+    const pill = this.#sharing;
     if (!pill) return;
     const isOn = hasScreen(media);
     pill.classList.toggle('hidden', !isOn);
@@ -1010,5 +1050,5 @@ class CallControls {
 }
 
 export { CallControls, createSharing, createIconButton, pipSupported };
-export { paintIconToggle, paintReaction, PIP_MISSING };
+export { paintIconToggle, paintDeviceToggles, paintReaction, PIP_MISSING };
 export { MIC_HINT, CAMERA_HINT, REACT_HINT };

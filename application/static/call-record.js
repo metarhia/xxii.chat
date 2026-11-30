@@ -91,16 +91,14 @@ class CallRecording extends RecordingSession {
     if (!stage.host || this.isDisposed) return;
     const people = this.members().filter((member) => !member.local);
     const panel = stage.programPanel;
-    const studio = stage.host.querySelector('.call-studio');
+    const studio = stage.side?.studio ?? null;
     studio?.toggleAttribute('data-open', panel === 'studio');
-    const preview = panel
-      ? stage.host.querySelector(`.${panel}-preview`)
-      : null;
+    const record = stage.side?.record ?? null;
+    let preview = null;
+    if (panel === 'record') preview = record?.preview ?? null;
+    if (panel === 'studio') preview = studio?.preview ?? null;
     this.paintPanel(stage.host, panel === 'record', people, preview);
-    const note = studio?.querySelector('.studio-note');
-    if (note && note.textContent !== this.notice) {
-      note.textContent = this.notice;
-    }
+    if (studio) studio.notice = this.notice;
     if (panel === 'studio') stage.studio?.paint();
     stage.paintTabs();
   }

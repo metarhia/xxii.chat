@@ -237,6 +237,10 @@ svg {
   height: 100dvh;
 }
 
+.app-overlays {
+  display: contents;
+}
+
 .app[data-panel]:not([data-panel='']) {
   grid-template-columns: 288px minmax(0, 1fr) 400px;
 }
@@ -3976,6 +3980,11 @@ xxii-chat-composer {
   background: var(--surface);
 }
 
+xxii-stream-destinations {
+  display: block;
+  min-inline-size: 0;
+}
+
 .call-grid {
   flex: 1;
   position: relative;
@@ -4893,6 +4902,10 @@ button.call-hand-badge:hover {
   clip-path: inset(50%);
   overflow: hidden;
   white-space: nowrap;
+}
+
+xxii-call-status {
+  display: contents;
 }
 
 #call-toast {

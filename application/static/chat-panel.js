@@ -1,6 +1,7 @@
 import { plainOf } from './markdown.js';
 import { showPhoto } from './avatar.js';
 import { timeOf } from './view.js';
+import './capture-panel.js';
 
 const rows = document.createElement('template');
 rows.innerHTML = `
@@ -38,7 +39,10 @@ panel.innerHTML = `
   <section class="panel-body" data-panel="members">
     <ul id="member-list" class="member-list"></ul>
   </section>
-  <section class="panel-body capture-panel" data-panel="capture"></section>
+  <xxii-capture-panel
+    class="panel-body capture-panel"
+    data-panel="capture"
+  ></xxii-capture-panel>
   <footer class="panel-bar"></footer>
 `;
 
@@ -66,7 +70,7 @@ class ChatPanel extends globalThis.HTMLElement {
   }
 
   get capturePanel() {
-    return this.querySelector('.capture-panel');
+    return this.querySelector('xxii-capture-panel');
   }
 
   focusClose() {

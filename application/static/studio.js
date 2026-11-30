@@ -705,7 +705,7 @@ class Studio {
   paint() {
     if (this.#disposed) return;
     const { stage, enabled } = this;
-    const panel = stage.host?.querySelector('.call-studio');
+    const panel = stage.side?.studio;
     if (!panel) return;
     const { isAdmin, people, joinBackstage } = stage;
     const shown = stage.programPanel === 'studio';

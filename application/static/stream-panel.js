@@ -47,28 +47,6 @@ const createEditor = () => {
   return box;
 };
 
-const createDestinationControls = () => {
-  const box = document.createElement('fieldset');
-  box.className = 'studio-options';
-  box.dataset.studioSection = 'destinations';
-  const legend = document.createElement('legend');
-  legend.textContent = 'Destinations';
-  const list = document.createElement('ul');
-  list.className = 'call-roster';
-  list.dataset.streamList = '';
-  const note = document.createElement('p');
-  note.className = 'call-note stream-note';
-  note.setAttribute('role', 'status');
-  box.append(
-    legend,
-    list,
-    createAction('add-destination', 'Add destination'),
-    createEditor(),
-    note,
-  );
-  return box;
-};
-
 const hostOf = (url) => {
   try {
     return new URL(url).host;
@@ -122,6 +100,104 @@ const readEditor = (editor) => {
     token: value('token'),
     bitrate,
   };
+};
+
+const createDestinationBox = () => {
+  const box = document.createElement('fieldset');
+  box.className = 'studio-options';
+  box.dataset.studioSection = 'destinations';
+  const legend = document.createElement('legend');
+  legend.textContent = 'Destinations';
+  const list = document.createElement('ul');
+  list.className = 'call-roster';
+  list.dataset.streamList = '';
+  const note = document.createElement('p');
+  note.className = 'call-note stream-note';
+  note.setAttribute('role', 'status');
+  box.append(
+    legend,
+    list,
+    createAction('add-destination', 'Add destination'),
+    createEditor(),
+    note,
+  );
+  return box;
+};
+
+const TAG = 'xxii-stream-destinations';
+
+const registerDestinations = () => {
+  const registry = globalThis.customElements;
+  if (!registry || registry.get(TAG)) return;
+
+  class StreamDestinations extends globalThis.HTMLElement {
+    #list = null;
+    #editor = null;
+    #note = null;
+    #shown = null;
+    #key = '';
+
+    connectedCallback() {
+      this.#mount();
+    }
+
+    readDraft() {
+      this.#mount();
+      return readEditor(this.#editor);
+    }
+
+    paint({ destinations, status, isActive, draft, note }) {
+      this.#mount();
+      const key = JSON.stringify(
+        destinations.map(({ id, name, url }) => [id, name, url]),
+      );
+      if (this.#key !== key) {
+        this.#key = key;
+        const rows = destinations.map(createDestinationRow);
+        this.#list.replaceChildren(...rows);
+      }
+      for (const row of this.#list.children) {
+        const destination = destinations.find(
+          (item) => item.id === row.dataset.id,
+        );
+        if (!destination) continue;
+        const check = row.querySelector('[data-stream="enabled"]');
+        check.checked = destination.enabled;
+        check.disabled = isActive;
+        for (const button of row.querySelectorAll('button')) {
+          button.disabled = isActive;
+        }
+        const text = status(destination.id);
+        const label = row.querySelector('.stream-status');
+        if (label.textContent !== text) label.textContent = text;
+      }
+      this.#editor.hidden = !draft;
+      if (!draft) {
+        this.#shown = null;
+      } else if (this.#shown !== draft) {
+        this.#shown = draft;
+        fillEditor(this.#editor, draft);
+      }
+      this.#note.textContent = note;
+      this.#note.hidden = note === '';
+    }
+
+    #mount() {
+      if (this.#list) return;
+      const box = createDestinationBox();
+      this.append(box);
+      this.#list = box.querySelector('[data-stream-list]');
+      this.#editor = box.querySelector('[data-stream-editor]');
+      this.#note = box.querySelector('.stream-note');
+    }
+  }
+
+  registry.define(TAG, StreamDestinations);
+};
+
+const createDestinationControls = () => {
+  registerDestinations();
+  return document.createElement(TAG);
 };
 
 export { createDestinationControls, createDestinationRow, createEditor };

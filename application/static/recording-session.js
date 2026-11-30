@@ -92,12 +92,7 @@ class RecordingSession {
     return this.programOptions();
   }
 
-  paintPanel(
-    root,
-    isOpen,
-    people,
-    preview = isOpen ? root.querySelector('.record-preview') : null,
-  ) {
+  paintPanel(root, isOpen, people, preview = isOpen ? root.preview : null) {
     if (this.#isDisposed) return;
     if (preview && !this.#compositor && typeof MediaRecorder === 'function') {
       try {

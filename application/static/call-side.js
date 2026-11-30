@@ -144,6 +144,22 @@ const registerSide = () => {
       paintSearch(this, shown, isSearching);
     }
 
+    get people() {
+      return this.querySelector('xxii-call-people');
+    }
+
+    get record() {
+      return this.querySelector('xxii-call-record');
+    }
+
+    get studio() {
+      return this.querySelector('xxii-studio-panel');
+    }
+
+    focusClose() {
+      this.querySelector('.call-tabs-close')?.focus();
+    }
+
     #onKey = (event) => {
       const tab = nextTab(this, event);
       if (!tab) return;

@@ -110,12 +110,21 @@ const register = () => {
     #editor = null;
     #status = null;
     #peopleKey = '';
+    #live = null;
+    #notice = null;
+    #preview = null;
 
     connectedCallback() {
       if (this.#enabled) return;
       const enabled = createSwitch('enabled', 'Enable Studio');
+      const live = createButton('go-live', 'Go live');
+      live.classList.add('stream-live');
+      this.#live = live;
+      const notice = statusLine('studio-note');
+      this.#notice = notice;
       const preview = document.createElement('div');
       preview.className = 'studio-preview';
+      this.#preview = preview;
       const join = createSwitch('join-backstage', 'New people go backstage');
       this.#enabled = enabled.querySelector('input');
       this.#join = join.querySelector('input');
@@ -126,12 +135,10 @@ const register = () => {
       this.#lists.className = 'studio-stage-lists';
       this.#status = statusLine('studio-status');
       this.#editor = createSceneEditor();
-      const live = createButton('go-live', 'Go live');
-      live.classList.add('stream-live');
       const body = createSideBody(
         enabled,
         preview,
-        statusLine('studio-note'),
+        notice,
         this.#status,
         createDestinationControls(),
         createSceneControls(),
@@ -144,6 +151,28 @@ const register = () => {
         createAssetControls(),
       );
       this.append(body, createSideBar(live));
+    }
+
+    get preview() {
+      return this.#preview;
+    }
+
+    get destinations() {
+      return this.querySelector('xxii-stream-destinations');
+    }
+
+    set notice(text) {
+      if (this.#notice && this.#notice.textContent !== text) {
+        this.#notice.textContent = text;
+      }
+    }
+
+    setLive({ label, pressed, disabled }) {
+      const button = this.#live;
+      if (!button) return;
+      button.textContent = label;
+      button.setAttribute('aria-pressed', `${pressed}`);
+      button.disabled = disabled;
     }
 
     render({ enabled, people, isAdmin, joinBackstage, lowerThird, controls }) {
