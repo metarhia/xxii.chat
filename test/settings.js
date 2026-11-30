@@ -280,7 +280,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     await wait(first, 'return app.settings.isOpen;');
     await click(first, '.settings-list [data-section="profile"]');
     assert.equal(await run(first, visible('#sidebar .settings-list')), true);
-    const lists = ['contact-list', 'feed-list', 'chat-list', 'folder-list'];
+    const lists = ['contact-list', 'feed-list', 'chat-list', 'collection-list'];
     for (const id of lists) {
       assert.equal(await run(first, visible(`#${id}`)), false, id);
     }

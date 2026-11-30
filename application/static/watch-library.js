@@ -1,7 +1,9 @@
 import { readMap, writeMap, button, element } from './view.js';
-import { readShare, shareUrlOf } from './video-pieces.js';
+import { readShare, shareUrlOf, cachedVideoDetails } from './video-pieces.js';
 import { timeText } from './recording-files.js';
-import { openCollection, filteredCollection } from './collection-dialog.js';
+import { openCollection } from './collection-dialog.js';
+import { filteredCollection } from './collections-screen.js';
+import { createIcon } from './icons.js';
 
 const HISTORY = 'xxii:video-history';
 const PLAYLISTS = 'xxii:video-playlists';
@@ -104,130 +106,160 @@ const addToPlaylist = (share, name, saved) => {
   });
 };
 
-const openWatchLibrary = (mode = 'Playlists') => {
-  const collection = openCollection(mode, (body) => {
-    const status = element('p', 'muted');
-    status.setAttribute('role', 'status');
-    const actions = element('div', 'collection-toolbar');
-    const controls = element('div');
-    const playlist = element('select');
-    playlist.setAttribute('aria-label', 'Playlist');
-    let current = LATER;
-    let paint = () => {};
-    const refresh = () => {
-      if (mode === 'Playlists') {
-        playlist.replaceChildren(
-          ...[...playlists().keys()].map((name) => element('option', '', name)),
-        );
-        playlist.value = current;
-      }
-      paint();
-    };
-    const safely = (run) => {
-      try {
-        run();
-        status.textContent = '';
-        refresh();
-      } catch (error) {
-        status.textContent = error.message;
-      }
-    };
-    const rows = () => {
-      const items =
-        mode === 'Continue Watching'
-          ? [...readMap(HISTORY).values()].reverse()
-          : playlists().get(current) || [];
-      return items.flatMap((item, index) => {
-        const { room, id, name, time } = item;
-        if (!readShare(`#${room}.${id}`)) return [];
-        const text = Number.isFinite(time)
-          ? `${name} · ${timeText(time * 1000)}`
-          : name;
-        const row = element('li', 'collection-row');
-        const link = element('a', 'link-btn', text);
-        link.href = shareUrlOf(room, id, { time });
-        const move = (offset) =>
-          safely(() => {
-            const lists = playlists();
-            const entries = lists.get(current);
-            const from = entries.findIndex((entry) => entry.id === id);
-            const to = from + offset;
-            if (from < 0 || to < 0 || to >= entries.length) return;
-            [entries[from], entries[to]] = [entries[to], entries[from]];
-            write(PLAYLISTS, lists);
-          });
-        const remove = button('Remove', () =>
-          safely(() => {
-            if (mode !== 'Continue Watching') {
-              return void toggleVideo(current, item);
-            }
-            const history = readMap(HISTORY);
-            history.delete(id);
-            write(HISTORY, history);
-          }),
-        );
-        row.append(link);
-        if (mode === 'Playlists') {
-          const up = button('↑', () => move(-1));
-          const down = button('↓', () => move(1));
-          up.setAttribute('aria-label', 'Move video up');
-          down.setAttribute('aria-label', 'Move video down');
-          up.disabled = index === 0;
-          down.disabled = index === items.length - 1;
-          row.append(up, down);
-        }
-        row.append(remove);
-        return [{ text, row }];
-      });
-    };
-    body.append(actions, status, controls);
-    paint = filteredCollection(
-      controls,
-      { Videos: rows },
-      'No videos here yet.',
-    );
+const renderWatchLibrary = (body, mode) => {
+  const status = element('p', 'collection-status');
+  status.setAttribute('role', 'status');
+  const actions = element('div', 'collection-toolbar collections-playlists');
+  const playlist = element('select');
+  playlist.setAttribute('aria-label', 'Playlist');
+  let current = LATER;
+  let paint = () => {};
+  const details = new Map();
+  const refresh = () => {
     if (mode === 'Playlists') {
-      const input = element('input');
-      input.placeholder = 'New playlist name';
-      input.setAttribute('aria-label', input.placeholder);
-      input.maxLength = 70;
-      const remove = button('Delete playlist', () => {
-        if (
-          current === LATER ||
-          !window.confirm(`Delete the playlist “${current}”?`)
-        ) {
-          return;
+      playlist.replaceChildren(
+        ...[...playlists().keys()].map((name) => element('option', '', name)),
+      );
+      playlist.value = current;
+    }
+    paint();
+  };
+  const safely = (run) => {
+    try {
+      run();
+      status.textContent = '';
+      refresh();
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  };
+  const rows = () => {
+    const items =
+      mode === 'Continue Watching'
+        ? [...readMap(HISTORY).values()].reverse()
+        : playlists().get(current) || [];
+    return items.flatMap((item, index) => {
+      const { room, id, name, time } = item;
+      if (!readShare(`#${room}.${id}`)) return [];
+      const resume = Number.isFinite(time) ? timeText(time * 1000) : '';
+      const text = resume ? `${name} · Resume at ${resume}` : name;
+      const row = element('li', 'collection-video');
+      const link = element('a', 'collection-video-link');
+      link.href = shareUrlOf(room, id, { time });
+      const thumbnail = element('span', 'collection-video-thumbnail');
+      thumbnail.setAttribute('aria-hidden', 'true');
+      thumbnail.append(createIcon('play'));
+      const caption = element('span', 'collection-video-caption');
+      caption.append(element('span', 'collection-entry-title', name));
+      if (resume) {
+        const position = `Resume at ${resume}`;
+        caption.append(element('span', 'collection-entry-meta', position));
+      }
+      link.append(thumbnail, caption);
+      if (!details.has(id)) {
+        details.set(
+          id,
+          cachedVideoDetails(id).catch(() => null),
+        );
+      }
+      details.get(id).then((details) => {
+        if (details?.poster) {
+          const image = element('img');
+          image.src = details.poster;
+          image.alt = '';
+          image.loading = 'lazy';
+          thumbnail.replaceChildren(image);
         }
-        safely(() => {
-          const lists = playlists();
-          lists.delete(current);
-          write(PLAYLISTS, lists);
-          current = LATER;
-          remove.disabled = true;
-        });
+        if (resume && details?.duration > 0) {
+          const progress = element('progress');
+          progress.max = details.duration;
+          progress.value = time * 1000;
+          progress.setAttribute('aria-label', 'Watch progress');
+          caption.append(progress);
+        }
       });
-      playlist.onchange = () => {
-        current = playlist.value;
-        remove.disabled = current === LATER;
-        paint();
-      };
-      remove.disabled = true;
-      const create = button('Create', () =>
+      const move = (offset) =>
         safely(() => {
           const lists = playlists();
-          const label = namedList(input.value, lists);
-          lists.set(label, []);
+          const entries = lists.get(current);
+          const from = entries.findIndex((entry) => entry.id === id);
+          const to = from + offset;
+          if (from < 0 || to < 0 || to >= entries.length) return;
+          [entries[from], entries[to]] = [entries[to], entries[from]];
           write(PLAYLISTS, lists);
-          current = label;
-          input.value = '';
-          remove.disabled = false;
+        });
+      const remove = button('Remove', () =>
+        safely(() => {
+          if (mode !== 'Continue Watching') {
+            return void toggleVideo(current, item);
+          }
+          const history = readMap(HISTORY);
+          history.delete(id);
+          write(HISTORY, history);
         }),
       );
-      actions.append(playlist, remove, input, create);
-    }
-    refresh();
-  });
-  return collection;
+      const tools = element('div', 'collection-video-actions');
+      row.append(link, tools);
+      if (mode === 'Playlists') {
+        const up = button('↑', () => move(-1));
+        const down = button('↓', () => move(1));
+        up.setAttribute('aria-label', 'Move video up');
+        down.setAttribute('aria-label', 'Move video down');
+        up.disabled = index === 0;
+        down.disabled = index === items.length - 1;
+        tools.append(up, down);
+      }
+      tools.append(remove);
+      return [{ text, row }];
+    });
+  };
+  if (mode === 'Playlists') body.append(actions);
+  body.append(status);
+  const empty =
+    mode === 'Continue Watching'
+      ? 'No videos in progress.'
+      : 'No videos in this playlist.';
+  paint = filteredCollection(body, { Videos: rows }, empty, true);
+  if (mode === 'Playlists') {
+    const input = element('input');
+    input.placeholder = 'New playlist name';
+    input.setAttribute('aria-label', input.placeholder);
+    input.maxLength = 70;
+    const remove = button('Delete playlist', () => {
+      if (
+        current === LATER ||
+        !window.confirm(`Delete the playlist “${current}”?`)
+      ) {
+        return;
+      }
+      safely(() => {
+        const lists = playlists();
+        lists.delete(current);
+        write(PLAYLISTS, lists);
+        current = LATER;
+        remove.disabled = true;
+      });
+    });
+    playlist.onchange = () => {
+      current = playlist.value;
+      remove.disabled = current === LATER;
+      paint();
+    };
+    remove.disabled = true;
+    const create = button('Create', () =>
+      safely(() => {
+        const lists = playlists();
+        const label = namedList(input.value, lists);
+        lists.set(label, []);
+        write(PLAYLISTS, lists);
+        current = label;
+        input.value = '';
+        remove.disabled = false;
+      }),
+    );
+    actions.append(playlist, remove, input, create);
+  }
+  refresh();
 };
 
 export {
@@ -238,5 +270,5 @@ export {
   inList,
   toggleVideo,
   addToPlaylist,
-  openWatchLibrary,
+  renderWatchLibrary,
 };

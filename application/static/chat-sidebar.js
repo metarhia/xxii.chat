@@ -1,4 +1,3 @@
-import { ICONS } from './chat.js';
 import { showPhoto } from './avatar.js';
 import {
   cloneTemplate,
@@ -8,66 +7,66 @@ import {
   syncChildren,
 } from './view.js';
 
+const VISIBLE_ITEMS = 10;
+const SECTIONS = ['contact', 'feed', 'chat'];
+
 const markup = `
 <header class="brand">
   <img class="logo" src="/icon.svg" alt="Metarhia" />
   <h1>xxii.chat</h1>
 </header>
 
-<section class="section">
-  <button id="collections-btn" class="link-btn" type="button">
-    Collections
-  </button>
-  <h3>CONTACTS</h3>
-  <button id="contact-invite" class="link-btn" type="button">
-    Invite contact
-  </button>
-  <ul id="contact-list" class="list"></ul>
-  <p id="contacts-empty" class="hint">
-    Peers appear here when they come online
-  </p>
-</section>
+<div class="sidebar-scroll">
+  <section class="section">
+    <h3>CONTACTS</h3>
+    <ul id="contact-list" class="list"></ul>
+    <button type="button" class="sidebar-action hidden" data-show="contact"
+      aria-controls="contact-list" aria-expanded="false"></button>
+    <p id="contacts-empty" class="hint">
+      Peers appear here when they come online
+    </p>
+    <button id="contact-invite" class="sidebar-action" type="button">
+      + Invite contact
+    </button>
+  </section>
 
-<section class="section">
-  <h3>FEEDS</h3>
-  <ul id="feed-list" class="list"></ul>
-  <form id="feed-form" class="inline-form">
-    <input
-      id="feed-name-input"
-      type="text"
-      maxlength="64"
-      placeholder="+ new feed"
-    />
-  </form>
-</section>
+  <section class="section">
+    <h3>FEEDS</h3>
+    <ul id="feed-list" class="list"></ul>
+    <button type="button" class="sidebar-action hidden" data-show="feed"
+      aria-controls="feed-list" aria-expanded="false"></button>
+    <form id="feed-form" class="inline-form">
+      <input
+        id="feed-name-input"
+        type="text"
+        maxlength="64"
+        placeholder="+ new feed"
+      />
+    </form>
+  </section>
 
-<section class="section">
-  <h3 class="small">CHATS</h3>
-  <ul id="chat-list" class="list"></ul>
-  <form id="chat-form" class="inline-form">
-    <input
-      id="chat-name-input"
-      type="text"
-      maxlength="64"
-      placeholder="+ new chat"
-    />
-  </form>
-</section>
+  <section class="section">
+    <h3 class="small">CHATS</h3>
+    <ul id="chat-list" class="list"></ul>
+    <button type="button" class="sidebar-action hidden" data-show="chat"
+      aria-controls="chat-list" aria-expanded="false"></button>
+    <form id="chat-form" class="inline-form">
+      <input
+        id="chat-name-input"
+        type="text"
+        maxlength="64"
+        placeholder="+ new chat"
+      />
+    </form>
+  </section>
 
-<section class="section">
-  <h3 class="small">FOLDERS</h3>
-  <ul id="folder-list" class="list"></ul>
-  <form id="folder-form" class="inline-form">
-    <input
-      id="folder-name-input"
-      type="text"
-      maxlength="256"
-      placeholder="+ new folder, a/b for nested"
-    />
-  </form>
-</section>
+  <section class="section">
+    <h3 class="small">COLLECTIONS</h3>
+    <ul id="collection-list" class="list"></ul>
+  </section>
 
-<xxii-settings-nav></xxii-settings-nav>
+  <xxii-settings-nav></xxii-settings-nav>
+</div>
 
 <xxii-profile-row class="profile-row"></xxii-profile-row>
 `;
@@ -77,7 +76,8 @@ contactItemTemplate.innerHTML = `
 <li class="nav-item contact-item">
   <span class="icon">👤</span>
   <span class="dot"></span>
-  <span class="name"></span>
+  <button class="name" type="button"></button>
+  <span class="sidebar-pin" role="img" aria-label="Pinned" hidden>📌</span>
   <span class="call-mark hidden"></span>
   <button
     class="link-btn mine hidden"
@@ -85,15 +85,6 @@ contactItemTemplate.innerHTML = `
     data-action="mine"
     title="Next unread reply to you"
   ></button>
-  <button
-    class="link-btn remove-btn hidden"
-    type="button"
-    data-action="remove"
-    title="Remove from folder"
-    aria-label="Remove from folder"
-  >
-    ×
-  </button>
   <button
     class="link-btn row-more"
     type="button"
@@ -114,16 +105,8 @@ const chatItemTemplate = document.createElement('template');
 chatItemTemplate.innerHTML = `
 <li class="nav-item chat-item">
   <span class="icon"></span>
-  <span class="name"></span>
-  <button
-    class="link-btn remove-btn hidden"
-    type="button"
-    data-action="remove"
-    title="Remove from folder"
-    aria-label="Remove from folder"
-  >
-    ×
-  </button>
+  <button class="name" type="button"></button>
+  <span class="sidebar-pin" role="img" aria-label="Pinned" hidden>📌</span>
   <button
     class="link-btn row-more"
     type="button"
@@ -147,50 +130,12 @@ chatItemTemplate.innerHTML = `
 </li>
 `;
 
-const folderItemTemplate = document.createElement('template');
-folderItemTemplate.innerHTML = `
-<li class="folder">
-  <div class="nav-item folder-row">
-    <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="m4 6 4 4 4-4" />
-    </svg>
-    <span class="icon"></span>
-    <span class="name"></span>
-    <span class="folder-actions">
-      <button
-        class="link-btn"
-        type="button"
-        data-action="add"
-        title="Add the open chat"
-        aria-label="Add the open chat"
-      >
-        +
-      </button>
-    </span>
-    <button
-      class="link-btn row-more"
-      type="button"
-      data-action="more"
-      aria-haspopup="menu"
-      aria-expanded="false"
-      title="Folder actions"
-      aria-label="Folder actions"
-    >
-      ⋯
-    </button>
-    <span class="badge hidden"></span>
-  </div>
-  <ul class="list folder-items"></ul>
-</li>
-`;
-
 const FORM_KINDS = {
   'feed-form': 'feed',
   'chat-form': 'chat',
-  'folder-form': 'folder',
 };
 
-const item = (view, existing, folder) => {
+const item = (view, existing) => {
   const contact = view.kind === 'contact';
   const template = contact ? contactItemTemplate : chatItemTemplate;
   const node = existing ?? cloneTemplate(template, '.nav-item');
@@ -208,8 +153,13 @@ const item = (view, existing, folder) => {
     node.querySelector('.icon').textContent = view.icon;
   }
   node.classList.toggle('active', view.active);
-  node.querySelector('.name').textContent = view.name;
-  node.querySelector('.time').textContent = view.time;
+  const name = node.querySelector('.name');
+  if (name.textContent !== view.name) name.textContent = view.name;
+  if (view.active) name.setAttribute('aria-current', 'true');
+  else name.removeAttribute('aria-current');
+  const time = node.querySelector('.time');
+  if (time.textContent !== view.time) time.textContent = view.time;
+  node.querySelector('.sidebar-pin').hidden = !view.pinned;
   setBadge(node.querySelector('.badge'), view.unread);
   const mine = node.querySelector('.mine');
   mine.dataset.chat = view.chat;
@@ -218,65 +168,34 @@ const item = (view, existing, folder) => {
   const call = node.querySelector('.call-mark');
   call.classList.toggle('hidden', view.call === null);
   call.textContent = view.call === null ? '' : `📞 ${view.call}`;
-  const remove = node.querySelector('.remove-btn');
-  remove.classList.toggle('hidden', !folder);
-  if (folder) {
-    remove.dataset.folder = folder;
-    remove.dataset.item = view.id;
-  }
   return node;
 };
 
-const newFolderName = () => {
-  const item = element('li', 'nav-item naming');
-  item.append(element('span', 'icon', ICONS.folder), element('span', 'name'));
-  return item;
-};
-
-const paintName = (caption, name, naming) => {
-  if (!naming) {
-    caption.textContent = name;
-    return;
-  }
-  let input = caption.firstElementChild;
-  if (!input) {
-    input = element('input', 'rename-input');
-    input.type = 'text';
-    input.maxLength = 256;
-    input.setAttribute('aria-label', 'Folder name');
-    caption.replaceChildren(input);
-  }
-  if (input.value !== naming.text) input.value = naming.text;
-};
-
 class ChatSidebar extends globalThis.HTMLElement {
-  #contacts = null;
   #empty = null;
-  #feeds = null;
-  #chats = null;
-  #folders = null;
-  #rows = new WeakMap();
+  #sections = new Map();
 
   connectedCallback() {
-    if (!this.#contacts) this.innerHTML = markup;
-    this.#contacts ??= this.querySelector('#contact-list');
-    this.#empty ??= this.querySelector('#contacts-empty');
-    this.#feeds ??= this.querySelector('#feed-list');
-    this.#chats ??= this.querySelector('#chat-list');
-    this.#folders ??= this.querySelector('#folder-list');
+    if (!this.#empty) {
+      this.innerHTML = markup;
+      this.#empty = this.querySelector('#contacts-empty');
+      for (const kind of SECTIONS) {
+        this.#sections.set(kind, {
+          list: this.querySelector(`#${kind}-list`),
+          toggle: this.querySelector(`[data-show="${kind}"]`),
+          rows: [],
+          expanded: false,
+          nodes: new Map(),
+        });
+      }
+    }
     this.addEventListener('submit', this.#submit);
     this.addEventListener('click', this.#click);
-    this.addEventListener('input', this.#input);
-    this.addEventListener('keydown', this.#key);
-    this.addEventListener('focusout', this.#blur);
   }
 
   disconnectedCallback() {
     this.removeEventListener('submit', this.#submit);
     this.removeEventListener('click', this.#click);
-    this.removeEventListener('input', this.#input);
-    this.removeEventListener('keydown', this.#key);
-    this.removeEventListener('focusout', this.#blur);
   }
 
   get profile() {
@@ -287,91 +206,82 @@ class ChatSidebar extends globalThis.HTMLElement {
     return this.querySelector('xxii-settings-nav');
   }
 
+  paintCollections(commands) {
+    const rows = commands.map(({ id, icon, label }) => {
+      const row = element('li');
+      const button = element('button', 'sidebar-collection');
+      button.type = 'button';
+      button.dataset.collection = id;
+      const mark = element('span', 'icon', icon);
+      mark.setAttribute('aria-hidden', 'true');
+      button.append(mark, document.createTextNode(label));
+      row.append(button);
+      return row;
+    });
+    this.querySelector('#collection-list').replaceChildren(...rows);
+  }
+
+  setCollection(id) {
+    for (const button of this.querySelectorAll('.sidebar-collection')) {
+      if (button.dataset.collection === id) {
+        button.setAttribute('aria-current', 'page');
+      } else {
+        button.removeAttribute('aria-current');
+      }
+    }
+  }
+
   paintContacts(contacts) {
-    this.#reconcile(this.#contacts, contacts);
+    this.#paint('contact', contacts);
     this.#empty.classList.toggle('hidden', contacts.length > 0);
   }
 
-  paintChannels({ feed, chat, folders, naming }) {
-    this.#reconcile(this.#feeds, feed);
-    this.#reconcile(this.#chats, chat);
-    this.#reconcile(this.#folders, folders, naming);
+  paintChannels({ feed, chat }) {
+    this.#paint('feed', feed);
+    this.#paint('chat', chat);
   }
 
-  #reconcile(list, rows, naming = null, folder = '') {
-    const previous = this.#rows.get(list);
+  #paint(kind, rows) {
+    const section = this.#sections.get(kind);
+    const pinned = rows.filter((row) => row.pinned);
+    const others = rows.filter((row) => !row.pinned);
+    section.rows = pinned.concat(others);
+    this.#reconcile(kind);
+  }
+
+  #reconcile(kind) {
+    const section = this.#sections.get(kind);
+    const { list, toggle, rows, expanded, nodes } = section;
+    const focus = this.ownerDocument.activeElement;
+    const collapsed = rows.filter(
+      (row, index) =>
+        index < VISIBLE_ITEMS ||
+        row.pinned ||
+        row.active ||
+        nodes.get(row.id)?.contains(focus),
+    );
+    const visible = expanded ? rows : collapsed;
     const next = new Map();
-    const children = rows.map((row) => {
-      const key = `${row.kind}/${row.id}`;
-      const existing = previous?.get(key);
-      const node =
-        row.kind === 'folder'
-          ? this.#folder(row, existing, naming)
-          : item(row, existing, folder);
-      next.set(key, node);
+    const children = visible.map((row) => {
+      const node = item(row, nodes.get(row.id));
+      next.set(row.id, node);
       return node;
     });
-    if (folder && naming?.id === '' && naming.parent === folder) {
-      const item = previous?.get('naming') ?? newFolderName();
-      paintName(item.lastElementChild, '', naming);
-      children.unshift(item);
-      next.set('naming', item);
-    }
+    const restoreFocus = list.contains(focus);
     syncChildren(list, children);
-    this.#rows.set(list, next);
-  }
-
-  #folder(view, existing, naming) {
-    const folder = existing ?? cloneTemplate(folderItemTemplate, '.folder');
-    const row = folder.firstElementChild;
-    row.dataset.folder = view.id;
-    folder.classList.toggle('open', view.open);
-    row.querySelector('.icon').textContent = view.icon;
-    for (const button of row.querySelectorAll('[data-action]')) {
-      button.dataset.folder = view.id;
-    }
-    paintName(
-      row.querySelector('.name'),
-      view.name,
-      naming?.id === view.id ? naming : null,
-    );
-    setBadge(row.querySelector('.badge'), view.unread);
-    this.#reconcile(folder.lastElementChild, view.children, naming, view.id);
-    return folder;
-  }
-
-  #input = ({ target }) => {
-    if (target.matches('.rename-input')) this.#name('input', target.value);
-  };
-
-  #key = (event) => {
-    if (event.isComposing || !event.target.matches('.rename-input')) return;
-    event.stopPropagation();
-    const action = { Enter: 'commit', Escape: 'cancel' }[event.key];
-    if (!action) return;
-    event.preventDefault();
-    this.#name(action);
-  };
-
-  #blur = ({ target }) => {
-    if (target.isConnected && target.matches('.rename-input')) {
-      this.#name('commit');
-    }
-  };
-
-  #name(action, value) {
-    emit(this, 'xxii-sidebar-name', { action, value });
+    if (restoreFocus && focus.isConnected) focus.focus({ preventScroll: true });
+    section.nodes = next;
+    const overflow = rows.length - collapsed.length;
+    toggle.classList.toggle('hidden', overflow <= 0);
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.textContent = expanded ? 'Show less' : `Show ${overflow} more`;
   }
 
   step(direction) {
     const selector = '.nav-item[data-id], .nav-item[data-peer]';
-    const seen = new Set();
-    const visible = [...this.querySelectorAll(selector)].filter((item) => {
-      const key = item.dataset.peer ?? item.dataset.id;
-      if (!item.offsetParent || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    const visible = [...this.querySelectorAll(selector)].filter(
+      (item) => item.offsetParent,
+    );
     if (visible.length === 0) return null;
     const active = (item) => item.classList.contains('active');
     const current = visible.findIndex(active);
@@ -379,18 +289,6 @@ class ChatSidebar extends globalThis.HTMLElement {
     const index = current < 0 ? 0 : (current + direction + count) % count;
     const { peer, id } = visible[index].dataset;
     return peer ? { peer } : { id };
-  }
-
-  focusNaming(wasFocused) {
-    const input = this.#folders.querySelector('.rename-input');
-    if (!input || this.ownerDocument.activeElement === input) return false;
-    input.focus();
-    if (wasFocused) {
-      input.setSelectionRange(input.value.length, input.value.length);
-    } else {
-      input.select();
-    }
-    return true;
   }
 
   #submit = (event) => {
@@ -405,10 +303,17 @@ class ChatSidebar extends globalThis.HTMLElement {
   };
 
   #click = ({ target }) => {
-    if (target.closest('#contact-invite')) {
+    const button = target.closest('button');
+    if (!button) return;
+    const { collection, show } = button.dataset;
+    if (button.id === 'contact-invite') {
       emit(this, 'xxii-sidebar-invite');
-    } else if (target.closest('#collections-btn')) {
-      emit(this, 'xxii-sidebar-collections');
+    } else if (collection) {
+      emit(this, 'xxii-sidebar-collection', collection);
+    } else if (show) {
+      const section = this.#sections.get(show);
+      section.expanded = !section.expanded;
+      this.#reconcile(show);
     }
   };
 }

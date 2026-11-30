@@ -23,7 +23,7 @@ const RESET_TEXT =
   'Theme, text size, notifications, call and device choices, network ' +
   'settings, and participant volumes go back to their defaults.';
 const RESET_KEPT_TEXT =
-  'Your nick, peer id, drafts, read marks, folders, and streaming ' +
+  'Your nick, peer id, drafts, read marks, sidebar pins, and streaming ' +
   'destinations stay.';
 
 const template = document.createElement('template');

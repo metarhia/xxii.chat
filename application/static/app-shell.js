@@ -43,6 +43,12 @@ const SHELL = `
   role="region"
   aria-label="Recordings"
 ></xxii-recordings-screen>
+<xxii-collections-screen
+  id="collections-view"
+  class="collections-view"
+  role="main"
+  aria-labelledby="collections-title"
+></xxii-collections-screen>
 <xxii-chat-panel
   id="panel"
   class="panel"
@@ -152,6 +158,10 @@ const register = () => {
 
     get recordings() {
       return this.querySelector('#recordings-view');
+    }
+
+    get collections() {
+      return this.querySelector('#collections-view');
     }
 
     get panel() {

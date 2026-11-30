@@ -63,9 +63,7 @@ import './profile-row.js';
 import { AVATAR_KEY } from './avatar.js';
 import { isAvatar, readMentionTargets } from './chat.js';
 import { linkOf, summaryOf } from './settings-about.js';
-import { Folders, FOLDERS_KEY } from './folders.js';
 import { Hidden, HIDDEN_KEY, isReturning } from './hidden.js';
-import { askConfirm } from './confirm-dialog.js';
 import { createIcon } from './icons.js';
 import { ChatCollections, isSaved, saveRecord } from './chat-collections.js';
 import { BLOCKED, isBlocked, setBlocked } from './chat-collections.js';
@@ -90,7 +88,7 @@ import {
 import { openCollection } from './collection-dialog.js';
 import { button, element } from './view.js';
 import { readShare, videoUrlOf } from './video-pieces.js';
-import { openWatchLibrary } from './watch-library.js';
+import { renderWatchLibrary } from './watch-library.js';
 import { timeText } from './recording-files.js';
 
 const CLOSING_REASONS = ['escape', 'tab', 'select'];
@@ -123,17 +121,17 @@ const COMMANDS = {
   playlists: {
     icon: '▶',
     label: 'Playlists',
-    run: () => openWatchLibrary(),
+    run: (app) => app.openWatchCollection('playlists'),
   },
   later: {
     icon: '◷',
     label: 'Watch Later',
-    run: () => openWatchLibrary('Watch Later'),
+    run: (app) => app.openWatchCollection('later'),
   },
   continueWatching: {
     icon: '▶',
     label: 'Continue Watching',
-    run: () => openWatchLibrary('Continue Watching'),
+    run: (app) => app.openWatchCollection('continueWatching'),
   },
   saved: {
     icon: '★',
@@ -168,8 +166,6 @@ const COMMANDS = {
 };
 
 const NAV_ACTIONS = {
-  add: (app, { folder }) => app.addToFolder(folder),
-  remove: (app, { folder, item }) => app.removeFromFolder(folder, item),
   mine: (app, { chat }) => app.jumpToReply(chat),
   more: (app, dataset, button) => app.toggleNavMenu(button),
 };
@@ -187,17 +183,11 @@ const LEAVE_LABELS = {
 };
 
 const NAV_MENU_ACTIONS = {
+  pin: (app, entry, target) => app.setSidebarPin(target, entry.pinned),
   media: (app) => app.collections.openMedia(),
   'contact-request': (app, entry, { id }) => app.offerContact(id),
   'contact-block': (app, entry, { id }) => app.toggleBlock(id),
   leave: (app, entry, target) => app.hideTarget(target),
-  'toggle-folder': (app, entry, target) => {
-    app.placeTarget(entry.folder, target, entry.checked);
-  },
-  'folder-add': (app, entry, target) => app.addToFolder(target.id),
-  'folder-new': (app, entry, target) => app.startNaming('', target.id),
-  'folder-rename': (app, entry, target) => app.startNaming(target.id, ''),
-  'folder-delete': (app, entry, target) => app.deleteFolder(target.id),
 };
 
 const isSpeechMedia = (file) =>
@@ -366,6 +356,7 @@ const LAYERS = {
   article: (app) => app.leaveArticle(),
   settings: (app) => app.leaveSettings(),
   recordings: (app) => app.leaveRecordings(),
+  collections: (app) => app.leaveCollections(),
   'recording-editor': (app) => app.recordings.requestEditorClose(),
   'recording-properties': (app) => app.recordings.closeProperties(),
   'video-share': (app) => app.recordings.shares.closeDialog(),
@@ -418,7 +409,7 @@ const SINCE_KEY = 'xxii:since';
 const READ_KEY = 'xxii:read';
 const DRAFTS_KEY = 'xxii:drafts';
 const MENTION_DRAFTS_KEY = 'xxii:mention-drafts';
-const COLLAPSED_KEY = 'xxii:collapsed';
+const SIDEBAR_PINS_KEY = 'xxii:sidebar-pins';
 const SIDEBAR_KEY = 'xxii:sidebar';
 const TAB_KEY = 'xxii:tab';
 
@@ -509,11 +500,6 @@ const readDrafts = () => {
 const pointBelow = (item) => {
   const rect = item.getBoundingClientRect();
   return { x: rect.left + MENU_INDENT_PX, y: rect.bottom };
-};
-
-const readCollapsed = () => {
-  const saved = readSetting(COLLAPSED_KEY, '');
-  return new Set(saved.split(',').filter(Boolean));
 };
 
 const isGrouped = (previous, message, isSameThread) => {
@@ -621,11 +607,8 @@ class ChatApplication extends Application {
     this.mine = new Map();
     this.lastMine = '';
     this.divider = { chat: this.chat, at: this.readAtOf(this.chat) };
-    this.collapsed = readCollapsed();
-    this.folders = new Folders(storageOf());
+    this.sidebarPins = readMap(SIDEBAR_PINS_KEY);
     this.hidden = new Hidden(storageOf());
-    this.shownContacts = new Map();
-    this.naming = null;
     this.navTarget = null;
     this.undo = null;
     this.undoTimer = null;
@@ -746,6 +729,12 @@ class ChatApplication extends Application {
     this.mesh.start();
     this.render();
     this.updateInterface();
+    const collection = new URLSearchParams(location.search).get('collection');
+    if (COLLECTION_COMMANDS.includes(collection)) {
+      history.replaceState(history.state, '', location.pathname);
+      COMMANDS[collection].run(this);
+      return;
+    }
     const section = readSettingsLink();
     if (section === null) return;
     history.replaceState(history.state, '', location.pathname);
@@ -760,6 +749,7 @@ class ChatApplication extends Application {
     this.profileRow = this.sidebar.profile;
     this.settingsScreen = shell.settings;
     this.settingsNav = this.sidebar.settingsNav;
+    this.collectionsView = shell.collections;
     this.panelView = shell.panel;
     this.capturePanel = this.panelView.capturePanel;
     this.header = shell.header;
@@ -974,8 +964,19 @@ class ChatApplication extends Application {
     this.sidebar.addEventListener('xxii-sidebar-invite', () =>
       this.openInvite(),
     );
-    this.sidebar.addEventListener('xxii-sidebar-collections', () =>
-      this.openCollections(),
+    const collections = COLLECTION_COMMANDS.map((id) => {
+      const { icon, label } = COMMANDS[id];
+      return { id, icon, label };
+    });
+    this.sidebar.paintCollections(collections);
+    this.sidebar.addEventListener('xxii-sidebar-collection', ({ detail }) =>
+      COMMANDS[detail].run(this),
+    );
+    this.collectionsView.addEventListener('xxii-collections-close', () =>
+      this.closeCollections(),
+    );
+    this.collectionsView.addEventListener('xxii-collections-sidebar', () =>
+      this.toggleSidebar(),
     );
     this.backdrop.onclick = () => this.closeTop();
 
@@ -989,19 +990,9 @@ class ChatApplication extends Application {
     window.addEventListener('blur', () => {
       if (this.filter === '') this.closeSearch();
     });
-    this.sidebar.addEventListener('xxii-sidebar-name', ({ detail }) => {
-      if (!this.naming) return;
-      if (detail.action === 'input') this.naming.text = detail.value;
-      if (detail.action === 'commit') this.commitNaming();
-      if (detail.action === 'cancel') this.cancelNaming();
-    });
     this.sidebar.addEventListener('xxii-sidebar-create', (event) => {
       const { kind, value } = event.detail;
-      const created =
-        kind === 'folder'
-          ? this.addFolders(value)
-          : this.addChannel(kind, value);
-      if (!created) event.preventDefault();
+      if (!this.addChannel(kind, value)) event.preventDefault();
     });
 
     this.sidebar.addEventListener('click', (event) => {
@@ -1134,7 +1125,6 @@ class ChatApplication extends Application {
     try {
       await this.uplink.sync();
       this.synced = true;
-      this.migrateFolders();
       this.saveAuthor();
       const pairs = await this.api.chat.directs();
       for (const pair of pairs) this.restoreDirect(pair);
@@ -1248,10 +1238,6 @@ class ChatApplication extends Application {
     return unread;
   }
 
-  migrateFolders() {
-    if (this.folders.migrate(this.replica, this.peerId)) this.scheduleRender();
-  }
-
   isHiddenChat(chat) {
     if (isPair(chat)) {
       const peer = this.peerOf(chat);
@@ -1349,8 +1335,8 @@ class ChatApplication extends Application {
       this.iceCache = null;
       this.renderIce();
     }
-    if (key === null || key === FOLDERS_KEY) {
-      this.folders.reload();
+    if (key === null || key === SIDEBAR_PINS_KEY) {
+      this.sidebarPins = readMap(SIDEBAR_PINS_KEY);
       this.scheduleRender();
     }
     if (key === null || key === HIDDEN_KEY) {
@@ -1469,9 +1455,6 @@ class ChatApplication extends Application {
     this.profileRow.countPeers(reachable.length);
     const isShown = (contact) => !this.hidden.has('contacts', contact.peer);
     const shown = contacts.filter(isShown);
-    this.shownContacts = new Map(
-      shown.map((contact) => [contact.peer, contact]),
-    );
     this.sidebar.paintContacts(
       shown.map((contact) => this.contactRow(contact)),
     );
@@ -1487,6 +1470,7 @@ class ChatApplication extends Application {
       name,
       time,
       active: chat === this.chat,
+      pinned: this.sidebarPins.has(keyOf({ kind, id })),
       unread: this.unreadOf(chat),
       replies: this.repliesCount(chat),
       call: call?.count ?? null,
@@ -1504,8 +1488,6 @@ class ChatApplication extends Application {
 
   renderChannels() {
     const activity = activityOf(this.replica);
-    const tree = this.folders.tree();
-    const channels = new Map();
     const lists = { feed: [], chat: [] };
     for (const entity of CHANNELS) {
       for (const channel of listChannels(this.replica, entity)) {
@@ -1514,51 +1496,10 @@ class ChatApplication extends Application {
         const time = dayOf(activity.get(id) ?? channel.created);
         const row = this.navRow(id, id, entity, labelOf(channel), time);
         row.icon = channel.icon ?? ICONS.chat;
-        channels.set(id, row);
         lists[entity].push(row);
       }
     }
-    const contacts = this.shownContacts;
-    const nav = { tree, channels, contacts };
-    const roots = tree.children.get('') ?? [];
-    const folders = roots.map((folder) => this.folderRow(folder, nav));
-    this.sidebar.paintChannels({ ...lists, folders, naming: this.naming });
-    this.focusNaming();
-  }
-
-  folderRow(folder, nav) {
-    const { id, name } = folder;
-    const subfolders = nav.tree.children.get(id) ?? [];
-    const placed = nav.tree.items.get(id) ?? new Set();
-    const children = subfolders.map((child) => this.folderRow(child, nav));
-    for (const channel of nav.channels.values()) {
-      if (placed.has(channel.id)) children.push(channel);
-    }
-    for (const contact of nav.contacts.values()) {
-      if (placed.has(contact.peer)) children.push(this.contactRow(contact));
-    }
-    return {
-      id,
-      name,
-      kind: 'folder',
-      icon: folder.icon || ICONS.folder,
-      open: !this.collapsed.has(id),
-      unread: this.unreadIn(id, nav),
-      children,
-    };
-  }
-
-  unreadIn(folder, nav) {
-    let count = 0;
-    for (const item of nav.tree.items.get(folder) ?? []) {
-      const isContact = nav.contacts.has(item);
-      const chat = isContact ? pairOf(this.peerId, item) : item;
-      count += this.unreadOf(chat);
-    }
-    for (const child of nav.tree.children.get(folder) ?? []) {
-      count += this.unreadIn(child.id, nav);
-    }
-    return count;
+    this.sidebar.paintChannels(lists);
   }
 
   currentView() {
@@ -2275,6 +2216,7 @@ class ChatApplication extends Application {
     this.palette.close();
     if (this.callStage?.mode === 'call') this.callStage.collapse();
     this.closeRecordings();
+    this.closeCollections();
     this.afterPop(() => this.showSettings(section));
   }
 
@@ -2310,6 +2252,7 @@ class ChatApplication extends Application {
     this.palette.close();
     if (this.callStage?.mode === 'call') this.callStage.collapse();
     this.closeSettings();
+    this.closeCollections();
     this.afterPop(() => this.showRecordings());
   }
 
@@ -2334,6 +2277,51 @@ class ChatApplication extends Application {
     if (this.recordingsView.isOpen) this.app.setView('');
     this.recordings.close();
     this.renderRecordingsState();
+    this.chatMessages.scrollTop = this.viewScroll;
+    if (!matchMedia(COARSE).matches) this.composerView.input.focus();
+  }
+
+  openWatchCollection(id) {
+    const { label } = COMMANDS[id];
+    this.openCollectionView(id, label, (body) =>
+      renderWatchLibrary(body, label),
+    );
+  }
+
+  openCollectionView(id, title, build) {
+    this.closeSearch();
+    this.closeSidebar();
+    this.palette.close();
+    if (this.callStage?.mode === 'call') this.callStage.collapse();
+    this.closeSettings();
+    this.closeRecordings();
+    this.afterPop(() => {
+      if (this.settings.isOpen || this.recordingsView.isOpen) return;
+      this.closeMenu();
+      if (this.app.viewName !== 'collections') {
+        this.closeSpeechTools();
+        this.media.close();
+        this.stopReading();
+        this.viewScroll = this.chatMessages.scrollTop;
+        this.app.setView('collections');
+        this.pushLayer('collections');
+      }
+      this.sidebar.setCollection(id);
+      this.collectionsView.show(title, build);
+    });
+  }
+
+  closeCollections() {
+    if (this.app.viewName !== 'collections') return;
+    this.closeSidebar();
+    this.leaveCollections();
+    this.afterPop(() => this.popLayer('collections'));
+  }
+
+  leaveCollections() {
+    this.app.setView('');
+    this.collectionsView.clear();
+    this.sidebar.setCollection('');
     this.chatMessages.scrollTop = this.viewScroll;
     if (!matchMedia(COARSE).matches) this.composerView.input.focus();
   }
@@ -2514,6 +2502,10 @@ class ChatApplication extends Application {
     const isBusy = Boolean(this.callOpening || this.callSession);
     const isGroup = Boolean(chat && !isPair(chat));
     if (!canRecord || isBusy || isGroup) return;
+    if (this.app.viewName === 'collections') {
+      this.closeCollections();
+      return void this.afterPop(() => this.openCapture(chat));
+    }
     if (this.settings.isOpen) {
       this.closeSettings();
       return void this.afterPop(() => this.openCapture(chat));
@@ -2966,11 +2958,18 @@ class ChatApplication extends Application {
     if (event.key === 'Escape') {
       event.preventDefault();
       const isCapture = this.panel === 'capture';
-      if (isCapture && !this.settings.isOpen) return void this.closePanel();
+      const collection = this.app.viewName === 'collections';
+      if (isCapture && !this.settings.isOpen && !collection) {
+        return void this.closePanel();
+      }
       return void this.closeTop();
     }
     if (event.target.closest?.('.recordings-player')) return;
-    if (this.settings.isOpen || this.recordingsView.isOpen) {
+    if (
+      this.settings.isOpen ||
+      this.recordingsView.isOpen ||
+      this.app.viewName === 'collections'
+    ) {
       return void this.handleSettingsKey(event);
     }
     if (this.lightbox.isOpen) {
@@ -3043,6 +3042,10 @@ class ChatApplication extends Application {
       if (this.recordings.dismiss()) return;
       return void this.closeRecordings();
     }
+    if (this.app.viewName === 'collections') {
+      if (this.app.menuOpen) return void this.closeSidebar();
+      return void this.closeCollections();
+    }
     if (this.palette.isOpen) return void this.palette.close();
     if (this.header.editingTopic) return void this.closeDescription();
     if (this.isSearching()) return void this.closeSearch();
@@ -3073,6 +3076,7 @@ class ChatApplication extends Application {
     this.messageList.clearFound();
     this.closeSettings();
     this.closeRecordings();
+    this.closeCollections();
     const stage = this.callStage;
     const other = stage?.mode === 'call' && id !== stage.chat;
     if (other && !this.callHold) stage.collapse();
@@ -3175,7 +3179,6 @@ class ChatApplication extends Application {
   }
 
   handleNavClick(event) {
-    if (event.target.closest('.rename-input')) return;
     const action = event.target.closest('[data-action]');
     if (action) {
       const { dataset } = action;
@@ -3183,9 +3186,8 @@ class ChatApplication extends Application {
     }
     const item = event.target.closest('.nav-item');
     if (!item) return;
-    const { peer, folder, id } = item.dataset;
+    const { peer, id } = item.dataset;
     if (peer) return void this.selectDirect(peer);
-    if (folder) return void this.toggleFolder(folder);
     if (id) this.selectChat(id);
   }
 
@@ -3201,32 +3203,6 @@ class ChatApplication extends Application {
     return true;
   }
 
-  addFolders(value) {
-    const path = value.split('/');
-    const names = path.map((name) => name.trim()).filter(Boolean);
-    if (names.length === 0) return false;
-    const { children } = this.folders.tree();
-    let parent = '';
-    for (const text of names) {
-      const { icon, name } = parseTitle(text, 'folder');
-      const siblings = children.get(parent) ?? [];
-      const existing = siblings.find((folder) => folder.name === name);
-      this.collapsed.delete(parent);
-      if (existing) {
-        parent = existing.id;
-        continue;
-      }
-      const id = generateUUID();
-      const created = Date.now();
-      this.folders.create({ id, name, icon, parent, created });
-      this.logger.log('Created folder:', name);
-      parent = id;
-    }
-    this.saveCollapsed();
-    this.renderChannels();
-    return true;
-  }
-
   openTarget() {
     const chat = this.chat;
     if (isPair(chat)) return { kind: 'contact', id: this.peerOf(chat) };
@@ -3234,93 +3210,10 @@ class ChatApplication extends Application {
   }
 
   navTargetOf(item) {
-    const { id, peer, folder } = item.dataset;
-    if (folder) return { kind: 'folder', id: folder };
+    const { id, peer } = item.dataset;
     if (peer) return { kind: 'contact', id: peer };
     if (!id) return null;
     return { kind: this.channelEntity(id), id };
-  }
-
-  placeTarget(folder, target, isPlaced) {
-    if (isPlaced) {
-      this.folders.place(folder, target.id);
-      this.collapsed.delete(folder);
-      this.saveCollapsed();
-    } else {
-      this.folders.unplace(folder, target.id);
-    }
-    this.renderChannels();
-  }
-
-  addToFolder(folder) {
-    const target = this.openTarget();
-    if (!target.id || this.folders.has(folder, target.id)) return;
-    this.placeTarget(folder, target, true);
-  }
-
-  removeFromFolder(folder, item) {
-    this.folders.unplace(folder, item);
-    this.renderChannels();
-  }
-
-  async deleteFolder(id) {
-    const folder = this.folders.tree().folders.get(id);
-    if (!folder) return;
-    const isConfirmed = await askConfirm({
-      title: 'Delete folder?',
-      lines: [
-        `${folder.name} will be deleted.`,
-        'Items stay in their sections.',
-      ],
-      action: 'delete',
-    });
-    if (!isConfirmed) return;
-    this.folders.remove(id);
-    this.collapsed.delete(id);
-    this.saveCollapsed();
-    this.logger.log('Deleted folder:', folder.name);
-    this.renderChannels();
-  }
-
-  startNaming(id, parent) {
-    const folder = id ? this.folders.tree().folders.get(id) : null;
-    const hasIcon = folder?.icon && folder.icon !== ICONS.folder;
-    const named = hasIcon ? `${folder.icon} ${folder.name}` : folder?.name;
-    this.naming = { id, parent, text: named ?? '', isFocused: false };
-    if (parent) {
-      this.collapsed.delete(parent);
-      this.saveCollapsed();
-    }
-    this.renderChannels();
-  }
-
-  focusNaming() {
-    const naming = this.naming;
-    if (!naming) return;
-    const focused = this.sidebar.focusNaming(naming.isFocused);
-    naming.isFocused ||= focused;
-  }
-
-  commitNaming() {
-    const naming = this.naming;
-    if (!naming) return;
-    this.naming = null;
-    const text = naming.text.trim();
-    if (text) this.saveNaming(naming, text);
-    this.renderChannels();
-  }
-
-  saveNaming({ id, parent }, text) {
-    const { icon, name } = parseTitle(text, 'folder');
-    if (id) return void this.folders.rename(id, name, icon);
-    const created = Date.now();
-    this.folders.create({ id: generateUUID(), name, icon, parent, created });
-  }
-
-  cancelNaming() {
-    if (!this.naming) return;
-    this.naming = null;
-    this.renderChannels();
   }
 
   toggleNavMenu(button) {
@@ -3346,8 +3239,10 @@ class ChatApplication extends Application {
   }
 
   navMenuItems(target, isHeader) {
-    if (target.kind === 'folder') return this.folderMenuItems(target.id);
-    const items = [this.folderChoices(target)];
+    const pinned = this.sidebarPins.has(keyOf(target));
+    const items = [
+      { action: 'pin', label: pinned ? 'Unpin' : 'Pin', pinned: !pinned },
+    ];
     if (target.kind === 'contact') {
       const blocked = isBlocked(target.id);
       if (!blocked) {
@@ -3366,59 +3261,28 @@ class ChatApplication extends Application {
     return items;
   }
 
-  folderChoices(target) {
-    const { folders, children } = this.folders.tree();
-    if (folders.size === 0) {
-      const reason = 'Create a folder first';
-      return {
-        action: 'none',
-        label: 'Add to folder…',
-        disabled: true,
-        reason,
-      };
+  async setSidebarPin(target, pinned) {
+    try {
+      await navigator.locks.request(SIDEBAR_PINS_KEY, () => {
+        const pins = readMap(SIDEBAR_PINS_KEY);
+        const key = keyOf(target);
+        if (pinned) pins.set(key, true);
+        else pins.delete(key);
+        if (!writeMap(SIDEBAR_PINS_KEY, pins)) {
+          throw new Error('Could not update sidebar pins.');
+        }
+        this.sidebarPins = pins;
+        this.renderContacts();
+        this.renderChannels();
+      });
+    } catch (error) {
+      this.report(error);
     }
-    const items = [];
-    const walk = (parent, path) => {
-      for (const folder of children.get(parent) ?? []) {
-        const label = [...path, folder.name].join(' / ');
-        const checked = this.folders.has(folder.id, target.id);
-        const kind = 'checkbox';
-        items.push({
-          kind,
-          action: 'toggle-folder',
-          folder: folder.id,
-          label,
-          checked,
-        });
-        walk(folder.id, [...path, folder.name]);
-      }
-    };
-    walk('', []);
-    return { kind: 'group', label: 'Add to folder', items };
-  }
-
-  folderMenuItems(id) {
-    const target = this.openTarget();
-    const isPlaced = !target.id || this.folders.has(id, target.id);
-    const reason = target.id ? 'Already in this folder' : '';
-    return [
-      {
-        action: 'folder-add',
-        label: 'Add the open chat',
-        disabled: isPlaced,
-        reason,
-      },
-      { action: 'folder-new', label: 'New subfolder' },
-      { action: 'folder-rename', label: 'Rename' },
-      { kind: 'separator' },
-      { action: 'folder-delete', label: 'Delete folder' },
-    ];
   }
 
   chooseNavItem(entry, target) {
     const run = NAV_MENU_ACTIONS[entry.action];
     if (!run) return;
-    if (entry.kind === 'checkbox') return void run(this, entry, target);
     const modal = ['media', 'contact-request'].includes(entry.action);
     const perform = () => run(this, entry, target);
     if (modal) this.afterPop(perform);
@@ -3427,7 +3291,7 @@ class ChatApplication extends Application {
 
   handleNavContext(event) {
     const item = event.target.closest('.nav-item');
-    if (!item || event.target.closest('.rename-input')) return;
+    if (!item || !this.navTargetOf(item)) return;
     event.preventDefault();
     if (this.navMenu.isOpen) return;
     this.openNavMenu(item, { point: { x: event.clientX, y: event.clientY } });
@@ -3435,7 +3299,7 @@ class ChatApplication extends Application {
 
   startNavPress(event) {
     const item = event.target.closest('.nav-item');
-    if (!item || event.target.closest('button, input')) return;
+    if (!item || event.target.closest('button:not(.name), input')) return;
     this.navPress.start(event, item, false);
   }
 
@@ -3473,18 +3337,6 @@ class ChatApplication extends Application {
     const undo = this.undo;
     this.hideUndo();
     undo?.();
-  }
-
-  toggleFolder(id) {
-    if (this.collapsed.has(id)) this.collapsed.delete(id);
-    else this.collapsed.add(id);
-    this.saveCollapsed();
-    this.renderChannels();
-  }
-
-  saveCollapsed() {
-    const ids = Array.from(this.collapsed).join(',');
-    writeSetting(COLLAPSED_KEY, ids);
   }
 
   canDescribe() {
@@ -4221,20 +4073,6 @@ class ChatApplication extends Application {
     input.focus();
   }
 
-  openCollections() {
-    openCollection('Collections', (body, close) => {
-      for (const key of COLLECTION_COMMANDS) {
-        const command = COMMANDS[key];
-        body.append(
-          button(command.label, () => {
-            close();
-            command.run(this);
-          }),
-        );
-      }
-    });
-  }
-
   openInvite() {
     const url = inviteUrl(this.peerId);
     openCollection('Invite contact', (body, close) => {
@@ -4432,6 +4270,7 @@ class ChatApplication extends Application {
       const text = 'This link points to a direct chat of other people';
       return void this.showNotification(text, 'warning');
     }
+    this.closeCollections();
     if (peer && chat !== this.chat) this.selectDirect(peer);
     else if (chat !== this.chat) this.selectChat(chat);
     this.linked = message;
@@ -4908,6 +4747,7 @@ class ChatApplication extends Application {
         this.closeSpeechTools();
         this.closeSettings();
         this.closeRecordings();
+        this.closeCollections();
       },
       nick: () => this.username,
       hasNick: () => this.username !== '',

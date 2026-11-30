@@ -30,20 +30,16 @@ sync. Terminal-like UI follows the
   (`Ctrl+Enter` publishes), cards show author, date, excerpt, replies, and
   reactions, a card opens the full post in place with an outline from
   `#`, `##`, `###` headings and its replies under it
-- Folders are personal: they live in this browser only (`xxii:folders`),
-  are never synced, and nobody else sees them. They hold chats, feeds, and
-  contacts (`a/b` in the form creates a path). An item in a folder stays in
-  its own section, a folder is an extra place. The folder row menu (`⋯`,
-  right click, or long press) has `Rename`, `New subfolder`,
-  `Add the open chat`, and `Delete folder`; deleting asks first, moves the
-  subfolders up, and never touches the items. Collapsed folders are
-  remembered per browser. Folders you made before in the shared replica
-  move into this browser once, other peers' folders are no longer shown
+- Pin contacts, feeds, and chats from their row menu to keep them at the top
+  of their section. Pins are personal and shared across tabs in this browser.
+  Each section shows up to ten items until you choose to show more
+- The sidebar's Collections section opens Saved Messages, Followed threads,
+  Playlists, Watch Later, and Continue Watching directly
 - Leave a chat, unsubscribe from a feed, or remove a contact from the row
   menu (`⋯` on hover, right click, or long press) or from the `⋯` button
-  of the open chat's top bar; the menu also has `Add to folder`. This hides
+  of the open chat's top bar. This hides
   the item in this browser only (`xxii:hidden`, synced between tabs): it
-  leaves the sidebar and folders, and its unread count, title badge,
+  leaves the sidebar, and its unread count, title badge,
   message notifications, and direct call rings stop. A toast offers
   `undo` for 5 seconds. `Ctrl+K` still finds hidden items with a `hidden`
   mark and opening one brings it back; a removed contact also returns when
@@ -209,7 +205,7 @@ sync. Terminal-like UI follows the
 - Settings (`?settings=<section>` opens a section, `Esc`, `×`, or `‹` in
   the sidebar returns to the chat with its draft): while settings are open
   the sidebar shows the section list under `‹ Settings` instead of contacts,
-  feeds, chats, and folders (a hidden sidebar shows for that time), and the
+  feeds, chats, and collections (a hidden sidebar shows for that time), and the
   center shows the section. Sections: Profile (nick, title for lower thirds,
   peer id), Appearance, Notifications, Audio & video, Network, Recordings
   defaults, Streaming destinations, Storage, Keyboard shortcuts, and About
@@ -245,7 +241,7 @@ sync. Terminal-like UI follows the
   every recording from browser storage (copies saved in a folder stay; not
   available while a recording runs), and `reset` returns the settings of
   this browser to their defaults in every open tab while keeping the nick,
-  peer id, drafts, read marks, folders, and streaming destinations
+  peer id, drafts, read marks, sidebar pins, and streaming destinations
 - Recordings screen in the main area (profile row button, the `Recordings`
   command, the call's `more` menu, or Settings > Recordings): a grid of cards
   with poster, title, one line with the chat, date, and size, icon actions,
@@ -643,12 +639,13 @@ tab: Replicas in memory; the mesh tab serves them to peers over WebRTC
 
 Records are CRDT states: fields of `author`, `chat`, `feed`, `post`,
 `message`, `file` (attachment metadata), `reaction` (message, author, and
-emoji switched on or off), and the older `folder` and `entry` records (no
-longer written, still accepted) are last-writer-wins registers, so a change is applied once whichever way it
-travels. An edit writes `content` and `edited`, a delete writes an empty
+emoji switched on or off) are last-writer-wins registers, so a change is
+applied once whichever way it travels. Historic `folder` and `entry` records
+remain readable for replica compatibility. Channels, contacts, and recordings
+stay in their existing stores. An edit writes `content` and `edited`, a delete
+writes an empty
 `content` and `deleted` (records are never removed), and a forwarded copy
 carries `forwarded` (the original id) and `origin` (its author's nick).
-A personal folder `parent` loop shows the looped folders at the root.
 `application/static/chat.js`
 validates deltas in browsers and on the server. Only the `api` thread
 owns the server replica files.
@@ -715,7 +712,7 @@ server) with `files/have`, `get`, and `put`.
   toolbar, edit, delete, forward, copy link, picking, pins, feeds opened
   in place, keyboard selection, `Esc`,
   `Ctrl+K`, drafts, swipe and long press,
-  personal folders that stay out of the replica, offline writes, OPFS,
+  offline writes, OPFS,
   automatic WebRTC links, direct messages, files through the server and
   peer to peer, image previews and viewer, group sync and relayed
   reconnection without server, clear database, and an automatic update to
@@ -784,8 +781,8 @@ server) with `files/have`, `get`, and `put`.
   `test/call-mirror.js` checks the mirrored self view and remote tile, the
   toggle without renegotiation, the stats path, and camera off (scenario 23);
   `test/sidebar-actions.js` checks leave, unsubscribe, remove, undo,
-  `Ctrl+K` restore, folder rename and delete, migration, and tab sync, and
-  `test/folders-logic.js` checks the folder and hidden stores;
+  `Ctrl+K` restore, collections, section expansion, pins, and tab sync, and
+  `test/hidden-logic.js` checks the hidden store;
   `test/recording-route.js` checks byte ranges (scenario 16),
   `test/recording-repair.js` checks startup recovery and playback (scenario 17),
   `test/recording-export.js` checks picker and folder export (scenario 18),

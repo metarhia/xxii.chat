@@ -11,7 +11,6 @@ import {
   inList,
   toggleVideo,
   addToPlaylist,
-  openWatchLibrary,
 } from './watch-library.js';
 import { videoPath } from './video-range.js';
 import { canTranscribe, rememberSpeechLanguage } from './speech.js';
@@ -86,22 +85,17 @@ const markup = `
 </div>
 <div id="watch-transcript" class="speech-transcript" hidden></div>
 <div class="watch-actions">
-  <button
-    id="watch-lists"
-    class="link-btn"
-    type="button"
-    data-watch-action="lists"
-  >
+  <a id="watch-lists" class="link-btn" href="/?collection=playlists">
     Playlists
-  </button>
-  <button
+  </a>
+  <a
     id="watch-continue"
     class="link-btn"
-    type="button"
+    href="/?collection=continueWatching"
     data-watch-action="continue"
   >
     Continue Watching
-  </button>
+  </a>
 </div>
 <div id="watch-details" hidden></div>
 <p class="muted">This tab shares verified video pieces while open.</p>
@@ -488,11 +482,7 @@ const actions = {
   copyTime,
   later: toggleLater,
   playlist: showPlaylists,
-  lists: () => openWatchLibrary(),
-  continue: () => {
-    savePosition();
-    openWatchLibrary('Continue Watching');
-  },
+  continue: savePosition,
 };
 view.addEventListener('xxii-watch-action', ({ detail }) => actions[detail]?.());
 window.addEventListener('storage', () => {

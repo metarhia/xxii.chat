@@ -4,6 +4,7 @@ interface SidebarItem {
   name: string;
   time: string;
   active: boolean;
+  pinned: boolean;
   unread: number;
   replies: number;
   call: number | null;
@@ -21,34 +22,25 @@ interface SidebarChannel extends SidebarItem {
   icon: string;
 }
 
-interface SidebarFolder {
-  id: string;
-  kind: 'folder';
-  name: string;
-  icon: string;
-  open: boolean;
-  unread: number;
-  children: (SidebarContact | SidebarChannel | SidebarFolder)[];
-}
-
 interface SidebarView {
   feed: SidebarChannel[];
   chat: SidebarChannel[];
-  folders: SidebarFolder[];
-  naming: { id: string; parent: string; text: string } | null;
 }
 
-type SidebarNameAction =
-  | { action: 'input'; value: string }
-  | { action: 'commit' | 'cancel' };
+interface SidebarCollection {
+  id: string;
+  icon: string;
+  label: string;
+}
 
 interface ChatSidebar extends HTMLElement {
   readonly profile: HTMLElement;
   readonly settingsNav: HTMLElement;
+  paintCollections(items: SidebarCollection[]): void;
+  setCollection(id: string): void;
   paintContacts(items: SidebarContact[]): void;
   paintChannels(view: SidebarView): void;
   step(direction: number): { peer: string } | { id: string } | null;
-  focusNaming(wasFocused: boolean): boolean;
 }
 
 declare global {
@@ -58,12 +50,11 @@ declare global {
 
   interface HTMLElementEventMap {
     'xxii-sidebar-create': CustomEvent<{
-      kind: 'chat' | 'feed' | 'folder';
+      kind: 'chat' | 'feed';
       value: string;
     }>;
-    'xxii-sidebar-name': CustomEvent<SidebarNameAction>;
     'xxii-sidebar-invite': Event;
-    'xxii-sidebar-collections': Event;
+    'xxii-sidebar-collection': CustomEvent<string>;
   }
 }
 

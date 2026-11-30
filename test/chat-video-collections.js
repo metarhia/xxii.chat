@@ -11,9 +11,10 @@ const modal = (title) => {
   const selector = `dialog[open][aria-label="${title}"]`;
   return `document.querySelector(${q(selector)})`;
 };
-const modalText = (text) => `
-  const dialog = document.querySelector('dialog[open]');
-  return dialog?.textContent.includes(${q(text)});
+const COLLECTIONS = '[data-view="collections"] #collections-view';
+const collectionText = (text) => `
+  const collection = document.querySelector(${q(COLLECTIONS)});
+  return collection?.textContent.includes(${q(text)});
 `;
 const choose = (label, root = 'dialog[open]') => `
   const buttons = document.querySelectorAll(${q(`${root} button`)});
@@ -184,8 +185,21 @@ test(
       app.followMessage(${q(id)});
       app.collections.openSaved();
     `);
-      await ada.wait(modalText('useful link'));
-      await ada.run('document.querySelector("dialog[open]").close();');
+      await ada.wait(collectionText('useful link'));
+      await ada.run(`
+        document.querySelector('#collections-view textarea').value = 'A note';
+        ${choose('Save note', COLLECTIONS)}
+      `);
+      await ada.wait(collectionText('A note'));
+      await ada.run(`
+        const screen = document.querySelector('#collections-view');
+        const entries = [...screen.querySelectorAll('.collection-entry')];
+        entries.find((entry) => entry.textContent.includes('A note')).click();
+        screen.querySelector('textarea').value = 'Edited note';
+        ${choose('Update note', COLLECTIONS)}
+      `);
+      await ada.wait(collectionText('Edited note'));
+      await ada.run(choose('Back to chat', COLLECTIONS));
       await lin.run(`
         app.startReply(${q(id)});
         const input = chatComposer.input;
@@ -213,18 +227,19 @@ test(
         'A reply for #Ada',
       );
       await ada.run('app.collections.openFollowed();');
-      await ada.wait(modalText('1 new'));
-      await ada.run('document.querySelector("dialog[open]").close();');
+      await ada.wait(collectionText('1 new'));
       await ada.run(`
       app.collections.openMedia();
-      const category = document.querySelector('dialog[open] select');
+      const category = document.querySelector('#collections-view select');
       category.value = 'Links';
       category.dispatchEvent(new Event('change'));
     `);
       await ada.wait(
-        'return document.querySelector("dialog[open] a").href === "https://example.com/";',
+        `const link = document.querySelector(${q(`${COLLECTIONS} a`)});
+         return link?.href === 'https://example.com/';`,
       );
-      await ada.run('document.querySelector("dialog[open]").close();');
+      await ada.run(choose('Go to message', COLLECTIONS));
+      await ada.wait(`return !document.querySelector(${q(COLLECTIONS)});`);
     });
 
     await t.test(
@@ -735,10 +750,7 @@ test(
         await delay(250);
         await viewer.run(`
       document.querySelector('#watch-player').pause();
-      document.querySelector('#watch-continue').click();
     `);
-        await viewer.wait(modalText('A lesson'));
-        await viewer.run('document.querySelector("dialog[open]").close();');
         const reply = await viewer.run(
           'return document.querySelector("#watch-discuss").href;',
         );
@@ -796,6 +808,29 @@ test(
         await viewer.wait(
           `return document.querySelector('#watch-transcript').hidden;`,
         );
+        await viewer.run(`
+          const video = document.querySelector('#watch-player');
+          video.pause();
+          video.currentTime = 2;
+          document.querySelector('#watch-continue').click();
+        `);
+        await viewer.wait(collectionText('A lesson'));
+        await viewer.wait(`
+          const view = document.querySelector('#collections-view');
+          const row = view?.querySelector('.collection-video');
+          const poster = row?.querySelector('img')?.src;
+          return row?.querySelector('progress')?.value === 2000 &&
+            poster?.startsWith('data:image/jpeg;');
+        `);
+        const resume = await viewer.run(`
+          return document.querySelector('.collection-video-link').href;
+        `);
+        assert.equal(new URL(resume).searchParams.get('t'), '2');
+        await viewer.run(choose('List', COLLECTIONS));
+        await viewer.wait(`
+          return document.querySelector('#collections-view .collection-list')
+            ?.dataset.layout === 'list';
+        `);
       },
     );
     assert.deepEqual(browser.errors, []);

@@ -1,8 +1,10 @@
-import { isId } from './folders.js';
+import { isText } from './view.js';
 
 const HIDDEN_KEY = 'xxii:hidden';
 const KINDS = ['chats', 'feeds', 'contacts'];
 const MAX_HIDDEN = 10000;
+
+const isId = (value) => isText(value, 128) && value !== '';
 
 const idOf = (value) => (typeof value === 'object' ? value?.id : value);
 
