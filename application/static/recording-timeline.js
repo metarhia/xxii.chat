@@ -4,7 +4,6 @@ import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
 const MAX_ZOOM = 128;
 const MIN_TICK_WIDTH = 72;
 const SCROLL_EDGE = 32;
-const PAN_STEPS = 1000;
 const DRAG_DISTANCE = 4;
 const WAVEFORM_BLOCK = 16;
 const TICK_STEPS = [
@@ -53,7 +52,7 @@ class RecordingTimeline {
     this.parts = [];
     this.summaries = new WeakMap();
     this.tickFrame = null;
-    const { viewport, ruler, track, pan } = nodes;
+    const { viewport, ruler, track } = nodes;
     nodes['zoom-in'].onclick = () => this.setZoom(this.zoom * 2);
     nodes['zoom-out'].onclick = () => this.setZoom(this.zoom / 2);
     nodes['zoom-fit'].onclick = () => this.setZoom(1);
@@ -62,9 +61,6 @@ class RecordingTimeline {
       passive: false,
       signal,
     });
-    pan.oninput = () => {
-      viewport.scrollLeft = (this.scrollRange * Number(pan.value)) / PAN_STEPS;
-    };
     window.addEventListener('resize', () => this.update(), { signal });
     signal.addEventListener(
       'abort',
@@ -76,7 +72,14 @@ class RecordingTimeline {
       { once: true },
     );
     this.signal = signal;
-    this.bindDrag(ruler, (time) => {
+    this.bindDrag(ruler, (time, event) => {
+      if (event.pointerType === 'touch') {
+        return {
+          end: (point, commit) => {
+            if (commit) this.hooks.seek(point);
+          },
+        };
+      }
       this.hooks.seek(time);
       return { move: this.hooks.seek };
     });
@@ -124,11 +127,6 @@ class RecordingTimeline {
     }
     summary.full = count;
     return summary.sums;
-  }
-
-  get scrollRange() {
-    const viewport = this.nodes.viewport;
-    return viewport.scrollWidth - viewport.clientWidth;
   }
 
   setDuration(duration) {
@@ -196,16 +194,20 @@ class RecordingTimeline {
     nodes['zoom-fit'].disabled = this.zoom === 1;
     nodes['zoom-out'].disabled = this.zoom === 1;
     nodes['zoom-level'].textContent = `${this.zoom}×`;
-    nodes['pan-row'].hidden = this.zoom === 1;
   }
 
   wheel(event) {
+    const { viewport } = this.nodes;
     if (event.ctrlKey || event.metaKey) {
       event.preventDefault();
       this.setZoom(this.zoom * (event.deltaY < 0 ? 2 : 0.5), event.clientX);
-    } else if (event.shiftKey && this.scrollRange && event.deltaY) {
+    } else if (
+      event.shiftKey &&
+      event.deltaY &&
+      viewport.scrollWidth > viewport.clientWidth
+    ) {
       event.preventDefault();
-      this.nodes.viewport.scrollLeft += event.deltaY;
+      viewport.scrollLeft += event.deltaY;
     }
   }
 
@@ -221,7 +223,7 @@ class RecordingTimeline {
   }
 
   paintTicks() {
-    const { ruler, viewport, pan } = this.nodes;
+    const { ruler, viewport } = this.nodes;
     const width = ruler.clientWidth;
     if (!width || !this.duration) return;
     const step = scaleStep(this.duration, width);
@@ -236,9 +238,6 @@ class RecordingTimeline {
       ticks.push(tick);
     }
     ruler.replaceChildren(...ticks);
-    pan.value = this.scrollRange
-      ? (viewport.scrollLeft / this.scrollRange) * PAN_STEPS
-      : 0;
   }
 
   paintWaveform() {
@@ -355,7 +354,7 @@ class RecordingTimeline {
     target.addEventListener(
       'pointermove',
       (event) => {
-        if (event.pointerId !== pointer) return;
+        if (event.pointerId !== pointer || !action.move) return;
         point = event.clientX;
         move();
         if (frame === null) frame = requestAnimationFrame(scroll);

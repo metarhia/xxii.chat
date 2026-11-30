@@ -379,7 +379,7 @@ test(
       },
     );
     await t.test(
-      'full-screen editor cuts, zooms and scrolls by mouse',
+      'full-screen editor cuts, zooms and scrolls by mouse and touch',
       async () => {
         assert.equal(
           await tab.run(`
@@ -440,7 +440,33 @@ test(
         return document.querySelector(${q(control('zoom-level'))})
           .textContent === '4×';
       `);
-        await input(tab, control('pan'), 650, 'input');
+        const viewport = q(control('viewport'));
+        const wheel = await tab.run(`
+          const viewport = document.querySelector(${viewport});
+          const timeline = viewport.closest('.recording-edit-timeline');
+          if (timeline.querySelector('input[type="range"]')) {
+            throw new Error('Unexpected second timeline scroll control');
+          }
+          viewport.scrollIntoView({ block: 'nearest' });
+          const box = viewport.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: box.top + 10,
+            before: viewport.scrollLeft };
+        `);
+        await browser.request(
+          'Input.dispatchMouseEvent',
+          {
+            type: 'mouseWheel',
+            x: wheel.x,
+            y: wheel.y,
+            deltaX: 240,
+            deltaY: 0,
+          },
+          tab.sessionId,
+        );
+        await tab.wait(`
+          const { scrollLeft } = document.querySelector(${viewport});
+          return scrollLeft > ${wheel.before};
+        `);
         const ruler = await tab.run(`
         const viewport = document.querySelector(${q(control('viewport'))});
         const ruler = document.querySelector(${q(control('ruler'))});
@@ -460,6 +486,31 @@ test(
           await tab.run(`
         return Math.abs(app.recordings.editor.time - ${ruler.expected}) < 5;
       `),
+        );
+        const beforeSwipe = await tab.run(`
+          return {
+            left: document.querySelector(${viewport}).scrollLeft,
+            time: app.recordings.editor.time,
+          };
+        `);
+        const touch = (type, touchPoints) =>
+          browser.request(
+            'Input.dispatchTouchEvent',
+            { type, touchPoints },
+            tab.sessionId,
+          );
+        await touch('touchStart', [point]);
+        for (const dx of [30, 60, 90]) {
+          await touch('touchMove', [{ x: point.x - dx, y: point.y }]);
+        }
+        await touch('touchEnd', []);
+        await tab.wait(`
+          return document.querySelector(${viewport}).scrollLeft >
+            ${beforeSwipe.left};
+        `);
+        assert.equal(
+          await tab.run('return app.recordings.editor.time;'),
+          beforeSwipe.time,
         );
         await clickEdit(tab, 'zoom-out');
         await clickEdit(tab, 'zoom-fit');

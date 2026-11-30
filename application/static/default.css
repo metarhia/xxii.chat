@@ -2421,7 +2421,7 @@ xxii-chat-composer {
   position: relative;
   height: 22px;
   cursor: ew-resize;
-  touch-action: none;
+  touch-action: pan-x;
 }
 
 .recording-timeline-ruler span {
@@ -2507,20 +2507,6 @@ xxii-chat-composer {
   clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%);
   background: inherit;
   content: '';
-}
-
-.recording-timeline-pan {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.recording-timeline-pan input {
-  flex: 1;
-  min-width: 0;
 }
 
 .recording-edit-content .recording-timeline-hint {

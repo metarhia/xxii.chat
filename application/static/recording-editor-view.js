@@ -450,22 +450,12 @@ const markup = `
               </div>
             </div>
           </div>
-          <label class="recording-timeline-pan" data-edit="pan-row" hidden>
-            Scroll timeline
-            <input
-              data-edit="pan"
-              type="range"
-              min="0"
-              max="1000"
-              value="0"
-            />
-          </label>
           <p
             class="muted recording-timeline-hint"
             data-edit="timeline-hint"
           >
             Drag a range to cut, including from either end to trim.
-            Drag the ruler to seek.
+            Select a point on the ruler to seek.
           </p>
         </section>
         <p data-edit="validation" role="status" hidden></p>
