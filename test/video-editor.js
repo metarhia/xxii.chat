@@ -87,6 +87,31 @@ test(
       return saveTarget;
     };
   `);
+    await t.test('decodes a large clip without playing it', async () => {
+      const { compact, large } = await tab.run(`
+        const { levelsOf } = await import('/video-edit-silence.js');
+        const { encodeSize } = await import('/recording-webm.js');
+        const padding = new Uint8Array(56 * 1024 * 1024);
+        const mp4 = new Uint8Array([0, 0, 0, 0, 102, 114, 101, 101]);
+        new DataView(mp4.buffer).setUint32(0, padding.length + mp4.length);
+        const webm = new Uint8Array([0xec, ...encodeSize(padding.length)]);
+        const header = fixtureExtension === 'mp4' ? mp4 : webm;
+        const source = (file) => (part, signal, bytes) => {
+          if (!bytes) throw new Error('Unexpected playback for the waveform');
+          return file;
+        };
+        const signal = new AbortController().signal;
+        const part = { audio: true, start: 0, duration: 4200 };
+        const analyze = (file) =>
+          levelsOf(part, source(file), signal, () => {});
+        return {
+          compact: await analyze(videoFixture),
+          large: await analyze(new Blob([videoFixture, header, padding])),
+        };
+      `);
+      assert.ok(compact.some(({ level }) => level > 0.01));
+      assert.deepEqual(large, compact);
+    });
     await click(tab, '#recordings-btn');
     await transfer(tab, '#recordings-files', ['First clip', 'Second clip']);
     await tab.wait(`

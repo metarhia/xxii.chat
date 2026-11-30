@@ -4,7 +4,7 @@ const WINDOW_MS = 50;
 const QUIET_LEVEL = 0.0126;
 const EDGE_MS = 125;
 const MAX_DECODE_MS = 120000;
-const MAX_DECODE_BYTES = 48 * 1024 * 1024;
+const MAX_DECODE_BYTES = 128 * 1024 * 1024;
 const AUDIO_START_MS = 3000;
 
 const silenceCuts = (levels, duration, minimum) => {
