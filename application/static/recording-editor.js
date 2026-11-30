@@ -1,5 +1,5 @@
 import { askConfirm } from './confirm-dialog.js';
-import { createEditorView, CLOSE } from './recording-editor-view.js';
+import { createEditorView, cutRowOf, CLOSE } from './recording-editor-view.js';
 import { createIcon } from './icons.js';
 import {
   initialEdit,
@@ -26,7 +26,7 @@ import {
   drawVideoFrame,
   encodingOf,
 } from './video-edit-options.js';
-import { findSilentCuts } from './video-edit-silence.js';
+import { findSilentCuts, levelsOf } from './video-edit-silence.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
 import { sizeText } from './recording-files.js';
@@ -35,9 +35,11 @@ import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
 
 const TIME_KEYS = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
-const HANDLES = ['start', 'end', 'cut-start', 'cut-end'];
+const EDGES = ['start', 'end'];
 const DEFAULT_CUT_MS = 1000;
 const KEY_STEP_MS = 100;
+const WAVEFORM_REFRESH_MS = 500;
+const WAVEFORM_LEVELS = 65536;
 const RANGE_ERROR = 'Enter a time within the recording, with start before end.';
 const PICTURE_OPTIONS = [
   'aspect',
@@ -96,9 +98,10 @@ class RecordingEditor {
     this.dialog = this.view.dialog;
     this.video = this.dialog.querySelector('video');
     this.player = new PartPlayer(this.video, hooks.source);
-    this.fields = new Map();
+    this.handles = new Map();
+    this.cutRows = [];
+    this.waveforms = new Map();
     this.optionInputs = this.dialog.querySelectorAll('[data-option]');
-    this.invalid = new Set();
     this.nodes = Object.fromEntries(
       [...this.dialog.querySelectorAll('[data-edit]')].map((node) => [
         node.dataset.edit,
@@ -112,16 +115,13 @@ class RecordingEditor {
     this.tab = 'cuts';
     this.time = 0;
     this.cutIndex = -1;
-    this.pendingCut = null;
     this.saving = null;
     this.finalizing = false;
     this.asking = false;
-    this.chapterMarks = null;
     this.timelineView = new RecordingTimeline(
       this.nodes,
       {
         seek: (time) => this.seek(time),
-        canDraw: () => !this.pendingCut,
         range: (range, commit) => this.drawCut(range, commit),
       },
       this.lifetime.signal,
@@ -145,14 +145,13 @@ class RecordingEditor {
         await this.measure(descriptorsOf(this.entry), signal),
       );
       signal.throwIfAborted();
-      this.parts = parts;
       this.original = parts;
-      this.duration = parts.at(-1).end;
-      this.history = new EditHistory(initialEdit(this.duration));
+      this.history = new EditHistory(initialEdit(parts.at(-1).end));
       this.nodes.body.hidden = false;
       this.setStatus('');
       this.paint();
       this.seek(0);
+      this.loadWaveforms();
     } catch (error) {
       if (signal.aborted) return;
       this.player.clear();
@@ -170,7 +169,10 @@ class RecordingEditor {
       const measured = [];
       try {
         for (const part of descriptors) {
-          measured.push(await readPart(probe, part, signal));
+          const source = part.entry?.segments
+            ? { ...part, file: await this.hooks.source(part, signal) }
+            : part;
+          measured.push(await readPart(probe, source, signal));
         }
         return measured;
       } finally {
@@ -179,8 +181,85 @@ class RecordingEditor {
     });
   }
 
+  stopWaveforms() {
+    this.waveformJob?.controller.abort();
+    return this.waveformJob?.done;
+  }
+
+  loadWaveforms() {
+    if (
+      this.lifetime.signal.aborted ||
+      this.tool ||
+      this.saving ||
+      this.playing
+    ) {
+      return;
+    }
+    const previous = this.stopWaveforms();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, this.lifetime.signal]);
+    const playback = this.work;
+    const done = Promise.all([previous, playback]).then(() =>
+      this.paintWaveforms(signal),
+    );
+    this.waveformJob = { controller, done };
+  }
+
+  async paintWaveforms(signal) {
+    if (signal.aborted || this.playing) return;
+    const { parts, waveforms, timelineView } = this;
+    const interval = Math.ceil(this.duration / WAVEFORM_LEVELS);
+    if (interval !== this.waveformInterval) waveforms.clear();
+    this.waveformInterval = interval;
+    const keys = new Set(parts.map(({ key }) => key));
+    for (const key of waveforms.keys()) {
+      if (!keys.has(key)) waveforms.delete(key);
+    }
+    timelineView.setWaveform(parts, waveforms);
+    for (const part of parts) {
+      if (signal.aborted) return;
+      if (!part.audio || waveforms.has(part.key)) continue;
+      let last = 0;
+      const sampled = (levels) => {
+        const time = levels.at(-1).time;
+        if (signal.aborted || time - last < WAVEFORM_REFRESH_MS) return;
+        last = time;
+        timelineView.setWaveform(parts, waveforms, { key: part.key, levels });
+      };
+      try {
+        const levels = await this.hooks.withSource([part], () =>
+          levelsOf(
+            part,
+            this.hooks.source,
+            signal,
+            () => {},
+            sampled,
+            interval,
+          ),
+        );
+        if (signal.aborted) return;
+        waveforms.set(part.key, levels);
+      } catch {
+        if (signal.aborted) return;
+      }
+      timelineView.setWaveform(parts, waveforms);
+    }
+  }
+
   get draft() {
     return this.history.draft;
+  }
+
+  get parts() {
+    return this.history?.draft.sourceParts ?? this.original;
+  }
+
+  get duration() {
+    return this.parts?.at(-1)?.end ?? 0;
+  }
+
+  get chapterMarks() {
+    return this.draft.chapterMarks;
   }
 
   get dirty() {
@@ -191,7 +270,7 @@ class RecordingEditor {
       end !== this.duration ||
       this.clipsChanged ||
       changedOptions(editOptionsOf(this.draft)) ||
-      Boolean(cuts.length || this.pendingCut || this.chapterMarks)
+      Boolean(cuts.length || this.chapterMarks)
     );
   }
 
@@ -208,9 +287,6 @@ class RecordingEditor {
       retry: () => this.retry(),
       play: () => this.play(),
       'new-cut': () => this.newCut(),
-      'apply-cut': () => this.applyCut(),
-      'cancel-cut': () => this.selectCut(-1),
-      'remove-cut': () => this.removeCut(),
       undo: () => this.restore('undo'),
       redo: () => this.restore('redo'),
       discard: () => this.discard(),
@@ -252,7 +328,7 @@ class RecordingEditor {
       ...sources.map(({ id, name }) => optionOf(id, name)),
     );
     nodes['add-recording'].disabled = !sources.length;
-    for (const name of HANDLES) this.bindHandle(name);
+    for (const edge of EDGES) this.bindHandle(edge);
     this.bindTabs();
     view.addEventListener(CLOSE, () => this.requestClose(), {
       signal: this.lifetime.signal,
@@ -336,6 +412,8 @@ class RecordingEditor {
 
   async runTool(title, run) {
     if (this.tool || this.saving) return;
+    this.commitFocusedCut();
+    const waveform = this.stopWaveforms();
     const control = new AbortController();
     const signal = AbortSignal.any([control.signal, this.lifetime.signal]);
     this.tool = control;
@@ -348,6 +426,8 @@ class RecordingEditor {
     this.nodes.progress.removeAttribute('value');
     this.setStatus(title);
     try {
+      await Promise.all([waveform, this.work]);
+      signal.throwIfAborted();
       await run(signal);
     } catch (error) {
       if (!this.lifetime.signal.aborted) {
@@ -358,6 +438,7 @@ class RecordingEditor {
       this.nodes.body.disabled = false;
       this.nodes['save-status'].hidden = true;
       this.paintSave();
+      this.loadWaveforms();
     }
   }
 
@@ -378,11 +459,9 @@ class RecordingEditor {
     const parts = partsOf(items);
     const draft = remapEdit(this.draft, this.parts, parts);
     this.history.apply({ ...draft, sourceParts: parts });
-    this.parts = parts;
-    this.duration = parts.at(-1).end;
-    this.invalid.clear();
-    this.selectCut(-1);
+    this.resetCuts();
     this.seek(0);
+    if (!this.tool) this.loadWaveforms();
   }
 
   cutSilence() {
@@ -413,92 +492,105 @@ class RecordingEditor {
         return;
       }
       this.history.apply(draft);
-      this.selectCut(-1);
+      this.cutIndex = -1;
+      this.paint();
       this.setStatus(`${cuts.length} silent sections marked for removal.`);
     });
   }
 
-  bindHandle(name) {
-    const input = this.dialog.querySelector(`[data-time="${name}"]`);
-    const handle = this.dialog.querySelector(`[data-handle="${name}"]`);
+  bindHandle(edge) {
+    const handle = this.dialog.querySelector(`[data-handle="cut-${edge}"]`);
     handle.setAttribute('role', 'slider');
-    handle.setAttribute('aria-valuemin', '0');
-    this.fields.set(name, { input, handle });
-    input.onchange = () =>
-      this.applyTime(name, timeFromInput(input.value), input);
+    this.handles.set(edge, handle);
     handle.onkeydown = (event) => {
       const direct = TIME_KEYS[event.key];
       if (!direct && !['Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      const move =
-        this.timeOf(name) + direct * (event.shiftKey ? 1000 : KEY_STEP_MS);
-      const edge = event.key === 'Home' ? 0 : this.duration;
-      const time = direct ? move : edge;
-      this.applyTime(name, this.clampTime(name, time));
+      const cut = this.draft.cuts[this.cutIndex];
+      const move = cut[edge] + direct * (event.shiftKey ? 1000 : KEY_STEP_MS);
+      const boundary = event.key === 'Home' ? 0 : this.duration;
+      const time = direct ? move : boundary;
+      this.moveEdge(edge, this.clampTime(cut, edge, time));
     };
     this.timelineView.bindDrag(handle, () => {
       handle.focus({ preventScroll: true });
-      this.drag = { name, time: this.timeOf(name) };
+      const cut = this.draft.cuts[this.cutIndex];
+      this.drag = { edge, time: cut[edge] };
       const move = (time) => {
-        this.drag.time = this.clampTime(name, time);
+        this.drag.time = this.clampTime(cut, edge, time);
         this.paintRanges();
         this.seek(this.drag.time);
       };
       const end = (time, commit) => {
-        const current = this.drag.time;
         this.drag = null;
-        if (commit) this.applyTime(name, current);
-        else this.paint();
+        if (commit) this.moveEdge(edge, this.clampTime(cut, edge, time));
+        else this.paintRanges();
       };
       return { move, end };
     });
   }
 
-  timeOf(name) {
-    if (name.startsWith('cut-')) return this.pendingCut?.[name.slice(4)] ?? 0;
-    return this.draft[name];
-  }
-
-  clampTime(name, time) {
-    const isCut = name.startsWith('cut-');
-    const { start, end } = isCut ? this.pendingCut : this.draft;
-    if (name.endsWith('start')) return Math.max(0, Math.min(end - 1, time));
+  clampTime({ start, end }, edge, time) {
+    if (edge === 'start') return Math.max(0, Math.min(end - 1, time));
     return Math.max(start + 1, Math.min(this.duration, time));
   }
 
-  applyTime(name, time, input) {
-    if (!Number.isSafeInteger(time) || time !== this.clampTime(name, time)) {
+  moveEdge(edge, time) {
+    const index = this.cutIndex;
+    const row = this.cutRows[index];
+    row[edge].value = timeInputOf(time);
+    this.applyCutInput(row, edge);
+  }
+
+  applyCutInput(row, edge) {
+    const index = this.cutRows.indexOf(row);
+    const start = timeFromInput(row.start.value);
+    const end = timeFromInput(row.end.value);
+    const validStart = Number.isSafeInteger(start) && start < this.duration;
+    const validEnd =
+      Number.isSafeInteger(end) && end > 0 && end <= this.duration;
+    const reversed = validStart && validEnd && start >= end;
+    row.invalid = !validStart || !validEnd || reversed;
+    row.start.setAttribute('aria-invalid', String(!validStart || reversed));
+    row.end.setAttribute('aria-invalid', String(!validEnd || reversed));
+    this.paintCutStatus();
+    if (row.invalid) {
       if (this.playing) this.seek(this.time);
-      this.invalid.add(name);
-      this.setStatus(RANGE_ERROR);
-      input?.setAttribute('aria-invalid', 'true');
       this.paintSave();
       return;
     }
-    this.invalid.delete(name);
-    if (name.startsWith('cut-')) {
-      this.pendingCut = { ...this.pendingCut, [name.slice(4)]: time };
-    } else {
-      this.history.apply({ ...this.draft, [name]: time });
-    }
-    this.setStatus('');
+    this.history.apply(selectedCutOf(this.draft, index, { start, end }));
     this.paint();
+    const time = edge === 'start' ? start : end;
     this.seek(time);
     this.timelineView.reveal(time);
   }
 
+  paintCutStatus() {
+    this.setStatus(
+      this.cutRows.some(({ invalid }) => invalid) ? RANGE_ERROR : '',
+    );
+  }
+
+  commitFocusedCut() {
+    const input = document.activeElement;
+    if (this.nodes.cuts.contains(input) && input.matches('input')) {
+      input.blur();
+    }
+  }
+
   newCut(range) {
-    if (this.pendingCut && !this.commitCut()) return;
-    this.resetCutInputs();
-    const start = range?.start ?? Math.min(this.time, this.duration - 1);
-    const end = range?.end ?? Math.min(this.duration, start + DEFAULT_CUT_MS);
-    this.cutIndex = this.draft.cuts.length;
-    this.pendingCut = { start, end };
-    this.tab = 'cuts';
-    this.paint();
-    this.seek(range ? start : this.time);
-    this.timelineView.reveal(start);
-    this.fields.get('cut-start').input.focus({ preventScroll: true });
+    this.commitFocusedCut();
+    const { duration, time } = this;
+    const start =
+      time === duration ? Math.max(0, duration - DEFAULT_CUT_MS) : time;
+    const cut = range ?? {
+      start,
+      end: Math.min(duration, start + DEFAULT_CUT_MS),
+    };
+    const index = this.draft.cuts.length;
+    this.history.apply(selectedCutOf(this.draft, index, cut));
+    this.openCut(index);
   }
 
   drawCut(range, commit) {
@@ -508,88 +600,60 @@ class RecordingEditor {
   }
 
   openCut(index) {
-    if (index === this.cutIndex) return;
-    if (this.pendingCut && this.pendingCut !== this.draft.cuts[this.cutIndex]) {
-      this.setStatus('Apply or cancel the current cut first.');
-      return;
-    }
-    this.selectCut(index);
-  }
-
-  selectCut(index) {
-    this.cutIndex = index;
+    this.commitFocusedCut();
     const cut = this.draft.cuts[index];
-    this.pendingCut = cut ?? null;
-    if (cut) this.tab = 'cuts';
-    this.resetCutInputs();
+    this.cutIndex = index;
+    this.tab = 'cuts';
     this.paint();
-    if (cut) {
-      this.seek(cut.start);
-      this.timelineView.reveal(cut.start);
-      this.fields.get('cut-start').input.focus({ preventScroll: true });
-    } else {
-      if (this.playing) this.seek(this.time);
-      this.nodes['new-cut'].focus();
-    }
+    this.seek(cut.start);
+    this.timelineView.reveal(cut.start);
+    const row = this.cutRows[index];
+    row.element.scrollIntoView({ block: 'nearest' });
+    row.start.focus({ preventScroll: true });
   }
 
-  resetCutInputs() {
-    this.invalid.delete('cut-start');
-    this.invalid.delete('cut-end');
-    this.setStatus('');
+  removeCut(row) {
+    const index = this.cutRows.indexOf(row);
+    this.history.apply({
+      ...this.draft,
+      cuts: this.draft.cuts.toSpliced(index, 1),
+    });
+    this.cutRows.splice(index, 1);
+    row.element.remove();
+    row.marker.remove();
+    if (this.cutIndex === index) this.cutIndex = -1;
+    else if (this.cutIndex > index) this.cutIndex--;
+    this.paintCutStatus();
+    this.paint();
+    const next = this.cutRows[index] ?? this.cutRows.at(-1);
+    (next?.select ?? this.nodes['new-cut']).focus();
   }
 
-  get canApplyCut() {
-    return (
-      Boolean(this.pendingCut) &&
-      !this.invalid.has('cut-start') &&
-      !this.invalid.has('cut-end')
-    );
-  }
-
-  commitCut() {
-    if (!this.canApplyCut) {
-      this.setStatus(RANGE_ERROR);
-      return false;
-    }
-    this.history.apply(
-      selectedCutOf(this.draft, this.cutIndex, this.pendingCut),
-    );
-    return true;
-  }
-
-  applyCut() {
-    if (this.commitCut()) this.selectCut(-1);
-  }
-
-  removeCut() {
-    const cuts = this.draft.cuts.filter(
-      (cut, index) => index !== this.cutIndex,
-    );
-    this.history.apply({ ...this.draft, cuts });
-    this.selectCut(-1);
+  resetCuts() {
+    this.cutIndex = -1;
+    for (const row of this.cutRows) row.invalid = false;
+    this.paintCutStatus();
+    this.paint();
   }
 
   restore(action) {
-    this.invalid.clear();
+    this.commitFocusedCut();
+    const previous = this.parts;
     this.history[action]();
-    this.parts = this.draft.sourceParts ?? this.original;
-    this.duration = this.parts.at(-1).end;
-    this.selectCut(-1);
+    this.resetCuts();
     this.seek(this.time);
+    if (this.parts !== previous) this.loadWaveforms();
   }
 
   async discard() {
     const confirmed = await this.confirmDiscard(false);
     if (!confirmed) return;
     this.time = 0;
-    this.chapterMarks = null;
-    this.invalid.clear();
-    this.parts = this.original;
-    this.duration = this.parts.at(-1).end;
-    this.history = new EditHistory(initialEdit(this.duration));
-    this.selectCut(-1);
+    const previous = this.parts;
+    this.history = new EditHistory(initialEdit(this.original.at(-1).end));
+    this.resetCuts();
     this.seek(0);
+    if (this.parts !== previous) this.loadWaveforms();
   }
 
   runPlayback(run) {
@@ -614,6 +678,7 @@ class RecordingEditor {
   }
 
   seek(time) {
+    const wasPlaying = this.playing;
     this.paintTime(time);
     const part =
       this.parts.find(({ end }) => this.time < end) ?? this.parts.at(-1);
@@ -623,6 +688,7 @@ class RecordingEditor {
       this.paintFrame();
     });
     this.setPlaying(false);
+    if (wasPlaying) this.loadWaveforms();
   }
 
   setPlaying(playing) {
@@ -640,14 +706,17 @@ class RecordingEditor {
       return void this.seek(this.time);
     }
     if (this.nodes.play.disabled) return;
-    const segments = segmentsOf(this.parts, this.playTimeline.kept);
+    const segments = segmentsOf(this.parts, this.timeline.kept);
     const first = segments.findIndex(
       ({ part, end }) => part.start + end > this.time,
     );
     const elapsed = first < 0 ? 0 : this.time;
     const { speed, output } = this.options;
+    const waveform = this.stopWaveforms();
     this.setPlaying(true);
     this.runPlayback(async (signal) => {
+      await waveform;
+      signal.throwIfAborted();
       this.setPlaying(true);
       this.video.muted = output === 'mute';
       let callback = null;
@@ -669,7 +738,10 @@ class RecordingEditor {
         }
       } finally {
         if (callback !== null) this.video.cancelVideoFrameCallback(callback);
-        if (!signal.aborted) this.setPlaying(false);
+        if (!signal.aborted) {
+          this.setPlaying(false);
+          this.loadWaveforms();
+        }
       }
     });
   }
@@ -687,31 +759,111 @@ class RecordingEditor {
   }
 
   paintRanges() {
-    const draft = this.draft;
-    const { removals, boundaries } = this.nodes;
-    const drag = this.drag;
-    const start = drag?.name === 'start' ? drag.time : draft.start;
-    const end = drag?.name === 'end' ? drag.time : draft.end;
-    const ranges = [
-      [0, start],
-      [end, this.duration],
-    ];
-    const cuts = draft.cuts.slice();
-    if (this.pendingCut) {
-      const cut = { ...this.pendingCut };
-      if (drag?.name.startsWith('cut-')) cut[drag.name.slice(4)] = drag.time;
-      cuts[this.cutIndex] = cut;
+    const { cutRows, cutIndex, drag, drawnCut, duration, nodes } = this;
+    for (const [index, cut] of this.draft.cuts.entries()) {
+      const { marker, select, element } = cutRows[index];
+      const selected = index === cutIndex;
+      const start = selected && drag?.edge === 'start' ? drag.time : cut.start;
+      const end = selected && drag?.edge === 'end' ? drag.time : cut.end;
+      const range = `${timeInputOf(start)}–${timeInputOf(end)}`;
+      marker.title = `${marker.textContent} · ${range}`;
+      marker.setAttribute('aria-pressed', String(selected));
+      select.setAttribute('aria-pressed', String(selected));
+      element.classList.toggle('selected', selected);
+      positioned(marker, start, end, duration);
     }
-    removals.replaceChildren(
-      ...ranges
-        .filter(([a, b]) => a < b)
-        .map(([a, b]) => {
-          const mark = document.createElement('span');
-          positioned(mark, a, b, this.duration);
-          return mark;
-        }),
-    );
-    boundaries.replaceChildren(
+    if (drawnCut) {
+      this.drawMarker ??= document.createElement('span');
+      this.drawMarker.className = 'recording-edit-cut-range pending';
+      positioned(this.drawMarker, drawnCut.start, drawnCut.end, duration);
+      nodes['cut-lane'].append(this.drawMarker);
+    } else {
+      this.drawMarker?.remove();
+    }
+    const cut = this.draft.cuts[cutIndex];
+    for (const [edge, handle] of this.handles) {
+      handle.hidden = !cut;
+      if (!cut) continue;
+      const time = drag?.edge === edge ? drag.time : cut[edge];
+      const text = timeInputOf(time);
+      positioned(handle, time, null, duration);
+      handle.title = text;
+      handle.setAttribute(
+        'aria-valuemin',
+        String(edge === 'start' ? 0 : cut.start + 1),
+      );
+      handle.setAttribute(
+        'aria-valuemax',
+        String(edge === 'end' ? duration : cut.end - 1),
+      );
+      handle.setAttribute('aria-valuenow', String(time));
+      handle.setAttribute('aria-valuetext', text);
+    }
+  }
+
+  bindCutRow() {
+    const row = cutRowOf();
+    const activate = () => this.openCut(this.cutRows.indexOf(row));
+    row.select.onclick = activate;
+    row.marker.onclick = activate;
+    row.remove.onclick = () => this.removeCut(row);
+    for (const edge of EDGES) {
+      const input = row[edge];
+      input.onfocus = () => {
+        this.cutIndex = this.cutRows.indexOf(row);
+        this.paintRanges();
+      };
+      input.onchange = () => this.applyCutInput(row, edge);
+      input.onkeydown = (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        input.blur();
+      };
+    }
+    this.nodes.cuts.append(row.element);
+    this.nodes['cut-lane'].append(row.marker);
+    return row;
+  }
+
+  paintCuts() {
+    const { cutRows, draft } = this;
+    while (cutRows.length > draft.cuts.length) {
+      const row = cutRows.pop();
+      row.element.remove();
+      row.marker.remove();
+    }
+    draft.cuts.forEach((cut, index) => {
+      const row = cutRows[index] ?? (cutRows[index] = this.bindCutRow());
+      const label = `Cut ${index + 1}`;
+      row.select.textContent = label;
+      row.marker.textContent = label;
+      row.remove.setAttribute('aria-label', `Remove cut ${index + 1}`);
+      for (const edge of EDGES) {
+        const input = row[edge];
+        input.setAttribute('aria-label', `Cut ${index + 1} ${edge}`);
+        if (row.invalid) continue;
+        const value = timeInputOf(cut[edge]);
+        if (input.value !== value) input.value = value;
+        input.removeAttribute('aria-invalid');
+      }
+    });
+    this.paintRanges();
+  }
+
+  paint() {
+    const { nodes, draft } = this;
+    this.options = editOptionsOf(draft);
+    this.timeline = timelineOf(this.duration, draft);
+    if (!this.timeline.error) {
+      this.timeline.duration = Math.max(
+        1,
+        Math.round(this.timeline.duration / this.options.speed),
+      );
+      this.timeline.changed ||=
+        this.clipsChanged || changedOptions(this.options);
+    }
+    this.paintCuts();
+    nodes.boundaries.replaceChildren(
       ...this.parts.slice(1).map(({ index, start }) => {
         const mark = document.createElement('span');
         mark.textContent = this.clipsChanged
@@ -721,75 +873,10 @@ class RecordingEditor {
         return mark;
       }),
     );
-    this.paintCutLane(cuts);
-    for (const [name, { input, handle }] of this.fields) {
-      const time =
-        this.drag?.name === name ? this.drag.time : this.timeOf(name);
-      const text = timeInputOf(time);
-      if (!this.invalid.has(name)) {
-        if (input.value !== text) input.value = text;
-        input.removeAttribute('aria-invalid');
-      }
-      positioned(handle, time, null, this.duration);
-      handle.title = text;
-      handle.setAttribute('aria-valuemax', String(this.duration));
-      handle.setAttribute('aria-valuenow', String(time));
-      handle.setAttribute('aria-valuetext', text);
-      handle.hidden = name.startsWith('cut-') && !this.pendingCut;
-    }
-  }
-
-  paintCutLane(cuts) {
-    const lane = this.nodes['cut-lane'];
-    const markers = cuts.map(({ start, end }, index) => {
-      const marker = document.createElement('button');
-      marker.type = 'button';
-      marker.className = 'recording-edit-cut-range';
-      marker.textContent = `Cut ${index + 1}`;
-      const range = `${timeInputOf(start)}–${timeInputOf(end)}`;
-      const selected = this.cutIndex === index;
-      marker.title = `${marker.textContent} · ${range}`;
-      marker.setAttribute('aria-pressed', String(selected));
-      marker.classList.toggle('pending', selected && !this.draft.cuts[index]);
-      marker.onclick = () => this.openCut(index);
-      positioned(marker, start, end, this.duration);
-      return marker;
-    });
-    if (this.drawnCut) {
-      const marker = document.createElement('span');
-      marker.className = 'recording-edit-cut-range pending';
-      const { start, end } = this.drawnCut;
-      positioned(marker, start, end, this.duration);
-      markers.push(marker);
-    }
-    lane.replaceChildren(...markers);
-  }
-
-  paint() {
-    const { nodes, draft } = this;
-    this.options = editOptionsOf(draft);
-    this.timeline = timelineOf(this.duration, draft);
-    this.playTimeline = this.pendingCut
-      ? timelineOf(
-          this.duration,
-          selectedCutOf(draft, this.cutIndex, this.pendingCut),
-        )
-      : this.timeline;
-    if (!this.timeline.error) {
-      this.timeline.duration = Math.max(
-        1,
-        Math.round(this.timeline.duration / this.options.speed),
-      );
-      this.timeline.changed ||=
-        this.clipsChanged || changedOptions(this.options);
-    }
-    this.paintRanges();
     nodes.scrub.max = this.duration;
     this.timelineView.setDuration(this.duration);
     this.paintTime(this.time);
     this.paintTabs();
-    nodes['cut-fields'].hidden = !this.pendingCut;
-    nodes['remove-cut'].hidden = this.cutIndex >= draft.cuts.length;
     nodes.undo.disabled = !this.history.canUndo;
     nodes.redo.disabled = !this.history.canRedo;
     nodes.discard.disabled = !this.dirty;
@@ -800,20 +887,6 @@ class RecordingEditor {
       else if (input.value !== String(value)) input.value = value;
     }
     this.paintSpeed();
-    nodes.cuts.replaceChildren(
-      ...draft.cuts.map(({ start, end }, index) => {
-        const item = document.createElement('li');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'link-btn';
-        const range = `${timeInputOf(start)}–${timeInputOf(end)}`;
-        button.textContent = `Cut ${index + 1} · ${range}`;
-        button.setAttribute('aria-pressed', String(this.cutIndex === index));
-        button.onclick = () => this.openCut(index);
-        item.append(button);
-        return item;
-      }),
-    );
     this.paintSave();
     this.paintFrame();
   }
@@ -903,14 +976,13 @@ class RecordingEditor {
       this.format,
     );
     const error =
-      this.playTimeline.error ||
       timeline.error ||
       validation ||
       encoding?.error ||
       (audioOnly && !audio && 'There is no audio in the kept clips.') ||
       (!canRender && 'This browser cannot render an edited recording.');
-    nodes.play.disabled = Boolean(this.playTimeline.error || this.invalid.size);
-    nodes['apply-cut'].disabled = !this.canApplyCut;
+    const invalidCut = this.cutRows.some(({ invalid }) => invalid);
+    nodes.play.disabled = Boolean(timeline.error || invalidCut);
     nodes.validation.textContent = error || '';
     nodes.validation.hidden = !error;
     const properties = canRender ? [this.format.extension.toUpperCase()] : [];
@@ -923,9 +995,8 @@ class RecordingEditor {
     nodes.format.textContent = properties.join(' · ');
     nodes.save.disabled = Boolean(
       error ||
-      this.invalid.size ||
+      invalidCut ||
       !(timeline.changed || this.chapterMarks) ||
-      this.pendingCut ||
       !nodes['copy-title'].value.trim() ||
       this.saving ||
       this.tool,
@@ -975,20 +1046,23 @@ class RecordingEditor {
       this.time,
       this.duration,
       (chapters) => {
-        this.chapterMarks = chapters.map(({ at, title }) => {
+        const chapterMarks = chapters.map(({ at, title }) => {
           const part = this.parts.find(
             ({ start, end }) => at >= start && at < end,
           );
           return { at: at - part.start, key: part.key, title };
         });
-        this.paintSave();
+        this.history.apply({ ...this.draft, chapterMarks });
+        this.paint();
       },
     );
   }
 
   async save(toFile = false, publish = false) {
+    this.commitFocusedCut();
     const { nodes, timeline, format } = this;
-    if (this.saving || nodes.save.disabled) return;
+    if (this.saving || this.tool || nodes.save.disabled) return;
+    const waveform = this.stopWaveforms();
     const title = nodes['copy-title'].value.trim();
     const name = mediaNameOf(title, format.extension);
     this.playback?.abort();
@@ -1013,6 +1087,9 @@ class RecordingEditor {
         this.setStatus('');
         return;
       }
+      await Promise.all([waveform, this.work]);
+      const signal = AbortSignal.any([control.signal, this.lifetime.signal]);
+      signal.throwIfAborted();
       const tracks = remapTracks(
         this.sourceTracks(),
         timeline.kept,
@@ -1027,7 +1104,7 @@ class RecordingEditor {
       }
       const id = await this.hooks.withSource(this.parts, () =>
         saveEdit({
-          signal: AbortSignal.any([control.signal, this.lifetime.signal]),
+          signal,
           title,
           entry: this.entry,
           parts: this.parts,
@@ -1069,6 +1146,7 @@ class RecordingEditor {
       nodes.body.disabled = false;
       nodes['save-status'].hidden = true;
       this.paintSave();
+      this.loadWaveforms();
     }
   }
 
@@ -1100,7 +1178,9 @@ class RecordingEditor {
   }
 
   close() {
+    this.stopWaveforms();
     this.lifetime.abort();
+    this.waveforms.clear();
     this.player.clear();
     this.view.close();
   }

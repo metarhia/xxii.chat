@@ -464,18 +464,18 @@ browsers with file and folder pickers, **Save as** lets you pick a file and
 Both show progress. Saving to a folder adds ` (2)`, ` (3)`, and so on to
 duplicate names.
 
-Open the **Edit** icon beside **Play** for the full-screen editor. Drag an
-empty range on the timeline, adjust either edge, and choose **Apply cut**.
-**New cut** applies the current range and starts a fresh one at the
-playhead. If a cut time is invalid, correct it before starting the next cut.
-**Play** skips the marked ranges, including the cut you are adjusting.
-Select any marked range to move its edges or remove the cut. Drag the ruler
-to seek. Use **+**, **−**, and **Fit timeline** to change zoom, and scroll
-horizontally to reach later sections. Trim and cut times also accept
-millisecond input. Use **Clips** to append recordings or video files and
-change their order. Folder recordings show their playable parts on the same
-timeline. **Cut silent pauses** marks quiet ranges for removal with a little
-sound padding and supports undo.
+Open the **Edit** icon beside **Play** for the full-screen editor. Drag a
+range on the waveform timeline or use **New cut** at the playhead to mark
+it for removal. Start or end a cut at the edge of the recording to trim it.
+Select a red range to drag its handles or edit its start and end times
+directly in the vertically scrolling **Trim & cut** list. Changes to the
+times save when you leave the field. Use **×** on the row to remove a cut.
+**Play** skips the marked ranges. Drag the ruler to seek. Use **+**, **−**,
+and **Fit timeline** to change zoom, and scroll horizontally to reach later
+sections. Cut times accept millisecond input. Use **Clips** to append
+recordings or video files and change their order. Folder recordings show
+their playable parts on the same timeline. **Cut silent pauses** marks
+quiet ranges for removal with a little sound padding and supports undo.
 
 Use **Picture** to crop, rotate, mirror, or fit or fill a new aspect ratio
 (including square, 1:2 and 9:16). The **Output** tab has a speed slider from

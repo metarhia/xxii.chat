@@ -5,6 +5,7 @@ const MIN_TICK_WIDTH = 72;
 const SCROLL_EDGE = 32;
 const PAN_STEPS = 1000;
 const DRAG_DISTANCE = 4;
+const WAVEFORM_BLOCK = 16;
 const TICK_STEPS = [
   1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000,
   60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 7200000, 18000000,
@@ -30,6 +31,28 @@ const tickText = (time, step) => {
   return text.slice(0, -4);
 };
 
+const firstLevel = (levels, time) => {
+  let left = 0;
+  let right = levels.length;
+  while (left < right) {
+    const middle = (left + right) >>> 1;
+    if (levels[middle].time <= time) left = middle + 1;
+    else right = middle;
+  }
+  return Math.max(0, left - 1);
+};
+
+const summarize = (levels) => {
+  const summary = [];
+  for (let i = 0; i < levels.length; i += WAVEFORM_BLOCK) {
+    const end = Math.min(i + WAVEFORM_BLOCK, levels.length);
+    let peak = levels[i].level;
+    for (let j = i + 1; j < end; j++) peak = Math.max(peak, levels[j].level);
+    summary.push({ time: levels[i].time, level: peak });
+  }
+  return summary;
+};
+
 class RecordingTimeline {
   constructor(nodes, hooks, signal) {
     this.nodes = nodes;
@@ -37,6 +60,8 @@ class RecordingTimeline {
     this.duration = 0;
     this.zoom = 1;
     this.time = 0;
+    this.parts = [];
+    this.summaries = new WeakMap();
     this.tickFrame = null;
     const { viewport, ruler, track, pan } = nodes;
     nodes['zoom-in'].onclick = () => this.setZoom(this.zoom * 2);
@@ -68,13 +93,8 @@ class RecordingTimeline {
     this.bindDrag(track, (start, event) => {
       if (event.target.closest('button')) return null;
       const x = event.clientX;
-      const canDraw = this.hooks.canDraw();
       let range = null;
       const move = (end, point) => {
-        if (!canDraw) {
-          this.hooks.seek(end);
-          return;
-        }
         if (Math.abs(point - x) < DRAG_DISTANCE && !range) return;
         range = {
           start: Math.min(start, end),
@@ -103,6 +123,13 @@ class RecordingTimeline {
     this.duration = duration;
     this.updateControls();
     this.update();
+  }
+
+  setWaveform(parts, levels, preview) {
+    this.parts = parts;
+    this.levels = levels;
+    this.preview = preview;
+    this.update(false);
   }
 
   pointTime(x) {
@@ -145,7 +172,8 @@ class RecordingTimeline {
     const time = this.pointTime(anchor);
     this.zoom = zoom;
     strip.style.width = `${zoom * 100}%`;
-    viewport.scrollLeft += this.screenPoint(time) - anchor;
+    if (zoom === 1) viewport.scrollLeft = 0;
+    else viewport.scrollLeft += this.screenPoint(time) - anchor;
     this.updateControls();
     this.update();
   }
@@ -169,11 +197,14 @@ class RecordingTimeline {
     }
   }
 
-  update() {
+  update(ticks = true) {
+    this.ticksDirty ||= ticks;
     if (this.tickFrame !== null || this.signal.aborted) return;
     this.tickFrame = requestAnimationFrame(() => {
       this.tickFrame = null;
-      this.paintTicks();
+      if (this.ticksDirty) this.paintTicks();
+      this.ticksDirty = false;
+      this.paintWaveform();
     });
   }
 
@@ -196,6 +227,65 @@ class RecordingTimeline {
     pan.value = this.scrollRange
       ? (viewport.scrollLeft / this.scrollRange) * PAN_STEPS
       : 0;
+  }
+
+  paintWaveform() {
+    const { viewport, track, waveform } = this.nodes;
+    const view = viewport.getBoundingClientRect();
+    const box = track.getBoundingClientRect();
+    const offset = Math.max(0, view.left - box.left);
+    const width = Math.min(box.width, view.right - box.left) - offset;
+    if (width <= 0 || !this.duration) return;
+    const scale = Math.min(2, window.devicePixelRatio);
+    waveform.style.left = `${offset}px`;
+    waveform.style.width = `${width}px`;
+    const pixels = Math.ceil(width * scale);
+    const height = Math.ceil(box.height * scale);
+    if (waveform.width !== pixels) waveform.width = pixels;
+    if (waveform.height !== height) waveform.height = height;
+    const context = waveform.getContext('2d');
+    if (!context) return;
+    context.clearRect(0, 0, pixels, height);
+    const pixelsPerMs = (box.width * scale) / this.duration;
+    const from = (offset * scale) / pixelsPerMs;
+    const to = from + waveform.width / pixelsPerMs;
+    if (this.peaks?.length !== pixels) this.peaks = new Float32Array(pixels);
+    const peaks = this.peaks.fill(-1);
+    for (const part of this.parts) {
+      if (part.end <= from || part.start >= to) continue;
+      const preview =
+        this.preview?.key === part.key ? this.preview.levels : null;
+      let levels = this.levels.get(part.key) ?? preview;
+      if (!levels?.length) continue;
+      const samplesPerPixel = levels.length / (part.duration * pixelsPerMs);
+      if (!preview && samplesPerPixel >= WAVEFORM_BLOCK) {
+        if (!this.summaries.has(levels)) {
+          this.summaries.set(levels, summarize(levels));
+        }
+        levels = this.summaries.get(levels);
+      }
+      const first = firstLevel(levels, from - part.start);
+      const end = preview ? levels.at(-1).time : part.duration;
+      for (let i = first; i < levels.length; i++) {
+        const { time, level } = levels[i];
+        const start = part.start + time;
+        if (start >= to) break;
+        const stop = part.start + Math.min(levels[i + 1]?.time ?? end, end);
+        const left = Math.max(0, Math.floor((start - from) * pixelsPerMs));
+        const right = Math.min(
+          peaks.length,
+          Math.ceil((stop - from) * pixelsPerMs),
+        );
+        for (let x = left; x < right; x++) peaks[x] = Math.max(peaks[x], level);
+      }
+    }
+    const middle = height / 2;
+    context.fillStyle = getComputedStyle(waveform).color;
+    for (const [x, peak] of peaks.entries()) {
+      if (peak < 0) continue;
+      const bar = Math.max(1, middle * Math.min(1, 2 * Math.sqrt(peak)));
+      context.fillRect(x, middle - bar, 1, bar * 2);
+    }
   }
 
   bindDrag(target, begin) {
@@ -265,6 +355,11 @@ class RecordingTimeline {
     target.addEventListener(
       'pointerup',
       (event) => finish(event, true),
+      options,
+    );
+    target.addEventListener(
+      'pointercancel',
+      (event) => finish(event, false),
       options,
     );
     target.addEventListener(

@@ -27,7 +27,7 @@ const waitForMedia = (video, type, signal, action) => {
     );
     signal.addEventListener('abort', () => finish(signal.reason), options);
     try {
-      action();
+      action()?.catch(finish);
     } catch (error) {
       finish(error);
     }
@@ -62,7 +62,6 @@ class PartPlayer {
       });
       this.part = part;
     } catch (error) {
-      signal.throwIfAborted();
       this.clear();
       throw error;
     }
@@ -98,7 +97,7 @@ const playUntil = async (video, end, signal, onStart, onTime) => {
   try {
     const pause = () => video.pause();
     signal.addEventListener('abort', pause, options);
-    await video.play();
+    await waitForMedia(video, 'playing', signal, () => video.play());
     signal.throwIfAborted();
     onStart?.();
     await new Promise((resolve, reject) => {

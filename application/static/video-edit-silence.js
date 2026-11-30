@@ -5,6 +5,7 @@ const QUIET_LEVEL = 0.0126;
 const EDGE_MS = 125;
 const MAX_DECODE_MS = 120000;
 const MAX_DECODE_BYTES = 48 * 1024 * 1024;
+const AUDIO_START_MS = 3000;
 
 const silenceCuts = (levels, duration, minimum) => {
   const cuts = [];
@@ -23,13 +24,13 @@ const silenceCuts = (levels, duration, minimum) => {
   return cuts;
 };
 
-const audioLevels = (audio, signal) => {
+const audioLevels = (audio, signal, interval) => {
   const levels = [];
   const channels = Array.from(
     { length: audio.numberOfChannels },
     (v, channel) => audio.getChannelData(channel),
   );
-  const step = Math.max(1, Math.floor((audio.sampleRate * WINDOW_MS) / 1000));
+  const step = Math.ceil((audio.sampleRate * interval) / 1000);
   for (let offset = 0; offset < audio.length; offset += step) {
     signal.throwIfAborted();
     const end = Math.min(audio.length, offset + step);
@@ -47,27 +48,41 @@ const audioLevels = (audio, signal) => {
   return levels;
 };
 
-const sampledLevels = async (part, source, signal, progress) => {
+const sampledLevels = async (
+  part,
+  source,
+  signal,
+  progress,
+  sampled,
+  interval,
+) => {
+  signal.throwIfAborted();
   const video = document.createElement('video');
   const player = new PartPlayer(video, source);
-  const audio = new globalThis.AudioContext();
-  const analyser = audio.createAnalyser();
-  const mute = audio.createGain();
-  mute.gain.value = 0;
-  audio
-    .createMediaElementSource(video)
-    .connect(analyser)
-    .connect(mute)
-    .connect(audio.destination);
-  const samples = new Float32Array(analyser.fftSize);
   const levels = [];
-  let last = -WINDOW_MS;
+  let last = -interval;
+  let audio = null;
+  const stop = new AbortController();
+  const ready = AbortSignal.any([signal, AbortSignal.timeout(AUDIO_START_MS)]);
+  const aborted = new Promise((resolve, reject) => {
+    ready.addEventListener('abort', () => reject(ready.reason), {
+      signal: stop.signal,
+    });
+  });
   try {
-    await audio.resume();
+    audio = new globalThis.AudioContext();
+    const analyser = audio.createAnalyser();
+    const mute = audio.createGain();
+    mute.gain.value = 0;
+    audio.createMediaElementSource(video).connect(analyser).connect(mute);
+    mute.connect(audio.destination);
+    const samples = new Float32Array(analyser.fftSize);
+    await Promise.race([audio.resume(), aborted]);
+    stop.abort();
     await player.seek(part, 0, signal);
     video.playbackRate = 2;
     await playUntil(video, part.duration, signal, null, (time) => {
-      if (time - last < WINDOW_MS) return;
+      if (time - last < interval) return;
       last = time;
       progress(part.start + time);
       analyser.getFloatTimeDomainData(samples);
@@ -76,16 +91,26 @@ const sampledLevels = async (part, source, signal, progress) => {
         time: Math.round(time),
         level: Math.sqrt(square / samples.length),
       });
+      sampled?.(levels);
     });
     return levels;
   } finally {
+    stop.abort();
     player.clear();
-    await audio.close().catch(() => {});
+    await audio?.close().catch(() => {});
   }
 };
 
-const levelsOf = async (part, source, signal, progress) => {
+const levelsOf = async (
+  part,
+  source,
+  signal,
+  progress,
+  sampled,
+  interval = 0,
+) => {
   if (!part.audio) return [{ time: 0, level: 0 }];
+  const step = Math.max(WINDOW_MS, interval);
   if (part.duration <= MAX_DECODE_MS && globalThis.OfflineAudioContext) {
     try {
       const file = await source(part, signal, true);
@@ -93,13 +118,13 @@ const levelsOf = async (part, source, signal, progress) => {
         const audio = new globalThis.OfflineAudioContext(1, 1, 16000);
         const bytes = await file.arrayBuffer();
         signal.throwIfAborted();
-        return audioLevels(await audio.decodeAudioData(bytes), signal);
+        return audioLevels(await audio.decodeAudioData(bytes), signal, step);
       }
     } catch {
       signal.throwIfAborted();
     }
   }
-  return sampledLevels(part, source, signal, progress);
+  return sampledLevels(part, source, signal, progress, sampled, step);
 };
 
 const findSilentCuts = async (parts, source, minimum, signal, progress) => {
@@ -119,4 +144,4 @@ const findSilentCuts = async (parts, source, minimum, signal, progress) => {
   return cuts;
 };
 
-export { silenceCuts, findSilentCuts };
+export { silenceCuts, findSilentCuts, levelsOf };
