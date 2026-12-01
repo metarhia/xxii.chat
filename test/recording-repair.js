@@ -139,11 +139,13 @@ const seedFailedEntry = `
 `;
 
 const reloadForRepair = async (browser, tab) => {
-  await tab.run(`
+  const previous = await tab.run(`
     sessionStorage.setItem('delay-repair', 'yes');
+    return performance.timeOrigin;
   `);
   await browser.request('Page.reload', {}, tab.session);
-  await tab.wait('return typeof window.sendRepair === "function";');
+  await tab.wait(`return performance.timeOrigin !== ${previous} &&
+    typeof window.sendRepair === 'function';`);
 };
 
 const assertLiveAcrossTab = async (browser, id, left) => {
