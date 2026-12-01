@@ -604,6 +604,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       );
     await emulate({ width: 390, height: 844, mobile: true });
     try {
+      await front(ada);
       const state = await run(ada, `return history.state;`);
       await run(
         ada,
@@ -612,7 +613,11 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
         document.querySelector('[data-collection="saved"]').click();
       `,
       );
-      await wait(ada, `return app.app.viewName === 'collections';`);
+      await wait(
+        ada,
+        `return app.app.viewName === 'collections' && !app.app.menuOpen &&
+        document.querySelector('#sidebar').getBoundingClientRect().right <= 0;`,
+      );
       await click(ada, '.collections-sidebar');
       await wait(
         ada,
