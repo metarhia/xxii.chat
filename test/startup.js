@@ -59,7 +59,9 @@ const startupPage = async (t, browser, source) => {
     'Target.createBrowserContext',
   );
   t.after(() =>
-    browser.request('Target.disposeBrowserContext', { browserContextId }),
+    browser
+      .request('Target.disposeBrowserContext', { browserContextId })
+      .catch(() => {}),
   );
   const { targetId } = await browser.request('Target.createTarget', {
     url: 'about:blank',
@@ -456,3 +458,210 @@ test('application starts and joins the mesh', { timeout: 60000 }, async (t) => {
     },
   );
 });
+
+test(
+  'a legacy release upgrades without dropping its active client',
+  { timeout: 180000 },
+  async (t) => {
+    const fixture = path.join(__dirname, 'fixtures/legacy-worker.js');
+    const legacyWorker = await fs.readFile(fixture, 'utf8');
+    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-migrate-'));
+    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
+    const server = await startServer(dataPath);
+    t.after(() => stopServer(server));
+    const browser = await launch(t);
+    const page = await startupPage(t, browser, '');
+    let mode = 'legacy';
+    const seen = [];
+    const filePattern = (file) => ({
+      urlPattern: `${ORIGIN}${file}*`,
+      requestStage: 'Request',
+    });
+    const patterns = ['/worker.js', '/.release.json'].map(filePattern);
+    const enableFetch = (sessionId) =>
+      browser.request('Fetch.enable', { patterns }, sessionId).catch(() => {});
+    browser.on('Target.attachedToTarget', (event) => {
+      const sessionId = event.sessionId;
+      enableFetch(sessionId).finally(() => {
+        browser
+          .request('Runtime.runIfWaitingForDebugger', {}, sessionId)
+          .catch(() => {});
+      });
+    });
+    await browser.request('Target.setAutoAttach', {
+      autoAttach: true,
+      waitForDebuggerOnStart: false,
+      flatten: true,
+    });
+    browser.on('Fetch.requestPaused', async (event, session) => {
+      const { requestId, request } = event;
+      const pathname = new URL(request.url).pathname;
+      const fulfill = (code, body, mime) =>
+        browser.request(
+          'Fetch.fulfillRequest',
+          {
+            requestId,
+            responseCode: code,
+            responseHeaders: [{ name: 'Content-Type', value: mime }],
+            body: Buffer.from(body).toString('base64'),
+          },
+          session,
+        );
+      seen.push(`${mode}:${pathname}`);
+      try {
+        if (pathname === '/.release.json' && mode === 'fail') {
+          await browser.request(
+            'Fetch.failRequest',
+            { requestId, errorReason: 'Failed' },
+            session,
+          );
+        } else if (pathname === '/worker.js' && mode === 'legacy') {
+          await fulfill(200, legacyWorker, 'text/javascript');
+        } else {
+          await browser.request(
+            'Fetch.continueRequest',
+            { requestId },
+            session,
+          );
+        }
+      } catch (error) {
+        seen.push(error.message);
+        await browser
+          .request('Fetch.continueRequest', { requestId }, session)
+          .catch(() => {});
+      }
+    });
+    await enableFetch(page.sessionId);
+    await browser.request('Fetch.enable', { patterns }).catch(() => {});
+    await page.navigate();
+    const until = async (expression, timeout = 45000) => {
+      const deadline = Date.now() + timeout;
+      let value;
+      while (Date.now() < deadline) {
+        value = await browser
+          .evaluate(page.sessionId, expression)
+          .catch(() => false);
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const pageText = await browser
+        .evaluate(
+          page.sessionId,
+          `(async () => {
+            const names = await caches.keys();
+            const reg = await navigator.serviceWorker.getRegistration();
+            const state = [reg?.installing?.state, reg?.waiting?.state,
+              reg?.active?.state].join(',');
+            const text = document.body?.innerText ?? '';
+            const controlled = Boolean(navigator.serviceWorker.controller);
+            return location.href + ' ' + state + ' controlled=' + controlled +
+              ' ' + names.join(' ') + ' ' + text;
+          })()`,
+        )
+        .catch((error) => error.message);
+      const logs = browser.logs.slice(-8).join(' | ');
+      const requests = seen.join(' ');
+      throw new Error(
+        `Timed out: ${expression}\n${pageText}\n${logs}\n${requests}`,
+      );
+    };
+    const legacyState = `(async () => {
+      const text = document.querySelector('#legacy')?.textContent ?? '';
+      if (text !== 'Legacy release ready') return false;
+      const names = await caches.keys();
+      return {
+        app: Boolean(customElements.get('xxii-app')),
+        names,
+        legacy: names.includes('xxii-legacy'),
+        release: names.some((name) => name.startsWith('xxii.release-')),
+      };
+    })()`;
+    const legacy = await until(legacyState);
+    assert.equal(legacy.app, false);
+    assert.equal(legacy.legacy, true);
+    assert.equal(legacy.release, false);
+    const releaseState = `(async () => {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg.installing) return false;
+      const names = await caches.keys();
+      const text = document.querySelector('#legacy')?.textContent ?? '';
+      const release = names.some((name) =>
+        /^xxii\\.release-[0-9a-f]/.test(name));
+      if (text !== 'Legacy release ready') return false;
+      return {
+        release,
+        legacy: names.includes('xxii-legacy'),
+        waiting: Boolean(reg.waiting),
+      };
+    })()`;
+    const requestUpdate = `(() => {
+      navigator.serviceWorker.getRegistration().then((registration) => {
+        registration.update().catch(() => {});
+      });
+      return true;
+    })()`;
+    mode = 'fail';
+    await page.evaluate(requestUpdate);
+    const failedAt = Date.now() + 45000;
+    let failed = null;
+    while (Date.now() < failedAt) {
+      if (seen.includes('fail:/.release.json')) {
+        failed = await page.evaluate(releaseState).catch(() => null);
+        const kept = failed?.legacy && !failed.release && !failed.waiting;
+        if (kept) break;
+      }
+      failed = null;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(failed?.legacy, true);
+    assert.equal(failed?.release, false);
+    assert.equal(failed?.waiting, false);
+    mode = 'next';
+    await page.evaluate(requestUpdate);
+    const installed = await until(
+      `(async () => {
+        const state = await ${releaseState};
+        if (!state || !state.waiting || !state.legacy || !state.release) {
+          return false;
+        }
+        return true;
+      })()`,
+      90000,
+    );
+    assert.equal(installed, true);
+    await page
+      .evaluate(
+        `(async () => {
+      const registration = await navigator.serviceWorker.getRegistration();
+      const waiting = registration.waiting;
+      await new Promise((resolve) => {
+        const done = () => {
+          const { state } = waiting;
+          if (state === 'activated' || state === 'redundant') resolve();
+        };
+        waiting.addEventListener('statechange', done);
+        waiting.postMessage({ type: 'xxii:activate' });
+        done();
+      });
+      location.reload();
+    })()`,
+      )
+      .catch(() => {});
+    const ready = await until(
+      `(async () => {
+        if (document.querySelector('#legacy')) return false;
+        if (document.querySelector('script[src="/bootstrap.js"]')) return false;
+        if (!customElements.get('xxii-app')) return false;
+        const { app } = await import('/domain.js');
+        if (!app.api) return false;
+        const release = await app.api.cache.current();
+        const names = await caches.keys();
+        const stale = names.some((name) => name.startsWith('xxii-'));
+        const cached = names.includes('xxii.release-' + release.id);
+        return release.contract === 2 && cached && !stale;
+      })()`,
+      90000,
+    );
+    assert.equal(ready, true);
+  },
+);
