@@ -72,6 +72,14 @@ const createPeer = async (t, browser, options = {}) => {
     const { sessionId } = target;
     await browser.request('Runtime.enable', {}, sessionId);
     await browser.request('Page.enable', {}, sessionId);
+    if (options.nick) {
+      const source = harness.nickScript(options.nick);
+      await browser.request(
+        'Page.addScriptToEvaluateOnNewDocument',
+        { source },
+        sessionId,
+      );
+    }
     await browser.request('Page.bringToFront', {}, sessionId);
     if (options.phone) {
       const metrics = { width: 390, height: 844, mobile: true };
@@ -454,8 +462,8 @@ test(
   async (t) => {
     await startCallServer(t);
     const browser = await launch(t, CALL_FLAGS);
-    const ann = await createPeer(t, browser);
-    const bob = await createPeer(t, browser);
+    const ann = await createPeer(t, browser, { nick: 'ann' });
+    const bob = await createPeer(t, browser, { nick: 'bob' });
     await setPermission(browser, ann.browserContextId, 'granted');
     const bobTab = await bob.open();
     const annTab = await ann.open();
@@ -463,20 +471,6 @@ test(
     const runIn = (session, body) => harness.run(browser, session, body);
     const waitIn = (session, body, ms = 15000) =>
       harness.wait(browser, session, body, ms);
-    await runIn(
-      bobTab,
-      `const input = document.querySelector('#username-input');
-      input.value = 'bob';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;`,
-    );
-    await runIn(
-      annTab,
-      `const input = document.querySelector('#username-input');
-      input.value = 'ann';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;`,
-    );
     const annPeer = await runIn(annTab, 'return app.peerId;');
     const bobPeer = await runIn(bobTab, 'return app.peerId;');
     assert.notEqual(annPeer, bobPeer);
@@ -607,29 +601,32 @@ test(
     );
 
     await t.test('a reply to my message in a group notifies', async () => {
-      await runIn(
+      await front(browser, annTab);
+      const question = await runIn(
         annTab,
         `app.selectChat(${GENERAL});
       chatComposer.input.value = 'question for bob';
-      await app.sendMessage(); return true;`,
+      await app.sendMessage();
+      return app.replica.keys('message').find((id) =>
+        app.replica.get(id).content === 'question for bob');`,
       );
+      assert.ok(question);
       await runIn(bobTab, `app.selectChat(${GENERAL}); return true;`);
       await waitIn(
         bobTab,
-        `return [...app.replica.keys('message')].some((id) =>
-        app.replica.get(id).content === 'question for bob');`,
+        `return app.replica.get(${JSON.stringify(question)})?.author ===
+        ${JSON.stringify(annPeer)};`,
       );
+      await hide();
       await runIn(
         bobTab,
         `chatComposer.input.value = 'plain chatter';
       await app.sendMessage(); return true;`,
       );
-      await runIn(
+      const answer = await runIn(
         bobTab,
-        `const id = [...app.replica.keys('message')].find((key) =>
-        app.replica.get(key).content === 'question for bob');
-      app.writeMessage(app.chat, 'answer for ann', id, [], '');
-      return true;`,
+        `return app.writeMessage(${GENERAL}, 'answer for ann',
+        ${JSON.stringify(question)}, []);`,
       );
       await waitNote(annTab, 'bob replied in !general');
       await delay(1500);
@@ -637,6 +634,7 @@ test(
       assert.equal(notes.length, 3);
       const reply = notes.find((note) => note.title.includes('replied'));
       assert.equal(reply.body, 'answer for ann');
+      assert.equal(reply.data.message, answer);
       assert.equal(
         notes.some((note) => note.body === 'plain chatter'),
         false,
@@ -644,13 +642,19 @@ test(
     });
 
     await t.test('a plain hashtag mention notifies its contact', async () => {
-      const id = await send('Look here #ann');
+      const text = 'Look here #ann';
+      await waitIn(
+        bobTab,
+        `const targets = new Map(JSON.parse(app.mentionTargets('${text}')));
+        return targets.get('#ann') === ${JSON.stringify(annPeer)};`,
+      );
+      const id = await send(text);
       const title = 'bob mentioned you in !general';
       await waitNote(annTab, title);
       const notice = (await notesIn(annTab)).find(
         (note) => note.title === title,
       );
-      assert.equal(notice.body, 'Look here #ann');
+      assert.equal(notice.body, text);
       assert.equal(notice.data.message, id);
     });
 
