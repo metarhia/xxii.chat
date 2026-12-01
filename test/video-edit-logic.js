@@ -26,6 +26,7 @@ const {
   rememberDiscard,
   releaseQueue,
   takeDiscard,
+  waveformOf,
 } = require('../application/static/recording-waveform-worker.js');
 const { mp4AudioOf } = require('../application/static/recording-mp4-audio.js');
 const {
@@ -324,6 +325,32 @@ test('decoder backpressure follows the queue and media time', () => {
   });
   assert.equal(takeDiscard(pending, 20000, 40000), 13500);
   assert.equal(takeDiscard(pending, 20000, 40000), 0);
+});
+
+test('codec pre-skip is applied to the first frames only', () => {
+  const published = [];
+  const edit = { lead: 0.05, delay: 0, end: Infinity };
+  const wave = waveformOf(1000, edit, (start, values) => {
+    published.push(Array.from(values));
+  });
+  const frame = (timestamp) => ({
+    sampleRate: 1000,
+    numberOfChannels: 1,
+    numberOfFrames: 50,
+    timestamp,
+    copyTo(data) {
+      data.fill(1);
+    },
+  });
+  wave.add(frame(0), 0);
+  wave.add(frame(50000), 0);
+  wave.add(frame(100000), 0);
+  wave.done();
+  const values = published.flat();
+  const levels = values.filter((value, index) => index % 2 === 0);
+  const audible = levels.filter((value) => Number.isFinite(value));
+  assert.equal(audible.length, 2);
+  assert.ok(audible.every((value) => value === 1));
 });
 
 test('unknown waveform samples are not silent cuts', () => {
