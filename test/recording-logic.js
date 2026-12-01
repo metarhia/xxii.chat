@@ -149,6 +149,7 @@ test('closing and interrupting end the recording once', async () => {
   assert.equal(nextMeta(done, { type: 'interrupt', ...late }), done);
   assert.equal(nextMeta(done, { type: 'close', ...close, size: 7 }), done);
   assert.equal(nextMeta(done, { type: 'pause' }), done);
+  assert.equal(nextMeta(done, { type: 'resume' }), done);
   const cut = nextMeta(nextMeta(meta, { type: 'pause' }), {
     type: 'interrupt',
     size: 40,

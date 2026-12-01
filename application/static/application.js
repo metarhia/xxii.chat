@@ -11,17 +11,6 @@ const IDLE_CHECK_MS = 10 * 1000;
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel'];
 const RESTART_KEY = 'xxii:restart-attempt';
 
-const activateWorker = (waiting) =>
-  new Promise((resolve) => {
-    const done = () => {
-      const { state } = waiting;
-      if (state === 'activated' || state === 'redundant') resolve();
-    };
-    waiting.addEventListener('statechange', done);
-    waiting.postMessage({ type: 'xxii:activate' });
-    done();
-  });
-
 const CONFIG_DEFAULTS = {
   notificationTimeout: 3000,
   serviceWorker: '/worker.js',
@@ -195,11 +184,6 @@ class Application extends Emitter {
     const activeAt = this.activeAt;
     const release = await this.api?.cache.current();
     if (release?.id !== this.#nextRelease || !this.canRestart()) return;
-    if (automatic && activeAt !== this.activeAt) return;
-    const registration = await navigator.serviceWorker.getRegistration();
-    const waiting = registration?.waiting;
-    if (waiting) await activateWorker(waiting);
-    if (release.id !== this.#nextRelease || !this.canRestart()) return;
     if (automatic && activeAt !== this.activeAt) return;
     sessionStorage.setItem(attempt, '1');
     this.isRestarting = true;

@@ -192,16 +192,11 @@ const versionedPage = async (response, { id, version }) => {
 };
 
 const dropLegacy = async () => {
-  const windows = await releaseSeen();
   const current = await readRelease();
-  if (current?.contract !== WORKER_CONTRACT || inflight.size) return;
+  if (current?.contract !== WORKER_CONTRACT) return;
   const name = CACHE_PREFIX + current.id;
   const complete = await caches.match(COMPLETE_KEY, { cacheName: name });
   if (!complete) return;
-  for (const client of windows) {
-    const bound = await readRelease(clientKey(client.id));
-    if (bound?.id !== current.id) return;
-  }
   const names = await caches.keys();
   const stale = names.filter((cache) => cache.startsWith(LEGACY_PREFIX));
   await Promise.all(stale.map((cache) => caches.delete(cache)));
@@ -228,7 +223,6 @@ const navigate = async (event, checking) => {
     return page ? versionedPage(page, release) : offlineFallback();
   } finally {
     unpin(id);
-    dropLegacy().catch(report);
   }
 };
 
@@ -262,7 +256,6 @@ const respond = async ({ request, clientId, resultingClientId }) => {
   } finally {
     unpin(clientId);
     unpin(resultingClientId);
-    dropLegacy().catch(report);
   }
 };
 
@@ -474,10 +467,6 @@ proxy.register('cache', {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data?.type === 'xxii:activate') {
-    event.waitUntil(self.skipWaiting());
-    return;
-  }
   onNotificationMessage(self, event);
 });
 
