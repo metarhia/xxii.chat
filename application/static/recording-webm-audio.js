@@ -16,6 +16,7 @@ import {
 } from './recording-webm.js';
 
 const TRACK = 0xae;
+const TRACK_TYPE = 0x83;
 const TRACK_NUMBER = 0xd7;
 const CODEC_ID = 0x86;
 const CODEC_PRIVATE = 0x63a2;
@@ -48,18 +49,23 @@ const propertiesOf = (bytes, parent = { start: 0, end: bytes.length }) => {
 };
 
 const opusTrack = (bytes) => {
+  let audio = 0;
+  let track = null;
   for (const entry of propertiesOf(bytes)) {
     if (entry.id !== TRACK) continue;
     const fields = new Map(
       propertiesOf(bytes, entry).map((box) => [box.id, box]),
     );
+    const kind = fields.get(TRACK_TYPE);
     const codec = fields.get(CODEC_ID);
-    if (
-      !codec ||
-      textOf.decode(bytes.subarray(codec.start, codec.end)) !== 'A_OPUS'
-    ) {
-      continue;
-    }
+    const name = codec
+      ? textOf.decode(bytes.subarray(codec.start, codec.end))
+      : '';
+    const isAudio =
+      (kind && unsignedOf(bytes, kind) === 2) || name === 'A_OPUS';
+    if (isAudio) audio++;
+    if (name !== 'A_OPUS') continue;
+    if (track || audio > 1) throw invalid();
     const number = fields.get(TRACK_NUMBER);
     const data = fields.get(CODEC_PRIVATE);
     if (!number || !data || data.size < 19) throw invalid();
@@ -70,7 +76,8 @@ const opusTrack = (bytes) => {
     const delay = fields.get(CODEC_DELAY);
     const preSkip = new DataView(description.buffer).getUint16(10, true);
     description[10] = description[11] = 0;
-    return {
+    if (!description[9]) throw invalid();
+    track = {
       number: unsignedOf(bytes, number),
       delay: delay ? unsignedOf(bytes, delay) / 1000 : (preSkip * 1000) / 48,
       config: {
@@ -81,10 +88,12 @@ const opusTrack = (bytes) => {
       },
     };
   }
-  throw invalid();
+  if (audio > 1 || !track) throw invalid();
+  return track;
 };
 
 const opusDuration = (data) => {
+  if (!data?.length) throw invalid();
   const mode = data[0] >> 3;
   const code = data[0] & 3;
   let count = code === 0 ? 1 : 2;
@@ -165,9 +174,11 @@ const packetsOf = async function* (read, block, clock, scale, track, padding) {
 };
 
 const paddingOf = (data) => {
+  if (!data?.length || data.length > 8) throw invalid();
   let value = data[0] & 0x80 ? -1 : 0;
   for (const byte of data) value = value * 256 + byte;
-  return Number.isSafeInteger(value) ? value : 0;
+  if (!Number.isSafeInteger(value)) throw invalid();
+  return value;
 };
 
 const blocksOf = async function* (read, at, end, scale, track) {
@@ -235,8 +246,12 @@ const webmAudioOf = async (file, read) => {
     if (box.id === INFO || box.id === TRACKS) {
       if (size > MAX_METADATA) throw invalid();
       const bytes = await read(box.start, size);
-      if (box.id === INFO) scale = scaleOf(bytes, propertiesOf(bytes));
-      else track = opusTrack(bytes);
+      if (box.id === INFO) {
+        scale = scaleOf(bytes, propertiesOf(bytes));
+        if (!scale) throw invalid();
+      } else {
+        track = opusTrack(bytes);
+      }
     }
     at = box.end;
   }

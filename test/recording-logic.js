@@ -131,10 +131,12 @@ test('meta starts recording and follows the state machine', async () => {
 });
 
 test('closing and interrupting end the recording once', async () => {
-  const { createMeta, nextMeta } = await loadFiles();
+  const { createMeta, isOpen, nextMeta } = await loadFiles();
   const meta = createMeta(input);
   const close = { type: 'close', size: 500, duration: 5000, time: 99 };
   const done = nextMeta(meta, close);
+  assert.equal(isOpen(meta), true);
+  assert.equal(isOpen(done), false);
   assert.equal(done.state, 'done');
   assert.equal(done.stopped, 99);
   assert.equal(done.size, 500);

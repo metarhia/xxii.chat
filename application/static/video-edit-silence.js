@@ -11,6 +11,12 @@ const WAVEFORM_WORKER = new URL(
   import.meta.url,
 );
 
+const emptyLevels = (count) => {
+  const values = new Float32Array(count * 2);
+  values.fill(Number.NaN);
+  return values;
+};
+
 const silenceCuts = (values, duration, minimum) => {
   const cuts = [];
   let start = null;
@@ -23,7 +29,12 @@ const silenceCuts = (values, duration, minimum) => {
   };
   for (let index = 0; index < values.length; index += 2) {
     const time = (index / 2) * AUDIO_WINDOW_MS;
-    if (values[index] < QUIET_LEVEL) {
+    const level = values[index];
+    if (!Number.isFinite(level)) {
+      finish(time);
+      continue;
+    }
+    if (level < QUIET_LEVEL) {
       start ??= time;
     } else {
       audible = true;
@@ -88,6 +99,10 @@ const workerLevels = (file, part, values, signal, progress, sampled) => {
       }
       values.set(data.values, received);
       received = end;
+      if (data.done && received < values.length) {
+        values.fill(Number.NaN, received);
+        received = values.length;
+      }
       const time = Math.min(part.duration, (received / 2) * AUDIO_WINDOW_MS);
       progress(part.start + time);
       sampled?.(values.subarray(0, received));
@@ -111,7 +126,7 @@ const decode = async (file, part, values, signal, progress, sampled) => {
       if (part.duration > MAX_DECODE_MS || file.size > MAX_DECODE_BYTES) {
         throw error;
       }
-      values = new Float32Array(values.length);
+      values.fill(Number.NaN);
     }
   }
   if (
@@ -132,7 +147,7 @@ const decode = async (file, part, values, signal, progress, sampled) => {
 const levelsOf = async (part, source, signal, progress, sampled) => {
   signal.throwIfAborted();
   const count = Math.ceil(part.duration / AUDIO_WINDOW_MS);
-  let values = new Float32Array(count * 2);
+  const values = emptyLevels(count);
   if (!part.audio) return values;
   const file = await source(part, signal, true);
   signal.throwIfAborted();
@@ -141,7 +156,7 @@ const levelsOf = async (part, source, signal, progress, sampled) => {
   if (cache) hit = await readAudioCache(cache, values).catch(() => false);
   signal.throwIfAborted();
   if (!hit) {
-    values = await decode(file, part, values, signal, progress, sampled);
+    await decode(file, part, values, signal, progress, sampled);
     if (cache) await writeAudioCache(cache, values, signal).catch(() => {});
   }
   signal.throwIfAborted();
@@ -175,4 +190,11 @@ const findSilentCuts = async (
   return cuts;
 };
 
-export { AUDIO_WINDOW_MS, silenceCuts, findSilentCuts, levelsOf };
+export {
+  AUDIO_WINDOW_MS,
+  audioLevels,
+  emptyLevels,
+  silenceCuts,
+  findSilentCuts,
+  levelsOf,
+};

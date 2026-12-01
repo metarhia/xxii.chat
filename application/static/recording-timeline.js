@@ -122,7 +122,10 @@ class RecordingTimeline {
       const start = i * WAVEFORM_BLOCK * 2;
       const end = start + WAVEFORM_BLOCK * 2;
       let energy = summary.sums[i];
-      for (let j = start; j < end; j += 2) energy += levels[j] ** 2;
+      for (let j = start; j < end; j += 2) {
+        const value = levels[j];
+        if (Number.isFinite(value)) energy += value * value;
+      }
       summary.sums[i + 1] = energy;
     }
     summary.full = count;
