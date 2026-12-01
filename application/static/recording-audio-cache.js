@@ -1,28 +1,22 @@
-import { isFolderRecording, RECORDINGS } from './recording-files.js';
+import { isFolderRecording, isOpen, RECORDINGS } from './recording-files.js';
 import { sha256Hex } from './hash.js';
 
-const VERSION = 1;
+const VERSION = 3;
 const KEY_BYTES = 64;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 const audioCacheOf = async (part, file) => {
   const { entry, localIndex, duration } = part;
-  if (!entry || isFolderRecording(entry)) return null;
-  if (!Number.isSafeInteger(localIndex)) return null;
+  if (!entry || isOpen(entry) || isFolderRecording(entry)) return null;
+  if (!Number.isSafeInteger(localIndex) || !Number.isFinite(file?.size)) {
+    return null;
+  }
   const root = await navigator.storage.getDirectory();
   const recordings = await root.getDirectoryHandle(RECORDINGS);
   const directory = await recordings.getDirectoryHandle(entry.id);
   const name = `audio-analysis-${localIndex}.bin`;
-  const identity = [
-    VERSION,
-    entry.id,
-    localIndex,
-    duration,
-    file.name,
-    file.size,
-    file.lastModified,
-  ];
+  const identity = [VERSION, entry.id, localIndex, duration, file.size];
   const key = await sha256Hex(encoder.encode(JSON.stringify(identity)));
   return { directory, name, key };
 };

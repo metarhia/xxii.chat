@@ -36,7 +36,7 @@ const trackDefaults = (bytes, movie) => {
 const runsOf = function* (fileSize, bytes, fragment, defaults, audio) {
   const read = (at, size) => bytes.subarray(at, at + size);
   const boxList = (box) => [...boxesOf(read, box.start, box.end)];
-  let implicit = fragment.start;
+  let implicit = audio.dataEnd || fragment.start;
   for (const box of boxesOf(read, 0, bytes.length)) {
     if (box.type !== 'traf') continue;
     const children = boxList(box);
@@ -57,6 +57,7 @@ const runsOf = function* (fileSize, bytes, fragment, defaults, audio) {
     if (match && clock) {
       const decode = cursorOf(bytes, clock);
       const version = decode() >>> 24;
+      if (version > 1) throw invalid();
       audio.ticks = decode(version === 1 ? 8 : 4);
     }
     let at = base;
@@ -99,15 +100,33 @@ const runsOf = function* (fileSize, bytes, fragment, defaults, audio) {
     }
     implicit = at;
   }
+  audio.dataEnd = implicit;
 };
 
 const fileBoxAt = async (read, fileSize, start) => {
-  const header = await read(start, Math.min(16, fileSize - start));
-  return boxAt(
+  const length = Math.min(16, fileSize - start);
+  const header = await read(start, length);
+  if (header.length < 8) return null;
+  const view = viewOf(header);
+  const declared = view.getUint32(0);
+  if (declared === 1 && header.length < 16) throw invalid();
+  const span =
+    declared === 1 && header.length >= 16
+      ? Number(view.getBigUint64(8))
+      : declared;
+  if (
+    declared !== 0 &&
+    (!Number.isSafeInteger(span) || start + span > fileSize)
+  ) {
+    throw invalid();
+  }
+  const box = boxAt(
     (at, size) => header.subarray(at - start, at - start + size),
     start,
     fileSize,
   );
+  if (box && box.end <= start) throw invalid();
+  return box;
 };
 
 const fragmentSamples = async function* (
@@ -117,7 +136,7 @@ const fragmentSamples = async function* (
   defaults,
   track,
 ) {
-  const audio = { ...track, ticks: 0 };
+  const audio = { ...track, ticks: 0, dataEnd: 0 };
   let at = start;
   while (at < fileSize) {
     const box = await fileBoxAt(read, fileSize, at);

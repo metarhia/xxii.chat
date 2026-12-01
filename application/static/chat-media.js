@@ -871,29 +871,39 @@ class ChatMedia {
   }
 
   #unload(video) {
+    if (!video) return;
     video.job?.controller.abort();
     video.job = null;
     this.#prepared.delete(video);
     video.view.unload();
   }
 
+  #dropPrepared(force) {
+    const options = [...this.#prepared].filter(
+      (item) => item !== this.#playing?.video,
+    );
+    const stale =
+      options.find((item) => !item.visible) ?? (force ? options[0] : null);
+    if (!stale) return false;
+    this.#unload(stale);
+    return true;
+  }
+
   #prepareVideos() {
     for (const video of this.#videos.values()) {
-      if (this.#prepared.size >= VIDEO_LIMIT) return;
-      if (video.visible && !video.attempted) this.#prepareVideo(video);
+      if (!video.visible || video.attempted || video.view.url) continue;
+      const full = this.#prepared.size >= VIDEO_LIMIT;
+      if (full && !this.#dropPrepared(false)) return;
+      this.#prepareVideo(video);
     }
   }
 
-  #prepareVideo(video) {
+  #prepareVideo(video, force = false) {
     if (!video?.view.isConnected) return false;
     if (video.view.url) return true;
     if (video.job) return video.job.ready;
-    if (this.#prepared.size >= VIDEO_LIMIT) {
-      const stale = [...this.#prepared].find(
-        (item) => item !== this.#playing?.video,
-      );
-      this.#unload(stale);
-    }
+    const full = this.#prepared.size >= VIDEO_LIMIT;
+    if (full && !this.#dropPrepared(force)) return false;
     const controller = new AbortController();
     const job = { controller, ready: null };
     this.#prepared.add(video);
@@ -908,7 +918,9 @@ class ChatMedia {
     const { signal } = job.controller;
     try {
       const blob = await load(signal);
-      if (signal.aborted || !view.isConnected) return false;
+      if (signal.aborted || video.job !== job || !view.isConnected) {
+        return false;
+      }
       if (blob) {
         view.retain(mediaUrl(blob, file.mime));
         return true;
@@ -937,7 +949,7 @@ class ChatMedia {
       {
         attach: () => this.#attachVideo(view),
         detach: () => this.#detachVideo(view),
-        load: () => this.#prepareVideo(this.#videos.get(view)),
+        load: () => this.#prepareVideo(this.#videos.get(view), true),
         activate: () => {
           const video = this.#videos.get(view);
           if (!video) return null;

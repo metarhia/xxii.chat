@@ -17,11 +17,29 @@ const {
   segmentTimeOf,
   remapEdit,
 } = require('../application/static/recording-edit-logic.js');
-const { silenceCuts } = require('../application/static/video-edit-silence.js');
+const {
+  audioLevels,
+  emptyLevels,
+  silenceCuts,
+} = require('../application/static/video-edit-silence.js');
+const {
+  rememberDiscard,
+  releaseQueue,
+  takeDiscard,
+} = require('../application/static/recording-waveform-worker.js');
 const { mp4AudioOf } = require('../application/static/recording-mp4-audio.js');
+const {
+  audioReader,
+} = require('../application/static/recording-audio-reader.js');
+const {
+  audioCacheOf,
+  readAudioCache,
+  writeAudioCache,
+} = require('../application/static/recording-audio-cache.js');
 const {
   lacesOf,
   opusDuration,
+  webmAudioOf,
 } = require('../application/static/recording-webm-audio.js');
 const { sha256Hex } = require('../application/static/hash.js');
 const {
@@ -227,6 +245,189 @@ test('reordering keeps cuts and seeking follows output speed', () => {
   const { segment, time } = segmentTimeOf(segments, 1550);
   assert.equal(segment.part.key, 'a');
   assert.equal(time, 200);
+});
+
+test('malformed and truncated media is rejected', async () => {
+  const fixture = fs.readFileSync(
+    path.join(__dirname, 'fixtures/waveform.mp4'),
+  );
+  const cut = new Blob([fixture.subarray(0, 48)]);
+  await assert.rejects(mp4AudioOf(cut), /Unsupported MP4 audio layout/);
+  const broken = Buffer.from(fixture);
+  const size = broken.indexOf('stsz') + 12;
+  broken.writeUInt32BE(0xffffffff, size);
+  await assert.rejects(mp4AudioOf(new Blob([broken])), /Invalid|Unsupported/);
+  const head = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x81])]);
+  await assert.rejects(
+    webmAudioOf(head, audioReader(head)),
+    /Unsupported WebM audio layout/,
+  );
+  assert.throws(() => opusDuration(new Uint8Array(0)));
+  const trakAt = fixture.indexOf('trak') - 4;
+  const trakSize = fixture.readUInt32BE(trakAt);
+  const moovAt = fixture.indexOf('moov') - 4;
+  const moovSize = fixture.readUInt32BE(moovAt);
+  const doubled = Buffer.concat([
+    fixture.subarray(0, moovAt + moovSize),
+    fixture.subarray(trakAt, trakAt + trakSize),
+    fixture.subarray(moovAt + moovSize),
+  ]);
+  doubled.writeUInt32BE(moovSize + trakSize, moovAt);
+  await assert.rejects(
+    mp4AudioOf(new Blob([doubled])),
+    /Unsupported MP4 audio layout/,
+  );
+});
+
+test('unverified waveform windows stay unknown', () => {
+  const values = emptyLevels(4);
+  assert.ok(values.every((value) => Number.isNaN(value)));
+  const samples = new Float32Array(800);
+  const audio = {
+    numberOfChannels: 1,
+    length: samples.length,
+    sampleRate: 16000,
+    getChannelData: () => samples,
+  };
+  audioLevels(audio, values, new AbortController().signal);
+  assert.equal(values[0], 0);
+  assert.equal(values[1], 0);
+  assert.ok(Number.isNaN(values[2]));
+  assert.ok(Number.isNaN(values[3]));
+  assert.deepEqual(silenceCuts(values, 200, 1000), []);
+});
+
+test('decoder backpressure follows the queue and media time', () => {
+  const queued = [
+    { bytes: 10, us: 1000 },
+    { bytes: 20, us: 2000 },
+    { bytes: 30, us: 3000 },
+  ];
+  const released = releaseQueue(queued, 1);
+  assert.deepEqual(released, { bytes: 30, us: 3000 });
+  assert.deepEqual(queued, [{ bytes: 30, us: 3000 }]);
+  const pending = new Map();
+  rememberDiscard(pending, { timestamp: 0, duration: 10000, discard: 100 });
+  rememberDiscard(pending, {
+    timestamp: 10000,
+    duration: 10000,
+    discard: 640,
+  });
+  assert.equal(takeDiscard(pending, 15000), 640);
+  assert.equal(takeDiscard(pending, 0), 100);
+  assert.equal(takeDiscard(pending, 15000), 0);
+  assert.equal(pending.size, 0);
+  rememberDiscard(pending, {
+    timestamp: 21000,
+    duration: 20000,
+    discard: 13500,
+  });
+  assert.equal(takeDiscard(pending, 20000, 40000), 13500);
+  assert.equal(takeDiscard(pending, 20000, 40000), 0);
+});
+
+test('unknown waveform samples are not silent cuts', () => {
+  const levels = new Float32Array(120);
+  for (let at = 0; at < 60; at++) {
+    const quiet = (at >= 10 && at < 14) || (at >= 20 && at < 45);
+    levels[at * 2] = quiet ? 0.005 : 0.4;
+  }
+  levels[30 * 2] = Number.NaN;
+  assert.deepEqual(silenceCuts(levels, 3000, 1000), []);
+  levels.fill(Number.NaN);
+  assert.deepEqual(silenceCuts(levels, 3000, 1000), []);
+});
+
+test('a finished recording is the analysis cache identity', async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const files = new Map();
+  const directory = {
+    async getDirectoryHandle() {
+      return directory;
+    },
+    async getFileHandle(name, options = {}) {
+      if (!files.has(name)) {
+        if (!options.create) throw new Error('missing');
+        files.set(name, new Uint8Array());
+      }
+      return {
+        async getFile() {
+          return new File([files.get(name)], name);
+        },
+        async createWritable() {
+          const chunks = [];
+          let open = true;
+          return {
+            async write(data) {
+              if (!open) throw new Error('closed');
+              chunks.push(data);
+            },
+            async close() {
+              if (!open) throw new Error('aborted');
+              open = false;
+              const bytes = await new Blob(chunks).arrayBuffer();
+              files.set(name, new Uint8Array(bytes));
+            },
+            async abort() {
+              open = false;
+              chunks.length = 0;
+            },
+          };
+        },
+      };
+    },
+  };
+  const root = {
+    async getDirectoryHandle() {
+      return directory;
+    },
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { storage: { getDirectory: async () => root } },
+  });
+  try {
+    const entry = { id: 'rec', state: 'done', size: 80 };
+    const part = { entry, localIndex: 0, duration: 1000 };
+    const body = (byte, size = 80) =>
+      new File([new Uint8Array(size).fill(byte)], 'a.mp4');
+    const open = { ...part, entry: { ...entry, state: 'recording' } };
+    assert.equal(await audioCacheOf(open, body(1)), null);
+    const folder = { ...part, entry: { ...entry, segments: [] } };
+    assert.equal(await audioCacheOf(folder, body(1)), null);
+    const first = await audioCacheOf(part, body(1));
+    const values = new Float32Array([0.2, 0.4, 0.1, 0.3]);
+    await writeAudioCache(first, values, new AbortController().signal);
+    assert.equal(await readAudioCache(first, new Float32Array(4)), true);
+    const same = await audioCacheOf(part, body(2));
+    assert.equal(same.key, first.key);
+    assert.equal(await readAudioCache(same, new Float32Array(4)), true);
+    const grown = await audioCacheOf(part, body(1, 81));
+    assert.notEqual(grown.key, first.key);
+    assert.equal(await readAudioCache(grown, new Float32Array(4)), false);
+    const cancelled = new AbortController();
+    const hanging = { aborted: false };
+    directory.getFileHandle = async () => ({
+      async createWritable() {
+        return {
+          async write() {
+            cancelled.abort();
+          },
+          async close() {
+            throw new Error('closed');
+          },
+          async abort() {
+            hanging.aborted = true;
+          },
+        };
+      },
+    });
+    const cache = await audioCacheOf(part, body(1));
+    await assert.rejects(writeAudioCache(cache, values, cancelled.signal));
+    assert.equal(hanging.aborted, true);
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', previous);
+  }
 });
 
 test('silence detection keeps padding and ignores short gaps', () => {

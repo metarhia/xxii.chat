@@ -20,6 +20,13 @@ const movieOf = async (file) => {
     const box = boxAt(read, at, file.size);
     if (!box) break;
     if (box.type === 'moov') {
+      const declared = new DataView(head.buffer, head.byteOffset).getUint32(0);
+      const wide = declared === 1 && head.length >= 16;
+      const span = wide
+        ? Number(new DataView(head.buffer, head.byteOffset).getBigUint64(8))
+        : declared;
+      if (!wide && declared !== 0 && at + span > file.size) break;
+      if (wide && at + span > file.size) break;
       if (box.end - box.start > MAX_MOVIE_BYTES) break;
       const bytes = await file.slice(box.start, box.end).arrayBuffer();
       return { bytes: new Uint8Array(bytes), end: box.end };
@@ -169,13 +176,14 @@ const samplesOf = function* (table, view, fileSize, scale, edit) {
         throw unsupported();
       }
       const time = ticks / scale - edit.trim + edit.delay;
-      if (time >= edit.end) return;
-      yield {
-        at,
-        size,
-        timestamp: Math.round(time * MICROSECONDS),
-        duration: Math.round((delta * MICROSECONDS) / scale),
-      };
+      if (time < edit.end) {
+        yield {
+          at,
+          size,
+          timestamp: Math.round(time * MICROSECONDS),
+          duration: Math.round((delta * MICROSECONDS) / scale),
+        };
+      }
       at += size;
       ticks += delta;
       sample++;
@@ -201,12 +209,14 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
     return null;
   };
   const movie = { start: 0, end: bytes.length };
+  let chosen = null;
   for (const track of children(movie)) {
     if (track.type !== 'trak') continue;
     const media = child(track, 'mdia');
     const handler = media && child(media, 'hdlr');
     const type = handler && fieldAt(read, handler, 8, 4);
     if (!type || String.fromCharCode(...type) !== 'soun') continue;
+    if (chosen) throw unsupported();
     const mediaHeader = child(media, 'mdhd');
     const scale = mediaHeader && afterDates(read, mediaHeader);
     const info = child(media, 'minf');
@@ -228,8 +238,10 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
       const esds = child(entry, 'esds', 28);
       if (!esds) throw unsupported();
       const description = aacDescription(bytes, view, esds);
+      const objectType = description[0] >> 3;
+      if (objectType < 1 || objectType === 31) throw unsupported();
       config = {
-        codec: `mp4a.40.${description[0] >> 3}`,
+        codec: `mp4a.40.${objectType}`,
         sampleRate: view.getUint16(entry.start + 24),
         numberOfChannels: view.getUint16(entry.start + 16),
         description,
@@ -249,7 +261,9 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
       scale,
       header && afterDates(read, header),
     );
+    if (!config.sampleRate || !config.numberOfChannels) throw unsupported();
     if (!edits) edit.trim = trim;
+    else if (trim) edit.lead = trim;
     const extendsBox = child(movie, 'mvex');
     if (extendsBox && (!sizeBox || !view.getUint32(sizeBox.start + 8))) {
       const trackHeader = child(track, 'tkhd');
@@ -261,7 +275,8 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
         scale,
         edit,
       });
-      return { config, edit, samples: packets };
+      chosen = { config, edit, samples: packets };
+      continue;
     }
     if (!offsets || !sizeBox || sizeBox.start + 12 > sizeBox.end) {
       throw unsupported();
@@ -276,6 +291,7 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
       fixed,
       wide,
     };
+    if (child(samples, 'ctts')) throw unsupported();
     if (
       !table.map.count ||
       !table.chunks.count ||
@@ -284,13 +300,14 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
     ) {
       throw unsupported();
     }
-    return {
+    chosen = {
       config,
       edit,
       samples: samplesOf(table, view, file.size, scale, edit),
     };
   }
-  throw unsupported();
+  if (!chosen) throw unsupported();
+  return chosen;
 };
 
 export { mp4AudioOf };

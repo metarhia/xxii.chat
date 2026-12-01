@@ -213,17 +213,21 @@ test(
           throw new Error('A cache hit should not read the video');
         } };
         const reopened = await levelsOf(part, () => noReads, signal, progress);
-        const modified = { ...noReads, lastModified: lastModified + 1 };
-        const cache = await audioCacheOf(part, modified);
+        const kept = await readAudioCache(await audioCacheOf(part, noReads),
+          new Float32Array(values.length));
+        const resized = { ...noReads, size: size + 1 };
+        const cache = await audioCacheOf(part, resized);
         const stale = await readAudioCache(cache,
           new Float32Array(values.length));
-        const same = values.every((value, index) => value === reopened[index]);
+        const same = values.every((value, index) =>
+          Object.is(value, reopened[index]));
         const external = { ...part, entry: { ...meta, segments: [{ name }] } };
         const externalCache = await audioCacheOf(external, noReads);
-        return { same, stale, externalCache };
+        return { same, kept, stale, externalCache };
       `);
       assert.deepEqual(result, {
         same: true,
+        kept: true,
         stale: false,
         externalCache: null,
       });
