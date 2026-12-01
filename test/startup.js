@@ -350,8 +350,12 @@ test('application starts and joins the mesh', { timeout: 60000 }, async (t) => {
         session,
         `
       const { withFileWork } = await import('/files.js');
-      const call = app.canRestart();
+      const joining = app.canRestart();
       app.callOpening = false;
+      app.callSession = {};
+      await app.restart(true);
+      const call = app.canRestart();
+      app.callSession = null;
       const transfer = await withFileWork(async () => {
         await app.restart(true);
         return app.canRestart();
@@ -367,10 +371,16 @@ test('application starts and joins the mesh', { timeout: 60000 }, async (t) => {
       const draft = app.canRestart();
       input.value = '';
       app.callOpening = true;
-      return [call, transfer, recording, draft];
+      return { joining, call, transfer, recording, draft };
     `,
       );
-      assert.deepEqual(blocked, [false, false, false, false]);
+      assert.deepEqual(blocked, {
+        joining: false,
+        call: false,
+        transfer: false,
+        recording: false,
+        draft: false,
+      });
       assert.deepEqual(await releaseOf(session), opening);
     },
   );

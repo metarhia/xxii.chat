@@ -487,8 +487,9 @@ library. **Save as** also saves it to a file or downloads it. Keep the tab
 visible while rendering.
 
 The editor decodes MP4/AAC and WebM/Opus audio in a worker and draws the
-waveform as analysis progresses. It saves the analysis for library recordings
-in browser storage so silent cuts and subsequent editor sessions can reuse it.
+waveform as analysis progresses. Silent cuts reuse the waveform analysis.
+Recordings stored in the browser library also reuse it across editor sessions.
+Disk-linked and folder recordings are analyzed each time you open the editor.
 Short clips can also use the browser’s Web Audio decoder.
 
 Use **Import videos** to bring videos into Recordings. A card's menu shows
