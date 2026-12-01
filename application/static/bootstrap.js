@@ -34,27 +34,63 @@ const waitForActivation = (service, registration, signal) => {
   });
 };
 
+const waitForUpdate = (registration, signal) =>
+  new Promise((resolve) => {
+    let worker = null;
+    let settled = false;
+    let finish = () => {};
+    const changed = () => {
+      const state = worker?.state;
+      const installed = state === 'installed' || state === 'activated';
+      if (installed || state === 'redundant') finish();
+    };
+    const found = () => {
+      worker = registration.installing;
+      if (!worker) {
+        finish();
+        return;
+      }
+      worker.addEventListener('statechange', changed);
+      changed();
+    };
+    finish = () => {
+      if (settled) return;
+      settled = true;
+      registration.removeEventListener('updatefound', found);
+      worker?.removeEventListener('statechange', changed);
+      resolve();
+    };
+    signal.addEventListener('abort', finish, { once: true });
+    registration.addEventListener('updatefound', found);
+    registration.update().then(() => {
+      if (!worker && !registration.installing && !registration.waiting) {
+        finish();
+      }
+    }, finish);
+  });
+
 const start = async (signal) => {
   signal.throwIfAborted();
   if (sessionStorage.getItem(BOOT_KEY) === location.href) {
     throw new Error('The application shell could not be loaded.');
   }
   const service = navigator.serviceWorker;
-  if (!service.controller) {
-    let registration = await service.getRegistration();
+  let registration = await service.getRegistration();
+  signal.throwIfAborted();
+  if (
+    !registration?.active &&
+    !registration?.waiting &&
+    !registration?.installing
+  ) {
+    registration = await service.register('/worker.js', {
+      type: 'module',
+      updateViaCache: 'none',
+    });
+  } else if (service.controller) {
+    await waitForUpdate(registration, signal);
     signal.throwIfAborted();
-    if (
-      !registration?.active &&
-      !registration?.waiting &&
-      !registration?.installing
-    ) {
-      registration = await service.register('/worker.js', {
-        type: 'module',
-        updateViaCache: 'none',
-      });
-    }
-    await waitForActivation(service, registration, signal);
   }
+  await waitForActivation(service, registration, signal);
   signal.throwIfAborted();
   sessionStorage.setItem(BOOT_KEY, location.href);
   location.reload();

@@ -3,7 +3,7 @@ import { Replica, SyncService, Uplink, fsi } from './globalstorage.js';
 import { validate, seed, isPair, directUnit, filesOf } from './chat.js';
 import { readFile, localFiles, clearFiles } from './files.js';
 import { sendBlob, SerialTask, isFileLog } from './files.js';
-import { VERSION_URL, UPDATE_CHANNEL } from './application.js';
+import { VERSION_URL, UPDATE_CHANNEL, WORKER_CONTRACT } from './application.js';
 import { onNotificationMessage, onNotificationClick } from './notifications.js';
 import { isRecordingUrl, serveRecording } from './recording-route.js';
 import { isSharedVideo, sendRange } from './video-range.js';
@@ -16,9 +16,29 @@ const RELEASE_KEY = '/release';
 const COMPLETE_KEY = '/complete';
 const CLIENTS = '/clients/';
 const BINDINGS = 'xxii.release-bindings';
+const LEGACY_PREFIX = 'xxii-';
 const DIRECT_PATH = 'dm';
 const NAVIGATION_MS = 3000;
 const DOWNLOAD_MS = 30000;
+const inflight = new Set();
+
+const pin = (id) => {
+  if (id) inflight.add(id);
+};
+
+const unpin = (id) => {
+  if (id) inflight.delete(id);
+};
+
+const releaseSeen = async () => {
+  const windows = await self.clients.matchAll({
+    type: 'window',
+    includeUncontrolled: true,
+  });
+  for (const client of windows) inflight.delete(client.id);
+  return windows;
+};
+
 const PAGES = new Map([
   ['/', '/chat-shell.html'],
   ['/index.html', '/chat-shell.html'],
@@ -76,15 +96,16 @@ const discardIncomplete = async () => {
 };
 
 const pruneReleases = async () => {
+  await releaseSeen();
   const meta = await caches.open(META_CACHE);
   const dead = [];
   for (const request of await meta.keys()) {
     const { pathname } = new URL(request.url);
     if (!pathname.startsWith(CLIENTS)) continue;
-    const client = await self.clients.get(pathname.slice(CLIENTS.length));
-    if (!client) {
-      dead.push(request);
-    }
+    const id = pathname.slice(CLIENTS.length);
+    if (inflight.has(id)) continue;
+    const client = await self.clients.get(id);
+    if (!client) dead.push(request);
   }
   const prune = () =>
     bind(async () => {
@@ -117,30 +138,37 @@ const storeAsset = async (cache, url, integrity, signal) => {
 
 const installShell = async ({ id, assets }) => {
   const name = CACHE_PREFIX + id;
-  const cache = await caches.open(name);
+  let cache = await caches.open(name);
   const complete = await cache.match(COMPLETE_KEY);
-  if (complete) return complete.json();
-  const signal = AbortSignal.timeout(DOWNLOAD_MS);
-  const stores = Object.entries(assets).map(([url, integrity]) =>
-    storeAsset(cache, url, integrity, signal),
-  );
-  const missing = (await Promise.allSettled(stores)).find(
-    (result) => result.status === 'rejected',
-  );
-  if (missing) {
+  if (complete) {
+    const stored = await complete.json();
+    if (stored?.contract === WORKER_CONTRACT) return stored;
     await caches.delete(name);
-    throw missing.reason;
+    cache = await caches.open(name);
   }
-  const manifest = await cache.match(VERSION_URL);
-  const { version } = await manifest.json();
-  const chat = await cache.match('/chat-shell.html');
-  const watch = await cache.match('/watch-shell.html');
-  if (typeof version !== 'string' || !version || !chat || !watch) {
-    throw new Error('Incomplete release');
+  try {
+    const signal = AbortSignal.timeout(DOWNLOAD_MS);
+    const stores = Object.entries(assets).map(([url, integrity]) =>
+      storeAsset(cache, url, integrity, signal),
+    );
+    const missing = (await Promise.allSettled(stores)).find(
+      (result) => result.status === 'rejected',
+    );
+    if (missing) throw missing.reason;
+    const manifest = await cache.match(VERSION_URL);
+    const { version } = await manifest.json();
+    const chat = await cache.match('/chat-shell.html');
+    const watch = await cache.match('/watch-shell.html');
+    if (typeof version !== 'string' || !version || !chat || !watch) {
+      throw new Error('Incomplete release');
+    }
+    const release = { id, version, contract: WORKER_CONTRACT };
+    await cache.put(COMPLETE_KEY, Response.json(release));
+    return release;
+  } catch (error) {
+    await caches.delete(name);
+    throw error;
   }
-  const release = { id, version };
-  await cache.put(COMPLETE_KEY, Response.json(release));
-  return release;
 };
 
 const withDeadline = (task, duration) => {
@@ -163,48 +191,79 @@ const versionedPage = async (response, { id, version }) => {
   return new Response(body, { headers });
 };
 
+const dropLegacy = async () => {
+  const windows = await releaseSeen();
+  const current = await readRelease();
+  if (current?.contract !== WORKER_CONTRACT || inflight.size) return;
+  const name = CACHE_PREFIX + current.id;
+  const complete = await caches.match(COMPLETE_KEY, { cacheName: name });
+  if (!complete) return;
+  for (const client of windows) {
+    const bound = await readRelease(clientKey(client.id));
+    if (bound?.id !== current.id) return;
+  }
+  const names = await caches.keys();
+  const stale = names.filter((cache) => cache.startsWith(LEGACY_PREFIX));
+  await Promise.all(stale.map((cache) => caches.delete(cache)));
+};
+
 const navigate = async (event, checking) => {
-  await withDeadline(checking, NAVIGATION_MS);
-  const { request, resultingClientId } = event;
-  const release = await bind(async () => {
-    const current = await readRelease();
-    if (current && resultingClientId) {
-      await writeRelease(clientKey(resultingClientId), current);
-    }
-    return current;
-  });
-  if (!release) return offlineFallback();
-  const path = new URL(request.url).pathname;
-  const page = await caches.match(PAGES.get(path), {
-    cacheName: CACHE_PREFIX + release.id,
-  });
-  return page ? versionedPage(page, release) : offlineFallback();
+  const id = event.resultingClientId;
+  pin(id);
+  try {
+    await withDeadline(checking, NAVIGATION_MS);
+    const { request, resultingClientId } = event;
+    const release = await bind(async () => {
+      const current = await readRelease();
+      if (current && resultingClientId) {
+        await writeRelease(clientKey(resultingClientId), current);
+      }
+      return current;
+    });
+    if (!release) return offlineFallback();
+    const path = new URL(request.url).pathname;
+    const page = await caches.match(PAGES.get(path), {
+      cacheName: CACHE_PREFIX + release.id,
+    });
+    return page ? versionedPage(page, release) : offlineFallback();
+  } finally {
+    unpin(id);
+    dropLegacy().catch(report);
+  }
 };
 
 const respond = async ({ request, clientId, resultingClientId }) => {
-  const select = async () => {
-    const bound = clientId ? await readRelease(clientKey(clientId)) : null;
-    let release = bound;
-    if (!release) release = await readRelease();
-    if (release && resultingClientId) {
-      await writeRelease(clientKey(resultingClientId), release);
-    }
-    return { bound, release };
-  };
-  const { bound, release } = await (resultingClientId
-    ? bind(select)
-    : select());
-  if (release) {
-    const options = {
-      cacheName: CACHE_PREFIX + release.id,
-      ignoreSearch: true,
+  pin(clientId);
+  pin(resultingClientId);
+  try {
+    const select = async () => {
+      const bound = clientId ? await readRelease(clientKey(clientId)) : null;
+      let release = bound;
+      if (!release) release = await readRelease();
+      if (release && resultingClientId) {
+        await writeRelease(clientKey(resultingClientId), release);
+      }
+      return { bound, release };
     };
-    const cached = await caches.match(request, options);
-    if (cached) return cached;
-    if (bound) return offlineFallback();
+    const { bound, release } = await (resultingClientId
+      ? bind(select)
+      : select());
+    if (release) {
+      const options = {
+        cacheName: CACHE_PREFIX + release.id,
+        ignoreSearch: true,
+      };
+      const cached = await caches.match(request, options);
+      if (cached) return cached;
+      if (bound) return offlineFallback();
+    }
+    const signal = AbortSignal.timeout(NAVIGATION_MS);
+    return await fetch(request, { signal }).catch(offlineFallback);
+  } finally {
+    unpin(clientId);
+    unpin(resultingClientId);
+    dropLegacy().catch(report);
   }
-  const signal = AbortSignal.timeout(NAVIGATION_MS);
-  return fetch(request, { signal }).catch(offlineFallback);
 };
 
 class CacheManager {
@@ -229,7 +288,8 @@ class CacheManager {
       readRelease(),
       fetchRelease(),
     ]);
-    if (manifest.id === current?.id) {
+    const same = manifest.id === current?.id;
+    if (same && current.contract === WORKER_CONTRACT) {
       const cacheName = CACHE_PREFIX + current.id;
       if (await caches.match(COMPLETE_KEY, { cacheName })) return current;
     }
@@ -254,6 +314,7 @@ class CacheManager {
   handleFetch(event) {
     const { request } = event;
     if (request.method !== 'GET') return;
+    if (request.destination === 'serviceworker') return;
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) return;
     if (isRecordingUrl(url)) {
@@ -413,6 +474,10 @@ proxy.register('cache', {
 });
 
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'xxii:activate') {
+    event.waitUntil(self.skipWaiting());
+    return;
+  }
   onNotificationMessage(self, event);
 });
 
@@ -425,7 +490,7 @@ self.addEventListener('fetch', (event) => cacheManager.handleFetch(event));
 
 const activate = async () => {
   try {
-    await self.clients.claim();
+    await dropLegacy();
     console.log('Service Worker: Activated successfully');
   } catch (error) {
     console.error('Service Worker: Activation failed:', error);

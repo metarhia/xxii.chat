@@ -3,12 +3,24 @@ import { Metacom } from './metacom.js';
 
 const VERSION_URL = '/manifest.json';
 const UPDATE_CHANNEL = 'xxii:update';
+const WORKER_CONTRACT = 2;
 const CHECK_MS = 30 * 60 * 1000;
 const MIN_CHECK_MS = 60 * 1000;
 const IDLE_MS = 60 * 1000;
 const IDLE_CHECK_MS = 10 * 1000;
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel'];
 const RESTART_KEY = 'xxii:restart-attempt';
+
+const activateWorker = (waiting) =>
+  new Promise((resolve) => {
+    const done = () => {
+      const { state } = waiting;
+      if (state === 'activated' || state === 'redundant') resolve();
+    };
+    waiting.addEventListener('statechange', done);
+    waiting.postMessage({ type: 'xxii:activate' });
+    done();
+  });
 
 const CONFIG_DEFAULTS = {
   notificationTimeout: 3000,
@@ -85,6 +97,14 @@ class Application extends Emitter {
     });
     await metacom.open();
     await metacom.load(...this.config.units);
+    const current = metacom.api.cache?.current;
+    if (typeof current !== 'function') {
+      throw new Error('Incompatible service worker.');
+    }
+    const release = await current();
+    if (release?.contract !== WORKER_CONTRACT) {
+      throw new Error('Incompatible service worker.');
+    }
     this.metacom = metacom;
     this.api = metacom.api;
     this.emit('ready');
@@ -134,6 +154,9 @@ class Application extends Emitter {
     if (isRecent && !isForced) return this.nextVersion;
     this.checkedAt = Date.now();
     const release = await this.api.cache.check();
+    if (release?.contract !== WORKER_CONTRACT) {
+      throw new Error('Incompatible service worker.');
+    }
     await this.#versionLoaded;
     this.#prepareUpdate(release, isStarting);
     return this.nextVersion;
@@ -172,6 +195,11 @@ class Application extends Emitter {
     const activeAt = this.activeAt;
     const release = await this.api?.cache.current();
     if (release?.id !== this.#nextRelease || !this.canRestart()) return;
+    if (automatic && activeAt !== this.activeAt) return;
+    const registration = await navigator.serviceWorker.getRegistration();
+    const waiting = registration?.waiting;
+    if (waiting) await activateWorker(waiting);
+    if (release.id !== this.#nextRelease || !this.canRestart()) return;
     if (automatic && activeAt !== this.activeAt) return;
     sessionStorage.setItem(attempt, '1');
     this.isRestarting = true;
@@ -221,4 +249,4 @@ class Application extends Emitter {
   }
 }
 
-export { VERSION_URL, UPDATE_CHANNEL, Application };
+export { VERSION_URL, UPDATE_CHANNEL, WORKER_CONTRACT, Application };
