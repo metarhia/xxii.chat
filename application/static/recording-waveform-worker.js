@@ -92,6 +92,7 @@ const waveformOf = (duration, edit, publish) => {
     const { sampleRate, numberOfChannels, numberOfFrames } = audio;
     if (!rate) {
       rate = sampleRate;
+      lead = Math.round((edit.lead || 0) * rate);
       channels = Array.from(
         { length: numberOfChannels },
         (unused, planeIndex) => ({
@@ -101,7 +102,6 @@ const waveformOf = (duration, edit, publish) => {
         }),
       );
     }
-    if (!lead && edit.lead) lead = Math.round(edit.lead * rate);
     if (rate !== sampleRate || channels.length !== numberOfChannels) {
       throw new Error('The audio format changed inside the video.');
     }
@@ -307,4 +307,4 @@ if (typeof globalThis.AudioDecoder === 'function') {
   };
 }
 
-export { rememberDiscard, releaseQueue, takeDiscard };
+export { rememberDiscard, releaseQueue, takeDiscard, waveformOf };
