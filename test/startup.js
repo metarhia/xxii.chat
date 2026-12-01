@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const { execFileSync } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -460,24 +461,30 @@ test('application starts and joins the mesh', { timeout: 60000 }, async (t) => {
 });
 
 test(
-  'a legacy release upgrades without dropping its active client',
+  'the previous release stays active until its client leaves',
   { timeout: 180000 },
   async (t) => {
-    const fixture = path.join(__dirname, 'fixtures/legacy-worker.js');
-    const legacyWorker = await fs.readFile(fixture, 'utf8');
+    const previousFile = (name) => {
+      const spec = `main:application/static/${name}`;
+      return execFileSync('git', ['show', spec], { encoding: 'utf8' });
+    };
+    const previousWorker = previousFile('worker.js');
+    const previousFolders = previousFile('folders.js');
     const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-migrate-'));
     t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
     const server = await startServer(dataPath);
     t.after(() => stopServer(server));
     const browser = await launch(t);
     const page = await startupPage(t, browser, '');
-    let mode = 'legacy';
+    let mode = 'previous';
     const seen = [];
     const filePattern = (file) => ({
       urlPattern: `${ORIGIN}${file}*`,
       requestStage: 'Request',
     });
-    const patterns = ['/worker.js', '/.release.json'].map(filePattern);
+    const patterns = ['/worker.js', '/.release.json', '/folders.js'].map(
+      filePattern,
+    );
     const enableFetch = (sessionId) =>
       browser.request('Fetch.enable', { patterns }, sessionId).catch(() => {});
     browser.on('Target.attachedToTarget', (event) => {
@@ -515,8 +522,10 @@ test(
             { requestId, errorReason: 'Failed' },
             session,
           );
-        } else if (pathname === '/worker.js' && mode === 'legacy') {
-          await fulfill(200, legacyWorker, 'text/javascript');
+        } else if (pathname === '/worker.js' && mode === 'previous') {
+          await fulfill(200, previousWorker, 'text/javascript');
+        } else if (pathname === '/folders.js' && mode === 'previous') {
+          await fulfill(200, previousFolders, 'text/javascript');
         } else {
           await browser.request(
             'Fetch.continueRequest',
@@ -566,31 +575,27 @@ test(
       );
     };
     const legacyState = `(async () => {
-      const text = document.querySelector('#legacy')?.textContent ?? '';
-      if (text !== 'Legacy release ready') return false;
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg?.active || reg.installing || reg.waiting) return false;
+      if (!navigator.serviceWorker.controller) return false;
       const names = await caches.keys();
       return {
-        app: Boolean(customElements.get('xxii-app')),
-        names,
-        legacy: names.includes('xxii-legacy'),
+        legacy: names.some((name) => name.startsWith('xxii-')),
         release: names.some((name) => name.startsWith('xxii.release-')),
       };
     })()`;
     const legacy = await until(legacyState);
-    assert.equal(legacy.app, false);
     assert.equal(legacy.legacy, true);
     assert.equal(legacy.release, false);
     const releaseState = `(async () => {
       const reg = await navigator.serviceWorker.getRegistration();
-      if (reg.installing) return false;
+      if (!reg?.active || reg.installing) return false;
+      if (!navigator.serviceWorker.controller) return false;
       const names = await caches.keys();
-      const text = document.querySelector('#legacy')?.textContent ?? '';
-      const release = names.some((name) =>
-        /^xxii\\.release-[0-9a-f]/.test(name));
-      if (text !== 'Legacy release ready') return false;
       return {
-        release,
-        legacy: names.includes('xxii-legacy'),
+        release: names.some((name) =>
+          /^xxii\\.release-[0-9a-f]/.test(name)),
+        legacy: names.some((name) => name.startsWith('xxii-')),
         waiting: Boolean(reg.waiting),
       };
     })()`;
@@ -629,27 +634,11 @@ test(
       90000,
     );
     assert.equal(installed, true);
-    await page
-      .evaluate(
-        `(async () => {
-      const registration = await navigator.serviceWorker.getRegistration();
-      const waiting = registration.waiting;
-      await new Promise((resolve) => {
-        const done = () => {
-          const { state } = waiting;
-          if (state === 'activated' || state === 'redundant') resolve();
-        };
-        waiting.addEventListener('statechange', done);
-        waiting.postMessage({ type: 'xxii:activate' });
-        done();
-      });
-      location.reload();
-    })()`,
-      )
-      .catch(() => {});
+    await page.send('Page.navigate', { url: 'about:blank' });
+    await until(`location.href === 'about:blank'`, 15000);
+    await page.navigate('/');
     const ready = await until(
       `(async () => {
-        if (document.querySelector('#legacy')) return false;
         if (document.querySelector('script[src="/bootstrap.js"]')) return false;
         if (!customElements.get('xxii-app')) return false;
         const { app } = await import('/domain.js');
