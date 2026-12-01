@@ -1,4 +1,4 @@
-import { RECORDINGS } from './recording-files.js';
+import { isFolderRecording, RECORDINGS } from './recording-files.js';
 import { sha256Hex } from './hash.js';
 
 const VERSION = 1;
@@ -8,7 +8,8 @@ const decoder = new TextDecoder();
 
 const audioCacheOf = async (part, file) => {
   const { entry, localIndex, duration } = part;
-  if (!entry || !Number.isSafeInteger(localIndex)) return null;
+  if (!entry || isFolderRecording(entry)) return null;
+  if (!Number.isSafeInteger(localIndex)) return null;
   const root = await navigator.storage.getDirectory();
   const recordings = await root.getDirectoryHandle(RECORDINGS);
   const directory = await recordings.getDirectoryHandle(entry.id);

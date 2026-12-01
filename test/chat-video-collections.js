@@ -771,6 +771,16 @@ test(
             return video;
           });
           window.stressHost = host;
+          window.pendingVideos = [];
+          const file = { name: local.name, mime: local.type, size: local.size };
+          window.delayedVideo = media.create(file, (signal) => {
+            const { promise, resolve } = Promise.withResolvers();
+            pendingVideos.push({ signal, resolve: () => resolve(local) });
+            return promise;
+          });
+          delayedVideo.style.cssText = 'position:fixed;inset:0';
+          window.latestVideo = media.previewVideo(local, true);
+          latestVideo.style.cssText = delayedVideo.style.cssText;
         `);
         for (const index of [0, 80, 160, 239]) {
           await ada.run(`stressVideos[${index}].scrollIntoView();`);
@@ -796,6 +806,36 @@ test(
           return url && url !== previousUrl;`);
         await ada.run('stressHost.remove();');
         await ada.wait('return stressVideos.every(({ url }) => !url);');
+        await ada.run('document.body.append(delayedVideo);');
+        await ada.wait('return pendingVideos.length === 1;');
+        await ada.run('delayedVideo.remove();');
+        await ada.wait('return pendingVideos[0].signal.aborted;');
+        await ada.run('document.body.append(delayedVideo);');
+        await ada.wait('return pendingVideos.length === 2;');
+        const obsolete = await ada.run(`
+          pendingVideos[0].resolve();
+          await new Promise(requestAnimationFrame);
+          return delayedVideo.url;
+        `);
+        assert.equal(obsolete, '');
+        await ada.run(`
+          window.playedVideos = [];
+          for (const [view, name] of [[delayedVideo, 'late'],
+            [latestVideo, 'latest']]) {
+            view.player.play = async () => { playedVideos.push(name); };
+          }
+          delayedVideo.querySelector('.video-attachment-toggle').click();
+          document.body.append(latestVideo);
+        `);
+        await ada.wait('return Boolean(latestVideo.url);');
+        await ada.run(`
+          latestVideo.querySelector('.video-attachment-toggle').click();
+          pendingVideos[1].resolve();
+        `);
+        await ada.wait('return Boolean(delayedVideo.url);');
+        assert.deepEqual(await ada.run('return playedVideos;'), ['latest']);
+        await ada.run('delayedVideo.remove(); latestVideo.remove();');
+        await ada.wait('return !delayedVideo.url && !latestVideo.url;');
       },
     );
 

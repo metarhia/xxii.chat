@@ -371,11 +371,14 @@ const registerNotes = () => {
       status.setAttribute('role', 'status');
       const play = button('', async () => {
         if (!player.paused) return void player.pause();
+        const current = hooks.activate();
+        if (!current) return;
         if (!this.#url) await hooks.load();
-        if (!this.#url || !this.isConnected) return;
-        hooks.play();
+        if (!current()) return;
+        if (!this.#url || !this.isConnected) return void hooks.pause();
         const url = this.#url;
         player.play().catch((error) => {
+          if (!current()) return;
           hooks.pause();
           if (error.name === 'AbortError' || url !== this.#url) return;
           status.hidden = false;
@@ -710,7 +713,9 @@ class ChatMedia {
         const video = this.#videos.get(target);
         if (!video) continue;
         video.visible = isIntersecting;
-        if (!isIntersecting && video !== this.#playing) this.#unload(video);
+        if (!isIntersecting && video !== this.#playing?.video) {
+          this.#unload(video);
+        }
         if (isIntersecting) video.attempted = false;
       }
       this.#prepareVideos();
@@ -721,7 +726,7 @@ class ChatMedia {
   close() {
     this.#speedMenu?.close();
     this.#speedAnchor = null;
-    const playing = this.#playing;
+    const playing = this.#playing?.video;
     this.#playing = null;
     playing?.view.player.pause();
     if (playing && !playing.visible) this.#unload(playing);
@@ -778,7 +783,7 @@ class ChatMedia {
     if (!video) return;
     this.#videos.delete(view);
     this.#observer.unobserve(view);
-    if (this.#playing === video) this.#playing = null;
+    if (this.#playing?.video === video) this.#playing = null;
     this.#unload(video);
     this.#prepareVideos();
   }
@@ -884,7 +889,9 @@ class ChatMedia {
     if (video.view.url) return true;
     if (video.job) return video.job.ready;
     if (this.#prepared.size >= VIDEO_LIMIT) {
-      const stale = [...this.#prepared].find((item) => item !== this.#playing);
+      const stale = [...this.#prepared].find(
+        (item) => item !== this.#playing?.video,
+      );
       this.#unload(stale);
     }
     const controller = new AbortController();
@@ -931,13 +938,19 @@ class ChatMedia {
         attach: () => this.#attachVideo(view),
         detach: () => this.#detachVideo(view),
         load: () => this.#prepareVideo(this.#videos.get(view)),
-        play: () => {
+        activate: () => {
+          const video = this.#videos.get(view);
+          if (!video) return null;
           this.close();
-          this.#playing = this.#videos.get(view);
+          const playing = { video };
+          this.#playing = playing;
+          return () => this.#playing === playing;
         },
         pause: () => {
           const video = this.#videos.get(view);
-          if (!video || this.#playing !== video || !view.player.paused) return;
+          if (!video || this.#playing?.video !== video || !view.player.paused) {
+            return;
+          }
           this.#playing = null;
           if (!video.visible) this.#unload(video);
           this.#prepareVideos();

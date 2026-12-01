@@ -293,6 +293,7 @@ test(
     );
     await host.click(GO_LIVE);
     await host.wait(`return app.callStage.streaming.isActive;`);
+    assert.equal(await host.run('return app.canRestart();'), false);
     await host.wait(
       'return app.callStage.people.some((person) => person.live);',
     );

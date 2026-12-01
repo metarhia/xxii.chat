@@ -218,9 +218,15 @@ test(
         const stale = await readAudioCache(cache,
           new Float32Array(values.length));
         const same = values.every((value, index) => value === reopened[index]);
-        return { same, stale };
+        const external = { ...part, entry: { ...meta, segments: [{ name }] } };
+        const externalCache = await audioCacheOf(external, noReads);
+        return { same, stale, externalCache };
       `);
-      assert.deepEqual(result, { same: true, stale: false });
+      assert.deepEqual(result, {
+        same: true,
+        stale: false,
+        externalCache: null,
+      });
     });
     await choose(tab, first, 'properties');
     await tab.wait(`
