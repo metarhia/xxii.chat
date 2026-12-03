@@ -331,10 +331,8 @@ const drawFunctions = (grid, version) => {
   drawVersion(grid, version);
 };
 
-const placeData = (grid, words) => {
+const dataCells = function* (grid) {
   const { size } = grid;
-  const total = words.length * 8;
-  let index = 0;
   for (let right = size - 1; right >= 1; right -= 2) {
     if (right === 6) right = 5;
     for (let vert = 0; vert < size; vert++) {
@@ -342,12 +340,18 @@ const placeData = (grid, words) => {
         const x = right - j;
         const isUp = ((right + 1) & 2) === 0;
         const y = isUp ? size - 1 - vert : vert;
-        if (grid.lock[y][x] === 1 || index >= total) continue;
-        const word = words[index >>> 3];
-        grid.dark[y][x] = bitOf(word, 7 - (index & 7));
-        index++;
+        if (grid.lock[y][x] === 0) yield [x, y];
       }
     }
+  }
+};
+
+const placeData = (grid, words) => {
+  let index = 0;
+  for (const [x, y] of dataCells(grid)) {
+    if (index >= words.length * 8) break;
+    grid.dark[y][x] = bitOf(words[index >>> 3], 7 - (index & 7));
+    index++;
   }
 };
 
@@ -491,6 +495,173 @@ const encodeQr = (text, options = {}) => {
   return { version, mask, size: grid.size, rows: dark };
 };
 
+const formatMask = (rows) => {
+  const size = rows.length;
+  let a = 0;
+  let b = 0;
+  for (let i = 0; i < 15; i++) {
+    if (i < 8) a |= rows[i < 6 ? i : i + 1][8] << i;
+    else a |= rows[8][i === 8 ? 7 : 14 - i] << i;
+    const bit = i < 8 ? rows[8][size - 1 - i] : rows[size - 15 + i][8];
+    b |= bit << i;
+  }
+  const distance = (x) => x.toString(2).replaceAll('0', '').length;
+  let best = -1;
+  let errors = 4;
+  for (let mask = 0; mask < MASKS; mask++) {
+    const bits = formatBits(mask);
+    const misses = Math.min(distance(bits ^ a), distance(bits ^ b));
+    if (misses >= errors) continue;
+    errors = misses;
+    best = mask;
+  }
+  return best;
+};
+
+const evaluate = (coefficients, x) => {
+  let value = 0;
+  for (const coefficient of coefficients) {
+    value = multiply(value, x) ^ coefficient;
+  }
+  return value;
+};
+
+const syndromesOf = (block, ecc) =>
+  Array.from({ length: ecc }, (_, i) => evaluate(block, EXP[i]));
+
+const divide = (a, b) => (a === 0 ? 0 : EXP[LOG[a] + 255 - LOG[b]]);
+
+const locatorOf = (syndromes) => {
+  const size = syndromes.length;
+  const locator = new Uint8Array(size + 1);
+  locator[0] = 1;
+  let previous = locator.slice();
+  let length = 0;
+  let shift = 1;
+  let scale = 1;
+  for (let i = 0; i < size; i++) {
+    let delta = syndromes[i];
+    for (let j = 1; j <= length; j++) {
+      delta ^= multiply(locator[j], syndromes[i - j]);
+    }
+    if (delta === 0) {
+      shift++;
+      continue;
+    }
+    const before = locator.slice();
+    const factor = divide(delta, scale);
+    for (let j = 0; j + shift < locator.length; j++) {
+      locator[j + shift] ^= multiply(factor, previous[j]);
+    }
+    if (2 * length <= i) {
+      length = i + 1 - length;
+      previous = before;
+      scale = delta;
+      shift = 1;
+    } else {
+      shift++;
+    }
+  }
+  return locator.slice(0, length + 1).reverse();
+};
+
+const correct = (block, ecc) => {
+  const syndromes = syndromesOf(block, ecc);
+  if (syndromes.every((value) => value === 0)) return true;
+  const locator = locatorOf(syndromes);
+  const count = locator.length - 1;
+  if (count === 0 || count * 2 > ecc) return false;
+  const offsets = [];
+  for (let i = 0; i < block.length; i++) {
+    if (evaluate(locator, EXP[255 - i]) === 0) offsets.push(i);
+  }
+  if (offsets.length !== count) return false;
+  const matrix = offsets.map((_, i) => [
+    ...offsets.map((offset) => EXP[(offset * i) % 255]),
+    syndromes[i],
+  ]);
+  for (let i = 0; i < count; i++) {
+    const pivot = matrix.findIndex((row, j) => j >= i && row[i] !== 0);
+    if (pivot < 0) return false;
+    [matrix[i], matrix[pivot]] = [matrix[pivot], matrix[i]];
+    const scale = matrix[i][i];
+    for (let j = i; j <= count; j++) matrix[i][j] = divide(matrix[i][j], scale);
+    for (let j = 0; j < count; j++) {
+      if (i === j) continue;
+      const factor = matrix[j][i];
+      for (let k = i; k <= count; k++) {
+        matrix[j][k] ^= multiply(factor, matrix[i][k]);
+      }
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    block[block.length - 1 - offsets[i]] ^= matrix[i][count];
+  }
+  return syndromesOf(block, ecc).every((value) => value === 0);
+};
+
+const readWords = (rows, version, mask) => {
+  const { ecc, sizes, data } = layoutOf(version);
+  const grid = createGrid(rows.length);
+  drawFunctions(grid, version);
+  const words = new Uint8Array(data + ecc * sizes.length);
+  const rule = MASK_RULES[mask];
+  let at = 0;
+  for (const [x, y] of dataCells(grid)) {
+    if (at >= words.length * 8) break;
+    const bit = rows[y][x] ^ Number(rule(x, y));
+    words[at >>> 3] |= bit << (7 - (at & 7));
+    at++;
+  }
+  const blocks = sizes.map((size) => new Uint8Array(size + ecc));
+  at = 0;
+  for (let i = 0; i < Math.max(...sizes); i++) {
+    for (let j = 0; j < sizes.length; j++) {
+      if (i < sizes[j]) blocks[j][i] = words[at++];
+    }
+  }
+  for (let i = 0; i < ecc; i++) {
+    for (let j = 0; j < sizes.length; j++) {
+      blocks[j][sizes[j] + i] = words[at++];
+    }
+  }
+  if (!blocks.every((block) => correct(block, ecc))) return null;
+  return blocks.flatMap((block, i) => Array.from(block.subarray(0, sizes[i])));
+};
+
+const decodeQr = (rows) => {
+  const version = (rows.length - 17) / 4;
+  if (
+    !Number.isInteger(version) ||
+    version < MIN_VERSION ||
+    version > MAX_VERSION
+  ) {
+    return null;
+  }
+  const mask = formatMask(rows);
+  if (mask === -1) return null;
+  const words = readWords(rows, version, mask);
+  if (words === null) return null;
+  let offset = 0;
+  const read = (count) => {
+    let value = 0;
+    for (let i = 0; i < count; i++) {
+      value = (value << 1) | bitOf(words[offset >>> 3], 7 - (offset & 7));
+      offset++;
+    }
+    return value;
+  };
+  if (read(4) !== 0b0100) return null;
+  const length = read(version < 10 ? 8 : 16);
+  if (length === 0 || length > capacityOf(version)) return null;
+  const bytes = Uint8Array.from({ length }, () => read(8));
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+};
+
 const qrSvg = (qr, options = {}) => {
   const { margin = MARGIN, label = 'QR code' } = options;
   const span = qr.size + margin * 2;
@@ -524,5 +695,6 @@ export {
   remainder,
   penaltyOf,
   encodeQr,
+  decodeQr,
   qrSvg,
 };

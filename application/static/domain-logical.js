@@ -113,7 +113,7 @@ const verifyContact = async (app, userId) => {
   if (!owner || !found) return;
   const head = found.changed || found.head;
   const lines = [
-    'Compare the account fingerprint with your contact in Linked devices.',
+    'Compare with your contact under Verify account in Profile.',
     ...fingerprintRows(userId),
   ];
   if (isEventId(found.changed)) {

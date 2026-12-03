@@ -23,7 +23,6 @@ const markup = `
   <button type="button" data-section="recordings">Recordings</button>
   <button type="button" data-section="streaming">Streaming</button>
   <button type="button" data-section="storage">Storage</button>
-  <button type="button" data-section="devices" hidden>Linked devices</button>
   <button type="button" data-section="shortcuts">
     Keyboard shortcuts
   </button>
@@ -76,18 +75,6 @@ class SettingsNav extends globalThis.HTMLElement {
         button.removeAttribute('aria-current');
       }
     }
-  }
-
-  isShown(section) {
-    const found = Array.from(this.#buttons).find(
-      (button) => button.dataset.section === section,
-    );
-    return found !== undefined && !found.hidden;
-  }
-
-  set devicesVisible(value) {
-    const found = this.querySelector('[data-section="devices"]');
-    found.hidden = !value;
   }
 
   set updateAvailable(value) {

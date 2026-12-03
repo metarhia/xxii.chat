@@ -19,7 +19,7 @@ import type {
 
 interface DirectSessionOptions {
   conversation: string;
-  peerId: string;
+  personId: string;
   userId: string;
   deviceId: string;
   runtime: RuntimeKeys;
@@ -45,7 +45,7 @@ interface DirectSessionOptions {
 interface DirectSession {
   scope: string;
   conversation: string;
-  peerId: string;
+  personId: string;
   store: ScopeStore;
   keys: DirectKeys;
   queue: EnvelopeQueue;

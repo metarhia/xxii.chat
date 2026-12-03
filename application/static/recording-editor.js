@@ -31,7 +31,7 @@ import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
 import { sizeText } from './recording-files.js';
-import { optionOf } from './view.js';
+import { optionOf, paintRange } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
 
@@ -375,10 +375,7 @@ class RecordingEditor {
   paintSpeed() {
     const { speed } = this.nodes;
     const value = Number(speed.value);
-    const min = Number(speed.min);
-    const max = Number(speed.max);
-    const percent = (100 * (value - min)) / (max - min);
-    speed.style.setProperty('--played', `${percent}%`);
+    paintRange(speed);
     speed.setAttribute('aria-valuetext', `${value} times normal speed`);
     this.nodes['speed-value'].value = `${value}×`;
   }
@@ -755,8 +752,7 @@ class RecordingEditor {
     const duration = this.duration;
     this.time = Math.min(duration, Math.max(0, Math.round(value)));
     this.nodes.scrub.value = this.time;
-    const percent = (100 * this.time) / Math.max(1, duration);
-    this.nodes.scrub.style.setProperty('--played', `${percent}%`);
+    paintRange(this.nodes.scrub);
     const time = timeInputOf(this.time);
     this.nodes.time.textContent = `${time} / ${timeInputOf(duration)}`;
     this.nodes.scrub.setAttribute('aria-valuetext', time);

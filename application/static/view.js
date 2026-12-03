@@ -171,6 +171,13 @@ const syncChildren = (parent, nodes) => {
   }
 };
 
+const paintRange = (input) => {
+  const min = Number(input.min);
+  const max = Number(input.max || 100);
+  const fraction = max > min ? (input.valueAsNumber - min) / (max - min) : 0;
+  input.style.setProperty('--range-fill', String(fraction));
+};
+
 const setBadge = (badge, count) => {
   badge.textContent = count;
   badge.classList.toggle('hidden', count === 0);
@@ -210,7 +217,7 @@ export { textOf, trimmedOf, isText };
 export { formatSize, fitSize, readSetting, writeSetting };
 export { readJson, writeJson };
 export { element, button, showHosted, cloneTemplate, optionOf, labeled };
-export { syncChildren, setBadge, fillText };
+export { syncChildren, setBadge, fillText, paintRange };
 export { PHONE, isEditable, isReducedMotion };
 
 const emit = (host, type, detail, cancelable = false) => {

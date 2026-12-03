@@ -14,23 +14,27 @@ const markup = `
   </span>
 </div>
 <h3 class="settings-group">SELECTED NODE</h3>
-<div class="row">
-  <span class="row-label" id="selected-node"></span>
-  <span class="row-note" id="parent-node" hidden></span>
+<div class="network-panel">
+  <div class="row">
+    <span class="row-label" id="selected-node"></span>
+    <span class="row-note" id="parent-node" hidden></span>
+  </div>
+  <form id="node-form" class="ice-form">
+    <input name="endpoint" type="url" aria-label="New node"
+      placeholder="https://node.example" autocomplete="off" required />
+    <button class="link-btn" type="submit">Switch node</button>
+  </form>
 </div>
-<form id="node-form" class="ice-form">
-  <input name="endpoint" type="url" aria-label="New node"
-    placeholder="https://node.example" autocomplete="off" required />
-  <button class="link-btn" type="submit">Switch node</button>
-</form>
 <h3 class="settings-group">PRIVATE PEERS</h3>
-<form id="known-peer-form" class="ice-form">
-  <input name="endpoint" type="url" aria-label="Known node"
-    placeholder="https://node.example" autocomplete="off" required />
-  <input name="device" type="text" aria-label="Device ID"
-    placeholder="Device ID" autocomplete="off" spellcheck="false" required />
-  <button class="link-btn" type="submit">Connect device</button>
-</form>
+<div class="network-panel">
+  <form id="known-peer-form" class="ice-form">
+    <input name="endpoint" type="url" aria-label="Known node"
+      placeholder="https://node.example" autocomplete="off" required />
+    <input name="device" type="text" aria-label="Device ID"
+      placeholder="Device ID" autocomplete="off" spellcheck="false" required />
+    <button class="link-btn" type="submit">Connect device</button>
+  </form>
+</div>
 <h3 class="settings-group">PRIVACY</h3>
 <label class="row">
   <span class="row-text">
@@ -49,35 +53,37 @@ const markup = `
   <input id="ice-force-relay" type="checkbox" role="switch" />
 </label>
 <h3 class="settings-group">SERVERS</h3>
-<form id="ice-form" class="ice-form">
-  <input
-    id="ice-url"
-    type="text"
-    placeholder="stun: or turn: url"
-    autocomplete="off"
-    spellcheck="false"
-  />
-  <input
-    id="ice-username"
-    type="text"
-    placeholder="username"
-    autocomplete="off"
-  />
-  <input
-    id="ice-credential"
-    type="text"
-    placeholder="credential"
-    autocomplete="off"
-  />
-  <button id="ice-add" class="link-btn" type="submit">add</button>
-</form>
-<ul id="ice-servers" class="list"></ul>
+<div class="network-panel">
+  <form id="ice-form" class="ice-form">
+    <input
+      id="ice-url"
+      type="text"
+      placeholder="stun: or turn: url"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <input
+      id="ice-username"
+      type="text"
+      placeholder="username"
+      autocomplete="off"
+    />
+    <input
+      id="ice-credential"
+      type="text"
+      placeholder="credential"
+      autocomplete="off"
+    />
+    <button id="ice-add" class="link-btn" type="submit">Add server</button>
+  </form>
+  <ul id="ice-servers" class="list"></ul>
+</div>
 `;
 
 const createIceRow = (server, index) => {
   const row = element('li', 'ice-server');
   const url = element('span', '', server.url);
-  const remove = element('button', 'link-btn', 'remove');
+  const remove = element('button', 'link-btn', 'Remove');
   remove.type = 'button';
   remove.dataset.index = index;
   row.append(url, remove);

@@ -206,14 +206,18 @@ const deviceRow = (device, input, flags) => {
   const isThis = device.deviceId === identity.deviceId;
   const peer = overview.peers.find((it) => it.deviceId === device.deviceId);
   const reachable = overview.reachable.includes(device.deviceId);
-  const label = labelOf(device, overview.labels);
+  const name = labelOf(device, overview.labels);
+  const label =
+    !isThis && name === 'This device'
+      ? `Device ${device.deviceId.slice(0, 8)}…`
+      : name;
   const other = !isThis && !device.admin;
   const canChange = flags.administer && other;
   return {
     deviceId: device.deviceId,
     label,
     name: device.name,
-    isRenamed: label !== device.name,
+    isRenamed: name !== device.name,
     kind: device.kind,
     perms: device.perms,
     preset: device.preset,

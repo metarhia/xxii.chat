@@ -24,7 +24,8 @@ declare function createPairingController(options: {
   api: LinkUnit;
   copy: (text: string, notice: string) => unknown;
   addresses?: () => MergeAddresses | undefined;
-  doc?: Document;
+  panel: HTMLElementTagNameMap['xxii-pairing'];
+  reveal(): void;
 }): PairingController;
 
 export { LinkUnit, PairingController, createPairingController };

@@ -59,11 +59,6 @@ const markup = `
       data-page="storage"
     ></xxii-settings-storage>
 
-    <xxii-settings-devices
-      class="settings-page"
-      data-page="devices"
-    ></xxii-settings-devices>
-
     <xxii-settings-shortcuts class="settings-page" data-page="shortcuts">
     </xxii-settings-shortcuts>
 

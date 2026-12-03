@@ -12,23 +12,16 @@ const labels = {
   noise: 'Noise suppression',
   pushToTalk: 'Push-to-talk',
   autoLower: 'Auto-lower raised hand when speaking',
-  title: 'Title for lower thirds',
+  title: 'Title',
   recordingLayout: 'Layout',
   recordingAudio: 'Audio mode',
   recordingQuality: 'Quality',
 };
 
 const notes = {
-  joinMicOff: 'Start every call with the microphone muted',
-  joinCameraOff: 'Start every call with the camera off',
   mirror: 'Flip your own camera picture, others see it as it is',
   noise: 'How hard the browser filters background noise',
   pushToTalk: 'Hold Space to talk while muted',
-  autoLower: 'Lower the raised hand when you start speaking',
-  title: 'Shown under your name in studio banners and recordings',
-  recordingLayout: 'Picture of the recording',
-  recordingAudio: 'Which voices go into the recording',
-  recordingQuality: 'Resolution and frame rate',
 };
 
 const deviceNames = {
@@ -39,7 +32,7 @@ const deviceNames = {
 
 const GROUPS = {
   profile: ['title'],
-  audio: ['mic', 'level', 'speaker', 'noise', 'pushToTalk'],
+  audio: ['mic', 'speaker', 'noise', 'pushToTalk'],
   video: ['camera', 'mirror'],
   joining: ['joinMicOff', 'joinCameraOff'],
   hands: ['autoLower'],
@@ -82,23 +75,7 @@ const createAllow = () => {
   return button;
 };
 
-const createDeviceRow = (name) => {
-  const select = document.createElement('select');
-  select.dataset.device = name;
-  const hasAccess = name === 'mic' || name === 'camera';
-  const allow = hasAccess ? createAllow() : null;
-  const row = createRow(deviceNames[name], '', select, allow);
-  if (name !== 'camera') return row;
-  const video = document.createElement('video');
-  video.className = 'device-preview';
-  video.muted = true;
-  video.playsInline = true;
-  video.setAttribute('aria-label', 'Camera preview');
-  row.insertBefore(video, row.lastChild);
-  return row;
-};
-
-const createLevelRow = () => {
+const createLevel = () => {
   const meter = document.createElement('div');
   meter.className = 'settings-meter';
   meter.setAttribute('role', 'meter');
@@ -109,8 +86,25 @@ const createLevelRow = () => {
   const bar = document.createElement('div');
   bar.className = 'level-bar';
   meter.append(bar);
-  const row = createRow('Level', '', meter);
-  row.classList.add('meter-row');
+  return meter;
+};
+
+const createDeviceRow = (name) => {
+  const select = document.createElement('select');
+  select.dataset.device = name;
+  const allow = createAllow();
+  const row = createRow(deviceNames[name], '', select, allow);
+  if (name === 'mic') {
+    row.classList.add('microphone-row');
+    allow.before(createLevel());
+    return row;
+  }
+  const video = document.createElement('video');
+  video.className = 'device-preview';
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute('aria-label', 'Camera preview');
+  row.insertBefore(video, row.lastChild);
   return row;
 };
 
@@ -126,7 +120,7 @@ const createSettingRow = (name) => {
   const note = notes[name];
   if (name === 'noise') return createSegments(caption, note, name, choices);
   if (name === 'title') {
-    const control = createInput(name, TITLE_LIMIT, 'e.g. Producer');
+    const control = createInput(name, TITLE_LIMIT, 'e.g. Moderator');
     return createRow(caption, note, control, createSaved());
   }
   if (!choices) return createRow(caption, note, createSwitch(name));
@@ -148,7 +142,6 @@ const createSpeakerRow = () => {
 
 const createField = (name) => {
   if (name === 'speaker') return createSpeakerRow();
-  if (name === 'level') return createLevelRow();
   if (deviceNames[name]) return createDeviceRow(name);
   return createSettingRow(name);
 };

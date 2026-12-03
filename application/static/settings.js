@@ -33,7 +33,8 @@ class SettingsView {
     this.about = about;
     this.notifications = notifications;
     this.storage = storage;
-    this.devices = root.pages.devices;
+    this.profile = profile;
+    this.devices = profile.querySelector('xxii-settings-devices');
     this.storage.hooks = hooks;
     this.appearance = new Appearance(window, hooks.personal ?? null);
     const paintSettings = (settings) => {
@@ -54,8 +55,8 @@ class SettingsView {
     about.addEventListener('xxii-about-copy-log', ({ detail }) => {
       hooks.copy(detail, 'Log copied');
     });
-    profile.addEventListener('xxii-settings-copy-peer', () => {
-      hooks.copy(hooks.peer());
+    profile.addEventListener('xxii-settings-copy-person', () => {
+      hooks.copy(hooks.personId(), 'Person ID copied');
     });
     profile.addEventListener('xxii-settings-copy-device', () => {
       const device = hooks.device();
@@ -82,18 +83,15 @@ class SettingsView {
   }
 
   idOf(section) {
-    const known = this.nav.label(section) !== undefined;
-    const isHidden = section === 'devices' && !this.nav.isShown('devices');
-    if (isHidden) return DEFAULT_SECTION;
-    return known ? section : DEFAULT_SECTION;
+    return this.nav.label(section) !== undefined ? section : DEFAULT_SECTION;
   }
 
   paintGate() {
     const linked = this.hooks.linked;
-    const isOn = typeof linked?.show === 'function';
-    this.nav.devicesVisible = isOn;
-    if (this.section === 'devices' && !isOn) this.select(DEFAULT_SECTION);
-    return isOn;
+    this.devices.hidden = !linked;
+    if (linked && this.section === 'profile') {
+      linked.show(this.devices, this.profile);
+    }
   }
 
   open(section = '') {
@@ -131,6 +129,7 @@ class SettingsView {
   }
 
   showList() {
+    this.devices.querySelector('xxii-pairing').close();
     this.root.pane = 'list';
     this.hooks.preview(false);
     this.syncStorage();
@@ -138,6 +137,7 @@ class SettingsView {
 
   select(section) {
     const id = this.idOf(section);
+    if (id !== 'profile') this.devices.querySelector('xxii-pairing').close();
     this.section = id;
     this.root.select(id, this.nav.label(id));
     this.nav.selected = id;
@@ -154,7 +154,9 @@ class SettingsView {
       this.notifications.refreshPermission();
     }
     if (this.section === 'storage') this.storage.paint();
-    if (this.section === 'devices') this.hooks.linked?.show(this.devices);
+    if (this.section === 'profile' && !this.devices.hidden) {
+      this.hooks.linked?.show(this.devices, this.profile);
+    }
   }
 
   sync(key) {

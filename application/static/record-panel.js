@@ -1,7 +1,7 @@
 import { PEOPLE, SCREENS, PLACEMENTS, OTHERS, POSITIONS } from './layout.js';
 import { NO_VIDEO, QUALITIES, MIN_SPEAKERS, MAX_SPEAKERS } from './layout.js';
 import { OPTIONS } from './call-settings.js';
-import { optionOf, labeled } from './view.js';
+import { optionOf, labeled, paintRange } from './view.js';
 import { createSideBar, createSideBody } from './call-side.js';
 
 const SURFACE_COLOR = '#0f1418';
@@ -297,6 +297,7 @@ const createVolumeRow = (person) => {
   input.max = `${VOLUME_MAX}`;
   input.step = `${VOLUME_STEP}`;
   input.dataset.volume = person.endpoint;
+  input.addEventListener('input', () => paintRange(input));
   return labeled(input, person.nick || 'guest');
 };
 
@@ -313,6 +314,7 @@ const syncLists = (box, options) => {
   for (const input of box.querySelectorAll('[data-volume]')) {
     const volume = volumeOf(options, input.dataset.volume);
     if (isIdle(input)) input.value = `${volume}`;
+    paintRange(input);
   }
 };
 

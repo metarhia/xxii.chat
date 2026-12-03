@@ -49,12 +49,14 @@ messageTemplate.innerHTML = `
       </svg>
       <span class="origin"></span>
     </button>
-    <div class="line">
-      <span class="author"></span><div class="content"></div
-      ><span class="note"></span>
+    <div class="message-row">
+      <span class="author"></span>
+      <div class="line">
+        <div class="content"></div><span class="note"></span>
+      </div>
+      <div class="attachments"></div>
+      <div class="reactions"></div>
     </div>
-    <div class="attachments"></div>
-    <div class="reactions"></div>
     <button class="replies hidden" data-action="counter">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
@@ -291,19 +293,6 @@ imageTemplate.innerHTML = `
   <button class="image-open" type="button" data-action="view">
     <img alt="" decoding="async" />
   </button>
-  <button
-    class="image-download"
-    type="button"
-    data-action="download"
-    title="Download"
-    aria-label="Download"
-  >
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-      <path d="m7 11 5 5 5-5" />
-      <path d="M12 4v12" />
-    </svg>
-  </button>
 </figure>
 `;
 
@@ -318,20 +307,20 @@ fileTemplate.innerHTML = `
   </svg>
   <span class="file-name"></span>
   <span class="file-size"></span>
-  <button
-    class="download-btn"
-    data-action="download"
-    title="Download"
-    aria-label="Download"
-  >
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-      <path d="m7 11 5 5 5-5" />
-      <path d="M12 4v12" />
-    </svg>
-  </button>
 </div>
 `;
+
+const attachmentMenu = () => {
+  const menu = button('');
+  menu.classList.add('attachment-menu');
+  menu.dataset.action = 'attachment-menu';
+  menu.title = 'Attachment actions';
+  menu.setAttribute('aria-label', menu.title);
+  menu.setAttribute('aria-haspopup', 'menu');
+  menu.setAttribute('aria-expanded', 'false');
+  menu.append(createIcon('more'));
+  return menu;
+};
 
 const ITEMS = '.message, .post, .post-article';
 
@@ -440,10 +429,8 @@ const createReaction = ({ reaction, count, mine, names }) => {
   button.dataset.reaction = reaction;
   button.dataset.count = count;
   button.classList.toggle('mine', mine);
-  button.classList.toggle('none', count === 0);
   button.setAttribute('aria-pressed', `${mine}`);
-  const who = `${names.join(', ')} reacted with ${emoji}`;
-  button.title = count === 0 ? `React with ${emoji}` : who;
+  button.title = `${names.join(', ')} reacted with ${emoji}`;
   button.querySelector('.emoji').textContent = emoji;
   button.querySelector('.count').textContent = count;
   return button;
@@ -637,19 +624,27 @@ class ChatTimeline extends globalThis.HTMLElement {
       let save;
       if (video && file.presentation !== 'circle' && !file.fileId) {
         save = button('');
-        save.append(createIcon('save'));
+        save.append(createIcon('bookmark'));
         save.title = 'Save video to Recordings';
         save.setAttribute('aria-label', save.title);
         save.dataset.action = 'save-video';
         save.dataset.file = file.id;
       }
-      return this.#renderers.createNote(file, load, { save, transcript });
+      const menu = attachmentMenu();
+      const view = this.#renderers.createNote(file, load, {
+        save,
+        transcript,
+        menu,
+      });
+      view.dataset.attachment = file.id;
+      return view;
     }
     const element = cloneTemplate(fileTemplate, '.file');
     element.title = file.name;
     element.querySelector('.file-name').textContent = file.name;
     element.querySelector('.file-size').textContent = formatSize(file.size);
-    element.querySelector('.download-btn').dataset.file = file.id;
+    element.dataset.attachment = file.id;
+    element.append(attachmentMenu());
     if (!transcript) return element;
     element.append(transcript.toggle);
     return withTranscript(element, transcript.output);
@@ -665,9 +660,9 @@ class ChatTimeline extends globalThis.HTMLElement {
     element.title = `${file.name} ${formatSize(file.size)}`;
     element.dataset.checksum = file.checksum;
     element.dataset.file = file.id;
-    for (const button of element.querySelectorAll('button')) {
-      button.dataset.file = file.id;
-    }
+    element.dataset.attachment = file.id;
+    element.querySelector('.image-open').dataset.file = file.id;
+    element.append(attachmentMenu());
     const url = this.#renderers.imageSource(file, element);
     if (url) image.src = url;
     return element;

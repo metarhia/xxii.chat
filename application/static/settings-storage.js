@@ -1,12 +1,11 @@
-import { PARTS, estimate, breakdownOf } from './storage-usage.js';
-import { sharesOf, usageText, partTexts, partsText } from './storage-usage.js';
+import { estimate, storageDetails } from './storage-usage.js';
 import { sizeText } from './recording-files.js';
 import { askConfirm } from './confirm-dialog.js';
 import { createRow, createSwitch } from './settings-rows.js';
 import { plural, element as create, button as createButton } from './view.js';
 
 const COUNTING = 'counting…';
-const UNAVAILABLE = 'Storage usage is unavailable in this browser';
+const UNAVAILABLE = 'Could not measure local files';
 const KEEP_NOTE = 'Asks the browser not to clear this data';
 const KEPT_NOTE = `The browser keeps this site's data`;
 const DECLINED_NOTE =
@@ -23,7 +22,7 @@ const RESET_TEXT =
   'Device-local hardware and network preferences go back to their defaults. ' +
   'Shared preferences remain available across linked devices.';
 const RESET_KEPT_TEXT =
-  'Your nick, peer id, drafts, read marks, sidebar pins, and streaming ' +
+  'Your nick, Person ID, drafts, read marks, sidebar pins, and streaming ' +
   'destinations stay.';
 const SYNCED_TEXT =
   'Theme, text size, notifications, call settings and participant volumes ' +
@@ -46,33 +45,30 @@ template.innerHTML = `
   <div class="settings-rows danger-zone" data-group="danger"></div>
 `;
 
-const createBar = () => {
-  const bar = create('div', 'usage-bar');
-  bar.setAttribute('role', 'img');
-  for (const [name] of PARTS) {
-    const part = create('span');
-    part.dataset.part = name;
-    bar.append(part);
-  }
-  return bar;
-};
-
 const createUsage = () => {
   const box = create('div', 'usage');
-  const bar = createBar();
+  const bar = create('div', 'usage-bar');
+  const summary = create('div', 'usage-summary');
   const text = create('p', 'usage-text');
-  const parts = create('p', 'usage-parts');
+  const available = create('p', 'usage-available');
+  bar.setAttribute('role', 'img');
+  const details = create('div', 'usage-details');
+  const sizes = create('dl');
   text.setAttribute('role', 'status');
-  box.append(bar, text, parts);
-  return { box, bar, text, parts };
+  available.setAttribute('role', 'status');
+  available.hidden = true;
+  summary.append(text, available);
+  details.append(sizes);
+  box.append(bar, summary, details);
+  return { box, bar, text, available, sizes };
 };
 
-const createLegend = (breakdown) =>
-  partTexts(breakdown).map(({ name, text }) => {
-    const part = create('span', 'usage-part', text);
-    part.dataset.part = name;
-    return part;
-  });
+const usageEntry = ({ key, label, bytes }) => {
+  const entry = create('div', 'usage-entry');
+  entry.dataset.part = key;
+  entry.append(create('dt', '', label), create('dd', '', sizeText(bytes)));
+  return entry;
+};
 
 const recordingsText = (count) => plural(count, 'recording', 'recordings');
 
@@ -109,10 +105,11 @@ class StoragePage extends globalThis.HTMLElement {
   #walk = null;
   #visible = false;
   #pending = '';
+  #details = null;
+  #measuringFiles = false;
   isCounting = false;
   isPersisted = false;
   isDeclined = false;
-  estimate = null;
   sizes = null;
   count = 0;
   usage = null;
@@ -174,8 +171,8 @@ class StoragePage extends globalThis.HTMLElement {
     this.rows = {
       clear: createRow(
         'Clear messages and files',
-        'Removes the local copy on this device; messages come back from the ' +
-          'server and online peers, other devices keep theirs',
+        'Clears local copies of hosted messages and attachments. ' +
+          'Messages can sync back.',
         this.buttons.clear,
       ),
       delete: createRow(
@@ -227,6 +224,7 @@ class StoragePage extends globalThis.HTMLElement {
     this.#walk?.abort();
     this.#walk = null;
     this.isCounting = false;
+    this.#measuringFiles = false;
   }
 
   async #measure() {
@@ -234,22 +232,57 @@ class StoragePage extends globalThis.HTMLElement {
     this.#walk = new AbortController();
     const { signal } = this.#walk;
     this.isCounting = true;
+    this.#measuringFiles = true;
+    this.#details = null;
+    this.usage.sizes.replaceChildren();
+    this.usage.bar.replaceChildren();
+    this.usage.available.hidden = true;
     this.paint();
-    const storage = globalThis.navigator?.storage;
     const counting = this.#hooks
       .measureRecordings()
       .catch(() => ({ count: 0, bytes: 0 }));
     this.#refreshPersisted(signal);
-    const sizeEstimate = await estimate(storage);
-    if (signal.aborted) return;
-    this.estimate = sizeEstimate;
-    this.paint();
+    this.#measureAvailable(signal);
+    const measuring = this.#measureDetails(signal);
     const { count, bytes } = await counting;
     if (signal.aborted) return;
     this.sizes = { recordings: bytes };
     this.count = count;
+    this.paintDanger();
+    await measuring;
+    if (signal.aborted) return;
     this.isCounting = false;
     this.paint();
+  }
+
+  async #measureAvailable(signal) {
+    const reported = await estimate();
+    if (signal.aborted || !reported?.quota) return;
+    const { usage, quota } = reported;
+    const { available } = this.usage;
+    const remaining = Math.max(0, quota - usage);
+    available.textContent = `${sizeText(remaining)} available (estimate)`;
+    available.hidden = false;
+  }
+
+  async #measureDetails(signal) {
+    const { bar, sizes } = this.usage;
+    const storage = globalThis.navigator?.storage;
+    const rows = await storageDetails(storage, signal).catch(() => null);
+    if (signal.aborted) return;
+    if (rows?.length > 0) {
+      sizes.replaceChildren(...rows.map(usageEntry));
+      bar.replaceChildren(
+        ...rows.map(({ key }) => {
+          const segment = create('span');
+          segment.dataset.part = key;
+          return segment;
+        }),
+      );
+    }
+    this.#details = rows;
+    this.#measuringFiles = false;
+    this.paintUsage();
   }
 
   async #refreshPersisted(signal) {
@@ -311,29 +344,17 @@ class StoragePage extends globalThis.HTMLElement {
   }
 
   paintUsage() {
-    const { box, bar, text, parts } = this.usage;
-    const { sizes } = this;
-    const hasData = this.estimate !== null || sizes !== null;
-    const breakdown = breakdownOf({ ...this.estimate, sizes });
-    const shares = sharesOf(breakdown);
-    for (const span of bar.children) {
-      span.style.width = `${shares[span.dataset.part]}%`;
+    const { bar, text } = this.usage;
+    const rows = this.#details ?? [];
+    const measured = rows.reduce((total, part) => total + part.bytes, 0);
+    for (const [index, span] of [...bar.children].entries()) {
+      span.style.width = `${(rows[index].bytes / measured) * 100}%`;
     }
-    box.classList.toggle('counting', this.isCounting);
-    if (!hasData) {
-      text.textContent = UNAVAILABLE;
-      parts.replaceChildren();
-      return void bar.removeAttribute('aria-label');
-    }
-    const total = this.estimate?.usage ?? breakdown.total;
-    text.textContent = usageText({ total, quota: breakdown.quota });
-    if (sizes === null) {
-      parts.textContent = COUNTING;
-      return void bar.setAttribute('aria-label', text.textContent);
-    }
-    parts.replaceChildren(...createLegend(breakdown));
-    const label = `${text.textContent}. ${partsText(breakdown)}`;
-    bar.setAttribute('aria-label', label);
+    bar.hidden = measured === 0;
+    if (this.#measuringFiles) text.textContent = 'Measuring local files…';
+    else if (this.#details === null) text.textContent = UNAVAILABLE;
+    else text.textContent = `Local files · ${sizeText(measured)}`;
+    bar.setAttribute('aria-label', text.textContent);
   }
 
   paintKeep() {

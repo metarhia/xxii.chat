@@ -257,14 +257,22 @@ test('notification settings', { timeout: 240000 }, async (t) => {
         const nextVolume = page.querySelector('[data-notify=ringVolume]');
         const stable = volume === nextVolume;
         const latest = volume.value;
+        const initialFill = volume.style.getPropertyValue('--range-fill');
+        const rounded = getComputedStyle(volume)
+          .getPropertyValue('--range-radius').trim() === '999px';
+        const hint = sliderRow.querySelector('.row-note')?.textContent ?? '';
         active.dispatchEvent(new Event('change'));
         const current = painted === before + 1;
         volume.value = '60';
         volume.dispatchEvent(new Event('input', { bubbles: true }));
+        const adjustedFill = volume.style.getPropertyValue('--range-fill');
         page.remove();
         active.dispatchEvent(new Event('change'));
         const cleaned = painted === before + 1;
-        return { ignored, stable, latest, current, cleaned, changes };
+        return {
+          ignored, stable, latest, initialFill, adjustedFill, rounded, hint,
+          current, cleaned, changes,
+        };
       } finally {
         page.remove();
         permissions.query = original.query;
@@ -275,6 +283,10 @@ test('notification settings', { timeout: 240000 }, async (t) => {
         ignored: true,
         stable: true,
         latest: '90',
+        initialFill: '0.9',
+        adjustedFill: '0.6',
+        rounded: true,
+        hint: '',
         current: true,
         cleaned: true,
         changes: [{ name: 'ringVolume', value: 60 }],

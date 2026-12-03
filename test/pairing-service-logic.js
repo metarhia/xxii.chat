@@ -46,13 +46,13 @@ const createHub = () => {
     const me = { handlers: new Map() };
     me.relay = {
       on: (name, handler) => me.handlers.set(name, handler),
-      create: async ({ id, method, ttl }) => {
+      create: async ({ id, method, ttl, withCode }) => {
         hub.creates++;
         if (sessions.has(id)) throw coded('pairing/exists');
-        const isCode = method === 'code';
+        const isCode = method === 'code' || withCode;
         const code = isCode ? `${Math.random()}`.slice(2, 10) : null;
         const sent = { creator: 0, joiner: 0 };
-        sessions.set(id, { id, creator: me, joiner: null, sent, code });
+        sessions.set(id, { id, creator: me, joiner: null, sent, code, method });
         if (code) codes.set(code, id);
         return { id, method, code, ttl };
       },
@@ -63,8 +63,9 @@ const createHub = () => {
           throw coded('pairing/unavailable');
         }
         session.joiner = me;
-        emit(session.creator, 'joined', { id: found });
-        return { id: found, method: 'x', ttl: 1 };
+        const method = code ? 'code' : session.method;
+        emit(session.creator, 'joined', { id: found, method });
+        return { id: found, method, ttl: 1 };
       },
       exchange: async ({ id, seq, text }) => {
         if (hub.cut) throw new Error('offline');
@@ -321,9 +322,16 @@ test('a third device joins through a non-admin forwarder', async () => {
   await assert.rejects(refusal, { message: 'pairing/admin-unreachable' });
   const line = { deviceId: a.deviceId, name: 'Laptop', userId: a.userId };
   await b.service.api.peers({ devices: [line] });
-  await b.service.api.invite({ method: 'code' });
-  const { code } = flowOf(b).material;
+  await b.service.api.invite({ method: 'link', withCode: true });
+  const {
+    id,
+    material: { code, link },
+  } = flowOf(b);
+  assert.ok(code && link);
   await c.service.api.join({ code, policy: 'replace' });
+  await assert.rejects(hub.endpoint().relay.join({ id }), {
+    message: 'pairing/unavailable',
+  });
   await until(() => flowOf(a)?.status === 'authenticated', 'admin session');
   assert.equal(flowOf(b).status, 'forwarded');
   await confirmBoth(a, c);

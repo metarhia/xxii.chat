@@ -123,10 +123,18 @@ const roleOf = (session, client) => {
     try {
       const principal = domain.auth.principal(client);
       if (principal === null) return fail('auth/required');
-      const { id, method, ttl = config.pairing.ttl } = args ?? {};
+      const {
+        id,
+        method,
+        ttl = config.pairing.ttl,
+        withCode = false,
+      } = args ?? {};
       const { minTtl, maxTtl } = config.pairing;
       const isTtl = Number.isSafeInteger(ttl) && ttl >= minTtl;
       if (!isId(id) || !METHODS.includes(method)) {
+        return fail('pairing/invalid');
+      }
+      if (typeof withCode !== 'boolean' || (withCode && method !== 'link')) {
         return fail('pairing/invalid');
       }
       if (!isTtl || ttl > maxTtl) return fail('pairing/ttl');
@@ -144,7 +152,7 @@ const roleOf = (session, client) => {
         return fail('pairing/limit');
       }
       if (sessions.has(id)) return fail('pairing/exists');
-      const isCode = CODE_METHODS.includes(method);
+      const isCode = withCode || CODE_METHODS.includes(method);
       const code = isCode ? domain.pairing.codeFor() : null;
       const now = domain.pairing.now();
       const owner = { userId: principal.userId, deviceId: principal.deviceId };
@@ -153,6 +161,7 @@ const roleOf = (session, client) => {
         method,
         owner,
         code,
+        withCode,
         creator: client,
         joiner: null,
         created: now,
@@ -201,11 +210,12 @@ const roleOf = (session, client) => {
         }
         return domain.pairing.miss(client);
       }
+      const method = session.withCode && hasCode ? 'code' : session.method;
       session.joiner = client;
       state.ids.add(session.id);
-      session.creator.emit('pairing/joined', { id: session.id });
+      session.creator.emit('pairing/joined', { id: session.id, method });
       const ttl = session.expires - domain.pairing.now();
-      return { id: session.id, method: session.method, ttl };
+      return { id: session.id, method, ttl };
     } catch (error) {
       return error instanceof DomainError ? error : fail('pairing/invalid');
     }

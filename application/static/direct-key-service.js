@@ -10,7 +10,7 @@ const createDirectKeys = (options) => {
   const { scope, userId, deviceId, runtime, keyring } = options;
   const { members, peerMembers, queue, isStarter = () => false } = options;
   const { mode: modeOf = () => 'open' } = options;
-  const peerId = peerOf(scope, userId);
+  const personId = peerOf(scope, userId);
   const target = parseScope(scope);
   const local = {
     userId,
@@ -29,7 +29,7 @@ const createDirectKeys = (options) => {
 
   const resolve = async (id) => {
     if (id === userId) return members();
-    return id === peerId ? peerMembers() : null;
+    return id === personId ? peerMembers() : null;
   };
 
   const markOf = (own, peer) => {
@@ -124,7 +124,7 @@ const createDirectKeys = (options) => {
 
   const state = () => {
     const own = keyring.chain(scope, userId);
-    const theirs = keyring.chain(scope, peerId);
+    const theirs = keyring.chain(scope, personId);
     return {
       keys: own.length + theirs.length,
       epoch: own.at(-1)?.epoch ?? null,
@@ -132,7 +132,7 @@ const createDirectKeys = (options) => {
     };
   };
 
-  return { scope, peerId, refresh, rotate, accept, latest, state };
+  return { scope, personId, refresh, rotate, accept, latest, state };
 };
 
 export { createDirectKeys };

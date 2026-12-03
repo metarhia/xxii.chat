@@ -22,7 +22,6 @@ const link = async (admin, b, before) => {
   await admin.wait(READY, 60000);
   await admin.wait(PERSONAL_READY, 60000);
   await admin.run(`app.openPairing('link'); return true;`);
-  await admin.run(click('[data-act="invite-link"]'));
   await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
     ?.value.includes('#pair=');`);
   const text = await admin.run(
@@ -31,9 +30,6 @@ const link = async (admin, b, before) => {
   const joiner = await b.open(text);
   await joiner.wait(READY, 60000);
   await joiner.wait(`return ${DIALOG}?.isOpen === true;`);
-  await joiner.run(`
-    ${DIALOG}.querySelector('input[value="replace"]').click();
-    return true;`);
   await joiner.run(click('[data-act="join"]'));
   await approve(joiner, admin);
   await approve(admin, joiner);
@@ -222,7 +218,7 @@ test(
 );
 
 test(
-  'explicit merge keeps destination edits and account boundaries',
+  'automatic merge keeps destination edits and account boundaries',
   { timeout: 240000 },
   async (t) => {
     await startCallServer(t);
@@ -263,16 +259,11 @@ test(
     assert.equal(await admin.run(saved(null)), true);
 
     await admin.run(`app.openPairing('link'); return true;`);
-    await admin.run(click('[data-act="invite-link"]'));
     const findLink = `${DIALOG}.querySelector('[data-p="link"]')?.value`;
     await admin.wait(`return ${findLink}?.includes('#pair=');`);
     const invite = await admin.run(`return ${findLink};`);
     await joiner.run(`app.openPairing('join', ${JSON.stringify(invite)});
       return true;`);
-    const merge = 'input[value="merge"]';
-    await joiner.wait(`return ${DIALOG}.querySelector('${merge}')
-      ?.disabled === false;`);
-    await joiner.run(click(merge));
     await joiner.run(click('[data-act="join"]'));
     await joiner.wait(
       `return ${DIALOG}.querySelector('[data-p="impact"]')

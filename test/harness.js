@@ -408,7 +408,7 @@ const tlsTextOf = (environment) => {
   return `${raw}`;
 };
 
-const spawnServer = async (dataPath, environment) => {
+const spawnServer = async (dataPath, environment, root) => {
   const apiText = concretePort(environment, 'XXII_PORT', apiPort);
   const iceText = concretePort(environment, 'XXII_ICE_PORT', icePort);
   const tlsText = tlsTextOf(environment);
@@ -433,7 +433,7 @@ const spawnServer = async (dataPath, environment) => {
   if (Object.hasOwn(environment, 'MODE')) env.MODE = environment.MODE;
   delete env.NODE_TEST_CONTEXT;
   const stdio = ['ignore', 'pipe', 'pipe'];
-  const options = { cwd: ROOT, env, stdio };
+  const options = { cwd: root, env, stdio };
   const server = spawn(process.execPath, ['server.js'], options);
   server.xxiiPorts = ports;
   server.xxiiData = dataPath;
@@ -458,11 +458,11 @@ const spawnServer = async (dataPath, environment) => {
   throw new Error(`Server did not start:\n${output}`);
 };
 
-const startServer = async (dataPath, environment = {}) => {
+const startServer = async (dataPath, environment = {}, root = ROOT) => {
   let last = new Error('Server did not start');
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      const server = await spawnServer(dataPath, environment);
+      const server = await spawnServer(dataPath, environment, root);
       activeServer = server;
       return server;
     } catch (error) {

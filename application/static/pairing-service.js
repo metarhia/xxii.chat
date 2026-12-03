@@ -44,6 +44,7 @@ const createPairingService = (options) => {
   let incoming = null;
   let reported = { at: 0, devices: [] };
   let timer = null;
+  let inviting = false;
 
   const peerList = (t) => {
     const isFresh = t - reported.at < 60000;
@@ -283,7 +284,29 @@ const createPairingService = (options) => {
     publish();
   };
 
+  const selectCode = (target) => {
+    if (!target.useCode) return false;
+    target.useCode = false;
+    target.method = 'code';
+    target.invite = { ...target.invite, method: 'code', secret: null };
+    return true;
+  };
+
   const step = async (target, text) => {
+    if (flow !== target || isDone(target)) return;
+    if (selectCode(target)) {
+      const before = target.session;
+      const dev = await deviceOf();
+      const { state } = await (await members()).status();
+      const session = await createAdminSession({
+        ...dev,
+        invite: target.invite,
+        state,
+        now: now(),
+      });
+      if (flow !== target || target.session !== before) return;
+      target.session = session;
+    }
     const result = await receive(target.session, text, now());
     target.session = result.session;
     await sendOn(target, result.out).catch(() => {});
@@ -373,7 +396,7 @@ const createPairingService = (options) => {
   }
 
   const idle = () => {
-    if (!isDone(flow)) throw coded('pairing/busy');
+    if (inviting || !isDone(flow)) throw coded('pairing/busy');
     stopTimer();
   };
 
@@ -400,22 +423,25 @@ const createPairingService = (options) => {
     return view();
   };
 
+  const reserve = (invite, withCode, t) => {
+    const { id, method, exp } = invite;
+    const fallback = withCode ? { withCode } : {};
+    return relay.create({ id, method, ttl: exp - t, ...fallback });
+  };
+
   const startAdmin = async (invite, request) => {
-    const { dev, state, transport } = request;
+    const { dev, state, transport, withCode } = request;
     const { descriptor, signPrivate, encKeys } = dev;
     const t = now();
     const input = { invite, state, descriptor, signPrivate, encKeys, now: t };
     const session = await createAdminSession(input);
     let code = null;
     if (transport.kind === SERVER) {
-      const created = await relay.create({
-        id: invite.id,
-        method: invite.method,
-        ttl: invite.exp - t,
-      });
+      const created = await reserve(invite, withCode, t);
       code = created.code;
     }
     const target = baseFlow('admin', invite, transport, { session, invite });
+    target.withCode = withCode && code !== null;
     target.material = materialOf(invite, code);
     if (transport.kind === MESH) {
       const { device } = transport;
@@ -430,18 +456,14 @@ const createPairingService = (options) => {
   };
 
   const startRelay = async (invite, request) => {
-    const { dev, state } = request;
+    const { dev, state, withCode } = request;
     const adminId = state.admin;
     const isReachable = peerList(now()).some((p) => p.deviceId === adminId);
     if (!isReachable || meshSend === null) {
       throw coded('pairing/admin-unreachable');
     }
     const entry = state.devices.get(adminId);
-    const created = await relay.create({
-      id: invite.id,
-      method: invite.method,
-      ttl: invite.exp - now(),
-    });
+    const created = await reserve(invite, withCode, now());
     const transport = { kind: SERVER };
     const target = baseFlow('relay', invite, transport, {
       invite,
@@ -453,14 +475,16 @@ const createPairingService = (options) => {
       via: dev.published.deviceId,
       dev,
     });
+    target.withCode = withCode && created.code !== null;
     target.material = materialOf(invite, created.code);
     return begin(target);
   };
 
-  const invite = async (args = {}) => {
+  const issueInvite = async (args) => {
     const { method, transport: kind = SERVER, device = '' } = args;
+    const withCode =
+      args.withCode === true && method === 'link' && kind === SERVER;
     if (!METHODS.includes(method)) throw coded('pairing/method');
-    idle();
     const dev = await deviceOf();
     const store = await members();
     const { state } = await store.status();
@@ -482,9 +506,19 @@ const createPairingService = (options) => {
     };
     const created = createInvitation(input);
     const transport = isMesh ? { kind: MESH, device } : { kind: SERVER };
-    const request = { dev, state, transport };
+    const request = { dev, state, transport, withCode };
     if (isAdmin) return startAdmin(created, request);
     return startRelay(created, request);
+  };
+
+  const invite = async (args = {}) => {
+    idle();
+    inviting = true;
+    try {
+      return await issueInvite(args);
+    } finally {
+      inviting = false;
+    }
   };
 
   const singleOwner = async () => {
@@ -768,6 +802,8 @@ const createPairingService = (options) => {
   };
 
   const forwardFirst = async (target, text) => {
+    if (flow !== target || isDone(target)) return;
+    selectCode(target);
     const { invite: given, via, dev, admin } = target;
     const { signPrivate } = dev;
     const request = await createRequest({
@@ -778,6 +814,7 @@ const createPairingService = (options) => {
       admin,
       now: now(),
     });
+    if (flow !== target || isDone(target)) return;
     meshSend({
       device: target.adminLeg.device,
       kind: 'request',
@@ -983,7 +1020,12 @@ const createPairingService = (options) => {
   relay.on('closed', ({ id }) => {
     onClosed(id).catch(() => {});
   });
-  relay.on('joined', () => publish());
+  relay.on('joined', ({ id, method }) => {
+    if (flow?.id === id && flow.withCode && method === 'code') {
+      flow.useCode = true;
+    }
+    publish();
+  });
 
   return { api, view, tick, recover, journal };
 };

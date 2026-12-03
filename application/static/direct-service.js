@@ -52,7 +52,7 @@ const createDirectService = (options) => {
     const session = active?.sessions.get(entry.conversation);
     return {
       conversation: entry.conversation,
-      peer: entry.peerId,
+      peer: entry.personId,
       state: entry.state,
       sent: entry.request.sent && (entry.accept?.sent ?? true),
       keys: session?.keys.state().keys ?? 0,
@@ -87,7 +87,7 @@ const createDirectService = (options) => {
     if (active === null) return;
     const items = [...active.table.values()].map((entry) => ({
       conversation: entry.conversation,
-      peer: entry.peerId,
+      peer: entry.personId,
       state: entry.state,
       request: entry.request,
       accept: entry.accept,
@@ -102,7 +102,7 @@ const createDirectService = (options) => {
   };
 
   const persistChain = async (entry) => {
-    const store = await active.peers.get(entry.peerId);
+    const store = await active.peers.get(entry.personId);
     if (store === null) return;
     entry.chain = await chainOf(entry.genesis, store);
     await saveTable();
@@ -118,12 +118,12 @@ const createDirectService = (options) => {
       return;
     }
     if (!isPublished(entry)) return;
-    const { conversation, peerId } = entry;
+    const { conversation, personId } = entry;
     const replica = await openReplica(conversation, current.userId);
     if (active !== current) return;
     const session = await createDirectSession({
       conversation,
-      peerId,
+      personId,
       userId: current.userId,
       deviceId: current.deviceId,
       runtime: current.runtime,
@@ -157,35 +157,35 @@ const createDirectService = (options) => {
     await session.open();
   };
 
-  const knownPeer = async (peerId, genesis) => {
+  const knownPeer = async (personId, genesis) => {
     const { peers } = active;
-    if (peers.has(peerId)) {
-      const store = await peers.get(peerId);
+    if (peers.has(personId)) {
+      const store = await peers.get(personId);
       return store !== null;
     }
     if (typeof genesis !== 'string') return false;
     const learned = await learnChain(peers, { genesis, events: [] });
-    return learned.userId === peerId;
+    return learned.userId === personId;
   };
 
-  const fetchPeer = async (peerId) => {
+  const fetchPeer = async (personId) => {
     const current = active;
     if (transport === null || transport.history === undefined) return false;
-    let genesis = current.genesis.get(peerId);
-    if (!current.peers.has(peerId)) {
+    let genesis = current.genesis.get(personId);
+    if (!current.peers.has(personId)) {
       const first = await transport.history({
-        user: peerId,
+        user: personId,
         after: 0,
         limit: 0,
       });
       genesis = first.genesis;
     }
-    const isKnown = await knownPeer(peerId, genesis);
+    const isKnown = await knownPeer(personId, genesis);
     if (!isKnown) return false;
-    current.genesis.set(peerId, genesis);
-    const history = (args) => transport.history({ ...args, user: peerId });
+    current.genesis.set(personId, genesis);
+    const history = (args) => transport.history({ ...args, user: personId });
     const sync = createMembershipSync({
-      members: async () => current.peers.get(peerId),
+      members: async () => current.peers.get(personId),
     });
     await sync.exchange({ history }, false);
     return true;
@@ -198,17 +198,17 @@ const createDirectService = (options) => {
     sent: true,
   });
 
-  const entryOf = (peerId, request, accept) => ({
-    conversation: conversationIdOf(active.userId, peerId),
-    peerId,
+  const entryOf = (personId, request, accept) => ({
+    conversation: conversationIdOf(active.userId, personId),
+    personId,
     state: accept === null ? 'requested' : 'open',
     request,
     accept,
-    genesis: active.genesis.get(peerId),
+    genesis: active.genesis.get(personId),
     chain: null,
   });
 
-  const verifyItem = async (item, peerId) => {
+  const verifyItem = async (item, personId) => {
     const current = active;
     const resolve = resolveOf(current);
     const body = readRecord(item.request, 'request');
@@ -231,7 +231,7 @@ const createDirectService = (options) => {
       accept = metaOf(verified);
     }
     const wanted = peerOfRecord(request, current.userId);
-    if (wanted !== peerId) fail('direct/peer');
+    if (wanted !== personId) fail('direct/peer');
     return { request: metaOf(request), accept, isMine };
   };
 
@@ -239,7 +239,7 @@ const createDirectService = (options) => {
     const current = active;
     const { conversation } = item;
     const { low, high } = peersOf(conversation);
-    const peerId = low === current.userId ? high : low;
+    const personId = low === current.userId ? high : low;
     const known = current.table.get(conversation);
     if (
       known !== undefined &&
@@ -248,16 +248,16 @@ const createDirectService = (options) => {
       if (item.request === known.request.text) known.request.sent = true;
       return false;
     }
-    const hasPeer = await fetchPeer(peerId);
+    const hasPeer = await fetchPeer(personId);
     if (!hasPeer) return false;
-    const found = await verifyItem(item, peerId);
+    const found = await verifyItem(item, personId);
     const incoming = [...current.table.values()].filter(
       (entry) => entry.state === 'incoming',
     );
     if (!found.isMine && found.accept === null) {
       if (incoming.length >= MAX_INCOMING) return false;
     }
-    const entry = entryOf(peerId, found.request, found.accept);
+    const entry = entryOf(personId, found.request, found.accept);
     if (!found.isMine && found.accept === null) entry.state = 'incoming';
     if (known !== undefined) Object.assign(known, entry);
     else current.table.set(conversation, entry);
@@ -343,7 +343,7 @@ const createDirectService = (options) => {
       const learned = await learnChain(current.peers, item.chain);
       current.genesis.set(learned.userId, item.chain.genesis);
     }
-    const { peer: peerId } = item;
+    const { peer: personId } = item;
     const resolve = resolveOf(current);
     const request = await verifyRecord({
       text: item.request.text,
@@ -351,7 +351,7 @@ const createDirectService = (options) => {
       resolve,
       allowRevoked: true,
     });
-    const entry = { ...item, peerId, genesis: current.genesis.get(peerId) };
+    const entry = { ...item, personId, genesis: current.genesis.get(personId) };
     entry.request = { ...item.request, digest: request.digest };
     current.table.set(item.conversation, entry);
     if (entry.accept !== null) await openSession(entry);
@@ -531,7 +531,7 @@ const createDirectService = (options) => {
       deviceId: current.deviceId,
       signPrivate: current.runtime.signPrivate,
       request: {
-        body: { userId: entry.peerId, peer: current.userId },
+        body: { userId: entry.personId, peer: current.userId },
         digest: entry.request.digest,
       },
     });
@@ -663,16 +663,16 @@ const createDirectService = (options) => {
     await syncConversations();
   };
 
-  const present = async (peerId, client) => {
+  const present = async (personId, client) => {
     const current = active;
-    if (!current || !isUserId(peerId)) return false;
-    if (current.userId === peerId) return true;
-    const conversation = conversationIdOf(current.userId, peerId);
+    if (!current || !isUserId(personId)) return false;
+    if (current.userId === personId) return true;
+    const conversation = conversationIdOf(current.userId, personId);
     const entry = current.table.get(conversation);
     const session = current.sessions.get(conversation);
     if (!entry?.accept || !session || session.isBlocked()) return false;
-    const peerStore = await current.peers.get(peerId);
-    const peerGenesis = current.genesis.get(peerId);
+    const peerStore = await current.peers.get(personId);
+    const peerGenesis = current.genesis.get(personId);
     if (!peerStore || !peerGenesis) return false;
     const own = await proofOf(current.genesisText, await current.members());
     const other = await proofOf(peerGenesis, peerStore);

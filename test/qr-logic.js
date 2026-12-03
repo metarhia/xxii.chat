@@ -188,3 +188,31 @@ test('SVG output has one path with quiet zone and no scripts', async () => {
   const cells = [...svg.matchAll(/h(\d+)v1/g)].reduce((s, m) => s + +m[1], 0);
   assert.equal(cells, dark);
 });
+
+test('scan rotated images and correct damaged QR modules', async () => {
+  const { encodeQr, decodeQr } = await load();
+  const { scanQrImage } = await import('../application/static/qr-image.js');
+  const text = 'https://localhost/#pair=' + 'AbC-_123'.repeat(28);
+  const { rows, size } = encodeQr(text);
+  rows[size - 1][size - 1] ^= 1;
+  rows[size - 6][size - 2] ^= 1;
+  assert.equal(decodeQr(rows), text);
+  const width = 480;
+  const center = width / 2;
+  const data = new Uint8ClampedArray(width * width * 4).fill(255);
+  const theta = Math.PI / 5;
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  for (let y = 0; y < width; y++) {
+    for (let x = 0; x < width; x++) {
+      const dx = x - center;
+      const dy = y - center;
+      const col = Math.floor((cos * dx + sin * dy) / 5 + size / 2);
+      const row = Math.floor((cos * dy - sin * dx) / 5 + size / 2);
+      if (!rows[row]?.[col]) continue;
+      const at = (y * width + x) * 4;
+      data.fill(0, at, at + 3);
+    }
+  }
+  assert.equal(scanQrImage({ data, width, height: width }), text);
+});

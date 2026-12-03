@@ -1,3 +1,5 @@
+import type { SettingsProfile } from './settings-profile.js';
+
 declare const EVENTS: Array<[string, string]>;
 declare function errorText(error: unknown): string;
 
@@ -11,7 +13,7 @@ interface DevicesControllerOptions {
     lines: string[];
     action: string;
   }): Promise<boolean>;
-  openPairing(mode: string): unknown;
+  openPairing(mode: 'link' | 'join'): unknown;
   resetIdentity(): Promise<unknown>;
   storage?: Storage | null;
   now?: () => number;
@@ -19,7 +21,7 @@ interface DevicesControllerOptions {
 
 interface DevicesController {
   start(): void;
-  show(element: HTMLElement): void;
+  show(element: HTMLElement, profile: SettingsProfile): void;
   refresh(): Promise<unknown>;
   model(): unknown;
 }

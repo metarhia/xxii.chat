@@ -317,14 +317,22 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       first,
       `app.profileRow.countPeers(4);
       const online = document.getElementById('profile-state').textContent;
-      const dot = document.getElementById('profile-dot').dataset.status;
+      const marker = document.getElementById('profile-dot');
+      const dot = marker.dataset.status;
+      const glyph = marker.textContent;
+      const connected = getComputedStyle(marker).color;
+      marker.dataset.status = 'offline';
+      const disconnected = getComputedStyle(marker).color;
+      marker.dataset.status = dot;
       app.updateInterface();
       app.renderContacts();
-      return { online, dot, now: document.getElementById('profile-state')
-        .textContent };`,
+      return { online, dot, glyph, connected, disconnected,
+        now: document.getElementById('profile-state').textContent };`,
     );
     assert.match(paint.online, / · 4 peers$/);
     assert.equal(paint.dot, 'online');
+    assert.equal(paint.glyph, '@');
+    assert.notEqual(paint.connected, paint.disconnected);
     assert.notEqual(paint.now, paint.online);
   });
 

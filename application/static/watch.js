@@ -1,5 +1,6 @@
 import { sizeText } from './recording-files.js';
 import { plural, emit } from './view.js';
+import { createIcon } from './icons.js';
 import { VideoSwarm } from './video-swarm.js';
 import { Metacom } from './metacom.js';
 import { createPersonalHub } from './personal-hub.js';
@@ -31,7 +32,7 @@ const markup = `
 <div class="watch-actions">
   <button
     id="watch-keep"
-    class="link-btn"
+    class="link-btn watch-icon-action"
     type="button"
     data-watch-action="keep"
     hidden
@@ -61,7 +62,7 @@ const markup = `
   <a id="watch-discuss" class="link-btn" hidden>Reply at current time</a>
   <button
     id="watch-later"
-    class="link-btn"
+    class="link-btn watch-icon-action"
     type="button"
     data-watch-action="later"
     disabled
@@ -156,7 +157,8 @@ class WatchView extends globalThis.HTMLElement {
 
   set watchLater(saved) {
     const { later } = this.#controls;
-    later.textContent = saved ? 'Remove from Watch Later' : 'Watch Later';
+    const label = saved ? 'Remove from Watch Later' : 'Watch Later';
+    later.replaceChildren(createIcon('bookmark'), label);
     later.setAttribute('aria-pressed', String(saved));
   }
 
@@ -171,7 +173,8 @@ class WatchView extends globalThis.HTMLElement {
     this.status = status;
     keep.hidden = false;
     keep.disabled = saving || complete;
-    keep.textContent = complete ? 'copy saved' : 'keep a copy';
+    const label = complete ? 'copy saved' : 'keep a copy';
+    keep.replaceChildren(createIcon('download'), label);
     tools.hidden = false;
   }
 

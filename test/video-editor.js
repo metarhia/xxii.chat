@@ -492,7 +492,10 @@ test(
       preview,
       `/recordings/${square}/program.${result.meta.extension}`,
     );
-    await tab.run('await app.sendMessage();');
+    await tab.run(`
+      app.addFiles([new File(['Attached notes'], 'notes.txt')]);
+      await app.sendMessage();
+    `);
     await tab.wait(controlsFor('.attachments xxii-video-attachment'));
     const toolbar = await tab.run(`
       const note = document.querySelector('.attachments xxii-video-attachment');
@@ -508,14 +511,17 @@ test(
       const glyphs = actions.map((action) =>
         action.firstElementChild.dataset.icon);
       const { canTranscribe } = await import('/speech.js');
-      const icons = ['stop', 'speaker', 'download', 'save'];
+      const icons = ['stop', 'speaker', 'download', 'bookmark'];
       if (canTranscribe()) icons.push('transcript');
+      icons.push('more');
       const inline = [seek, ...actions].every((action) =>
         Math.abs(center(action) - center(play)) < 1);
       seek.focus();
       seek.value = '50';
       seek.dispatchEvent(new Event('input'));
       const style = getComputedStyle(seek);
+      const fill = Number(style.getPropertyValue('--range-fill'));
+      const track = style.getPropertyValue('--range-track');
       return {
         rectangle: borderRadius === '6px' && outlineStyle === 'solid',
         inline,
@@ -523,8 +529,8 @@ test(
           seek.type === 'range' && glyphs.join() === icons.join(),
         progress: style.appearance === 'none' && style.borderWidth === '0px' &&
           style.boxShadow === 'none' &&
-          Math.abs(parseFloat(style.getPropertyValue('--played')) - 50) < 0.1 &&
-          style.getPropertyValue('--scrub-track').includes('linear-gradient'),
+          Math.abs(fill - 0.5) < 0.001 &&
+          CSS.supports('background-image', track),
       };
     `);
     assert.deepEqual(toolbar, {
@@ -533,7 +539,52 @@ test(
       order: true,
       progress: true,
     });
-    await click(tab, '.attachments [data-action="save-video"]');
+    const menus = await tab.run(`
+      const video = document.querySelector(
+        'xxii-video-attachment[data-attachment]');
+      const message = video.closest('.message');
+      const file = message.querySelector('.file[data-attachment]');
+      const actions = () => [...app.menuElement.querySelectorAll('.menu-item')];
+      message.querySelector('.more').click();
+      const labels = actions().filter((item) => item.dataset.file);
+      app.closeMenu();
+      const videoActions = video.querySelector('.attachment-menu');
+      videoActions.click();
+      const videoItems = actions().map((item) => [
+        item.textContent, item.dataset.file, item.querySelector('svg')
+          ?.dataset.icon,
+      ]);
+      file.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: 190, clientY: 200,
+      }));
+      const fileItems = actions().map((item) => [
+        item.textContent, item.dataset.file, item.querySelector('svg')
+          ?.dataset.icon,
+      ]);
+      const downloadFile = app.downloadFile;
+      let downloaded;
+      app.downloadFile = (id) => { downloaded = id; };
+      try {
+        app.menuElement.querySelector('[data-action="download"]').click();
+      } finally {
+        app.downloadFile = downloadFile;
+      }
+      videoActions.click();
+      const save = app.menuElement.querySelector('[data-action="save-video"]');
+      save.click();
+      return {
+        messageFiles: labels.length,
+        videoItems, fileItems, downloaded,
+        videoId: video.dataset.attachment, fileId: file.dataset.attachment,
+      };
+    `);
+    assert.equal(menus.messageFiles, 0);
+    assert.deepEqual(menus.videoItems, [
+      ['Save', menus.videoId, 'bookmark'],
+      ['Download', menus.videoId, 'download'],
+    ]);
+    assert.deepEqual(menus.fileItems, [['Download', menus.fileId, 'download']]);
+    assert.equal(menus.downloaded, menus.fileId);
     await tab.wait(`return app.localRecordings.size === 5;`);
     assert.equal(
       await tab.run(`

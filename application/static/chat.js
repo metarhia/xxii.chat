@@ -14,6 +14,15 @@ const REACTIONS = {
   think: '🤔',
   hundred: '💯',
   dislike: '👎',
+  mindblown: '🤯',
+  shrug: '🤷',
+  lightning: '⚡️',
+  rocket: '🚀',
+  clap: '👏',
+  angry: '🤬',
+  monocle: '🧐',
+  brain: '🧠',
+  robot: '🤖',
 };
 
 const REACTION_NAMES = Object.keys(REACTIONS).concat('done');

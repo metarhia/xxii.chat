@@ -75,6 +75,6 @@ test('the join confirmation explains its data impact', async () => {
     merge: { contacts: 2 },
   });
   assert.match(merge.join('\n'), /set by the device that invites you/);
-  assert.match(merge.join('\n'), /Review 2 contact addresses for merge/);
+  assert.match(merge.join('\n'), /eligible data: 2 contact addresses/);
   assert.match(merge.join('\n'), /unverified suggestions/);
 });

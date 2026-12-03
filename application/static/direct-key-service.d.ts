@@ -18,7 +18,7 @@ interface DirectKeysOptions {
 
 interface DirectKeys {
   scope: string;
-  peerId: string;
+  personId: string;
   refresh(force?: boolean): Promise<{
     rotated: { ref: KeyRef; reason: string } | null;
     envelopes: number;

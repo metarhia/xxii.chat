@@ -1266,7 +1266,7 @@ const authorizeSignal = async (device) => {
     const peer = await session.lookup(device);
     if (direct.active() !== current || session.isBlocked()) return null;
     if (peer?.side.push === false && peer.perms.includes('read-direct')) {
-      return session.peerId;
+      return session.personId;
     }
   }
   return null;

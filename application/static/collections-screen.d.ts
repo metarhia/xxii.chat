@@ -1,5 +1,8 @@
 interface CollectionsScreen extends HTMLElement {
-  show(title: string, build: (body: HTMLElement) => void): void;
+  show(
+    title: string,
+    build: (body: HTMLElement, footer: HTMLElement) => void | (() => void),
+  ): void;
   clear(): void;
 }
 

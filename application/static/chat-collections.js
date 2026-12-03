@@ -6,6 +6,8 @@ import { markdownLinks } from './markdown.js';
 import { videoUrlOf } from './video-pieces.js';
 import { formatSize, button, element } from './view.js';
 import { filteredCollection } from './collections-screen.js';
+import { bindSendKey } from './chat-composer.js';
+import { resizeInput } from './view.js';
 import {
   readSaved,
   writeSaved,
@@ -79,27 +81,32 @@ class ChatCollections {
 
   openSaved() {
     const { app } = this;
-    app.openCollectionView('saved', 'Saved Messages', (body) => {
+    app.openCollectionView('saved', 'Saved Messages', (body, footer) => {
       let render = () => {};
-      const editor = element('section', 'collections-note');
+      const editor = element('form', 'composer');
       const note = element('textarea');
-      note.placeholder = 'Write a private note';
+      note.placeholder = 'New private note';
       note.setAttribute('aria-label', note.placeholder);
       note.maxLength = 4096;
-      note.rows = 3;
+      note.rows = 1;
+      note.enterKeyHint = 'send';
+      note.oninput = () => resizeInput(note);
       let noteKey = '';
       const status = element('p', 'collection-status');
       status.setAttribute('role', 'status');
-      const add = button('Save note');
+      const add = element('button', 'send', 'save note');
+      add.type = 'submit';
       const cancel = button('Cancel edit');
       const reset = () => {
         noteKey = '';
         note.value = '';
-        add.textContent = 'Save note';
+        note.style.height = '';
+        add.textContent = 'save note';
         cancel.hidden = true;
         status.textContent = '';
       };
-      add.onclick = () => {
+      const save = (event) => {
+        event.preventDefault();
         const text = note.value.trim();
         if (!text) return void note.focus();
         const key = noteKey || `note-${crypto.randomUUID()}`;
@@ -109,11 +116,25 @@ class ChatCollections {
         }
         reset();
         render();
+        note.focus();
       };
-      cancel.onclick = reset;
+      editor.onsubmit = save;
+      bindSendKey(
+        note,
+        ({ shiftKey }) => !shiftKey,
+        () => {
+          editor.requestSubmit();
+        },
+      );
+      cancel.onclick = () => {
+        reset();
+        note.focus();
+      };
       cancel.hidden = true;
-      const actions = element('div', 'collection-toolbar');
-      actions.append(add, cancel);
+      const bar = element('div', 'composer-bar');
+      const tools = element('div', 'composer-tools');
+      tools.append(cancel, status);
+      bar.append(tools, add);
       const rows = () =>
         [...readSaved()].reverse().map(([key, item]) => {
           const { chat, id, text, nick } = item;
@@ -123,8 +144,9 @@ class ChatCollections {
           const edit = () => {
             note.value = text;
             noteKey = key;
+            resizeInput(note);
             note.focus();
-            add.textContent = 'Update note';
+            add.textContent = 'update note';
             cancel.hidden = false;
           };
           const open = entryOf(text, details, () => {
@@ -141,8 +163,8 @@ class ChatCollections {
           });
           return { text: `${text} ${details}`, row: rowOf(open, remove) };
         });
-      editor.append(note, actions, status);
-      body.append(editor);
+      editor.append(note, bar);
+      footer.append(editor);
       render = filteredCollection(body, { Saved: rows }, 'No saved messages.');
     });
   }

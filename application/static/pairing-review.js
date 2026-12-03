@@ -1,4 +1,5 @@
 import { element } from './view.js';
+import { createIcon } from './icons.js';
 import { encodeQr, qrSvg } from './qr.js';
 import { errorText, statusText, countdown } from './pairing-text.js';
 import { impactLines } from './pairing-text.js';
@@ -11,6 +12,14 @@ const button = (label, action, className = 'link-btn') => {
   const node = element('button', className, label);
   node.type = 'button';
   node.dataset.act = action;
+  return node;
+};
+
+const copyButton = (label, action) => {
+  const node = button('', action, 'icon-btn');
+  node.setAttribute('aria-label', label);
+  node.title = label;
+  node.append(createIcon('copy'));
   return node;
 };
 
@@ -37,24 +46,34 @@ const svgOf = (text) => {
 const buildWait = (view) => {
   const box = element('div', 'pairing-wait');
   const { material } = view;
-  if (material?.qr) box.append(svgOf(material.qr));
+  const share = element('div', 'pairing-share');
+  if (material?.qr) share.append(svgOf(material.qr));
+  const details = element('div', 'pairing-share-details');
+  if (material?.code) {
+    const code = element('strong', 'pairing-code', material.code);
+    const copy = copyButton('Copy code', 'copy-code');
+    copy.dataset.text = material.code;
+    const controls = element('div', 'pairing-share-row');
+    controls.append(code, copy);
+    details.append(labelled('Invitation code', controls));
+  }
   if (material?.link) {
     const input = element('input');
+    input.type = 'text';
     input.readOnly = true;
     input.value = material.link;
     input.dataset.p = 'link';
     input.setAttribute('aria-label', 'Invitation link');
-    box.append(input, button('Copy link', 'copy-link'));
+    const controls = element('div', 'pairing-share-row');
+    controls.append(input, copyButton('Copy link', 'copy-link'));
+    details.append(labelled('Invitation link', controls));
   }
-  if (material?.code) {
-    box.append(
-      labelled('Code', element('strong', 'pairing-code', material.code)),
-    );
-  }
+  if (details.childNodes.length > 0) share.append(details);
+  if (share.childNodes.length > 0) box.append(share);
   const isMesh = view.transport === 'mesh';
   const note = isMesh
-    ? 'Waiting for the device you chose. Compare the codes next.'
-    : 'Waiting for the other device. It must be online.';
+    ? 'Waiting for the nearby device.'
+    : 'On the other device, open Use an invitation.';
   box.append(element('p', 'muted', note));
   const timer = element('p', 'hint', '');
   timer.dataset.p = 'countdown';
@@ -65,11 +84,16 @@ const buildWait = (view) => {
 
 const deviceBox = (title, device) => {
   const box = element('div', 'pairing-device');
-  box.append(element('h3', '', title));
-  box.append(element('p', '', `${device.name} (${device.kind})`));
-  box.append(rowsOf(device.fingerprint));
-  box.append(button('Copy full fingerprint', 'copy-print'));
-  box.querySelector('[data-act="copy-print"]').dataset.text = device.deviceId;
+  const prefix = `${device.deviceId.slice(0, 8)}…`;
+  const copy = button('Copy full Device ID', 'copy-print');
+  copy.dataset.text = device.deviceId;
+  const id = element('div', 'pairing-share-row');
+  id.append(element('code', 'id-preview', prefix), copy);
+  box.append(
+    element('h5', '', title),
+    element('p', '', `${device.name} (${device.kind})`),
+    labelled('Device ID', id),
+  );
   return box;
 };
 
@@ -78,8 +102,10 @@ const buildReview = (view) => {
   const isJoin = view.role === 'join';
   if (isJoin && view.userRows?.length) {
     const user = element('div', 'pairing-device');
-    user.append(element('h3', '', `Account on ${view.origin}`));
-    user.append(rowsOf(view.userRows));
+    user.append(
+      element('h5', '', `Account ID on ${view.origin}`),
+      rowsOf(view.userRows),
+    );
     box.append(user);
   }
   if (view.peer) {
@@ -103,14 +129,15 @@ const buildReview = (view) => {
   }
   const input = element('input');
   input.dataset.p = 'sas';
-  input.inputMode = 'numeric';
+  const useFingerprint = view.needs === 'fingerprint';
+  input.inputMode = useFingerprint ? 'text' : 'numeric';
   input.autocomplete = 'off';
-  input.maxLength = SAS_DIGITS + 1;
-  input.setAttribute('aria-label', 'Code shown on the other device');
-  const ask =
-    view.needs === 'fingerprint' ? 'code or full fingerprint' : 'code';
-  box.append(labelled(`Type the ${ask} shown on the other device`, input));
-  const approve = button('Approve', 'approve', 'link-btn confirm-action');
+  input.maxLength = useFingerprint ? 80 : SAS_DIGITS + 1;
+  input.dataset.fingerprint = String(useFingerprint);
+  const ask = useFingerprint ? 'Code or full Device ID' : 'Other device’s code';
+  input.setAttribute('aria-label', ask);
+  box.append(labelled(ask, input));
+  const approve = button('Approve', 'approve', 'link-btn');
   approve.disabled = true;
   approve.dataset.rev = view.rev;
   box.append(approve);
@@ -132,12 +159,13 @@ const doneText = (view) => {
   return 'The device was added.';
 };
 
-const buildDone = (view) => {
+const buildDone = (view, mode) => {
   const box = element('div', 'pairing-done');
   const failed = ['failed', 'cancelled', 'expired'].includes(view.status);
   const code = view.error || view.notice;
   if (failed) {
     box.append(element('p', 'pairing-error', errorText(code)));
+    if (mode === 'link') box.append(button('New invitation', 'invite'));
   } else if (view.status === 'ready') {
     box.append(element('p', '', doneText(view)));
   } else {

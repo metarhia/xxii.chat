@@ -141,7 +141,7 @@ import { renderWatchLibrary } from './watch-library.js';
 import { timeText, typeOf } from './recording-files.js';
 
 const CLOSING_REASONS = ['escape', 'tab', 'select'];
-const MENU_GLYPHS = { save: 'save', follow: 'chat' };
+const MENU_GLYPHS = { bookmark: 'bookmark', follow: 'chat' };
 
 const PANELS = {
   pins: 'Pinned',
@@ -331,9 +331,10 @@ const MESSAGE_ACTIONS = {
   selection: (app, id) => app.selectThread(id),
   counter: (app, id) => app.selectThread(id, false),
   quote: (app, id, { dataset }) => app.jumpToQuoted(dataset.target, id),
-  menu: (app, id, button) => app.toggleMenuAt(id, button),
+  menu: (app, id, button) => app.toggleMenuAt(button),
+  'attachment-menu': (app, id, button) => app.toggleAttachmentMenu(button),
   pin: (app, id) => app.togglePin(id),
-  save: (app, id) => app.saveMessage(id),
+  bookmark: (app, id) => app.bookmarkMessage(id),
   follow: (app, id) => app.followMessage(id),
   copy: (app, id) => app.copyText(id),
   'read-aloud': (app, id) => app.readMessage(id),
@@ -1762,7 +1763,7 @@ class ChatApplication extends Application {
     if (signature === this.conflictSignature) return;
     this.conflictSignature = signature;
     if (found.length === 0) return;
-    const text = 'Drafts changed on two devices. Choose one in Linked devices.';
+    const text = 'Choose a draft in Profile → Linked devices.';
     this.showNotification(text, 'warning');
   }
 
@@ -2419,13 +2420,16 @@ class ChatApplication extends Application {
 
   summarize(byReaction, nicks) {
     if (!byReaction) return [];
-    const summary = Object.keys(REACTIONS).map((reaction) => {
-      const authors = byReaction.get(reaction) ?? new Set();
+    const summary = [];
+    for (const reaction of Object.keys(REACTIONS)) {
+      const authors = byReaction.get(reaction);
+      if (!authors?.size) continue;
       const names = Array.from(authors, (id) => nicks.get(id) ?? shortId(id));
       const mine = authors.has(this.userId);
-      return { reaction, count: authors.size, mine, names: names.toSorted() };
-    });
-    return summary.some((item) => item.count > 0) ? summary : [];
+      const count = authors.size;
+      summary.push({ reaction, count, mine, names: names.toSorted() });
+    }
+    return summary;
   }
 
   showPreviews(entries) {
@@ -2524,7 +2528,7 @@ class ChatApplication extends Application {
 
   startPress(event) {
     const controls = '.message-editor, .speech-transcript, .video-attachment';
-    if (event.target.closest(`${controls}, .voice-note button, .note-seek`)) {
+    if (event.target.closest(`${controls}, [data-attachment]`)) {
       return;
     }
     const item = event.target.closest(ITEMS);
@@ -2538,6 +2542,15 @@ class ChatApplication extends Application {
     const item = event.target.closest(ITEMS);
     if (!item?.dataset.id) return;
     if (this.menu.isLifted) return void event.preventDefault();
+    const attachment = event.target.closest('[data-attachment]');
+    if (attachment) {
+      event.preventDefault();
+      this.press.cancel();
+      const { clientX: x, clientY: y } = event;
+      const anchor = attachment.querySelector('.attachment-menu');
+      const place = !x && !y && anchor ? { anchor } : { point: { x, y } };
+      return void this.openAttachmentMenu(item, attachment, place);
+    }
     const isKeyboard = event.target === item && item === document.activeElement;
     if (isKeyboard) {
       event.preventDefault();
@@ -2554,8 +2567,10 @@ class ChatApplication extends Application {
     this.openMenu(item, point, isTouch, fragment);
   }
 
-  toggleMenuAt(id, button) {
-    if (this.menu.target === id) return void this.closeMenu();
+  toggleMenuAt(button) {
+    if (button.getAttribute('aria-expanded') === 'true') {
+      return void this.closeMenu();
+    }
     const item = button.closest(ITEMS);
     const isShown = button.offsetParent !== null;
     if (isShown) return void this.openMenu(item, { anchor: button }, false);
@@ -2565,6 +2580,44 @@ class ChatApplication extends Application {
   openMenuFor(item) {
     this.openMenu(item, pointBelow(item), false);
     this.menu.focus();
+  }
+
+  toggleAttachmentMenu(button) {
+    if (button.getAttribute('aria-expanded') === 'true') {
+      return void this.closeMenu();
+    }
+    const item = button.closest(ITEMS);
+    const attachment = button.closest('[data-attachment]');
+    this.openAttachmentMenu(item, attachment, { anchor: button });
+  }
+
+  openAttachmentMenu(item, attachment, place) {
+    const { id } = item.dataset;
+    const fileId = attachment.dataset.attachment;
+    const file = this.view?.attachments
+      .get(id)
+      ?.find(({ id }) => id === fileId);
+    if (!file) return;
+    const entries = [];
+    if (isVideoFile(file)) entries.push(['save-video', 'Save', 'bookmark']);
+    entries.push(['download', 'Download', 'download']);
+    const items = entries.map(([action, label, icon]) => ({
+      action,
+      label,
+      glyph: createIcon(icon),
+      file: fileId,
+    }));
+    this.menuFragment = '';
+    this.messageList.aim(item);
+    this.menu.open({
+      ...place,
+      id,
+      items,
+      label: 'Attachment actions',
+      select: (entry, button) => this.chooseMenuItem(button, id, false),
+      close: (reason) => this.menuDismissed(reason),
+    });
+    this.updateBackdrop();
   }
 
   openMenu(item, place, isLifted, fragment = fragmentOf(item.dataset.id)) {
@@ -2618,8 +2671,8 @@ class ChatApplication extends Application {
     const saved = isSaved(this.chat, id);
     const followed = this.collections.isFollowing(this.chat, id);
     items.push({
-      action: 'save',
-      label: saved ? 'Remove from Saved Messages' : 'Save message',
+      action: 'bookmark',
+      label: saved ? 'Remove bookmark' : 'Bookmark',
     });
     items.push({
       action: 'follow',
@@ -2631,14 +2684,6 @@ class ChatApplication extends Application {
     if (canSpeak() && spoken) {
       const label = this.reading?.id === id ? 'Stop reading' : 'Read aloud';
       items.push({ action: 'read-aloud', label });
-    }
-    for (const file of this.view.attachments.get(id) ?? []) {
-      const label = `Download ${file.name}`;
-      items.push({ action: 'download', label, file: file.id });
-      if (isVideoFile(file)) {
-        const label = `Save ${file.name} to Recordings`;
-        items.push({ action: 'save-video', label, file: file.id });
-      }
     }
     for (const entry of items) {
       const named = MENU_GLYPHS[entry.action];
@@ -2770,7 +2815,7 @@ class ChatApplication extends Application {
       isNarrow: () => isNarrow(),
       devices: () => this.preferences.refresh(),
       preview: (isOn) => this.preferences.setPreview(isOn),
-      peer: () => this.userId,
+      personId: () => this.userId,
       device: () => this.deviceId,
       copy: (text, notice = 'Copied') => this.writeClipboard(text, notice),
       library: () => this.openLibrary(),
@@ -2787,7 +2832,6 @@ class ChatApplication extends Application {
     };
     const identity = () => this.resetIdentity();
     const synced = () => this.resetSettings('all');
-    const pairing = (mode) => this.openPairing(mode);
     Object.defineProperties(hooks, {
       synced: {
         get: () => (this.personal.enabled() ? synced : undefined),
@@ -2795,10 +2839,6 @@ class ChatApplication extends Application {
       },
       identity: {
         get: () => (this.identity ? identity : undefined),
-        enumerable: true,
-      },
-      pairing: {
-        get: () => (this.link ? pairing : undefined),
         enumerable: true,
       },
       linked: {
@@ -2816,6 +2856,13 @@ class ChatApplication extends Application {
   startPairing() {
     this.pairingController ??= createPairingController({
       api: this.link,
+      panel: this.settings.devices.querySelector('xxii-pairing'),
+      reveal: () => {
+        const { isOpen, section, isHidden } = this.settings;
+        if (!isOpen || section !== 'profile' || isHidden) {
+          this.openSettings('profile');
+        }
+      },
       copy: (value, notice) => this.writeClipboard(value, notice),
       addresses: () => {
         const owner = this.userId;
@@ -2843,7 +2890,7 @@ class ChatApplication extends Application {
     return this.devicesController;
   }
 
-  openPairing(mode, text = '') {
+  openPairing(mode = 'link', text = '') {
     return this.startPairing().open(mode, text);
   }
 
@@ -5145,14 +5192,12 @@ class ChatApplication extends Application {
     this.openComposerMedia((host) => captureNote(host, kind, options));
   }
 
-  saveMessage(id) {
+  bookmarkMessage(id) {
     const record = this.recordOf(id);
     if (!record || isDeleted(record)) return;
     const files = this.view.attachments.get(id);
     const saved = saveRecord(this.chat, record, files);
-    this.showNotification(
-      saved ? 'Saved to Saved Messages' : 'Removed from Saved Messages',
-    );
+    this.showNotification(saved ? 'Message bookmarked' : 'Bookmark removed');
   }
 
   followMessage(id) {
@@ -5603,7 +5648,7 @@ class ChatApplication extends Application {
       photo: this.avatarPhoto,
       hasPhoto: this.avatar !== '',
       photoReady: this.canSetAvatar(),
-      peer: this.userId,
+      personId: this.userId,
       device: this.deviceId,
       link: linkOf(info),
       isLeader: info.leader,

@@ -68,8 +68,8 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     await browser.request('Page.enable', {}, sessionId);
     await wait(
       sessionId,
-      `const { userId, deviceId, replica } = app;
-      return Boolean(userId && deviceId && replica?.get('general'));`,
+      `return Boolean(app.userId && app.deviceId &&
+        app.replica?.get('general'));`,
     );
     return sessionId;
   };
@@ -529,36 +529,30 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     'attached files reach other browsers through server',
     async () => {
       const text = 'notes for the team';
-      const checksum = checksumOf(text);
       await run(first, `app.selectChat('general'); return true;`);
       await run(grace, `app.selectChat('general'); return true;`);
       await attach(first, 'notes.txt', text);
-      const uploaded = async () => {
-        const deadline = Date.now() + 15000;
-        while (Date.now() < deadline) {
-          const content = await fs
-            .readFile(serverFile(checksum), 'utf8')
-            .catch(() => '');
-          if (content === text) return;
-          await delay(200);
-        }
-        throw new Error('File is not uploaded');
-      };
-      await uploaded();
       const chip = `app.render();
       const file = app.messageList.querySelector('.file');
       return file?.querySelector('.file-name').textContent === 'notes.txt';`;
       await wait(grace, chip);
-      const loaded = await run(
+      await wait(
         grace,
         `${fileOf('app.replica', 'notes.txt')}
-      const blob = await app.loadFile(file);
-      return blob.text();`,
+      if (!file) return false;
+      const hostedFile = app.mesh.hostedFile;
+      app.mesh.hostedFile = async () => null;
+      try {
+        const blob = await app.loadFile(file);
+        return (await blob?.text()) === ${JSON.stringify(text)};
+      } finally {
+        app.mesh.hostedFile = hostedFile;
+      }`,
       );
-      assert.equal(loaded, text);
       await run(
         grace,
-        `app.messageList.querySelector('.file .download-btn').click();
+        `app.messageList.querySelector('.file .attachment-menu').click();
+      app.menuElement.querySelector('[data-action="download"]').click();
       return true;`,
       );
       const log = 'document.getElementById("output").textContent';

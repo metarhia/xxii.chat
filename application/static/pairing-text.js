@@ -109,7 +109,7 @@ const policyLines = (policy, counts) => {
   const items = mergeSummary(counts);
   return [
     items
-      ? `Review ${items} for merge.`
+      ? `Linking merges eligible data: ${items}.`
       : 'Continue the previously approved merge.',
     'Existing data and contact verification stay with the linked account.',
     'Contact addresses are imported as unverified suggestions.',

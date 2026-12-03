@@ -266,7 +266,7 @@ test(
       await ada.wait('return app.canUsePersonal();');
       await ada.run(`
         await app.personal.refresh('saved-messages');
-        app.saveMessage(${q(id)});
+        app.bookmarkMessage(${q(id)});
         app.followMessage(${q(id)});
       `);
       await ada.wait(savedText(text));
@@ -277,22 +277,49 @@ test(
       `);
       await ada.run('app.collections.openSaved();');
       await ada.wait(collectionText('useful link'));
-      await ada.run(`
-        document.querySelector('#collections-view textarea').value = 'A note';
-        ${choose('Save note', COLLECTIONS)}
+      const noteLayout = await ada.run(`
+        const screen = document.querySelector('#collections-view');
+        const note = screen.querySelector('footer .composer textarea');
+        const chat = chatComposer.input;
+        const find = screen.querySelector('.search input');
+        const chatFind = document.getElementById('search-input');
+        const same = (a, b, properties) => properties.every((property) =>
+          getComputedStyle(a)[property] === getComputedStyle(b)[property]);
+        note.value = 'A note';
+        note.form.requestSubmit();
+        find.value = 'useful link';
+        find.dispatchEvent(new Event('input'));
+        const result = {
+          note: same(note, chat, ['padding', 'backgroundColor', 'lineHeight']),
+          footer: Boolean(note.form.querySelector('button.send[type=submit]')),
+          find: same(find, chatFind, ['backgroundColor', 'padding']),
+          matches: screen.querySelectorAll('.collection-entry').length,
+        };
+        find.value = '';
+        find.dispatchEvent(new Event('input'));
+        return result;
       `);
+      assert.deepEqual(noteLayout, {
+        note: true,
+        footer: true,
+        find: true,
+        matches: 1,
+      });
       await ada.wait(savedText('A note'));
       await ada.wait(collectionText('A note'));
       await ada.run(`
         const screen = document.querySelector('#collections-view');
         const entries = [...screen.querySelectorAll('.collection-entry')];
         entries.find((entry) => entry.textContent.includes('A note')).click();
-        screen.querySelector('textarea').value = 'Edited note';
-        ${choose('Update note', COLLECTIONS)}
+        const note = screen.querySelector('textarea');
+        note.value = 'Edited note';
+        note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
       `);
       await ada.wait(savedText('Edited note'));
       await ada.wait(collectionText('Edited note'));
-      await ada.run(choose('Back to chat', COLLECTIONS));
+      await ada.run(
+        `document.querySelector('${COLLECTIONS} .back-btn').click();`,
+      );
       await ada.wait(`return !document.querySelector(${q(COLLECTIONS)});`);
       await lin.wait(`
         return app.listContacts().some(({ peer, nick }) =>

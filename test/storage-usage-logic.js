@@ -93,6 +93,63 @@ test('estimate is feature detected and survives failures', async () => {
   assert.deepEqual(await estimate(odd), { usage: 0, quota: 7 });
 });
 
+const file = (name, size) => ({
+  name,
+  kind: 'file',
+  getFile: async () => ({ size }),
+});
+
+const dir = (name, entries) => ({
+  name,
+  kind: 'directory',
+  async *values() {
+    yield* entries;
+  },
+});
+
+test('storage details use file sizes instead of the estimate', async () => {
+  const { storageDetails } = await usage;
+  const moved = {
+    kind: 'file',
+    getFile: async () => {
+      throw new DOMException('File was moved', 'NotFoundError');
+    },
+  };
+  const root = dir('', [
+    dir('xxii-storage', [
+      dir('blobs', [dir('scope', [file('media', 200), moved])]),
+      dir('pending', [file('transfer', 100)]),
+      dir('recovery', [file('patch', 2)]),
+      dir('records', [file('message', 20)]),
+    ]),
+    dir('identity', [file('state', 8)]),
+    file('unknown', 1),
+  ]);
+  const storage = {
+    getDirectory: async () => root,
+    estimate: async () => ({
+      usage: 3.8 * 1024 ** 3,
+      usageDetails: { fileSystem: 331, caches: 160, indexedDB: 7 },
+    }),
+  };
+  assert.deepEqual(await storageDetails(storage), [
+    { key: 'blobs', label: 'Saved files and media', bytes: 200 },
+    { key: 'pending', label: 'Temporary files', bytes: 102 },
+    { key: 'replica', label: 'Local messages and records', bytes: 20 },
+    { key: 'account', label: 'Account and device data', bytes: 8 },
+    { key: 'other', label: 'Other local files', bytes: 1 },
+  ]);
+});
+
+test('storage details require access to the local file system', async () => {
+  const { storageDetails } = await usage;
+  assert.equal(await storageDetails({}), null);
+  const storage = { estimate: async () => ({ usage: 300 }) };
+  assert.equal(await storageDetails(storage), null);
+  storage.getDirectory = async () => dir('', []);
+  assert.deepEqual(await storageDetails(storage), []);
+});
+
 test('reset removes only settings keys', async () => {
   const { resetSettings, isResettable } = await reset;
   const entries = {

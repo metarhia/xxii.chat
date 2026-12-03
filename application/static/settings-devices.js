@@ -1,6 +1,6 @@
 import { element as create, emit, dateOf } from './view.js';
 import { CHANGEABLE, HELD_NOTE } from './devices-view.js';
-import { presetLabel, presetNote } from './devices-view.js';
+import { presetLabel } from './devices-view.js';
 
 const FILE_TYPES = [
   ['file', 'Files'],
@@ -11,18 +11,28 @@ const FILE_TYPES = [
 ];
 const MIB = 1024 * 1024;
 
-const LINK_NOTE =
-  'Showing a device here is not a permission and not proof that it is ' +
-  'up to date. Connection and sync times only say when this device last ' +
-  'verified an exchange.';
 const SAVE_NOTE =
-  'Keep this package offline, on paper or in a password manager. Anyone ' +
-  'with it can take over the account. Never send it by chat or email.';
+  'Save this secret offline. Anyone with it can take over your account.';
 
 const REVOKED_TEXT =
-  'The managing device revoked it, or it lost access. It keeps the data ' +
-  'it already had but cannot read new data of the account. Nothing was ' +
-  'wiped.';
+  'This device keeps its downloaded data and has lost access to new data.';
+
+const markup = `
+  <div class="linked-devices-heading">
+    <h3 class="settings-group">Linked devices</h3>
+    <div class="linked-devices-actions">
+      <button class="link-btn" type="button" data-act="pair" data-mode="join"
+        disabled aria-controls="profile-link" aria-expanded="false">
+        Use an invitation
+      </button>
+      <button class="link-btn" type="button" data-act="pair"
+        data-mode="link" disabled aria-controls="profile-link"
+        aria-expanded="false">Link</button>
+    </div>
+  </div>
+  <xxii-pairing id="profile-link" hidden></xxii-pairing>
+  <div class="linked-devices-content"></div>
+`;
 
 const unavailable = {
   off: 'Waiting for this device’s identity.',
@@ -62,6 +72,12 @@ const group = (title, ...rows) => {
 
 const stamp = (time, none) => (time > 0 ? dateOf(time) : none);
 
+const deviceStatus = (device) => {
+  if (device.isLinked) return 'Connected';
+  if (device.lastSync > 0) return `Last sync ${dateOf(device.lastSync)}`;
+  return 'No recent sync';
+};
+
 const switchOf = (id, name, checked) => {
   const input = create('input');
   input.type = 'checkbox';
@@ -80,12 +96,24 @@ class SettingsDevices extends globalThis.HTMLElement {
   #editing = '';
   #notice = null;
   #draft = '';
+  #content = null;
+  #pairActions = null;
+  #restore = null;
+  #heldDetail = null;
+  #secretShown = false;
 
   connectedCallback() {
+    if (this.#content === null) {
+      this.innerHTML = markup;
+      this.#content = this.querySelector('.linked-devices-content');
+      this.#pairActions = this.querySelectorAll('[data-act="pair"]');
+      this.#restore = this.#restoreForm();
+    }
     this.addEventListener('click', this.#click);
     this.addEventListener('change', this.#change);
     this.addEventListener('input', this.#input);
     this.addEventListener('keydown', this.#keydown);
+    this.addEventListener('xxii-pairing-toggle', this.#pairingToggle);
     this.paint();
   }
 
@@ -94,15 +122,27 @@ class SettingsDevices extends globalThis.HTMLElement {
     this.removeEventListener('change', this.#change);
     this.removeEventListener('input', this.#input);
     this.removeEventListener('keydown', this.#keydown);
+    this.removeEventListener('xxii-pairing-toggle', this.#pairingToggle);
   }
 
-  set model(value) {
-    this.#model = value;
-    this.paint();
-  }
+  #pairingToggle = ({ detail: { open, mode } }) => {
+    for (const action of this.#pairActions) {
+      const current = action.dataset.mode === mode;
+      action.setAttribute('aria-expanded', String(open && current));
+      if (!open && current) action.focus();
+    }
+  };
 
-  set events(value) {
-    this.#events = value;
+  update(model, events, drafts, flow) {
+    if (this.#model?.userId !== model?.userId) {
+      this.#heldDetail = null;
+      this.#restore.reset();
+    }
+    this.#model = model;
+    this.#events = events;
+    this.#drafts = drafts;
+    if (this.#flow?.package !== flow?.package) this.#secretShown = false;
+    this.#flow = flow;
     this.paint();
   }
 
@@ -111,8 +151,8 @@ class SettingsDevices extends globalThis.HTMLElement {
     this.paint();
   }
 
-  set flow(value) {
-    this.#flow = value;
+  set heldDetail(value) {
+    this.#heldDetail = value;
     this.paint();
   }
 
@@ -125,15 +165,17 @@ class SettingsDevices extends globalThis.HTMLElement {
     return this.#editing !== '';
   }
 
-  #focusKey() {
-    const active = this.querySelector(':focus');
-    return active?.dataset?.key ?? '';
-  }
-
   paint() {
-    if (!this.isConnected) return;
-    const key = this.#focusKey();
+    if (this.#content === null || !this.isConnected) return;
+    const active = this.#content.querySelector(':focus');
+    const key = active?.dataset.key;
+    const start = active?.selectionStart;
+    const end = active?.selectionEnd;
+    const direction = active?.selectionDirection;
     const model = this.#model;
+    for (const action of this.#pairActions) {
+      action.disabled = model?.status !== 'ready';
+    }
     const nodes = [];
     if (this.#notice) nodes.push(this.#noticeBox());
     if (model?.status === 'revoked') {
@@ -141,12 +183,16 @@ class SettingsDevices extends globalThis.HTMLElement {
     } else if (model === null || model.status !== 'ready') {
       const code = model?.status ?? 'off';
       nodes.push(create('p', 'muted', unavailable[code] ?? unavailable.off));
-      nodes.push(this.#pairing(false));
     } else {
       nodes.push(...this.#sections(model));
     }
-    this.replaceChildren(...nodes);
-    if (key) this.querySelector(`[data-key="${key}"]`)?.focus();
+    this.#content.replaceChildren(...nodes);
+    if (!key) return;
+    const restored = this.#content.querySelector(`[data-key="${key}"]`);
+    restored?.focus({ preventScroll: true });
+    if (typeof start === 'number') {
+      restored?.setSelectionRange(start, end, direction);
+    }
   }
 
   #revoked() {
@@ -171,12 +217,11 @@ class SettingsDevices extends globalThis.HTMLElement {
   #sections(model) {
     const list = [];
     if (model.conflict) list.push(this.#conflict(model.conflict));
-    if (!model.recovery.registered) list.push(this.#warning(model));
-    if (this.#events.length > 0) list.push(this.#changes());
-    list.push(this.#account(model), this.#devices(model));
-    list.push(this.#pairing(true), this.#sync(model));
+    list.push(this.#devices(model));
     if (this.#drafts.length > 0) list.push(this.#conflicts(model));
     list.push(this.#recovery(model));
+    list.push(this.#sync(model), this.#account(model));
+    if (this.#events.length > 0) list.push(this.#changes());
     if (model.leaves.length > 0) list.push(this.#leaves(model));
     if (model.quarantine.items.length > 0) list.push(this.#held(model));
     if (model.can.unlink) list.push(this.#unlink());
@@ -188,18 +233,6 @@ class SettingsDevices extends globalThis.HTMLElement {
     const box = create('div', 'danger-zone devices-conflict');
     box.setAttribute('role', 'alert');
     box.append(create('strong', '', title), create('p', '', text));
-    return box;
-  }
-
-  #warning(model) {
-    const box = create('div', 'danger-zone devices-warning');
-    box.dataset.part = 'recovery-warning';
-    box.append(create('p', '', model.recovery.warning));
-    if (model.recovery.canSetup) {
-      box.append(button('Set up recovery', 'recovery-start'));
-    } else {
-      box.append(create('p', 'muted', 'Ask the managing device to set it up.'));
-    }
     return box;
   }
 
@@ -234,32 +267,43 @@ class SettingsDevices extends globalThis.HTMLElement {
 
   #account(model) {
     const rows = [
-      row('Account fingerprint', model.fingerprint, [
-        button('Copy full fingerprint', 'copy', { text: model.userId }),
-      ]),
+      row(
+        'Account fingerprint',
+        [model.fingerprint.join(' ')],
+        [button('Copy', 'copy', { text: model.userId })],
+      ),
     ];
     if (model.head?.length > 0) {
       const text = model.head.join('').replaceAll(' ', '');
       rows.push(
-        row('Membership fingerprint', model.head, [
-          button('Copy membership fingerprint', 'copy', { text }),
-        ]),
+        row(
+          'Membership fingerprint',
+          [model.head.join(' ')],
+          [button('Copy', 'copy', { text })],
+        ),
       );
     }
-    return group('ACCOUNT', ...rows);
+    return group('Verify account', ...rows);
   }
 
   #devices(model) {
-    const rows = model.devices.map((it) => this.#device(it, model));
-    const box = group(`DEVICES (${model.count})`, ...rows);
-    box.append(create('p', 'hint', LINK_NOTE));
-    if (model.transfer?.incoming) box.append(this.#incoming(model));
+    const rows = model.devices
+      .filter((device) => !device.isThis)
+      .map((device) => this.#device(device, model));
+    if (model.transfer?.incoming) rows.push(this.#incoming(model));
+    const box = create('div', 'settings-rows');
+    if (rows.length === 0) {
+      rows.push(
+        create('p', 'linked-devices-empty', 'No other devices linked.'),
+      );
+    }
+    box.append(...rows);
     return box;
   }
 
   #incoming(model) {
     const from = model.admin?.label ?? 'The managing device';
-    const text = `${from} offers to hand you the management of the account.`;
+    const text = `${from} offered to make this device the manager.`;
     const box = row(
       text,
       [],
@@ -273,31 +317,10 @@ class SettingsDevices extends globalThis.HTMLElement {
   }
 
   #device(device, model) {
-    const kind = device.kind;
-    const badges = [];
-    if (device.isThis) badges.push('this device');
-    if (device.isAdmin) badges.push('manages the account');
-    const title = badges.length
-      ? `${device.label} (${badges.join(', ')})`
-      : device.label;
-    const notes = [
-      `${kind}, ${device.presetLabel}: ${presetNote(device.preset)}`,
-    ];
-    if (device.isRenamed) notes.push(`Registered as ${device.name}`);
-    notes.push(
-      `Added at step ${device.since}, history ${device.history ?? 'n/a'}`,
-    );
-    let link = device.isLinked
-      ? 'verified link open now'
-      : 'no verified link now';
-    if (device.isThis) link = 'this device';
-    notes.push(`Connection: ${link}`);
-    const sync = device.isThis
-      ? model.sync.text
-      : stamp(device.lastSync, 'no verified exchange seen yet');
-    notes.push(`Sync: ${sync}`);
-    if (device.isLeaving) notes.push('Asked to leave this account');
-    const node = row(title, notes, this.#actions(device, model));
+    const role = device.isAdmin ? 'Manager' : device.presetLabel;
+    const notes = [`${role} · ${deviceStatus(device)}`];
+    if (device.isLeaving) notes.push('Asked to leave');
+    const node = row(device.label, notes, this.#actions(device, model));
     node.dataset.device = device.deviceId;
     return node;
   }
@@ -375,29 +398,12 @@ class SettingsDevices extends globalThis.HTMLElement {
 
   #focusedOnce = '';
 
-  #pairing(isOn) {
-    const link = button('Link a new device', 'pair', { mode: 'link' });
-    const join = button('Join another device', 'pair', { mode: 'join' });
-    const rows = [
-      row(
-        'Link a new device',
-        ['Add a device to this account with a QR code, link or code'],
-        [link],
-      ),
-      row(
-        'Join another device',
-        ['Use the account of a device that shows an invitation'],
-        [join],
-      ),
-    ];
-    for (const control of [link, join]) control.disabled = !isOn;
-    return group('LINK DEVICES', ...rows);
-  }
-
   #sync(model) {
-    const rows = [
-      row('Synchronization', [model.sync.text, stamp(model.sync.at, '')]),
-    ];
+    const { text, at } = model.sync;
+    const time =
+      at > 0 ? create('time', 'row-value sync-date', dateOf(at)) : null;
+    if (time) time.dateTime = new Date(at).toISOString();
+    const rows = [row('Synchronization', [text], time ? [time] : [])];
     const { current, choices } = model.profile;
     if (current !== null) {
       const controls = choices.map((choice) => {
@@ -480,97 +486,136 @@ class SettingsDevices extends globalThis.HTMLElement {
       input.dataset.key = 'storage-recordings';
       rows.push(row('Sync finalized recordings', [], [input]));
     }
-    return group('SYNC AND STORAGE', ...rows);
+    return group('Sync and storage', ...rows);
   }
 
   #recovery(model) {
     const flow = this.#flow;
-    const state = model.recovery.registered
-      ? 'Recovery package is registered'
-      : 'No recovery package';
-    const rows = [row('Recovery', [state], this.#recoveryControls(model))];
-    if (flow?.step === 'show') rows.push(this.#package(flow));
-    if (model.recovery.registered || flow?.step === 'done') {
-      rows.push(this.#verify());
-      rows.push(
-        row(
-          'Membership backup',
-          ['Save a fresh backup when the linked device list changes.'],
-          [button('Download membership', 'recovery-export')],
-        ),
-      );
-    }
-    rows.push(
-      row(
-        'Recover an account',
-        ['Use the membership backup and offline recovery package.'],
-        [button('Recover account', 'recovery-restore')],
-      ),
+    const { canSetup, registered } = model.recovery;
+    const label = registered ? 'Replace secret' : 'Set up recovery';
+    const controls = [];
+    if (registered) controls.push(button('Download backup', 'recovery-export'));
+    if (canSetup && !flow) controls.push(button(label, 'recovery-start'));
+    const overview = row(
+      registered ? 'Recovery enabled' : 'Not set up',
+      !registered && !canSetup ? ['Set up on the managing device.'] : [],
+      controls,
     );
-    return group('RECOVERY', ...rows);
+    if (!registered) overview.dataset.part = 'recovery-warning';
+    const rows = [overview];
+    if (flow?.step === 'show') rows.push(this.#package(flow));
+    if (registered) rows.push(this.#verify());
+    rows.push(this.#restore);
+    return group('Account recovery', ...rows);
   }
 
-  #recoveryControls(model) {
-    if (!model.recovery.canSetup) return [];
-    const label = model.recovery.registered
-      ? 'Create a new package'
-      : 'Set up recovery';
-    return [button(label, 'recovery-start')];
+  #restoreForm() {
+    const form = create('form', 'devices-restore');
+    form.innerHTML = `
+      <h4>Recover account</h4>
+      <div class="devices-restore-controls">
+        <button class="link-btn" type="button" data-p="choose-backup"
+          aria-label="Choose membership backup">Choose file</button>
+        <input type="file" name="bundle" data-key="recovery-file"
+          accept=".json,application/json" hidden />
+        <input type="password" name="credential" data-key="recovery-secret"
+          aria-label="Recovery secret" placeholder="Recovery secret"
+          autocomplete="off" required />
+        <button class="link-btn" type="submit" disabled>Review recovery</button>
+      </div>
+      <p class="row-note" data-p="backup-name" role="status" hidden></p>
+    `;
+    const file = form.elements.namedItem('bundle');
+    const secret = form.elements.namedItem('credential');
+    const choose = form.querySelector('[data-p="choose-backup"]');
+    const name = form.querySelector('[data-p="backup-name"]');
+    const review = form.querySelector('button[type="submit"]');
+    const paint = () => {
+      const bundle = file.files[0];
+      name.textContent = bundle?.name ?? '';
+      name.hidden = !bundle;
+      review.disabled = !bundle || !secret.value.trim();
+    };
+    choose.addEventListener('click', () => file.click());
+    file.addEventListener('change', paint);
+    secret.addEventListener('input', paint);
+    form.addEventListener('reset', () => queueMicrotask(paint));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const bundle = file.files[0];
+      const credential = secret.value.trim();
+      if (!bundle || !credential) return;
+      secret.value = '';
+      paint();
+      emit(this, 'xxii-devices-recovery-restore', { bundle, credential });
+    });
+    return form;
   }
 
   #package(flow) {
-    const box = create('div', 'row devices-package');
-    const text = create('span', 'row-text');
-    const code = create('code', '', flow.package);
-    code.dataset.p = 'package';
-    code.tabIndex = 0;
-    text.append(
-      create('span', 'row-label', `Fingerprint ${flow.fingerprint}`),
-      code,
-      create('span', 'row-note', SAVE_NOTE),
+    const box = create('div', 'devices-package');
+    const header = create('div', 'devices-package-header');
+    const close = button('×', 'recovery-cancel');
+    close.setAttribute('aria-label', 'Close recovery setup');
+    close.disabled = flow.busy === true;
+    header.append(create('strong', '', 'Save your recovery secret'), close);
+    const reveal = button(
+      this.#secretShown ? 'Hide' : 'Show',
+      'recovery-reveal',
     );
+    reveal.dataset.key = 'recovery-reveal';
+    reveal.setAttribute('aria-controls', 'profile-recovery-secret');
+    reveal.setAttribute('aria-expanded', String(this.#secretShown));
+    const copy = button('Copy secret', 'recovery-copy');
+    copy.dataset.key = 'recovery-copy';
+    const code = create('code', '', flow.package);
+    code.id = 'profile-recovery-secret';
+    code.dataset.p = 'package';
+    code.hidden = !this.#secretShown;
+    const actions = create('div', 'watch-actions');
+    actions.append(copy, reveal);
     const check = create('input');
     check.type = 'checkbox';
     check.dataset.p = 'saved';
     check.dataset.key = 'saved';
-    check.setAttribute('aria-label', 'I saved the recovery package');
+    check.setAttribute('aria-label', 'I saved the recovery secret');
     check.checked = flow.saved === true;
-    const label = create('label', 'row-note');
-    label.append(
-      check,
-      document.createTextNode(' I saved the package offline'),
-    );
-    const register = button('Register package', 'recovery-register');
-    register.disabled = flow.saved !== true;
+    check.disabled = flow.busy === true;
+    const label = create('label', 'devices-package-check');
+    label.append(check, document.createTextNode(' I saved the secret offline'));
+    const register = button('Enable recovery', 'recovery-register');
+    register.disabled = flow.saved !== true || flow.busy === true;
     register.dataset.key = 'register';
-    const copy = button('Copy package', 'copy', { text: flow.package });
-    const cancel = button('Cancel', 'recovery-cancel');
-    const field = create('span', 'row-field');
-    field.append(label, copy, register, cancel);
-    box.append(text, field);
+    const footer = create('div', 'devices-package-footer');
+    footer.append(label, register);
+    box.append(
+      header,
+      create('p', 'row-note', SAVE_NOTE),
+      code,
+      actions,
+      footer,
+    );
     return box;
   }
 
   #verify() {
     const input = create('input');
     input.value = this.querySelector('[data-p="verify"]')?.value ?? '';
-    input.type = 'text';
+    input.type = 'password';
     input.autocomplete = 'off';
     input.spellcheck = false;
     input.dataset.p = 'verify';
     input.dataset.key = 'verify';
-    input.setAttribute('aria-label', 'Recovery package to check');
+    input.setAttribute('aria-label', 'Recovery secret to check');
     input.placeholder = 'XXII-RC1-…';
-    const check = button('Check package', 'recovery-verify');
-    const note =
-      'Checks that a saved copy matches the account. Nothing changes.';
-    return row('Check a saved package', [note], [input, check]);
+    const check = button('Check', 'recovery-verify');
+    return row('Check recovery secret', [], [input, check]);
   }
 
   #held(model) {
     const note = row('About held records', [HELD_NOTE]);
     const current = model.devices.find((item) => item.isThis);
-    const rows = model.quarantine.items.map((it) => {
+    const rows = model.quarantine.items.flatMap((it) => {
       const { provenance = {}, id } = it;
       const { scope, userId } = provenance;
       const name = String(provenance.deviceId ?? '').slice(0, 8);
@@ -585,7 +630,17 @@ class SettingsDevices extends globalThis.HTMLElement {
         : model.can.isAdmin;
       if (canReapply) controls.push(button('Reapply', 'held-reapply', args));
       const notes = [`${it.size} bytes, ${provenance.code ?? 'held'}`];
-      return row(`Held record from ${name}`, notes, controls);
+      const found = row(
+        `Held record from ${name || 'another device'}`,
+        notes,
+        controls,
+      );
+      const detail = this.#heldDetail;
+      if (detail?.id !== id) return [found];
+      return [
+        found,
+        row('Record details', detail.lines, [button('Hide', 'held-hide')]),
+      ];
     });
     return group('HELD RECORDS', note, ...rows);
   }
@@ -622,9 +677,30 @@ class SettingsDevices extends globalThis.HTMLElement {
 
   #click = ({ target }) => {
     const control = target.closest?.('[data-act]');
-    if (!control || control.tagName === 'INPUT') return;
+    if (
+      !control ||
+      control.tagName === 'INPUT' ||
+      control.closest('xxii-pairing')
+    ) {
+      return;
+    }
     const { act } = control.dataset;
     const device = control.dataset.device ?? '';
+    if (act === 'recovery-reveal') {
+      this.#secretShown = !this.#secretShown;
+      this.paint();
+      return;
+    }
+    if (act === 'pair') {
+      const panel = this.querySelector('xxii-pairing');
+      if (panel.isOpen && panel.mode === control.dataset.mode) {
+        return void panel.close();
+      }
+    }
+    if (act === 'held-hide') {
+      this.heldDetail = null;
+      return;
+    }
     if (act === 'rename') return void this.#startRename(device);
     if (act === 'rename-cancel') return void this.#stopRename();
     if (act === 'rename-save') return void this.#saveRename(device);

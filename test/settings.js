@@ -74,7 +74,13 @@ const visible = (selector) => `
 
 test('profile photo waits for the local identity', async (t) => {
   await startCallServer(t, { XXII_PERSIST_PRIVATE_CIPHERTEXT: '0' });
-  const browser = await launch(t);
+  const pointerSettings = [
+    'primaryHoverType=2',
+    'availableHoverTypes=2',
+    'primaryPointerType=4',
+    'availablePointerTypes=4',
+  ].join(',');
+  const browser = await launch(t, ['--blink-settings=' + pointerSettings]);
   const pauseIdentity = `
     const send = MessagePort.prototype.postMessage;
     const pending = [];
@@ -105,10 +111,157 @@ test('profile photo waits for the local identity', async (t) => {
   assert.equal(await run(`return ${choose}.disabled;`), true);
   await run('window.releaseIdentity();');
   await wait(`return !${choose}.disabled && Boolean(app.deviceId);`);
+  const profile = await run(`
+    const avatar = document.getElementById('profile-preview');
+    const { x, y, width, height, bottom } = avatar.getBoundingClientRect();
+    const actions = document.querySelectorAll('.profile-photo-actions button');
+    const edit = actions[0].getBoundingClientRect();
+    const person = document.getElementById('person-id');
+    const title = document.querySelector(
+      '.profile-card [data-setting="title"]');
+    navigator.clipboard.writeText = async (value) => { window.copied = value; };
+    document.getElementById('person-copy').click();
+    return {
+      center: { x: x + width / 2, y: y + height / 2 },
+      editCenter: { x: edit.x + edit.width / 2, y: edit.y + edit.height / 2 },
+      size: [width, height],
+      label: person.closest('.row').querySelector('.row-label').textContent,
+      fullId: person.textContent === app.userId,
+      overflow: getComputedStyle(person).textOverflow,
+      actions: [...actions].map((button) => {
+        const rect = button.getBoundingClientRect();
+        const overlaps = rect.top < bottom && rect.bottom > bottom;
+        return [rect.width, rect.height, overlaps];
+      }),
+      copied: window.copied === app.userId,
+      title: title.closest('.row').querySelector('.row-label').textContent,
+      helper: Boolean(document.querySelector('#device-id')
+        .closest('.row').querySelector('.row-note')),
+    };
+  `);
+  const { center, editCenter, ...fields } = profile;
+  assert.deepEqual(fields, {
+    size: [96, 96],
+    label: 'Person ID',
+    fullId: true,
+    overflow: 'ellipsis',
+    actions: [
+      [22, 22, true],
+      [22, 22, true],
+    ],
+    copied: true,
+    title: 'Title',
+    helper: false,
+  });
+  const opacity = `getComputedStyle(document
+    .querySelector('.profile-photo-actions')).opacity`;
+  const move = (position) =>
+    browser.request(
+      'Input.dispatchMouseEvent',
+      { type: 'mouseMoved', ...position },
+      sessionId,
+    );
+  await move({ x: 0, y: 0 });
+  await wait(`return ${opacity} === '0';`);
+  await move(center);
+  assert.equal(await run(`return ${opacity};`), '1');
+  const fill = `getComputedStyle(${choose}).backgroundColor`;
+  assert.equal(await run(`return ${fill};`), 'rgba(0, 0, 0, 0)');
+  await move(editCenter);
+  assert.match(await run(`return ${fill};`), /^rgb\(/);
+  await move({ x: 0, y: 0 });
+  await run(`${choose}.focus();`);
+  assert.equal(await run(`return ${opacity};`), '1');
+  await run(`${choose}.blur();`);
+  await browser.request(
+    'Emulation.setTouchEmulationEnabled',
+    { enabled: true },
+    sessionId,
+  );
+  assert.equal(await run(`return ${opacity};`), '1');
+  await browser.request(
+    'Emulation.setTouchEmulationEnabled',
+    { enabled: false },
+    sessionId,
+  );
   await run(CHOOSE_PHOTO);
   await wait(`return document.querySelector('#profile-photo-status')
-    .textContent === 'Profile photo saved.' && document.querySelector(
+    .textContent === '' && document.querySelector(
     '#profile-preview img')?.naturalWidth === 128;`);
+});
+
+test('storage breakdown measures files and pending transfers', async (t) => {
+  await startCallServer(t);
+  const browser = await launch(t);
+  const { sessionId } = await harness.openAt(browser, `${ORIGIN}/`);
+  const run = (body) => harness.run(browser, sessionId, body);
+  const wait = (body) => harness.wait(browser, sessionId, body, 30000);
+  await wait(READY);
+  await run(`
+    navigator.storage.estimate = async () => ({
+      usage: 3.8 * 1024 ** 3, quota: 13.8 * 1024 ** 3,
+    });
+    const root = await navigator.storage.getDirectory();
+    const storage = await root.getDirectoryHandle('xxii-storage');
+    for (const [bucket, size] of [['blobs', 2], ['pending', 1]]) {
+      const dir = await storage.getDirectoryHandle(bucket, { create: true });
+      const handle = await dir.getFileHandle('test.bin', { create: true });
+      const file = await handle.createWritable();
+      await file.write(new Uint8Array(size * 1024 * 1024));
+      await file.close();
+    }
+    app.openSettings('storage');
+  `);
+  await wait(`return document.querySelector('.usage-details dt') !== null;`);
+  const rows = await run(`
+    const labels = document.querySelectorAll('.usage-details dt');
+    return Object.fromEntries([...labels].map((label) => [
+      label.textContent,
+      label.nextElementSibling.textContent,
+    ]));
+  `);
+  assert.equal(rows['Saved files and media'], '2.0 MB');
+  assert.equal(rows['Temporary files'], '1.0 MB');
+  const layout = await run(`
+    const details = document.querySelector('.usage-details');
+    const usage = details.closest('.usage');
+    const legend = details.querySelector('dl');
+    const columns = () => getComputedStyle(legend)
+      .gridTemplateColumns.split(' ').length;
+    const divider = () => getComputedStyle(legend, '::after').content;
+    const wide = columns();
+    const wideDivider = divider();
+    const bars = [...usage.querySelectorAll('.usage-bar span')];
+    const colored = [...legend.children].every((entry, index) => {
+      const dot = getComputedStyle(entry.firstElementChild, '::before');
+      const fill = getComputedStyle(bars[index]).backgroundColor;
+      return dot.backgroundColor === fill;
+    });
+    usage.style.width = '320px';
+    const narrow = columns();
+    const narrowDivider = divider();
+    usage.style.width = '';
+    return {
+      wide, narrow, colored, wideDivider, narrowDivider,
+      title: details.querySelector('h4')?.textContent ?? '',
+      measured: usage.querySelector('.usage-text').textContent,
+      available: usage.querySelector('.usage-available').textContent,
+      aligned: getComputedStyle(legend.querySelector('dd')).textAlign,
+      duplicates: Boolean(usage.querySelector('.usage-parts')),
+    };
+  `);
+  assert.deepEqual(layout, {
+    wide: 2,
+    narrow: 1,
+    colored: true,
+    wideDivider: '""',
+    narrowDivider: 'none',
+    title: '',
+    measured: 'Local files · 3.0 MB',
+    available: '10.0 GB available (estimate)',
+    aligned: 'end',
+    duplicates: false,
+  });
 });
 
 test('settings screen', { timeout: 360000 }, async (t) => {
@@ -248,8 +401,8 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       'Target.createBrowserContext',
     );
     const peer = await open(ORIGIN, false, browserContextId);
-    const peerId = await run(first, 'return app.userId;');
-    const selector = `.contact-item[data-peer="${peerId}"] img`;
+    const personId = await run(first, 'return app.userId;');
+    const selector = `.contact-item[data-peer="${personId}"] img`;
     await run(first, `app.openSettings('profile');`);
     await run(first, CHOOSE_PHOTO);
     await wait(
@@ -365,6 +518,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         name: [...document.querySelectorAll('.settings-view .settings-title')]
           .map((node) => node.textContent.trim()).join(),
         close: document.getElementById('settings-close').offsetWidth > 0,
+        back: document.getElementById('settings-back').offsetWidth > 0,
         active: button.classList.contains('active'),
         pressed: button.getAttribute('aria-pressed'),
       };`,
@@ -375,6 +529,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     assert.equal(layout.title, 'Profile');
     assert.equal(layout.name, 'Profile');
     assert.equal(layout.close, true);
+    assert.equal(layout.back, false);
     assert.equal(layout.active, true);
     assert.equal(layout.pressed, 'true');
     await click(first, '#settings-exit');
@@ -500,6 +655,32 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         actions: [['turn:example.test', true]],
         preserved: ' turn:example.test ',
       });
+      await run(first, `app.openSettings('network');`);
+      const layout = await run(
+        first,
+        `
+        const forms = document.querySelectorAll('xxii-settings-network form');
+        const center = (element) => {
+          const { top, height } = element.getBoundingClientRect();
+          return top + height / 2;
+        };
+        return [...forms].map((form) => {
+          const input = [...form.querySelectorAll('input')].at(-1);
+          const button = form.querySelector('button');
+          const { minHeight, paddingInline } = getComputedStyle(button);
+          const panel = form.closest('.network-panel');
+          const painted = getComputedStyle(panel)
+            .backgroundColor.startsWith('rgb(');
+          return [Math.abs(center(input) - center(button)) < 1,
+            minHeight, paddingInline, painted];
+        });
+      `,
+      );
+      assert.deepEqual(
+        layout,
+        Array.from({ length: 3 }, () => [true, '28px', '10px', true]),
+      );
+      await run(first, 'app.closeSettings();');
     },
   );
 
@@ -600,6 +781,53 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         document.querySelector('.allow-devices').hidden;`,
       );
       await wait(first, 'return app.preferences.preview.isOn;');
+      const audio = await run(
+        first,
+        `
+        const media = document.querySelector('xxii-settings-media');
+        const mic = media.querySelector('[data-device="mic"]');
+        const meter = mic.nextElementSibling;
+        const center = (node) => {
+          const rect = node.getBoundingClientRect();
+          return rect.y + rect.height / 2;
+        };
+        const inline = (a, b) => Math.abs(center(a) - center(b)) < 1;
+        media.style.width = '320px';
+        const languages = [...media.querySelectorAll('[data-language]')];
+        const layout = {
+          mic: [meter.getAttribute('role'), meter.textContent,
+            inline(mic, meter), mic.closest('.row').querySelector('.row-label')
+              .textContent],
+          languages: languages.map((select) => {
+            const row = select.closest('.row');
+            const label = row.querySelector('.row-label');
+            const text = document.createRange();
+            text.selectNodeContents(label);
+            return [label.textContent, text.getClientRects().length,
+              inline(label, select), Boolean(row.querySelector('.row-note'))];
+          }),
+        };
+        media.style.width = '';
+        return layout;
+      `,
+      );
+      assert.deepEqual(audio, {
+        mic: ['meter', '', true, 'Microphone'],
+        languages: [
+          ['Read aloud language', 1, true, false],
+          ['Speech to text language', 1, true, false],
+        ],
+      });
+      assert.deepEqual(
+        await run(
+          first,
+          `
+          return ['.device-preview', '.settings-meter'].map((selector) =>
+            getComputedStyle(document.querySelector(selector)).borderRadius);
+        `,
+        ),
+        ['10px', '4px'],
+      );
       await wait(
         first,
         `const bar = document.querySelector('.settings-meter .level-bar');
@@ -897,6 +1125,17 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       const system = page.querySelector(
         '[data-appearance=theme][value=system]');
       const changes = [];
+      const personal = app.api.personal;
+      const mutate = personal.mutate;
+      const saved = Promise.withResolvers();
+      personal.mutate = (args) => {
+        const result = mutate(args);
+        const setting = args.target === 'app-settings:main';
+        if (setting && args.fields?.theme === 'dark') {
+          saved.resolve(result);
+        }
+        return result;
+      };
       const onChange = (event) => changes.push(event.detail);
       page.addEventListener('xxii-appearance-change', onChange);
       try {
@@ -914,9 +1153,11 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         const sameControl = page.querySelector(
           '[data-appearance=theme][value=dark]') === dark;
         dark.click();
+        await saved.promise;
         return { inactive, restored, sameControl, changes,
           theme: document.documentElement.dataset.theme };
       } finally {
+        personal.mutate = mutate;
         page.removeEventListener('xxii-appearance-change', onChange);
         if (!page.isConnected) parent.insertBefore(page, next);
       }`,
@@ -1367,34 +1608,26 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await wait(
       first,
       `const total = document.querySelector('.usage-text').textContent;
-      const parts = document.querySelectorAll('.usage-part');
-      return / of /.test(total) && parts.length === 2 &&
+      const parts = document.querySelectorAll('.usage-entry');
+      return total.startsWith('Local files · ') && parts.length > 0 &&
         !app.settings.storage.isCounting;`,
       30000,
     );
-    const labels = await run(
+    const legend = await run(
       first,
-      `return [...document.querySelectorAll('.usage-part')]
-        .map((part) =>
-          part.textContent.match(/^(Recordings|Other browser storage)/)?.[0]
-        ).join();`,
+      `const bar = document.querySelector('.usage-bar');
+        const entries = [...document.querySelectorAll('.usage-entry')];
+        return {
+          role: bar.getAttribute('role'),
+          breakdown: entries.map((entry) => entry.dataset.part).join(),
+          segments: [...bar.children].map((segment) => segment.dataset.part)
+            .join(),
+          active: app.settings.storage.isActive,
+        };`,
     );
-    assert.equal(labels, 'Recordings,Other browser storage');
-    assert.equal(
-      await run(
-        first,
-        `const part = (name) => document.querySelector(
-          '.usage-bar [data-part=' + name + ']');
-        return [
-          parseFloat(part('recordings').style.width) > 0,
-          document.querySelector('.usage-bar').getAttribute('role'),
-          document.querySelector('.usage-parts').textContent
-            .includes('Recordings 0 B'),
-          app.settings.storage.isActive,
-        ].join();`,
-      ),
-      'true,img,false,true',
-    );
+    assert.equal(legend.role, 'img');
+    assert.equal(legend.breakdown, legend.segments);
+    assert.equal(legend.active, true);
     await wait(
       first,
       `return ${storageRow('Delete recordings in this browser')}
@@ -1411,14 +1644,24 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       const parent = page.parentNode;
       const next = page.nextSibling;
       const usage = page.querySelector('.usage-text');
+      const available = page.querySelector('.usage-available');
       const storage = navigator.storage;
       const delayed = Promise.withResolvers();
-      let estimates = 0;
-      storage.estimate = () => {
-        estimates++;
-        if (estimates === 1) return delayed.promise;
-        return Promise.resolve({ usage: 4096, quota: 1024 ** 3 });
+      const delayedEstimate = Promise.withResolvers();
+      let scans = 0;
+      const root = (size) => ({
+        async *values() {
+          const getFile = async () => ({ size });
+          yield { name: 'local', kind: 'file', getFile };
+        },
+      });
+      storage.getDirectory = async () => {
+        scans++;
+        return scans === 1 ? await delayed.promise : root(4096);
       };
+      storage.estimate = () => scans === 0
+        ? delayedEstimate.promise
+        : Promise.resolve({ usage: 8192, quota: 4096 });
       try {
         app.openSettings('storage');
         const started = page.isCounting;
@@ -1427,67 +1670,26 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         parent.insertBefore(page, next);
         const restarted = page.isCounting;
         await new Promise(requestAnimationFrame);
-        delayed.resolve({ usage: 4096, quota: 2 * 1024 ** 3 });
+        delayed.resolve(root(8192));
+        delayedEstimate.resolve({ usage: 4096, quota: 8192 });
         await new Promise(requestAnimationFrame);
         app.settings.refresh();
-        return [started, stopped, restarted, estimates,
-          usage.textContent.endsWith('of 1.0 GB'),
+        return [started, stopped, restarted, scans,
+          usage.textContent === 'Local files · 4 KB',
+          available.textContent === '0 B available (estimate)',
           page.querySelector('.usage-text') === usage];
       } finally {
+        delete storage.getDirectory;
         delete storage.estimate;
         delayed.resolve(null);
+        delayedEstimate.resolve(null);
         if (!page.isConnected) parent.insertBefore(page, next);
         app.closeSettings();
       }`,
     );
-    assert.deepEqual(result, [true, true, true, 2, true, true]);
+    assert.deepEqual(result, [true, true, true, 2, true, true, true]);
     await wait(first, 'return !app.settings.storage.isActive;');
   });
-
-  await step(
-    'Storage refreshes the browser limit after persistence',
-    async () => {
-      await run(
-        first,
-        `
-      const storage = navigator.storage;
-      let kept = false;
-      storage.persisted = async () => kept;
-      storage.persist = async () => { kept = true; return kept; };
-      storage.estimate = async () => ({
-        usage: 2 * 1024 ** 3, quota: (kept ? 40 : 12) * 1024 ** 3,
-      });
-      app.openSettings('storage');
-      return true;
-    `,
-      );
-      try {
-        await wait(
-          first,
-          `return document.querySelector('.usage-text')
-        .textContent.includes('10.0 GB available of 12.0 GB');`,
-        );
-        await click(first, '[data-setting=keep]');
-        await wait(
-          first,
-          `return document.querySelector('.usage-text')
-        .textContent.includes('38.0 GB available of 40.0 GB');`,
-        );
-      } finally {
-        await run(
-          first,
-          `
-        const storage = navigator.storage;
-        delete storage.persisted;
-        delete storage.persist;
-        delete storage.estimate;
-        app.closeSettings();
-        return true;
-      `,
-        );
-      }
-    },
-  );
 
   await step('Keep data asks the browser and reports the answer', async () => {
     await run(first, `app.openSettings('storage'); return true;`);
@@ -1657,7 +1859,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await run(first, `${reset}.click(); return true;`);
     await wait(first, dialogOpen);
     const body = await text(first, 'xxii-confirm .confirm-body');
-    assert.equal(body.includes('Your nick, peer id, drafts'), true);
+    assert.equal(body.includes('Your nick, Person ID, drafts'), true);
     await click(first, 'xxii-confirm .confirm-cancel');
     await wait(first, dialogGone);
     assert.equal(await attribute(first, 'theme'), 'light');

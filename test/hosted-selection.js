@@ -116,15 +116,77 @@ const ready = async (browser, session, source) => {
   throw new Error('Hosted selection test did not reach its expected state');
 };
 
-test('only an approved device can create new hosted channels', async (t) => {
-  const data = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-operator-'));
-  const environment = { XXII_HOSTED: general, XXII_HOSTING_OPERATORS: '' };
+test('node restart authenticates before subscribing to sync', async (t) => {
+  const data = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-reconnect-'));
   let server;
   t.after(async () => {
     if (server) await stopServer(server);
     await fs.rm(data, { recursive: true, force: true });
   });
-  server = await startServer(data, environment);
+  server = await startServer(data, { XXII_HOSTED: general });
+  const browser = await launch(t);
+  const { sessionId } = keep(t, browser, await openAt(browser, ORIGIN));
+  const waitFor = (body) => wait(browser, sessionId, body, 30000);
+  const upstream = () =>
+    run(
+      browser,
+      sessionId,
+      `
+    return app.api.identity.upstream();`,
+    );
+  await waitFor(`return app.synced && Boolean(app.replica.get('general'));`);
+  const before = await upstream();
+  assert.equal(before.state, 'authenticated');
+  assert.match(server.xxiiLog(), /sync\/subscribe\s+OK/);
+  await waitFor(`const { sync } = await app.api.personal.state();
+    return sync?.state === 'peer-only';`);
+  assert.doesNotMatch(server.xxiiLog(), /protected\/storage-disabled/);
+
+  await stopServer(server);
+  await waitFor('return app.connected === false;');
+  server = await startServer(data, { XXII_HOSTED: general });
+  await waitFor(`const session = await app.api.identity.upstream();
+    return session.state === 'authenticated' &&
+      session.sessionId !== '${before.sessionId}';`);
+  const after = await upstream();
+  assert.equal(after.deviceId, before.deviceId);
+  await until(
+    () => /sync\/subscribe\s+OK/.test(server.xxiiLog()),
+    'subscribed',
+  );
+  const log = server.xxiiLog();
+  assert.doesNotMatch(log, /Sync access denied|auth\/unknown-user/);
+  assert.ok(log.indexOf('auth/authenticate') < log.indexOf('sync/subscribe'));
+});
+
+test('only an approved device can create new hosted channels', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-operator-'));
+  const data = path.join(root, 'data');
+  const project = path.resolve(__dirname, '..');
+  let server;
+  t.after(async () => {
+    if (server) await stopServer(server);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  for (const name of ['server.js', 'release-assets.js', 'package.json']) {
+    await fs.copyFile(path.join(project, name), path.join(root, name));
+  }
+  const application = path.join(project, 'application');
+  await fs.cp(application, path.join(root, 'application'), {
+    recursive: true,
+    filter: (file) => file !== path.join(application, 'data'),
+  });
+  await fs.symlink(
+    path.join(project, 'node_modules'),
+    path.join(root, 'node_modules'),
+  );
+  const hostingFile = path.join(root, 'application/config/hosting.js');
+  const configure = (operators) => {
+    const config = { resources: [general], operators };
+    return fs.writeFile(hostingFile, `(${JSON.stringify(config)})`);
+  };
+  await configure([]);
+  server = await startServer(data, {}, root);
   const browser = await launch(t);
   const { sessionId } = keep(t, browser, await openAt(browser, ORIGIN));
   const browserRun = (body) => run(browser, sessionId, body);
@@ -137,12 +199,53 @@ test('only an approved device can create new hosted channels', async (t) => {
     ['chat', 'Local chat'],
     ['feed', 'Local feed'],
   ];
-  const submit = (kind, name) =>
-    browserRun(`
-    const input = document.querySelector('#${kind}-name-input');
-    input.value = ${JSON.stringify(name)};
-    input.form.requestSubmit();
-  `);
+  for (const [kind] of channels) {
+    const controls = await browserRun(`
+      const sidebar = document.querySelector('xxii-chat-sidebar');
+      const browse = sidebar.querySelector('[data-hosted="${kind}"]');
+      const create = sidebar.querySelector('[data-create="${kind}"]');
+      const heading = create.parentElement.querySelector('h3');
+      const middle = (node) => {
+        const { top, height } = node.getBoundingClientRect();
+        return top + height / 2;
+      };
+      const result = {
+        icons: [browse, create].map((button) => button.firstChild.dataset.icon),
+        sameRow: browse.parentElement === create.parentElement &&
+          middle(browse) === middle(heading) &&
+          middle(create) === middle(heading),
+        width: [browse.offsetWidth, create.offsetWidth],
+      };
+      browse.click();
+      return result;
+    `);
+    assert.deepEqual(controls, {
+      icons: ['search', 'plus'],
+      sameRow: true,
+      width: [32, 32],
+    });
+    const catalogue =
+      kind === 'chat' ? 'Chats on this node' : 'Feeds on this node';
+    await waitFor(`
+      return document.querySelector('#collections-title').textContent ===
+        ${JSON.stringify(catalogue)} &&
+        Boolean(document.querySelector('[data-hosted-catalogue]'));
+    `);
+    await browserRun('app.closeCollections();');
+  }
+  const submit = async (kind, name) => {
+    const form = await browserRun(`
+      const create = document.querySelector('[data-create="${kind}"]');
+      const input = document.querySelector('#${kind}-name-input');
+      if (input.form.hidden) create.click();
+      const visible = !input.form.hidden;
+      const focused = document.activeElement === input;
+      input.value = ${JSON.stringify(name)};
+      input.form.querySelector('button').click();
+      return { visible, focused };
+    `);
+    assert.deepEqual(form, { visible: true, focused: true });
+  };
   for (const [kind, name] of channels) {
     await submit(kind, name);
     const message = JSON.stringify(
@@ -166,10 +269,8 @@ test('only an approved device can create new hosted channels', async (t) => {
 
   await browserRun('window.beforeNodeRestart = true;');
   await stopServer(server);
-  server = await startServer(data, {
-    ...environment,
-    XXII_HOSTING_OPERATORS: operator,
-  });
+  await configure([operator]);
+  server = await startServer(data, {}, root);
   await browser.request('Page.reload', {}, sessionId);
   await waitFor(`if (window.beforeNodeRestart) return false; ${canCreate}`);
   assert.equal(await browserRun('return app.deviceId;'), operator);
@@ -177,7 +278,7 @@ test('only an approved device can create new hosted channels', async (t) => {
     await submit(kind, name);
     await waitFor(`
       const input = document.querySelector('#${kind}-name-input');
-      return !input.readOnly && !input.value &&
+      return !input.readOnly && !input.value && input.form.hidden &&
         app.replica.get(app.chat)?.name === ${JSON.stringify(name)};
     `);
     const selection = await browserRun(`
@@ -187,7 +288,42 @@ test('only an approved device can create new hosted channels', async (t) => {
     `);
     assert.equal(selection?.state, 'selected');
     assert.equal(selection.writable, true);
+    await waitFor(`const rows = document.querySelectorAll('#${kind}-list li');
+      return [...rows].some((node) => node.dataset.id === app.chat);`);
   }
+  await browserRun(`
+    app.syncUsername('Offline Nickname');
+    app.openSettings('profile');
+    const title = document.querySelector('[data-setting="title"]');
+    title.value = 'Offline Title';
+    title.dispatchEvent(new Event('change', { bubbles: true }));
+  `);
+  await waitFor(`
+    const { items } = await app.api.personal.query({
+      targets: ['profile:main', 'call-settings:main'],
+    });
+    return items[0].value?.nick === 'Offline Nickname' &&
+      items[1].value?.title === 'Offline Title';
+  `);
+  await stopServer(server);
+  server = null;
+  await browser.request('Page.reload', {}, sessionId);
+  await wait(
+    browser,
+    sessionId,
+    `
+    const chats = document.querySelector('#chat-list').textContent;
+    const feeds = document.querySelector('#feed-list').textContent;
+    const nick = document.querySelector('#profile-nick').textContent;
+    return !app.connected && chats.includes('Local chat') &&
+      feeds.includes('Local feed') &&
+      nick === 'Offline Nickname' &&
+      app.personal.read('call-settings').title === 'Offline Title';
+    `,
+    6000,
+  );
+  const elapsed = await browserRun('return Math.round(performance.now());');
+  t.diagnostic(`Cached views visible ${elapsed} ms after starting reload.`);
 });
 
 test(

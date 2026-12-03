@@ -10,16 +10,52 @@ const { ORIGIN, launch, startCallServer } = harness;
 const { PEERS, READY, DIALOG, installation, click, typeInto } = kit;
 const { approve, codeOf, isUser, isUpstream, userOf } = kit;
 
-test('a pairing QR keeps black modules on a white background', async (t) => {
+test('Link shows all invitation formats and a high-contrast QR', async (t) => {
   await startCallServer(t);
   const browser = await launch(t, []);
   const device = await installation(t, browser, PEERS[0]);
   const admin = await device.open(`${ORIGIN}/`);
   await admin.wait(READY, 60000);
   await admin.run(`app.openPairing('link'); return true;`);
-  await admin.run(click('[data-act="invite-qr"]'));
   const qr = `${DIALOG}.querySelector('.pairing-qr')`;
   await admin.wait(`return Boolean(${qr});`);
+  const formats = await admin.run(`
+    const { flow } = await app.api.link.state();
+    const panel = ${DIALOG};
+    const share = panel.querySelector('.pairing-share-details');
+    const field = share.querySelector('input');
+    const center = (node) => {
+      const rect = node.getBoundingClientRect();
+      return rect.x + rect.width / 2;
+    };
+    const values = share.querySelectorAll('.pairing-code, input');
+    const copy = [...share.querySelectorAll('button')].map((button) => [
+      button.textContent, button.getAttribute('aria-label'),
+      button.querySelector('svg')?.dataset.icon,
+    ]);
+    const copied = [];
+    navigator.clipboard.writeText = async (value) => { copied.push(value); };
+    share.querySelectorAll('button').forEach((button) => button.click());
+    return { qr: flow.material.qr, link: flow.material.link,
+      visibleCode: panel.querySelector('.pairing-code').textContent,
+      rounded: getComputedStyle(field).borderRadius,
+      centered: [...values].every((node) =>
+        getComputedStyle(node).textAlign === 'center' &&
+        Math.abs(center(node) - center(share)) < 1),
+      copy, copied,
+      intermediate: Boolean(panel.querySelector('[data-act="dismiss"]') ||
+        panel.querySelector('[data-act="cancel"]')) };`);
+  assert.equal(formats.qr, formats.link);
+  assert.match(formats.link, /\/#pair=/);
+  assert.match(formats.visibleCode, /^\d{4} \d{4}$/);
+  assert.equal(formats.rounded, '8px');
+  assert.equal(formats.centered, true);
+  assert.deepEqual(formats.copy, [
+    ['', 'Copy code', 'copy'],
+    ['', 'Copy link', 'copy'],
+  ]);
+  assert.deepEqual(formats.copied, [formats.visibleCode, formats.link]);
+  assert.equal(formats.intermediate, false);
   const verify = async () => {
     const colors = await admin.run(`
       const svg = ${qr};
@@ -39,6 +75,68 @@ test('a pairing QR keeps black modules on a white background', async (t) => {
     admin.tab,
   );
   await verify();
+  await admin.run(click('[data-act="close"]'));
+  await admin.wait(`return (await app.api.link.state()).flow === null;`);
+  await admin.run(`app.openPairing('join'); return true;`);
+  await admin.wait(`return ${DIALOG}?.isOpen;`);
+  assert.equal(
+    await admin.run(`return ${DIALOG}.querySelector('[name="policy"]');`),
+    null,
+  );
+  await admin.run(`
+    globalThis.BarcodeDetector = undefined;
+    const { encodeQr } = await import('/qr.js');
+    const { size, rows } = encodeQr(${JSON.stringify(formats.link)});
+    const px = 6;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = (size + 8) * px;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#000';
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        if (rows[y][x]) context.fillRect((x + 4) * px, (y + 4) * px, px, px);
+      }
+    }
+    navigator.mediaDevices.getUserMedia = async () => {
+      const stream = canvas.captureStream(5);
+      const [track] = stream.getVideoTracks();
+      const tick = setInterval(() => {
+        if (track.readyState === 'ended') {
+          clearInterval(tick);
+          return;
+        }
+        context.fillRect(0, 0, 1, 1);
+        track.requestFrame();
+      }, 100);
+      return stream;
+    };
+    const photo = await new Promise((resolve) => canvas.toBlob(resolve));
+    const data = new DataTransfer();
+    data.items.add(new File([photo], 'invitation.png', { type: photo.type }));
+    const input = ${DIALOG}.querySelector('[data-p="photo"]');
+    input.files = data.files;
+    input.dispatchEvent(new Event('change'));
+    return true;
+  `);
+  const scanned = `return ${DIALOG}.querySelector('[data-p="text"]').value ===
+    ${JSON.stringify(formats.link)};`;
+  await admin.wait(scanned);
+  const styles = await admin.run(`
+    const actions = ${DIALOG}.querySelectorAll('.pairing-input-actions button');
+    return [...actions].map((button) => {
+      const { backgroundColor, color, minHeight, paddingInline } =
+        getComputedStyle(button);
+      return { backgroundColor, color, minHeight, paddingInline };
+    });`);
+  assert.deepEqual(styles, [styles[0], styles[0], styles[0]]);
+  await admin.run(typeInto('[data-p="text"]', ''));
+  await admin.run(click('[data-act="scan"]'));
+  await admin.wait(scanned);
+  await admin.wait(
+    `return ${DIALOG}.querySelector('video').srcObject === null;`,
+  );
 });
 
 test(
@@ -55,10 +153,9 @@ test(
     const before = await userOf(admin);
 
     await t.test(
-      'a link opens the join dialog and leaves no trace',
+      'an invitation opens inline in Profile and leaves no trace',
       async () => {
         await admin.run(`app.openPairing('link'); return true;`);
-        await admin.run(click('[data-act="invite-link"]'));
         await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
         ?.value.includes('#pair=');`);
         const link = await admin.run(
@@ -78,9 +175,6 @@ test(
           `return ${DIALOG}.querySelector('[data-p="where"]').textContent;`,
         );
         assert.ok(shown.includes(ORIGIN), shown);
-        await joiner.run(`
-        ${DIALOG}.querySelector('input[value="replace"]').click();
-        return true;`);
         await joiner.run(click('[data-act="join"]'));
         await approve(joiner, admin);
         await approve(admin, joiner);
@@ -90,7 +184,7 @@ test(
         );
         const after = await userOf(joiner);
         assert.equal(after.userId, before.userId);
-        assert.equal(after.enrolled.policy, 'replace');
+        assert.equal(after.enrolled.policy, 'merge');
         assert.notEqual(after.enrolled.from, before.userId);
         await joiner.wait(isUpstream(before.userId), 60000);
         b.joiner = joiner;
@@ -98,8 +192,8 @@ test(
     );
 
     await t.test('a third device joins by code and verification', async () => {
-      await admin.run(click('[data-act="dismiss"]'));
-      await admin.run(click('[data-act="invite-code"]'));
+      await admin.run(click('[data-act="close"]'));
+      await admin.run(`app.openPairing('link'); return true;`);
       await admin.wait(`return /\\d{4} \\d{4}/.test(
         ${DIALOG}.querySelector('.pairing-code')?.textContent ?? '');`);
       const code = await admin.run(
@@ -109,7 +203,7 @@ test(
       await third.wait(READY, 60000);
       await third.run(`app.openPairing('join'); return true;`);
       await third.wait(`return ${DIALOG}.isOpen;`);
-      await third.run(typeInto('[data-p="code"]', code));
+      await third.run(typeInto('[data-p="text"]', code));
       await third.run(click('[data-act="join"]'));
       await approve(third, admin);
       await approve(admin, third);
@@ -147,14 +241,13 @@ test(
     await joiner.wait(READY, 60000);
     const own = await userOf(joiner);
     await admin.run(`app.openPairing('link'); return true;`);
-    await admin.run(click('[data-act="invite-code"]'));
     await admin.wait(`return /\\d{4} \\d{4}/.test(
     ${DIALOG}.querySelector('.pairing-code')?.textContent ?? '');`);
     const code = await admin.run(
       `return ${DIALOG}.querySelector('.pairing-code').textContent;`,
     );
     await joiner.run(`app.openPairing('join'); return true;`);
-    await joiner.run(typeInto('[data-p="code"]', code));
+    await joiner.run(typeInto('[data-p="text"]', code));
     await joiner.run(click('[data-act="join"]'));
     await joiner.wait(
       `return Boolean(${DIALOG}.querySelector('[data-p="sas"]'));`,
@@ -201,7 +294,8 @@ test('a device is linked over an existing mesh link', async (t) => {
   );
   await admin.run(`app.openPairing('link'); return true;`);
   await admin.wait(
-    `return Boolean(${DIALOG}.querySelector('[data-act="invite-mesh"]'));`,
+    `return Boolean(${DIALOG}.querySelector('[data-p="link"]')) &&
+      !${DIALOG}.querySelector('[data-p="nearby"]').hidden;`,
   );
   await admin.run(click('[data-act="invite-mesh"]'));
   await joiner.wait(

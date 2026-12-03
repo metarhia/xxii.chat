@@ -680,7 +680,7 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
       open: true,
       lifted: false,
       role: 'menu',
-      reactions: 9,
+      reactions: 18,
       roles: ['menuitem'],
       trigger: true,
       controls: true,
@@ -701,7 +701,7 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
         }),
       };`,
     );
-    assert.deepEqual(lines, { lines: [5, 4], inside: true });
+    assert.deepEqual(lines, { lines: [6, 6, 6], inside: true });
     const at = () =>
       run(
         `const row = app.menuElement.querySelector('.menu-reactions');
@@ -714,29 +714,27 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
     await press(page, 'ArrowRight');
     assert.equal(await at(), 1);
     await press(page, 'ArrowDown');
-    assert.equal(await at(), 6);
+    assert.equal(await at(), 7);
     await press(page, 'ArrowLeft');
     await press(page, 'ArrowLeft');
-    assert.equal(await at(), 8, 'left wraps inside the second row');
+    assert.equal(await at(), 11, 'left wraps inside the second row');
     await press(page, 'ArrowRight');
-    assert.equal(await at(), 5);
+    assert.equal(await at(), 6);
     await press(page, 'ArrowUp');
     assert.equal(await at(), 0);
     for (let step = 0; step < 4; step++) await press(page, 'ArrowRight');
     assert.equal(await at(), 4);
     await press(page, 'ArrowDown');
-    assert.equal(await at(), 8, 'the short row takes its last button');
-    await press(page, 'ArrowUp');
-    assert.equal(await at(), 3);
+    assert.equal(await at(), 10);
     await press(page, 'ArrowDown');
-    assert.equal(await at(), 8);
+    assert.equal(await at(), 16);
     await press(page, 'ArrowDown');
     assert.equal(
       await run(`return document.activeElement.dataset.action;`),
       'reply',
     );
     await press(page, 'ArrowUp');
-    assert.equal(await at(), 8);
+    assert.equal(await at(), 16);
     await press(page, 'Escape');
     assert.equal(await run(`return app.menu.isOpen;`), false);
     const row = await run(
@@ -884,8 +882,8 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
       lifted: true,
       modal: true,
       copy: 'menu line',
-      reactions: 9,
-      rows: 2,
+      reactions: 18,
+      rows: 3,
       grabber: false,
       sheet: false,
       backdrop: true,

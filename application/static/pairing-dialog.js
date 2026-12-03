@@ -1,88 +1,72 @@
 import { element, emit } from './view.js';
 import { inspectText } from './pairing-link.js';
-import { canScan, startScan } from './pairing-scan.js';
-import { errorText, countdown, mergeSummary } from './pairing-text.js';
+import { canScan, scanPhoto, startScan } from './pairing-scan.js';
+import { errorText, countdown } from './pairing-text.js';
 import { SAS_DIGITS, buildWait, buildReview } from './pairing-review.js';
 import { buildDone, screenOf, keyOf } from './pairing-review.js';
+import { isDeviceId } from './ids.js';
 
-const TITLES = { link: 'Link a new device', join: 'Join another device' };
 const WRONG_ORIGIN =
-  'This invitation belongs to another XXII address. Open it there to link ' +
-  'a device on that address.';
+  'Open this invitation at the XXII address where it was created.';
 
 const markup = `
-  <dialog class="confirm pairing" aria-label="Link devices">
+  <section class="pairing" aria-labelledby="profile-link-title">
     <header>
-      <h2 data-p="title"></h2>
+      <h4 id="profile-link-title" data-p="title"></h4>
       <button class="link-btn" type="button" data-act="close"
-        aria-label="Close">×</button>
+        aria-label="Close linking">×</button>
     </header>
     <p data-p="message" role="status" hidden></p>
     <p data-p="merge-status" role="status" hidden></p>
-    <section data-screen="choose" hidden>
-      <div class="watch-actions">
-        <button class="link-btn" type="button" data-act="invite-qr">
-          Show QR code
-        </button>
-        <button class="link-btn" type="button" data-act="invite-link">
-          Create link
-        </button>
-        <button class="link-btn" type="button" data-act="invite-code">
-          Show code
-        </button>
-      </div>
-      <div data-p="peers"></div>
+    <section data-screen="invite" hidden>
+      <button class="link-btn" type="button" data-act="invite">
+        Create invitation
+      </button>
     </section>
-    <section data-screen="join" hidden>
+    <section data-screen="choose" hidden>
       <div data-p="offer"></div>
       <label>
-        Invitation link or QR text
-        <textarea data-p="text" rows="3" spellcheck="false"
-          autocomplete="off"></textarea>
+        Invitation link or code
+        <input type="text" data-p="text" spellcheck="false"
+          autocomplete="off" aria-describedby="profile-link-note" />
       </label>
-      <label>
-        Code from the other device
-        <input data-p="code" inputmode="numeric" autocomplete="off"
-          maxlength="9" />
-      </label>
-      <p data-p="where" class="hint"></p>
-      <fieldset class="pairing-policy">
-        <legend>Data on this device</legend>
-        <label>
-          <input type="radio" name="policy" value="merge" disabled />
-          Merge eligible personal data
-        </label>
-        <label>
-          <input type="radio" name="policy" value="replace" checked />
-          Replace the active account and keep the previous data on this device
-        </label>
-        <p data-p="merge-summary" class="hint" hidden></p>
-      </fieldset>
+      <p id="profile-link-note" data-p="where" class="hint"></p>
       <video data-p="video" playsinline muted hidden></video>
-      <div class="watch-actions">
-        <button class="link-btn" type="button" data-act="scan" hidden>
-          Scan QR code
+      <div class="watch-actions pairing-input-actions">
+        <button class="link-btn" type="button" data-act="scan">
+          Use camera
         </button>
-        <button class="link-btn confirm-action" type="button"
-          data-act="join">Join</button>
+        <button class="link-btn" type="button" data-act="photo">
+          Import photo
+        </button>
+        <input type="file" data-p="photo" accept="image/*" hidden />
+        <button class="link-btn" type="button" data-act="join" disabled>
+          Link
+        </button>
       </div>
     </section>
     <section data-screen="flow" hidden></section>
-    <div class="watch-actions" data-p="footer">
-      <button class="link-btn" type="button" data-act="cancel" hidden>
-        Cancel pairing
-      </button>
-      <button class="link-btn" type="button" data-act="dismiss" hidden>
-        Close
-      </button>
-    </div>
-  </dialog>
+    <section class="pairing-nearby" data-p="nearby" hidden>
+      <h5>Nearby devices</h5>
+      <div class="watch-actions" data-p="peers"></div>
+    </section>
+  </section>
 `;
 
 const Element = globalThis.HTMLElement ?? class {};
 
-class PairingDialog extends Element {
-  #dialog = null;
+const verification = (input) => {
+  const value = input.value.replace(/\s/g, '').toLowerCase();
+  if (input.dataset.fingerprint === 'true' && isDeviceId(value)) {
+    return { fingerprint: value };
+  }
+  return /^\d+$/.test(value) && value.length === SAS_DIGITS
+    ? { sas: value }
+    : null;
+};
+
+class PairingPanel extends Element {
+  #mounted = false;
   #mode = 'link';
   #view = null;
   #key = '';
@@ -91,27 +75,34 @@ class PairingDialog extends Element {
   #expires = 0;
 
   connectedCallback() {
-    if (!this.#dialog) {
+    if (!this.#mounted) {
       this.innerHTML = markup;
-      this.#dialog = this.querySelector('dialog');
-      this.#dialog.addEventListener('close', () => this.#closed());
+      this.#mounted = true;
     }
     this.addEventListener('click', this.#click);
     this.addEventListener('input', this.#input);
+    this.#data('photo').addEventListener('change', this.#photoChanged);
+    this.addEventListener('keydown', this.#keydown);
     const scan = this.#part('[data-act="scan"]');
-    scan.hidden = !canScan();
+    scan.disabled = !canScan();
   }
 
   disconnectedCallback() {
     this.#stopScan();
     clearInterval(this.#timer);
     this.#timer = null;
+    this.#data('photo').removeEventListener('change', this.#photoChanged);
     this.removeEventListener('click', this.#click);
     this.removeEventListener('input', this.#input);
+    this.removeEventListener('keydown', this.#keydown);
   }
 
   get isOpen() {
-    return this.#dialog?.open === true;
+    return !this.hidden;
+  }
+
+  get mode() {
+    return this.#mode;
   }
 
   #part(selector) {
@@ -125,25 +116,34 @@ class PairingDialog extends Element {
   open(mode, text = '') {
     this.#mode = mode;
     this.#key = '';
-    this.#data('title').textContent = TITLES[mode];
+    this.#data('title').textContent =
+      mode === 'join' ? 'Use an invitation' : 'Link a device';
     this.#data('text').value = text;
-    this.#data('code').value = '';
+    this.message = '';
     this.#paintWhere();
-    if (!this.#dialog.open) this.#dialog.showModal();
+    this.hidden = false;
     this.paint();
+    emit(this, 'xxii-pairing-toggle', { open: true, mode });
+    requestAnimationFrame(() => {
+      if (!this.isOpen) return;
+      const first = mode === 'join' ? '[data-p="text"]' : '[data-act="close"]';
+      const target = this.#part(first);
+      if (target.getClientRects().length) target.focus();
+      else this.#part('[data-act="close"]').focus();
+    });
     this.#timer ??= setInterval(() => this.#tick(), 1000);
   }
 
   close() {
-    if (this.#dialog?.open) this.#dialog.close();
-  }
-
-  #closed() {
-    if (this.#dialog.open) return;
+    if (!this.isOpen) return;
+    this.hidden = true;
+    this.#data('text').value = '';
+    this.#part('[data-screen="flow"]').replaceChildren();
     this.#stopScan();
     clearInterval(this.#timer);
     this.#timer = null;
-    emit(this, 'xxii-pairing-close', this.#view?.flow ?? null);
+    emit(this, 'xxii-pairing-toggle', { open: false, mode: this.#mode });
+    emit(this, 'xxii-pairing-close');
   }
 
   set view(view) {
@@ -155,21 +155,6 @@ class PairingDialog extends Element {
     const node = this.#data('message');
     node.textContent = text;
     node.hidden = text === '';
-  }
-
-  set mergePreview(counts) {
-    const merge = this.#part('input[name="policy"][value="merge"]');
-    const summary = this.#data('merge-summary');
-    const items = mergeSummary(counts);
-    merge.disabled = items === '';
-    if (merge.disabled && merge.checked) {
-      this.#part('input[name="policy"][value="replace"]').checked = true;
-    }
-    summary.hidden = counts === null;
-    summary.textContent =
-      items === ''
-        ? 'No eligible personal data to merge on this device.'
-        : `Eligible for review: ${items}.`;
   }
 
   set mergeStatus(status) {
@@ -186,11 +171,6 @@ class PairingDialog extends Element {
     }
   }
 
-  #buttons(cancel, dismiss) {
-    this.#part('[data-act="cancel"]').hidden = !cancel;
-    this.#part('[data-act="dismiss"]').hidden = !dismiss;
-  }
-
   paint() {
     const flow = this.#view?.flow ?? null;
     if (flow === null) {
@@ -203,20 +183,21 @@ class PairingDialog extends Element {
 
   #paintIdle() {
     this.#key = '';
-    const isLink = this.#mode === 'link';
-    this.#show(isLink ? 'choose' : 'join');
-    this.#buttons(false, false);
-    if (isLink) this.#paintPeers();
-    else this.#paintOffer();
+    const receiving = this.#mode === 'join';
+    this.#show(receiving ? 'choose' : 'invite');
+    this.#paintPeers(!receiving);
+    this.#paintOffer();
+    this.#paintWhere();
   }
 
-  #paintPeers() {
+  #paintPeers(visible) {
     const peers = this.#view?.peers ?? [];
     const box = this.#data('peers');
+    this.#data('nearby').hidden = !visible || peers.length === 0;
+    if (!visible) return;
     const nodes = [];
-    if (peers.length > 0) nodes.push(element('h3', '', 'Link directly'));
     for (const peer of peers) {
-      const label = `${peer.name || 'Device'} ${peer.fingerprint[0]}`;
+      const label = `${peer.name || 'Device'} · ${peer.deviceId.slice(0, 8)}…`;
       const node = element('button', 'link-btn', label);
       node.type = 'button';
       node.dataset.act = 'invite-mesh';
@@ -233,15 +214,12 @@ class PairingDialog extends Element {
       box.replaceChildren();
       return;
     }
-    const text = `Device ${offer.from.slice(0, 8)} invites you. Join it?`;
-    const accept = element('button', 'link-btn confirm-action', 'Join');
+    const text = `Invitation from ${offer.from.slice(0, 8)}…`;
+    const accept = element('button', 'link-btn', 'Accept');
     accept.type = 'button';
     accept.dataset.act = 'accept';
-    const decline = element('button', 'link-btn', 'Decline');
-    decline.type = 'button';
-    decline.dataset.act = 'decline';
     const row = element('div', 'watch-actions');
-    row.append(accept, decline);
+    row.append(accept);
     box.replaceChildren(element('p', '', text), row);
   }
 
@@ -258,15 +236,12 @@ class PairingDialog extends Element {
         review: buildReview,
         done: buildDone,
       };
-      box.replaceChildren(builders[screen](flow));
+      box.replaceChildren(builders[screen](flow, this.#mode));
     }
-    const isDone = screen === 'done' && flow.status !== 'created';
-    const isOpen = !['ready', 'cancelled', 'expired', 'failed'].includes(
-      flow.status,
-    );
-    this.#buttons(isOpen, !isOpen || isDone);
-    if (flow.status === 'failed') this.message = errorText(flow.error);
-    else this.message = '';
+    const canSwitch =
+      this.#mode === 'link' && screen === 'wait' && flow.transport === 'server';
+    this.#paintPeers(canSwitch);
+    this.message = '';
   }
 
   #tick() {
@@ -280,33 +255,37 @@ class PairingDialog extends Element {
     const found = inspectText(value, origin);
     const where = this.#data('where');
     const join = this.#part('[data-act="join"]');
-    const hasCode = this.#data('code').value.trim() !== '';
     let note = '';
-    let isBlocked = false;
+    let isBlocked = found.kind === 'empty';
     if (found.kind === 'invite') {
       note = `Invitation for ${found.origin}`;
       isBlocked = !found.isHere;
       if (isBlocked) note = WRONG_ORIGIN;
     } else if (found.kind === 'invalid') {
       note = errorText(found.code);
-      isBlocked = !hasCode;
+      isBlocked = true;
     }
     where.textContent = note;
+    where.hidden = note === '';
     join.disabled = isBlocked;
-  }
-
-  #policy() {
-    const checked = this.querySelector('input[name="policy"]:checked');
-    return checked?.value ?? 'replace';
   }
 
   #input = ({ target }) => {
     const part = target.dataset?.p;
-    if (part === 'text' || part === 'code') this.#paintWhere();
+    if (part === 'text') this.#paintWhere();
     if (part !== 'sas') return;
-    const digits = target.value.replace(/\D/g, '');
     const approve = this.#part('[data-act="approve"]');
-    if (approve) approve.disabled = digits.length !== SAS_DIGITS;
+    if (approve) approve.disabled = verification(target) === null;
+  };
+
+  #keydown = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.close();
+    } else if (event.key === 'Enter' && event.target === this.#data('text')) {
+      this.#part('[data-act="join"]').click();
+    }
   };
 
   async #scanStart() {
@@ -315,63 +294,91 @@ class PairingDialog extends Element {
     this.#scan = scan;
     const video = this.#data('video');
     video.hidden = false;
+    this.#part('[data-act="scan"]').textContent = 'Stop camera';
+    this.message = '';
     try {
-      const found = (text) => {
-        this.#stopScan();
-        this.#data('text').value = text;
-        this.#paintWhere();
-      };
-      await startScan(video, found, scan.signal);
+      await startScan(video, this.#fillText, scan.signal);
     } catch {
       if (scan.signal.aborted) return;
       this.#stopScan();
-      this.message = 'The camera is not available. Paste the link instead.';
+      this.message = 'Camera unavailable. Import a photo or paste the link.';
     }
   }
+
+  #fillText = (text) => {
+    this.#stopScan();
+    this.#data('text').value = text;
+    this.message = '';
+    this.#paintWhere();
+  };
+
+  #photoChanged = async ({ target }) => {
+    const file = target.files[0];
+    target.value = '';
+    if (!file) return;
+    this.#stopScan();
+    const scan = new AbortController();
+    this.#scan = scan;
+    this.message = 'Reading invitation…';
+    try {
+      const text = await scanPhoto(file);
+      if (scan.signal.aborted) return;
+      if (text) this.#fillText(text);
+      else this.message = 'No invitation QR code found in the photo.';
+    } catch (error) {
+      if (scan.signal.aborted) return;
+      this.message =
+        error.message === 'photo/too-large'
+          ? 'Choose a photo under 20 MB.'
+          : 'Could not read the photo.';
+    } finally {
+      if (this.#scan === scan) this.#stopScan();
+    }
+  };
 
   #stopScan() {
     this.#scan?.abort();
     this.#scan = null;
     const video = this.#data('video');
     if (video) video.hidden = true;
+    const button = this.#part('[data-act="scan"]');
+    if (button) button.textContent = 'Use camera';
   }
 
   #click = ({ target }) => {
     const control = target.closest?.('[data-act]');
     if (!control) return;
     const { act } = control.dataset;
-    if (act === 'scan') return void this.#scanStart();
+    if (act === 'scan') {
+      if (!this.#data('video').hidden) return void this.#stopScan();
+      return void this.#scanStart();
+    }
+    if (act === 'photo') return void this.#data('photo').click();
     if (act === 'close') return void this.close();
     const detail = this.#detail(act, control);
     if (detail !== null) emit(this, `xxii-pairing-${act}`, detail);
   };
 
   #detail(act, control) {
-    if (act.startsWith('invite-')) {
-      const method = act.slice('invite-'.length);
+    if (act === 'invite-mesh') {
       const device = control.dataset.device ?? '';
-      if (method === 'mesh') {
-        return { method: 'code', transport: 'mesh', device };
-      }
-      return { method };
+      return { method: 'code', transport: 'mesh', device };
     }
     if (act === 'join') {
       const text = this.#data('text').value.trim();
-      const code = this.#data('code').value.trim();
-      return { text, code, policy: this.#policy() };
+      return { text };
     }
-    if (act === 'accept') return { policy: this.#policy() };
     if (act === 'approve') {
-      const input = this.#data('sas');
-      const sas = input.value.replace(/\D/g, '');
-      return { rev: Number(control.dataset.rev), sas };
+      const proof = verification(this.#data('sas'));
+      return proof ? { rev: Number(control.dataset.rev), ...proof } : null;
     }
     if (act === 'copy-link') return { text: this.#data('link').value };
+    if (act === 'copy-code') return { text: control.dataset.text };
     if (act === 'copy-print') return { text: control.dataset.text };
     return {};
   }
 }
 
 if (globalThis.customElements) {
-  globalThis.customElements.define('xxii-pairing', PairingDialog);
+  globalThis.customElements.define('xxii-pairing', PairingPanel);
 }

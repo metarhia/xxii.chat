@@ -7,16 +7,19 @@ interface DevicesNotice {
 }
 
 interface RecoveryFlow {
-  step: 'show' | 'done';
+  step: 'show';
   package: string;
-  fingerprint: string;
   saved?: boolean;
+  busy?: boolean;
 }
 
 interface SettingsDevices extends HTMLElement {
-  set model(value: DevicesModel | null);
-  set events(value: DeviceEvent[]);
-  set flow(value: RecoveryFlow | null);
+  update(
+    model: DevicesModel | null,
+    events: DeviceEvent[],
+    drafts: unknown[],
+    flow: RecoveryFlow | null,
+  ): void;
   set notice(value: DevicesNotice | null);
   readonly isEditing: boolean;
   paint(): void;

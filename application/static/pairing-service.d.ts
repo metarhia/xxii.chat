@@ -55,6 +55,7 @@ interface PairingApi {
     transport?: 'server' | 'mesh';
     device?: string;
     ttl?: number;
+    withCode?: boolean;
   }): Promise<LinkView>;
   join(args: {
     text?: string;

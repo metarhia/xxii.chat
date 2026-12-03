@@ -135,7 +135,7 @@ interface ActiveDirect {
   files: unknown;
   state: StateFiles;
   peers: MembershipCache;
-  table: Map<string, { conversation: string; peerId: string; state: string }>;
+  table: Map<string, { conversation: string; personId: string; state: string }>;
   sessions: Map<string, DirectSession>;
   last: string;
   release: () => void;
@@ -151,7 +151,7 @@ interface DirectService {
   blocksChanged(): Promise<void>;
   reconnected(): Promise<void>;
   syncConversations(): Promise<number>;
-  present(peerId: string, client: AdmissionClient): Promise<boolean>;
+  present(personId: string, client: AdmissionClient): Promise<boolean>;
   devices(list: string[]): Promise<void>;
   frame(deviceId: string, text: string): Promise<boolean>;
   state(): DirectView;

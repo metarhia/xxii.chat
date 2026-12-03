@@ -23,6 +23,7 @@ declare function alignmentOf(version: number): number[];
 declare function remainder(data: ArrayLike<number>, degree: number): Uint8Array;
 declare function penaltyOf(dark: ArrayLike<ArrayLike<number>>): number;
 declare function encodeQr(text: string, options?: QrOptions): QrCode;
+declare function decodeQr(rows: Uint8Array[]): string | null;
 declare function qrSvg(qr: QrCode, options?: SvgOptions): string;
 
 export {
@@ -34,5 +35,6 @@ export {
   remainder,
   penaltyOf,
   encodeQr,
+  decodeQr,
   qrSvg,
 };

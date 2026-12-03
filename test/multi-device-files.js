@@ -156,7 +156,6 @@ const link = async (a, b, before) => {
   await admin.wait(READY, 60000);
   await admin.wait(PERSONAL_READY, 60000);
   await admin.run(`app.openPairing('link'); return true;`);
-  await admin.run(click('[data-act="invite-link"]'));
   await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
     ?.value.includes('#pair=');`);
   const text = await admin.run(
@@ -165,9 +164,6 @@ const link = async (a, b, before) => {
   const joiner = await b.open(text);
   await joiner.wait(READY, 60000);
   await joiner.wait(`return ${DIALOG}?.isOpen === true;`);
-  await joiner.run(`
-    ${DIALOG}.querySelector('input[value="replace"]').click();
-    return true;`);
   await joiner.run(click('[data-act="join"]'));
   await approve(joiner, admin);
   await approve(admin, joiner);

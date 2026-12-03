@@ -4,52 +4,32 @@ import { isTerminal } from './pairing.js';
 
 const EMPTY = { flow: null, incoming: null, peers: [] };
 
-const METHODS = new Map([
-  ['invite-qr', 'invite'],
-  ['invite-link', 'invite'],
-  ['invite-code', 'invite'],
-  ['invite-mesh', 'invite'],
-  ['join', 'join'],
-  ['accept', 'acceptOffer'],
-  ['decline', 'declineOffer'],
-  ['approve', 'approve'],
-  ['cancel', 'cancel'],
-  ['dismiss', 'dismiss'],
-]);
-
 const createPairingController = ({
   api,
   copy,
   addresses = () => undefined,
-  doc = document,
+  panel,
+  reveal,
 }) => {
-  const dialog = doc.createElement('xxii-pairing');
-  doc.body.append(dialog);
   let current = EMPTY;
-  let preview = 0;
+  let opening = 0;
+  let pending = Promise.resolve();
 
-  const showPreview = async () => {
-    const token = ++preview;
-    dialog.mergePreview = null;
-    try {
-      const counts = await api.mergePreview?.({ addresses: addresses() });
-      if (token === preview) dialog.mergePreview = counts ?? null;
-    } catch (error) {
-      if (token === preview && error?.message === 'pairing/merge-size') {
-        dialog.message = errorText(error.message);
-      }
-    }
+  const enqueue = (task) => {
+    const next = pending.then(task);
+    pending = next.catch(() => {});
+    return next;
   };
 
   const showMerge = (status) => {
-    dialog.mergeStatus = status;
+    panel.mergeStatus = status;
     const { flow } = current;
     if (
       flow?.role === 'join' &&
       flow.policy === 'merge' &&
       flow.status === 'ready'
     ) {
-      dialog.view = { ...current, flow: { ...flow, mergeStatus: status } };
+      panel.view = { ...current, flow: { ...flow, mergeStatus: status } };
     }
   };
 
@@ -63,58 +43,118 @@ const createPairingController = ({
 
   const show = (next) => {
     const view = next ?? EMPTY;
+    const offer = view.incoming;
+    const isNewOffer = offer !== null && offer.id !== current.incoming?.id;
     current = view;
-    dialog.view = view;
-    if (view.incoming !== null && !dialog.isOpen) {
-      dialog.open('join');
-      showPreview();
+    panel.view = view;
+    if (isNewOffer && !panel.isOpen) {
+      reveal();
+      panel.open('join');
     }
-    if (dialog.isOpen) refreshMerge(view);
+    if (panel.isOpen) refreshMerge(view);
   };
 
   const call = async (method, args) => {
     try {
-      dialog.message = '';
-      const joining =
-        ['join', 'acceptOffer'].includes(method) && args?.policy === 'merge';
+      panel.message = method === 'invite' ? 'Creating invitation…' : '';
       const approving =
         method === 'approve' &&
         current.flow?.role === 'join' &&
         current.flow?.policy === 'merge';
-      const input =
-        joining || approving ? { ...args, addresses: addresses() } : args;
+      const input = approving ? { ...args, addresses: addresses() } : args;
       show(await api[method](input));
     } catch (error) {
-      dialog.message = errorText(error?.message ?? 'pairing/error');
+      panel.message = errorText(error?.message ?? 'pairing/error');
     }
+  };
+
+  const join = async (method, detail, token) => {
+    if (token !== opening) return;
+    try {
+      const source = addresses();
+      const counts = await api.mergePreview?.({ addresses: source });
+      if (token !== opening) return;
+      const hasData = Object.values(counts ?? {}).some((count) => count > 0);
+      const policy = hasData ? 'merge' : 'replace';
+      await call(method, { ...detail, policy, addresses: source });
+    } catch (error) {
+      if (token === opening) {
+        panel.message = errorText(error?.message ?? 'pairing/error');
+      }
+    }
+  };
+
+  const finish = async () => {
+    if (current.incoming) await call('declineOffer');
+    const done = () => {
+      const status = current.flow?.status;
+      return status === 'ready' || isTerminal(status);
+    };
+    if (current.flow && !done()) await call('cancel');
+    if (done()) await call('dismiss');
   };
 
   api.on('state', show);
   api.on('merge', () => refreshMerge());
 
-  for (const [act, method] of METHODS) {
-    dialog.addEventListener(`xxii-pairing-${act}`, ({ detail }) => {
-      call(method, detail);
-    });
-  }
+  const requestJoin =
+    (method) =>
+    ({ detail }) => {
+      const token = opening;
+      enqueue(() => join(method, detail, token));
+    };
+  panel.addEventListener('xxii-pairing-join', requestJoin('join'));
+  panel.addEventListener('xxii-pairing-accept', requestJoin('acceptOffer'));
+  panel.addEventListener('xxii-pairing-approve', ({ detail }) => {
+    enqueue(() => call('approve', detail));
+  });
   const copyText = ({ detail }) => copy(detail.text, 'Copied');
-  dialog.addEventListener('xxii-pairing-copy-link', copyText);
-  dialog.addEventListener('xxii-pairing-copy-print', copyText);
-
-  dialog.addEventListener('xxii-pairing-close', ({ detail }) => {
-    const status = detail?.status;
-    if (status === 'ready' || isTerminal(status)) call('dismiss');
+  panel.addEventListener('xxii-pairing-copy-link', copyText);
+  panel.addEventListener('xxii-pairing-copy-code', copyText);
+  panel.addEventListener('xxii-pairing-copy-print', copyText);
+  panel.addEventListener('xxii-pairing-invite-mesh', ({ detail }) => {
+    const token = opening;
+    enqueue(async () => {
+      if (token !== opening) return;
+      await finish();
+      if (token === opening) await call('invite', detail);
+    });
   });
 
-  const open = async (mode, text = '') => {
-    try {
-      show(await api.state());
-    } catch {
-      show(EMPTY);
+  const invite = async (token) => {
+    if (token !== opening) return;
+    const { flow } = current;
+    if (flow?.status === 'ready' || isTerminal(flow?.status)) {
+      await call('dismiss');
     }
-    dialog.open(mode, text);
-    refreshMerge();
-    if (mode === 'join') showPreview();
+    if (token !== opening || current.flow) return;
+    await call('invite', { method: 'link', withCode: true });
+  };
+
+  panel.addEventListener('xxii-pairing-invite', () => {
+    const token = opening;
+    enqueue(() => invite(token));
+  });
+
+  panel.addEventListener('xxii-pairing-close', () => {
+    opening++;
+    enqueue(finish);
+  });
+
+  const open = (mode, text = '') => {
+    if (panel.isOpen) panel.close();
+    reveal();
+    panel.open(mode, text);
+    const token = ++opening;
+    return enqueue(async () => {
+      if (token !== opening) return;
+      try {
+        show(await api.state());
+      } catch {
+        show(EMPTY);
+      }
+      if (mode === 'link') await invite(token);
+    });
   };
 
   return { open };

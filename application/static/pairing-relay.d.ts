@@ -1,5 +1,6 @@
 interface RelayEvent {
   id: string;
+  method?: string;
   seq?: number;
   text?: string;
   reason?: string;
@@ -10,6 +11,7 @@ interface RelayCalls {
     id: string;
     method: string;
     ttl?: number;
+    withCode?: boolean;
   }): Promise<{ id: string; method: string; code: string | null; ttl: number }>;
   join(args: {
     id?: string;

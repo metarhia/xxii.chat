@@ -64,6 +64,8 @@ const ICONS = {
   search: {
     paths: ['M6.8 1.8a5 5 0 1 0 0 10 5 5 0 0 0 0-10z', 'M10.4 10.4l4 4'],
   },
+  plus: { paths: ['M8 2.5v11M2.5 8h11'] },
+  copy: { paths: ['M5.5 5.5h8.5v8.5H5.5z', 'M2 10.5V2h8.5'] },
   more: {
     fills: [
       'M3.5 6.8a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z',
@@ -159,9 +161,6 @@ const ICONS = {
   },
   close: { paths: ['m4 4 8 8m0-8-8 8'] },
   download: { paths: ['M8 2v8.5M4.5 7.2 8 10.7l3.5-3.5M2.5 13.5h11'] },
-  save: {
-    paths: ['M2.5 2.5h9l2 2v9h-11z', 'M5 2.5v3.5h5V2.5M5 13.5V9h6v4.5'],
-  },
   delete: {
     paths: [
       'M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4',

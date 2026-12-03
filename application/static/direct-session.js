@@ -42,7 +42,8 @@ const MAX_STATES = 256;
 const BATCH_MS = 40;
 
 const createDirectSession = async (options) => {
-  const { conversation, peerId, userId, deviceId, runtime, keyring } = options;
+  const { conversation, personId, userId, deviceId, runtime, keyring } =
+    options;
   const { files, replica, members, peers, validate, transport } = options;
   const {
     isStarter = () => false,
@@ -56,15 +57,15 @@ const createDirectSession = async (options) => {
   const queue = await createEnvelopeQueue(state);
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  const session = { scope, conversation, peerId, queue, signal, sync: null };
-  const peerMembers = async () => peers.get(peerId);
+  const session = { scope, conversation, personId, queue, signal, sync: null };
+  const peerMembers = async () => peers.get(personId);
   const resolve = async (id) => {
     if (id === userId) return members();
-    return id === peerId ? peerMembers() : null;
+    return id === personId ? peerMembers() : null;
   };
   const authorities = new Map([
     [userId, createCertification({ members })],
-    [peerId, createCertification({ members: peerMembers })],
+    [personId, createCertification({ members: peerMembers })],
   ]);
   const certified = (header, digest) =>
     authorities.get(header.userId)?.certified(header, digest) ?? false;
@@ -97,7 +98,7 @@ const createDirectSession = async (options) => {
     limited: held.limited === true,
   };
   const saveFlags = createWriter(() => state.write('blocked', flags));
-  const effective = () => flags.blocked || isBlocked(peerId);
+  const effective = () => flags.blocked || isBlocked(personId);
   let lastBlocked = effective();
   let isClosed = false;
   let sending = null;
@@ -282,7 +283,7 @@ const createDirectSession = async (options) => {
   const checked = (input) =>
     input.delta.entity === SETS ? checkpoint(input) : authoredRecord(input);
   const gated = async (input) => {
-    const isPeer = input.header.userId === peerId;
+    const isPeer = input.header.userId === personId;
     if (isPeer && effective() && input.delta.entity !== SETS) return 'blocked';
     return checked(input);
   };
@@ -341,7 +342,7 @@ const createDirectSession = async (options) => {
 
   const exchangePeer = async () => {
     if (transport.history === undefined) return;
-    const history = (args) => transport.history({ ...args, user: peerId });
+    const history = (args) => transport.history({ ...args, user: personId });
     try {
       await peerSync.exchange({ history }, false);
     } catch (error) {

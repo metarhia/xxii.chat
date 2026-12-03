@@ -160,9 +160,9 @@ sync. Terminal-like UI follows the
   Images show previews sized before loading and open in a viewer with
   arrows and swipe.
 - **Shared media** in the chat's top-bar menu lists media, files and links
-  from that conversation. Use **Save message** in a message's menu to
-  bookmark it, or open **Collections > Saved Messages** to write a private
-  note. Bookmarks and notes are kept in this browser.
+  from that conversation. Use **Bookmark** in a message's menu, or open
+  **Collections > Saved Messages** to write a private note. Bookmarks and
+  notes are kept in this browser.
 - Use the microphone or circle in the composer to record a voice or video
   message up to 60 seconds. Use the same button again to stop and attach the
   recording. Use **×** to remove it before sending. Voice messages play
@@ -206,7 +206,8 @@ sync. Terminal-like UI follows the
 - Nick shared between tabs, members list, and activity log
 - The profile row at the bottom of the sidebar shows the avatar, nick, and
   connection status. The Recordings button turns red during a recording.
-  Set or remove a profile photo in Settings > Profile. Once you set a nick,
+  In Settings > Profile, hover over the avatar to choose or remove a photo.
+  On touchscreens the controls stay visible. Once you set a nick,
   other peers see the photo in their contacts and members lists.
   The version appears below the Settings gear. Hover over the connection
   status for the mesh role and peer count. The installed desktop app
@@ -222,8 +223,8 @@ sync. Terminal-like UI follows the
   the sidebar returns to the chat with its draft): while settings are open
   the sidebar shows the section list under `‹ Settings` instead of contacts,
   feeds, chats, and collections (a hidden sidebar shows for that time), and the
-  center shows the section. Sections: Profile (nick, title for lower thirds,
-  peer id), Appearance, Notifications, Audio & video, Network, Recordings
+  center shows the section. Sections: Profile (nickname, conference title,
+  Person ID), Appearance, Notifications, Audio & video, Network, Recordings
   defaults, Streaming destinations, Storage, Keyboard shortcuts, and About
   (version, update, install, connection, diagnostics log). Opening a chat
   with `Ctrl+K` closes settings. On a phone the list is the sidebar sheet
@@ -248,16 +249,16 @@ sync. Terminal-like UI follows the
   xxii.chat tab is visible, only for messages that arrive while the app is
   open, once per message even with several tabs; a click focuses a tab and
   opens the message
-- Storage (Settings > Storage): browser storage used and available, split
-  into messages, files, recordings, and the app (counted while the section
-  is open), and a switch that asks the browser to keep this site's data when
-  space is low. The danger zone has three actions, each behind a dialog that
-  says what is lost and what stays: `clear` empties the local messages and
-  files (they come back from the server and online peers), `delete` removes
-  every recording from browser storage (exported copies stay; not
+- Settings > Storage measures this site's local files in OPFS and shows the
+  browser's estimate of available space. A switch asks the browser to keep
+  this site's data when space is low. The danger zone has three actions,
+  each behind a confirmation dialog. The `clear` action empties local
+  messages and files (they come back from the server and online peers).
+  The `delete` action removes every recording from browser storage
+  (exported copies stay; not
   available while a recording runs), and `reset` returns the settings of
   this browser to their defaults in every open tab while keeping the nick,
-  peer id, drafts, read marks, sidebar pins, and streaming destinations
+  Person ID, drafts, read marks, sidebar pins, and streaming destinations
 - Recordings screen in the main area (profile row button, the `Recordings`
   command, the call's `more` menu, or Settings > Recordings): a grid of cards
   with poster, title, one line with the chat, date, and size, icon actions,
@@ -655,11 +656,14 @@ contact or linked device on a different node, connect to its known endpoint
 using the exact verified device ID. This signaling link does not change the
 storage uplink.
 
-In **Settings → Linked devices**, use **Full** for normal file caching or
-**Lightweight** to retain media on demand. **Local** pauses personal sync.
+In **Settings → Profile → Linked devices**, choose **Link** to show a QR code,
+invitation link, and short code. Open **Use an invitation** on the other device
+to enter a link or code or scan the QR. Linking merges eligible personal data
+automatically after device verification. Under **Sync and storage**, use
+**Full** for normal file caching or **Lightweight** to retain media on demand.
+**Local** pauses personal sync.
 Membership permissions and administrative authority come from the signed
-membership chain. Set up a fresh beta installation and use **Linked devices**
-to join an existing beta account.
+membership chain.
 
 The tab holding the `xxii:mesh` lock announces its authenticated device ID and
 handles WebRTC links. Private file transfer uses protected manifests and
@@ -670,15 +674,16 @@ scope through a reference to its finalized local bytes.
 
 The default node offers `!general`. Creating a channel also selects it on
 the creating installation. This requires either an approved resource scope
-or a device listed in `XXII_HOSTING_OPERATORS`. Operators can create new
+or a device listed as a hosting operator. Operators can create new
 channels and enable or disable hosting for specific channels. `XXII_HOSTED`
 accepts comma-separated scopes such as `hosted:chat:general` or
 `hosted:feed:news`.
 
 To create chats and feeds on your local node, copy the full Device ID under
-**Settings → Profile → Device ID**. Restart the node with that ID in
-`XXII_HOSTING_OPERATORS`, keeping the same ports, URL and data directory.
-Use commas to list multiple device IDs. Each linked device has its own ID.
+**Settings → Profile → Device ID** and add it to `operatorDeviceIds` in
+`application/config/hosting.js`. Each linked device has its own ID. Restart
+the node with the same ports, URL and data directory. When the list is empty,
+the node reads `XXII_HOSTING_OPERATORS` for existing deployments.
 
 A parent admits a child from its `XXII_NODE_PEERS` configuration. It maps
 exact HTTPS origins to objects with a `token` and an array of permitted

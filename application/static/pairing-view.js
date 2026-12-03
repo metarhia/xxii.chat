@@ -105,10 +105,13 @@ const targetOf = (args, origin, t) => {
   return { code, target: codeTarget({ origin }) };
 };
 
-const materialOf = (invite, code) => ({
-  qr: invite.method === 'qr' ? encodeInvitation(invite) : null,
-  link: invite.method === 'link' ? invitationLink(invite) : null,
-  code: code === null ? null : formatCode(code),
-});
+const materialOf = (invite, code) => {
+  const link = invite.method === 'link' ? invitationLink(invite) : null;
+  return {
+    qr: invite.method === 'qr' ? encodeInvitation(invite) : link,
+    link,
+    code: code === null ? null : formatCode(code),
+  };
+};
 
 export { coded, isDone, flowView, offerText, readOffer, targetOf, materialOf };

@@ -9,8 +9,7 @@ import {
 } from './devices-view.js';
 import { advance, loadSeen, saveSeen, dismissAll } from './devices-events.js';
 import { MAX_SIZE } from './account-recovery.js';
-import { openCollection } from './collection-dialog.js';
-import { button, element } from './view.js';
+import { element } from './view.js';
 import { preferencesFor } from './preferences.js';
 
 const POLL_MS = 10000;
@@ -31,9 +30,9 @@ const ERRORS = new Map([
   ['device/unknown', 'That device is not a member any more.'],
   ['transfer/head-moved', 'The device list changed. Start again.'],
   ['transfer/perms', 'That device cannot manage the account.'],
-  ['package/checksum', 'The package has a typing mistake.'],
-  ['package/length', 'The package is incomplete.'],
-  ['package/label', 'This is not a recovery package.'],
+  ['package/checksum', 'Check the spelling of the recovery secret.'],
+  ['package/length', 'The recovery secret is incomplete.'],
+  ['package/label', 'Enter a recovery secret beginning with XXII-RC1.'],
   ['store/conflict', 'The device list has a conflict. Recover first.'],
   ['recovery/admin-required', 'Only the managing device can reapply it.'],
   ['recovery/unconfirmed', 'Confirm the reapply first.'],
@@ -53,9 +52,11 @@ const createDevicesController = (options) => {
   const { now = Date.now } = options;
   const drafts = options.drafts ?? { list: () => [], resolve: () => false };
   let page = null;
+  let profile = null;
   let model = null;
   let seen = loadSeen(storage);
   let flow = null;
+  let preparingRecovery = false;
   let running = null;
   let again = false;
   let isStarted = false;
@@ -64,10 +65,9 @@ const createDevicesController = (options) => {
 
   const paint = () => {
     if (page === null) return;
-    page.model = model;
-    page.events = seen.events;
-    page.drafts = drafts.list();
-    page.flow = flow;
+    page.update(model, seen.events, drafts.list(), flow);
+    const own = model?.devices?.find((device) => device.isThis) ?? null;
+    profile?.paintDeviceName(own);
   };
 
   const paintDrafts = () => {
@@ -144,7 +144,9 @@ const createDevicesController = (options) => {
     const input = await gather();
     if (await settleTransfer(input)) return run();
     observe(input);
-    model = buildDevicesModel(input);
+    const next = buildDevicesModel(input);
+    if (model?.userId !== next.userId) flow = null;
+    model = next;
     paint();
     return model;
   };
@@ -218,11 +220,7 @@ const createDevicesController = (options) => {
       try {
         const found = await api.devices.heldInspect({ id, scope });
         if (found.ok === false) throw Object.assign(new Error(), found);
-        await ask({
-          title: 'Held record',
-          lines: heldLines(found),
-          action: 'Close',
-        });
+        if (page) page.heldDetail = { id, lines: heldLines(found) };
       } catch (error) {
         say(errorText(error), 'error');
       }
@@ -324,13 +322,18 @@ const createDevicesController = (options) => {
       paint();
     },
     'recovery-start': async () => {
+      if (preparingRecovery || flow !== null) return;
+      preparingRecovery = true;
+      const owner = model?.userId;
       try {
-        const made = await api.devices.recoveryPrepare();
-        flow = { step: 'show', saved: false, ...made };
+        const { package: secret } = await api.devices.recoveryPrepare();
+        if (model?.userId !== owner) return;
+        flow = { step: 'show', saved: false, package: secret };
         paint();
-        say('Write the package down now. It is shown only once.');
       } catch (error) {
         say(errorText(error), 'error');
+      } finally {
+        preparingRecovery = false;
       }
     },
     'recovery-saved': ({ saved: isSaved }) => {
@@ -338,18 +341,24 @@ const createDevicesController = (options) => {
       flow = { ...flow, saved: isSaved };
       paint();
     },
+    'recovery-copy': () => {
+      if (flow?.package) copy(flow.package, 'Recovery secret copied');
+    },
     'recovery-cancel': () => {
       flow = null;
       paint();
     },
     'recovery-register': async () => {
-      if (flow?.saved !== true) return;
+      if (flow?.saved !== true || flow.busy) return;
       const { package: text } = flow;
       const task = () => api.devices.recoveryRegister({ package: text });
-      const done = 'Recovery package registered. Check your saved copy below.';
+      const pending = { ...flow, busy: true };
+      flow = pending;
+      paint();
+      const done = 'Recovery enabled. Download your membership backup.';
       const isDone = await act(task, done);
-      if (!isDone) return;
-      flow = { step: 'done', package: '', fingerprint: '' };
+      if (flow !== pending) return;
+      flow = isDone ? null : { ...pending, busy: false };
       paint();
     },
     'recovery-export': async () => {
@@ -366,55 +375,38 @@ const createDevicesController = (options) => {
         say(errorText(error), 'error');
       }
     },
-    'recovery-restore': async () => {
+    'recovery-restore': async ({ bundle, credential }) => {
+      if (bundle.size > MAX_SIZE) {
+        say('The membership backup is too large.', 'error');
+        return;
+      }
       const own = await identity.identity();
       if (!own) return;
-      openCollection('Recover an account', (body, close) => {
-        const file = element('input');
-        file.type = 'file';
-        file.accept = '.json';
-        file.setAttribute('aria-label', 'Membership backup');
-        const credential = element('input');
-        credential.type = 'password';
-        credential.autocomplete = 'off';
-        credential.setAttribute('aria-label', 'Offline recovery package');
-        const go = button('Recover account', async () => {
-          const selected = file.files[0];
-          if (!selected || selected.size > MAX_SIZE || !credential.value) {
-            return;
-          }
-          const secret = credential.value;
-          credential.value = '';
-          close();
-          const accepted = await ask({
-            title: 'Recover this account here?',
-            lines: [
-              'This device becomes the managing device.',
-              'The devices listed in the backup lose access to future changes.',
-              'Set up a new recovery package after using this one.',
-              'Message history requires the encrypted data and its keys.',
-            ],
-            action: 'Recover',
-          });
-          if (!accepted) return;
-          await act(
-            async () =>
-              api.devices.recoveryRestore({
-                bundle: await selected.text(),
-                credential: secret,
-                expected: own.userId,
-              }),
-            'Account recovered. Set up a new recovery package.',
-          );
-        });
-        body.append(file, credential, go);
-      });
+      const lines = [
+        'This device becomes the manager. Devices in the backup lose access.',
+        'Message history requires its encrypted data and keys.',
+      ];
+      const accepted = await confirmed(
+        'Recover this account?',
+        lines,
+        'Recover',
+      );
+      if (!accepted) return;
+      await act(
+        async () =>
+          api.devices.recoveryRestore({
+            bundle: await bundle.text(),
+            credential,
+            expected: own.userId,
+          }),
+        'Account recovered. Set up a new recovery secret.',
+      );
     },
     'recovery-verify': async ({ package: text }) => {
       try {
         const found = await api.devices.recoveryVerify({ package: text });
-        if (found.isValid) say('The package matches this account.');
-        else say('The package does not match this account.', 'error');
+        if (found.isValid) say('The secret matches this account.');
+        else say('The secret does not match this account.', 'error');
       } catch (error) {
         say(errorText(error), 'error');
       }
@@ -439,12 +431,19 @@ const createDevicesController = (options) => {
     }
     refresh();
     setInterval(() => {
-      if (page?.isConnected && !page.hidden) refresh();
+      if (page?.getClientRects().length) refresh();
     }, POLL_MS);
   };
 
-  const show = (element) => {
+  const renameDevice = async (deviceId, name) => {
+    await api.devices.rename({ deviceId, name });
+    await refresh();
+  };
+
+  const show = (element, settingsProfile) => {
     page = element;
+    profile = settingsProfile;
+    profile.renameDevice = renameDevice;
     bind(element);
     paint();
     refresh();
