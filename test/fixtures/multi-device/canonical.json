@@ -1,0 +1,216 @@
+{
+  "accept": [
+    {
+      "value": {
+        "b": 1,
+        "a": [true, false, null, "x"]
+      }
+    },
+    {
+      "value": {}
+    },
+    {
+      "value": []
+    },
+    {
+      "value": {
+        "name": "say \"hi\" \\ \u0001\u001f"
+      }
+    },
+    {
+      "value": {
+        "name": "é中😀"
+      }
+    },
+    {
+      "value": {
+        "max": 9007199254740991,
+        "zero": 0
+      }
+    },
+    {
+      "value": {
+        "deleted": ""
+      }
+    },
+    {
+      "value": [[[[[[]]]]]]
+    },
+    {
+      "value": {
+        "aB3": {
+          "cD": [
+            {
+              "e": 1
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "reject": [
+    {
+      "text": "{ \"a\":1}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"a\":1} ",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"a\":1,\"a\":2}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"b\":1,\"a\":2}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"a\":1.5}",
+      "error": "canonical/number"
+    },
+    {
+      "text": "{\"a\":1.0}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"a\":1e2}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"a\":-1}",
+      "error": "canonical/number"
+    },
+    {
+      "text": "{\"a\":-0}",
+      "error": "canonical/number"
+    },
+    {
+      "text": "{\"a\":01}",
+      "error": "canonical/syntax"
+    },
+    {
+      "text": "{\"a\":9007199254740992}",
+      "error": "canonical/number"
+    },
+    {
+      "text": "{\"a\":1e999}",
+      "error": "canonical/number"
+    },
+    {
+      "text": "{\"a\":\"\\u00e9\"}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"a\":\"\\n\"}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"a\":\"\\/\"}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"a\":\"\\u001F\"}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "text": "{\"a\":\"\\ud800\"}",
+      "error": "canonical/surrogate"
+    },
+    {
+      "text": "{\"a\":\"é\"}",
+      "error": "canonical/normalization"
+    },
+    {
+      "text": "{\"A\":1}",
+      "error": "canonical/key"
+    },
+    {
+      "text": "{\"a-b\":1}",
+      "error": "canonical/key"
+    },
+    {
+      "text": "{\"__proto__\":1}",
+      "error": "canonical/key"
+    },
+    {
+      "text": "{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":1}",
+      "error": "canonical/key"
+    },
+    {
+      "text": "[[[[[[[]]]]]]]",
+      "error": "canonical/depth"
+    },
+    {
+      "text": "﻿{}",
+      "error": "canonical/syntax"
+    },
+    {
+      "text": "{} x",
+      "error": "canonical/syntax"
+    },
+    {
+      "text": "",
+      "error": "canonical/syntax"
+    },
+    {
+      "text": "{\"a\":undefined}",
+      "error": "canonical/syntax"
+    }
+  ],
+  "base64url": [
+    {
+      "text": "",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "text": "AA",
+      "length": 1,
+      "valid": true
+    },
+    {
+      "text": "AAAA",
+      "length": 3,
+      "valid": true
+    },
+    {
+      "text": "-_8",
+      "length": 2,
+      "valid": true
+    },
+    {
+      "text": "AB",
+      "valid": false
+    },
+    {
+      "text": "AA==",
+      "valid": false
+    },
+    {
+      "text": "A",
+      "valid": false
+    },
+    {
+      "text": "AAAAA",
+      "valid": false
+    },
+    {
+      "text": "A+8",
+      "valid": false
+    },
+    {
+      "text": "A/8",
+      "valid": false
+    },
+    {
+      "text": "AA",
+      "length": 2,
+      "valid": false
+    },
+    {
+      "text": "AA ",
+      "valid": false
+    }
+  ]
+}

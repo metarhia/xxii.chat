@@ -1,0 +1,260 @@
+[
+  {
+    "name": "tampered signature",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mg2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/signature"
+  },
+  {
+    "name": "malleated S",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOFxS2377vA_27lofIhYDkbTzoY_1zp7CgBeDXYceQgcHg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/signature"
+  },
+  {
+    "name": "padded signature",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg==\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/signature"
+  },
+  {
+    "name": "signed by another key",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"iIhzNpU4jr_Rr-8mQrQ1far6NEUS9USt946cZaQvjZjKGqLUXvUpqNmsqaHxNuUGrHlDXwTNmQu8Um_NfTLaCA\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/signature"
+  },
+  {
+    "name": "signed with device purpose",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"TrF6LVDRUd397FTRSBUW5rygQ01Sbe3jJyPlCaivh3ZpQiPKslvt0e2hm2cNHgZAV4w3E2itXTef8MT75hzbBw\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/signature"
+  },
+  {
+    "name": "wrong suite",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v2\",\"v\":1}",
+    "error": "genesis/suite"
+  },
+  {
+    "name": "wrong suite case",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"XXII-MD-V1\",\"v\":1}",
+    "error": "genesis/suite"
+  },
+  {
+    "name": "version downgrade",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":0}",
+    "error": "genesis/version"
+  },
+  {
+    "name": "unknown version",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":2}",
+    "error": "genesis/version"
+  },
+  {
+    "name": "device version downgrade",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":0},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/device/version"
+  },
+  {
+    "name": "device id with wrong algorithm byte",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"f3a2d68c69a1f6968014b0de6c7728d52d3b1138f0d489f562a8f914d1812207\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/device/device-id"
+  },
+  {
+    "name": "unknown field",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"extra\":1,\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/fields"
+  },
+  {
+    "name": "missing nonce",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/fields"
+  },
+  {
+    "name": "recovery serial one",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":1,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/recovery-serial"
+  },
+  {
+    "name": "recovery extra field",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"extra\":1,\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/recovery"
+  },
+  {
+    "name": "small-order device enc",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/device/enc/small-order"
+  },
+  {
+    "name": "bidi control in name",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"La‮ptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/device/name"
+  },
+  {
+    "name": "unknown device kind",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"toaster\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "genesis/device/kind"
+  },
+  {
+    "name": "negative created",
+    "kind": "genesis",
+    "input": "{\"created\":-1,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "canonical/number"
+  },
+  {
+    "name": "whitespace",
+    "kind": "genesis",
+    "input": "{\n \"created\": 1700000000000,\n \"device\": {\n  \"deviceId\": \"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\n  \"enc\": \"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\n  \"kind\": \"desktop\",\n  \"name\": \"Laptop\",\n  \"sign\": \"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\n  \"v\": 1\n },\n \"nonce\": \"wHxejUtGndxrR9ZwB21nrQ\",\n \"recovery\": {\n  \"enc\": \"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\n  \"serial\": 0,\n  \"sign\": \"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"\n },\n \"sig\": \"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\n \"suite\": \"xxii-md-v1\",\n \"v\": 1\n}",
+    "error": "canonical/not-canonical"
+  },
+  {
+    "name": "reordered keys",
+    "kind": "genesis",
+    "input": "{\"v\":1,\"suite\":\"xxii-md-v1\",\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"created\":1700000000000}",
+    "error": "canonical/not-canonical"
+  },
+  {
+    "name": "escaped letter",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"La\\u0070top\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "canonical/not-canonical"
+  },
+  {
+    "name": "duplicate key",
+    "kind": "genesis",
+    "input": "{\"v\":1,\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "canonical/not-canonical"
+  },
+  {
+    "name": "float created",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000.0,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "canonical/not-canonical"
+  },
+  {
+    "name": "oversize",
+    "kind": "genesis",
+    "input": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            {\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "canonical/oversize"
+  },
+  {
+    "name": "oversize name",
+    "kind": "genesis",
+    "input": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "canonical/oversize"
+  },
+  {
+    "name": "byte order mark",
+    "kind": "genesis",
+    "input": "﻿{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "error": "canonical/syntax"
+  },
+  {
+    "name": "not an object",
+    "kind": "genesis",
+    "input": "[]",
+    "error": "genesis/shape"
+  },
+  {
+    "name": "tampered signature",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"Tba094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/signature"
+  },
+  {
+    "name": "signed by another key",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"fz-y8u7dr5I10VtrvJClbIzWYEvka0lOQgEV1DWRM7Ygp8qciovY5SkahptS_YKuUOk-I2tENpu5zcVWtl_KDw\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/signature"
+  },
+  {
+    "name": "signed with genesis purpose",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"iR6Xq-01ZlAoNdLRylhtCG4uDfjdQ5_T6XbrHlu1uMOL5Aw8mdKUYapdPVKUas6MCMdm6QcsBj7NItFzS5IlDg\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/signature"
+  },
+  {
+    "name": "version downgrade",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":0}",
+    "error": "descriptor/version"
+  },
+  {
+    "name": "device id of another key",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"8b9cde912dfae9a58c2e6454e3aaf2c24d7f3a424bd8fcff6b362e7a2073a68d\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/device-id"
+  },
+  {
+    "name": "device id with wrong algorithm byte",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"f3a2d68c69a1f6968014b0de6c7728d52d3b1138f0d489f562a8f914d1812207\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/device-id"
+  },
+  {
+    "name": "name too long in bytes",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"ттттттттттттттттттттттттттттттттт\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/name"
+  },
+  {
+    "name": "empty name",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/name"
+  },
+  {
+    "name": "decomposed name",
+    "kind": "descriptor",
+    "input": "{\"v\":1,\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"name\":\"é\",\"kind\":\"desktop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\"}",
+    "error": "canonical/normalization"
+  },
+  {
+    "name": "all-zero enc",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/enc/small-order"
+  },
+  {
+    "name": "short sign key",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+    "error": "descriptor/sign"
+  },
+  {
+    "name": "missing kind",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"name\":\"Laptop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/fields"
+  },
+  {
+    "name": "null kind",
+    "kind": "descriptor",
+    "input": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":null,\"name\":\"Laptop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "descriptor/kind"
+  },
+  {
+    "name": "whitespace",
+    "kind": "descriptor",
+    "input": "{\n \"v\": 1,\n \"deviceId\": \"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\n \"sign\": \"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\n \"enc\": \"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\n \"name\": \"Laptop\",\n \"kind\": \"desktop\",\n \"sig\": \"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\"\n}",
+    "error": "canonical/not-canonical"
+  },
+  {
+    "name": "oversize",
+    "kind": "descriptor",
+    "input": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        {\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}",
+    "error": "canonical/oversize"
+  }
+]

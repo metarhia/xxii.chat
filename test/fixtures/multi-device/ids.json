@@ -1,0 +1,48 @@
+{
+  "note": "Test keys only. Seeds are SHA-256 of the label below.",
+  "seedLabel": "xxii-md-v1/test-seed/<name>-sign|enc",
+  "keys": {
+    "deviceA": {
+      "testOnly": true,
+      "signSeed": "e4457f7c6e5a33304a9d42ce8b09dfe7eb4ba52dd92cf021e743093467a11f58",
+      "encSeed": "40fa92d23985c33a3b355bf5e294d3cad0d0895ce6dc06f395b743b7bd65d471",
+      "signPublic": "474abfef485e639e4ec9861c19233ecc9e79db393012273e415f09671f5c14f0",
+      "encPublic": "7c0af1e3c7b3df2070469873f20ef98a41a55d4b595bff5a15ba6dcaf868a823"
+    },
+    "deviceB": {
+      "testOnly": true,
+      "signSeed": "3e2c917b79f4d25453c0822b8e68f26299b80c54ba1067f88d84279c0578cb9d",
+      "encSeed": "ab8f73581a5b010c86ce9a8c31f6cd2c8e1c42be97130e66147f489a5efd4468",
+      "signPublic": "71d440f082a22224fbc1b5bc0f9081b1354b71158b1dfdc4b13c7c76337a18dc",
+      "encPublic": "26851bb2591e45cf6f91c93a17be8a5a11b467af368e99f7b80247654c142d78"
+    },
+    "recovery": {
+      "testOnly": true,
+      "signSeed": "3d529fb173a19ba03abffe3ce43c91f8af1f003a8c136815983df23b2e256b68",
+      "encSeed": "adaf0a245f81ebff4c9a18413e31b7049f63a1b1ddab96a485881e48eb649377",
+      "signPublic": "d0352a8ba7bcbbf72402cbff46d92df0ddb07a35049a58da2a216ac7fe98ab90",
+      "encPublic": "235120c06eb090215ea002a9c4608c6e32cde4f76c20dada6f5cf5b22eb85338"
+    }
+  },
+  "deviceA": {
+    "deviceId": "bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128",
+    "descriptor": "{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sig\":\"TLa094ZY4k51iNEEazwR3nfU292EhziNBIa2pI5Lg0u8bHIp9jVAQAD_gMH7Mt2Rj91eUETsMGQp-JiVb4Y1AA\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1}"
+  },
+  "deviceB": {
+    "deviceId": "8b9cde912dfae9a58c2e6454e3aaf2c24d7f3a424bd8fcff6b362e7a2073a68d",
+    "descriptor": "{\"deviceId\":\"8b9cde912dfae9a58c2e6454e3aaf2c24d7f3a424bd8fcff6b362e7a2073a68d\",\"enc\":\"JoUbslkeRc9vkck6F76KWhG0Z682jpn3uAJHZUwULXg\",\"kind\":\"mobile\",\"name\":\"Phone — тест\",\"sig\":\"oHu_t-6KBqNnI1hOXfY-pCBijI83yN_SWdQoBjpq-_2Ww2FUFd5PyiJFbOaCzIAaFQ3cTvSWl5Xc1SL7LfDBDA\",\"sign\":\"cdRA8IKiIiT7wbW8D5CBsTVLcRWLHf3EsTx8djN6GNw\",\"v\":1}"
+  },
+  "genesis": {
+    "text": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\"kind\":\"desktop\",\"name\":\"Laptop\",\"sign\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\"v\":1},\"nonce\":\"wHxejUtGndxrR9ZwB21nrQ\",\"recovery\":{\"enc\":\"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\"serial\":0,\"sign\":\"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"},\"sig\":\"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "userId": "1f21eb85e6c9327d22f77f6e0c70c735d33f164ba4fec35edfeae7aba26e198d"
+  },
+  "genesisWithoutRecovery": {
+    "text": "{\"created\":1700000000000,\"device\":{\"deviceId\":\"8b9cde912dfae9a58c2e6454e3aaf2c24d7f3a424bd8fcff6b362e7a2073a68d\",\"enc\":\"JoUbslkeRc9vkck6F76KWhG0Z682jpn3uAJHZUwULXg\",\"kind\":\"mobile\",\"name\":\"Phone — тест\",\"sign\":\"cdRA8IKiIiT7wbW8D5CBsTVLcRWLHf3EsTx8djN6GNw\",\"v\":1},\"nonce\":\"ZBB62DcTjqtYd0R_gFMO6w\",\"recovery\":null,\"sig\":\"Wt8gIjJLHvkcbv8fvy4WrQVIF9RrOvPAFe2YRVn6FcxcMwhR3zg7NGaZvwHuRnaWsOdISJNG7d6DfiCskGFOAw\",\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "userId": "7e1acbda7f4a31926dbf291eb3d8df2fa82eb57ba4e6dd266e43d2d68d1c3fd0"
+  },
+  "genesisAlternativeEncoding": {
+    "text": "{\n  \"v\": 1,\n  \"suite\": \"xxii-md-v1\",\n  \"sig\": \"Mw2iANBepPuHV1Ig_brk8ImCcsEHYqg1ecNILU5ihOGEd3ee1I0tg-PLhOV5FGe-zoY_1zp7CgBeDXYceQgcDg\",\n  \"recovery\": {\n    \"enc\": \"I1EgwG6wkCFeoAKpxGCMbjLN5PdsINrab1z1si64Uzg\",\n    \"serial\": 0,\n    \"sign\": \"0DUqi6e8u_ckAsv_Rtkt8N2wejUEmljaKiFqx_6Yq5A\"\n  },\n  \"nonce\": \"wHxejUtGndxrR9ZwB21nrQ\",\n  \"device\": {\n    \"deviceId\": \"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\n    \"enc\": \"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\",\n    \"kind\": \"desktop\",\n    \"name\": \"Laptop\",\n    \"sign\": \"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\",\n    \"v\": 1\n  },\n  \"created\": 1700000000000\n}",
+    "userId": "1f21eb85e6c9327d22f77f6e0c70c735d33f164ba4fec35edfeae7aba26e198d",
+    "error": "canonical/not-canonical"
+  }
+}
