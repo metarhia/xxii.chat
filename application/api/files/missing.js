@@ -1,5 +1,5 @@
 ({
   access: 'public',
 
-  method: async ({ checksums }) => domain.files.missing(checksums),
+  method: async (args) => domain.files.missing(context.client, args),
 });
