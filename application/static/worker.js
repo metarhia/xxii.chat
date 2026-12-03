@@ -505,12 +505,15 @@ const restoreUpstream = async (metacom) => {
     throw new Error('This node is no longer selected');
   }
   const state = await bootstrap.restore(metacom);
-  afterLogin.run();
+  if (state.state === 'authenticated' && currentNode.auth === bootstrap) {
+    afterLogin.run();
+  }
   return state;
 };
 const proxy = new MetacomProxy({
   restore: restoreUpstream,
   localStreams: true,
+  localIntrospection: true,
 });
 const replica = new Replica({
   path: 'xxii-storage',
@@ -634,6 +637,15 @@ const selectUpstream = createSelectedUpstream({
   proxy,
   identity,
   report,
+  onAuthenticated: (client, auth, session) => {
+    if (
+      client === proxy.server &&
+      auth === currentNode.auth &&
+      connection()?.sessionId === session.sessionId
+    ) {
+      afterLogin.run();
+    }
+  },
   onDesired: (endpoint) => {
     currentNode.desired = endpoint;
     if (endpoint !== currentNode.endpoint) {
@@ -657,8 +669,10 @@ const selectUpstream = createSelectedUpstream({
 });
 
 const restoreHosting = async () => {
+  const link = connection();
+  if (!link) return;
   await hosting.restore();
-  if (!connection()) return;
+  if (connection()?.sessionId !== link.sessionId) return;
   uplink.start();
   await uplink.sync();
   uploader.schedule();
@@ -677,9 +691,10 @@ replica.on('change', ({ changes, origin }) => {
 });
 uplink.on('error', report);
 proxy.on('upstream', ({ server, connected }) => {
-  if (server !== proxy.server) return;
-  if (connected) restoreHosting().catch(report);
-  else hosting.invalidate();
+  if (server !== proxy.server || connected) return;
+  currentNode.auth.disconnect();
+  uplink.stop();
+  hosting.invalidate();
 });
 
 proxy.on('error', (error) => {
@@ -914,6 +929,7 @@ const SERVING = ['read-personal', 'store-ciphertext'];
 const startFiles = (personal, direct) => {
   const remote = createBlobRelay({
     connection: () => connection()?.client ?? null,
+    storageEnabled: protectedRelay.storageEnabled,
     send: sendBlob,
     read: readBlob,
   });

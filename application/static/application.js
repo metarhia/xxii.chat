@@ -137,7 +137,7 @@ class Application extends Emitter {
       this.logger.log('Metacom error:', error.message);
     });
     await metacom.open();
-    await metacom.load(...this.config.units);
+    await metacom.load('cache');
     const current = metacom.api.cache?.current;
     if (typeof current !== 'function') {
       throw new Error('Incompatible service worker.');
@@ -151,6 +151,22 @@ class Application extends Emitter {
     this.api = metacom.api;
     this.emit('ready');
     this.#syncIdentity();
+    this.#loadRemote(metacom);
+  }
+
+  #loadRemote(metacom) {
+    const { units } = this.config;
+    if (units.length === 0) return;
+    const load = () => {
+      metacom
+        .load(...units)
+        .then(() => this.emit('remote'))
+        .catch((error) => this.logger.log('Node interface:', error.message));
+    };
+    metacom.on('status', ({ connected }) => {
+      if (connected) load();
+    });
+    load();
   }
 
   takePairText() {

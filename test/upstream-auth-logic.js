@@ -115,7 +115,7 @@ test('the worker authenticates its upstream connection', async () => {
   assert.equal(ctx.reports.length, 0);
 });
 
-test('every reconnect authenticates again, first without a proof', async () => {
+test('reauthentication can reuse known membership', async () => {
   const ctx = await setup();
   const server = serverOf(ctx.lib);
   const first = await ctx.upstream.restore(server.metacom);
@@ -125,6 +125,33 @@ test('every reconnect authenticates again, first without a proof', async () => {
   assert.equal(server.seen.responses.length, 2);
   assert.ok(!server.seen.responses[1].includes('"proof"'));
   assert.equal(server.seen.challenges, 2);
+});
+
+test('reconnect sends membership proof on the first attempt', async () => {
+  const ctx = await setup();
+  const server = serverOf(ctx.lib);
+  await ctx.upstream.restore(server.metacom);
+  const original = server.metacom.api.auth.authenticate;
+  const entered = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  server.metacom.api.auth.authenticate = () => {
+    entered.resolve();
+    return reply.promise;
+  };
+  const pending = ctx.upstream.restore(server.metacom);
+  await entered.promise;
+  ctx.upstream.disconnect();
+  assert.deepEqual(await pending, { state: 'closed', code: 'disconnected' });
+
+  server.state.cache = ctx.lib.cache.createMembershipCache();
+  server.metacom.api.auth.authenticate = original;
+  const state = await ctx.upstream.restore(server.metacom);
+  assert.equal(state.state, 'authenticated');
+  assert.equal(server.seen.responses.length, 2);
+  assert.ok(server.seen.responses[1].includes('"proof"'));
+  reply.resolve({ sessionId: 'expired' });
+  await new Promise(setImmediate);
+  assert.deepEqual(ctx.upstream.state(), state);
 });
 
 test('a server that forgot the user gets one retry with a proof', async () => {
@@ -137,6 +164,28 @@ test('a server that forgot the user gets one retry with a proof', async () => {
   assert.equal(server.seen.challenges, 3);
   assert.ok(!server.seen.responses[1].includes('"proof"'));
   assert.ok(server.seen.responses[2].includes('"proof"'));
+});
+
+test('a warm node can reconnect when the full proof is too large', async () => {
+  const { lib, identity } = await setup();
+  const server = serverOf(lib);
+  let useSmallProof = false;
+  const upstream = lib.upstream.createUpstreamAuth({
+    origin: ORIGIN,
+    identity: {
+      respond(challenge, expect, withProof) {
+        if (useSmallProof && withProof) throw coded('auth/proof-size');
+        return identity.respond(challenge, expect, withProof);
+      },
+    },
+  });
+  await upstream.restore(server.metacom);
+  upstream.disconnect();
+  useSmallProof = true;
+  const state = await upstream.restore(server.metacom);
+  assert.equal(state.state, 'authenticated');
+  assert.equal(server.seen.responses.length, 2);
+  assert.ok(!server.seen.responses[1].includes('"proof"'));
 });
 
 test('a server without authentication offers no upstream session', async () => {
@@ -195,6 +244,7 @@ test('a server close event ends the session until restore', async () => {
   const server = serverOf(ctx.lib);
   await ctx.upstream.restore(server.metacom);
   server.listeners.get('closed')({ reason: 'revoked' });
+  ctx.upstream.disconnect();
   assert.deepEqual(ctx.upstream.state(), { state: 'closed', code: 'revoked' });
   const state = await ctx.upstream.restore(server.metacom);
   assert.equal(state.state, 'authenticated');

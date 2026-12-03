@@ -37,6 +37,7 @@ import { timeOf, dayKey, dayOf, plural, formatSize } from './view.js';
 import { readSetting, writeSetting } from './view.js';
 import { readJson, writeJson } from './view.js';
 import {
+  hasLocalPreferences,
   preferenceEntries,
   preferences,
   preferencesFor,
@@ -420,16 +421,7 @@ const STATES = {
 };
 
 const STATUS_ORDER = ['linked', 'online', 'away', 'offline', 'unknown'];
-const UNITS = [
-  'chat',
-  'cache',
-  'presence',
-  'signal',
-  'files',
-  'ice',
-  'call',
-  'stream',
-];
+const UNITS = ['presence', 'signal', 'files', 'ice', 'call', 'stream'];
 const PERSON_FLAGS = ['mic', 'camera', 'screen', 'hand'];
 const PROGRAM_FLAGS = ['recording', 'live', 'optOut'];
 const CALL_FLAGS = PERSON_FLAGS.concat(PROGRAM_FLAGS);
@@ -836,11 +828,6 @@ class ChatApplication extends Application {
         },
       },
     );
-    this.started
-      .then(() => this.ensureIdentity())
-      .then(() => this.recordings.repair())
-      .then(() => this.refreshRecordings())
-      .catch((error) => this.report(error));
     this.renderIce();
     this.restoreDraft();
     this.mesh.start();
@@ -1202,7 +1189,6 @@ class ChatApplication extends Application {
     this.on('ready', () => {
       this.since = loadSince();
       this.metacom.load('hosted').catch(() => null);
-      this.api.files?.on('changed', () => this.loadAvatar());
       this.api.identity.on('changed', ({ reason }) => {
         this.identityChanged(reason).catch((error) => this.report(error));
       });
@@ -1240,7 +1226,15 @@ class ChatApplication extends Application {
         })
         .catch((error) => this.report(error));
       this.startSync().catch((error) => this.report(error));
+    });
+    const avatarChanged = () => this.loadAvatar();
+    this.on('remote', () => {
+      this.api.files?.off('changed', avatarChanged);
+      this.api.files?.on('changed', avatarChanged);
       this.bindCalls().catch((error) => this.report(error));
+      this.ensureIdentity()
+        .then(() => this.mesh.attach())
+        .catch((error) => this.report(error));
     });
     this.on('status', ({ connected }) => {
       this.showStatus(connected);
@@ -1290,7 +1284,9 @@ class ChatApplication extends Application {
 
   async loadIdentity() {
     const found = await this.identity.identity();
-    await refreshLocalPreferences().catch((error) => this.report(error));
+    if (!hasLocalPreferences(found?.userId ?? null)) {
+      await refreshLocalPreferences().catch((error) => this.report(error));
+    }
     this.userId = found?.userId ?? '';
     this.deviceId = found?.deviceId ?? '';
     this.iceCache = null;
@@ -1324,10 +1320,11 @@ class ChatApplication extends Application {
     if (gate && typeof gate.then === 'function') await gate;
     await this.ensureIdentity();
     this.chatBridge();
-    this.bindCalls().catch((error) => this.report(error));
     try {
-      await bindAttachments(this.metacom);
-      await this.replica.bind(this.metacom);
+      await Promise.all([
+        bindAttachments(this.metacom),
+        this.replica.bind(this.metacom),
+      ]);
       const network = this.settingsScreen.pages.network;
       const showNode = (state) => {
         network.selectedNode = state;
@@ -1335,8 +1332,11 @@ class ChatApplication extends Application {
       this.api.uplink.on('changed', showNode);
       showNode(await this.api.uplink.state());
       this.synced = true;
+      this.recordings
+        .repair()
+        .then(() => this.refreshRecordings())
+        .catch((error) => this.report(error));
       this.saveAuthor();
-      await this.mesh.attach();
     } catch (error) {
       this.report(error);
     }
@@ -5827,7 +5827,7 @@ class ChatApplication extends Application {
   }
 
   bindCalls() {
-    if (this.callBound) return Promise.resolve();
+    if (this.callBound || !this.connected) return Promise.resolve();
     this.attachCallEvents();
     if (this.callBound) return Promise.resolve();
     if (this.callBinding) return this.callBinding;

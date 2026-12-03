@@ -15,6 +15,7 @@ const sameOwner = (left, right) =>
 
 const createSelectedUpstream = (options) => {
   const { replica, proxy, identity, install, report, onDesired } = options;
+  const { onAuthenticated } = options;
   let state = { endpoint: ROOT, parent: null, status: 'local' };
   let pending = null;
 
@@ -39,10 +40,14 @@ const createSelectedUpstream = (options) => {
     const auth = createUpstreamAuth({ identity, origin: endpoint, report });
     const firstLogin = Promise.withResolvers();
     const client = Metacom.create(endpoint.replace(/^http/, 'ws'), {
-      restore: (server) => {
+      restore: async (server) => {
         const login = auth.restore(server);
         firstLogin.resolve(login);
-        return login;
+        const session = await login;
+        if (session.state === 'authenticated') {
+          onAuthenticated(server, auth, session);
+        }
+        return session;
       },
       callTimeout: 8000,
     });

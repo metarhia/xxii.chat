@@ -82,7 +82,7 @@ declare function createProtectedRelay(
     active: boolean;
     load(unit: string): Promise<unknown>;
   } | null,
-): ProtectedTransport;
+): ProtectedTransport & { storageEnabled(): Promise<boolean> };
 
 export {
   HistoryPage,

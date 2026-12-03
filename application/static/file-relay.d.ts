@@ -13,6 +13,7 @@ interface BlobRelay extends BlobRemote {
 declare function codeOf(error: unknown): string;
 declare function createBlobRelay(options: {
   connection(): BlobConnection | null;
+  storageEnabled?(): Promise<boolean>;
   send(
     server: BlobConnection,
     blob: Blob,

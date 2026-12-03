@@ -1,9 +1,11 @@
 import { categoryOf, checkValue } from './personal-registry.js';
 import { entitiesOf, planOps, viewOf } from './personal-merge.js';
+import { SETTINGS_KEY, targetOf } from './personal-merge.js';
 import { syncedResetOps } from './personal-policy.js';
 import { applyQueued } from './personal-local.js';
 
 const LIMIT = 512;
+const SINGLETONS = new Set(['profile', 'app-settings', 'call-settings']);
 
 const fail = (code) => {
   const error = new Error(code);
@@ -99,6 +101,14 @@ const createPersonalState = (options) => {
   };
 
   const queryAll = async (entity, expected) => {
+    if (SINGLETONS.has(entity)) {
+      checkBinding(expected);
+      const target = targetOf(entity, SETTINGS_KEY);
+      const args = { entity, target };
+      const page = await api.query(request(args, expected));
+      checkBinding(expected);
+      return page.items;
+    }
     const items = [];
     let after;
     do {

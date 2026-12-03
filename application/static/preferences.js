@@ -116,6 +116,8 @@ const refreshLocalPreferences = () => {
   return loading;
 };
 
+const hasLocalPreferences = (user) => snapshot?.user === user;
+
 const reload = () => refreshLocalPreferences().catch(warn);
 const invalidate = () => {
   reset();
@@ -263,6 +265,7 @@ const preferenceEntries = (storage, prefix) => {
 export { PREFERENCES_RESET, preferences, preferencesFor, preferenceEntries };
 export {
   bindLocalPreferences,
+  hasLocalPreferences,
   refreshLocalPreferences,
   captureLocalPreferences,
 };

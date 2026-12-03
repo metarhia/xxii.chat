@@ -1,8 +1,11 @@
-const unavailable = () => {
-  const error = new Error('sync/offline');
-  error.code = 'sync/offline';
+const failure = (code) => {
+  const error = new Error(code);
+  error.code = code;
   return error;
 };
+
+const unavailable = () => failure('sync/offline');
+const STORAGE = new Set(['push', 'pull', 'prune', 'subscribe']);
 
 const createProtectedRelay = (connection) => {
   const handlers = new Set();
@@ -10,10 +13,13 @@ const createProtectedRelay = (connection) => {
   const talkers = new Set();
   let loading = null;
   let current = null;
+  let storage = null;
 
   const load = async (server) => {
-    if (!server?.active) throw unavailable();
     await server.load('protected');
+    server.on('close', () => {
+      if (current === server) storage = null;
+    });
     const api = server.api.protected;
     api.on('head', (data) => {
       if (connection() !== server) return;
@@ -31,8 +37,10 @@ const createProtectedRelay = (connection) => {
   };
 
   const unit = (server) => {
+    if (!server?.active) throw unavailable();
     if (server !== current) {
       loading = null;
+      storage = null;
       current = server;
     }
     loading ??= load(server).catch((error) => {
@@ -42,10 +50,26 @@ const createProtectedRelay = (connection) => {
     return loading;
   };
 
+  const storageEnabled = async (server, api) => {
+    if (connection() !== server || !server.active) throw unavailable();
+    if (!api.status) return true;
+    storage ??= api.status().catch((error) => {
+      if (current === server) storage = null;
+      throw error;
+    });
+    const { persist } = await storage;
+    if (connection() !== server || !server.active) throw unavailable();
+    return persist;
+  };
+
   const call = (name) => async (args) => {
     const server = connection();
     const api = await unit(server);
     if (connection() !== server || !server.active) throw unavailable();
+    if (STORAGE.has(name)) {
+      const enabled = await storageEnabled(server, api);
+      if (!enabled) throw failure('protected/storage-disabled');
+    }
     const result = await api[name](args);
     if (connection() !== server || !server.active) throw unavailable();
     return result;
@@ -54,6 +78,10 @@ const createProtectedRelay = (connection) => {
   return {
     available: () => connection()?.active === true,
     endpoint: () => connection()?.url ?? '',
+    storageEnabled: async () => {
+      const server = connection();
+      return storageEnabled(server, await unit(server));
+    },
     onHead: (handler) => {
       handlers.add(handler);
       return () => handlers.delete(handler);

@@ -3,6 +3,32 @@ import { HOSTED_ENTITIES } from './hosted-service.js';
 const PAGE = 64;
 const QUEUE_LIMIT = 128;
 
+const update = (items, rows, previous = rows) => {
+  const deltas = [];
+  for (const { id, entity, revision, value } of items) {
+    if (value === null) {
+      const old = rows.get(id);
+      if (!old) continue;
+      rows.delete(id);
+      deltas.push({ entity: old.entity, target: id, data: {} });
+    } else {
+      if (!HOSTED_ENTITIES.includes(entity)) continue;
+      const known = previous.get(id);
+      if (
+        known &&
+        typeof revision === 'string' &&
+        known.revision === revision
+      ) {
+        rows.set(id, known);
+        continue;
+      }
+      rows.set(id, { entity, revision, value });
+      deltas.push({ entity, target: id, data: value });
+    }
+  }
+  return deltas;
+};
+
 class ChatProjection extends Emitter {
   #rows = new Map();
   #api = null;
@@ -18,23 +44,7 @@ class ChatProjection extends Emitter {
         return;
       }
       if (event?.reload) {
-        const previous = this.#rows;
-        this.#rows = new Map();
-        try {
-          await this.#load(previous);
-        } catch (error) {
-          this.#rows = previous;
-          throw error;
-        }
-        const deltas = [];
-        for (const [id, { entity }] of previous) {
-          if (!this.#rows.has(id)) {
-            deltas.push({ entity, target: id, data: {} });
-          }
-        }
-        if (deltas.length > 0) {
-          await this.emit('log', { deltas, origin: 'selection' });
-        }
+        await this.#reload();
         return;
       }
       if (event?.accountChanged) {
@@ -86,7 +96,7 @@ class ChatProjection extends Emitter {
     await this.#run(() => this.#load());
   }
 
-  async #load(previous = this.#rows) {
+  async *#pages() {
     for (const entity of HOSTED_ENTITIES) {
       let after;
       do {
@@ -95,35 +105,34 @@ class ChatProjection extends Emitter {
           after,
           limit: PAGE,
         });
-        this.#apply(items, 'sync', previous);
+        yield items;
         after = next ?? undefined;
       } while (after !== undefined);
     }
   }
 
-  #apply(items, origin, previous = this.#rows) {
+  async #load() {
+    for await (const items of this.#pages()) this.#apply(items, 'sync');
+  }
+
+  async #reload() {
+    const previous = this.#rows;
+    const rows = new Map();
     const deltas = [];
-    for (const { id, entity, revision, value } of items) {
-      if (value === null) {
-        const previous = this.#rows.get(id);
-        if (!previous) continue;
-        this.#rows.delete(id);
-        deltas.push({ entity: previous.entity, target: id, data: {} });
-      } else {
-        if (!HOSTED_ENTITIES.includes(entity)) continue;
-        const known = previous.get(id);
-        if (
-          known &&
-          typeof revision === 'string' &&
-          known.revision === revision
-        ) {
-          this.#rows.set(id, known);
-          continue;
-        }
-        this.#rows.set(id, { entity, revision, value });
-        deltas.push({ entity, target: id, data: value });
-      }
+    for await (const items of this.#pages()) {
+      deltas.push(...update(items, rows, previous));
     }
+    for (const [id, { entity }] of previous) {
+      if (!rows.has(id)) deltas.push({ entity, target: id, data: {} });
+    }
+    this.#rows = rows;
+    if (deltas.length > 0) {
+      await this.emit('log', { deltas, origin: 'selection' });
+    }
+  }
+
+  #apply(items, origin) {
+    const deltas = update(items, this.#rows);
     if (deltas.length > 0) {
       this.emit('log', { deltas, origin }).catch(this.#report);
     }

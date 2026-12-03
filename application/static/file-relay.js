@@ -20,7 +20,7 @@ const normalize = (error) => {
 };
 
 const createBlobRelay = (options) => {
-  const { connection, send, read } = options;
+  const { connection, send, read, storageEnabled } = options;
   let loading = null;
   let current = null;
 
@@ -50,6 +50,10 @@ const createBlobRelay = (options) => {
     const server = connection();
     try {
       check(server);
+      const canStore = await storageEnabled?.();
+      if (canStore === false) {
+        throw new Error('protected/storage-disabled');
+      }
       const api = await unit(server);
       check(server);
       const answer = await task(api, server);
