@@ -13,24 +13,29 @@ const MENU_STATE = `
     item.textContent, item.getAttribute('aria-disabled') === 'true']));
 `;
 const READY = `return document.readyState === 'complete' &&
-  navigator.serviceWorker.controller && window.repairRequest;`;
+  navigator.serviceWorker.controller && app.userId && window.repairRequest;`;
 
 const TRACK_REPAIR = `
-  localStorage.setItem('xxii:nick', 'alex');
-  const NativeWorker = window.Worker;
-  window.Worker = class extends NativeWorker {
-    postMessage(message, transfers) {
-      if (message.type !== 'repair') {
-        return super.postMessage(message, transfers);
-      }
-      this.addEventListener('message', ({ data }) => {
-        window.repairReply = data;
-      }, { once: true, capture: true });
-      window.repairRequest = true;
-      const send = () => super.postMessage(message, transfers);
-      if (sessionStorage.getItem('delay-repair')) window.sendRepair = send;
-      else send();
-    }
+  globalThis.__xxiiTestNick = 'alex';
+  const packetOf = (value) => {
+    if (typeof value !== 'string') return null;
+    try { return JSON.parse(value); } catch { return null; }
+  };
+  const post = MessagePort.prototype.postMessage;
+  MessagePort.prototype.postMessage = function (message, ...options) {
+    const send = () => post.call(this, message, ...options);
+    const request = packetOf(message);
+    if (request?.method !== 'recordingstore/repair') return send();
+    const receive = ({ data }) => {
+      const reply = packetOf(data);
+      if (reply?.type !== 'callback' || reply.id !== request.id) return;
+      this.removeEventListener('message', receive);
+      window.repairReply = reply;
+    };
+    this.addEventListener('message', receive);
+    window.repairRequest = true;
+    if (sessionStorage.getItem('delay-repair')) window.sendRepair = send;
+    else send();
   };
 `;
 
@@ -53,16 +58,30 @@ const openTab = async (browser) => {
   );
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, session);
   const run = (body) => harness.run(browser, session, body);
-  const wait = (body) => harness.wait(browser, session, body);
+  const wait = (body, timeout) => harness.wait(browser, session, body, timeout);
   const click = (path) => run(`document.querySelector('${path}').click();`);
   const reply = async () => {
     await wait('return Boolean(window.repairReply);');
     const data = await run('return window.repairReply;');
-    assert.equal(data.ok, true, data.error);
-    return data;
+    assert.equal(data.error, undefined, data.error?.message);
+    return data.result;
   };
-  await wait(READY);
+  await wait(READY, 45000);
   return { session, run, wait, click, reply };
+};
+
+const observeWorker = async (browser) => {
+  const { targetInfos } = await browser.request('Target.getTargets');
+  const worker = targetInfos.find(
+    ({ type, url }) =>
+      type === 'service_worker' && url === `${ORIGIN}/worker.js`,
+  );
+  if (!worker) return;
+  const attached = await browser.request('Target.attachToTarget', {
+    targetId: worker.targetId,
+    flatten: true,
+  });
+  await browser.request('Runtime.enable', {}, attached.sessionId);
 };
 
 const startRecording = (extension, id) => `
@@ -92,31 +111,53 @@ const startRecording = (extension, id) => `
   const quality = QUALITIES['720p30'];
   const options = { compositor, mixer, writer, quality, formats };
   const recorder = new Recorder(options);
-  window.fixture = { recorder, writer };
+  const fixture = { recorder, pending: null, saved: null, abandon: false };
+  const write = writer.write.bind(writer);
+  writer.write = (recording, chunk, duration) => {
+    if (fixture.abandon) return Promise.resolve(fixture.saved.size);
+    const pending = write(recording, chunk, duration).then((size) => {
+      fixture.saved = { size, duration };
+      return size;
+    });
+    fixture.pending = pending;
+    return pending;
+  };
+  const pause = writer.pause.bind(writer);
+  writer.pause = (recording) => {
+    fixture.paused = pause(recording);
+    return fixture.paused;
+  };
+  window.fixture = fixture;
   return recorder.start({
     id: '${id}', title: 'Unfinished', chat: 'general', chatName: '!general',
     call: '', started: Date.now(), options: {}, people: [],
   });
 `;
 
-const storageOf = (id) => `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings');
-  const directory = await recordings.getDirectoryHandle('${id}');
-  const read = async (name) => {
-    const handle = await directory.getFileHandle(name);
-    return handle.getFile();
-  };
-  const meta = JSON.parse(await (await read('meta.json')).text());
+const unpublishedOf = (id, extension) => `
+  const api = app.api.recordingstore;
+  const meta = await api.meta({ recording: '${id}' });
+  const { items } = await api.list();
+  const reply = await fetch('/recordings/${id}/program.${extension}', {
+    method: 'HEAD',
+  });
+  const entry = items.find(({ id }) => id === '${id}');
+  return { meta, state: entry?.state ?? null,
+    status: reply.status };
 `;
 
 const storedOf = (id) => `
-  ${storageOf(id)}
-  const file = await read('program.' + meta.extension);
+  const meta = await app.api.recordingstore.meta({ recording: '${id}' });
+  const url = '/recordings/${id}/program.' + meta.extension;
+  const head = await fetch(url, { method: 'HEAD' });
+  const size = Number(head.headers.get('Content-Length'));
   let headerDuration = null;
   if (meta.extension === 'webm') {
     const { durationSlotOf } = await import('/recording-webm.js');
-    const header = await file.slice(0, 4096).arrayBuffer();
+    const end = Math.min(4095, size - 1);
+    const reply = await fetch(url, { headers: { Range: 'bytes=0-' + end } });
+    if (reply.status !== 206) throw new Error('Incorrect WebM header range');
+    const header = await reply.arrayBuffer();
     const bytes = new Uint8Array(header);
     const slot = durationSlotOf(bytes);
     if (slot?.bytes === bytes) {
@@ -124,58 +165,69 @@ const storedOf = (id) => `
       headerDuration = ticks * slot.scale / 1000000;
     }
   }
-  return { meta, size: file.size, headerDuration };
+  return { meta, size, headerDuration, status: head.status };
 `;
 
-const seedFailedEntry = `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings');
-  const options = { create: true };
-  const directory = await recordings.getDirectoryHandle('broken', options);
-  const handle = await directory.getFileHandle('meta.json', options);
-  const writable = await handle.createWritable();
-  await writable.write('{');
-  await writable.close();
-`;
+const unpublished = (state) => ({ meta: null, state, status: 404 });
 
 const reloadForRepair = async (browser, tab) => {
+  await browser.request('Page.bringToFront', {}, tab.session);
   const previous = await tab.run(`
     sessionStorage.setItem('delay-repair', 'yes');
     return performance.timeOrigin;
   `);
   await browser.request('Page.reload', {}, tab.session);
-  await tab.wait(`return performance.timeOrigin !== ${previous} &&
-    typeof window.sendRepair === 'function';`);
+  await tab.wait(
+    `return performance.timeOrigin !== ${previous} &&
+    typeof window.sendRepair === 'function';`,
+    45000,
+  );
 };
 
 const assertLiveAcrossTab = async (browser, id, left) => {
   const right = await openTab(browser);
-  const active = `${storageOf(id)} return meta.state;`;
+  const view = unpublishedOf(id, 'mp4');
   assert.equal((await right.reply()).repaired, 0);
-  assert.equal(await right.run(active), 'recording');
-  await left.wait('return window.fixture.recorder.activeMs >= 6500;');
-  await left.run('window.fixture.recorder.pause();');
-  await left.wait(`${storageOf(id)} return meta.state === 'paused';`);
+  const failure = await left.run(`
+    return window.fixture.recorder.error?.message ?? null;
+  `);
+  assert.equal(failure, null, browser.logs.join('\n'));
+  assert.deepEqual(await right.run(view), unpublished('recording'));
+  const attempt = await right.run(`
+    try {
+      await app.api.recordingstore.pause({ recording: '${id}' });
+    } catch (error) {
+      return error.message;
+    }
+    return '';
+  `);
+  assert.match(attempt, /not open in this tab/);
+  await browser.request('Page.bringToFront', {}, left.session);
+  await left.wait(`return window.fixture.recorder.activeMs >= 6500 &&
+    window.fixture.saved?.size > 0;`);
+  const paused = await left.run(`
+    window.fixture.recorder.pause();
+    return (await window.fixture.paused).meta.state;
+  `);
+  assert.equal(paused, 'paused');
   await reloadForRepair(browser, right);
   await right.run('window.sendRepair();');
-  assert.equal((await right.reply()).repaired, 0);
-  assert.equal(await right.run(active), 'paused');
+  assert.deepEqual(await right.reply(), { repaired: 0, failed: 0 });
+  assert.deepEqual(await right.run(view), unpublished('paused'));
   await right.click('#recordings-btn');
   await right.wait(`
-    const row = document.querySelector('${ROW}');
+    const row = document.querySelector('${ROW}[data-id=${id}]');
     return row?.querySelector('.recording-state').textContent === 'paused' &&
       row.querySelector('.recording-play').disabled &&
       row.querySelector('.recording-delete').disabled &&
       row.querySelector('.recording-download').hidden;
   `);
-  await right.click(`${ROW} .recording-more`);
+  await right.click(`${ROW}[data-id=${id}] .recording-more`);
   assert.deepEqual(await right.run(MENU_STATE), {
     Play: true,
     Rename: true,
     Delete: true,
   });
-  await right.run(`document.querySelector('.recording-menu').dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
   return right;
 };
 
@@ -205,39 +257,42 @@ for (const extension of ['webm', 'mp4']) {
       await startCallServer(t);
       const browser = await launch(t, MEDIA_FLAGS);
       const tab = await openTab(browser);
-      await tab.reply();
+      await observeWorker(browser);
+      assert.deepEqual(await tab.reply(), { repaired: 0, failed: 0 });
       await browser.request('Page.bringToFront', {}, tab.session);
       const id = `interrupted-${extension}`;
-      const lock = `xxii-recording-${id}`;
-      const isHeld = `(await navigator.locks.query()).held.some(
-      ({ name }) => name === '${lock}')`;
       const meta = await tab.run(startRecording(extension, id));
       assert.equal(meta.state, 'recording');
-      assert.equal(await tab.run(`return ${isHeld};`), true);
+      assert.deepEqual(
+        await tab.run(unpublishedOf(id, extension)),
+        unpublished('recording'),
+      );
 
       let other = null;
       if (extension === 'mp4') {
         other = await assertLiveAcrossTab(browser, id, tab);
-      } else {
-        await tab.run(seedFailedEntry);
       }
-      await tab.wait('return window.fixture.recorder.activeMs >= 6500;');
-      await tab.run('window.fixture.writer.stop();');
-      await tab.wait(`return !${isHeld};`);
-      const before = await tab.run(storedOf(id));
-      assert.equal(before.meta.state, other ? 'paused' : 'recording');
+      await tab.wait(`return window.fixture.recorder.activeMs >= 6500 &&
+        window.fixture.saved?.size > 0;`);
+      const before = await tab.run(`
+        window.fixture.abandon = true;
+        await window.fixture.pending;
+        const { saved, recorder } = window.fixture;
+        return { ...saved, state: recorder.state };
+      `);
+      assert.equal(before.state, other ? 'paused' : 'recording');
       assert.ok(before.size > 0);
-      if (extension === 'webm') {
-        assert.equal(before.meta.duration, 0);
-        assert.equal(before.meta.size, 0);
-        assert.equal(before.headerDuration, 0);
-      }
+      assert.ok(before.duration > 500);
 
       await reloadForRepair(browser, tab);
       await browser.request('Page.bringToFront', {}, tab.session);
       await tab.click('#recordings-btn');
-      await tab.wait(`return document.querySelector('${ROW} .recording-play')
-      ?.disabled === true;`);
+      assert.deepEqual(
+        await tab.run(unpublishedOf(id, extension)),
+        unpublished(before.state),
+      );
+      await tab.wait(`return document.querySelector('${ROW}[data-id=${id}]')
+        ?.querySelector('.recording-play').disabled === true;`);
       if (other) {
         await reloadForRepair(browser, other);
         await Promise.all([
@@ -245,29 +300,28 @@ for (const extension of ['webm', 'mp4']) {
           other.run('window.sendRepair();'),
         ]);
         const replies = await Promise.all([tab.reply(), other.reply()]);
-        assert.equal(replies[0].repaired + replies[1].repaired, 1);
-        assert.equal(replies[0].failed + replies[1].failed, 0);
+        const logs = browser.logs.join('\n');
+        assert.equal(replies[0].repaired + replies[1].repaired, 1, logs);
+        assert.equal(replies[0].failed + replies[1].failed, 0, logs);
       } else {
         await tab.run('window.sendRepair();');
         const reply = await tab.reply();
-        assert.equal(reply.repaired, 1);
-        assert.equal(reply.failed, 1);
-        assert.equal(
-          await tab.run(`return document.querySelector(
-        '.recordings-repair').hidden;`),
-          false,
+        assert.deepEqual(
+          reply,
+          { repaired: 1, failed: 0 },
+          browser.logs.join('\n'),
         );
       }
 
       await tab.wait(`return document.querySelector('${ROW} .recording-state')
       ?.textContent === 'interrupted';`);
       const after = await tab.run(storedOf(id));
+      assert.equal(after.status, 200);
       assert.equal(after.meta.state, 'interrupted');
       assert.equal(after.meta.size, before.size);
       assert.equal(after.size, before.size);
       const duration = after.meta.duration;
-      assert.ok(duration > 500 && duration <= 6500, `${duration} ms`);
-      assert.notEqual(duration, before.meta.duration);
+      assert.equal(duration, before.duration);
       if (extension === 'webm') assert.equal(after.headerDuration, duration);
       const details = await tab.run(`
       const row = document.querySelector('${ROW}');
@@ -283,6 +337,7 @@ for (const extension of ['webm', 'mp4']) {
         actions: true,
         download: true,
       });
+      await browser.request('Page.bringToFront', {}, tab.session);
       await waitForPlayback(tab, id, extension, duration);
       assert.deepEqual(browser.errors, []);
     },

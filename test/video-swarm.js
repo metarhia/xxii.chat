@@ -87,6 +87,9 @@ test(
     assert.match(new URL(link).hash, /^#[a-f0-9]{64}\.[a-f0-9]{64}$/);
     const viewer = await openViewer(browser, link);
     await viewer.wait('video?.videoWidth === 128 && !keep.hidden');
+    await viewer.wait(
+      'document.querySelector("#watch-later")?.disabled === false',
+    );
     assert.deepEqual(
       await viewer.run(`
     const view = video.closest('xxii-watch');
@@ -107,22 +110,21 @@ test(
       }
       watchLater.click();
       return { detached, actions: [...actions],
-        selected: watchLater.getAttribute('aria-pressed'),
         sameVideo: view.querySelector('video') === video };
     } finally {
       if (!view.isConnected) parent.insertBefore(view, next);
       view.removeEventListener('xxii-watch-action', remember);
-      if (watchLater.getAttribute('aria-pressed') === 'true') {
-        watchLater.click();
-      }
     }`),
       {
         detached: 'false',
         actions: ['later'],
-        selected: 'true',
         sameVideo: true,
       },
     );
+    const later = 'document.querySelector("#watch-later")';
+    await viewer.wait(`${later}.ariaPressed === 'true'`);
+    await viewer.run(`${later}.click();`);
+    await viewer.wait(`${later}.ariaPressed === 'false'`);
     await viewer.run('keep.click();');
     await viewer.wait('keep.textContent === "copy saved"');
 

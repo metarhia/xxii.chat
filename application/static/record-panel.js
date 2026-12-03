@@ -1,8 +1,6 @@
 import { PEOPLE, SCREENS, PLACEMENTS, OTHERS, POSITIONS } from './layout.js';
 import { NO_VIDEO, QUALITIES, MIN_SPEAKERS, MAX_SPEAKERS } from './layout.js';
-import { DEFAULTS, OPTIONS, targetLabel } from './call-settings.js';
-import { segmentLabel } from './call-settings.js';
-import { canPickFolder } from './recording-folder.js';
+import { OPTIONS } from './call-settings.js';
 import { optionOf, labeled } from './view.js';
 import { createSideBar, createSideBody } from './call-side.js';
 
@@ -23,18 +21,6 @@ const SHARED_FIELDS = [
     label: 'Quality',
     kind: 'choice',
     values: Object.keys(QUALITIES),
-  },
-  {
-    name: 'recordingTarget',
-    label: 'Save recordings to',
-    kind: 'choice',
-    values: OPTIONS.recordingTarget,
-  },
-  {
-    name: 'recordingSegment',
-    label: 'Part length',
-    kind: 'count',
-    values: OPTIONS.recordingSegment,
   },
 ];
 
@@ -111,21 +97,12 @@ const defaultsOf = (settings) => ({
   names: true,
   noVideo: 'avatar',
   quality: settings?.recordingQuality ?? '1080p30',
-  recordingTarget:
-    canPickFolder() && settings?.recordingTarget === 'folder'
-      ? 'folder'
-      : 'browser',
-  recordingSegment: settings?.recordingSegment ?? DEFAULTS.recordingSegment,
   background: '',
   pinned: [],
   volumes: {},
 });
 
-const labelOf = (name, value) => {
-  if (name === 'recordingTarget') return targetLabel(value);
-  if (name === 'recordingSegment') return segmentLabel(value);
-  return LABELS[name]?.[value] ?? `${value}`;
-};
+const labelOf = (name, value) => LABELS[name]?.[value] ?? `${value}`;
 
 const valueOf = (control) => {
   if (control.type === 'checkbox') return control.checked;
@@ -202,10 +179,7 @@ const createList = (name, label) => {
 const createRecordFields = (options = SHARED_FIELDS) => {
   const fields = document.createElement('div');
   fields.className = 'record-fields';
-  for (const field of options) {
-    const isFolderField = field.name.startsWith('recording');
-    if (!isFolderField || canPickFolder()) fields.append(createField(field));
-  }
+  for (const field of options) fields.append(createField(field));
   return fields;
 };
 
@@ -289,16 +263,11 @@ const paintPause = (button, view) => {
 const syncControl = (control, options, view) => {
   const name = control.dataset.record;
   const value = options[name];
-  const isFolderField =
-    name === 'recordingTarget' || name === 'recordingSegment';
-  const isShared = name === 'quality' || isFolderField;
-  control.disabled = isShared
-    ? view.state !== 'idle' || view.isBusy
-    : Boolean(view.sceneName);
+  control.disabled =
+    name === 'quality'
+      ? view.state !== 'idle' || view.isBusy
+      : Boolean(view.sceneName);
   if (name === 'image') return;
-  if (name === 'recordingSegment') {
-    control.closest('label').hidden = options.recordingTarget !== 'folder';
-  }
   if (control.type === 'checkbox') control.checked = value;
   else if (name === 'background') control.value = value || SURFACE_COLOR;
   else control.value = `${value}`;

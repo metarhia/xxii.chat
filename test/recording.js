@@ -60,7 +60,7 @@ const openPerson = async (t, browser, nick) => {
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
   await untilLoaded(browser, sessionId);
   const ready =
-    'return app.connected === true && app.mesh.peers.has(app.peerId);';
+    'return app.connected === true && app.mesh.peers.has(app.deviceId);';
   await harness.wait(browser, sessionId, ready);
   return { sessionId, browserContextId };
 };
@@ -87,40 +87,40 @@ const startCall = async (t, browser) => {
     await app.startCall('general', { token: ${JSON.stringify(token)} });
     return true;`,
   );
-  const join = `document.querySelector('#prejoin [data-action=join]')
-    .click(); return true;`;
-  await run(left, join);
-  await run(right, join);
+  const join = `const button = document.querySelector(
+    '#prejoin [data-action=join]');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;`;
+  await waitFor(browser, left, join);
+  await waitFor(browser, right, join);
   const linked = 'return app.callSession?.linkCount === 1;';
   await waitFor(browser, left, linked);
   await waitFor(browser, right, linked);
   return { left, right, first, second };
 };
 
-const opfsScript = (wanted = '') => `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings');
-  const ids = [];
-  for await (const name of recordings.keys()) ids.push(name);
+const storedScript = (wanted = '') => `
+  const { items } = await app.api.recordingstore.list();
+  const ids = items.map(({ id }) => id);
   const id = ${JSON.stringify(wanted)} || ids[0];
-  const directory = await recordings.getDirectoryHandle(id);
-  const names = [];
-  for await (const name of directory.keys()) names.push(name);
-  const metaFile = await (await directory.getFileHandle('meta.json')).getFile();
-  const meta = JSON.parse(await metaFile.text());
-  const program = 'program.' + meta.extension;
-  const file = await (await directory.getFileHandle(program)).getFile();
-  const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
-  const poster = await (await directory.getFileHandle('poster.jpg')).getFile();
-  const jpeg = new Uint8Array(await poster.slice(0, 2).arrayBuffer());
+  const meta = await app.api.recordingstore.meta({ recording: id });
+  const base = '/recordings/' + id + '/';
+  const program = await fetch(base + 'program.' + meta.extension, {
+    headers: { Range: 'bytes=0-15' },
+  });
+  const size = Number(program.headers.get('content-range')?.split('/').at(-1));
+  const head = new Uint8Array(await program.arrayBuffer());
+  const response = await fetch(base + 'poster.jpg');
+  const poster = new Uint8Array(await response.arrayBuffer());
   return {
     ids,
-    names: names.toSorted(),
     meta,
-    size: file.size,
+    size,
+    statuses: [program.status, response.status],
     head: Array.from(head),
-    poster: poster.size,
-    jpeg: Array.from(jpeg),
+    poster: poster.length,
+    jpeg: Array.from(poster.subarray(0, 2)),
   };`;
 
 const playScript = (url) => `
@@ -164,11 +164,10 @@ const fetchScript = (url) => `
   };`;
 
 const clustersScript = (id, extension) => `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings');
-  const directory = await recordings.getDirectoryHandle(${JSON.stringify(id)});
-  const handle = await directory.getFileHandle('program.${extension}');
-  const bytes = new Uint8Array(await (await handle.getFile()).arrayBuffer());
+  const url = ${JSON.stringify(`/recordings/${id}/program.${extension}`)};
+  const reply = await fetch(url);
+  if (!reply.ok) throw new Error('Recording is unavailable');
+  const bytes = new Uint8Array(await reply.arrayBuffer());
   const times = [];
   for (let i = 0; i < bytes.length - 16; i++) {
     const isCluster = bytes[i] === 0x1f && bytes[i + 1] === 0x43 &&
@@ -186,11 +185,10 @@ const clustersScript = (id, extension) => `
   return times;`;
 
 const audioScript = (id, extension) => `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings');
-  const directory = await recordings.getDirectoryHandle(${JSON.stringify(id)});
-  const handle = await directory.getFileHandle('program.${extension}');
-  const bytes = await (await handle.getFile()).arrayBuffer();
+  const url = ${JSON.stringify(`/recordings/${id}/program.${extension}`)};
+  const reply = await fetch(url);
+  if (!reply.ok) throw new Error('Recording is unavailable');
+  const bytes = await reply.arrayBuffer();
   const context = new AudioContext();
   const buffer = await context.decodeAudioData(bytes);
   const data = buffer.getChannelData(0);
@@ -319,11 +317,10 @@ test(
     await waitFor(browser, left, alive);
     await waitFor(browser, right, alive);
 
-    const stored = await run(opfsScript());
+    const stored = await run(storedScript());
     const chosen = await run(CHOSEN);
     assert.equal(stored.ids.length, 1);
-    const program = `program.${stored.meta.extension}`;
-    assert.deepEqual(stored.names, ['meta.json', 'poster.jpg', program]);
+    assert.deepEqual(stored.statuses, [206, 200]);
     assert.equal(stored.meta.state, 'done');
     assert.ok(stored.meta.size > 0);
     assert.equal(stored.meta.size, stored.size);
@@ -381,7 +378,7 @@ test(
     const record = await run(
       `const ids = Array.from(app.replica.keys('recording'));
       const record = app.replica.get(ids[0]);
-      return { count: ids.length, ...record, peer: app.peerId };`,
+      return { count: ids.length, ...record, peer: app.userId };`,
     );
     assert.equal(record.count, 1);
     assert.equal(record.chat, 'general');
@@ -473,7 +470,12 @@ for (const extension of ['mp4', 'webm']) {
       const browser = await launch(t, MEDIA_FLAGS);
       const session = await openPage(browser);
       const run = (body) => harness.run(browser, session, body);
-      await harness.wait(browser, session, 'return true;');
+      await harness.wait(
+        browser,
+        session,
+        `return Boolean(navigator.serviceWorker.controller &&
+          app.deviceId && app.api?.recordingstore?.open);`,
+      );
       await run(SETUP);
       const id = `${extension}-test`;
       const result = await run(
@@ -483,12 +485,8 @@ for (const extension of ['mp4', 'webm']) {
       assert.equal(result.state, 'stopped');
       assert.equal(result.error, 'null');
       assert.equal(result.meta.state, 'done');
-      const stored = await run(opfsScript(id));
-      assert.deepEqual(stored.names, [
-        'meta.json',
-        'poster.jpg',
-        `program.${extension}`,
-      ]);
+      const stored = await run(storedScript(id));
+      assert.deepEqual(stored.statuses, [206, 200]);
       assert.equal(stored.meta.extension, extension);
       assert.equal(stored.meta.size, stored.size);
       assert.deepEqual(stored.meta.people, ['ada', 'late']);

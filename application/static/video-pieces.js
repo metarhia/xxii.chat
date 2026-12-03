@@ -1,15 +1,21 @@
-import { MAX_DETAILS, detailsOf } from './video-metadata.js';
+import { detailsOf } from './video-metadata.js';
 import { hexOf, sha256Hex } from './hash.js';
+import { Metacom } from './metacom.js';
+import { sendBlob } from './files.js';
 
-const PIECE_BYTES = 256 * 1024;
+const VERSION = 2;
+const LEAF_BYTES = 1024 * 1024;
+const PIECE_BYTES = LEAF_BYTES / 2;
 const MAX_VIDEO_GIB = 6;
 const MAX_VIDEO_BYTES = MAX_VIDEO_GIB * 1024 ** 3;
 const MAX_PIECES = MAX_VIDEO_BYTES / PIECE_BYTES;
-const HASH_BATCH = 32;
+const POSTER_INDEX = 0xffffffff;
+const HASH_BATCH = 8;
 const HASH = /^[0-9a-f]{64}$/;
 const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg'];
-const CACHE_DIR = 'shared-videos';
 const MEMORY_PIECES = 16;
+const CALL_TIMEOUT = 120_000;
+const encoder = new TextEncoder();
 
 const isHash = (value) => typeof value === 'string' && HASH.test(value);
 
@@ -42,22 +48,39 @@ const videoUrlOf = (video, options) => {
 };
 
 const validIndex = (manifest, index) =>
-  Number.isInteger(index) && index >= 0 && index < manifest?.hashes.length;
+  Number.isInteger(index) && index >= 0 && index < manifest?.hashes?.length;
 
 const pieceSize = (manifest, index) =>
   Math.min(PIECE_BYTES, manifest.size - index * PIECE_BYTES);
 
+const hasPart = (manifest, index) =>
+  index === POSTER_INDEX
+    ? Boolean(manifest?.details?.poster)
+    : validIndex(manifest, index);
+
+const verifiedPoster = async (poster, data) => {
+  if (!poster || data?.byteLength !== poster.size) return false;
+  const bytes = new Uint8Array(data);
+  if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) return false;
+  const checksum = await sha256Hex(bytes);
+  return checksum === poster.checksum;
+};
+
 const sealManifest = (manifest) => {
-  const { name, mime, size, hashes, details } = manifest;
-  const fields = [name, mime, size, hashes];
+  const { version, name, mime, size, pieceBytes, hashes, digest, details } =
+    manifest;
+  const fields = [version, name, mime, size, pieceBytes, hashes, digest];
   if (details) fields.push(details);
-  return sha256Hex(new TextEncoder().encode(JSON.stringify(fields)));
+  return sha256Hex(encoder.encode(JSON.stringify(fields)));
 };
 
 const checkedManifest = async (id, value) => {
   if (!value || !isHash(id)) return null;
-  const { name, mime, size, hashes } = value;
+  const { version, name, mime, size, pieceBytes, hashes, digest } = value;
   const valid =
+    version === VERSION &&
+    pieceBytes === PIECE_BYTES &&
+    isHash(digest) &&
     typeof name === 'string' &&
     name.length > 0 &&
     name.length <= 160 &&
@@ -69,7 +92,7 @@ const checkedManifest = async (id, value) => {
     hashes.length === Math.ceil(size / PIECE_BYTES) &&
     hashes.every(isHash);
   if (!valid) return null;
-  const manifest = { name, mime, size, hashes };
+  const manifest = { version, name, mime, size, pieceBytes, hashes, digest };
   if (value.details !== undefined) {
     const details = detailsOf(value.details);
     if (!details) return null;
@@ -77,6 +100,38 @@ const checkedManifest = async (id, value) => {
   }
   const seal = await sealManifest(manifest);
   return seal === id ? manifest : null;
+};
+
+const leafOf = async (data) => {
+  const leaf = new Uint8Array(data.byteLength + 1);
+  leaf.set(data, 1);
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', leaf));
+};
+
+const combine = async (left, right) => {
+  const branch = new Uint8Array(65);
+  branch[0] = 1;
+  branch.set(left, 1);
+  branch.set(right, 33);
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', branch));
+};
+
+const addLeaf = async (levels, bytes) => {
+  let leaf = await leafOf(bytes);
+  let level = 0;
+  while (levels[level]) {
+    leaf = await combine(levels[level], leaf);
+    levels[level++] = null;
+  }
+  levels[level] = leaf;
+};
+
+const finishTree = async (levels) => {
+  let root = null;
+  for (const left of levels) {
+    if (left) root = root ? await combine(left, root) : left;
+  }
+  return hexOf(root);
 };
 
 const describeVideo = async (
@@ -96,6 +151,7 @@ const describeVideo = async (
   }
   const name = title.trim().slice(0, 160) || 'Shared video';
   const hashes = [];
+  const levels = [];
   const batchBytes = HASH_BATCH * PIECE_BYTES;
   for (let offset = 0; offset < size; offset += batchBytes) {
     signal.throwIfAborted();
@@ -105,12 +161,25 @@ const describeVideo = async (
     for (let at = 0; at < data.length; at += PIECE_BYTES) {
       batch.push(sha256Hex(data.subarray(at, at + PIECE_BYTES)));
     }
+    for (let at = 0; at < data.length; at += LEAF_BYTES) {
+      signal.throwIfAborted();
+      await addLeaf(levels, data.subarray(at, at + LEAF_BYTES));
+    }
     const digests = await Promise.all(batch);
     hashes.push(...digests);
     progress(end / size);
   }
   signal.throwIfAborted();
-  const manifest = { name, mime, size, hashes };
+  const digest = await finishTree(levels);
+  const manifest = {
+    version: VERSION,
+    name,
+    mime,
+    size,
+    pieceBytes: PIECE_BYTES,
+    hashes,
+    digest,
+  };
   if (details) {
     const checked = detailsOf(details);
     if (!checked) throw new Error('Invalid video details.');
@@ -120,96 +189,109 @@ const describeVideo = async (
   return { id, manifest };
 };
 
-const write = async (dir, name, contents) => {
-  const handle = await dir.getFileHandle(name, { create: true });
-  const writer = await handle.createWritable();
-  try {
-    await writer.write(contents);
-    await writer.close();
-  } catch (error) {
-    await writer.abort().catch(() => {});
-    throw error;
+const videoClient = async () => {
+  const service = navigator.serviceWorker;
+  if (!service) throw new Error('Video storage is unavailable.');
+  const { active } = await service.ready;
+  const url = location.origin.replace(/^http/, 'ws');
+  const worker = service.controller ?? active;
+  const client = Metacom.create(url, { worker, callTimeout: CALL_TIMEOUT });
+  await client.open();
+  if (!client.api.videostore?.restore) await client.load('videostore');
+  if (!client.api.videostore?.restore) {
+    throw new Error('Video storage is unavailable.');
   }
+  return client;
 };
 
-const read = async (dir, name) => {
-  const handle = await dir?.getFileHandle(name);
-  return handle?.getFile();
-};
-
-const readManifest = async (directory, id) => {
-  const file = await read(directory, 'manifest.json');
-  if (!file || file.size > MAX_PIECES * 70 + MAX_DETAILS) return null;
-  return checkedManifest(id, JSON.parse(await file.text()));
-};
-
-const cachedVideoDetails = async (id) => {
-  if (!isHash(id)) return null;
-  const root = await navigator.storage.getDirectory();
-  const parent = await root.getDirectoryHandle(CACHE_DIR);
-  const directory = await parent.getDirectoryHandle(id);
-  const manifest = await readManifest(directory, id);
-  return manifest?.details ?? null;
+const cachedVideoDetails = async (id, room) => {
+  if (!isHash(id) || !isHash(room)) return null;
+  const client = await videoClient();
+  return client.api.videostore.details({ id, room });
 };
 
 class VideoPieces {
-  constructor(id, source = null) {
+  constructor(id, source = null, { room } = {}) {
     this.id = id;
+    this.room = room;
     this.source = source;
     this.manifest = null;
     this.pieces = new Set();
     this.persisted = new Set();
     this.memory = new Map();
-    this.directory = this.openDirectory().catch(() => null);
+    this.poster = false;
   }
 
-  async openDirectory() {
-    const root = await navigator.storage.getDirectory();
-    const parent = await root.getDirectoryHandle(CACHE_DIR, { create: true });
-    return parent.getDirectoryHandle(this.id, { create: true });
+  get key() {
+    return { id: this.id, room: this.room };
+  }
+
+  #loadIndices(view) {
+    const { complete, indices, poster } = view ?? {};
+    if (!this.manifest || !Array.isArray(indices)) return;
+    this.poster = poster === true;
+    this.pieces.clear();
+    this.persisted.clear();
+    const total = this.manifest.hashes.length;
+    const values = complete === true ? this.manifest.hashes.keys() : indices;
+    for (const index of values) {
+      if (index >= total || !validIndex(this.manifest, index)) continue;
+      this.pieces.add(index);
+      this.persisted.add(index);
+    }
+    for (const index of this.memory.keys()) this.pieces.add(index);
   }
 
   async restore() {
-    const directory = await this.directory;
-    const manifest = await readManifest(directory, this.id).catch(() => null);
-    if (manifest) await this.install(manifest);
+    const client = await videoClient();
+    const view = await client.api.videostore.restore(this.key);
+    this.manifest = await checkedManifest(this.id, view?.manifest);
+    if (this.manifest) this.#loadIndices(view);
     return this.manifest;
   }
 
   async install(manifest) {
-    this.manifest = manifest;
-    const directory = await this.directory;
-    if (!directory) return;
-    await write(directory, 'manifest.json', JSON.stringify(manifest)).catch(
-      () => {},
-    );
-    try {
-      for await (const name of directory.keys()) {
-        const index = Number(name);
-        if (name === String(index) && validIndex(manifest, index)) {
-          this.pieces.add(index);
-          this.persisted.add(index);
-        }
-      }
-    } catch {
-      return;
-    }
+    const valid = await checkedManifest(this.id, manifest);
+    if (!valid) throw new Error('Invalid shared video manifest.');
+    this.manifest = valid;
+    await this.#installLocal().catch(() => {});
+  }
+
+  async #installLocal() {
+    const client = await videoClient();
+    const view = await client.api.videostore.install({
+      ...this.key,
+      manifest: this.manifest,
+    });
+    this.#loadIndices(view);
+    return client;
   }
 
   has(index) {
+    if (index === POSTER_INDEX) return this.poster;
     return Boolean(this.source) || this.pieces.has(index);
   }
 
   async get(index) {
-    if (!this.has(index) || !validIndex(this.manifest, index)) return null;
+    if (!this.has(index) || !hasPart(this.manifest, index)) return null;
+    if (index === POSTER_INDEX) {
+      const bytes = await this.#cached(index);
+      if (await verifiedPoster(this.manifest.details.poster, bytes)) {
+        return bytes;
+      }
+      this.poster = false;
+      return null;
+    }
     const { manifest, source } = this;
     const offset = index * PIECE_BYTES;
-    const cached = async () => read(await this.directory, String(index));
-    const file = source
-      ? source.slice(offset, offset + PIECE_BYTES)
-      : await cached().catch(() => null);
     let bytes = this.memory.get(index);
-    if (!bytes) bytes = await file?.arrayBuffer();
+    if (!bytes) {
+      if (source) {
+        bytes = await source.slice(offset, offset + PIECE_BYTES).arrayBuffer();
+      } else {
+        bytes = await this.#cached(index);
+      }
+    }
     if (bytes?.byteLength === pieceSize(manifest, index)) {
       const hash = await sha256Hex(bytes);
       if (hash === manifest.hashes[index]) return bytes;
@@ -220,23 +302,63 @@ class VideoPieces {
     return null;
   }
 
-  async put(index, bytes) {
-    if (
-      !validIndex(this.manifest, index) ||
-      bytes.byteLength !== pieceSize(this.manifest, index)
-    ) {
-      return false;
+  async #cached(index) {
+    try {
+      return await this.#readLocal(index, await videoClient());
+    } catch {
+      try {
+        return await this.#readLocal(index, await this.#installLocal());
+      } catch {
+        return null;
+      }
     }
+  }
+
+  async #readLocal(index, client) {
+    const readable = client.createReadable();
+    try {
+      const result = await client.api.videostore.get({
+        ...this.key,
+        index,
+        stream: readable.id,
+      });
+      if (!result) return null;
+      return (await readable.toBlob()).arrayBuffer();
+    } finally {
+      if (readable.streaming) await readable.terminate().catch(() => {});
+    }
+  }
+
+  async #persist(index, bytes) {
+    const write = async (client) =>
+      sendBlob(client, new Blob([bytes]), (stream) =>
+        client.api.videostore.put({ ...this.key, index, stream }),
+      );
+    const persist = async () => {
+      try {
+        return await write(await videoClient());
+      } catch {
+        return write(await this.#installLocal());
+      }
+    };
+    return persist().catch(() => false);
+  }
+
+  async put(index, bytes) {
+    if (!hasPart(this.manifest, index)) return false;
+    if (index === POSTER_INDEX) {
+      const verified = await verifiedPoster(
+        this.manifest.details.poster,
+        bytes,
+      );
+      if (!verified) return false;
+      this.poster = await this.#persist(index, bytes);
+      return true;
+    }
+    if (bytes.byteLength !== pieceSize(this.manifest, index)) return false;
     const hash = await sha256Hex(bytes);
     if (hash !== this.manifest.hashes[index]) return false;
-    const directory = await this.directory;
-    let persisted = false;
-    if (directory) {
-      persisted = await write(directory, String(index), bytes).then(
-        () => true,
-        () => false,
-      );
-    }
+    const persisted = await this.#persist(index, bytes);
     this.pieces.add(index);
     if (persisted) {
       this.persisted.add(index);
@@ -253,6 +375,7 @@ class VideoPieces {
   }
 }
 
-export { PIECE_BYTES, MAX_PIECES, checkedManifest, validIndex };
+export { PIECE_BYTES, MAX_PIECES, POSTER_INDEX };
+export { checkedManifest, validIndex, hasPart, pieceSize, verifiedPoster };
 export { isHash, newRoom, shareUrlOf, readShare, describeVideo, VideoPieces };
 export { videoUrlOf, cachedVideoDetails };

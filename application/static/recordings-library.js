@@ -8,7 +8,6 @@ const ACTIONS = {
   'recording-poster-play': 'poster',
   'recording-delete': 'delete',
   'recording-more': 'more',
-  'recording-download': 'download',
 };
 
 const markup = `
@@ -43,7 +42,7 @@ const itemMarkup = `
       </form>
       <p class="recording-meta muted">
         <span class="recording-meta-text"></span>
-        <span class="recording-folder" role="img" hidden></span>
+        <span class="recording-source" role="img" hidden></span>
       </p>
       <div class="recording-actions">
         <button
@@ -172,13 +171,13 @@ class RecordingsLibrary extends Element {
     row.dataset.id = model.id;
     row.querySelector('.recording-title').textContent = model.title;
     row.querySelector('.recording-meta-text').textContent = model.meta;
-    const mark = row.querySelector('.recording-folder');
-    mark.hidden = model.folder === '';
-    if (model.folder !== '' && mark.childElementCount === 0) {
+    const mark = row.querySelector('.recording-source');
+    mark.hidden = model.source === '';
+    if (model.source !== '' && mark.childElementCount === 0) {
       mark.append(createIcon('folder'));
     }
-    mark.title = model.folder;
-    mark.setAttribute('aria-label', `Saved to ${model.folder}`);
+    mark.title = model.source;
+    mark.setAttribute('aria-label', model.source);
     const duration = row.querySelector('.recording-duration');
     duration.hidden = !model.showDuration;
     duration.textContent = model.duration;
@@ -300,7 +299,6 @@ class RecordingsLibrary extends Element {
     emit(this, 'xxii-recording-action', {
       id: row.dataset.id,
       action,
-      event,
     });
   };
 
