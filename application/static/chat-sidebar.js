@@ -36,6 +36,9 @@ const markup = `
     <ul id="feed-list" class="list"></ul>
     <button type="button" class="sidebar-action hidden" data-show="feed"
       aria-controls="feed-list" aria-expanded="false"></button>
+    <button type="button" class="sidebar-action" data-hosted="feed">
+      Browse feeds
+    </button>
     <form id="feed-form" class="inline-form">
       <input
         id="feed-name-input"
@@ -51,6 +54,9 @@ const markup = `
     <ul id="chat-list" class="list"></ul>
     <button type="button" class="sidebar-action hidden" data-show="chat"
       aria-controls="chat-list" aria-expanded="false"></button>
+    <button type="button" class="sidebar-action" data-hosted="chat">
+      Browse chats
+    </button>
     <form id="chat-form" class="inline-form">
       <input
         id="chat-name-input"
@@ -173,6 +179,7 @@ const item = (view, existing) => {
 };
 
 class ChatSidebar extends globalThis.HTMLElement {
+  createChannel = null;
   #empty = null;
   #sections = new Map();
 
@@ -290,25 +297,31 @@ class ChatSidebar extends globalThis.HTMLElement {
     return peer ? { peer } : { id };
   }
 
-  #submit = (event) => {
+  #submit = async (event) => {
     const form = event.target;
     const kind = FORM_KINDS[form.id];
     if (!kind) return;
     event.preventDefault();
     const input = form.querySelector('input');
-    const detail = { kind, value: input.value };
-    const accepted = emit(this, 'xxii-sidebar-create', detail, true);
-    if (accepted) input.value = '';
+    if (input.readOnly || !this.createChannel) return;
+    input.readOnly = true;
+    try {
+      if (await this.createChannel(kind, input.value)) input.value = '';
+    } finally {
+      input.readOnly = false;
+    }
   };
 
   #click = ({ target }) => {
     const button = target.closest('button');
     if (!button) return;
-    const { collection, show } = button.dataset;
+    const { collection, hosted, show } = button.dataset;
     if (button.id === 'contact-invite') {
       emit(this, 'xxii-sidebar-invite');
     } else if (collection) {
       emit(this, 'xxii-sidebar-collection', collection);
+    } else if (hosted) {
+      emit(this, 'xxii-sidebar-hosted', hosted);
     } else if (show) {
       const section = this.#sections.get(show);
       section.expanded = !section.expanded;

@@ -1,4 +1,4 @@
-import { OPTIONS, targetLabel, segmentLabel } from './call-settings.js';
+import { OPTIONS } from './call-settings.js';
 import { TITLE_LIMIT } from './call-settings.js';
 import { canSink } from './media.js';
 import { emit, optionOf } from './view.js';
@@ -16,8 +16,6 @@ const labels = {
   recordingLayout: 'Layout',
   recordingAudio: 'Audio mode',
   recordingQuality: 'Quality',
-  recordingTarget: 'Save recordings to',
-  recordingSegment: 'Part length',
 };
 
 const notes = {
@@ -31,8 +29,6 @@ const notes = {
   recordingLayout: 'Picture of the recording',
   recordingAudio: 'Which voices go into the recording',
   recordingQuality: 'Resolution and frame rate',
-  recordingTarget: 'Where finished recordings are written',
-  recordingSegment: 'A folder recording is saved in parts this long',
 };
 
 const deviceNames = {
@@ -47,19 +43,7 @@ const GROUPS = {
   video: ['camera', 'mirror'],
   joining: ['joinMicOff', 'joinCameraOff'],
   hands: ['autoLower'],
-  recording: [
-    'recordingLayout',
-    'recordingAudio',
-    'recordingQuality',
-    'recordingTarget',
-    'folder',
-    'recordingSegment',
-  ],
-};
-
-const valueLabels = {
-  recordingTarget: targetLabel,
-  recordingSegment: segmentLabel,
+  recording: ['recordingLayout', 'recordingAudio', 'recordingQuality'],
 };
 
 const fillDevice = (select, devices, selected, noun) => {
@@ -87,14 +71,6 @@ const syncFields = (root, settings) => {
       control.value = value;
     }
   }
-};
-
-const createFolderButton = () => {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'record-folder link-btn';
-  button.textContent = 'choose folder';
-  return button;
 };
 
 const createAllow = () => {
@@ -154,7 +130,7 @@ const createSettingRow = (name) => {
     return createRow(caption, note, control, createSaved());
   }
   if (!choices) return createRow(caption, note, createSwitch(name));
-  const control = createSelect(name, choices, valueLabels[name]);
+  const control = createSelect(name, choices);
   return createRow(caption, note, control);
 };
 
@@ -173,10 +149,6 @@ const createSpeakerRow = () => {
 const createField = (name) => {
   if (name === 'speaker') return createSpeakerRow();
   if (name === 'level') return createLevelRow();
-  if (name === 'folder') {
-    const note = 'Used when saving to a folder';
-    return createRow('Folder', note, createFolderButton());
-  }
   if (deviceNames[name]) return createDeviceRow(name);
   return createSettingRow(name);
 };
@@ -194,8 +166,7 @@ const callFieldChange = (host, control) => {
   if (device) emit(host, 'xxii-device-change', { device, value });
   if (!setting || (type === 'radio' && !checked)) return;
   const saved = type === 'checkbox' ? checked : value;
-  const next = setting === 'recordingSegment' ? Number(saved) : saved;
-  emit(host, 'xxii-call-setting', { name: setting, value: next });
+  emit(host, 'xxii-call-setting', { name: setting, value: saved });
 };
 
 export { mountCallFields, callFieldChange, syncFields, fillDevice, fillAccess };

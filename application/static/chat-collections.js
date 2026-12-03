@@ -4,12 +4,19 @@ import { isImage } from './files.js';
 import { plainOf } from './markdown.js';
 import { markdownLinks } from './markdown.js';
 import { videoUrlOf } from './video-pieces.js';
-import { readMap, writeMap, formatSize, button, element } from './view.js';
+import { formatSize, button, element } from './view.js';
 import { filteredCollection } from './collections-screen.js';
-
-const SAVED = 'xxii:saved-messages';
-const FOLLOWED = 'xxii:followed-threads';
-const BLOCKED = 'xxii:blocked-contacts';
+import {
+  readSaved,
+  writeSaved,
+  readFollowed,
+  writeFollowed,
+} from './collections-store.js';
+import {
+  isBlocked,
+  setBlocked,
+  connectCollections,
+} from './collections-store.js';
 
 const rowOf = (primary, ...actions) => {
   const row = element('li', 'collection-row');
@@ -49,40 +56,20 @@ const linksOf = (content) => {
   return [...urls.values()];
 };
 
-const isSaved = (chat, id) => readMap(SAVED).has(`${chat}/${id}`);
+const isSaved = (chat, id) => readSaved().has(`${chat}/${id}`);
 
 const saveRecord = (chat, record, files) => {
-  const items = readMap(SAVED);
+  const items = readSaved();
   const { id, nick } = record;
   const key = `${chat}/${id}`;
-  const exists = items.delete(key);
-  if (!exists) {
-    items.set(key, { chat, id, nick, text: descriptionOf(record, files) });
-  }
-  if (!writeMap(SAVED, items)) {
+  const exists = items.has(key);
+  const item = exists
+    ? null
+    : { chat, id, nick, text: descriptionOf(record, files) };
+  if (!writeSaved(key, item)) {
     throw new Error('Could not update Saved Messages.');
   }
   return !exists;
-};
-
-let blockedPeers = null;
-
-const readBlocked = () => (blockedPeers ??= readMap(BLOCKED));
-
-const forgetBlocked = () => {
-  blockedPeers = null;
-};
-
-const isBlocked = (peer) => Boolean(peer) && readBlocked().has(peer);
-
-const setBlocked = (peer, blocked) => {
-  const items = new Map(readBlocked());
-  if (blocked) items.set(peer, true);
-  else items.delete(peer);
-  if (!writeMap(BLOCKED, items)) {
-    throw new Error('Could not update blocked contacts.');
-  }
-  blockedPeers = items;
 };
 
 class ChatCollections {
@@ -115,10 +102,8 @@ class ChatCollections {
       add.onclick = () => {
         const text = note.value.trim();
         if (!text) return void note.focus();
-        const items = readMap(SAVED);
         const key = noteKey || `note-${crypto.randomUUID()}`;
-        items.set(key, { text });
-        if (!writeMap(SAVED, items)) {
+        if (!writeSaved(key, { text })) {
           status.textContent = 'Could not save the note.';
           return;
         }
@@ -130,7 +115,7 @@ class ChatCollections {
       const actions = element('div', 'collection-toolbar');
       actions.append(add, cancel);
       const rows = () =>
-        [...readMap(SAVED)].reverse().map(([key, item]) => {
+        [...readSaved()].reverse().map(([key, item]) => {
           const { chat, id, text, nick } = item;
           const details = chat
             ? [nick, app.chatName(chat)].filter(Boolean).join(' · ')
@@ -147,9 +132,7 @@ class ChatCollections {
             else edit();
           });
           const remove = button('Remove', () => {
-            const items = readMap(SAVED);
-            items.delete(key);
-            if (!writeMap(SAVED, items)) {
+            if (!writeSaved(key, null)) {
               status.textContent = 'Could not remove the saved item.';
               return;
             }
@@ -232,16 +215,14 @@ class ChatCollections {
 
   isFollowing(chat, id) {
     const root = this.threadRoot(chat, id);
-    return readMap(FOLLOWED).has(`${chat}/${root}`);
+    return readFollowed().has(`${chat}/${root}`);
   }
 
   follow(chat, id) {
     const root = this.threadRoot(chat, id);
     const key = `${chat}/${root}`;
-    const follows = readMap(FOLLOWED);
-    const existed = follows.delete(key);
-    if (!existed) follows.set(key, Date.now());
-    if (!writeMap(FOLLOWED, follows)) {
+    const existed = readFollowed().has(key);
+    if (!writeFollowed(key, existed ? null : Date.now())) {
       throw new Error('Could not update followed threads.');
     }
     return !existed;
@@ -252,29 +233,22 @@ class ChatCollections {
     app.openCollectionView('followed', 'Followed threads', (body) => {
       let render = () => {};
       const rows = () =>
-        [...readMap(FOLLOWED)].reverse().flatMap(([key, at]) => {
+        [...readFollowed()].reverse().flatMap(([key, at]) => {
           const [chat, id] = key.split('/');
           if (app.isHiddenChat(chat)) return [];
           const view = threadsOf(app.replicaOf(chat), chat);
           const root = view.records.get(id);
           if (!root) return [];
           const unread = threadOf(view.replies, id).filter(
-            (reply) =>
-              reply.timestamp > at &&
-              reply.author !== app.peerId &&
-              !isDeleted(reply),
+            (reply) => reply.timestamp > at && !isDeleted(reply),
           );
           const text = descriptionOf(root);
           const details = [root.nick, app.chatName(chat)];
           if (unread.length) details.push(`${unread.length} new`);
           const label = details.filter(Boolean).join(' · ');
           const open = entryOf(text, label, () => {
-            const follows = readMap(FOLLOWED);
-            follows.set(
-              key,
-              Math.max(at, ...unread.map(({ timestamp }) => timestamp)),
-            );
-            writeMap(FOLLOWED, follows);
+            const latest = Math.max(at, ...unread.map((r) => r.timestamp));
+            writeFollowed(key, latest);
             app.openLink({ chat, message: unread[0]?.id ?? id });
           });
           const remove = button('Unfollow', () => {
@@ -293,4 +267,4 @@ class ChatCollections {
 }
 
 export { ChatCollections, linksOf, isSaved, saveRecord };
-export { BLOCKED, isBlocked, setBlocked, forgetBlocked };
+export { isBlocked, setBlocked, connectCollections };

@@ -22,6 +22,7 @@ declare global {
     'xxii-network-flags': CustomEvent<IceFlags>;
     'xxii-network-add': CustomEvent<IceServer>;
     'xxii-network-remove': CustomEvent<number>;
+    'xxii-network-hosted': CustomEvent<'chat' | 'feed'>;
   }
 }
 

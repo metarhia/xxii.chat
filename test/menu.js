@@ -640,13 +640,14 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
   await t.test('the message menu keeps its reactions and roles', async () => {
     await run(
       `app.username = 'ada';
-      app.writeMessage(app.chat, 'menu line', undefined, [], '');
+      await app.writeMessage(app.chat, 'menu line', undefined, [], '');
       return true;`,
     );
     await wait(
-      `app.render(); return [...app.messageList.querySelectorAll('.message')]
-        .some((row) => row.querySelector('.content').textContent ===
-          'menu line');`,
+      `app.render();
+      const row = [...app.messageList.querySelectorAll('.message')].find(
+        (item) => item.querySelector('.content').textContent === 'menu line');
+      return Boolean(app.replica.get(row?.dataset.id)?.proof);`,
     );
     await run(
       `const style = document.createElement('style');

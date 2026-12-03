@@ -3,6 +3,7 @@ import { button, element, emit } from './view.js';
 class CollectionsScreen extends globalThis.HTMLElement {
   #body = null;
   #title = null;
+  #dispose = null;
 
   connectedCallback() {
     if (this.#body) return;
@@ -23,14 +24,16 @@ class CollectionsScreen extends globalThis.HTMLElement {
   }
 
   show(title, build) {
+    this.clear();
     this.#title.textContent = title;
-    this.#body.replaceChildren();
-    build(this.#body);
+    this.#dispose = build(this.#body) ?? null;
     this.#body.scrollTop = 0;
     this.#title.focus({ preventScroll: true });
   }
 
   clear() {
+    this.#dispose?.();
+    this.#dispose = null;
     this.#body.replaceChildren();
   }
 }

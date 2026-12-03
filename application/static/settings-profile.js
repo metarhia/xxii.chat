@@ -1,4 +1,3 @@
-import { avatarOf } from './avatar.js';
 import { paintAvatar } from './profile-row.js';
 import {
   mountCallFields,
@@ -35,6 +34,7 @@ const markup = `
       id="profile-photo-choose"
       class="link-btn"
       type="button"
+      disabled
     >
       choose photo
     </button>
@@ -43,6 +43,7 @@ const markup = `
       class="link-btn"
       type="button"
       aria-label="Remove profile photo"
+      disabled
       hidden
     >
       remove
@@ -72,7 +73,7 @@ const markup = `
   <span class="row-text">
     <span class="row-label">Peer id</span>
     <span class="row-note"
-      >Each browser profile is its own peer</span
+      >Devices linked to this account share this ID</span
     >
   </span>
   <span class="row-field">
@@ -82,15 +83,29 @@ const markup = `
     </button>
   </span>
 </div>
+<div class="row">
+  <span class="row-text">
+    <span class="row-label">Device ID</span>
+    <span class="row-note">Identifies this installation to the node</span>
+  </span>
+  <span class="row-field">
+    <code id="device-id"></code>
+    <button id="device-copy" class="link-btn" type="button"
+      aria-label="Copy device ID" disabled>copy</button>
+  </span>
+</div>
 `;
 
 const PEER_LENGTH = 8;
 const SAVED_MS = 1000;
 
 class SettingsProfile extends globalThis.HTMLElement {
+  savePhoto = null;
   #parts = null;
   #connection = null;
   #timers = new Map();
+  #photoReady = false;
+  #photoBusy = false;
 
   connectedCallback() {
     if (this.#connection) return;
@@ -109,6 +124,8 @@ class SettingsProfile extends globalThis.HTMLElement {
       );
       this.#parts.nick = this.querySelector('#username-input');
       this.#parts.peer = this.querySelector('#peer-id');
+      this.#parts.device = this.querySelector('#device-id');
+      this.#parts.copyDevice = this.querySelector('#device-copy');
     }
     this.#connection = new AbortController();
     const { signal } = this.#connection;
@@ -121,9 +138,7 @@ class SettingsProfile extends globalThis.HTMLElement {
       },
       { signal },
     );
-    file.addEventListener('change', () => this.#choosePhoto(signal), {
-      signal,
-    });
+    file.addEventListener('change', this.#choosePhoto, { signal });
     this.addEventListener('change', this.#change, { signal });
     this.addEventListener('click', this.#click, { signal });
   }
@@ -160,44 +175,51 @@ class SettingsProfile extends globalThis.HTMLElement {
   #click = ({ target }) => {
     const id = target.closest('button')?.id;
     if (id === 'peer-copy') emit(this, 'xxii-settings-copy-peer');
+    if (id === 'device-copy') emit(this, 'xxii-settings-copy-device');
     if (id === 'profile-photo-choose') this.#parts['photo-input'].click();
     if (id === 'profile-photo-remove') {
-      if (this.#savePhoto('', 'Profile photo removed.')) {
+      this.#changePhoto(null).then((saved) => {
+        if (!saved) return;
         this.#parts['photo-choose'].focus();
-      }
+      });
     }
   };
 
-  #savePhoto(photo, message) {
-    const saved = emit(this, 'xxii-settings-avatar', photo, true);
-    this.#parts['photo-status'].textContent = saved
-      ? message
-      : 'Could not save your profile photo in this browser.';
-    return saved;
+  #paintPhotoControls() {
+    const disabled = !this.#photoReady || this.#photoBusy;
+    this.#parts['photo-choose'].disabled = disabled;
+    this.#parts['photo-remove'].disabled = disabled;
   }
 
-  async #choosePhoto(signal) {
-    const {
-      'photo-input': file,
-      'photo-status': status,
-      'photo-choose': choose,
-      'photo-remove': remove,
-    } = this.#parts;
-    const photo = file.files[0];
-    file.value = '';
-    if (!photo || choose.disabled) return;
-    choose.disabled = remove.disabled = true;
-    status.textContent = 'Preparing photo…';
+  async #changePhoto(file) {
+    const { 'photo-status': status } = this.#parts;
+    const { signal } = this.#connection;
+    if (!this.#photoReady || this.#photoBusy || !this.savePhoto) return false;
+    this.#photoBusy = true;
+    this.#paintPhotoControls();
+    status.textContent = file ? 'Preparing photo…' : 'Removing photo…';
+    const done = file ? 'Profile photo saved.' : 'Profile photo removed.';
     try {
-      const avatar = await avatarOf(photo);
-      if (!signal.aborted) this.#savePhoto(avatar, 'Profile photo saved.');
+      await this.savePhoto(file, signal);
+      if (signal.aborted) return false;
+      status.textContent = done;
+      return true;
     } catch (error) {
       if (!signal.aborted) status.textContent = error.message;
+      return false;
     } finally {
-      choose.disabled = remove.disabled = false;
+      this.#photoBusy = false;
+      this.#paintPhotoControls();
       if (signal.aborted) status.textContent = '';
     }
   }
+
+  #choosePhoto = () => {
+    const field = this.#parts['photo-input'];
+    const file = field.files[0];
+    field.value = '';
+    if (file) this.#changePhoto(file);
+  };
 
   get nick() {
     return this.#parts.nick.value;
@@ -215,10 +237,21 @@ class SettingsProfile extends globalThis.HTMLElement {
     syncFields(this, settings);
   }
 
-  paint({ nick = '', photo = '', peer = '' }) {
+  paint({
+    nick = '',
+    photo = '',
+    hasPhoto = false,
+    peer = '',
+    device = '',
+    photoReady,
+  }) {
     paintAvatar(this.#parts.preview, photo, nick.trim(), peer);
-    this.#parts['photo-remove'].hidden = !photo;
+    this.#parts['photo-remove'].hidden = !hasPhoto;
+    this.#photoReady = photoReady === true;
+    this.#paintPhotoControls();
     this.#parts.peer.textContent = peer.slice(0, PEER_LENGTH);
+    this.#parts.device.textContent = device.slice(0, PEER_LENGTH);
+    this.#parts.copyDevice.disabled = !device;
   }
 }
 

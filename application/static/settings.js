@@ -3,6 +3,7 @@ import './settings-streaming.js';
 import './settings-appearance.js';
 import './settings-notifications.js';
 import './settings-storage.js';
+import './settings-devices.js';
 import './settings-profile.js';
 import './settings-media.js';
 import './settings-network.js';
@@ -32,8 +33,9 @@ class SettingsView {
     this.about = about;
     this.notifications = notifications;
     this.storage = storage;
+    this.devices = root.pages.devices;
     this.storage.hooks = hooks;
-    this.appearance = new Appearance(window);
+    this.appearance = new Appearance(window, hooks.personal ?? null);
     const paintSettings = (settings) => {
       appearance.settings = settings;
       notifications.settings = settings;
@@ -54,6 +56,10 @@ class SettingsView {
     });
     profile.addEventListener('xxii-settings-copy-peer', () => {
       hooks.copy(hooks.peer());
+    });
+    profile.addEventListener('xxii-settings-copy-device', () => {
+      const device = hooks.device();
+      if (device) hooks.copy(device, 'Device ID copied');
     });
     recordings.addEventListener('xxii-recordings-open', () => hooks.library());
     nav.addEventListener('xxii-settings-choose', ({ detail }) => {
@@ -77,10 +83,21 @@ class SettingsView {
 
   idOf(section) {
     const known = this.nav.label(section) !== undefined;
+    const isHidden = section === 'devices' && !this.nav.isShown('devices');
+    if (isHidden) return DEFAULT_SECTION;
     return known ? section : DEFAULT_SECTION;
   }
 
+  paintGate() {
+    const linked = this.hooks.linked;
+    const isOn = typeof linked?.show === 'function';
+    this.nav.devicesVisible = isOn;
+    if (this.section === 'devices' && !isOn) this.select(DEFAULT_SECTION);
+    return isOn;
+  }
+
   open(section = '') {
+    this.paintGate();
     const isNew = !this.isOpen;
     if (isNew) {
       this.app.setView('settings');
@@ -137,6 +154,7 @@ class SettingsView {
       this.notifications.refreshPermission();
     }
     if (this.section === 'storage') this.storage.paint();
+    if (this.section === 'devices') this.hooks.linked?.show(this.devices);
   }
 
   sync(key) {

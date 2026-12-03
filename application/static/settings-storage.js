@@ -1,4 +1,4 @@
-import { PARTS, estimate, measure, breakdownOf } from './storage-usage.js';
+import { PARTS, estimate, breakdownOf } from './storage-usage.js';
 import { sharesOf, usageText, partTexts, partsText } from './storage-usage.js';
 import { sizeText } from './recording-files.js';
 import { askConfirm } from './confirm-dialog.js';
@@ -17,14 +17,26 @@ const NO_RECORDINGS = 'No recordings in this browser';
 
 const CLEAR_TEXT =
   'Messages come back from the server and online peers. Files only this ' +
-  'browser has are lost. Recordings and settings stay.';
+  'browser has may be lost. Archived history, recordings and settings stay.';
 const OFFLINE_TEXT = 'You are offline: nothing comes back until you reconnect.';
 const RESET_TEXT =
-  'Theme, text size, notifications, call and device choices, network ' +
-  'settings, and participant volumes go back to their defaults.';
+  'Device-local hardware and network preferences go back to their defaults. ' +
+  'Shared preferences remain available across linked devices.';
 const RESET_KEPT_TEXT =
   'Your nick, peer id, drafts, read marks, sidebar pins, and streaming ' +
   'destinations stay.';
+const SYNCED_TEXT =
+  'Theme, text size, notifications, call settings and participant volumes ' +
+  'go back to their defaults on every linked device that receives them. ' +
+  'Devices that do not receive settings keep theirs.';
+const IDENTITY_TEXT =
+  'This device gets new signing and encryption keys and a new account of ' +
+  'its own. The old device id is never used again. Messages, files, ' +
+  'recordings and settings stay on this device.';
+const IDENTITY_OTHERS_TEXT =
+  'If this device was linked to others, they keep everything they have ' +
+  'and still list the old device until the managing device revokes it. ' +
+  'Nothing is deleted or wiped there.';
 
 const template = document.createElement('template');
 template.innerHTML = `
@@ -73,9 +85,16 @@ const dialogOf = (kind, { count, bytes, isOffline }) => {
   if (kind === 'delete') {
     const line =
       `${recordingsText(count)} (${sizeText(bytes)}) ` +
-      'will be deleted from this browser. Copies saved to a folder are not ' +
-      'touched.';
+      'will be deleted from this browser. Exported copies are kept.';
     return { title: 'Delete recordings?', lines: [line], action: 'delete' };
+  }
+  if (kind === 'synced') {
+    const lines = [SYNCED_TEXT, RESET_KEPT_TEXT];
+    return { title: 'Reset settings on all devices?', lines, action: 'reset' };
+  }
+  if (kind === 'identity') {
+    const lines = [IDENTITY_TEXT, IDENTITY_OTHERS_TEXT];
+    return { title: 'Reset device identity?', lines, action: 'reset' };
   }
   return {
     title: 'Reset settings?',
@@ -149,11 +168,14 @@ class StoragePage extends globalThis.HTMLElement {
       clear: createButton('clear'),
       delete: createButton('delete'),
       reset: createButton('reset'),
+      synced: createButton('reset'),
+      identity: createButton('reset'),
     };
     this.rows = {
       clear: createRow(
         'Clear messages and files',
-        'Messages come back from the server and online peers',
+        'Removes the local copy on this device; messages come back from the ' +
+          'server and online peers, other devices keep theirs',
         this.buttons.clear,
       ),
       delete: createRow(
@@ -163,10 +185,24 @@ class StoragePage extends globalThis.HTMLElement {
       ),
       reset: createRow(
         'Reset settings',
-        'Preferences go back to their defaults',
+        'Only the preferences on this device go back to defaults; other ' +
+          'devices keep theirs',
         this.buttons.reset,
       ),
+      synced: createRow(
+        'Reset settings on all devices',
+        'Preferences on every linked device go back to defaults',
+        this.buttons.synced,
+      ),
+      identity: createRow(
+        'Reset device identity',
+        'This device leaves its account with new keys; other devices ' +
+          'keep their data and must revoke the old device',
+        this.buttons.identity,
+      ),
     };
+    this.rows.synced.hidden = true;
+    this.rows.identity.hidden = true;
     this.querySelector('[data-group="usage"]').append(
       this.usage.box,
       this.keepRow,
@@ -175,6 +211,8 @@ class StoragePage extends globalThis.HTMLElement {
       this.rows.clear,
       this.rows.delete,
       this.rows.reset,
+      this.rows.synced,
+      this.rows.identity,
     );
   }
 
@@ -198,16 +236,17 @@ class StoragePage extends globalThis.HTMLElement {
     this.isCounting = true;
     this.paint();
     const storage = globalThis.navigator?.storage;
-    const counting = this.#hooks.countRecordings().catch(() => 0);
+    const counting = this.#hooks
+      .measureRecordings()
+      .catch(() => ({ count: 0, bytes: 0 }));
     this.#refreshPersisted(signal);
     const sizeEstimate = await estimate(storage);
     if (signal.aborted) return;
     this.estimate = sizeEstimate;
     this.paint();
-    const sizes = await measure(storage, signal);
-    const count = await counting;
+    const { count, bytes } = await counting;
     if (signal.aborted) return;
-    this.sizes = sizes;
+    this.sizes = { recordings: bytes };
     this.count = count;
     this.isCounting = false;
     this.paint();
@@ -321,6 +360,10 @@ class StoragePage extends globalThis.HTMLElement {
     button.title = isRecording ? BUSY_TITLE : '';
     this.buttons.clear.disabled = this.#pending === 'clear';
     this.buttons.reset.disabled = this.#pending === 'reset';
+    this.rows.synced.hidden = typeof this.#hooks.synced !== 'function';
+    this.buttons.synced.disabled = this.#pending === 'synced';
+    this.rows.identity.hidden = typeof this.#hooks.identity !== 'function';
+    this.buttons.identity.disabled = this.#pending === 'identity';
   }
 
   paint() {

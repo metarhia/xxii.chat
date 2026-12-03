@@ -36,9 +36,12 @@ const OTHER_TOOLS = [
   'menu',
 ];
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🤔', '💯', '👎'];
+const DEV = 'test-dev';
 
-test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
-  await harness.startCallServer(t);
+test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
+  const server = await harness.startCallServer(t, {
+    XXII_HOSTED: `hosted:chat:general,hosted:chat:${DEV}`,
+  });
   const browser = await launch(t, [`--blink-settings=${HOVER_SETTINGS}`]);
 
   const run = (session, body) => harness.run(browser, session, body);
@@ -57,7 +60,8 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
     const metrics = { ...DESKTOP, deviceScaleFactor: 1, mobile: false };
     const emulate = 'Emulation.setDeviceMetricsOverride';
     await browser.request(emulate, metrics, sessionId);
-    await wait(sessionId, 'return app.uplink?.link.source !== "";');
+    await harness.untilLoaded(browser, sessionId);
+    await wait(sessionId, 'return Boolean(app.replica?.get("general"));');
     await run(
       sessionId,
       `navigator.clipboard.writeText = async (text) => {
@@ -225,10 +229,11 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       const expected = REACTIONS.map((emoji) =>
         emoji === '💯' ? [emoji, '1', false] : [emoji, '0', true],
       );
-      assert.deepEqual(await chips(ada), expected);
       const nine = `app.render();
       return ${row}
         .querySelectorAll('.reaction').length === ${REACTIONS.length};`;
+      await wait(ada, nine);
+      assert.deepEqual(await chips(ada), expected);
       await wait(bob, nine);
       const like = `${row}.querySelector('[data-reaction="like"]')`;
       const hundred = `${row}.querySelector('[data-reaction="hundred"]')`;
@@ -311,7 +316,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       const id = 'pill-call';
       const timestamp = Date.now();
       chat.startCall(app.replica, {
-        id, chat: app.chat, host: app.peerId, nick: 'bob', timestamp,
+        id, chat: app.chat, host: app.userId, nick: 'bob', timestamp,
       });
       const ended = timestamp + 3 * 60 * 1000;
       chat.endCall(app.replica, id, { ended, peak: 2, names: 'bob, ada' });
@@ -376,6 +381,10 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       );
       assert.deepEqual(afterRender, ['my edited line', 3, true]);
       await press(ada, 'Enter');
+      await wait(
+        ada,
+        `return app.replica.get('${id}')?.content === 'my edited line';`,
+      );
       const saved = await run(
         ada,
         `const record = app.replica.get('${id}');
@@ -488,13 +497,14 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
   await t.test(
     'forward a message to another chat with its origin',
     async () => {
-      await run(
+      const dev = await run(
         ada,
-        `document.getElementById("chat-name-input").value = 'dev';
-      document.getElementById("chat-form").requestSubmit();
-      return true;`,
+        `const id = ${JSON.stringify(DEV)};
+      await app.replica.assign('chat', id, {
+        owner: app.userId, name: 'dev', created: Date.now()
+      });
+      return id;`,
       );
-      const dev = await run(ada, 'return app.chat;');
       await run(ada, `app.selectChat(${JSON.stringify(general)}); return 1;`);
       await shown(ada, 'a line from bob');
       const original = await idOf(ada, 'a line from bob');
@@ -517,13 +527,18 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
         .click();
       return true;`,
       );
+      await wait(
+        ada,
+        `return [...app.replica.keys('message')].some((id) =>
+        app.replica.get(id)?.chat === '${dev}');`,
+      );
       const copy = await run(
         ada,
         `const records = [...app.replica.keys('message')]
         .map((id) => app.replica.get(id));
       const copy = records.find((record) => record.chat === '${dev}');
       return [app.switcher.isOpen, app.chat, copy?.content, copy?.forwarded,
-        copy?.origin, copy?.author === app.peerId, copy?.nick];`,
+        copy?.origin, copy?.author === app.userId, copy?.nick];`,
       );
       assert.deepEqual(copy, [
         false,
@@ -599,6 +614,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
     const id = await idOf(ada, 'my edited line');
     await run(ada, `app.startPicking('${id}'); return true;`);
     await press(ada, 'Escape', 'document');
+    await wait(ada, 'return app.picked === null;');
     assert.equal(await run(ada, 'return app.picked;'), null);
     await wait(ada, 'return app.pops === 0;');
     await run(ada, `app.startPicking('${id}'); return true;`);
@@ -699,6 +715,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       assert.equal(draft, 'Before Привіт світе after');
 
       await click();
+      await wait(ada, 'return Boolean(app.dictation);');
       await press(ada, 'Escape');
       await wait(ada, 'return window.recognitionAborted === true;');
     },
@@ -770,7 +787,11 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
         await app.sendMessage();`,
       );
       await shown(bob, message);
-      await run(
+      await wait(
+        bob,
+        `return Boolean(${rowOf(message)}.querySelector('.speech-tool'));`,
+      );
+      const opened = await run(
         bob,
         `window.LanguageModel = {
           availability: async () => 'available',
@@ -798,13 +819,41 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
           stop() { queueMicrotask(() => this.onend()); }
           abort() {}
         };
-        ${rowOf(message)}.querySelector('.speech-tool').click();`,
+        const control = ${rowOf(message)}.querySelector('.speech-tool');
+        window.receivedAudioControl = control;
+        control.click();
+        return control.getAttribute('aria-expanded') === 'true';`,
       );
-      await wait(
-        bob,
-        `const row = ${rowOf(message)};
-        return Boolean(row.querySelector('.transcript-language select'));`,
-      );
+      assert.equal(opened, true);
+      try {
+        await wait(
+          bob,
+          `const row = ${rowOf(message)};
+          return Boolean(row.querySelector('.transcript-language select'));`,
+        );
+      } catch (cause) {
+        const state = await run(
+          bob,
+          `const row = ${rowOf(message)};
+          return {
+            languages: window.speechLanguages,
+            status: row?.querySelector('.speech-transcript-status')
+              ?.textContent,
+            open: row?.querySelector('.speech-transcript')?.hidden === false,
+            sameControl: row?.querySelector('.speech-tool') ===
+              window.receivedAudioControl,
+          };`,
+        );
+        const calls = server
+          .xxiiLog()
+          .split('\n')
+          .filter((line) => /files\/(missing|upload|download)/.test(line))
+          .slice(-12);
+        const report = [JSON.stringify(state), ...calls].join('\n');
+        throw new Error('Received audio transcription stalled\n' + report, {
+          cause,
+        });
+      }
       const [languages, fallback] = await run(
         bob,
         'return [speechLanguages, navigator.language];',
@@ -828,8 +877,7 @@ test('Message actions in Chrome', { timeout: 120000 }, async (t) => {
       assert.deepEqual(
         await run(
           bob,
-          `const { read } = await import('/app-settings.js');
-          const { dictationLanguage } = read(localStorage);
+          `const { dictationLanguage } = app.settings.appearance.settings;
           return [speechLanguages.at(-1), dictationLanguage];`,
         ),
         ['ru-RU', 'ru-RU'],

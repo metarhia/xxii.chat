@@ -12,7 +12,7 @@ import {
   resizeInput,
   button,
 } from './view.js';
-import { isAvatar, isDeleted, isPost, REACTIONS } from './chat.js';
+import { isDeleted, isPost, REACTIONS } from './chat.js';
 import { isNote } from './chat-media.js';
 import { isImage } from './files.js';
 import { isVideoFile } from './video-library.js';
@@ -23,6 +23,7 @@ import { createIcon } from './icons.js';
 import { canSpeak } from './speech.js';
 import { mentions, markMentions } from './chat-contacts.js';
 import { videoUrlOf } from './video-pieces.js';
+import './video-preview.js';
 import { timeText } from './recording-files.js';
 import { parseMarkdown, plainOf, plainInline } from './markdown.js';
 import { formatKey, renderMarkdown, renderBlock } from './markdown-view.js';
@@ -350,12 +351,10 @@ const addVideoCard = (container, record) => {
   card.href = url;
   card.target = '_blank';
   card.rel = 'noreferrer';
-  if (record.videoPoster && isAvatar(record.videoPoster)) {
-    const image = element('img');
-    image.src = record.videoPoster;
-    image.alt = '';
-    image.loading = 'lazy';
-    card.append(image);
+  if (record.videoPoster === true) {
+    const preview = element('xxii-video-preview');
+    preview.dataset.share = record.video;
+    card.append(preview);
   }
   const title = record.videoTitle || record.title || 'Shared video';
   card.append(element('strong', '', title));
@@ -365,17 +364,29 @@ const addVideoCard = (container, record) => {
   container.append(card);
 };
 
-const fillPostHeader = (element, post) => {
+const paintTrust = (element, trust) => {
+  const isUnverified = trust === 'unverified';
+  element.classList.toggle('unverified', isUnverified);
+  element.title = isUnverified ? 'Author not verified' : '';
+};
+
+const fillAuthor = (element, nick, trust) => {
+  element.textContent = nick;
+  paintTrust(element, trust);
+};
+
+const fillPostHeader = (element, post, trust) => {
   element.dataset.id = post.id;
   element.classList.toggle('pinned', post.pinned === true);
   element.querySelector('.title').textContent = post.title;
-  element.querySelector('.nick').textContent = post.nick;
+  fillAuthor(element.querySelector('.nick'), post.nick, trust);
   element.querySelector('.date').textContent = dateOf(post.timestamp);
 };
 
-const noteOf = (message) => {
+const noteOf = (message, delivery = '') => {
   if (isDeleted(message)) return 'message deleted';
-  return typeof message.edited === 'number' ? 'edited' : '';
+  const edited = typeof message.edited === 'number' ? 'edited' : '';
+  return [edited, delivery].filter(Boolean).join(' · ');
 };
 
 const originOf = (message) => {
@@ -535,6 +546,12 @@ class ChatTimeline extends globalThis.HTMLElement {
     return this.#postCard(record, details);
   }
 
+  paintTrust(row, trust) {
+    const marker = this.kind(row) === 'message' ? '.author' : '.nick';
+    const author = row.querySelector(marker);
+    if (author) paintTrust(author, trust);
+  }
+
   createCallCard(view) {
     const element = this.ownerDocument.createElement('xxii-call-card');
     element.paint(view);
@@ -611,14 +628,14 @@ class ChatTimeline extends globalThis.HTMLElement {
 
   #createFile(file) {
     const load = (signal) => this.#renderers.loadFile(file, signal);
-    const transcript = this.#renderers.transcriptOf(file, async () => {
-      const blob = await load();
+    const transcript = this.#renderers.transcriptOf(file, async (signal) => {
+      const blob = await load(signal);
       return blob && new Blob([blob], { type: file.mime });
     });
     const video = isVideoFile(file);
     if (video || isNote(file)) {
       let save;
-      if (video && file.presentation !== 'circle') {
+      if (video && file.presentation !== 'circle' && !file.fileId) {
         save = button('');
         save.append(createIcon('save'));
         save.title = 'Save video to Recordings';
@@ -671,7 +688,7 @@ class ChatTimeline extends globalThis.HTMLElement {
     }
     element.classList.toggle('thread-continued', isThreadContinued);
     fillTime(element, message);
-    element.querySelector('.author').textContent = message.nick;
+    fillAuthor(element.querySelector('.author'), message.nick, details.trust);
     const content = element.querySelector('.content');
     let previous = details.votes;
     renderMarkdown(content, videoContent(message), (blocks) => {
@@ -687,7 +704,10 @@ class ChatTimeline extends globalThis.HTMLElement {
       !canSpeak() || isDeleted(message) || !videoContent(message)?.trim();
     this.#renderers.paintReading(message.id, read);
     element.classList.toggle('mentioned', mentions(message).has(peer));
-    element.querySelector('.note').textContent = noteOf(message);
+    element.querySelector('.note').textContent = noteOf(
+      message,
+      details.delivery,
+    );
     const origin = originOf(message);
     const forwarded = element.querySelector('.forwarded');
     forwarded.classList.toggle('hidden', origin === '');
@@ -706,7 +726,7 @@ class ChatTimeline extends globalThis.HTMLElement {
 
   #postCard(post, details) {
     const element = cloneTemplate(postTemplate, '.post');
-    fillPostHeader(element, post);
+    fillPostHeader(element, post, details.trust);
     const excerpt = element.querySelector('.excerpt');
     excerpt.textContent = plainOf(videoContent(post));
     const attachments = element.querySelector('.attachments');
@@ -720,7 +740,7 @@ class ChatTimeline extends globalThis.HTMLElement {
 
   #article(post, details) {
     const element = cloneTemplate(articleTemplate, '.post-article');
-    fillPostHeader(element, post);
+    fillPostHeader(element, post, details.trust);
     const blocks = parseMarkdown(videoContent(post));
     markMentions(blocks, post.mentions);
     const { tasks, previous } = this.#renderers.votingFor(

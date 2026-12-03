@@ -4,6 +4,7 @@ import { createIcon } from './icons.js';
 import { openInline } from './collection-dialog.js';
 import { button, element, formatSize } from './view.js';
 import { timeText } from './recording-files.js';
+import { fileUrlOf } from './file-playback.js';
 import { isVideoFile } from './video-library.js';
 import { Menu } from './overlays.js';
 import { audioLanguageStatus, transcribe, canTranscribe } from './speech.js';
@@ -917,12 +918,18 @@ class ChatMedia {
     const { load, file, view } = video;
     const { signal } = job.controller;
     try {
-      const blob = await load(signal);
+      const source = file.fileId ? null : await load(signal);
       if (signal.aborted || video.job !== job || !view.isConnected) {
         return false;
       }
-      if (blob) {
-        view.retain(mediaUrl(blob, file.mime));
+      if (file.fileId) {
+        view.retain(fileUrlOf(file.fileId, file.name, file.chat));
+        return true;
+      }
+      if (source) {
+        const url =
+          typeof source === 'string' ? source : mediaUrl(source, file.mime);
+        view.retain(url);
         return true;
       }
     } catch {
@@ -977,7 +984,8 @@ class ChatMedia {
     const { name, type: mime, size } = file;
     const presentation = circle ? 'circle' : undefined;
     const info = { name, mime, size, presentation };
-    return this.createVideo(info, null, { transcript }, file);
+    const source = file.recording ? file.url : file;
+    return this.createVideo(info, null, { transcript }, source);
   }
 
   create(file, load, actions = {}) {

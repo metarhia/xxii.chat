@@ -121,6 +121,9 @@ const ICONS = {
   settings: {
     paths: [createGear(), 'M8 6.1a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8z'],
   },
+  devices: {
+    paths: ['M8 10.5H1.5V3h11v2.5M5 13h3M6.5 10.5V13M10.5 7.5h4V14h-4z'],
+  },
   recordings: {
     paths: ['M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z'],
     fills: ['M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z'],

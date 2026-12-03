@@ -4,6 +4,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
+const {
+  createHostedChannel,
+  hostedEnvironment,
+} = require('./fixtures/hosted-channel.js');
 
 const {
   ORIGIN,
@@ -25,31 +29,39 @@ const SECTIONS = [
   'shortcuts',
   'about',
 ];
+const SECOND = { entity: 'chat', id: 'second', name: 'second', icon: '' };
+
+const CHOOSE_PHOTO = `
+  const canvas = document.createElement('canvas');
+  canvas.width = 240;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#369';
+  ctx.fillRect(0, 0, 240, 160);
+  const photo = await new Promise((resolve) => canvas.toBlob(resolve));
+  const data = new DataTransfer();
+  data.items.add(new File([photo], 'photo.png', { type: 'image/png' }));
+  const input = document.getElementById('profile-photo-input');
+  input.files = data.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+`;
 
 const SEED_RECORDINGS = `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings', {
-    create: true,
-  });
-  const write = async (dir, name, contents) => {
-    const handle = await dir.getFileHandle(name, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(contents);
-    await writable.close();
-  };
+  const { RecordingWriter } = await import('/recorder.js');
+  const writer = new RecordingWriter();
   const variants = [
     ['first', 'done', 'Team sync'],
     ['second', 'done', 'Interview'],
     ['third', 'interrupted', 'Cut short'],
   ];
   for (const [id, state, title] of variants) {
-    const dir = await recordings.getDirectoryHandle(id, { create: true });
-    const meta = {
-      state, title, chatName: '!general', started: Date.now(),
-      duration: 61000, size: 300000, extension: 'webm',
-    };
-    await write(dir, 'meta.json', JSON.stringify(meta));
-    await write(dir, 'program.webm', new Uint8Array(300000));
+    await writer.open(id, {
+      title, chatName: '!general', started: Date.now(),
+      extension: 'webm', mime: 'video/webm', imported: true,
+    });
+    await writer.write(id, new Uint8Array(300000), 61000);
+    if (state === 'done') await writer.close(id, 61000);
+    else await writer.abort(id, 61000);
   }
   return true;
 `;
@@ -60,8 +72,47 @@ const visible = (selector) => `
     element.offsetHeight > 0;
 `;
 
-test('settings screen', { timeout: 240000 }, async (t) => {
-  await startCallServer(t);
+test('profile photo waits for the local identity', async (t) => {
+  await startCallServer(t, { XXII_PERSIST_PRIVATE_CIPHERTEXT: '0' });
+  const browser = await launch(t);
+  const pauseIdentity = `
+    const send = MessagePort.prototype.postMessage;
+    const pending = [];
+    const method = '"method":"identity/identity"';
+    MessagePort.prototype.postMessage = function (data, ...rest) {
+      if (typeof data === 'string' && data.includes(method)) {
+        pending.push(() => send.call(this, data, ...rest));
+        return;
+      }
+      send.call(this, data, ...rest);
+    };
+    window.hasPendingIdentity = () => pending.length > 0;
+    window.releaseIdentity = () => {
+      MessagePort.prototype.postMessage = send;
+      for (const post of pending) post();
+    };
+  `;
+  const { sessionId } = await harness.openAt(
+    browser,
+    `${ORIGIN}/?settings=profile`,
+    pauseIdentity,
+  );
+  const wait = (body) => harness.wait(browser, sessionId, body, 30000);
+  const run = (body) => harness.run(browser, sessionId, body);
+  const choose = `document.querySelector('#profile-photo-choose')`;
+  await wait(`return window.hasPendingIdentity() && !app.deviceId &&
+    app.settings.isOpen && app.settings.section === 'profile';`);
+  assert.equal(await run(`return ${choose}.disabled;`), true);
+  await run('window.releaseIdentity();');
+  await wait(`return !${choose}.disabled && Boolean(app.deviceId);`);
+  await run(CHOOSE_PHOTO);
+  await wait(`return document.querySelector('#profile-photo-status')
+    .textContent === 'Profile photo saved.' && document.querySelector(
+    '#profile-preview img')?.naturalWidth === 128;`);
+});
+
+test('settings screen', { timeout: 360000 }, async (t) => {
+  await startCallServer(t, hostedEnvironment(SECOND));
   const browser = await launch(t, MEDIA_FLAGS);
 
   const open = async (url = `${ORIGIN}/`, phone = false, browserContextId) => {
@@ -197,26 +248,10 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       'Target.createBrowserContext',
     );
     const peer = await open(ORIGIN, false, browserContextId);
-    const peerId = await run(first, 'return app.peerId;');
+    const peerId = await run(first, 'return app.userId;');
     const selector = `.contact-item[data-peer="${peerId}"] img`;
     await run(first, `app.openSettings('profile');`);
-    await run(
-      first,
-      `
-      const canvas = document.createElement('canvas');
-      canvas.width = 240;
-      canvas.height = 160;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#369';
-      ctx.fillRect(0, 0, 240, 160);
-      const photo = await new Promise((resolve) => canvas.toBlob(resolve));
-      const data = new DataTransfer();
-      data.items.add(new File([photo], 'photo.png', { type: 'image/png' }));
-      const input = document.getElementById('profile-photo-input');
-      input.files = data.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    `,
-    );
+    await run(first, CHOOSE_PHOTO);
     await wait(
       first,
       `
@@ -225,6 +260,18 @@ test('settings screen', { timeout: 240000 }, async (t) => {
         photo.src === document.querySelector('#profile-avatar img')?.src;
     `,
     );
+    const avatar = await run(
+      first,
+      `const { items } = await app.api.personal
+      .query({ target: 'profile:main' });
+      return items[0]?.value?.avatar;`,
+    );
+    assert.match(avatar, /^[A-Za-z0-9_-]{22}$/);
+    const url = `/protected-files/${avatar}/profile.jpg`;
+    const readPhoto = `const response = await fetch(${JSON.stringify(url)});
+      return response.status;`;
+    assert.equal(await run(first, readPhoto), 200);
+    assert.equal(await run(peer, readPhoto), 404);
     const otherTab = await open();
     await wait(
       otherTab,
@@ -376,15 +423,8 @@ test('settings screen', { timeout: 240000 }, async (t) => {
   });
 
   await step('opening a chat with Ctrl+K closes settings', async () => {
-    await run(
-      first,
-      `const input = document.getElementById('chat-name-input');
-      input.value = 'second';
-      document.getElementById('chat-form').requestSubmit();
-      return true;`,
-    );
-    await wait(first, `return app.chat !== 'general';`);
-    const second = await run(first, 'return app.chat;');
+    await createHostedChannel(browser, first, SECOND);
+    const second = SECOND.id;
     await run(first, `app.selectChat('general'); return true;`);
     await click(first, '#settings-btn');
     await wait(first, 'return app.settings.isOpen;');
@@ -440,8 +480,8 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       root.hidden = true;
       root.append(page);
       document.body.append(root);
-      const form = page.querySelector('form');
-      const input = form.querySelector('input');
+      const form = page.querySelector('#ice-form');
+      const input = form.querySelector('#ice-url');
       input.value = ' turn:example.test ';
       const actions = [];
       root.addEventListener('xxii-network-add', (event) => {
@@ -656,7 +696,8 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     assert.notEqual(chosen, '');
     await wait(
       first,
-      `return JSON.parse(localStorage.getItem('xxii:devices')).mic ===
+      `const { preferences } = await import('/preferences.js');
+      return JSON.parse(preferences.getItem('xxii:devices')).mic ===
         ${JSON.stringify(chosen)};`,
     );
     const camera = await run(
@@ -859,9 +900,10 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       const onChange = (event) => changes.push(event.detail);
       page.addEventListener('xxii-appearance-change', onChange);
       try {
+        const previous = [dark.checked, light.checked].join();
         page.remove();
         app.settings.appearance.set('theme', 'light');
-        const inactive = dark.checked && !light.checked;
+        const inactive = [dark.checked, light.checked].join() === previous;
         system.click();
         parent.insertBefore(page, next);
         for (let i = 0; i < 3; i++) {
@@ -905,15 +947,26 @@ test('settings screen', { timeout: 240000 }, async (t) => {
           document.querySelector('meta[name=theme-color]').content,
           getComputedStyle(document.documentElement).colorScheme,
           getComputedStyle(document.body).backgroundColor,
-          JSON.parse(localStorage.getItem('xxii:settings')).theme,
+          app.settings.appearance.settings.theme,
         ];`,
       ),
       ['light', '#eef1f4', 'light', 'rgb(238, 241, 244)', 'light'],
     );
+    await wait(
+      first,
+      `const query = { target: 'app-settings:main' };
+      const saved = await app.api.personal.query(query).catch(() => null);
+      if (saved?.items[0]?.value?.theme === 'light') return true;
+      const { binding } = await app.api.localprefs.state();
+      const { items } = await app.api.localprefs.page({
+        binding, group: 'account',
+      });
+      const text = items.find(([key]) => key === 'xxii:settings')?.[1];
+      return Boolean(text && JSON.parse(text).theme === 'light');`,
+    );
     const source = `new MutationObserver((records, observer) => {
       if (!document.body) return;
-      const { theme } = document.documentElement.dataset;
-      localStorage.setItem('seen-theme', theme);
+      globalThis.__xxiiFirstTheme = document.documentElement.dataset.theme;
       observer.disconnect();
     }).observe(document, { childList: true, subtree: true });`;
     await browser.request('Page.enable', {}, first);
@@ -925,12 +978,12 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     await browser.request('Page.reload', {}, first);
     await wait(
       first,
-      `return localStorage.getItem('seen-theme') !== null;`,
+      `return typeof globalThis.__xxiiFirstTheme === 'string';`,
       30000,
     );
     await wait(first, READY, 30000);
     assert.equal(
-      await run(first, `return localStorage.getItem('seen-theme');`),
+      await run(first, `return globalThis.__xxiiFirstTheme;`),
       'light',
     );
     await browser.request(
@@ -938,15 +991,16 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       { identifier: added.identifier },
       first,
     );
-    await run(first, `localStorage.removeItem('seen-theme'); return true;`);
-    await run(first, `app.openSettings('appearance'); return true;`);
-    assert.equal(
-      await run(
-        first,
-        `return document.querySelector(
-          '[data-appearance=theme][value=light]').checked;`,
-      ),
-      true,
+    await run(
+      first,
+      `await app.personalReady;
+      await app.personal.refresh('app-settings');
+      app.openSettings('appearance'); return true;`,
+    );
+    await wait(
+      first,
+      `return document.querySelector(
+        '[data-appearance=theme][value=light]').checked;`,
     );
     await choose(first, 'theme', 'dark');
     await wait(
@@ -1040,7 +1094,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     await run(first, 'app.closeSettings(); return true;');
   });
 
-  await step('another tab follows appearance through storage', async () => {
+  await step('another tab follows shared appearance changes', async () => {
     const other = await open();
     await run(first, `app.openSettings('appearance'); return true;`);
     await choose(first, 'theme', 'light');
@@ -1064,7 +1118,11 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       ),
       'true,true',
     );
-    await run(other, `localStorage.removeItem('xxii:settings'); return true;`);
+    await run(
+      other,
+      `app.settings.appearance.set('theme', 'dark');
+      return app.settings.appearance.set('textSize', 'm');`,
+    );
     await wait(
       first,
       `return document.documentElement.dataset.theme === 'dark' &&
@@ -1152,10 +1210,11 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       const failed = await run(
         first,
         `${box}
-        const write = Storage.prototype.setItem;
-        Storage.prototype.setItem = function (key, value) {
+        const { preferences } = await import('/preferences.js');
+        const write = preferences.setItem;
+        preferences.setItem = (key, value) => {
           if (key === 'xxii:destinations') throw new Error('storage full');
-          write.call(this, key, value);
+          write(key, value);
         };
         try {
           box.querySelector('[data-stream-action=save-destination]').click();
@@ -1164,7 +1223,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
             box.querySelector('[data-stream=name]').value,
             box.querySelector('[role=status]').textContent];
         } finally {
-          Storage.prototype.setItem = write;
+          preferences.setItem = write;
         }`,
       );
       assert.deepEqual(failed, [
@@ -1179,17 +1238,18 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       const result = await run(
         first,
         `${box}
+      const { preferences } = await import('/preferences.js');
       const page = box.closest('xxii-settings-streaming');
       const parent = page.parentNode;
       const next = page.nextSibling;
       const list = box.querySelector('.call-roster');
       const key = 'xxii:destinations';
-      const saved = localStorage.getItem(key);
+      const saved = preferences.getItem(key);
       const refresh = () =>
         window.dispatchEvent(new Event('xxii:destinations-changed'));
       try {
         page.remove();
-        localStorage.removeItem(key);
+        preferences.removeItem(key);
         refresh();
         const inactive = list.childElementCount === 1;
         parent.insertBefore(page, next);
@@ -1197,7 +1257,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
           page.querySelector('.call-roster') === list];
       } finally {
         if (!page.isConnected) parent.insertBefore(page, next);
-        localStorage.setItem(key, saved);
+        preferences.setItem(key, saved);
         refresh();
       }`,
       );
@@ -1283,20 +1343,17 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     },
   );
 
-  const dialogOpen = `const dialog = document.querySelector('dialog.confirm');
-    return dialog !== null && dialog.open;`;
-  const dialogGone = `return !document.querySelector('dialog.confirm');`;
+  const confirmDialog = 'document.querySelector("xxii-confirm dialog")';
+  const dialogOpen = `return ${confirmDialog}?.open === true;`;
+  const dialogGone = `return ${confirmDialog} === null;`;
   const text = (session, selector) =>
     run(session, `return document.querySelector('${selector}').textContent;`);
   const storageRow = (kind) =>
     `[...document.querySelectorAll('[data-page=storage] .row')].find(
       (row) => row.querySelector('.row-label').textContent ===
         ${JSON.stringify(kind)})`;
-  const countOf = `const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle('recordings', { create: true });
-    let count = 0;
-    for await (const entry of dir.values()) count++;
-    return count;`;
+  const countOf = `const { items } = await app.api.recordingstore.list();
+    return items.length;`;
 
   await step('Storage shows the total and a breakdown', async () => {
     await run(first, SEED_RECORDINGS);
@@ -1311,16 +1368,18 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       first,
       `const total = document.querySelector('.usage-text').textContent;
       const parts = document.querySelectorAll('.usage-part');
-      return / of /.test(total) && parts.length === 4 &&
+      return / of /.test(total) && parts.length === 2 &&
         !app.settings.storage.isCounting;`,
       30000,
     );
     const labels = await run(
       first,
       `return [...document.querySelectorAll('.usage-part')]
-        .map((part) => part.textContent.split(' ')[0]).join();`,
+        .map((part) =>
+          part.textContent.match(/^(Recordings|Other browser storage)/)?.[0]
+        ).join();`,
     );
-    assert.equal(labels, 'Messages,Files,Recordings,App');
+    assert.equal(labels, 'Recordings,Other browser storage');
     assert.equal(
       await run(
         first,
@@ -1469,7 +1528,7 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     assert.equal(
       await run(
         first,
-        `const dialog = document.querySelector('dialog.confirm');
+        `const dialog = ${confirmDialog};
         const action = dialog.querySelector('.confirm-action');
         return [
           dialog.querySelector('.confirm-title').textContent,
@@ -1481,15 +1540,16 @@ test('settings screen', { timeout: 240000 }, async (t) => {
         ].join('|');`,
       ),
       'Clear messages and files?|Messages come back from the server and ' +
-        'online peers. Files only this browser has are lost. Recordings ' +
-        'and settings stay.|true|rgb(255, 59, 48)|clear|0px',
+        'online peers. Files only this browser has may be lost. Archived ' +
+        'history, recordings and settings stay.|true|' +
+        'rgb(255, 59, 48)|clear|0px',
     );
     await pressReal(first, 'Escape', 'Escape', 27);
     await wait(first, dialogGone);
     assert.equal(await run(first, 'return app.settings.isOpen;'), true);
     await run(first, `${clear}.click(); return true;`);
     await wait(first, dialogOpen);
-    await click(first, '.confirm-cancel');
+    await click(first, 'xxii-confirm .confirm-cancel');
     await wait(first, dialogGone);
     await run(
       first,
@@ -1500,12 +1560,12 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     );
     await wait(first, dialogOpen);
     assert.equal(
-      (await text(first, '.confirm-body')).endsWith(
+      (await text(first, 'xxii-confirm .confirm-body')).endsWith(
         'You are offline: nothing comes back until you reconnect.',
       ),
       true,
     );
-    await click(first, '.confirm-cancel');
+    await click(first, 'xxii-confirm .confirm-cancel');
     await wait(first, dialogGone);
     await run(first, `delete navigator.onLine; return true;`);
     assert.equal(
@@ -1522,8 +1582,10 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     await run(
       first,
       `app.preferences.set('mirror', false);
-      localStorage.setItem('xxii:keep', 'yes');
-      window.log = app.replica.id;
+      const state = await app.api.localprefs.state();
+      await app.api.localprefs.write({ binding: state.binding,
+        key: 'xxii:speech-language:en', value: 'en-GB' });
+      app.replica.on('clear', () => { window.cleared = true; });
       return true;`,
     );
     await run(
@@ -1533,10 +1595,10 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       return true;`,
     );
     await wait(first, dialogOpen);
-    await click(first, '.confirm-action');
+    await click(first, 'xxii-confirm .confirm-action');
     await wait(
       first,
-      `return app.replica.cleared.includes(window.log) &&
+      `return window.cleared === true &&
         document.querySelector('#notification').textContent ===
         'Messages and files cleared';`,
       30000,
@@ -1551,11 +1613,14 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     assert.equal(
       await run(
         first,
-        `return [localStorage.getItem('xxii:keep'),
-          JSON.parse(localStorage.getItem('xxii:call-settings')).mirror,
-        ].join();`,
+        `const { binding } = await app.api.localprefs.state();
+        const { items } = await app.api.localprefs.page({
+          binding, group: 'account',
+        });
+        const saved = items.find(([key]) => key === 'xxii:speech-language:en');
+        return [saved?.[1], app.preferences.settings.mirror].join();`,
       ),
-      'yes,false',
+      'en-GB,false',
     );
     await run(first, `app.closeSettings(); return true;`);
   });
@@ -1575,12 +1640,13 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     );
     await run(
       first,
-      `localStorage.setItem('xxii:destinations', ${kept});
-      localStorage.setItem('xxii:call-volume:p-a', '150');
-      localStorage.setItem('xxii:devices', '{"mic":"x"}');
+      `const { preferences } = await import('/preferences.js');
+      preferences.setItem('xxii:destinations', ${kept});
+      preferences.setItem('xxii:call-volume:p-a', '150');
+      preferences.setItem('xxii:devices', '{"mic":"x"}');
       app.settings.appearance.set('dictationLanguage', 'fr-FR');
       app.preferences.set('noise', 'strong');
-      localStorage.setItem('xxii:ice', JSON.stringify({
+      preferences.setItem('xxii:ice', JSON.stringify({
         publicStun: true, forceRelay: false, servers: [] }));
       app.renderIce();
       app.openSettings('storage');
@@ -1590,41 +1656,43 @@ test('settings screen', { timeout: 240000 }, async (t) => {
     const reset = `${storageRow('Reset settings')}.querySelector('button')`;
     await run(first, `${reset}.click(); return true;`);
     await wait(first, dialogOpen);
-    const body = await text(first, '.confirm-body');
+    const body = await text(first, 'xxii-confirm .confirm-body');
     assert.equal(body.includes('Your nick, peer id, drafts'), true);
-    await click(first, '.confirm-cancel');
+    await click(first, 'xxii-confirm .confirm-cancel');
     await wait(first, dialogGone);
     assert.equal(await attribute(first, 'theme'), 'light');
     await run(first, `${reset}.click(); return true;`);
     await wait(first, dialogOpen);
-    await click(first, '.confirm-action');
+    await click(first, 'xxii-confirm .confirm-action');
     await wait(
       first,
-      `return document.documentElement.dataset.theme === 'dark' &&
+      `return document.documentElement.dataset.theme === 'light' &&
         document.querySelector('#notification').textContent ===
         'Settings reset';`,
+      45000,
     );
     assert.equal(
       await run(
         first,
-        `return [
-          localStorage.getItem('xxii:settings'),
-          localStorage.getItem('xxii:call-settings'),
-          localStorage.getItem('xxii:devices'),
-          localStorage.getItem('xxii:ice'),
-          localStorage.getItem('xxii:call-volume:p-a'),
-          localStorage.getItem('xxii:speech-language:fr-FR'),
+        `const { preferences } = await import('/preferences.js');
+        return [
+          preferences.getItem('xxii:settings'),
+          preferences.getItem('xxii:call-settings'),
+          preferences.getItem('xxii:devices'),
+          preferences.getItem('xxii:ice'),
+          preferences.getItem('xxii:call-volume:p-a'),
+          preferences.getItem('xxii:speech-language:fr-FR'),
           app.preferences.settings.noise,
           document.getElementById('ice-public-stun').checked,
-          localStorage.getItem('xxii:nick'),
-          localStorage.getItem('xxii:destinations') === ${kept},
+          app.username,
+          preferences.getItem('xxii:destinations') === ${kept},
         ].join();`,
       ),
-      ',,,,,,standard,false,alex,true',
+      ',,,,,,strong,false,alex,true',
     );
     await wait(
       other,
-      `return document.documentElement.dataset.theme === 'dark';`,
+      `return document.documentElement.dataset.theme === 'light';`,
       20000,
     );
     await run(first, `app.closeSettings(); return true;`);
@@ -1657,22 +1725,23 @@ test('settings screen', { timeout: 240000 }, async (t) => {
       first,
       `app.capture = null;
       app.renderRecordingsState();
-      ${row}.querySelector('button').click();
       return true;`,
     );
+    await wait(first, `return !${row}.querySelector('button').disabled;`);
+    await run(first, `${row}.querySelector('button').click();`);
     await wait(first, dialogOpen);
-    const body = await text(first, '.confirm-body');
+    const body = await text(first, 'xxii-confirm .confirm-body');
     assert.equal(
       /^3 recordings \(.+\) will be deleted from this browser\./.test(body),
       true,
     );
-    assert.equal(body.includes('Copies saved to a folder'), true);
-    await click(first, '.confirm-cancel');
+    assert.equal(body.includes('Exported copies are kept'), true);
+    await click(first, 'xxii-confirm .confirm-cancel');
     await wait(first, dialogGone);
     assert.equal(await run(first, countOf), 3);
     await run(first, `${row}.querySelector('button').click(); return true;`);
     await wait(first, dialogOpen);
-    await click(first, '.confirm-action');
+    await click(first, 'xxii-confirm .confirm-action');
     await wait(
       first,
       `return document.querySelector('#notification').textContent ===

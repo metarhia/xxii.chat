@@ -61,7 +61,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       { enabled: viewport.mobile },
       sessionId,
     );
-    const source = `localStorage.setItem('xxii:nick', 'alex');`;
+    const source = `globalThis.__xxiiTestNick = 'alex';`;
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',
       { source },

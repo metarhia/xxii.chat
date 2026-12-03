@@ -1,13 +1,21 @@
 import { Emitter } from './metautil.js';
+import { bindRecordingStore } from './recording-client.js';
+import { bindStudioStore } from './studio-storage.js';
+import { bindOpfsWriter } from './opfs-writer-link.js';
+import { bindLocalPreferences } from './preferences.js';
 import { Metacom } from './metacom.js';
+import { createIdentityClient } from './identity-client.js';
+import { takePairFragment } from './pairing-link.js';
+import { PROTOCOL_VERSION } from './protocol.js';
 
 const VERSION_URL = '/manifest.json';
 const UPDATE_CHANNEL = 'xxii:update';
-const WORKER_CONTRACT = 2;
+const WORKER_CONTRACT = 5;
 const CHECK_MS = 30 * 60 * 1000;
 const MIN_CHECK_MS = 60 * 1000;
 const IDLE_MS = 60 * 1000;
 const IDLE_CHECK_MS = 10 * 1000;
+const PROTECTED_CALL_MS = 120 * 1000;
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel'];
 const RESTART_KEY = 'xxii:restart-attempt';
 
@@ -27,6 +35,40 @@ const readVersion = async () => {
   return version;
 };
 
+const negotiate = async (metacom) => {
+  const { features } = metacom.api.cache;
+  if (typeof features !== 'function') {
+    throw new Error('Incompatible service worker.');
+  }
+  const offered = await features();
+  if (
+    offered?.contract !== WORKER_CONTRACT ||
+    offered.protocol !== PROTOCOL_VERSION
+  ) {
+    throw new Error('Incompatible identity protocol.');
+  }
+  await metacom.load(
+    'identity',
+    'link',
+    'personal',
+    'peersync',
+    'peersignal',
+    'peerfiles',
+    'direct',
+    'authorship',
+    'devices',
+    'protectedfiles',
+    'recordingstore',
+    'studiostore',
+    'uplink',
+    'localprefs',
+  );
+  await bindLocalPreferences(metacom);
+  bindRecordingStore(metacom);
+  bindStudioStore(metacom);
+  return createIdentityClient({ api: metacom.api.identity });
+};
+
 class Application extends Emitter {
   #versionLoaded = null;
   #hasActivity = false;
@@ -38,6 +80,8 @@ class Application extends Emitter {
     this.config = { ...CONFIG_DEFAULTS, ...config };
     this.metacom = null;
     this.api = null;
+    this.identity = null;
+    this.pairText = takePairFragment();
     this.prompt = null;
     this.serviceWorker = this.config.serviceWorker;
     this.logger = this.config.logger;
@@ -71,12 +115,20 @@ class Application extends Emitter {
     const registration = await serviceWorker.getRegistration();
     if (!registration?.active) {
       await serviceWorker.register(this.serviceWorker, options);
+    } else if (new URL(registration.active.scriptURL).search) {
+      serviceWorker.register(this.serviceWorker, options).catch((error) => {
+        this.logger.log('Service worker update:', error.message);
+      });
     }
     const { active } = await serviceWorker.ready;
     const worker = serviceWorker.controller ?? active;
+    bindOpfsWriter(serviceWorker, worker);
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${protocol}//${location.host}`;
-    const metacom = Metacom.create(url, { worker });
+    const metacom = Metacom.create(url, {
+      worker,
+      callTimeout: PROTECTED_CALL_MS,
+    });
     metacom.on('status', ({ connected }) => {
       this.connected = connected;
       this.emit('status', { connected });
@@ -94,9 +146,24 @@ class Application extends Emitter {
     if (release?.contract !== WORKER_CONTRACT) {
       throw new Error('Incompatible service worker.');
     }
+    this.identity = await negotiate(metacom);
     this.metacom = metacom;
     this.api = metacom.api;
     this.emit('ready');
+    this.#syncIdentity();
+  }
+
+  takePairText() {
+    const text = this.pairText;
+    this.pairText = '';
+    return text;
+  }
+
+  #syncIdentity() {
+    this.identity
+      .sync()
+      .then((result) => this.emit('identity', result))
+      .catch((error) => this.logger.log('Identity:', error.message));
   }
 
   #setupUpdates() {
