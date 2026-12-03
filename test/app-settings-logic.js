@@ -14,31 +14,29 @@ const appearance = import('../application/static/appearance.js');
 
 const readStatic = (name) => fs.readFileSync(path.join(STATIC, name), 'utf8');
 
-const runTheme = ({ saved, light = false, broken = false }) => {
+const themeDocument = () => {
   const metas = {
     'color-scheme': { content: 'dark' },
     'theme-color': { content: '#090a0c' },
   };
   const root = { dataset: {} };
-  const storage = createStorage();
-  if (saved !== undefined) storage.map.set('xxii:settings', saved);
   const document = {
     documentElement: root,
     querySelector: (selector) => metas[selector.match(/"(.+)"/)[1]],
   };
-  const context = {
+  return { document, metas, root };
+};
+
+const runAppearance = async (saved, light = false) => {
+  const { Appearance } = await appearance;
+  const { document, metas, root } = themeDocument();
+  const win = {
     document,
-    localStorage: broken
-      ? {
-          getItem: () => {
-            throw new Error('blocked');
-          },
-        }
-      : storage,
-    matchMedia: () => ({ matches: light }),
+    addEventListener: () => {},
+    matchMedia: () => ({ matches: light, addEventListener: () => {} }),
   };
-  vm.runInNewContext(readStatic('theme.js'), context);
-  return { dataset: { ...root.dataset }, metas };
+  new Appearance(win, null, createStorage({ 'xxii:settings': saved }));
+  return { dataset: root.dataset, metas };
 };
 
 test('validate keeps known values and replaces unknown ones', async () => {
@@ -141,43 +139,39 @@ test('write stores only validated values', async () => {
   });
 });
 
-test('theme.js falls back to the defaults of app-settings.js', async () => {
+test('theme.js bootstraps the documented defaults', async () => {
   const { DEFAULTS } = await settings;
-  const expected = {
+  const { document, root } = themeDocument();
+  vm.runInNewContext(readStatic('theme.js'), { document });
+  assert.deepEqual(root.dataset, {
     theme: DEFAULTS.theme,
     text: DEFAULTS.textSize,
     density: DEFAULTS.density,
-  };
-  assert.deepEqual(runTheme({}).dataset, expected);
-  assert.deepEqual(runTheme({ saved: '{not json' }).dataset, expected);
-  assert.deepEqual(runTheme({ saved: '"text"' }).dataset, expected);
-  assert.deepEqual(runTheme({ broken: true }).dataset, expected);
-  const unknown = JSON.stringify({ theme: 'sepia', textSize: 1 });
-  assert.deepEqual(runTheme({ saved: unknown }).dataset, expected);
+  });
 });
 
-test('theme.js accepts every option of app-settings.js', async () => {
+test('loaded appearance accepts every validated option', async () => {
   const { OPTIONS } = await settings;
   for (const theme of ['dark', 'light']) {
     const saved = JSON.stringify({ theme });
-    assert.equal(runTheme({ saved }).dataset.theme, theme);
+    assert.equal((await runAppearance(saved)).dataset.theme, theme);
   }
   for (const textSize of OPTIONS.textSize) {
     const saved = JSON.stringify({ textSize });
-    assert.equal(runTheme({ saved }).dataset.text, textSize);
+    assert.equal((await runAppearance(saved)).dataset.text, textSize);
   }
   for (const density of OPTIONS.density) {
     const saved = JSON.stringify({ density });
-    assert.equal(runTheme({ saved }).dataset.density, density);
+    assert.equal((await runAppearance(saved)).dataset.density, density);
   }
 });
 
-test('theme.js resolves system and paints the meta tags', () => {
+test('loaded appearance resolves system and paints meta tags', async () => {
   const saved = JSON.stringify({ theme: 'system' });
-  const dark = runTheme({ saved, light: false });
+  const dark = await runAppearance(saved);
   assert.equal(dark.dataset.theme, 'dark');
   assert.equal(dark.metas['color-scheme'].content, 'dark');
-  const light = runTheme({ saved, light: true });
+  const light = await runAppearance(saved, true);
   assert.equal(light.dataset.theme, 'light');
   assert.equal(light.metas['color-scheme'].content, 'light');
   assert.equal(light.metas['theme-color'].content, '#eef1f4');
