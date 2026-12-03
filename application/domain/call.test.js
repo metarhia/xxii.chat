@@ -3,6 +3,10 @@
   options: {},
 
   async run(t) {
+    const ADA = '00000000-0000-4000-8000-00000000000a';
+    const BOB = '00000000-0000-4000-8000-00000000000b';
+    const DADA = 'a'.repeat(64);
+    const DBOB = 'b'.repeat(64);
     const createClient = () => {
       const events = [];
       const listeners = [];
@@ -17,6 +21,12 @@
     const person = (clients, peer) => {
       const client = createClient();
       clients.push(client);
+      const auth = domain.auth.stateOf(client);
+      domain.auth.attach(client, auth, {
+        userId: peer,
+        deviceId: peer,
+        perms: ['send-message', 'receive-call'],
+      });
       domain.presence.announce(client, { peer, nick: peer });
       return client;
     };
@@ -57,7 +67,13 @@
 
     const ownedBy = (owner) => {
       const previous = db.globalstorage;
-      const replica = { get: () => ({ owner }) };
+      const replica = {
+        read: async (chat) => ({
+          entity: 'chat',
+          scope: domain.hosting.scope('chat', chat),
+          data: { owner },
+        }),
+      };
       db.globalstorage = { ...previous, replica };
       return () => {
         db.globalstorage = previous;
@@ -85,6 +101,7 @@
         chat: extra.chat,
         host: extra.host,
         started: extra.started,
+        handoff: extra.handoff,
       });
 
     const crash = () => {
@@ -136,10 +153,20 @@
         node.assert.strictEqual(opened.state.participants[0].nick.length, 32);
         node.assert.strictEqual(opened.state.participants[0].admin, true);
         node.assert.ok(opened.token);
-        const cards = domain.call.active();
+        const cards = await domain.call.active(ada);
         node.assert.strictEqual(cards.length, 1);
         node.assert.strictEqual(cards[0].count, 1);
         node.assert.strictEqual(cards[0].call, id);
+        node.assert.deepStrictEqual(await domain.call.active(bob), []);
+        node.assert.deepStrictEqual(named(bob, 'call/active'), []);
+        const preview = { call: id, token: opened.token };
+        const linked = await domain.call.active(bob, preview);
+        node.assert.strictEqual(linked[0]?.call, id);
+        const rejected = { call: id, token: 'wrong' };
+        node.assert.deepStrictEqual(
+          await domain.call.active(bob, rejected),
+          [],
+        );
         const joined = await enter(bob, id, 's-bob:1', {
           token: opened.token,
         });
@@ -649,10 +676,9 @@
       const clients = [];
       let restore = null;
       try {
-        const ada = person(clients, 'u-ada');
-        const bob = person(clients, 'u-bob');
+        const ada = person(clients, ADA);
         const cam = person(clients, 'u-cam');
-        const opened = await begin(ada, 'room', 'u-ada:1', {
+        const opened = await begin(ada, 'room', `${ADA}:1`, {
           policy: 'open',
         });
         const id = opened.state.call;
@@ -663,57 +689,42 @@
           await enter(cam, id, 'u-cam:1', {
             resume: true,
             chat: 'room',
-            host: 'u-ada',
+            host: ADA,
             started,
           }),
           'call/not-found',
         );
         isCode(
-          await enter(ada, id, 'u-ada:1', { resume: true }),
+          await enter(ada, id, `${ADA}:1`, {
+            resume: true,
+          }),
           'call/not-found',
         );
-        const restored = await enter(ada, id, 'u-ada:1', {
+        const restored = await enter(ada, id, `${ADA}:1`, {
           resume: true,
           chat: 'room',
-          host: 'u-ada',
+          host: ADA,
           started,
         });
         node.assert.strictEqual(restored.status, 'joined');
         node.assert.strictEqual(restored.state.call, id);
-        node.assert.strictEqual(restored.state.host, 'u-ada');
+        node.assert.strictEqual(restored.state.host, ADA);
         node.assert.strictEqual(restored.state.policy, 'link');
         node.assert.strictEqual(restored.state.started, started);
         const linked = await domain.call.link(ada, { call: id });
         node.assert.notStrictEqual(linked.token, token);
-        const direct = await begin(ada, 'u-ada_u-bob', 'u-ada:2', {
-          nick: 'ada',
-        });
-        const directId = direct.state.call;
-        const directStarted = direct.state.started;
-        crash();
-        const bobBack = await enter(bob, directId, 'u-bob:1', {
-          resume: true,
-          chat: 'u-ada_u-bob',
-          host: 'u-ada',
-          started: directStarted,
-          nick: 'bob',
-        });
-        node.assert.strictEqual(bobBack.status, 'joined');
-        node.assert.strictEqual(bobBack.state.kind, 'direct');
-        node.assert.strictEqual(bobBack.state.host, 'u-ada');
         restore = ownedBy('u-cam');
-        const secret = await begin(ada, 'secret', 'u-ada:3');
+        const secret = await begin(ada, 'secret', `${ADA}:3`);
         const secretId = secret.state.call;
         const secretStarted = secret.state.started;
         crash();
         const camBack = await enter(cam, secretId, 'u-cam:1', {
           resume: true,
           chat: 'secret',
-          host: 'u-ada',
+          host: ADA,
           started: secretStarted,
         });
-        node.assert.strictEqual(camBack.status, 'joined');
-        node.assert.strictEqual(domain.call.calls.get(secretId).host, 'u-ada');
+        isCode(camBack, 'call/not-found');
       } finally {
         if (restore) restore();
         await done(clients);
@@ -723,20 +734,25 @@
     await t.test('Direct calls ring, decline, and time out', async () => {
       const clients = [];
       const restore = patch({ ringMs: 40 });
+      const require = domain.auth.require;
+      const isParticipant = domain.protected.isParticipant;
+      domain.auth.require = async (client) => domain.auth.principal(client);
+      domain.protected.isParticipant = async (scope, principal) =>
+        domain.pair.includes(scope.conversation, principal.userId);
       try {
-        const ada = person(clients, 'd-ada');
-        const bob = person(clients, 'd-bob');
+        const ada = person(clients, DADA);
+        const bob = person(clients, DBOB);
         const zoe = person(clients, 'd-zoe');
-        const chat = 'd-ada_d-bob';
+        const chat = `${DADA}_${DBOB}`;
         isCode(await begin(zoe, chat, 'd-zoe:1'), 'call/forbidden');
         ada.events.length = 0;
         bob.events.length = 0;
-        const declined = await begin(ada, chat, 'd-ada:1', { nick: 'ada' });
+        const declined = await begin(ada, chat, `${DADA}:1`, { nick: 'ada' });
         const declinedId = declined.state.call;
         node.assert.deepStrictEqual(last(bob, 'call/ring').data, {
           call: declinedId,
           chat,
-          from: { peer: 'd-ada', nick: 'ada' },
+          from: { peer: DADA, nick: 'ada' },
         });
         node.assert.strictEqual(
           await domain.call.decline(bob, { call: declinedId }),
@@ -748,7 +764,7 @@
         });
         node.assert.strictEqual(domain.call.calls.has(declinedId), false);
         ada.events.length = 0;
-        const missed = await begin(ada, chat, 'd-ada:1', { nick: 'ada' });
+        const missed = await begin(ada, chat, `${DADA}:1`, { nick: 'ada' });
         const missedId = missed.state.call;
         await wait(150);
         node.assert.deepStrictEqual(last(ada, 'call/ringing').data, {
@@ -757,9 +773,9 @@
         });
         node.assert.strictEqual(domain.call.calls.has(missedId), false);
         ada.events.length = 0;
-        const opened = await begin(ada, chat, 'd-ada:1', { nick: 'ada' });
+        const opened = await begin(ada, chat, `${DADA}:1`, { nick: 'ada' });
         const id = opened.state.call;
-        const joined = await enter(bob, id, 'd-bob:1');
+        const joined = await enter(bob, id, `${DBOB}:1`);
         node.assert.strictEqual(joined.status, 'joined');
         node.assert.strictEqual(domain.call.calls.get(id).lobby.size, 0);
         await wait(150);
@@ -767,7 +783,228 @@
         node.assert.strictEqual(domain.call.calls.has(id), true);
         isCode(await enter(zoe, id, 'd-zoe:1'), 'call/forbidden');
       } finally {
+        domain.auth.require = require;
+        domain.protected.isParticipant = isParticipant;
         restore();
+        await done(clients);
+      }
+    });
+
+    await t.test('Only strict peer pairs are direct chats', async () => {
+      const clients = [];
+      try {
+        const ada = person(clients, 'e-ada');
+        const bob = person(clients, 'e-bob');
+        const first = await begin(ada, 'e-ada_e-bob', 'e-ada:1', {
+          policy: 'open',
+        });
+        node.assert.strictEqual(first.state.kind, 'chat');
+        const joined = await enter(bob, first.state.call, 'e-bob:1', {
+          nick: 'bob',
+        });
+        node.assert.strictEqual(joined.status, 'joined');
+        const mixed = `${'a'.repeat(64)}_${ADA}`;
+        const other = await begin(ada, mixed, 'e-ada:2');
+        node.assert.strictEqual(other.state.kind, 'chat');
+        const peers = ADA;
+        const reversed = `${BOB}_${peers}`;
+        const wrong = await begin(ada, reversed, 'e-ada:3');
+        node.assert.strictEqual(wrong.state.kind, 'chat');
+      } finally {
+        await done(clients);
+      }
+    });
+
+    const device = (letter) => letter.repeat(64);
+    const principalOf = (deviceId) => ({
+      userId: 'd'.repeat(64),
+      deviceId,
+      perms: ['send-message', 'receive-call', 'relay'],
+      head: 'h'.repeat(64),
+      currentHead: 'h'.repeat(64),
+      gen: 0,
+      seq: 0,
+      stale: false,
+      conflict: null,
+      role: 'client',
+      sessionId: 'session',
+      name: 'Device',
+      kind: 'desktop',
+      admin: true,
+    });
+    const trusted = (clients, id, fields = {}) => {
+      const client = createClient();
+      clients.push(client);
+      const state = domain.auth.stateOf(client);
+      domain.auth.attach(client, state, { ...principalOf(id), ...fields });
+      domain.presence.announce(client, { peer: id, nick: 'n' });
+      return client;
+    };
+
+    await t.test('Calls follow the authenticated identity', async () => {
+      const clients = [];
+      try {
+        const ada = trusted(clients, device('a'));
+        const bob = trusted(clients, device('b'));
+        const mallory = person(clients, 'mallory');
+        const opened = await begin(ada, 'room', `${device('a')}:1`, {
+          policy: 'open',
+        });
+        node.assert.strictEqual(
+          opened.state.host,
+          principalOf(device('a')).userId,
+        );
+        const id = opened.state.call;
+        const forged = `${device('a')}:2`;
+        isCode(await enter(bob, id, forged), 'call/forbidden');
+        isCode(await enter(mallory, id, forged), 'call/forbidden');
+        const spoof = person(clients, 'spoof');
+        node.assert.strictEqual(
+          domain.presence.announce(spoof, { peer: device('a'), nick: 'x' }),
+          false,
+        );
+        isCode(await enter(spoof, id, `${device('a')}:3`), 'call/forbidden');
+        const joined = await enter(bob, id, `${device('b')}:1`);
+        node.assert.strictEqual(joined.status, 'joined');
+        const text = JSON.stringify(joined.state);
+        for (const secret of ['perms', 'userId', 'sessionId']) {
+          node.assert.strictEqual(text.includes(secret), false);
+        }
+        domain.auth.close(ada, 'revoked');
+        isCode(await begin(ada, 'other', `${device('a')}:4`), 'call/forbidden');
+      } finally {
+        await done(clients);
+      }
+    });
+
+    await t.test('The first linked device answers a logical call', async () => {
+      const clients = [];
+      const userA = 'd'.repeat(64);
+      const userB = 'f'.repeat(64);
+      const chat = `${userA}_${userB}`;
+      const require = domain.auth.require;
+      const isParticipant = domain.protected.isParticipant;
+      domain.auth.require = async (client, capability) => {
+        const principal = domain.auth.principal(client);
+        return principal?.perms.includes(capability)
+          ? principal
+          : new DomainError('auth/denied');
+      };
+      domain.protected.isParticipant = async (scope, principal) =>
+        scope.conversation === chat &&
+        domain.pair.includes(chat, principal.userId);
+      try {
+        const make = (id, userId, perms = ['send-message', 'receive-call']) =>
+          trusted(clients, device(id), { userId, perms });
+        const ada = make('a', userA);
+        const first = make('b', userB);
+        const second = make('c', userB);
+        const relay = make('e', userB, ['store-ciphertext']);
+        const stranger = person(clients, 'stranger');
+        const unseen = `${'9'.repeat(64)}_${userA}`;
+        isCode(await begin(ada, unseen, `${device('a')}:1`), 'call/forbidden');
+        const opened = await begin(ada, chat, `${device('a')}:1`);
+        const id = opened.state.call;
+        node.assert.strictEqual(opened.state.host, userA);
+        for (const client of [first, second]) {
+          node.assert.strictEqual(last(client, 'call/ring').data.call, id);
+        }
+        for (const client of [relay, stranger]) {
+          node.assert.strictEqual(named(client, 'call/ring').length, 0);
+          const active = await domain.call.active(client);
+          node.assert.strictEqual(
+            active.some((one) => one.call === id),
+            false,
+          );
+        }
+        const results = await Promise.all([
+          enter(first, id, `${device('b')}:1`),
+          enter(second, id, `${device('c')}:1`),
+        ]);
+        node.assert.strictEqual(results[0].status, 'joined');
+        isCode(results[1], 'call/already-joined');
+        node.assert.deepStrictEqual(last(second, 'call/ringing').data, {
+          call: id,
+          state: 'accepted',
+        });
+        const denied = await enter(stranger, id, 'stranger:1');
+        isCode(denied, 'call/forbidden');
+        const source = { call: id, endpoint: `${device('b')}:1` };
+        const devices = domain.call.handoff(first, source);
+        node.assert.deepStrictEqual(
+          devices.map(({ deviceId }) => deviceId),
+          [device('c')],
+        );
+        node.assert.strictEqual(
+          domain.call.handoff(first, { ...source, target: device('c') }),
+          true,
+        );
+        const { token } = last(second, 'call/handoff').data;
+        isCode(
+          await enter(ada, id, `${device('a')}:2`, { handoff: token }),
+          'call/forbidden',
+        );
+        node.assert.ok(domain.call.member(first, source));
+        const endpoint = `${device('c')}:1`;
+        const moved = await enter(second, id, endpoint, { handoff: token });
+        node.assert.strictEqual(moved.status, 'joined');
+        node.assert.strictEqual(domain.call.member(first, source), false);
+        node.assert.ok(domain.call.member(second, { call: id, endpoint }));
+        node.assert.strictEqual(last(first, 'call/transferred').data.call, id);
+        isCode(
+          await enter(second, id, `${device('c')}:2`, { handoff: token }),
+          'call/forbidden',
+        );
+      } finally {
+        domain.auth.require = require;
+        domain.protected.isParticipant = isParticipant;
+        await done(clients);
+      }
+    });
+
+    await t.test('Resume cannot name another host when bound', async () => {
+      const clients = [];
+      let restore = null;
+      try {
+        const ada = trusted(clients, device('a'));
+        const owner = trusted(clients, device('c'));
+        const anon = person(clients, 'anon-owner');
+        restore = ownedBy(device('c'));
+        const resume = (client, endpoint, host) =>
+          enter(client, `call-${endpoint}`, endpoint, {
+            resume: true,
+            chat: 'bound-room',
+            host,
+            started: Date.now(),
+          });
+        isCode(
+          await resume(ada, `${device('a')}:1`, device('b')),
+          'call/not-found',
+        );
+        isCode(
+          await resume(owner, `${device('c')}:1`, device('b')),
+          'call/not-found',
+        );
+        const userId = principalOf(device('a')).userId;
+        const own = await resume(ada, `${device('a')}:2`, userId);
+        node.assert.strictEqual(own.state.host, userId);
+        restore();
+        restore = ownedBy('anon-owner');
+        const legacy = await resume(anon, 'anon-owner:1', 'someone-else');
+        isCode(legacy, 'call/not-found');
+        const pair = ['a'.repeat(64), 'b'.repeat(64)].join('_');
+        const stranger = person(clients, 'e-stranger');
+        isCode(
+          await enter(stranger, 'call-direct', 'e-stranger:1', {
+            resume: true,
+            chat: pair,
+            host: 'e-stranger',
+            started: Date.now(),
+          }),
+          'call/forbidden',
+        );
+      } finally {
+        if (restore) restore();
         await done(clients);
       }
     });

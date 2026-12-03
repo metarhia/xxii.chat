@@ -276,7 +276,8 @@ test(
         browser,
         left,
         `const media = app.callStage.media;
-        const saved = JSON.parse(localStorage.getItem('xxii:devices'));
+        const { preferences } = await import('/preferences.js');
+        const saved = JSON.parse(preferences.getItem('xxii:devices'));
         const id = media.micTrack?.getSettings().deviceId;
         return document.querySelector('${MENU}').classList.contains('hidden') &&
           media.micId !== '' && saved.mic === media.micId &&
