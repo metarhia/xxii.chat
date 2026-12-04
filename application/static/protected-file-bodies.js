@@ -1,4 +1,5 @@
 import { fail, utf8 } from './canonical.js';
+import { readFile, withFile } from './binary-io.js';
 import {
   MAX_CHUNK,
   chunkLength,
@@ -42,7 +43,11 @@ const verifyPending = async (replica, transfer, manifest, signal) => {
   let used = 0;
   let chunk = new Uint8Array(chunkLength(manifest, index));
   const range = { offset: 0, length: manifest.length, signal };
-  for await (const block of replica.readPendingBinary(transfer, range)) {
+  for await (const block of readFile(
+    replica.binary,
+    { id: transfer, signal },
+    range,
+  )) {
     signal?.throwIfAborted();
     let start = 0;
     while (start < block.length) {
@@ -154,7 +159,11 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
   };
 
   const resume = async (transfer) => {
-    const progress = await replica.resumeBinary(transfer, { signal });
+    const progress = await withFile(
+      replica.binary,
+      { id: transfer, signal },
+      (file) => file.progress(),
+    );
     return progress ? checkProgress(progress, transfer) : null;
   };
 
@@ -168,25 +177,30 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
     }
     const fields = { ...metadata };
     delete fields.binary;
-    const result = await replica.publishBinary(
-      progress.id,
-      {
-        entity: ENTITY,
-        id: record.id,
-        fields,
-        scope: record.scope,
-        sync: false,
-        expectedRevision: record.revision,
-      },
-      {
-        signal,
-        confirm: async () => {
-          const latest = await resume(progress.id);
-          if (!latest?.sealed || latest.size !== metadata.length) {
-            fail('file/body-length');
-          }
-        },
-      },
+    const result = await withFile(
+      replica.binary,
+      { id: progress.id, signal },
+      (file) =>
+        replica.binary.publish(
+          file,
+          {
+            entity: ENTITY,
+            id: record.id,
+            fields,
+            scope: record.scope,
+            sync: false,
+            expectedRevision: record.revision,
+          },
+          {
+            signal,
+            confirm: async () => {
+              const latest = await resume(progress.id);
+              if (!latest?.sealed || latest.size !== metadata.length) {
+                fail('file/body-length');
+              }
+            },
+          },
+        ),
     );
     await metaOf(result, metadata.manifest);
     available.add(metadata.manifest);
@@ -219,7 +233,11 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
     }
     const id = metadata.manifest;
     try {
-      await replica.binaryManifest(record.id, authorize(id));
+      await withFile(
+        replica.binary,
+        { record: record.id, authorize: authorize(id), signal },
+        (file) => file.manifest(),
+      );
     } catch (error) {
       if (error?.message !== 'Sealed binary file is missing') throw error;
       await removeReference(record);
@@ -236,20 +254,21 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
   const hydrate = async () => {
     available.clear();
     const scope = await storageScope();
-    let cursor = null;
-    do {
+    let after = '';
+    for (;;) {
       signal?.throwIfAborted();
       const page = await replica.query({
         entity: ENTITY,
         scope,
-        cursor,
+        filters: after ? [{ field: 'id', op: 'gt', value: after }] : [],
         limit: PAGE,
       });
       for (const record of page.records) {
         await recover(record, await metaOf(record));
       }
-      cursor = page.cursor;
-    } while (cursor !== null);
+      if (page.records.length < PAGE) break;
+      after = page.records.at(-1).id;
+    }
   };
 
   const open = () => {
@@ -289,10 +308,15 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
       const transfer = await transferId(id);
       const existing = await resume(transfer);
       if (existing) return existing.size;
-      const progress = await replica.beginBinary({
-        id: transfer,
-        namespace: await namespace(),
-      });
+      const progress = await withFile(
+        replica.binary,
+        {
+          id: transfer,
+          namespace: await namespace(),
+          signal,
+        },
+        (file) => file.progress(),
+      );
       await checkProgress(progress, transfer);
       return progress.size;
     });
@@ -309,24 +333,23 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
       const transfer = await transferId(id);
       const progress = await resume(transfer);
       if (!progress || progress.sealed) fail('file/body-transfer');
-      let size = progress.size;
+      const size = progress.size;
       const start = offset ?? size;
       if (start > size || !isOffset(start + bytes.length)) {
         fail('file/body-range');
       }
-      let index = 0;
-      while (index < bytes.length) {
-        signal?.throwIfAborted();
-        const position = start + index;
-        let count = Math.min(APPEND_BLOCK, bytes.length - index);
-        if (position < size) count = Math.min(count, size - position);
-        const piece = bytes.subarray(index, index + count);
-        size = await replica.appendBinary(transfer, piece, {
-          offset: position,
-        });
-        index += count;
-      }
-      return size;
+      return withFile(
+        replica.binary,
+        { id: transfer, signal },
+        async (file) => {
+          let next = size;
+          for (let index = 0; index < bytes.length; index += APPEND_BLOCK) {
+            const piece = bytes.subarray(index, index + APPEND_BLOCK);
+            next = await file.write(piece, start + index, { signal });
+          }
+          return next;
+        },
+      );
     });
 
   const complete = (draft, manifest, { id = draft } = {}) =>
@@ -406,7 +429,7 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
         sourceNamespace: source.namespace,
       };
       signal?.throwIfAborted();
-      await replica.linkBinary(
+      await replica.binary.link(
         source.id,
         {
           id: await recordId(id),
@@ -447,10 +470,14 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
     const active = readers.get(id) ?? 0;
     readers.set(id, active + 1);
     try {
-      yield* replica.readBinary(
-        await recordId(id),
+      yield* readFile(
+        replica.binary,
+        {
+          record: await recordId(id),
+          authorize: authorize(id),
+          signal: reading,
+        },
         { offset: start, length, signal: reading },
-        authorize(id),
       );
     } finally {
       const count = readers.get(id) - 1;
@@ -475,16 +502,22 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
           (!metadata.binary ||
             draft.manifest?.digest === metadata.binary.digest)
         ) {
-          await replica.abortBinary(metadata.transfer);
+          await withFile(
+            replica.binary,
+            { id: metadata.transfer, signal },
+            (file) => file.abort(),
+          );
         }
         if (metadata.binary) {
-          await replica.evictUnreferencedBinary(metadata.binary);
+          await replica.binary.discard(metadata.binary);
         }
         return true;
       }
       const progress = await resume(pending);
       if (!progress) return false;
-      await replica.abortBinary(pending);
+      await withFile(replica.binary, { id: pending, signal }, (file) =>
+        file.abort(),
+      );
       return true;
     });
 

@@ -1,3 +1,4 @@
+import { readFile, withFile } from './binary-io.js';
 import {
   EDIT_PREFIX,
   POSTER_FILE,
@@ -217,7 +218,7 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
         scope: lease.scope,
         limit,
         sort: { field: 'meta.started', order: 'desc' },
-        cursor: after,
+        offset: after ?? 0,
       },
       (record) => {
         if (isFinished(record)) return true;
@@ -231,7 +232,7 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
       },
     );
     await lease.check();
-    return { items: page.records.map(viewOf), next: page.cursor };
+    return { items: page.records.map(viewOf), next: page.nextOffset };
   };
 
   const meta = async ({ recording } = {}) => {
@@ -287,8 +288,16 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
         : abort.signal;
       const options = { offset, length, signal: controller };
       const bytes = pending
-        ? replica.readPendingBinary(transferOf(record.id), options)
-        : replica.readBinary(asset.id, options, authorize);
+        ? readFile(
+            replica.binary,
+            { id: transferOf(record.id), signal: controller },
+            options,
+          )
+        : readFile(
+            replica.binary,
+            { record: asset.id, authorize, signal: controller },
+            options,
+          );
       const cancel = async () => {
         abort.abort();
         await bytes.return().catch(() => {});
@@ -322,31 +331,34 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
   };
 
   const append = async (lease, transfer, bytes, offset) => {
-    for (let start = 0; start < bytes.length; start += MAX_BYTES) {
-      await lease.check();
-      await replica.appendBinary(
-        transfer,
-        bytes.subarray(start, start + MAX_BYTES),
-        { offset: offset + start },
-      );
-    }
+    await withFile(replica.binary, { id: transfer }, async (file) => {
+      for (let start = 0; start < bytes.length; start += MAX_BYTES) {
+        await lease.check();
+        await file.write(
+          bytes.subarray(start, start + MAX_BYTES),
+          offset + start,
+        );
+      }
+    });
   };
 
-  const patch = async (lease, record, progress, duration) => {
+  const patch = async (lease, file, record, progress, duration) => {
     const { slot } = record.data;
     if (!slot || progress.sealed || slot.offset + 8 > progress.size) return;
     await lease.check();
-    await replica.patchBinary(
-      transferOf(record.id),
-      slot.offset,
-      durationBytesOf(duration, slot.scale),
-    );
+    await file.write(durationBytesOf(duration, slot.scale), slot.offset, {
+      overwrite: true,
+    });
   };
 
   const end = (lease, record, input, type) =>
     finishReaders(record.id, async () => {
       const transfer = transferOf(record.id);
-      const progress = await replica.resumeBinary(transfer);
+      const progress = await withFile(
+        replica.binary,
+        { id: transfer },
+        (file) => file.progress(),
+      );
       const size = progress?.size ?? 0;
       if (type === 'close' && size === 0) {
         throw new Error('The recording is empty');
@@ -369,24 +381,28 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
       const meta = jsonOf(next);
       const fields = { meta, writing: null, verifying: false };
       if (size > 0) {
-        if (!record.data.verifying) {
-          await patch(lease, record, progress, duration);
-        }
-        await lease.check();
-        await replica.publishBinary(
-          transfer,
-          {
-            id: record.id,
-            entity: ENTITY,
-            scope: lease.scope,
-            fields,
-            sync: false,
-            expectedRevision: record.revision,
-          },
-          { confirm: lease.check },
-        );
+        await withFile(replica.binary, { id: transfer }, async (file) => {
+          if (!record.data.verifying) {
+            await patch(lease, file, record, progress, duration);
+          }
+          await lease.check();
+          await replica.binary.publish(
+            file,
+            {
+              id: record.id,
+              entity: ENTITY,
+              scope: lease.scope,
+              fields,
+              sync: false,
+              expectedRevision: record.revision,
+            },
+            { confirm: lease.check },
+          );
+        });
       } else {
-        await replica.abortBinary(transfer);
+        await withFile(replica.binary, { id: transfer }, (file) =>
+          file.abort(),
+        );
         await update(lease, record, fields);
       }
       release(record.id);
@@ -412,11 +428,15 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
         })),
       );
       release(record.id);
-      await replica.abortBinary(transferOf(record.id));
-      await replica.abortBinary(transferOf(posterId));
+      await withFile(replica.binary, { id: transferOf(record.id) }, (file) =>
+        file.abort(),
+      );
+      await withFile(replica.binary, { id: transferOf(posterId) }, (file) =>
+        file.abort(),
+      );
       for (const item of records) {
         const { binary } = item.data;
-        if (binary) await replica.evictUnreferencedBinary(binary);
+        if (binary) await replica.binary.discard(binary);
       }
       return true;
     });
@@ -500,7 +520,11 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
         client.on('close', closed);
         sessions.set(id, session);
         try {
-          await replica.beginBinary({ id: transfer, namespace: lease.scope });
+          await withFile(
+            replica.binary,
+            { id: transfer, namespace: lease.scope },
+            () => {},
+          );
           await lease.check();
           await replica.assign(
             ENTITY,
@@ -521,7 +545,9 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
           }
         } catch (error) {
           release(id);
-          await replica.abortBinary(transfer).catch(report);
+          await withFile(replica.binary, { id: transfer }, (file) =>
+            file.abort(),
+          ).catch(report);
           throw error;
         }
         return { meta: made };
@@ -531,7 +557,11 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
       MAX_BYTES,
       async (lease, record, original, { duration }) => {
         const transfer = transferOf(record.id);
-        const progress = await replica.resumeBinary(transfer);
+        const progress = await withFile(
+          replica.binary,
+          { id: transfer },
+          (file) => file.progress(),
+        );
         if (!progress || progress.sealed) {
           throw new Error('The recording is not writable');
         }
@@ -576,39 +606,36 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
       const present = await posterOf(lease, recording);
       if (!present) {
         const transfer = transferOf(id);
-        const progress = await replica.beginBinary({
-          id: transfer,
-          namespace: lease.scope,
-        });
-        try {
-          if (!progress.sealed) {
-            if (progress.size > bytes.length) {
-              throw new Error('Invalid poster progress');
+        await withFile(
+          replica.binary,
+          { id: transfer, namespace: lease.scope },
+          async (file) => {
+            const progress = await file.progress();
+            try {
+              if (!progress.sealed) {
+                if (progress.size > bytes.length) {
+                  throw new Error('Invalid poster progress');
+                }
+                await file.write(bytes, 0);
+              }
+              await lease.check();
+              await replica.binary.publish(
+                file,
+                {
+                  id,
+                  entity: POSTER,
+                  scope: lease.scope,
+                  fields: { recording },
+                  sync: false,
+                },
+                { confirm: lease.check },
+              );
+            } catch (error) {
+              await file.abort().catch(report);
+              throw error;
             }
-            await append(lease, transfer, bytes.subarray(0, progress.size), 0);
-            await append(
-              lease,
-              transfer,
-              bytes.subarray(progress.size),
-              progress.size,
-            );
-          }
-          await lease.check();
-          await replica.publishBinary(
-            transfer,
-            {
-              id,
-              entity: POSTER,
-              scope: lease.scope,
-              fields: { recording },
-              sync: false,
-            },
-            { confirm: lease.check },
-          );
-        } catch (error) {
-          await replica.abortBinary(transfer).catch(report);
-          throw error;
-        }
+          },
+        );
       }
       await update(lease, record, { poster: true });
       return {};
@@ -622,13 +649,21 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
         const lease = await requireOwner();
         const record = await sessionOf(lease, recording, context);
         if (record.data.verifying) return {};
-        const progress = await replica.resumeBinary(transferOf(record.id));
-        if (!progress?.size || progress.sealed) {
-          throw new Error('The encoder produced no video');
-        }
-        const meta = recoveredMeta(record.data, progress.size);
-        meta.duration = durationOf(duration, meta.duration);
-        await patch(lease, record, progress, meta.duration);
+        const meta = await withFile(
+          replica.binary,
+          { id: transferOf(record.id) },
+          async (file) => {
+            const progress = await file.progress();
+            if (!progress.size || progress.sealed) {
+              throw new Error('The encoder produced no video');
+            }
+            const next = recoveredMeta(record.data, progress.size);
+            next.duration = durationOf(duration, next.duration);
+            await patch(lease, file, record, progress, next.duration);
+            return next;
+          },
+        );
+        if (!meta) throw new Error('The encoder produced no video');
         await update(lease, record, { meta, verifying: true, writing: null });
         return {};
       }),
@@ -654,10 +689,12 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
         const lease = await requireOwner();
         let repaired = 0;
         let failed = 0;
-        let cursor = null;
+        let after = null;
         do {
+          const filters =
+            after === null ? [] : [{ field: 'id', op: 'gt', value: after }];
           const page = await replica.query(
-            { entity: ENTITY, scope: lease.scope, cursor, limit: PAGE },
+            { entity: ENTITY, scope: lease.scope, filters, limit: PAGE },
             (record) => isOpen(record.data?.meta) && !sessions.has(record.id),
           );
           for (const record of page.records) {
@@ -674,8 +711,8 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
               failed++;
             }
           }
-          cursor = page.cursor;
-        } while (cursor);
+          after = page.nextOffset === null ? null : page.records.at(-1).id;
+        } while (after !== null);
         return { repaired, failed };
       }),
 

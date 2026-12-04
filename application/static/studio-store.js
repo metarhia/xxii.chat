@@ -1,3 +1,4 @@
+import { readFile, withFile } from './binary-io.js';
 import { sha256Hex } from './hash.js';
 import { isDeviceId, isHex64, isUserId } from './ids.js';
 import { isHashObject } from './metautil.js';
@@ -143,12 +144,12 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
         scope: lease.scope,
         limit: PAGE,
         sort: { field: 'created', order: 'asc' },
-        cursor: after,
+        offset: after ?? 0,
       },
       (record) => matches(record, lease),
     );
     await lease.check();
-    return { items: page.records.map(assetView), cursor: page.cursor };
+    return { items: page.records.map(assetView), cursor: page.nextOffset };
   };
 
   const save = async ({ owner, revision, values, remove = null } = {}) => {
@@ -191,7 +192,7 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
         const open = readers.get(remove);
         if (open) await Promise.allSettled([...open].map((stop) => stop()));
         try {
-          await replica.evictUnreferencedBinary(asset.data.binary);
+          await replica.binary.discard(asset.data.binary);
         } catch (error) {
           report(error);
           warning = error.message;
@@ -204,18 +205,17 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
 
   const clearTransfer = async (transfer, scope, sealed) => {
     let reference = sealed;
-    if (!reference) {
-      const pending = await replica.resumeBinary(transfer).catch((error) => {
-        report(error);
-        return null;
-      });
-      if (pending?.sealed && pending.namespace === scope) {
-        const { digest, size } = pending.manifest;
-        reference = { namespace: scope, digest, size };
+    await withFile(replica.binary, { id: transfer }, async (file) => {
+      if (!reference) {
+        const pending = await file.progress();
+        if (pending.sealed && pending.namespace === scope) {
+          const { digest, size } = pending.manifest;
+          reference = { namespace: scope, digest, size };
+        }
       }
-    }
-    await replica.abortBinary(transfer);
-    if (reference) await replica.evictUnreferencedBinary(reference);
+      await file.abort();
+    });
+    if (reference) await replica.binary.discard(reference);
   };
 
   const uploadOf = ({ owner, upload } = {}, { client }) =>
@@ -281,8 +281,13 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
         upload.closing = (async () => {
           try {
             await upload.pending?.catch(() => {});
-            if (upload.published) await replica.abortBinary(transfer);
-            else await clearTransfer(transfer, scope, upload.sealed);
+            if (upload.published) {
+              await withFile(replica.binary, { id: transfer }, (file) =>
+                file.abort(),
+              );
+            } else {
+              await clearTransfer(transfer, scope, upload.sealed);
+            }
           } catch (error) {
             report(error);
           } finally {
@@ -306,7 +311,11 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
       await runUpload(upload, async () => {
         await clearTransfer(transfer, scope);
         await check();
-        await replica.beginBinary({ id: transfer, namespace: scope });
+        await withFile(
+          replica.binary,
+          { id: transfer, namespace: scope },
+          () => {},
+        );
       });
       return { upload: id };
     } catch (error) {
@@ -331,9 +340,11 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
           signal.addEventListener('abort', stop, { once: true });
           try {
             const bytes = await readBlock(source, check);
-            const next = await replica.appendBinary(transfer, bytes, {
-              offset,
-            });
+            const next = await withFile(
+              replica.binary,
+              { id: transfer, signal },
+              (file) => file.write(bytes, offset, { signal }),
+            );
             if (next !== offset + size) {
               throw new Error('Unexpected Studio upload size');
             }
@@ -359,7 +370,11 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
         const { name, type, size } = asset;
         const { scope } = lease;
         if (offset !== size) throw new Error('Studio upload is incomplete');
-        const sealed = await replica.sealBinary(transfer, { signal });
+        const sealed = await withFile(
+          replica.binary,
+          { id: transfer, signal },
+          (file) => file.seal({ signal }),
+        );
         upload.sealed = sealed;
         const { digest } = sealed;
         if (sealed.namespace !== scope || sealed.size !== size) {
@@ -374,16 +389,21 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
             upload.published = true;
             return assetView(previous);
           }
-          const record = await replica.publishBinary(
-            transfer,
-            {
-              id,
-              entity: ASSET,
-              scope,
-              fields: { name, type, created: Date.now() },
-              sync: false,
-            },
-            { signal, confirm: check },
+          const record = await withFile(
+            replica.binary,
+            { id: transfer, signal },
+            (file) =>
+              replica.binary.publish(
+                file,
+                {
+                  id,
+                  entity: ASSET,
+                  scope,
+                  fields: { name, type, created: Date.now() },
+                  sync: false,
+                },
+                { signal, confirm: check },
+              ),
           );
           upload.published = true;
           await check();
@@ -408,7 +428,9 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
         candidate.data.binary.size === size
       );
     };
-    await replica.binaryManifest(id, authorize);
+    await withFile(replica.binary, { record: id, authorize }, (file) =>
+      file.manifest(),
+    );
     await lease.check();
     const read = async function* (offset, length, signal) {
       await lease.check();
@@ -416,10 +438,10 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
       const active = signal
         ? AbortSignal.any([signal, abort.signal])
         : abort.signal;
-      const bytes = replica.readBinary(
-        id,
+      const bytes = readFile(
+        replica.binary,
+        { record: id, authorize, signal: active },
         { offset, length, signal: active },
-        authorize,
       );
       const stop = async () => {
         abort.abort();

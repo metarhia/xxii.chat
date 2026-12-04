@@ -8,7 +8,6 @@ async () => {
   const chat = node.module.createRequire(chatPath)(chatPath);
   const dataPath = process.env.XXII_DATA ?? 'application/data';
   const path = node.path.resolve(root, dataPath, 'globalstorage');
-  const loading = process.env.XXII_STORAGE_LOADING ?? 'lazy';
   const cacheSize = Number(process.env.XXII_STORAGE_CACHE ?? 64);
   const setting = (name) => {
     const value = process.env[name];
@@ -19,14 +18,13 @@ async () => {
     segmentBytes: setting('XXII_STORAGE_SEGMENT_BYTES'),
     ageMs: setting('XXII_STORAGE_RECENT_AGE_MS'),
   };
-  const strategy = (entity) =>
-    entity === 'attachment-bytes' ? 'immutable' : 'mutable';
+  const strategy = { 'attachment-bytes': 'immutable' };
   const validate = (record) => {
     const { id, entity, scope, state, deleted } = record;
-    const data = materialize(state);
     if (entity === 'attachment-bytes') {
-      return domain.files.validBytes(record, data);
+      return domain.files.validBytes(record, state);
     }
+    const data = materialize(state);
     if (entity === 'opaque-blob') return domain.blobs.validRecord(record, data);
     if (entity === 'opaque-operation' || entity === 'opaque-envelope') {
       return domain.protected.validRecord(record, data);
@@ -75,7 +73,6 @@ async () => {
   };
   const replica = new Replica({
     path,
-    loading,
     cacheSize,
     recent,
     strategy,

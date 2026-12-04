@@ -1,6 +1,6 @@
 import { userFieldOf } from './authorship-rules.js';
 import { isAttachmentParent } from './chat.js';
-import { materialize } from './globalstorage.js';
+import { materialize, Permissions } from './globalstorage.js';
 import { isDeviceId, isHex64, isUserId } from './ids.js';
 import {
   PROFILE_PHOTO,
@@ -183,6 +183,10 @@ const createHostedPeerStore = ({
     ]);
     const outbound = {
       signal,
+      permissions: new Permissions(
+        [{ scopes: [...send], operations: ['read', 'sync'] }],
+        signal,
+      ),
       authorize: (record) =>
         send.has(record.scope) &&
         authored(record, current.userId) &&
@@ -190,6 +194,10 @@ const createHostedPeerStore = ({
     };
     const inbound = {
       signal,
+      permissions: new Permissions(
+        [{ scopes: [...receive], operations: ['write', 'delete', 'sync'] }],
+        signal,
+      ),
       origin: 'hosted-peer',
       authorize: (record, previous) => {
         const allowed =

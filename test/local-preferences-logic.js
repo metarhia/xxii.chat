@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { createMemoryStore, flush } = require('./fakes.js');
+const { Permissions } = require('globalstorage');
 const { durable } = require('./fixtures/multi-device/replica.js');
 
 const ALICE = 'a'.repeat(64);
@@ -63,7 +64,8 @@ test('preferences isolate hardware settings and secrets', async () => {
   const cursor = await replica.query({ entity: 'local-preference' });
   assert.equal(cursor.records.length, 3);
   assert.ok(!JSON.stringify(cursor).includes('only-the-active-account'));
-  const wire = await replica.exchange(null, { authorize: () => true });
+  const permissions = new Permissions([{ operations: ['read', 'sync'] }]);
+  const wire = await replica.exchange(null, { permissions });
   assert.deepEqual(wire.records, []);
   assert.equal([...privateStore.state.files.keys()].length, 1);
   assert.deepEqual((await unit.privatePage({ binding })).items, [

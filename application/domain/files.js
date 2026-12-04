@@ -94,12 +94,21 @@ const stored = async (attachment) => {
   return matching(record, attachment) ? record : null;
 };
 
+const manifestOf = async (replica, record, authorize) => {
+  const file = await replica.binary.open({ record, authorize });
+  try {
+    return await file.manifest();
+  } finally {
+    await file.close();
+  }
+};
+
 const hasBytes = async (file) => {
   const previous = await stored(file);
   if (!previous) return false;
   const { replica } = db.globalstorage;
   try {
-    await replica.binaryManifest(previous.id, (row) => matching(row, file));
+    await manifestOf(replica, previous.id, (row) => matching(row, file));
     return true;
   } catch (error) {
     if (error.message !== MISSING_BINARY) throw error;
@@ -117,9 +126,9 @@ const attachmentOf = async (client, checksum, id, accept = () => true) => {
   return accepted ? record : null;
 };
 
-const writeUpload = async (replica, id, stream, file, options) => {
-  const { permit, signal, progress } = options;
-  const hash = node.crypto.createHash('sha256');
+const writeUpload = async (handle, stream, file, options) => {
+  const { permit, signal } = options;
+  const hash = handle ? null : node.crypto.createHash('sha256');
   const { checksum, size } = file.data;
   const photo = isPhoto(file) ? new Uint8Array(size) : null;
   let written = 0;
@@ -130,23 +139,18 @@ const writeUpload = async (replica, id, stream, file, options) => {
     }
     const allowed = await permit();
     if (!allowed) throw new Error('Attachment is unavailable');
-    hash.update(chunk);
+    hash?.update(chunk);
     photo?.set(chunk, written);
-    if (progress && !progress.sealed) {
-      let index = 0;
-      while (index < chunk.byteLength) {
-        const offset = written + index;
-        const previous = progress.size - offset;
-        const limit = previous > 0 ? Math.min(BLOCK, previous) : BLOCK;
-        const next = Math.min(chunk.byteLength, index + limit);
-        await replica.appendBinary(id, chunk.subarray(index, next), { offset });
-        index = next;
+    if (handle) {
+      for (let index = 0; index < chunk.byteLength; index += BLOCK) {
+        const bytes = chunk.subarray(index, index + BLOCK);
+        await handle.write(bytes, written + index, { signal });
       }
     }
     written += chunk.byteLength;
   }
   signal.throwIfAborted();
-  if (written !== size || hash.digest('hex') !== checksum) {
+  if (written !== size || (hash && hash.digest('hex') !== checksum)) {
     throw new Error('File does not match its checksum');
   }
   if (photo && !db.globalstorage.chat.isProfileJpeg(photo)) {
@@ -169,20 +173,26 @@ const sendBinary = (client, id, file, byteRange, lease) => {
       .catch(() => {});
   stream.on('close', stop);
   signal.addEventListener('abort', cancel, { once: true });
-  const source = db.globalstorage.replica.readBinary(
-    byteId(namespaceOf(file), checksum),
-    { offset, length, signal },
-    (record) => matching(record, file) && permit(),
-  );
+  const { sendBinaryStream } = npm.globalstorage;
   const write = async () => {
     await prepare?.(signal);
-    for await (const chunk of source) {
-      const allowed = await permit();
-      if (!allowed) throw unavailable();
-      signal.throwIfAborted();
-      if (!stream.write(chunk)) await stream.toPromise('drain');
+    const binary = await db.globalstorage.replica.binary.open({
+      record: byteId(namespaceOf(file), checksum),
+      authorize: (record) => matching(record, file) && permit(),
+      signal,
+    });
+    try {
+      await sendBinaryStream(stream, binary.read({ offset, length, signal }), {
+        length,
+        signal,
+        async check() {
+          const allowed = await permit();
+          if (!allowed) throw unavailable();
+        },
+      });
+    } finally {
+      await binary.close();
     }
-    stream.end();
   };
   write()
     .catch(cancel)
@@ -221,7 +231,8 @@ const peerAttachment = async (client, args) => {
     );
     return allowed && current() && replica.position === position;
   };
-  const manifest = await replica.binaryManifest(
+  const manifest = await manifestOf(
+    replica,
     byteId(namespaceOf(file), checksum),
     (record) => matching(record, file) && permit(),
   );
@@ -230,7 +241,7 @@ const peerAttachment = async (client, args) => {
   return { file, manifest, permit, session, signal: session.controller.signal };
 };
 
-const fetchParent = async (file, lease, previous) => {
+const fetchParent = async (file, lease) => {
   const { replica } = db.globalstorage;
   const { id: attachment, revision, scope } = file;
   const { checksum, size } = file.data;
@@ -246,79 +257,68 @@ const fetchParent = async (file, lease, previous) => {
   await recheck();
   const request = { scope, attachment, checksum, revision };
   const source = await parent.manifest(request);
-  if (
-    source?.size !== size ||
-    (previous && source.digest !== previous.data.binary.digest)
-  ) {
-    throw unavailable();
-  }
+  if (source?.size !== size || source.digest !== checksum) throw unavailable();
   await recheck();
   const namespace = namespaceOf(file);
   const id = byteId(namespace, checksum);
-  const transfer = `parent-${id}`;
-  await replica.beginBinary({
-    id: transfer,
+  const handle = await replica.binary.open({
+    id: `parent-${id}`,
     namespace,
     manifest: source,
+    signal,
   });
-  const progress = await replica.resumeBinary(transfer, { signal });
-  if (!progress.sealed) {
-    const { manifest } = progress;
-    const received = new Set(progress.received);
-    for (const [index] of manifest.chunks.entries()) {
-      if (received.has(index)) continue;
-      await recheck();
-      const length = Math.min(
-        manifest.chunkSize,
-        size - index * manifest.chunkSize,
-      );
-      const bytes = await parent.chunk(
-        { ...request, index, digest: manifest.digest },
-        length,
-        signal,
-      );
-      await recheck();
-      await replica.writeBinaryChunk(transfer, index, bytes);
-    }
-    const hash = node.crypto.createHash('sha256');
-    const photo = isPhoto(file) ? new Uint8Array(size) : null;
-    let offset = 0;
-    for await (const bytes of replica.readPendingBinary(transfer, { signal })) {
-      hash.update(bytes);
-      photo?.set(bytes, offset);
-      offset += bytes.length;
-    }
-    const valid = !photo || db.globalstorage.chat.isProfileJpeg(photo);
-    if (hash.digest('hex') !== checksum || !valid) {
-      await replica.abortBinary(transfer);
-      throw unavailable();
-    }
-  }
-  if (previous) {
-    await recheck();
-    await replica.sealBinary(transfer, { signal });
-  }
-  const position = replica.position;
-  await recheck();
-  await replica.publishBinary(
-    transfer,
-    {
-      id,
-      entity: BYTE_ENTITY,
-      scope: BYTE_SCOPE,
-      fields: { checksum, hosted: scope },
-      sync: false,
-    },
-    {
-      signal,
-      async confirm() {
-        await confirm();
-        if (!parent.check() || replica.position !== position) {
-          throw unavailable();
-        }
+  try {
+    const { downloadBinary } = npm.globalstorage;
+    await downloadBinary(
+      handle,
+      async (index, length, active) => {
+        await recheck();
+        const bytes = await parent.chunk(
+          { ...request, index, digest: checksum },
+          length,
+          active,
+        );
+        await recheck();
+        return bytes;
       },
-    },
-  );
+      { signal, concurrency: 1 },
+    );
+    if (isPhoto(file)) {
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for await (const block of handle.read({ signal })) {
+        bytes.set(block, offset);
+        offset += block.length;
+      }
+      if (!db.globalstorage.chat.isProfileJpeg(bytes)) {
+        await handle.abort();
+        throw unavailable();
+      }
+    }
+    const position = replica.position;
+    await recheck();
+    await replica.binary.publish(
+      handle,
+      {
+        id,
+        entity: BYTE_ENTITY,
+        scope: BYTE_SCOPE,
+        fields: { checksum, hosted: scope },
+        sync: false,
+      },
+      {
+        signal,
+        async confirm() {
+          await confirm();
+          if (!parent.check() || replica.position !== position) {
+            throw unavailable();
+          }
+        },
+      },
+    );
+  } finally {
+    await handle.close();
+  }
 };
 
 ({
@@ -337,7 +337,7 @@ const fetchParent = async (file, lease, previous) => {
       HOSTED.test(hosted) &&
       (namespace === hosted || namespace === `profile-photo:${hosted}`) &&
       id === byteId(namespace, checksum) &&
-      hasChecksum(binary.digest) &&
+      binary.digest === checksum &&
       isSize(binary.size) &&
       Object.keys(data).length === 3 &&
       Object.keys(binary).length === 3
@@ -375,6 +375,7 @@ const fetchParent = async (file, lease, previous) => {
     let publishing = false;
     let claimed = false;
     let staging = false;
+    let handle = null;
     let signal = null;
     let cancel = null;
     try {
@@ -418,19 +419,19 @@ const fetchParent = async (file, lease, previous) => {
       uploads.add(transfer);
       claimed = true;
       const previous = await hasBytes(file);
-      let progress = null;
       if (!previous) {
-        const opened = await replica.beginBinary({
+        handle = await replica.binary.open({
           id: transfer,
           namespace,
+          signal,
+          size: file.data.size,
+          digest: checksum,
         });
-        staging = !opened.sealed;
-        progress = await replica.resumeBinary(transfer, { signal });
+        staging = !(await handle.progress()).sealed;
       }
-      await writeUpload(replica, transfer, stream, file, {
+      await writeUpload(staging ? handle : null, stream, file, {
         permit,
         signal,
-        progress,
       });
       const allowed = await permit();
       if (!allowed) throw new Error('Attachment is unavailable');
@@ -439,8 +440,8 @@ const fetchParent = async (file, lease, previous) => {
         return true;
       }
       publishing = true;
-      await replica.publishBinary(
-        transfer,
+      await replica.binary.publish(
+        handle,
         {
           id,
           entity: BYTE_ENTITY,
@@ -454,12 +455,13 @@ const fetchParent = async (file, lease, previous) => {
     } catch (error) {
       await stream?.terminate().catch(() => {});
       if (staging && !publishing) {
-        await replica.abortBinary(transfer).catch(() => {});
+        await handle.abort().catch(() => {});
       }
       throw error;
     } finally {
       if (cancel) signal.removeEventListener('abort', cancel);
       if (claimed) domain.files.uploads.delete(transfer);
+      await handle?.close();
     }
   },
 
@@ -488,17 +490,17 @@ const fetchParent = async (file, lease, previous) => {
     const signal = access.outbound.signal;
     const authorize = async (record) => matching(record, file) && permit();
     const fromParent = domain['node-peer'].mirrors(file.scope);
-    const manifestOf = async (local) => {
+    const findManifest = async (local) => {
       if (!local) return null;
       try {
-        return await replica.binaryManifest(bytes, authorize);
+        return await manifestOf(replica, bytes, authorize);
       } catch (error) {
         if (!fromParent || error.message !== MISSING_BINARY) throw error;
         return null;
       }
     };
     const local = await stored(file);
-    const manifest = await manifestOf(local);
+    const manifest = await findManifest(local);
     const range = { offset: 0, length: file.data.size };
     if (manifest) {
       return sendBinary(client, id, file, range, { permit, signal });
@@ -506,14 +508,14 @@ const fetchParent = async (file, lease, previous) => {
     if (!fromParent) throw new Error('Attachment is unavailable');
     const prepare = async (signal) => {
       const previous = await stored(file);
-      const manifest = await manifestOf(previous);
+      const manifest = await findManifest(previous);
       if (manifest) return;
       const { downloads } = domain.files;
       let pending = downloads.get(bytes);
       if (!pending) {
         if (downloads.size >= PARENT_DOWNLOADS) throw unavailable();
         const lease = { permit, confirm, signal };
-        pending = fetchParent(file, lease, previous).finally(() =>
+        pending = fetchParent(file, lease).finally(() =>
           downloads.delete(bytes),
         );
         downloads.set(bytes, pending);

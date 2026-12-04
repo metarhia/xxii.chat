@@ -6,8 +6,7 @@ server, [metacom](https://github.com/metarhia/metacom) transport, and
 sync. Terminal-like UI follows the
 [chat terminal theme](https://www.figma.com/design/eMClRRHH4GKf3G58RhfK8d).
 
-- Run `npm ci` to install metacom and globalstorage from `master`,
-  metaice from `main`, and impress from `metacom-4`.
+- Run `npm ci` to install the revisions in `package-lock.json`.
 - Start server: `node server`
 - The `api` group serves the app on `XXII_PORT` (default `8000`):
   [`http://127.0.0.1:8000/`](http://127.0.0.1:8000/). One port, no balancer,
@@ -20,10 +19,14 @@ sync. Terminal-like UI follows the
 - Set `XXII_BIND_HOST` to bind the API and TURN sockets to a specific
   interface. `XXII_API_TLS=1` enables direct TLS for the API, with names
   supplied by `XXII_API_DOMAINS`.
-- Set `XXII_STORAGE_LOADING=eager` to load the initial record cache at startup.
-  `XXII_STORAGE_CACHE` controls its record count. The recent-state cache uses
+- `XXII_STORAGE_CACHE` controls the size of the lazy record cache.
+  The synchronization journal uses
   `XXII_STORAGE_RECENT_SEGMENTS`, `XXII_STORAGE_SEGMENT_BYTES` and
   `XXII_STORAGE_RECENT_AGE_MS` to set its count, per-segment size and age.
+- A Dedicated Worker opens the browser replica in OPFS. Tabs share its
+  storage services through the Service Worker and elect a new owner when
+  the owning tab closes. The new storage format requires a fresh replica
+  root. On the server, use a fresh `XXII_DATA` directory for this format.
 - Set `XXII_PERSIST_PRIVATE_CIPHERTEXT=1` to let a node retain encrypted
   private data for offline delivery. By default, private data stays on
   authorized devices and waits locally when recipients are unreachable.

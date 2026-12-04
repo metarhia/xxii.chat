@@ -1,7 +1,7 @@
 import { Emitter } from './metautil.js';
 import { bindRecordingStore } from './recording-client.js';
 import { bindStudioStore } from './studio-storage.js';
-import { bindOpfsWriter } from './opfs-writer-link.js';
+import { bindStorageHost } from './storage-host.js';
 import { bindLocalPreferences } from './preferences.js';
 import { Metacom } from './metacom.js';
 import { createIdentityClient } from './identity-client.js';
@@ -10,7 +10,7 @@ import { PROTOCOL_VERSION } from './protocol.js';
 
 const VERSION_URL = '/manifest.json';
 const UPDATE_CHANNEL = 'xxii:update';
-const WORKER_CONTRACT = 5;
+const WORKER_CONTRACT = 6;
 const CHECK_MS = 30 * 60 * 1000;
 const MIN_CHECK_MS = 60 * 1000;
 const IDLE_MS = 60 * 1000;
@@ -122,17 +122,19 @@ class Application extends Emitter {
     }
     const { active } = await serviceWorker.ready;
     const worker = serviceWorker.controller ?? active;
-    bindOpfsWriter(serviceWorker, worker);
+    bindStorageHost(serviceWorker, worker);
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${protocol}//${location.host}`;
     const metacom = Metacom.create(url, {
       worker,
       callTimeout: PROTECTED_CALL_MS,
     });
-    metacom.on('status', ({ connected }) => {
+    const status = ({ connected }) => {
       this.connected = connected;
       this.emit('status', { connected });
-    });
+    };
+    metacom.on('status', status);
+    metacom.on('close', () => status({ connected: false }));
     metacom.on('error', (error) => {
       this.logger.log('Metacom error:', error.message);
     });

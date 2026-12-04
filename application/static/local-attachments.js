@@ -1,3 +1,4 @@
+import { readFile, withFile } from './binary-io.js';
 import { MAX_FILE_SIZE } from './chat.js';
 import { sha256Hex } from './hash.js';
 import { isDeviceId, isHex64, isUserId } from './ids.js';
@@ -109,7 +110,14 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
     const allowed = await authorize(lease, file)(record);
     if (!allowed) return false;
     try {
-      await replica.binaryManifest(record.id, authorize(lease, file));
+      await withFile(
+        replica.binary,
+        {
+          record: record.id,
+          authorize: authorize(lease, file),
+        },
+        (handle) => handle.manifest(),
+      );
       return await lease.current();
     } catch (error) {
       if (
@@ -144,10 +152,10 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
     const signal = range.signal
       ? AbortSignal.any([abort.signal, range.signal])
       : abort.signal;
-    const source = replica.readBinary(
-      record.id,
+    const source = readFile(
+      replica.binary,
+      { record: record.id, authorize: authorize(lease, file), signal },
       { ...range, signal },
-      authorize(lease, file),
     );
     const close = async () => {
       abort.abort();
@@ -183,8 +191,10 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
     ]);
     const set = readers.get(id);
     if (set) await Promise.allSettled([...set].map((close) => close()));
-    await replica.abortBinary(`upload-${id}`);
-    await replica.evictUnreferencedBinary(data.binary);
+    await withFile(replica.binary, { id: `upload-${id}` }, (file) =>
+      file.abort(),
+    );
+    await replica.binary.discard(data.binary);
   };
 
   const has = async (input) => {
@@ -248,49 +258,55 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
         const present = await replica.read(id);
         if (matches(present, lease, checksum)) {
           if (await available(lease, file, present)) {
-            await replica.abortBinary(transfer).catch(report);
+            await withFile(replica.binary, { id: transfer }, (file) =>
+              file.abort(),
+            ).catch(report);
             return true;
           }
           await evict(lease, present);
         }
-        const progress = await replica.beginBinary({
-          id: transfer,
-          namespace: scope,
-        });
-        let publishing = false;
-        try {
-          if (!progress.sealed) {
-            if (progress.size > size) {
-              throw new Error('Invalid local attachment progress');
-            }
-            let offset = 0;
-            while (offset < size) {
+        return withFile(
+          replica.binary,
+          { id: transfer, namespace: scope },
+          async (handle) => {
+            const progress = await handle.progress();
+            let publishing = false;
+            try {
+              if (!progress.sealed) {
+                if (progress.size > size) {
+                  throw new Error('Invalid local attachment progress');
+                }
+                for (let offset = 0; offset < size; offset += CHUNK_BYTES) {
+                  await lease.check();
+                  await handle.write(
+                    bytes.subarray(offset, offset + CHUNK_BYTES),
+                    offset,
+                  );
+                }
+              }
               await lease.check();
-              const boundary = offset < progress.size ? progress.size : size;
-              const end = Math.min(offset + CHUNK_BYTES, boundary);
-              await replica.appendBinary(
-                transfer,
-                bytes.subarray(offset, end),
-                { offset },
+              publishing = true;
+              await replica.binary.publish(
+                handle,
+                {
+                  id,
+                  entity: ENTITY,
+                  scope,
+                  fields: { checksum },
+                  sync: false,
+                },
+                { confirm: lease.check },
               );
-              offset = end;
+              await lease.check();
+              return true;
+            } catch (error) {
+              if (!publishing && !progress.sealed) {
+                await handle.abort().catch(report);
+              }
+              throw error;
             }
-          }
-          await lease.check();
-          publishing = true;
-          await replica.publishBinary(
-            transfer,
-            { id, entity: ENTITY, scope, fields: { checksum }, sync: false },
-            { confirm: lease.check },
-          );
-          await lease.check();
-          return true;
-        } catch (error) {
-          if (!publishing && !progress.sealed) {
-            await replica.abortBinary(transfer).catch(report);
-          }
-          throw error;
-        }
+          },
+        );
       });
     } finally {
       writes--;

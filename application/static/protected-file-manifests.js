@@ -1,3 +1,4 @@
+import { readFile, withFile } from './binary-io.js';
 import { fail, utf8 } from './canonical.js';
 import { blobIdOf } from './file-manifest.js';
 import { isBlobId } from './file-operation.js';
@@ -74,14 +75,16 @@ const createProtectedFileManifests = ({ replica, scope, userId, signal }) => {
 
   const clearPending = async (id, binary) => {
     const { transfer } = await address(id);
-    const pending = await replica.resumeBinary(transfer, { signal });
-    if (
-      pending?.sealed &&
-      pending.namespace === binary.namespace &&
-      pending.manifest?.digest === binary.digest
-    ) {
-      await replica.abortBinary(transfer);
-    }
+    await withFile(replica.binary, { id: transfer, signal }, async (file) => {
+      const pending = await file.progress();
+      if (
+        pending.sealed &&
+        pending.namespace === binary.namespace &&
+        pending.manifest?.digest === binary.digest
+      ) {
+        await file.abort();
+      }
+    });
   };
 
   const forget = async (record) => {
@@ -98,33 +101,38 @@ const createProtectedFileManifests = ({ replica, scope, userId, signal }) => {
       },
     ]);
     await clearPending(manifest, binary);
-    await replica.evictUnreferencedBinary(binary);
+    await replica.binary.discard(binary);
   };
 
   const hydrate = async () => {
     const scope = await storageScope();
-    let cursor = null;
-    do {
+    let after = '';
+    for (;;) {
       signal?.throwIfAborted();
       const page = await replica.query({
         entity: ENTITY,
         scope,
-        cursor,
+        filters: after ? [{ field: 'id', op: 'gt', value: after }] : [],
         limit: PAGE,
       });
       for (const record of page.records) {
         const { manifest, at, binary } = await metadata(record);
         try {
           await clearPending(manifest, binary);
-          await replica.binaryManifest(record.id, authorize(manifest));
+          await withFile(
+            replica.binary,
+            { record: record.id, authorize: authorize(manifest), signal },
+            (file) => file.manifest(),
+          );
           cached.set(manifest, at);
         } catch (error) {
           if (!isMissing(error)) throw error;
           await forget(record);
         }
       }
-      cursor = page.cursor;
-    } while (cursor !== null);
+      if (page.records.length < PAGE) break;
+      after = page.records.at(-1).id;
+    }
     hydrated = true;
   };
 
@@ -173,10 +181,10 @@ const createProtectedFileManifests = ({ replica, scope, userId, signal }) => {
       const result = new Uint8Array(binary.size);
       let filled = 0;
       const range = { offset: 0, length: result.length, signal };
-      for await (const piece of replica.readBinary(
-        key.record,
+      for await (const piece of readFile(
+        replica.binary,
+        { record: key.record, authorize: authorize(id), signal },
         range,
-        authorize(id),
       )) {
         if (piece.length > result.length - filled) fail('file/manifest-size');
         result.set(piece, filled);
@@ -208,32 +216,21 @@ const createProtectedFileManifests = ({ replica, scope, userId, signal }) => {
     }
   };
 
-  const stage = async (key, bytes, scope) => {
-    const progress = await replica.resumeBinary(key.transfer, { signal });
-    if (progress) {
-      if (
-        progress.id !== key.transfer ||
-        progress.namespace !== scope ||
-        progress.size > bytes.length ||
-        (!progress.sealed && progress.manifest !== null) ||
-        (progress.sealed && progress.size !== bytes.length)
-      ) {
-        fail('file/manifest-cache');
-      }
-      if (progress.sealed) return;
-    } else {
-      await replica.beginBinary({ id: key.transfer, namespace: scope });
+  const stage = async (file, key, bytes, scope) => {
+    const progress = await file.progress();
+    if (
+      progress.id !== key.transfer ||
+      progress.namespace !== scope ||
+      progress.size > bytes.length ||
+      (!progress.sealed && progress.manifest !== null) ||
+      (progress.sealed && progress.size !== bytes.length)
+    ) {
+      fail('file/manifest-cache');
     }
-    const prefix = progress?.size ?? 0;
-    let offset = 0;
-    while (offset < bytes.length) {
-      signal?.throwIfAborted();
-      const limit = offset < prefix ? prefix : bytes.length;
-      const end = Math.min(offset + APPEND_BLOCK, limit);
-      await replica.appendBinary(key.transfer, bytes.subarray(offset, end), {
-        offset,
-      });
-      offset = end;
+    if (progress.sealed) return;
+    for (let offset = 0; offset < bytes.length; offset += APPEND_BLOCK) {
+      const piece = bytes.subarray(offset, offset + APPEND_BLOCK);
+      await file.write(piece, offset, { signal });
     }
   };
 
@@ -264,17 +261,24 @@ const createProtectedFileManifests = ({ replica, scope, userId, signal }) => {
           },
         );
       } else {
-        await stage(key, bytes, await namespace());
-        const record = await replica.publishBinary(
-          key.transfer,
-          {
-            id: key.record,
-            entity: ENTITY,
-            scope: localScope,
-            sync: false,
-            fields: { manifest: id, at },
+        const scope = await namespace();
+        const record = await withFile(
+          replica.binary,
+          { id: key.transfer, namespace: scope, signal },
+          async (file) => {
+            await stage(file, key, bytes, scope);
+            return replica.binary.publish(
+              file,
+              {
+                id: key.record,
+                entity: ENTITY,
+                scope: localScope,
+                sync: false,
+                fields: { manifest: id, at },
+              },
+              { signal },
+            );
           },
-          { signal },
         );
         const { binary } = await metadata(record, id);
         if (binary.size !== bytes.length) fail('file/manifest-size');
@@ -294,12 +298,18 @@ const createProtectedFileManifests = ({ replica, scope, userId, signal }) => {
         await forget(record);
         return true;
       }
-      const pending = await replica.resumeBinary(key.transfer, { signal });
-      if (!pending) return false;
-      const localNamespace = await namespace();
-      if (pending.namespace !== localNamespace) fail('file/manifest-cache');
-      await replica.abortBinary(key.transfer);
-      return true;
+      const scope = await namespace();
+      const removed = await withFile(
+        replica.binary,
+        { id: key.transfer, signal },
+        async (file) => {
+          const pending = await file.progress();
+          if (pending.namespace !== scope) fail('file/manifest-cache');
+          await file.abort();
+          return true;
+        },
+      );
+      return removed === true;
     });
 
   const ids = () => (hydrated && !signal?.aborted ? [...cached.keys()] : []);

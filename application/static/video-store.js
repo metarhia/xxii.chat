@@ -1,4 +1,6 @@
+import { readFile, withFile } from './binary-io.js';
 import { isDeviceId, isUserId } from './ids.js';
+import { sendBinaryStream } from './globalstorage.js';
 import { sha256Hex } from './hash.js';
 import {
   PIECE_BYTES,
@@ -176,7 +178,11 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     if (!expected) return false;
     const permitted = (record) => posterMatches(key, expected, record);
     try {
-      await replica.binaryManifest(posterId(key), permitted);
+      await withFile(
+        replica.binary,
+        { record: posterId(key), authorize: permitted },
+        (file) => file.manifest(),
+      );
       await key.check();
       return true;
     } catch {
@@ -185,7 +191,11 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
   };
 
   const resume = async (key, manifest) => {
-    const progress = await replica.resumeBinary(key.transfer);
+    const progress = await withFile(
+      replica.binary,
+      { id: key.transfer },
+      (file) => file.progress(),
+    );
     if (!progress) return null;
     if (
       progress.id !== key.transfer ||
@@ -204,17 +214,22 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     const { record, manifest } = video;
     if (readers.has(key.recordId)) return video;
     await key.check();
-    const sealed = await replica.publishBinary(
-      key.transfer,
-      {
-        id: key.recordId,
-        entity: ENTITY,
-        scope: key.scope,
-        sync: false,
-        fields: fieldsOf(key, manifest),
-        expectedRevision: record.revision,
-      },
-      { confirm: key.check },
+    const sealed = await withFile(
+      replica.binary,
+      { id: key.transfer },
+      (file) =>
+        replica.binary.publish(
+          file,
+          {
+            id: key.recordId,
+            entity: ENTITY,
+            scope: key.scope,
+            sync: false,
+            fields: fieldsOf(key, manifest),
+            expectedRevision: record.revision,
+          },
+          { confirm: key.check },
+        ),
     );
     if (!binaryMatches(key, manifest, sealed)) {
       throw new Error('Cached video failed complete verification.');
@@ -231,9 +246,17 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     if (record.data.binary) {
       const allowed = (value) => binaryMatches(key, manifest, value);
       try {
-        await replica.binaryManifest(record.id, allowed);
+        await withFile(
+          replica.binary,
+          { record: record.id, authorize: allowed },
+          (file) => file.manifest(),
+        );
         video.complete = true;
-        if (progress?.sealed) await replica.abortBinary(key.transfer);
+        if (progress?.sealed) {
+          await withFile(replica.binary, { id: key.transfer }, (file) =>
+            file.abort(),
+          );
+        }
         return;
       } catch (error) {
         if (error?.message !== 'Sealed binary file is missing') throw error;
@@ -339,28 +362,33 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     if (current && !posterMatches(key, expected, current)) return false;
     const transfer = `${key.transfer}-poster`;
     await key.check();
-    await replica.abortBinary(transfer);
-    try {
-      await replica.beginBinary({ id: transfer, namespace: key.namespace });
-      await replica.appendBinary(transfer, bytes);
-      await key.check();
-      const record = await replica.publishBinary(
-        transfer,
-        {
-          id,
-          entity: POSTER,
-          scope: key.scope,
-          fields: { video: key.id, checksum: expected.checksum },
-          sync: false,
-          expectedRevision: current?.revision ?? null,
-        },
-        { confirm: key.check },
-      );
-      return posterMatches(key, expected, record);
-    } catch (error) {
-      await replica.abortBinary(transfer).catch(report);
-      throw error;
-    }
+    await withFile(replica.binary, { id: transfer }, (file) => file.abort());
+    return withFile(
+      replica.binary,
+      { id: transfer, namespace: key.namespace },
+      async (file) => {
+        try {
+          await file.write(bytes);
+          await key.check();
+          const record = await replica.binary.publish(
+            file,
+            {
+              id,
+              entity: POSTER,
+              scope: key.scope,
+              fields: { video: key.id, checksum: expected.checksum },
+              sync: false,
+              expectedRevision: current?.revision ?? null,
+            },
+            { confirm: key.check },
+          );
+          return posterMatches(key, expected, record);
+        } catch (error) {
+          await file.abort().catch(report);
+          throw error;
+        }
+      },
+    );
   };
 
   const put = async (input, context) => {
@@ -382,16 +410,17 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
           const hash = await sha256Hex(bytes);
           return hash === manifest.hashes[index];
         }
-        if (!video.started) {
-          await replica.beginBinary({
+        await key.check();
+        await withFile(
+          replica.binary,
+          {
             id: key.transfer,
             namespace: key.namespace,
             manifest: transferManifest(manifest),
-          });
-          video.started = true;
-        }
-        await key.check();
-        await replica.writeBinaryChunk(key.transfer, index, bytes);
+          },
+          (file) => file.write(bytes, index * PIECE_BYTES),
+        );
+        video.started = true;
         video.received.add(index);
         if (video.received.size === manifest.hashes.length) {
           await seal(key, video);
@@ -403,24 +432,10 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     }
   };
 
-  const send = async (key, outbound, blocks, length) => {
-    try {
-      let size = 0;
-      for await (const bytes of blocks) {
-        await key.check();
-        if (bytes.length > length - size) {
-          throw new Error('Invalid video range.');
-        }
-        if (!outbound.write(bytes)) await outbound.drain();
-        size += bytes.length;
-      }
-      if (size !== length) throw new Error('Incomplete video range.');
-      outbound.end();
-    } catch (error) {
-      outbound.terminate();
-      report(error);
-    }
-  };
+  const send = (key, stream, blocks, length) =>
+    sendBinaryStream(stream, blocks, { length, check: key.check }).catch(
+      report,
+    );
 
   const readPoster = async (key, manifest, stream, context) => {
     const found = await hasPoster(key, manifest);
@@ -428,7 +443,11 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     const expected = manifest.details.poster;
     const { size } = expected;
     const allowed = (record) => posterMatches(key, expected, record);
-    const blocks = replica.readBinary(posterId(key), { length: size }, allowed);
+    const blocks = readFile(
+      replica.binary,
+      { record: posterId(key), authorize: allowed },
+      { length: size },
+    );
     await key.check();
     const outbound = context.createStream('video-poster', size, stream);
     send(key, outbound, blocks, size).catch(report);
@@ -453,8 +472,12 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
       const range = { offset: index * PIECE_BYTES, length };
       const allowed = (record) => binaryMatches(key, manifest, record);
       const blocks = video.complete
-        ? replica.readBinary(key.recordId, range, allowed)
-        : replica.readPendingBinary(key.transfer, range);
+        ? readFile(
+            replica.binary,
+            { record: key.recordId, authorize: allowed },
+            range,
+          )
+        : readFile(replica.binary, { id: key.transfer }, range);
       await key.check();
       const outbound = context.createStream('video', length, stream);
       const { recordId } = key;

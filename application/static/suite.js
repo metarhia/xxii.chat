@@ -8,6 +8,7 @@ import {
   domainBytes,
   signedBytes,
 } from './canonical.js';
+import { openBytes, sealBytes } from './globalstorage.js';
 
 const SUITE = 'xxii-md-v1';
 const ALG_ED25519 = 1;
@@ -182,23 +183,17 @@ const aesKey = (key, usage) => {
   return subtle().importKey('raw', key, 'AES-GCM', false, [usage]);
 };
 
-const aesParams = (nonce, aad) => {
-  if (nonce.length !== 12) fail('aes/nonce-length');
-  return { name: 'AES-GCM', iv: nonce, additionalData: aad, tagLength: 128 };
-};
-
 const aesSeal = async (key, nonce, plaintext, aad = new Uint8Array(0)) => {
   const encrypting = await aesKey(key, 'encrypt');
-  const params = aesParams(nonce, aad);
-  return new Uint8Array(await subtle().encrypt(params, encrypting, plaintext));
+  if (nonce.length !== 12) fail('aes/nonce-length');
+  return sealBytes(encrypting, nonce, plaintext, aad);
 };
 
 const aesOpen = async (key, nonce, ciphertext, aad = new Uint8Array(0)) => {
   const decrypting = await aesKey(key, 'decrypt');
-  const params = aesParams(nonce, aad);
+  if (nonce.length !== 12) fail('aes/nonce-length');
   try {
-    const plain = await subtle().decrypt(params, decrypting, ciphertext);
-    return new Uint8Array(plain);
+    return await openBytes(decrypting, nonce, ciphertext, aad);
   } catch {
     return fail('aes/open');
   }

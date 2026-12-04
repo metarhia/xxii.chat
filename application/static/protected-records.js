@@ -38,22 +38,22 @@ const createProtectedRecords = async (replica, userId, scope) => {
   const blocked = new Map();
 
   const query = async (entity, after, limit) => {
-    const filters = [{ field: TARGET, op: 'exists', value: true }];
-    const sort = { field: TARGET, order: 'asc' };
-    const cursor =
+    const filters =
       after === undefined
-        ? null
-        : { id: await keyOf(after), missing: false, sort: after };
-    const page = await replica.query({
+        ? [{ field: TARGET, op: 'exists', value: true }]
+        : [{ field: TARGET, op: 'gt', value: after }];
+    const sort = { field: TARGET, order: 'asc' };
+    const { records, nextOffset } = await replica.query({
       entity,
       scope: namespace,
       limit,
       filters,
       sort,
-      cursor,
     });
-    const items = page.records.map(payload).filter(Boolean);
-    return { items, next: page.cursor?.sort ?? null };
+    const items = records.map(payload).filter(Boolean);
+    const last = records.at(-1)?.data?.[TARGET] ?? null;
+    const next = nextOffset === null ? null : last;
+    return { items, next };
   };
 
   const join = async (deltas) => {

@@ -201,51 +201,17 @@ const parentAuthorizer =
 const rejectIncoming = () => ({ accept: false, sync: false });
 const rejectOutgoing = () => false;
 
-const readChunk = async (client, api, request, length, signal) => {
+const readChunk = (client, api, request, length, signal) => {
   if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_CHUNK) {
     throw unavailable();
   }
-  signal = AbortSignal.any([signal, AbortSignal.timeout(CHUNK_TIMEOUT)]);
-  signal.throwIfAborted();
-  const stream = client.createReadable();
-  const cancel = () => stream.terminate().catch(() => {});
-  const aborted = Promise.withResolvers();
-  const stop = () => {
-    cancel();
-    aborted.reject(signal.reason);
-  };
-  const read = async () => {
-    const bytes = Buffer.alloc(length);
-    let filled = 0;
-    for await (const chunk of stream) {
-      signal.throwIfAborted();
-      if (filled + chunk.byteLength > length) throw unavailable();
-      bytes.set(chunk, filled);
-      filled += chunk.byteLength;
-    }
-    if (filled !== length) throw unavailable();
-    return bytes;
-  };
-  signal.addEventListener('abort', stop, { once: true });
-  try {
-    const check = async () => {
-      const result = await api.fileChunk({ ...request, stream: stream.id });
-      if (result?.id !== stream.id || result.size !== length) {
-        throw unavailable();
-      }
-    };
-    const [bytes] = await Promise.race([
-      Promise.all([read(), check()]),
-      aborted.promise,
-    ]);
-    signal.throwIfAborted();
-    return bytes;
-  } catch (error) {
-    await cancel();
-    throw error;
-  } finally {
-    signal.removeEventListener('abort', stop);
-  }
+  const { receiveBinaryChunk } = npm.globalstorage;
+  return receiveBinaryChunk(
+    client,
+    (stream) => api.fileChunk({ ...request, stream }),
+    length,
+    { signal: AbortSignal.any([signal, AbortSignal.timeout(CHUNK_TIMEOUT)]) },
+  );
 };
 
 ({
@@ -385,7 +351,10 @@ const readChunk = async (client, api, request, length, signal) => {
     const session = service.current(context?.client);
     if (!session) return null;
     const { controller, selected, id } = session;
-    const { signal } = controller;
+    const signal = AbortSignal.any([
+      controller.signal,
+      domain.hosting.control.signal,
+    ]);
     const authorize = async (record) => {
       const material = publicState(record.state);
       return material
@@ -393,10 +362,22 @@ const readChunk = async (client, api, request, length, signal) => {
         : false;
     };
     const version = id + ':' + domain.hosting.version;
+    const { Permissions } = npm.globalstorage;
     return {
       version,
-      outbound: { signal, authorize },
-      inbound: { signal, authorize: rejectIncoming },
+      outbound: {
+        signal,
+        authorize,
+        permissions: new Permissions(
+          [{ scopes: [...selected], operations: ['read', 'sync'] }],
+          signal,
+        ),
+      },
+      inbound: {
+        signal,
+        authorize: rejectIncoming,
+        permissions: new Permissions(),
+      },
     };
   },
 
@@ -458,7 +439,7 @@ const readChunk = async (client, api, request, length, signal) => {
       current.session !== next.session ||
       !sameScopes(current.selected, next.selected)
     ) {
-      domain.hosting.version++;
+      domain.hosting.refreshPermissions();
     }
   },
 
@@ -479,7 +460,7 @@ const readChunk = async (client, api, request, length, signal) => {
     const client = metarhia.metacom.Metacom.create(
       endpoint.replace(/^http/, 'ws'),
     );
-    const { Uplink } = npm.globalstorage;
+    const { Permissions, Uplink } = npm.globalstorage;
     const source = node.path.resolve('application/static/authorship-rules.js');
     const rules = node.module.createRequire(source)(source);
     let generation = null;
@@ -505,14 +486,30 @@ const readChunk = async (client, api, request, length, signal) => {
         return null;
       }
       const { controller, selected, session } = active;
-      const { signal } = controller;
+      const signal = AbortSignal.any([
+        controller.signal,
+        domain.hosting.control.signal,
+      ]);
       return {
         version: session + ':' + domain.hosting.version,
         inbound: {
           signal,
+          permissions: new Permissions(
+            [
+              {
+                scopes: [...selected],
+                operations: ['write', 'delete', 'sync'],
+              },
+            ],
+            signal,
+          ),
           authorize: parentAuthorizer(rules, selected, signal),
         },
-        outbound: { signal, authorize: rejectOutgoing },
+        outbound: {
+          signal,
+          authorize: rejectOutgoing,
+          permissions: new Permissions(),
+        },
       };
     };
 
@@ -578,6 +575,16 @@ const readChunk = async (client, api, request, length, signal) => {
         await replica.receive([record], {
           signal,
           origin: 'node-parent',
+          permissions: new Permissions(
+            [
+              {
+                scopes: [scope],
+                ids: [target.id],
+                operations: ['write', 'sync'],
+              },
+            ],
+            signal,
+          ),
           authorize: parentAuthorizer(rules, selected, signal),
         });
       }

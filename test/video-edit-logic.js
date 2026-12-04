@@ -143,29 +143,17 @@ test('separates every WebM lace format and reads Opus frame durations', () => {
   assert.throws(() => lacesOf(new Uint8Array([2, 6, 1, 2]), 0, 1));
 });
 
-const zeroTree = (size, leafSize) => {
-  const hash = (value) => createHash('sha256').update(value).digest();
-  const parent = (left, right) =>
-    hash(Buffer.concat([Buffer.of(1), left, right]));
-  let leaf = hash(Buffer.alloc(leafSize + 1));
-  let root = null;
-  for (let count = size / leafSize; count > 0; count = Math.floor(count / 2)) {
-    if (count % 2 === 1) root = root ? parent(leaf, root) : leaf;
-    leaf = parent(leaf, leaf);
-  }
-  return root.toString('hex');
-};
-
 test('a six GiB recording serves its final verified HTTP range', async (t) => {
   const size = 6 * 1024 ** 3;
   assert.equal(MAX_PIECES, size / PIECE_BYTES);
   const bytes = new Uint8Array(PIECE_BYTES);
   const hash = await sha256Hex(bytes);
   const hashes = Array(MAX_PIECES).fill(hash);
-  const version = 2;
+  const version = 3;
   const mime = 'video/mp4';
   const name = 'Large video';
-  const digest = zeroTree(size, 2 * PIECE_BYTES);
+  const digest =
+    '5c32c2b28999325bc5ad39d6530bcb46fbdf1f86375a991b7269764c50b0d109';
   const manifest = {
     version,
     name,
@@ -229,6 +217,10 @@ test('hashes batched reads in the original piece order', async () => {
     new AbortController().signal,
   );
   assert.deepEqual(manifest.hashes, [...Array(32).fill(first), end]);
+  const expected = createHash('sha256')
+    .update(new Uint8Array(await data.arrayBuffer()))
+    .digest('hex');
+  assert.equal(manifest.digest, expected);
   assert.deepEqual(await checkedManifest(id, manifest), manifest);
   assert.equal(advances.at(-1), 1);
 });

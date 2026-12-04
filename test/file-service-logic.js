@@ -152,20 +152,30 @@ test('quota exhaustion stops cleanly and the download recovers', async () => {
   const { a, b } = world;
   const added = await addOn(world, a);
   await settled(world);
-  const append = b.replica.appendBinary.bind(b.replica);
+  const { binary } = b.replica;
   let writes = 0;
-  b.replica.appendBinary = async (transfer, bytes, options) => {
-    if (transfer.startsWith('body-') && ++writes > 1) {
-      throw new DOMException('full', 'QuotaExceededError');
-    }
-    return append(transfer, bytes, options);
+  b.replica.binary = {
+    ...binary,
+    async open(options) {
+      const file = await binary.open(options);
+      if (!file || !options.id?.startsWith('body-')) return file;
+      return {
+        ...file,
+        async write(...args) {
+          if (++writes > 1) {
+            throw new DOMException('full', 'QuotaExceededError');
+          }
+          return file.write(...args);
+        },
+      };
+    },
   };
   const first = await b.files.fetch({ fileId: added.fileId });
   assert.equal(first.state, 'quota');
   const view = (await b.files.list()).items[0];
   assert.equal(view.present, 0);
   assert.equal(view.complete, false);
-  b.replica.appendBinary = append;
+  b.replica.binary = binary;
   const second = await b.files.fetch({ fileId: added.fileId });
   assert.equal(second.state, 'complete');
   const all = await collect(b.files.range(added.fileId, 0, LENGTH));

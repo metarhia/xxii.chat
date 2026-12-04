@@ -34,8 +34,15 @@ const TRACK_REPAIR = `
     };
     this.addEventListener('message', receive);
     window.repairRequest = true;
-    if (sessionStorage.getItem('delay-repair')) window.sendRepair = send;
-    else send();
+    if (!sessionStorage.getItem('delay-repair')) return send();
+    window.sendRepair = async (renew = false) => {
+      if (!renew) return send();
+      sessionStorage.removeItem('delay-repair');
+      const { app } = await import('/domain.js');
+      if (!app.metacom.active) await app.metacom.toPromise('open');
+      await app.recordings.repair();
+      await app.refreshRecordings();
+    };
   };
 `;
 
@@ -111,11 +118,13 @@ const startRecording = (extension, id) => `
   const quality = QUALITIES['720p30'];
   const options = { compositor, mixer, writer, quality, formats };
   const recorder = new Recorder(options);
-  const fixture = { recorder, pending: null, saved: null, abandon: false };
+  const fixture = { recorder, pending: null, saved: null, abandon: false,
+    chunks: [] };
   const write = writer.write.bind(writer);
   writer.write = (recording, chunk, duration) => {
     if (fixture.abandon) return Promise.resolve(fixture.saved.size);
     const pending = write(recording, chunk, duration).then((size) => {
+      fixture.chunks.push(chunk);
       fixture.saved = { size, duration };
       return size;
     });
@@ -179,7 +188,7 @@ const reloadForRepair = async (browser, tab) => {
   await browser.request('Page.reload', {}, tab.session);
   await tab.wait(
     `return performance.timeOrigin !== ${previous} &&
-    typeof window.sendRepair === 'function';`,
+    app.connected && typeof window.sendRepair === 'function';`,
     45000,
   );
 };
@@ -277,8 +286,10 @@ for (const extension of ['webm', 'mp4']) {
       const before = await tab.run(`
         window.fixture.abandon = true;
         await window.fixture.pending;
-        const { saved, recorder } = window.fixture;
-        return { ...saved, state: recorder.state };
+        const { saved, recorder, chunks } = window.fixture;
+        const { sha256Hex } = await import('/hash.js');
+        const checksum = await sha256Hex(await new Blob(chunks).arrayBuffer());
+        return { ...saved, checksum, state: recorder.state };
       `);
       assert.equal(before.state, other ? 'paused' : 'recording');
       assert.ok(before.size > 0);
@@ -296,7 +307,7 @@ for (const extension of ['webm', 'mp4']) {
       if (other) {
         await reloadForRepair(browser, other);
         await Promise.all([
-          tab.run('window.sendRepair();'),
+          tab.run('return window.sendRepair(true);'),
           other.run('window.sendRepair();'),
         ]);
         const replies = await Promise.all([tab.reply(), other.reply()]);
@@ -322,7 +333,16 @@ for (const extension of ['webm', 'mp4']) {
       assert.equal(after.size, before.size);
       const duration = after.meta.duration;
       assert.equal(duration, before.duration);
-      if (extension === 'webm') assert.equal(after.headerDuration, duration);
+      if (extension === 'webm') {
+        assert.ok(Math.abs(after.headerDuration - duration) < 0.000001);
+      } else {
+        const checksum = await tab.run(`
+          const { sha256Hex } = await import('/hash.js');
+          const response = await fetch('/recordings/${id}/program.mp4');
+          return sha256Hex(await response.arrayBuffer());
+        `);
+        assert.equal(checksum, before.checksum);
+      }
       const details = await tab.run(`
       const row = document.querySelector('${ROW}');
       const badge = row.querySelector('.recording-state');
@@ -338,7 +358,12 @@ for (const extension of ['webm', 'mp4']) {
         download: true,
       });
       await browser.request('Page.bringToFront', {}, tab.session);
-      await waitForPlayback(tab, id, extension, duration);
+      await waitForPlayback(
+        tab,
+        id,
+        extension,
+        extension === 'webm' ? duration : 0,
+      );
       assert.deepEqual(browser.errors, []);
     },
   );

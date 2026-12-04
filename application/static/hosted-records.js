@@ -1,7 +1,12 @@
 import { userFieldOf, violation } from './authorship-rules.js';
 import { fail } from './canonical.js';
 import { isFeedComment, validate } from './chat.js';
-import { assign as stateOf, isDelta, materialize } from './globalstorage.js';
+import {
+  assign as stateOf,
+  isDelta,
+  materialize,
+  Permissions,
+} from './globalstorage.js';
 import { scopeOf, HOSTED_ENTITIES } from './hosted-service.js';
 import { isUserId } from './ids.js';
 import { voteIdOf } from './voting.js';
@@ -134,14 +139,15 @@ const createHostedRecords = (options) => {
     }
     const userId = await currentUser();
     if (!userId) return { items: [], next: null };
-    const cursor = after === null ? null : { id: after, missing: true };
-    const result = await replica.query({ entity, limit, cursor }, (record) =>
+    const filters =
+      after === null ? [] : [{ field: 'id', op: 'gt', value: after }];
+    const result = await replica.query({ entity, limit, filters }, (record) =>
       canView(record, userId),
     );
     await checkUser(userId);
     return {
       items: result.records.map(projection),
-      next: result.cursor?.id ?? null,
+      next: result.nextOffset === null ? null : result.records.at(-1).id,
     };
   };
 
@@ -215,6 +221,17 @@ const createHostedRecords = (options) => {
     await replica.receive([wire], {
       origin: 'hosting-create',
       signal,
+      permissions: new Permissions(
+        [
+          {
+            scopes: [scope],
+            entities: [entity],
+            ids: [id],
+            operations: ['write', 'sync'],
+          },
+        ],
+        signal,
+      ),
       authorize(record, previous) {
         const known = previous ? materialize(previous.state) : null;
         const identity = record.id === id && record.revision === wire.revision;
@@ -333,6 +350,10 @@ const createHostedRecords = (options) => {
       version,
       outbound: {
         signal,
+        permissions: new Permissions(
+          [{ scopes: [...writable], operations: ['read', 'sync'] }],
+          signal,
+        ),
         authorize(record) {
           const data = materialize(record.state);
           return (
@@ -345,6 +366,10 @@ const createHostedRecords = (options) => {
       },
       inbound: {
         signal,
+        permissions: new Permissions(
+          [{ scopes: [...scopes], operations: ['write', 'delete', 'sync'] }],
+          signal,
+        ),
         async authorize(record, previous) {
           const data = materialize(record.state);
           const delta = {

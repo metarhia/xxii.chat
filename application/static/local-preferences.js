@@ -97,8 +97,10 @@ const createLocalPreferences = ({
       return { items: [], next: null };
     }
     const scope = group === 'install' ? INSTALL : lease.scope;
+    const filters =
+      after === null ? [] : [{ field: 'id', op: 'gt', value: after }];
     const result = await replica.query(
-      { entity: ENTITY, scope, cursor: after, limit: PAGE },
+      { entity: ENTITY, scope, filters, limit: PAGE },
       ({ data }) =>
         typeof data?.value === 'string' &&
         preferenceKey(data.key)?.group === group &&
@@ -109,7 +111,7 @@ const createLocalPreferences = ({
     await lease.check();
     return {
       items: result.records.map(({ data }) => [data.key, data.value]),
-      next: result.cursor,
+      next: result.nextOffset === null ? null : result.records.at(-1).id,
     };
   };
 

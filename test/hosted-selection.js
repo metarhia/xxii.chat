@@ -8,8 +8,11 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Metacom } = require('metacom');
+const { Permissions } = require('globalstorage');
 const accounts = require('./fixtures/multi-device/protected-build.js');
 const { durable } = require('./fixtures/multi-device/replica.js');
+
+const permissions = new Permissions([{ operations: ['read', 'sync'] }]);
 const {
   ORIGIN,
   launch,
@@ -520,7 +523,7 @@ test('a child node relays only the approved parent intersection', async (t) => {
       },
     },
   ]);
-  const { records } = await replica.exchange(null, { authorize: () => true });
+  const { records } = await replica.exchange(null, { permissions });
   assert.equal((await parent.api.sync.push({ records })).applied, 2);
   await parent.load('files');
   const attachments = [{ id: attachment, checksum }];
@@ -648,7 +651,7 @@ test('hosted photos require an active selection', async (t) => {
       sync: true,
     });
     const { records } = await replica.exchange(null, {
-      authorize: () => true,
+      permissions,
     });
     return records;
   };

@@ -35,6 +35,16 @@ const keyOf = (scope, id) => {
 const transferOf = (key) => `upload-${key}`;
 const replicaOf = () => db.globalstorage.replica;
 
+const discardTransfer = async (replica, id) => {
+  const file = await replica.binary.open({ id });
+  if (!file) return;
+  try {
+    await file.abort();
+  } finally {
+    await file.close();
+  }
+};
+
 const stop = async (stream) => {
   try {
     await stream?.terminate();
@@ -126,7 +136,7 @@ const readAuthorizer = (lease, id) => async (record) => {
   return matches(record, lease.namespace, id);
 };
 
-const upload = async (lease, stream, transfer, progress, signal) => {
+const upload = async (lease, stream, file, sealed, signal) => {
   const { canonical } = domain.protected.library();
   const hash = node.crypto.createHash('sha256');
   hash.update(canonical.prefix('file-blob'));
@@ -141,17 +151,11 @@ const upload = async (lease, stream, transfer, progress, signal) => {
       throw fail('protected/size');
     }
     hash.update(chunk);
-    if (!progress.sealed) {
-      let start = 0;
-      while (start < chunk.length) {
-        const position = offset + start;
-        const remaining = progress.size - position;
-        const bound = remaining > 0 ? Math.min(CHUNK, remaining) : CHUNK;
-        const end = Math.min(chunk.length, start + bound);
-        await replicaOf().appendBinary(transfer, chunk.subarray(start, end), {
-          offset: position,
+    if (!sealed) {
+      for (let start = 0; start < chunk.length; start += CHUNK) {
+        await file.write(chunk.subarray(start, start + CHUNK), offset + start, {
+          signal,
         });
-        start = end;
       }
     }
     offset += chunk.length;
@@ -227,14 +231,25 @@ const upload = async (lease, stream, transfer, progress, signal) => {
     let found = usage.get(scope);
     if (!found) {
       const sum = { count: 0, bytes: 0 };
-      await replicaOf().query({ entity: ENTITY, scope, limit: 1 }, (record) => {
-        if (!service.validRecord(record, record.data)) {
-          throw fail('protected/invalid');
+      let after = null;
+      do {
+        const filters =
+          after === null ? [] : [{ field: 'id', op: 'gt', value: after }];
+        const { records, nextOffset } = await replicaOf().query({
+          entity: ENTITY,
+          scope,
+          filters,
+          limit: PAGE,
+        });
+        for (const record of records) {
+          if (!service.validRecord(record, record.data)) {
+            throw fail('protected/invalid');
+          }
+          sum.count++;
+          sum.bytes += record.data.binary.size;
         }
-        sum.count++;
-        sum.bytes += record.data.binary.size;
-        return false;
-      });
+        after = nextOffset === null ? null : records.at(-1).id;
+      } while (after !== null);
       found = sum;
     }
     usage.delete(scope);
@@ -256,10 +271,11 @@ const upload = async (lease, stream, transfer, progress, signal) => {
         const record = await recordOf(lease.namespace, id);
         if (!record) continue;
         try {
-          await replicaOf().binaryManifest(
-            record.id,
-            readAuthorizer(lease, id),
-          );
+          const file = await replicaOf().binary.open({
+            record: record.id,
+            authorize: readAuthorizer(lease, id),
+          });
+          await file.close();
           present.push(id);
         } catch (error) {
           if (!isMissing(error)) throw error;
@@ -287,27 +303,24 @@ const upload = async (lease, stream, transfer, progress, signal) => {
         await lease.check();
         const { count, bytes } = await domain.blobs.stats(lease.namespace);
         const ids = [];
-        let cursor =
-          after === ''
-            ? null
-            : {
-                id: keyOf(lease.namespace, after),
-                missing: false,
-                sort: after,
-              };
+        const filters =
+          after === '' ? [] : [{ field: 'opaqueId', op: 'gt', value: after }];
+        let offset = 0;
         do {
-          const page = await replicaOf().query({
+          const { records, nextOffset } = await replicaOf().query({
             entity: ENTITY,
             scope: lease.namespace,
             limit: Math.min(PAGE, max - ids.length),
             sort: { field: 'opaqueId', order: 'asc' },
-            cursor,
+            filters,
+            offset,
           });
-          for (const record of page.records) ids.push(record.data.opaqueId);
-          cursor = page.cursor;
-        } while (cursor && ids.length < max);
+          for (const record of records) ids.push(record.data.opaqueId);
+          offset = nextOffset;
+        } while (offset !== null && ids.length < max);
         await lease.check();
-        return { ids, next: cursor ? ids.at(-1) : null, total: count, bytes };
+        const next = offset === null ? null : ids.at(-1);
+        return { ids, next, total: count, bytes };
       });
     } catch (error) {
       return isFailure(error) ? error : fail('protected/invalid');
@@ -347,9 +360,7 @@ const upload = async (lease, stream, transfer, progress, signal) => {
     const key = keyOf(scope, id);
     const transfer = transferOf(key);
     if (await recordOf(scope, id)) {
-      await replicaOf()
-        .abortBinary(transfer)
-        .catch(() => {});
+      await discardTransfer(replicaOf(), transfer).catch(() => {});
       await stop(stream);
       return { status: 'duplicate' };
     }
@@ -364,21 +375,25 @@ const upload = async (lease, stream, transfer, progress, signal) => {
     const registered = await domain.protected.registerScope(lease.scope);
     if (isFailure(registered)) throw registered;
     const replica = replicaOf();
-    const progress = await replica.beginBinary({
+    const file = await replica.binary.open({
       id: transfer,
       namespace: scope,
+      signal,
     });
     let publishing = false;
+    let sealed = false;
     try {
+      const progress = await file.progress();
+      sealed = progress.sealed;
       if (progress.size > stream.size) throw fail('protected/record');
-      const digest = await upload(lease, stream, transfer, progress, signal);
+      const digest = await upload(lease, stream, file, sealed, signal);
       if (digest !== id) {
         throw fail('protected/record');
       }
       await lease.check();
       publishing = true;
-      await replica.publishBinary(
-        transfer,
+      await replica.binary.publish(
+        file,
         {
           id: key,
           entity: ENTITY,
@@ -394,10 +409,12 @@ const upload = async (lease, stream, transfer, progress, signal) => {
     } catch (error) {
       if (publishing) {
         service.usage.delete(scope);
-      } else if (!progress.sealed) {
-        await replica.abortBinary(transfer).catch(() => {});
+      } else if (!sealed) {
+        await file.abort().catch(() => {});
       }
       throw error;
+    } finally {
+      await file.close();
     }
   },
 
@@ -409,30 +426,39 @@ const upload = async (lease, stream, transfer, progress, signal) => {
       if (!isId(id)) return fail('protected/invalid');
       const record = await recordOf(lease.namespace, id);
       if (!record) return fail('protected/missing');
-      const authorize = readAuthorizer(lease, id);
-      const replica = replicaOf();
+      const { size } = record.data.binary;
+      const range = requestedRange(size, args);
+      const service = domain.blobs;
+      if (service.reading >= ACTIVE_LIMIT) return fail('protected/rate');
+      const control = new AbortController();
+      const { signal } = control;
+      let file;
       try {
-        await replica.binaryManifest(record.id, authorize);
+        file = await replicaOf().binary.open({
+          record: record.id,
+          authorize: readAuthorizer(lease, id),
+          signal,
+        });
       } catch (error) {
         if (isMissing(error)) return fail('protected/missing');
         throw error;
       }
-      const { size } = record.data.binary;
-      const range = requestedRange(size, args);
-      await lease.check();
-      const service = domain.blobs;
-      if (service.reading >= ACTIVE_LIMIT) return fail('protected/rate');
-      const target = client.createStream(id, range.length, streamId);
-      const control = new AbortController();
-      const { signal } = control;
-      const source = replica.readBinary(
-        record.id,
-        { ...range, signal },
-        authorize,
-      );
+      let target;
+      try {
+        if (service.reading >= ACTIVE_LIMIT) {
+          await file.close();
+          return fail('protected/rate');
+        }
+        target = client.createStream(id, range.length, streamId);
+      } catch (error) {
+        await file.close();
+        throw error;
+      }
+      const source = file.read({ ...range, signal });
       const close = async () => {
         control.abort();
         await Promise.allSettled([stop(target), source.return()]);
+        await file.close();
       };
       let readers = service.readers.get(record.id);
       if (!readers) {
@@ -441,28 +467,21 @@ const upload = async (lease, stream, transfer, progress, signal) => {
       }
       readers.add(close);
       service.reading++;
-      const abort = () => control.abort();
-      target.on('close', abort);
-      const send = async () => {
-        try {
-          for await (const bytes of source) {
-            await lease.check();
-            signal.throwIfAborted();
-            if (!target.write(bytes)) await target.toPromise('drain');
-          }
-          await lease.check();
-          signal.throwIfAborted();
-          target.end();
-        } catch {
-          await close();
-        } finally {
-          target.off('close', abort);
+      const { sendBinaryStream } = npm.globalstorage;
+      sendBinaryStream(target, source, {
+        length: range.length,
+        signal,
+        check: lease.check,
+        finish: lease.check,
+      })
+        .catch(close)
+        .finally(async () => {
+          await file.close();
           readers.delete(close);
           service.reading--;
           if (readers.size === 0) service.readers.delete(record.id);
-        }
-      };
-      send().catch(() => {});
+        })
+        .catch(() => {});
       return { id: target.id, size: range.length };
     } catch (error) {
       return isFailure(error) ? error : fail('protected/invalid');
@@ -507,8 +526,8 @@ const upload = async (lease, stream, transfer, progress, signal) => {
                 await Promise.allSettled([...readers].map((close) => close()));
               }
               const transfer = transferOf(id);
-              await replica.abortBinary(transfer);
-              await replica.evictUnreferencedBinary(data.binary);
+              await discardTransfer(replica, transfer);
+              await replica.binary.discard(data.binary);
               state.count--;
               state.bytes -= data.binary.size;
               removed++;

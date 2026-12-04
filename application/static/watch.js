@@ -20,7 +20,7 @@ import { canTranscribe } from './speech.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
 import { Appearance } from './appearance.js';
 import { bindLocalPreferences, PREFERENCES_RESET } from './preferences.js';
-import { bindOpfsWriter } from './opfs-writer-link.js';
+import { bindStorageHost } from './storage-host.js';
 
 const markup = `
 <header>
@@ -357,7 +357,7 @@ const worker = async () => {
       service.addEventListener('controllerchange', resolve, { once: true });
     });
   }
-  bindOpfsWriter(service, service.controller);
+  bindStorageHost(service, service.controller);
   const connectPersonal = async () => {
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const client = Metacom.create(`${protocol}//${location.host}`, {

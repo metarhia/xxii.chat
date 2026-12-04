@@ -52,9 +52,12 @@ test('manifest publication retries after quota failure', async (t) => {
   const one = await blob('fits');
   const two = await blob('does not fit yet');
   await store.put(one.id, one.bytes);
-  const publish = replica.publishBinary.bind(replica);
-  replica.publishBinary = async () => {
-    throw new DOMException('disk quota', 'QuotaExceededError');
+  const { binary } = replica;
+  replica.binary = {
+    ...binary,
+    async publish() {
+      throw new DOMException('disk quota', 'QuotaExceededError');
+    },
   };
   await assert.rejects(store.put(two.id, two.bytes), {
     name: 'QuotaExceededError',
@@ -62,7 +65,7 @@ test('manifest publication retries after quota failure', async (t) => {
   assert.equal(store.has(two.id), false);
   assert.equal(await store.read(two.id), null);
   assert.deepEqual(await store.read(one.id), one.bytes);
-  replica.publishBinary = publish;
+  replica.binary = binary;
   await store.put(two.id, two.bytes);
   assert.deepEqual(await store.read(two.id), two.bytes);
   assert.equal(store.count(), 2);

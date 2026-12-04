@@ -103,6 +103,14 @@ const localApproval = (record) =>
   connections: new WeakMap(),
   changing: new Set(),
   version: 0,
+  control: new AbortController(),
+
+  refreshPermissions() {
+    const hosting = domain.hosting;
+    hosting.version++;
+    hosting.control.abort();
+    hosting.control = new AbortController();
+  },
 
   scope(entity, id) {
     if (!CHANNELS.has(entity) || typeof id !== 'string') return null;
@@ -174,14 +182,15 @@ const localApproval = (record) =>
     const version = hosting.version;
     state.cataloguing = true;
     try {
-      const cursor = after === null ? null : { id: after, missing: true };
+      const filters =
+        after === null ? [] : [{ field: 'id', op: 'gt', value: after }];
       const visible = async (record) =>
         record.scope === hosting.scope(entity, record.id) &&
         domain['node-peer'].available(record.scope) &&
         readable(record.data, true) &&
         hosting.approved(record.scope);
       const result = await db.globalstorage.replica.query(
-        { entity, limit, cursor },
+        { entity, limit, filters },
         visible,
       );
       const current = await hosting.principal(client);
@@ -198,7 +207,8 @@ const localApproval = (record) =>
         description: label(data.description, 4096),
         selected: state.selected.has(scope),
       }));
-      return { resources, cursor: result.cursor?.id ?? null };
+      const cursor = result.nextOffset === null ? null : resources.at(-1).id;
+      return { resources, cursor };
     } finally {
       state.cataloguing = false;
     }
@@ -259,12 +269,12 @@ const localApproval = (record) =>
     if (data === null) return fail('hosting/invalid');
     if (hosting.changing.has(scope)) return fail('hosting/busy');
     hosting.changing.add(scope);
-    hosting.version++;
+    hosting.refreshPermissions();
     try {
       return await hosting.originate(client, target, data, principal);
     } finally {
-      hosting.version++;
       hosting.changing.delete(scope);
+      hosting.refreshPermissions();
     }
   },
 
@@ -344,7 +354,7 @@ const localApproval = (record) =>
     }
     if (hosting.changing.has(scope)) return fail('hosting/busy');
     hosting.changing.add(scope);
-    hosting.version++;
+    hosting.refreshPermissions();
     try {
       const replica = db.globalstorage.replica;
       await replica.assign(
@@ -358,8 +368,8 @@ const localApproval = (record) =>
       );
       return { scope, enabled };
     } finally {
-      hosting.version++;
       hosting.changing.delete(scope);
+      hosting.refreshPermissions();
     }
   },
 
@@ -418,7 +428,10 @@ const localApproval = (record) =>
     if (!principal) return null;
     const state = hosting.connection(client, principal);
     const selected = new Set(state.selected);
-    const { signal } = state.control;
+    const signal = AbortSignal.any([
+      state.control.signal,
+      hosting.control.signal,
+    ]);
     const version = node.crypto
       .createHash('sha256')
       .update(
@@ -435,11 +448,27 @@ const localApproval = (record) =>
       record,
       data = npm.globalstorage.materialize(record.state),
     ) => hosting.permits(record, selected, data);
+    const { Permissions } = npm.globalstorage;
+    const scopes = [...selected];
+    const writable = scopes.filter((scope) =>
+      hosting.writable(principal, scope),
+    );
     return {
       version,
-      outbound: { signal, authorize },
+      outbound: {
+        signal,
+        authorize,
+        permissions: new Permissions(
+          [{ scopes, operations: ['read', 'sync'] }],
+          signal,
+        ),
+      },
       inbound: {
         signal,
+        permissions: new Permissions(
+          [{ scopes: writable, operations: ['write', 'delete', 'sync'] }],
+          signal,
+        ),
         authorize: async (record, previous) => {
           const accept = await hosting.canWrite(
             principal,

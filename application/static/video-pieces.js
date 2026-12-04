@@ -1,11 +1,11 @@
+import { createHash } from './globalstorage.js';
 import { detailsOf } from './video-metadata.js';
 import { hexOf, sha256Hex } from './hash.js';
 import { Metacom } from './metacom.js';
 import { sendBlob } from './files.js';
 
-const VERSION = 2;
-const LEAF_BYTES = 1024 * 1024;
-const PIECE_BYTES = LEAF_BYTES / 2;
+const VERSION = 3;
+const PIECE_BYTES = 512 * 1024;
 const MAX_VIDEO_GIB = 6;
 const MAX_VIDEO_BYTES = MAX_VIDEO_GIB * 1024 ** 3;
 const MAX_PIECES = MAX_VIDEO_BYTES / PIECE_BYTES;
@@ -102,38 +102,6 @@ const checkedManifest = async (id, value) => {
   return seal === id ? manifest : null;
 };
 
-const leafOf = async (data) => {
-  const leaf = new Uint8Array(data.byteLength + 1);
-  leaf.set(data, 1);
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', leaf));
-};
-
-const combine = async (left, right) => {
-  const branch = new Uint8Array(65);
-  branch[0] = 1;
-  branch.set(left, 1);
-  branch.set(right, 33);
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', branch));
-};
-
-const addLeaf = async (levels, bytes) => {
-  let leaf = await leafOf(bytes);
-  let level = 0;
-  while (levels[level]) {
-    leaf = await combine(levels[level], leaf);
-    levels[level++] = null;
-  }
-  levels[level] = leaf;
-};
-
-const finishTree = async (levels) => {
-  let root = null;
-  for (const left of levels) {
-    if (left) root = root ? await combine(left, root) : left;
-  }
-  return hexOf(root);
-};
-
 const describeVideo = async (
   file,
   title,
@@ -151,7 +119,7 @@ const describeVideo = async (
   }
   const name = title.trim().slice(0, 160) || 'Shared video';
   const hashes = [];
-  const levels = [];
+  const hash = createHash('sha256');
   const batchBytes = HASH_BATCH * PIECE_BYTES;
   for (let offset = 0; offset < size; offset += batchBytes) {
     signal.throwIfAborted();
@@ -161,16 +129,13 @@ const describeVideo = async (
     for (let at = 0; at < data.length; at += PIECE_BYTES) {
       batch.push(sha256Hex(data.subarray(at, at + PIECE_BYTES)));
     }
-    for (let at = 0; at < data.length; at += LEAF_BYTES) {
-      signal.throwIfAborted();
-      await addLeaf(levels, data.subarray(at, at + LEAF_BYTES));
-    }
+    hash.update(data);
     const digests = await Promise.all(batch);
     hashes.push(...digests);
     progress(end / size);
   }
   signal.throwIfAborted();
-  const digest = await finishTree(levels);
+  const digest = hash.digest('hex');
   const manifest = {
     version: VERSION,
     name,

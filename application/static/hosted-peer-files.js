@@ -1,4 +1,5 @@
 import { MAX_FILE_SIZE } from './chat.js';
+import { sendBinaryStream } from './globalstorage.js';
 import { sha256Hex } from './hash.js';
 import { isHex64 } from './ids.js';
 
@@ -67,33 +68,23 @@ const collect = async (stream, file, signal) => {
   }
 };
 
-const write = async (stream, blob, signal, check, confirm) => {
-  const cancel = () => stop(stream);
-  signal.addEventListener('abort', cancel, { once: true });
-  let sinceCheck = 0;
-  try {
-    for await (const chunk of blob.stream()) {
-      signal.throwIfAborted();
+const write = (stream, blob, signal, check, confirm) => {
+  let confirmed = 0;
+  return sendBinaryStream(stream, blob.stream(), {
+    length: blob.size,
+    signal,
+    async check(sent) {
       check();
-      if (sinceCheck >= RECHECK_BYTES) {
-        await confirm();
-        check();
-        signal.throwIfAborted();
-        sinceCheck = 0;
-      }
-      if (!stream.write(chunk)) await stream.drain();
-      sinceCheck += chunk.byteLength;
-    }
-    await confirm();
-    signal.throwIfAborted();
-    check();
-    await stream.end();
-  } catch (error) {
-    await stop(stream);
-    throw error;
-  } finally {
-    signal.removeEventListener('abort', cancel);
-  }
+      if (sent - confirmed < RECHECK_BYTES) return;
+      await confirm();
+      check();
+      confirmed = sent;
+    },
+    async finish() {
+      await confirm();
+      check();
+    },
+  });
 };
 
 const wait = async (signal, work) => {
