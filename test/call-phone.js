@@ -5,15 +5,16 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 const harness = require('./harness.js');
 
-const ready = 'return app.connected && app.mesh.peers.has(app.peerId);';
+const ready = 'return app.connected && app.mesh.peers.has(app.deviceId);';
+const settings = `const flags = ['pushToTalk', 'autoLower', 'joinMicOff'];
+  return flags.concat(['mirror', 'recordingAudio']).map((name) => {
+    const field = document.querySelector('[data-setting="' + name + '"]');
+    return field.type === 'checkbox' ? field.checked : field.value;
+  });`;
 const joined = `return app.callStage?.mode === 'call';`;
 const setup = `Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia',
   { value: undefined });
-  localStorage.setItem('xxii:nick', 'alex');
-  window.showDirectoryPicker = async () => {
-    const root = await navigator.storage.getDirectory();
-    return root.getDirectoryHandle('Call recordings', { create: true });
-  };
+  globalThis.__xxiiTestNick = 'alex';
   window.screenLocks = [];
   Object.defineProperty(navigator, 'wakeLock', { value: {
     async request() {
@@ -60,7 +61,8 @@ test(
     });
     await request('Page.addScriptToEvaluateOnNewDocument', { source: setup });
     await request('Page.navigate', { url: harness.ORIGIN });
-    await wait(ready);
+    await harness.wait(browser, session, ready, 35000);
+    await wait(`return app.personal.mode() === 'replica';`);
     await run(`app.openSettings('media');
     const flags = ['pushToTalk', 'autoLower', 'joinMicOff'];
     for (const name of flags.concat(['joinCameraOff', 'mirror'])) {
@@ -69,26 +71,24 @@ test(
     const select = document.querySelector('[data-setting=recordingAudio]');
     select.value = 'duck';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    document.querySelector('.record-folder').click();
     sessionStorage.setItem('firstPage', String(performance.timeOrigin));`);
-    const folder = `return document.querySelector('.record-folder')
-      .textContent.includes('Call recordings');`;
-    await wait(folder);
+    await wait(`const { items } = await app.api.personal.query({
+      entity: 'call-settings', limit: 16
+    });
+    return items.some(({ value }) => value.pushToTalk === false &&
+      value.autoLower === false && value.joinMicOff === true &&
+      value.joinCameraOff === true && value.mirror === false &&
+      value.recordingAudio === 'duck');`);
     await request('Page.reload');
     await wait(`const now = String(performance.timeOrigin);
       return sessionStorage.firstPage !== now
-    && app.connected && app.mesh.peers.has(app.peerId);`);
-    await wait(folder);
+    && app.connected && app.mesh.peers.has(app.deviceId);`);
     await run(`app.openSettings('media');`);
-    assert.deepEqual(
-      await run(`const flags = ['pushToTalk', 'autoLower', 'joinMicOff'];
-        return flags.concat(['mirror', 'recordingAudio'])
-    .map((name) => {
-      const field = document.querySelector('[data-setting="' + name + '"]');
-      return field.type === 'checkbox' ? field.checked : field.value;
-    });`),
-      [false, false, true, false, 'duck'],
-    );
+    const expected = [false, false, true, false, 'duck'];
+    await wait(`const saved = (() => { ${settings} })();
+      const wanted = ${JSON.stringify(expected)};
+      return saved.every((value, index) => value === wanted[index]);`);
+    assert.deepEqual(await run(settings), expected);
     await run(
       `app.closePanel(); app.selectChat('general');
         await app.startCall('general');`,

@@ -3,11 +3,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const harness = require('./harness.js');
+const {
+  hostedEnvironment,
+  createHostedChannel,
+} = require('./fixtures/hosted-channel.js');
 
 const { ORIGIN, launch } = harness;
 
 const DESKTOP = { width: 1200, height: 800 };
 const PHONE = { width: 390, height: 800 };
+const NOTES = { entity: 'feed', id: 'notes', name: 'notes', icon: '📣' };
 const CODE = 'const x = 1; // note';
 const WIDE_CODE = `const wide = '${'w'.repeat(220)}';`;
 const WIDE_CELLS = Array.from({ length: 8 }, () => 'x'.repeat(24));
@@ -47,7 +52,7 @@ const RICH = [
 ].join('\n');
 
 test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
-  await harness.startCallServer(t);
+  await harness.startCallServer(t, hostedEnvironment(NOTES));
   const browser = await launch(t);
 
   const run = (session, body) => harness.run(browser, session, body);
@@ -72,7 +77,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     await browser.request('Page.enable', {}, sessionId);
     await browser.request('Page.bringToFront', {}, sessionId);
     await resize(sessionId, DESKTOP);
-    await wait(sessionId, 'return app.uplink?.link.source !== "";');
+    await wait(sessionId, 'return Boolean(app.replica?.get("general"));');
     await run(
       sessionId,
       `navigator.clipboard.writeText = async (text) => {
@@ -87,7 +92,8 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     run(
       session,
       `app.username = ${JSON.stringify(nick)};
-      app.writeMessage(app.chat, ${JSON.stringify(content)}, undefined, []);
+      const content = ${JSON.stringify(content)};
+      await app.writeMessage(app.chat, content, undefined, []);
       return true;`,
     );
 
@@ -427,15 +433,18 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   });
 
   await t.test('Enter inside an unclosed fence adds a newline', async () => {
-    await run(
-      ada,
-      `const input = document.querySelector('#username-input');
-      input.value = 'ada';
-      chatComposer.input.value = '\`\`\`js\\nlet a = 1;';
-      chatComposer.input.focus();
-      chatComposer.input.setSelectionRange(100, 100);
-      return true;`,
-    );
+    await browser.request('Page.bringToFront', {}, ada);
+    await run(ada, `app.syncUsername('ada');`);
+    const draft = (value) =>
+      run(
+        ada,
+        `const input = chatComposer.input;
+      input.value = ${JSON.stringify(value)};
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      input.dispatchEvent(new Event('input', { bubbles: true }));`,
+      );
+    await draft('```js\nlet a = 1;');
     await pressEnter(ada);
     const kept = await run(
       ada,
@@ -443,21 +452,11 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     );
     assert.equal(kept[0], '```js\nlet a = 1;\n');
     const closed = '```js\nlet a = 1;\n```';
-    await run(
-      ada,
-      `chatComposer.input.value = ${JSON.stringify(closed)};
-      chatComposer.input.setSelectionRange(100, 100);
-      return true;`,
-    );
+    await draft(closed);
     await pressEnter(ada);
     await wait(ada, `return chatComposer.input.value === '';`);
     await waitMessage(ada, closed);
-    await run(
-      ada,
-      `chatComposer.input.value = '\`\`\`\\nopen';
-      chatComposer.input.setSelectionRange(100, 100);
-      return true;`,
-    );
+    await draft('```\nopen');
     await pressKey(ada, 'Enter', {
       code: 'Enter',
       windowsVirtualKeyCode: 13,
@@ -540,8 +539,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     const id = await waitMessage(bob, source);
     await run(
       bob,
-      `const input = document.querySelector('#username-input');
-      input.value = 'bob';
+      `app.syncUsername('bob');
       app.startReply(${JSON.stringify(id)});
       return true;`,
     );
@@ -566,11 +564,13 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       return reply.querySelector('.quote-text').textContent;`,
     );
     assert.equal(label, 'bold and code link');
-    await run(bob, `app.togglePin(${JSON.stringify(id)}); return true;`);
+    await waitMessage(ada, source);
+    await run(ada, `app.togglePin(${JSON.stringify(id)});`);
+    await wait(bob, `return app.replica.get(${JSON.stringify(id)})?.pinned;`);
+    await run(bob, `app.togglePanel('pins');`);
     await wait(
       bob,
-      `app.togglePanel('pins');
-      app.renderPins();
+      `app.renderPins();
       const pin = document.querySelector('#pin-list .pin-item .text');
       return pin?.textContent === 'bold and code link';`,
     );
@@ -665,12 +665,8 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   });
 
   await t.test('a post shows Markdown in the article only', async () => {
-    await run(
-      ada,
-      `document.getElementById("feed-name-input").value = '📣 notes';
-      document.getElementById("feed-form").requestSubmit();
-      return true;`,
-    );
+    await createHostedChannel(browser, ada, NOTES);
+    await run(ada, `app.selectChat('${NOTES.id}');`);
     const body = [
       '## Intro',
       '**bold** and [site](https://example.com)',
@@ -684,8 +680,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     ].join('\n');
     await run(
       ada,
-      `const input = document.querySelector('#username-input');
-      input.value = 'ada';
+      `app.syncUsername('ada');
       chatComposer.input.value = 'Notes\\n' + ${JSON.stringify(body)};
       await app.sendMessage();
       return true;`,
@@ -745,13 +740,14 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     `,
     );
     await wait(ada, `return app.view.records.has(${JSON.stringify(id)});`);
+    await run(ada, `app.openArticle(${JSON.stringify(id)});`);
+    await wait(
+      ada,
+      `return Boolean(document.querySelector('.post-article .vote-choice'));`,
+    );
     await run(
       ada,
-      `
-      const id = ${JSON.stringify(id)};
-      app.openArticle(id);
-      document.querySelector('.post-article .vote-choice').click();
-    `,
+      `document.querySelector('.post-article .vote-choice').click();`,
     );
     await wait(
       ada,

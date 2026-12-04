@@ -1,77 +1,579 @@
+const LIMIT = 256;
+const BLOCK = 4 * 1024 * 1024;
+const CHECKSUM = /^[0-9a-f]{64}$/;
+const HOSTED = /^hosted:(chat|feed):([a-z0-9-]{1,64})$/;
+const BYTE_ENTITY = 'attachment-bytes';
+const BYTE_SCOPE = 'local:attachments';
+const MISSING_BINARY = 'Sealed binary file is missing';
+const PARENT_DOWNLOADS = 4;
+const PEER_STREAMS = 4;
+const unavailable = () => new DomainError('nodepeer/unavailable');
+
+const hasChecksum = (value) =>
+  typeof value === 'string' && CHECKSUM.test(value);
+const isId = (value) =>
+  typeof value === 'string' && value.length > 0 && value.length <= 128;
+const isSize = (size) =>
+  Number.isSafeInteger(size) &&
+  size > 0 &&
+  size <= db.globalstorage.chat.MAX_FILE_SIZE;
+
+const isPhoto = (record) =>
+  record?.entity === db.globalstorage.chat.PROFILE_PHOTO;
+
+const namespaceOf = (file) =>
+  isPhoto(file) ? `profile-photo:${file.scope}` : file.scope;
+
+const byteId = (namespace, checksum) => {
+  const input = JSON.stringify([namespace, checksum]);
+  const digest = node.crypto.createHash('sha256').update(input).digest('hex');
+  return `bytes-${digest}`;
+};
+
+const validAttachment = (record, checksum) => {
+  if (isPhoto(record)) {
+    return (
+      !record.deleted &&
+      record.data?.active === true &&
+      record.data.checksum === checksum
+    );
+  }
+  if (record?.entity !== 'file' || record.deleted) return false;
+  const { data, scope } = record;
+  const target = HOSTED.exec(scope);
+  return (
+    target !== null &&
+    data?.chat === target[2] &&
+    data.checksum === checksum &&
+    data.fileId === undefined &&
+    isId(data.message) &&
+    isSize(data.size)
+  );
+};
+
+const boundAttachment = async (record, checksum, canRead) => {
+  if (!validAttachment(record, checksum)) return false;
+  const allowed = await canRead(record);
+  if (!allowed) return false;
+  const { replica, chat } = db.globalstorage;
+  const current = await replica.read(record.id);
+  if (current?.revision !== record.revision) return false;
+  if (isPhoto(record)) return true;
+  const parent = await replica.read(record.data.message);
+  const feed = record.scope.startsWith('hosted:feed:');
+  const linked =
+    chat.isAttachmentParent(parent, record.data.chat, feed) &&
+    parent.scope === record.scope &&
+    !parent.deleted &&
+    !parent.data.deleted &&
+    parent.data.author === record.data.author;
+  return linked && canRead(parent);
+};
+
+const permitted = (client, record, checksum) =>
+  boundAttachment(record, checksum, (row) =>
+    domain.hosting.canRead(client, row.id),
+  );
+
+const attachmentSignal = (client, principal) => {
+  const hosting = domain.hosting;
+  const selection = hosting.connection(client, principal);
+  return AbortSignal.any([
+    selection.control.signal,
+    hosting.control.signal,
+    domain.auth.permissionSignal(client, principal.sessionId, principal.head),
+  ]);
+};
+
+const matching = (storage, file) => {
+  const { scope, data } = file;
+  return (
+    storage?.entity === BYTE_ENTITY &&
+    storage.scope === BYTE_SCOPE &&
+    !storage.deleted &&
+    storage.data?.checksum === data.checksum &&
+    storage.data.hosted === scope &&
+    storage.data.binary?.namespace === namespaceOf(file) &&
+    storage.data.binary.size === data.size
+  );
+};
+
+const stored = async (attachment) => {
+  const id = byteId(namespaceOf(attachment), attachment.data.checksum);
+  const record = await db.globalstorage.replica.read(id);
+  return matching(record, attachment) ? record : null;
+};
+
+const readBinary = (replica, record, signal) => {
+  if (!record) throw unavailable();
+  const { Permissions } = npm.globalstorage;
+  const permissions = new Permissions(
+    [
+      {
+        operations: ['read'],
+        ids: [record.id],
+        entities: [BYTE_ENTITY],
+        scopes: [BYTE_SCOPE],
+        namespaces: [record.data.binary.namespace],
+      },
+    ],
+    signal,
+  );
+  return replica.binary.open({
+    record: record.id,
+    expectedRevision: record.revision,
+    permissions,
+  });
+};
+
+const manifestOf = async (replica, record, signal) => {
+  const file = await readBinary(replica, record, signal);
+  try {
+    return await file.manifest();
+  } finally {
+    await file.close();
+  }
+};
+
+const hasBytes = async (file) => {
+  const previous = await stored(file);
+  if (!previous) return false;
+  const { replica } = db.globalstorage;
+  try {
+    await manifestOf(replica, previous);
+    return true;
+  } catch (error) {
+    if (error.message !== MISSING_BINARY) throw error;
+    return false;
+  }
+};
+
+const attachmentOf = async (client, checksum, id, accept = () => true) => {
+  if (!hasChecksum(checksum) || !isId(id)) return null;
+  const { replica } = db.globalstorage;
+  const record = await replica.read(id);
+  const allowed = await permitted(client, record, checksum);
+  if (!allowed) return null;
+  const accepted = await accept(record);
+  return accepted ? record : null;
+};
+
+const writeUpload = async (handle, stream, file, options) => {
+  const { permit, signal } = options;
+  const hash = handle ? null : node.crypto.createHash('sha256');
+  const { checksum, size } = file.data;
+  const photo = isPhoto(file) ? new Uint8Array(size) : null;
+  let written = 0;
+  for await (const chunk of stream) {
+    signal.throwIfAborted();
+    if (written + chunk.byteLength > size) {
+      throw new Error('Unexpected file length');
+    }
+    const allowed = await permit();
+    if (!allowed) throw new Error('Attachment is unavailable');
+    hash?.update(chunk);
+    photo?.set(chunk, written);
+    if (handle) {
+      for (let index = 0; index < chunk.byteLength; index += BLOCK) {
+        const bytes = chunk.subarray(index, index + BLOCK);
+        await handle.write(bytes, written + index, { signal });
+      }
+    }
+    written += chunk.byteLength;
+  }
+  signal.throwIfAborted();
+  if (written !== size || (hash && hash.digest('hex') !== checksum)) {
+    throw new Error('File does not match its checksum');
+  }
+  if (photo && !db.globalstorage.chat.isProfileJpeg(photo)) {
+    throw new Error('Invalid profile photo');
+  }
+};
+
+const sendBinary = (client, id, file, byteRange, lease) => {
+  const { permit, prepare, release, signal: life } = lease;
+  const { offset, length } = byteRange;
+  const { checksum } = file.data;
+  life.throwIfAborted();
+  const stream = client.createStream(checksum, length, id);
+  const abort = new AbortController();
+  const signal = AbortSignal.any([abort.signal, life]);
+  const stop = () => abort.abort();
+  const cancel = () =>
+    Promise.resolve()
+      .then(() => stream.terminate())
+      .catch(() => {});
+  stream.on('close', stop);
+  signal.addEventListener('abort', cancel, { once: true });
+  const { sendBinaryStream } = npm.globalstorage;
+  const write = async () => {
+    await prepare?.(signal);
+    const valid = await permit();
+    if (!valid) throw unavailable();
+    const binary = await readBinary(
+      db.globalstorage.replica,
+      await stored(file),
+      signal,
+    );
+    try {
+      await sendBinaryStream(stream, binary.read({ offset, length, signal }), {
+        length,
+        signal,
+        async check() {
+          const allowed = await permit();
+          if (!allowed) throw unavailable();
+        },
+      });
+    } finally {
+      await binary.close();
+    }
+  };
+  write()
+    .catch(cancel)
+    .finally(() => {
+      stream.off('close', stop);
+      signal.removeEventListener('abort', cancel);
+      release?.();
+    })
+    .catch(() => {});
+  return { id: stream.id, size: length };
+};
+
+const peerAttachment = async (client, args) => {
+  const peers = domain['node-peer'];
+  const session = peers.current(client);
+  const { scope, attachment, checksum, revision } = args ?? {};
+  if (
+    !session?.selected.has(scope) ||
+    !isId(attachment) ||
+    !hasChecksum(checksum) ||
+    !hasChecksum(revision)
+  ) {
+    throw unavailable();
+  }
+  const { replica } = db.globalstorage;
+  const version = domain.hosting.version;
+  const current = () =>
+    peers.current(client) === session && domain.hosting.version === version;
+  const file = await replica.read(attachment);
+  if (file?.scope !== scope || file.revision !== revision) throw unavailable();
+  const permit = async () => {
+    if (!current()) return false;
+    const position = replica.position;
+    const allowed = await boundAttachment(file, checksum, (row) =>
+      domain.hosting.permits(row, session.selected, row.data),
+    );
+    return allowed && current() && replica.position === position;
+  };
+  const valid = await permit();
+  if (!valid) throw unavailable();
+  const manifest = await manifestOf(
+    replica,
+    await stored(file),
+    session.controller.signal,
+  );
+  const allowed = await permit();
+  if (!allowed) throw unavailable();
+  return { file, manifest, permit, session, signal: session.controller.signal };
+};
+
+const fetchParent = async (file, lease) => {
+  const { replica } = db.globalstorage;
+  const { id: attachment, revision, scope } = file;
+  const { checksum, size } = file.data;
+  const parent = domain['node-peer'].connector?.files(scope);
+  if (!parent) throw unavailable();
+  const { permit, signal: owner } = lease;
+  const signal = AbortSignal.any([parent.signal, owner]);
+  const recheck = async () => {
+    signal.throwIfAborted();
+    const allowed = await permit();
+    if (!allowed || !parent.check()) throw unavailable();
+  };
+  await recheck();
+  const request = { scope, attachment, checksum, revision };
+  const source = await parent.manifest(request);
+  if (source?.size !== size || source.digest !== checksum) throw unavailable();
+  await recheck();
+  const namespace = namespaceOf(file);
+  const id = byteId(namespace, checksum);
+  const handle = await replica.binary.open({
+    id: `parent-${id}`,
+    namespace,
+    manifest: source,
+    signal,
+  });
+  try {
+    const { downloadBinary } = npm.globalstorage;
+    await downloadBinary(
+      handle,
+      async (index, length, active) => {
+        await recheck();
+        const bytes = await parent.chunk(
+          { ...request, index, digest: checksum },
+          length,
+          active,
+        );
+        await recheck();
+        return bytes;
+      },
+      { signal, concurrency: 1 },
+    );
+    if (isPhoto(file)) {
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for await (const block of handle.read({ signal })) {
+        bytes.set(block, offset);
+        offset += block.length;
+      }
+      if (!db.globalstorage.chat.isProfileJpeg(bytes)) {
+        await handle.abort();
+        throw unavailable();
+      }
+    }
+    await recheck();
+    await replica.binary.publish(
+      handle,
+      {
+        id,
+        entity: BYTE_ENTITY,
+        scope: BYTE_SCOPE,
+        fields: { checksum, hosted: scope },
+        sync: false,
+      },
+      { signal },
+    );
+  } finally {
+    await handle.close();
+  }
+};
+
 ({
-  LIMIT: 256,
+  uploads: new Set(),
+  downloads: new Map(),
 
-  attached() {
-    const { replica, chat } = db.globalstorage;
-    return chat.filesOf(replica);
-  },
-
-  pathOf(checksum) {
-    return node.path.join(db.globalstorage.files, checksum);
-  },
-
-  async exists(checksum) {
-    const path = domain.files.pathOf(checksum);
-    return node.fsp.access(path).then(
-      () => true,
-      () => false,
+  validBytes(record, data) {
+    const { id, scope, deleted } = record;
+    const { checksum, hosted, binary } = data;
+    const namespace = binary?.namespace;
+    return (
+      !deleted &&
+      scope === BYTE_SCOPE &&
+      hasChecksum(checksum) &&
+      typeof hosted === 'string' &&
+      HOSTED.test(hosted) &&
+      (namespace === hosted || namespace === `profile-photo:${hosted}`) &&
+      id === byteId(namespace, checksum) &&
+      binary.digest === checksum &&
+      isSize(binary.size) &&
+      Object.keys(data).length === 3 &&
+      Object.keys(binary).length === 3
     );
   },
 
-  async missing(checksums) {
-    if (!Array.isArray(checksums)) return [];
-    const attached = domain.files.attached();
-    const list = checksums.slice(0, domain.files.LIMIT);
-    const known = list.filter((checksum) => attached.has(checksum));
-    const found = await Promise.all(known.map(domain.files.exists));
-    return known.filter((checksum, index) => !found[index]);
+  async missing(client, args) {
+    const { attachments } = args ?? {};
+    const empty = { missing: [], present: [] };
+    if (!Array.isArray(attachments)) return empty;
+    const principal = await domain.hosting.principal(client);
+    if (!principal?.perms.includes('send-message')) return empty;
+    const signal = attachmentSignal(client, principal);
+    if (signal.aborted) return empty;
+    const own = (record) =>
+      record.data.author === principal.userId &&
+      domain.hosting.writable(principal, record.scope);
+    const missing = [];
+    const present = [];
+    for (const item of attachments.slice(0, LIMIT)) {
+      if (!isId(item?.id)) continue;
+      const file = await attachmentOf(client, item.checksum, item.id, own);
+      if (!file) continue;
+      const exists = await hasBytes(file);
+      const result = exists ? present : missing;
+      result.push(file.id);
+    }
+    return signal.aborted ? empty : { missing, present };
   },
 
-  async *digest(source, hash) {
-    for await (const chunk of source) {
-      hash.update(chunk);
-      yield chunk;
-    }
-  },
-
-  async save(stream, checksum) {
-    const file = domain.files.attached().get(checksum);
-    if (file?.size !== stream.size) {
-      await stream.terminate();
-      throw new Error('File is not attached to any message');
-    }
-    const path = domain.files.pathOf(checksum);
-    const temporary = `${path}.${node.crypto.randomUUID()}`;
-    const hash = node.crypto.createHash('sha256');
-    const source = domain.files.digest(stream, hash);
-    const target = node.fs.createWriteStream(temporary);
+  async save(client, stream, { checksum, attachment }) {
+    const { replica } = db.globalstorage;
+    let transfer = null;
+    let publishing = false;
+    let claimed = false;
+    let staging = false;
+    let handle = null;
+    let signal = null;
+    let cancel = null;
     try {
-      await node.stream.promises.pipeline(source, target);
-      const isSame = hash.digest('hex') === checksum;
-      if (!isSame) throw new Error('File does not match its checksum');
-      await node.fsp.rename(temporary, path);
+      const principal = await domain.hosting.principal(client);
+      if (!principal?.perms.includes('send-message')) {
+        throw new DomainError('auth/denied');
+      }
+      const own = (record) =>
+        record.data.author === principal.userId &&
+        domain.hosting.writable(principal, record.scope);
+      const file = await attachmentOf(client, checksum, attachment, own);
+      if (!file || file.data.size !== stream?.size) {
+        throw new Error('Attachment is unavailable');
+      }
+      signal = attachmentSignal(client, principal);
+      cancel = () => stream.terminate().catch(() => {});
+      signal.addEventListener('abort', cancel, { once: true });
+      signal.throwIfAborted();
+      const permit = async () => {
+        const current = await domain.hosting.principal(client);
+        const writable =
+          current?.sessionId === principal.sessionId &&
+          domain.hosting.writable(current, file.scope);
+        return writable && permitted(client, file, checksum);
+      };
+      const namespace = namespaceOf(file);
+      const id = byteId(namespace, checksum);
+      transfer = `upload-${id}`;
+      const { uploads } = domain.files;
+      if (uploads.has(transfer)) {
+        throw new Error('Attachment upload is in progress');
+      }
+      uploads.add(transfer);
+      claimed = true;
+      const previous = await hasBytes(file);
+      if (!previous) {
+        handle = await replica.binary.open({
+          id: transfer,
+          namespace,
+          signal,
+          size: file.data.size,
+          digest: checksum,
+        });
+        staging = !(await handle.progress()).sealed;
+      }
+      await writeUpload(staging ? handle : null, stream, file, {
+        permit,
+        signal,
+      });
+      const allowed = await permit();
+      if (!allowed) throw new Error('Attachment is unavailable');
+      signal.throwIfAborted();
+      if (previous) return true;
+      publishing = true;
+      await replica.binary.publish(
+        handle,
+        {
+          id,
+          entity: BYTE_ENTITY,
+          scope: BYTE_SCOPE,
+          fields: { checksum, hosted: file.scope },
+          sync: false,
+        },
+        { signal },
+      );
       return true;
     } catch (error) {
-      await node.fsp.rm(temporary, { force: true });
+      await stream?.terminate().catch(() => {});
+      if (staging && !publishing) {
+        await handle.abort().catch(() => {});
+      }
       throw error;
+    } finally {
+      if (cancel) signal.removeEventListener('abort', cancel);
+      if (claimed) domain.files.uploads.delete(transfer);
+      await handle?.close();
     }
   },
 
-  async send(client, checksum, id) {
-    const isAttached = domain.files.attached().has(checksum);
-    if (!isAttached) throw new Error('File is not attached to any message');
-    const path = domain.files.pathOf(checksum);
-    const { size } = await node.fsp.stat(path);
-    const stream = client.createStream(checksum, size, id);
-    const source = node.fs.createReadStream(path);
-    domain.files.write(source, stream).catch(() => stream.terminate());
-    return { id: stream.id, size };
+  async send(client, checksum, id, attachment) {
+    const principal = await domain.hosting.principal(client);
+    if (!principal || !isId(id)) {
+      throw new Error('Attachment is unavailable');
+    }
+    const accept = (record) =>
+      domain['node-peer'].mirrors(record.scope) || stored(record);
+    const file = await attachmentOf(client, checksum, attachment, accept);
+    if (!file) throw new Error('Attachment is unavailable');
+    const { replica } = db.globalstorage;
+    const bytes = byteId(namespaceOf(file), checksum);
+    const permit = async () => {
+      const allowed = await permitted(client, file, checksum);
+      if (!allowed) return false;
+      return domain.auth.principal(client)?.sessionId === principal.sessionId;
+    };
+    const signal = attachmentSignal(client, principal);
+    signal.throwIfAborted();
+    const fromParent = domain['node-peer'].mirrors(file.scope);
+    const findManifest = async (local) => {
+      if (!local) return null;
+      try {
+        const valid = await permit();
+        if (!valid) throw unavailable();
+        return await manifestOf(replica, local, signal);
+      } catch (error) {
+        if (!fromParent || error.message !== MISSING_BINARY) throw error;
+        return null;
+      }
+    };
+    const local = await stored(file);
+    const manifest = await findManifest(local);
+    const range = { offset: 0, length: file.data.size };
+    if (manifest) {
+      return sendBinary(client, id, file, range, { permit, signal });
+    }
+    if (!fromParent) throw new Error('Attachment is unavailable');
+    const prepare = async (signal) => {
+      const previous = await stored(file);
+      const manifest = await findManifest(previous);
+      if (manifest) return;
+      const { downloads } = domain.files;
+      let pending = downloads.get(bytes);
+      if (!pending) {
+        if (downloads.size >= PARENT_DOWNLOADS) throw unavailable();
+        const lease = { permit, signal };
+        pending = fetchParent(file, lease).finally(() =>
+          downloads.delete(bytes),
+        );
+        downloads.set(bytes, pending);
+      }
+      await pending;
+    };
+    return sendBinary(client, id, file, range, { permit, prepare, signal });
   },
 
-  async write(source, stream) {
-    for await (const chunk of source) {
-      if (!stream.write(chunk)) await stream.toPromise('drain');
+  async peerManifest(client, args) {
+    try {
+      const { manifest } = await peerAttachment(client, args);
+      return { manifest };
+    } catch {
+      return unavailable();
     }
-    stream.end();
+  },
+
+  async peerChunk(client, args) {
+    const { stream, index, digest } = args ?? {};
+    if (!isId(stream) || !Number.isSafeInteger(index) || index < 0) {
+      return unavailable();
+    }
+    try {
+      const lease = await peerAttachment(client, args);
+      const { manifest, file, session } = lease;
+      if (
+        digest !== manifest.digest ||
+        index >= manifest.chunks.length ||
+        session.fileStreams >= PEER_STREAMS
+      ) {
+        return unavailable();
+      }
+      const offset = index * manifest.chunkSize;
+      const length = Math.min(manifest.chunkSize, manifest.size - offset);
+      const release = () => session.fileStreams--;
+      session.fileStreams++;
+      try {
+        const range = { offset, length };
+        return sendBinary(client, stream, file, range, { ...lease, release });
+      } catch (error) {
+        release();
+        throw error;
+      }
+    } catch {
+      return unavailable();
+    }
   },
 });

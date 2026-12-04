@@ -520,7 +520,7 @@ class Menu {
     row.setAttribute('role', 'group');
     row.setAttribute('aria-label', 'Reactions');
     const buttons = reactions();
-    const columns = columnsOf(buttons.length);
+    const columns = Math.min(6, columnsOf(buttons.length));
     row.style.setProperty('--columns', `${columns}`);
     this.#columns.set(row, columns);
     for (const button of buttons) {

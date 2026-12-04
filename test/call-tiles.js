@@ -244,12 +244,24 @@ test(
       ),
       true,
     );
+    const menu = await run(
+      left,
+      `const button = document.querySelector('#call-view [data-action="more"]');
+    const controls = app.callStage.controls;
+    button.click();
+    return { open: controls.menu.isOpen, target: controls.menu.target,
+      items: [...controls.element.querySelectorAll('[data-action]')].map(
+        (item) => item.dataset.action) };`,
+    );
+    assert.ok(
+      menu.open && menu.items.includes('stats-overlay'),
+      JSON.stringify({ menu, errors: browser.errors }),
+    );
     await run(
       left,
-      `document.querySelector('#call-view [data-action="more"]').click();
-    document.querySelector(
-      '.call-bar-menu [data-action="stats-overlay"]').click();
-    app.callStage.controls.menu.close();`,
+      `const controls = app.callStage.controls;
+    controls.element.querySelector('[data-action="stats-overlay"]').click();
+    controls.menu.close();`,
     );
     await run(
       left,

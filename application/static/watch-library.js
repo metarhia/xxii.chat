@@ -1,16 +1,17 @@
-import { readMap, writeMap, button, element } from './view.js';
+import { button, element } from './view.js';
 import { readShare, shareUrlOf, cachedVideoDetails } from './video-pieces.js';
+import './video-preview.js';
 import { timeText } from './recording-files.js';
 import { openCollection } from './collection-dialog.js';
 import { filteredCollection } from './collections-screen.js';
 import { createIcon } from './icons.js';
+import { LATER_NAME as LATER, listIdOf } from './personal-merge.js';
 
-const HISTORY = 'xxii:video-history';
-const PLAYLISTS = 'xxii:video-playlists';
-const MAX_HISTORY = 100;
+const HISTORY = 'video-history';
+const PLAYLISTS = 'video-playlists';
+const ITEMS = 'playlist-items';
 const MAX_LISTS = 30;
 const MAX_ENTRIES = 100;
-const LATER = 'Watch Later';
 
 const videoOf = (share, name) => ({
   room: share.room,
@@ -18,28 +19,29 @@ const videoOf = (share, name) => ({
   name,
 });
 
-const write = (key, items) => {
-  if (!writeMap(key, items)) throw new Error('Could not save this video list.');
+const playlists = (hub) =>
+  new Map(hub.read(PLAYLISTS).map((list) => [list.name, list]));
+
+const entriesOf = (hub, name) => playlists(hub).get(name)?.entries ?? [];
+
+const write = (hub, category, action) => {
+  if (hub.mode() !== 'replica') {
+    throw new Error('Your watch library is unavailable.');
+  }
+  return hub.act(category, action);
 };
 
-const historyOf = (share) => readMap(HISTORY).get(share.id);
+const historyOf = (hub, share) =>
+  hub.read(HISTORY).find(({ id }) => id === share.id);
 
-const rememberPosition = (share, name, time, duration) => {
-  const items = readMap(HISTORY);
+const rememberPosition = async (hub, share, name, time, duration) => {
   const position = Math.max(0, time);
   const margin = Math.min(2, duration * 0.02);
   const done = Number.isFinite(duration) && position >= duration - margin;
   if (position < 1 && !done) return;
-  items.delete(share.id);
-  if (!done) items.set(share.id, { ...videoOf(share, name), time: position });
-  while (items.size > MAX_HISTORY) items.delete(items.keys().next().value);
-  write(HISTORY, items);
-};
-
-const playlists = () => {
-  const lists = readMap(PLAYLISTS);
-  if (!lists.has(LATER)) lists.set(LATER, []);
-  return lists;
+  if (done && !historyOf(hub, share)) return;
+  const item = { ...videoOf(share, name), time: position };
+  await write(hub, HISTORY, { type: done ? 'forget' : 'progress', item });
 };
 
 const namedList = (name, lists) => {
@@ -52,32 +54,35 @@ const namedList = (name, lists) => {
   return label;
 };
 
-const inList = (name, id) =>
-  playlists()
-    .get(name)
-    ?.some((entry) => entry.id === id) ?? false;
+const inList = (hub, name, id) =>
+  entriesOf(hub, name).some(({ vid }) => vid === id);
 
-const toggleVideo = (name, item) => {
-  const lists = playlists();
-  const entries = lists.get(name) ?? [];
-  const has = entries.some(({ id }) => item.id === id);
-  if (!has && entries.length >= MAX_ENTRIES) {
-    throw new Error('This playlist is full.');
+const toggleVideo = async (hub, name, item) => {
+  const list = playlists(hub).get(name);
+  const id = list?.id ?? listIdOf(name);
+  const entries = list?.entries ?? [];
+  const entry = entries.find(({ vid }) => item.id === vid);
+  if (entry) {
+    await write(hub, ITEMS, { type: 'remove', list: id, id: entry.id });
+    return false;
   }
-  lists.set(
-    name,
-    has ? entries.filter(({ id }) => item.id !== id) : [...entries, item],
-  );
-  write(PLAYLISTS, lists);
-  return !has;
+  if (entries.length >= MAX_ENTRIES) throw new Error('This playlist is full.');
+  if (!list && name !== LATER) {
+    const scope = hub.scope();
+    await write(hub, PLAYLISTS, { type: 'create', name, id });
+    if (hub.scope() !== scope) throw new Error('Your account changed.');
+  }
+  await write(hub, ITEMS, { type: 'add', list: id, video: item });
+  return true;
 };
 
-const addToPlaylist = (share, name, saved) => {
+const addToPlaylist = (hub, share, name, saved) => {
   const item = videoOf(share, name);
+  const scope = hub.scope();
   openCollection('Add to playlist', (body, close) => {
     const select = element('select');
     select.setAttribute('aria-label', 'Playlist');
-    for (const name of playlists().keys()) {
+    for (const name of playlists(hub).keys()) {
       select.append(element('option', '', name));
     }
     const input = element('input');
@@ -86,27 +91,31 @@ const addToPlaylist = (share, name, saved) => {
     input.maxLength = 70;
     const status = element('p', 'muted');
     status.setAttribute('role', 'status');
-    const add = button('Save to playlist', () => {
+    const add = button('Save to playlist', async () => {
+      add.disabled = true;
       try {
-        const lists = playlists();
+        if (hub.scope() !== scope) throw new Error('Your account changed.');
+        const lists = playlists(hub);
         const label = input.value.trim()
           ? namedList(input.value, lists)
           : select.value;
-        if (lists.has(label) && inList(label, item.id)) {
+        if (lists.has(label) && inList(hub, label, item.id)) {
           throw new Error('This video is already in that playlist.');
         }
-        toggleVideo(label, item);
+        await toggleVideo(hub, label, item);
         close();
         saved(label);
       } catch (error) {
         status.textContent = error.message;
+      } finally {
+        add.disabled = false;
       }
     });
     body.append(select, input, status, add);
   });
 };
 
-const renderWatchLibrary = (body, mode) => {
+const renderWatchLibrary = (hub, body, mode) => {
   const status = element('p', 'collection-status');
   status.setAttribute('role', 'status');
   const actions = element('div', 'collection-toolbar collections-playlists');
@@ -114,19 +123,25 @@ const renderWatchLibrary = (body, mode) => {
   playlist.setAttribute('aria-label', 'Playlist');
   let current = LATER;
   let paint = () => {};
+  const scope = hub.scope();
   const details = new Map();
   const refresh = () => {
     if (mode === 'Playlists') {
       playlist.replaceChildren(
-        ...[...playlists().keys()].map((name) => element('option', '', name)),
+        ...[...playlists(hub).keys()].map((name) =>
+          element('option', '', name),
+        ),
       );
       playlist.value = current;
     }
     paint();
   };
-  const safely = (run) => {
+  const safely = async (run) => {
     try {
-      run();
+      if (scope && hub.scope() !== scope) {
+        throw new Error('Your account changed.');
+      }
+      await run();
       status.textContent = '';
       refresh();
     } catch (error) {
@@ -136,11 +151,12 @@ const renderWatchLibrary = (body, mode) => {
   const rows = () => {
     const items =
       mode === 'Continue Watching'
-        ? [...readMap(HISTORY).values()].reverse()
-        : playlists().get(current) || [];
+        ? hub.read(HISTORY)
+        : entriesOf(hub, current).map(({ video }) => video);
     return items.flatMap((item, index) => {
       const { room, id, name, time } = item;
-      if (!readShare(`#${room}.${id}`)) return [];
+      const share = `${room}.${id}`;
+      if (!readShare(`#${share}`)) return [];
       const resume = Number.isFinite(time) ? timeText(time * 1000) : '';
       const text = resume ? `${name} · Resume at ${resume}` : name;
       const row = element('li', 'collection-video');
@@ -156,19 +172,20 @@ const renderWatchLibrary = (body, mode) => {
         caption.append(element('span', 'collection-entry-meta', position));
       }
       link.append(thumbnail, caption);
-      if (!details.has(id)) {
+      if (!details.has(share)) {
         details.set(
-          id,
-          cachedVideoDetails(id).catch(() => null),
+          share,
+          cachedVideoDetails(id, room).catch(() => null),
         );
       }
-      details.get(id).then((details) => {
+      details.get(share).then((details) => {
+        if (!thumbnail.isConnected || (scope && hub.scope() !== scope)) return;
         if (details?.poster) {
-          const image = element('img');
-          image.src = details.poster;
-          image.alt = '';
-          image.loading = 'lazy';
-          thumbnail.replaceChildren(image);
+          const preview = element('xxii-video-preview');
+          preview.dataset.share = share;
+          preview.dataset.offline = '';
+          preview.append(...thumbnail.childNodes);
+          thumbnail.replaceChildren(preview);
         }
         if (resume && details?.duration > 0) {
           const progress = element('progress');
@@ -179,23 +196,26 @@ const renderWatchLibrary = (body, mode) => {
         }
       });
       const move = (offset) =>
-        safely(() => {
-          const lists = playlists();
-          const entries = lists.get(current);
-          const from = entries.findIndex((entry) => entry.id === id);
+        safely(async () => {
+          const list = playlists(hub).get(current);
+          if (!list) return;
+          const from = list.entries.findIndex(({ vid }) => vid === id);
           const to = from + offset;
-          if (from < 0 || to < 0 || to >= entries.length) return;
-          [entries[from], entries[to]] = [entries[to], entries[from]];
-          write(PLAYLISTS, lists);
+          if (from < 0 || to < 0 || to >= list.entries.length) return;
+          await write(hub, ITEMS, {
+            type: 'move',
+            list: list.id,
+            id: list.entries[from].id,
+            index: to,
+          });
         });
       const remove = button('Remove', () =>
-        safely(() => {
+        safely(async () => {
           if (mode !== 'Continue Watching') {
-            return void toggleVideo(current, item);
+            await toggleVideo(hub, current, item);
+          } else {
+            await write(hub, HISTORY, { type: 'forget', item });
           }
-          const history = readMap(HISTORY);
-          history.delete(id);
-          write(HISTORY, history);
         }),
       );
       const tools = element('div', 'collection-video-actions');
@@ -232,10 +252,10 @@ const renderWatchLibrary = (body, mode) => {
       ) {
         return;
       }
-      safely(() => {
-        const lists = playlists();
-        lists.delete(current);
-        write(PLAYLISTS, lists);
+      safely(async () => {
+        const list = playlists(hub).get(current);
+        if (!list) return;
+        await write(hub, PLAYLISTS, { type: 'delete', id: list.id });
         current = LATER;
         remove.disabled = true;
       });
@@ -247,11 +267,9 @@ const renderWatchLibrary = (body, mode) => {
     };
     remove.disabled = true;
     const create = button('Create', () =>
-      safely(() => {
-        const lists = playlists();
-        const label = namedList(input.value, lists);
-        lists.set(label, []);
-        write(PLAYLISTS, lists);
+      safely(async () => {
+        const label = namedList(input.value, playlists(hub));
+        await write(hub, PLAYLISTS, { type: 'create', name: label });
         current = label;
         input.value = '';
         remove.disabled = false;
@@ -260,6 +278,8 @@ const renderWatchLibrary = (body, mode) => {
     actions.append(playlist, remove, input, create);
   }
   refresh();
+  const category = mode === 'Continue Watching' ? HISTORY : PLAYLISTS;
+  return hub.subscribe(category, refresh);
 };
 
 export {

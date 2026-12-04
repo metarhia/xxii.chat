@@ -7,7 +7,7 @@ const harness = require('./harness.js');
 
 const { ORIGIN, MEDIA_FLAGS, launch, startCallServer } = harness;
 const READY = `document.readyState === 'complete' && app.connected &&
-  app.mesh.peers.has(app.peerId) && navigator.serviceWorker.controller`;
+  app.mesh.peers.has(app.deviceId) && navigator.serviceWorker.controller`;
 const LIBRARY = '.recordings-list .recording-item';
 const CONTROL = '.call-controls';
 const MENU = '.call-bar-menu';
@@ -40,7 +40,7 @@ test(
     });
     await browser.request('Runtime.enable', {}, sessionId);
     await browser.request('Page.enable', {}, sessionId);
-    const source = 'localStorage.setItem("xxii:nick", "alex");';
+    const source = 'globalThis.__xxiiTestNick = "alex";';
     const init = { source };
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',
@@ -49,8 +49,11 @@ test(
     );
     await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
     await browser.request('Page.bringToFront', {}, sessionId);
+    await harness.untilLoaded(browser, sessionId);
     const run = (body) => harness.run(browser, sessionId, body);
     const wait = (body) => harness.wait(browser, sessionId, body);
+    const inspect = (body) =>
+      browser.evaluate(sessionId, `(() => {${body}})()`);
     const click = (selector) =>
       run(`document.querySelector('${selector}').click();`);
     await wait(`return ${READY};`);
@@ -88,30 +91,29 @@ test(
       const isVisible = panel?.getClientRects().length > 0;
       return isVisible && badge === 'recording';
     `);
-    const card = await run(`
+    const card = await inspect(`
       const row = document.querySelector('${LIBRARY}');
       const style = getComputedStyle(row);
-      return { border: style.borderWidth, background: style.backgroundColor };
-    `);
-    assert.equal(card.border, '0px');
-    assert.notEqual(card.background, 'rgba(0, 0, 0, 0)');
-    const activeButtons = await run(`
-      const row = document.querySelector('${LIBRARY}');
       const actions = row.querySelector('.recording-actions');
       const buttons = Array.from(
         actions.querySelectorAll('button:not([hidden])'),
         (button) => [button.className.split(' ')[0], button.disabled],
       );
-      return { buttons, download: actions.querySelector('a').hidden };
+      return {
+        border: style.borderWidth,
+        background: style.backgroundColor,
+        buttons,
+        download: actions.querySelector('a').hidden,
+      };
     `);
-    assert.deepEqual(activeButtons, {
-      buttons: [
-        ['recording-play', true],
-        ['recording-delete', true],
-        ['recording-more', false],
-      ],
-      download: true,
-    });
+    assert.equal(card.border, '0px');
+    assert.notEqual(card.background, 'rgba(0, 0, 0, 0)');
+    assert.deepEqual(card.buttons, [
+      ['recording-play', true],
+      ['recording-delete', true],
+      ['recording-more', false],
+    ]);
+    assert.equal(card.download, true);
 
     assert.equal(
       await run(`return app.callStage.mode === 'mini' &&
@@ -121,14 +123,31 @@ test(
       true,
     );
     await wait(`return app.callStage.recording.recorder.activeMs >= 3500;`);
-    await run(`app.callStage.recording.toggle(); return true;`);
+    const stopped = await run(`
+      const recording = app.callStage.recording;
+      const meta = await recording.toggle();
+      return { meta, notice: recording.notice };
+    `);
+    assert.equal(stopped.meta?.state, 'done', stopped.notice);
+    const poster = await run(`
+      const response = await fetch(${JSON.stringify(stopped.meta.posterUrl)}, {
+        method: 'HEAD',
+      });
+      return { status: response.status,
+        type: response.headers.get('Content-Type') };
+    `);
+    assert.deepEqual(poster, { status: 200, type: 'image/jpeg' });
     await wait(`
       const row = document.querySelector('${LIBRARY}');
-      const hasPoster = row?.querySelector('img')?.naturalWidth > 0;
-      const capacity = document.querySelector('.recordings-storage');
-      return row?.querySelector('.recording-state').hidden && hasPoster &&
-        !row.querySelector('.recording-play').disabled &&
-        capacity.textContent.startsWith('Browser storage');
+      return row?.querySelector('.recording-state').hidden &&
+        !row.querySelector('.recording-play').disabled;
+    `);
+    await wait(`
+      return document.querySelector('${LIBRARY} img')?.naturalWidth > 0;
+    `);
+    await wait(`
+      return document.querySelector('.recordings-storage').textContent
+        .startsWith('Browser storage');
     `);
     const listed = await run(`
       const row = document.querySelector('${LIBRARY}');
@@ -260,15 +279,10 @@ test(
     await wait(`return document.querySelector('.recordings-status').textContent
       === 'No recordings yet.';`);
     const exists = await run(`
-      const root = await navigator.storage.getDirectory();
-      const recordings = await root.getDirectoryHandle('recordings');
-      try {
-        await recordings.getDirectoryHandle(${JSON.stringify(listed.id)});
-        return true;
-      } catch (error) {
-        if (error.name !== 'NotFoundError') throw error;
-        return false;
-      }
+      const recording = ${JSON.stringify(listed.id)};
+      const meta = await app.api.recordingstore.meta({ recording });
+      const poster = await fetch('/recordings/' + recording + '/poster.jpg');
+      return Boolean(meta) || poster.ok;
     `);
     assert.equal(exists, false);
     assert.deepEqual(browser.errors, []);

@@ -1,4 +1,4 @@
-import { avatarOf } from './avatar.js';
+import { createIcon } from './icons.js';
 import { paintAvatar } from './profile-row.js';
 import {
   mountCallFields,
@@ -8,53 +8,34 @@ import {
 import { emit } from './view.js';
 
 const markup = `
-<h3 class="settings-group">YOU</h3>
-<div class="row">
-  <span
-    id="profile-preview"
-    class="profile-avatar large"
-    aria-hidden="true"
-    >?</span
-  >
-  <span class="row-text">
-    <span class="row-label">Profile photo</span>
-    <span
-      id="profile-photo-status"
-      class="row-note"
-      role="status"
-    ></span>
-  </span>
-  <span class="row-field profile-photo-actions">
-    <input
-      id="profile-photo-input"
-      type="file"
-      accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
-      hidden
-    />
-    <button
-      id="profile-photo-choose"
-      class="link-btn"
-      type="button"
-    >
-      choose photo
-    </button>
-    <button
-      id="profile-photo-remove"
-      class="link-btn"
-      type="button"
-      aria-label="Remove profile photo"
-      hidden
-    >
-      remove
-    </button>
-  </span>
+<section class="profile-section" aria-labelledby="profile-account-heading">
+<h3 id="profile-account-heading" class="settings-group">Your profile</h3>
+<div class="profile-card">
+<div class="profile-photo">
+  <div class="profile-photo-frame">
+    <span id="profile-preview" class="profile-avatar"
+      aria-hidden="true">?</span>
+    <div class="profile-photo-actions">
+      <button id="profile-photo-choose" class="icon-btn" type="button"
+        title="Choose photo" aria-label="Choose profile photo" disabled>
+      </button>
+      <button id="profile-photo-remove" class="icon-btn" type="button"
+        title="Remove photo" aria-label="Remove profile photo" disabled>
+      </button>
+    </div>
+  </div>
+  <input
+    id="profile-photo-input"
+    type="file"
+    accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+    hidden
+  />
+  <p id="profile-photo-status" class="row-note" role="status"></p>
 </div>
+<div class="profile-card-fields">
 <label class="row">
   <span class="row-text">
-    <span class="row-label">Nick</span>
-    <span class="row-note"
-      >Others see <b>guest</b> while it is empty</span
-    >
+    <span class="row-label">Nickname</span>
   </span>
   <span class="row-field">
     <span class="saved" role="status"></span>
@@ -68,29 +49,65 @@ const markup = `
   </span>
 </label>
 <div class="settings-rows" data-group="profile"></div>
+</div>
+</div>
 <div class="row">
   <span class="row-text">
-    <span class="row-label">Peer id</span>
-    <span class="row-note"
-      >Each browser profile is its own peer</span
-    >
+    <span class="row-label">Person ID</span>
   </span>
   <span class="row-field">
-    <code id="peer-id"></code>
-    <button id="peer-copy" class="link-btn" type="button">
-      copy
+    <code id="person-id" class="id-preview"></code>
+    <button id="person-copy" class="link-btn" type="button"
+      aria-label="Copy full Person ID" disabled>
+      Copy
     </button>
   </span>
 </div>
+</section>
+<section class="profile-section" aria-labelledby="profile-device-heading">
+<h3 id="profile-device-heading" class="settings-group">This device</h3>
+<form id="device-name-form" class="row">
+  <div class="row-text">
+    <label class="row-label" for="device-name-input">Device name</label>
+    <span id="device-name-status" class="row-note" role="status"></span>
+  </div>
+  <input id="device-name-input" type="text" maxlength="32"
+    autocomplete="off" placeholder="Default device name" disabled />
+</form>
+<div class="row">
+  <span class="row-text">
+    <span class="row-label">Device ID</span>
+  </span>
+  <span class="row-field">
+    <code id="device-id" class="id-preview"></code>
+    <button id="device-copy" class="link-btn" type="button"
+      aria-label="Copy full Device ID" disabled>Copy</button>
+  </span>
+</div>
+</section>
+<xxii-settings-devices hidden></xxii-settings-devices>
 `;
 
-const PEER_LENGTH = 8;
 const SAVED_MS = 1000;
+const DEVICE_SAVE_MS = 500;
+
+const paintId = (node, value) => {
+  node.textContent = value;
+  node.title = value;
+};
 
 class SettingsProfile extends globalThis.HTMLElement {
+  savePhoto = null;
+  renameDevice = null;
   #parts = null;
   #connection = null;
   #timers = new Map();
+  #photoReady = false;
+  #hasPhoto = false;
+  #photoBusy = false;
+  #namedDevice = null;
+  #savingDevice = false;
+  #deviceSaveTimer = null;
 
   connectedCallback() {
     if (this.#connection) return;
@@ -107,8 +124,17 @@ class SettingsProfile extends globalThis.HTMLElement {
       this.#parts = Object.fromEntries(
         keys.map((key) => [key, this.querySelector(`#profile-${key}`)]),
       );
+      const doc = this.ownerDocument;
+      this.#parts['photo-choose'].append(createIcon('edit', doc));
+      this.#parts['photo-remove'].append(createIcon('delete', doc));
       this.#parts.nick = this.querySelector('#username-input');
-      this.#parts.peer = this.querySelector('#peer-id');
+      this.#parts.personId = this.querySelector('#person-id');
+      this.#parts.copyPerson = this.querySelector('#person-copy');
+      this.#parts.device = this.querySelector('#device-id');
+      this.#parts.copyDevice = this.querySelector('#device-copy');
+      for (const part of ['name-form', 'name-input', 'name-status']) {
+        this.#parts[part] = this.querySelector(`#device-${part}`);
+      }
     }
     this.#connection = new AbortController();
     const { signal } = this.#connection;
@@ -121,7 +147,16 @@ class SettingsProfile extends globalThis.HTMLElement {
       },
       { signal },
     );
-    file.addEventListener('change', () => this.#choosePhoto(signal), {
+    file.addEventListener('change', this.#choosePhoto, { signal });
+    this.#parts['name-form'].addEventListener(
+      'submit',
+      (event) => {
+        event.preventDefault();
+        this.#saveDevice();
+      },
+      { signal },
+    );
+    this.#parts['name-input'].addEventListener('input', this.#editDevice, {
       signal,
     });
     this.addEventListener('change', this.#change, { signal });
@@ -136,6 +171,7 @@ class SettingsProfile extends globalThis.HTMLElement {
       saved.textContent = '';
     }
     this.#timers.clear();
+    clearTimeout(this.#deviceSaveTimer);
   }
 
   #saveNick() {
@@ -143,6 +179,7 @@ class SettingsProfile extends globalThis.HTMLElement {
   }
 
   #change = ({ target }) => {
+    if (target === this.#parts['name-input']) return void this.#saveDevice();
     if (target === this.#parts.nick) this.#saveNick();
     else callFieldChange(this, target);
     if (target.type !== 'text') return;
@@ -159,49 +196,102 @@ class SettingsProfile extends globalThis.HTMLElement {
 
   #click = ({ target }) => {
     const id = target.closest('button')?.id;
-    if (id === 'peer-copy') emit(this, 'xxii-settings-copy-peer');
+    if (id === 'person-copy') emit(this, 'xxii-settings-copy-person');
+    if (id === 'device-copy') emit(this, 'xxii-settings-copy-device');
     if (id === 'profile-photo-choose') this.#parts['photo-input'].click();
     if (id === 'profile-photo-remove') {
-      if (this.#savePhoto('', 'Profile photo removed.')) {
+      this.#changePhoto(null).then((saved) => {
+        if (!saved) return;
         this.#parts['photo-choose'].focus();
-      }
+      });
     }
   };
 
-  #savePhoto(photo, message) {
-    const saved = emit(this, 'xxii-settings-avatar', photo, true);
-    this.#parts['photo-status'].textContent = saved
-      ? message
-      : 'Could not save your profile photo in this browser.';
-    return saved;
+  #paintPhotoControls() {
+    const disabled = !this.#photoReady || this.#photoBusy;
+    this.#parts['photo-choose'].disabled = disabled;
+    this.#parts['photo-remove'].disabled = disabled || !this.#hasPhoto;
   }
 
-  async #choosePhoto(signal) {
-    const {
-      'photo-input': file,
-      'photo-status': status,
-      'photo-choose': choose,
-      'photo-remove': remove,
-    } = this.#parts;
-    const photo = file.files[0];
-    file.value = '';
-    if (!photo || choose.disabled) return;
-    choose.disabled = remove.disabled = true;
-    status.textContent = 'Preparing photo…';
+  async #changePhoto(file) {
+    const { 'photo-status': status } = this.#parts;
+    const { signal } = this.#connection;
+    if (!this.#photoReady || this.#photoBusy || !this.savePhoto) return false;
+    this.#photoBusy = true;
+    this.#paintPhotoControls();
+    status.textContent = file ? 'Preparing photo…' : 'Removing photo…';
     try {
-      const avatar = await avatarOf(photo);
-      if (!signal.aborted) this.#savePhoto(avatar, 'Profile photo saved.');
+      await this.savePhoto(file, signal);
+      if (signal.aborted) return false;
+      status.textContent = '';
+      return true;
     } catch (error) {
       if (!signal.aborted) status.textContent = error.message;
+      return false;
     } finally {
-      choose.disabled = remove.disabled = false;
+      this.#photoBusy = false;
+      this.#paintPhotoControls();
       if (signal.aborted) status.textContent = '';
     }
   }
 
+  #choosePhoto = () => {
+    const field = this.#parts['photo-input'];
+    const file = field.files[0];
+    field.value = '';
+    if (file) this.#changePhoto(file);
+  };
+
   get nick() {
     return this.#parts.nick.value;
   }
+
+  paintDeviceName(device) {
+    const previous = this.#namedDevice;
+    const field = this.#parts['name-input'];
+    if (device?.deviceId !== previous?.deviceId) {
+      clearTimeout(this.#deviceSaveTimer);
+      this.#parts['name-status'].textContent = '';
+      field.value = device?.label ?? '';
+    } else if (!this.#savingDevice && field.value === previous?.label) {
+      field.value = device.label;
+    }
+    this.#namedDevice = device;
+    field.disabled = !device?.actions.rename;
+  }
+
+  #editDevice = () => {
+    this.#parts['name-status'].textContent = '';
+    clearTimeout(this.#deviceSaveTimer);
+    this.#deviceSaveTimer = setTimeout(this.#saveDevice, DEVICE_SAVE_MS);
+  };
+
+  #saveDevice = async () => {
+    clearTimeout(this.#deviceSaveTimer);
+    const { 'name-input': field, 'name-status': status } = this.#parts;
+    const device = this.#namedDevice;
+    if (this.#savingDevice || field.disabled || !this.renameDevice) return;
+    const value = field.value;
+    const name = value.trim();
+    if (name ? name === device.label : !device.isRenamed) return;
+    this.#savingDevice = true;
+    status.textContent = '';
+    try {
+      await this.renameDevice(device.deviceId, name);
+      if (this.#namedDevice?.deviceId !== device.deviceId) return;
+      if (field.value === value) field.value = name || device.name;
+    } catch {
+      if (
+        this.#namedDevice?.deviceId === device.deviceId &&
+        field.value === value
+      ) {
+        status.textContent = 'Could not save the device name.';
+      }
+    } finally {
+      this.#savingDevice = false;
+      if (this.#connection && field.value !== value) this.#saveDevice();
+    }
+  };
 
   set nick(value) {
     this.#parts.nick.value = value;
@@ -215,10 +305,22 @@ class SettingsProfile extends globalThis.HTMLElement {
     syncFields(this, settings);
   }
 
-  paint({ nick = '', photo = '', peer = '' }) {
-    paintAvatar(this.#parts.preview, photo, nick.trim(), peer);
-    this.#parts['photo-remove'].hidden = !photo;
-    this.#parts.peer.textContent = peer.slice(0, PEER_LENGTH);
+  paint({
+    nick = '',
+    photo = '',
+    hasPhoto = false,
+    personId = '',
+    device = '',
+    photoReady,
+  }) {
+    paintAvatar(this.#parts.preview, photo, nick.trim(), personId);
+    this.#hasPhoto = hasPhoto;
+    this.#photoReady = photoReady === true;
+    this.#paintPhotoControls();
+    paintId(this.#parts.personId, personId);
+    paintId(this.#parts.device, device);
+    this.#parts.copyPerson.disabled = !personId;
+    this.#parts.copyDevice.disabled = !device;
   }
 }
 

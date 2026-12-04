@@ -1,6 +1,10 @@
 async () => {
-  const { replica, service } = db.globalstorage;
+  const { replica, service, parent } = db.globalstorage;
   if (!replica) return;
-  service.close();
-  await replica.save();
+  try {
+    parent?.close();
+    service.close();
+  } finally {
+    await replica.close();
+  }
 };

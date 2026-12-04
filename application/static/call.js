@@ -569,7 +569,18 @@ class CallSession extends Emitter {
     const resume = input.resume;
     const host = input.host;
     const started = input.started;
-    return { call, endpoint, nick, token, resume, chat, host, started };
+    const handoff = input.handoff;
+    return {
+      call,
+      endpoint,
+      nick,
+      token,
+      resume,
+      chat,
+      host,
+      started,
+      handoff,
+    };
   }
 
   #joined(result) {

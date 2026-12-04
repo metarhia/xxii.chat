@@ -10,11 +10,9 @@ const harness = require('./harness.js');
 
 const { ORIGIN, launch, startCallServer } = harness;
 const SELECTOR = '.recording-item[data-id=fixture]';
-const SECOND = '.recording-item[data-id=second]';
 const NAME = 'xxii !Київ _ R&D 2026-11-19 14-05.webm';
 const BYTES = [3, 17, 255, 13, 0, 34];
 const OTHER = [93, 11, 8];
-const OCCUPIED = [81, 82, 83];
 
 const realClick = async (browser, session, selector) => {
   const point = await harness.run(
@@ -57,56 +55,39 @@ const checkDownload = async (t, browser, click) => {
 };
 
 const fixture = `
+  const { RecordingWriter } = await import('/recorder.js');
   const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings', {
-    create: true,
-  });
-  const folder = await root.getDirectoryHandle('exported', { create: true });
-  const write = async (dir, name, contents) => {
-    const handle = await dir.getFileHandle(name, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(contents);
-    await writable.close();
-    return handle;
-  };
-  const exportFile = await write(root, 'picked.webm', Uint8Array.of(91));
-  const existing = Uint8Array.from(${JSON.stringify(OCCUPIED)});
-  await write(folder, ${JSON.stringify(NAME)}, existing);
+  const exportFile = await root.getFileHandle('picked.webm', { create: true });
+  const writable = await exportFile.createWritable();
+  await writable.write(Uint8Array.of(91));
+  await writable.close();
   const variants = [
     ['fixture', 'done', ${JSON.stringify(BYTES)}],
     ['second', 'interrupted', ${JSON.stringify(OTHER)}],
     ['paused', 'paused', []],
   ];
-  for (const variant of variants) {
-    const id = variant[0];
-    const state = variant[1];
-    const bytes = variant[2];
-    const dir = await recordings.getDirectoryHandle(id, { create: true });
-    const started = new Date(2026, 10, 19, 14, 5).getTime();
-    const meta = { chatName: '!Київ / R&D', state, started, extension: 'webm' };
-    await write(dir, 'meta.json', JSON.stringify(meta));
-    await write(dir, 'program.webm', Uint8Array.from(bytes));
+  const started = new Date(2026, 10, 19, 14, 5).getTime();
+  const writer = new RecordingWriter();
+  try {
+    for (const [id, state, bytes] of variants) {
+      const meta = {
+        title: '', chatName: '!Київ / R&D', started, extension: 'webm',
+        mime: 'video/webm', imported: true,
+      };
+      await writer.open(id, meta);
+      if (bytes.length) await writer.write(id, Uint8Array.from(bytes), 1000);
+      if (state === 'paused') await writer.pause(id);
+      else if (state === 'interrupted') await writer.abort(id, 1000);
+      else await writer.close(id, 1000);
+    }
+  } finally {
+    writer.stop();
   }
-  window.exportTest = { exportFile, picks: [], permissions: [] };
+  window.exportTest = { exportFile, picks: [] };
   window.showSaveFilePicker = async (options) => {
     const active = navigator.userActivation.isActive;
     exportTest.picks.push({ options, active });
     return exportFile;
-  };
-  window.showDirectoryPicker = async (options) => {
-    const active = navigator.userActivation.isActive;
-    exportTest.folderPicker = { options, active };
-    return folder;
-  };
-  FileSystemDirectoryHandle.prototype.queryPermission = async (options) => {
-    exportTest.permissions.push({ query: options.mode });
-    return 'prompt';
-  };
-  FileSystemDirectoryHandle.prototype.requestPermission = async (options) => {
-    exportTest.permissions.push({
-      request: options.mode, active: navigator.userActivation.isActive,
-    });
-    return 'granted';
   };
 `;
 
@@ -133,7 +114,8 @@ test('scenario 18: export recordings through the library', async (t) => {
     await activate(`.recording-menu [data-action=${action}]`);
   };
   await wait(`return document.readyState === 'complete' &&
-    app.recordings && navigator.serviceWorker.controller;`);
+    app.recordings && app.userId && app.api?.recordingstore &&
+    navigator.serviceWorker.controller;`);
   await run(fixture);
   await click('#recordings-btn');
   await wait(`
@@ -188,60 +170,7 @@ test('scenario 18: export recordings through the library', async (t) => {
     assert.deepEqual(result.bytes, BYTES);
   });
 
-  await t.test('folder saves preserve and disambiguate filenames', async () => {
-    await click('#recordings-close');
-    await run(`app.openSettings('recordings'); return true;`);
-    await activate('.record-folder');
-    await wait(`return document.querySelector('.record-folder').textContent
-      === 'folder: exported';`);
-    assert.deepEqual(await run('return exportTest.folderPicker;'), {
-      options: { mode: 'readwrite', id: 'xxii-recordings', startIn: 'videos' },
-      active: true,
-    });
-    await run('app.closeSettings(); return true;');
-    await click('#recordings-btn');
-    await wait(
-      `return !!document.querySelector('${SELECTOR} .recording-more');`,
-    );
-    await choose(SELECTOR, 'save-folder');
-    await choose(SECOND, 'save-folder');
-    await wait(`
-      const bars = document.querySelectorAll(
-        '${SELECTOR} progress, ${SECOND} progress',
-      );
-      return [...bars].every((bar) => !bar.hidden && bar.value === 100);
-    `);
-    const result = await run(`
-      const root = await navigator.storage.getDirectory();
-      const folder = await root.getDirectoryHandle('exported');
-      const files = {};
-      for await (const entry of folder.entries()) {
-        const name = entry[0];
-        const handle = entry[1];
-        const file = await handle.getFile();
-        files[name] = Array.from(new Uint8Array(await file.arrayBuffer()));
-      }
-      return { files, permissions: exportTest.permissions };
-    `);
-    const secondName = NAME.replace('.webm', ' (2).webm');
-    const thirdName = NAME.replace('.webm', ' (3).webm');
-    assert.deepEqual(Object.keys(result.files).toSorted(), [
-      secondName,
-      thirdName,
-      NAME,
-    ]);
-    assert.deepEqual(result.files[NAME], OCCUPIED);
-    const exports = [result.files[secondName], result.files[thirdName]];
-    assert.deepEqual(exports.toSorted(), [BYTES, OTHER].toSorted());
-    const queries = result.permissions.filter(({ query }) => query);
-    const grants = result.permissions.filter(({ request }) => request);
-    assert.deepEqual(queries, Array(2).fill({ query: 'readwrite' }));
-    const expectedGrant = { request: 'readwrite', active: true };
-    assert.deepEqual(grants, Array(2).fill(expectedGrant));
-  });
-
-  await t.test('failed writes leave the name free for retry', async () => {
-    const nextName = NAME.replace('.webm', ' (4).webm');
+  await t.test('a failed save leaves the existing file intact', async () => {
     await run(`
       const prototype = FileSystemFileHandle.prototype;
       const createWritable = prototype.createWritable;
@@ -250,30 +179,19 @@ test('scenario 18: export recordings through the library', async (t) => {
         throw new DOMException('Write failed', 'QuotaExceededError');
       };
     `);
-    await choose(SELECTOR, 'save-folder');
+    await choose(SELECTOR, 'save-as');
     await wait(`return document.querySelector('.recordings-status').textContent
       === 'Could not save this recording.';`);
-    const readRetry = () =>
-      run(`
-        const root = await navigator.storage.getDirectory();
-        const folder = await root.getDirectoryHandle('exported');
-        const name = ${JSON.stringify(nextName)};
-        try {
-          const handle = await folder.getFileHandle(name);
-          const file = await handle.getFile();
-          return Array.from(new Uint8Array(await file.arrayBuffer()));
-        } catch (error) {
-          if (error.name === 'NotFoundError') return null;
-          throw error;
-        }
-      `);
-    assert.equal(await readRetry(), null);
-    await choose(SELECTOR, 'save-folder');
+    const bytes = await run(`
+      const file = await exportTest.exportFile.getFile();
+      return Array.from(new Uint8Array(await file.arrayBuffer()));
+    `);
+    assert.deepEqual(bytes, BYTES);
+    await choose(SELECTOR, 'save-as');
     await wait(`
       const bar = document.querySelector('${SELECTOR} progress');
       return !bar.hidden && bar.value === 100;
     `);
-    assert.deepEqual(await readRetry(), BYTES);
   });
 
   assert.deepEqual(browser.errors, []);

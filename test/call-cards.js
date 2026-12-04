@@ -48,7 +48,7 @@ test('call button and timeline cards', { timeout: 120000 }, async (t) => {
   const wait = (session, body, timeoutMs = 15000) =>
     harness.wait(browser, session, body, timeoutMs);
   const ready =
-    'return app.connected === true && app.mesh.peers.has(app.peerId);';
+    'return app.connected === true && app.mesh.peers.has(app.deviceId);';
 
   const session = await openPage(browser);
   await wait(session, ready);

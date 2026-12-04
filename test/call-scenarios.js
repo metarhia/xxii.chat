@@ -334,7 +334,7 @@ const silenceCase = async (t, action) => {
         browser,
         right.sessionId,
         `return !window.pagehideDocument && app.connected &&
-          app.mesh.peers.has(app.peerId);`,
+          app.mesh.peers.has(app.deviceId);`,
       );
     }
     const calls = await run(

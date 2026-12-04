@@ -3,6 +3,7 @@ import { createMirror, pathOf, capabilitiesOf } from './mirror.js';
 import { Emitter } from './metautil.js';
 import { createClock } from './clock.js';
 import { readJson, writeJson } from './view.js';
+import { captureLocalPreferences } from './preferences.js';
 
 const CAMERA = {
   width: { ideal: 1280 },
@@ -551,7 +552,7 @@ class MediaCapture {
   #mirrorGen = 0;
   #clock = null;
 
-  constructor(storage = globalThis.localStorage) {
+  constructor(storage = captureLocalPreferences().storage) {
     this.storage = storage;
     this.facing = isMobile() ? 'user' : '';
     this.cameraPaused = false;

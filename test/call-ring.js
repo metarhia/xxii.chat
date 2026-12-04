@@ -25,7 +25,7 @@ const FLAGS = MEDIA_FLAGS.concat([EXTRA]);
 const NICK = 'ada';
 const READY = `const connected = app.connected === true;
   const mesh = app.mesh;
-  const listed = Boolean(mesh && mesh.peers.has(app.peerId));
+  const listed = Boolean(mesh && mesh.peers.has(app.deviceId));
   const bound = app.callBound === true;
   if (connected && listed && bound) return true;
   const call = app.api ? app.api.call : null;
@@ -107,13 +107,13 @@ const boot = async (t) => {
   const frontTab = await openTab(browser, calleeId);
   const backTab = await openTab(browser, calleeId);
   const run = (session, body) => harness.run(browser, session, body);
-  await waitFor(browser, caller.sessionId, READY);
-  await waitFor(browser, frontTab.sessionId, READY);
-  await waitFor(browser, backTab.sessionId, READY);
-  const calleePeer = await run(frontTab.sessionId, 'return app.peerId;');
-  const callerPeer = await run(caller.sessionId, 'return app.peerId;');
+  await waitFor(browser, caller.sessionId, READY, 30000);
+  await waitFor(browser, frontTab.sessionId, READY, 30000);
+  await waitFor(browser, backTab.sessionId, READY, 30000);
+  const calleePeer = await run(frontTab.sessionId, 'return app.userId;');
+  const callerPeer = await run(caller.sessionId, 'return app.userId;');
   assert.notEqual(callerPeer, calleePeer);
-  const same = await run(backTab.sessionId, 'return app.peerId;');
+  const same = await run(backTab.sessionId, 'return app.userId;');
   assert.equal(same, calleePeer);
   return {
     browser,
@@ -136,9 +136,7 @@ const directOf = (peer) => {
 
 const startOf = (peer) => {
   const id = JSON.stringify(peer);
-  return `const input = document.querySelector('#username-input');
-      input.value = '${NICK}';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+  return `app.syncUsername('${NICK}');
     await app.openDirect(${id});
     app.selectDirect(${id});
     await app.startCall(app.chat);
@@ -214,9 +212,11 @@ const VIDEO = `const button = document.querySelector(
   button.click();
   return true;`;
 
-const JOIN = `const button = document.querySelector(
+const JOIN = `if (app.callSession?.phase === 'joined') return true;
+  const button = document.querySelector(
   '#prejoin [data-action="join"]');
-  if (button) button.click();
+  if (!button || button.disabled) return false;
+  button.click();
   return true;`;
 
 const PREJOIN = `const session = app.callSession;
@@ -232,6 +232,7 @@ const hiddenIs = (value) => `return document.hidden === ${value};`;
 const prepare = async (t) => {
   const room = await boot(t);
   const { browser, run, caller, frontTab, backTab } = room;
+  await harness.establishDirect(browser, caller.sessionId, frontTab.sessionId);
   await run(caller.sessionId, directOf(room.calleePeer));
   await run(frontTab.sessionId, directOf(room.callerPeer));
   await run(backTab.sessionId, directOf(room.callerPeer));
@@ -294,8 +295,8 @@ test(
     await front(browser, frontTab.sessionId);
     await run(frontTab.sessionId, VIDEO);
     await waitFor(browser, frontTab.sessionId, PREJOIN);
-    await run(frontTab.sessionId, JOIN);
-    await run(caller.sessionId, JOIN);
+    await waitFor(browser, frontTab.sessionId, JOIN);
+    await waitFor(browser, caller.sessionId, JOIN);
     await waitFor(browser, caller.sessionId, linked(1), 20000);
     await waitFor(browser, frontTab.sessionId, linked(1), 20000);
     await waitFront(browser, backTab.sessionId, GONE);

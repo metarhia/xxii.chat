@@ -5,7 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const harness = require('./harness.js');
-const { openTab, fixture } = require('./recording-edit-fixture.js');
+const {
+  openTab,
+  fixture,
+  loadRecording,
+} = require('./recording-edit-fixture.js');
 
 const waveform = fs
   .readFileSync(path.join(__dirname, 'fixtures/waveform.mp4'))
@@ -49,26 +53,15 @@ const transfer = (tab, selector, names) =>
 `);
 
 const readEntries = `
-  const storage = await navigator.storage.getDirectory();
-  const recordings = await storage.getDirectoryHandle('recordings');
-  const media = async (id) => {
-    const dir = await recordings.getDirectoryHandle(id);
-    const metaFile = await dir.getFileHandle('meta.json');
-    const meta = JSON.parse(await (await metaFile.getFile()).text());
-    const handle = await dir.getFileHandle('program.' + meta.extension);
-    const file = await handle.getFile();
-    return { meta, file };
-  };
+  const { listRecordings } = await import('/recording-client.js');
+  const media = (${loadRecording});
 `;
 
 const originalOf = (tab, title) =>
   tab.run(`
   ${readEntries}
-  for await (const id of recordings.keys()) {
-    const { meta } = await media(id);
-    if (meta.title === ${q(title)}) return id;
-  }
-  return null;
+  return (await listRecordings()).find(({ title }) =>
+    title === ${q(title)})?.id ?? null;
 `);
 
 test(
@@ -198,16 +191,22 @@ test(
     const second = await originalOf(tab, 'Second clip');
     await t.test('reuses and validates persisted audio analysis', async () => {
       const result = await tab.run(`
-        ${readEntries}
         const { audioCacheOf, readAudioCache } =
           await import('/recording-audio-cache.js');
+        const { recordingApi, recordingSource } =
+          await import('/recording-client.js');
         const { levelsOf } = await import('/video-edit-silence.js');
-        const { file, meta } = await media(${q(first)});
+        const meta = await recordingApi().meta({ recording: ${q(first)} });
+        const file = recordingSource(meta);
         const part = { entry: meta, localIndex: 0, audio: true, start: 0,
           duration: meta.duration };
         const signal = new AbortController().signal;
         const progress = () => {};
-        const values = await levelsOf(part, () => file, signal, progress);
+        let streamed = false;
+        const sample = () => { streamed = true; };
+        const values = await levelsOf(
+          part, () => file, signal, progress, sample,
+        );
         const { name, size, lastModified } = file;
         const noReads = { name, size, lastModified, arrayBuffer: () => {
           throw new Error('A cache hit should not read the video');
@@ -221,15 +220,13 @@ test(
           new Float32Array(values.length));
         const same = values.every((value, index) =>
           Object.is(value, reopened[index]));
-        const external = { ...part, entry: { ...meta, segments: [{ name }] } };
-        const externalCache = await audioCacheOf(external, noReads);
-        return { same, kept, stale, externalCache };
+        return { streamed, same, kept, stale };
       `);
       assert.deepEqual(result, {
+        streamed: true,
         same: true,
         kept: true,
         stale: false,
-        externalCache: null,
       });
     });
     await choose(tab, first, 'properties');
@@ -379,6 +376,15 @@ test(
     await tab.wait('return app.recordings.editor.parts.length === 2;');
     await transfer(tab, edit('video-files'), ['Device clip']);
     await tab.wait('return app.recordings.editor.parts.length === 3;');
+    assert.equal(
+      await tab.run(`
+        ${readEntries}
+        const part = app.recordings.editor.parts[2];
+        const { file } = await media(part.entry.id);
+        return !('file' in part) && file.size === videoFixture.size;
+      `),
+      true,
+    );
     await click(tab, `${edit('clips')} li:nth-child(3) button`);
     assert.deepEqual(
       await tab.run(`
@@ -432,7 +438,7 @@ test(
     await click(tab, edit('save-as'));
     await tab.wait(`
     return !app.recordings.editor && app.recordings.selected &&
-      document.querySelectorAll('.recording-item').length === 3;
+      document.querySelectorAll('.recording-item').length === 4;
   `);
     const square = await originalOf(tab, 'Square version');
     const result = await tab.run(`
@@ -478,7 +484,18 @@ test(
           ${q(`Edited square.${result.meta.extension}`)};
     `;
     await tab.wait(controlsFor('.pending-video xxii-video-attachment'));
-    await tab.run('await app.sendMessage();');
+    const preview = await tab.run(`
+      const player = document.querySelector('.pending-video video');
+      return new URL(player.currentSrc).pathname;
+    `);
+    assert.equal(
+      preview,
+      `/recordings/${square}/program.${result.meta.extension}`,
+    );
+    await tab.run(`
+      app.addFiles([new File(['Attached notes'], 'notes.txt')]);
+      await app.sendMessage();
+    `);
     await tab.wait(controlsFor('.attachments xxii-video-attachment'));
     const toolbar = await tab.run(`
       const note = document.querySelector('.attachments xxii-video-attachment');
@@ -494,14 +511,17 @@ test(
       const glyphs = actions.map((action) =>
         action.firstElementChild.dataset.icon);
       const { canTranscribe } = await import('/speech.js');
-      const icons = ['stop', 'speaker', 'download', 'save'];
+      const icons = ['stop', 'speaker', 'download', 'bookmark'];
       if (canTranscribe()) icons.push('transcript');
+      icons.push('more');
       const inline = [seek, ...actions].every((action) =>
         Math.abs(center(action) - center(play)) < 1);
       seek.focus();
       seek.value = '50';
       seek.dispatchEvent(new Event('input'));
       const style = getComputedStyle(seek);
+      const fill = Number(style.getPropertyValue('--range-fill'));
+      const track = style.getPropertyValue('--range-track');
       return {
         rectangle: borderRadius === '6px' && outlineStyle === 'solid',
         inline,
@@ -509,8 +529,8 @@ test(
           seek.type === 'range' && glyphs.join() === icons.join(),
         progress: style.appearance === 'none' && style.borderWidth === '0px' &&
           style.boxShadow === 'none' &&
-          Math.abs(parseFloat(style.getPropertyValue('--played')) - 50) < 0.1 &&
-          style.getPropertyValue('--scrub-track').includes('linear-gradient'),
+          Math.abs(fill - 0.5) < 0.001 &&
+          CSS.supports('background-image', track),
       };
     `);
     assert.deepEqual(toolbar, {
@@ -519,17 +539,61 @@ test(
       order: true,
       progress: true,
     });
-    await click(tab, '.attachments [data-action="save-video"]');
-    await tab.wait(`return app.localRecordings.size === 4;`);
+    const menus = await tab.run(`
+      const video = document.querySelector(
+        'xxii-video-attachment[data-attachment]');
+      const message = video.closest('.message');
+      const file = message.querySelector('.file[data-attachment]');
+      const actions = () => [...app.menuElement.querySelectorAll('.menu-item')];
+      message.querySelector('.more').click();
+      const labels = actions().filter((item) => item.dataset.file);
+      app.closeMenu();
+      const videoActions = video.querySelector('.attachment-menu');
+      videoActions.click();
+      const videoItems = actions().map((item) => [
+        item.textContent, item.dataset.file, item.querySelector('svg')
+          ?.dataset.icon,
+      ]);
+      file.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: 190, clientY: 200,
+      }));
+      const fileItems = actions().map((item) => [
+        item.textContent, item.dataset.file, item.querySelector('svg')
+          ?.dataset.icon,
+      ]);
+      const downloadFile = app.downloadFile;
+      let downloaded;
+      app.downloadFile = (id) => { downloaded = id; };
+      try {
+        app.menuElement.querySelector('[data-action="download"]').click();
+      } finally {
+        app.downloadFile = downloadFile;
+      }
+      videoActions.click();
+      const save = app.menuElement.querySelector('[data-action="save-video"]');
+      save.click();
+      return {
+        messageFiles: labels.length,
+        videoItems, fileItems, downloaded,
+        videoId: video.dataset.attachment, fileId: file.dataset.attachment,
+      };
+    `);
+    assert.equal(menus.messageFiles, 0);
+    assert.deepEqual(menus.videoItems, [
+      ['Save', menus.videoId, 'bookmark'],
+      ['Download', menus.videoId, 'download'],
+    ]);
+    assert.deepEqual(menus.fileItems, [['Download', menus.fileId, 'download']]);
+    assert.equal(menus.downloaded, menus.fileId);
+    await tab.wait(`return app.localRecordings.size === 5;`);
     assert.equal(
       await tab.run(`
     ${readEntries}
     const { file } = await media(${q(square)});
     const bytes = new Uint8Array(await file.arrayBuffer());
-    for await (const id of recordings.keys()) {
-      if (id === ${q(square)}) continue;
+    for (const { id, title } of await listRecordings()) {
+      if (id === ${q(square)} || title !== 'Edited square') continue;
       const copy = await media(id);
-      if (copy.meta.title !== 'Edited square') continue;
       const saved = new Uint8Array(await copy.file.arrayBuffer());
       return saved.length === bytes.length &&
         saved.every((value, i) => value === bytes[i]);
@@ -553,7 +617,7 @@ test(
       .wait(
         `
     return !app.recordings.editor &&
-      document.querySelectorAll('.recording-item').length === 5;
+      document.querySelectorAll('.recording-item').length === 6;
   `,
       )
       .catch(async (error) => {
@@ -580,66 +644,77 @@ test(
     assert.match(sound.mime, /^audio\//);
     assert.equal(sound.width, 0);
     assert.equal(sound.audio, true);
-    await t.test(
-      'links and edits a disk video without copying it',
-      async () => {
-        await tab.run(`
+    await t.test('imports an external video for local editing', async () => {
+      await tab.run(`
         const storage = await navigator.storage.getDirectory();
-        const dir = await storage.getDirectoryHandle('external', {create:true});
+        const opt = { create: true };
+        const other = await storage.getDirectoryHandle('external', opt);
         const name = 'Disk video.' + fixtureExtension;
-        const handle = await dir.getFileHandle(name, {create:true});
+        const handle = await other.getFileHandle(name, {create:true});
         await videoFixture.stream().pipeTo(await handle.createWritable());
         window.diskSource = handle;
-        window.showOpenFilePicker = async () => [handle];
-        const button = document.querySelector('#recordings-link');
-        button.click();
       `);
-        await tab.wait(`
+      await tab.run(`
+        const data = new DataTransfer();
+        data.items.add(await diskSource.getFile());
+        const input = document.querySelector('#recordings-files');
+        input.files = data.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      `);
+      await tab.wait(`
         return [...document.querySelectorAll('.recording-title')]
           .some((title) => title.textContent === 'Disk video');
       `);
-        await tab.wait(`
-          const { sizeText } = await import('/recording-files.js');
-          const storage = document.querySelector('.recordings-storage');
-          return storage.textContent.endsWith(sizeText(videoFixture.size) +
-            ' on disk');
-        `);
-        const id = await tab.run(`
+      const id = await tab.run(`
         return [...document.querySelectorAll('.recording-title')]
           .find((title) => title.textContent === 'Disk video')
           .closest('.recording-item').dataset.id;
       `);
-        assert.deepEqual(
-          await tab.run(`
+      const copied = await tab.run(`
         ${readEntries}
-        const dir = await recordings.getDirectoryHandle(${q(id)});
-        return (await Array.fromAsync(dir.keys())).sort();
-      `),
-          ['meta.json', 'poster.jpg'],
-        );
-        await choose(tab, id, 'edit');
-        await tab.wait(
-          `return !document.querySelector(${q(edit('body'))})?.hidden;`,
-        );
-        assert.equal(
-          await tab.run(`
-        return app.recordings.editor.parts[0].file.size === videoFixture.size;
-      `),
-          true,
-        );
-        await tab.run('await app.recordings.editor.waveformJob?.done;');
-        await click(tab, edit('close'));
-        await tab.wait('return !app.recordings.editor;');
-        await tab.run('window.confirm = () => true;');
-        await choose(tab, id, 'delete');
-        await tab.wait(`return !document.querySelector(${q(row(id))});`);
-        assert.equal(
-          await tab.run(`
-        return (await diskSource.getFile()).size === videoFixture.size;
-      `),
-          true,
-        );
-      },
-    );
+        const { file, meta } = await media(${q(id)});
+        const digest = async (blob) => {
+          const bytes = await blob.arrayBuffer();
+          return Array.from(new Uint8Array(
+            await crypto.subtle.digest('SHA-256', bytes)
+          ));
+        };
+        const expected = await digest(await diskSource.getFile());
+        window.originalDigest = expected;
+        const actual = await digest(file);
+        return {
+          equal: JSON.stringify(actual) === JSON.stringify(expected),
+          hasExternal: 'external' in meta,
+          hasSegments: 'segments' in meta,
+        };
+      `);
+      assert.deepEqual(copied, {
+        equal: true,
+        hasExternal: false,
+        hasSegments: false,
+      });
+      await choose(tab, id, 'edit');
+      await tab.wait(
+        `return !document.querySelector(${q(edit('body'))})?.hidden;`,
+      );
+      const source = await tab.run(`
+        const part = app.recordings.editor.parts[0];
+        return [part.entry.id, 'file' in part];
+      `);
+      assert.deepEqual(source, [id, false]);
+      await tab.run('await app.recordings.editor.waveformJob?.done;');
+      await click(tab, edit('close'));
+      await tab.wait('return !app.recordings.editor;');
+      await tab.run('window.confirm = () => true;');
+      await choose(tab, id, 'delete');
+      await tab.wait(`return !document.querySelector(${q(row(id))});`);
+      const preserved = await tab.run(`
+        const original = await diskSource.getFile();
+        const digest = await crypto.subtle.digest('SHA-256',
+          await original.arrayBuffer());
+        return Array.from(new Uint8Array(digest));
+      `);
+      assert.deepEqual(preserved, await tab.run('return originalDigest;'));
+    });
   },
 );

@@ -18,7 +18,6 @@ const {
 } = harness;
 
 const GENERAL = JSON.stringify('general');
-const SETTINGS_KEY = 'xxii:settings';
 
 const SPY = `if (window.__spy) return true;
   const Real = window.AudioContext;
@@ -105,12 +104,12 @@ const createPeer = async (t, browser, options = {}) => {
 };
 
 const settingsOf = (browser, session) =>
-  harness.run(
-    browser,
-    session,
-    `return JSON.parse(localStorage.getItem(${JSON.stringify(SETTINGS_KEY)})
-      || '{}');`,
-  );
+  harness.run(browser, session, 'return app.settings.appearance.settings;');
+
+const preferences = (fields) =>
+  `const appearance = app.settings.appearance;
+  return Object.entries(${JSON.stringify(fields)})
+    .every(([field, value]) => appearance.set(field, value));`;
 
 const switchOf = (name) => `document.querySelector(
   '[data-page="notifications"] [data-notify="${name}"]')`;
@@ -258,14 +257,22 @@ test('notification settings', { timeout: 240000 }, async (t) => {
         const nextVolume = page.querySelector('[data-notify=ringVolume]');
         const stable = volume === nextVolume;
         const latest = volume.value;
+        const initialFill = volume.style.getPropertyValue('--range-fill');
+        const rounded = getComputedStyle(volume)
+          .getPropertyValue('--range-radius').trim() === '999px';
+        const hint = sliderRow.querySelector('.row-note')?.textContent ?? '';
         active.dispatchEvent(new Event('change'));
         const current = painted === before + 1;
         volume.value = '60';
         volume.dispatchEvent(new Event('input', { bubbles: true }));
+        const adjustedFill = volume.style.getPropertyValue('--range-fill');
         page.remove();
         active.dispatchEvent(new Event('change'));
         const cleaned = painted === before + 1;
-        return { ignored, stable, latest, current, cleaned, changes };
+        return {
+          ignored, stable, latest, initialFill, adjustedFill, rounded, hint,
+          current, cleaned, changes,
+        };
       } finally {
         page.remove();
         permissions.query = original.query;
@@ -276,6 +283,10 @@ test('notification settings', { timeout: 240000 }, async (t) => {
         ignored: true,
         stable: true,
         latest: '90',
+        initialFill: '0.9',
+        adjustedFill: '0.6',
+        rounded: true,
+        hint: '',
         current: true,
         cleaned: true,
         changes: [{ name: 'ringVolume', value: 60 }],
@@ -308,9 +319,33 @@ test('notification settings', { timeout: 240000 }, async (t) => {
     assert.equal(next.callToasts, false);
     assert.equal(next.ring, false);
     assert.equal(next.notifyCalls, false);
+    const expected = {
+      ring: false,
+      notifyCalls: false,
+      notifyDirect: true,
+      notifyReplies: true,
+      notifyText: false,
+      callToasts: false,
+    };
+    await wait(`
+      const { items } = await app.api.personal.query({
+        target: 'app-settings:main',
+      });
+      const saved = items[0]?.value;
+      return Object.entries(${JSON.stringify(expected)})
+        .every(([name, value]) => saved?.[name] === value);
+    `);
+    await run('globalThis.__xxiiBeforeNotificationReload = true;');
     await browser.request('Page.reload', {}, session);
-    await wait(READY, 30000);
-    await run(`app.openSettings('notifications'); return true;`);
+    await wait(
+      `if (globalThis.__xxiiBeforeNotificationReload) return false;
+      ${READY}`,
+      30000,
+    );
+    await run(SPY);
+    await run(`await app.personalReady;
+      await app.personal.refresh('app-settings');
+      app.openSettings('notifications'); return true;`);
     await wait(`return document.querySelector(
       '[data-page="notifications"]').offsetHeight > 0;`);
     const checked = await run(
@@ -318,19 +353,11 @@ test('notification settings', { timeout: 240000 }, async (t) => {
         '[data-page="notifications"] input[type="checkbox"]')]
         .map((input) => [input.dataset.notify, input.checked]));`,
     );
-    assert.deepEqual(checked, {
-      ring: false,
-      notifyCalls: false,
-      notifyDirect: true,
-      notifyReplies: true,
-      notifyText: false,
-      callToasts: false,
-    });
+    assert.deepEqual(checked, expected);
     for (const name of Object.keys(checked)) await toggle(name);
     const reset = await settingsOf(browser, session);
     assert.equal(reset.ring, true);
     assert.equal(reset.notifyDirect, false);
-    await run(SPY);
   });
 
   await t.test('test plays one cycle at the volume of the slider', async () => {
@@ -362,6 +389,7 @@ test('notification settings', { timeout: 240000 }, async (t) => {
     await wait(`return window.__spy.peaks.length > 0;`);
     assert.equal(await peak(), 0.1);
     await slide(0);
+    await wait(`return app.settings.appearance.settings.ringVolume === 0;`);
     await delay(600);
     const contexts = await run('return window.__spy.contexts;');
     await run(`${test}.click(); return true;`);
@@ -379,22 +407,21 @@ test('notification settings', { timeout: 240000 }, async (t) => {
       run(`const peaks = window.__spy.peaks;
         window.__spy.peaks = [];
         return Math.max(0, ...peaks);`);
+    await run(preferences({ ring: true, ringVolume: 50 }));
     await run(`window.__spy.peaks = []; return true;`);
     await run(ring);
     await wait(`return app.ring.context !== null;`);
     await settle();
     assert.equal(await lastPeak(), 0.05);
     await run(stop);
-    await run(`localStorage.setItem('xxii:settings',
-      JSON.stringify({ ringVolume: 100 })); return true;`);
+    await run(preferences({ ringVolume: 100 }));
     await run(ring);
     await wait(`return app.ring.context !== null;`);
     await settle();
     assert.equal(await lastPeak(), 0.1);
     await run(stop);
     for (const quiet of [{ ring: false }, { ringVolume: 0 }]) {
-      await run(`localStorage.setItem('xxii:settings',
-        ${JSON.stringify(JSON.stringify(quiet))}); return true;`);
+      await run(preferences({ ring: true, ringVolume: 50, ...quiet }));
       const before = await run('return window.__spy.contexts;');
       await run(ring);
       await delay(600);
@@ -405,7 +432,7 @@ test('notification settings', { timeout: 240000 }, async (t) => {
       assert.equal(await run('return window.__spy.contexts;'), before);
       await run(stop);
     }
-    await run(`localStorage.removeItem('xxii:settings'); return true;`);
+    await run(preferences({ ring: true, ringVolume: 50 }));
   });
 });
 
@@ -430,8 +457,7 @@ test(
     const other = await peer.open();
     await front(browser, other);
     assert.equal(await run('return document.hidden;'), true);
-    await run(`localStorage.setItem('xxii:settings',
-    JSON.stringify({ notifyCalls: false })); return true;`);
+    await run(preferences({ notifyCalls: false }));
     await run(ring);
     await delay(1500);
     assert.equal(
@@ -440,8 +466,7 @@ test(
     );
     assert.deepEqual(await notes(), []);
     await run('app.ring.stop(); return true;');
-    await run(`localStorage.setItem('xxii:settings',
-    JSON.stringify({ notifyCalls: true })); return true;`);
+    await run(preferences({ notifyCalls: true }));
     await run(ring);
     await harness.wait(
       browser,
@@ -471,14 +496,19 @@ test(
     const runIn = (session, body) => harness.run(browser, session, body);
     const waitIn = (session, body, ms = 15000) =>
       harness.wait(browser, session, body, ms);
-    const annPeer = await runIn(annTab, 'return app.peerId;');
-    const bobPeer = await runIn(bobTab, 'return app.peerId;');
+    const annPeer = await runIn(annTab, 'return app.userId;');
+    const bobPeer = await runIn(bobTab, 'return app.userId;');
     assert.notEqual(annPeer, bobPeer);
+    const pair = await harness.establishDirect(browser, bobTab, annTab);
     for (const [session, peer] of [
       [annTab, bobPeer],
       [annBack, bobPeer],
       [bobTab, annPeer],
     ]) {
+      await waitIn(
+        session,
+        `return app.directList.get('${pair}')?.state === 'open';`,
+      );
       await runIn(
         session,
         `await app.openDirect(${JSON.stringify(peer)});
@@ -487,9 +517,15 @@ test(
     }
     await runIn(
       annTab,
-      `localStorage.setItem('xxii:settings',
-    JSON.stringify({ notifyDirect: true, notifyReplies: true }));
-    return true;`,
+      preferences({
+        notifyDirect: true,
+        notifyReplies: true,
+        notifyText: true,
+      }),
+    );
+    await waitIn(
+      annBack,
+      'return app.settings.appearance.settings.notifyDirect;',
     );
     await runIn(
       bobTab,
@@ -512,15 +548,19 @@ test(
       return notes.map((note) => ({ title: note.title, body: note.body,
         tag: note.tag, data: note.data }));`,
       );
-    const send = (text) =>
-      runIn(
+    const send = async (text) => {
+      const value = JSON.stringify(text);
+      await runIn(
         bobTab,
-        `chatComposer.input.value = ${JSON.stringify(text)};
-      await app.sendMessage();
-      return [...app.replica.keys('message'), ...[...app.directs.values()]
-        .flatMap((direct) => [...direct.replica.keys('message')])]
-        .find((id) => app.recordOf(id)?.content === ${JSON.stringify(text)});`,
+        `chatComposer.input.value = ${value};
+        await app.sendMessage(); return true;`,
       );
+      const find = `const replica = app.replicaOf(app.chat);
+        return [...replica.keys('message')]
+          .find((id) => replica.get(id)?.content === ${value});`;
+      await waitIn(bobTab, find);
+      return runIn(bobTab, find);
+    };
     const arrived = (text) => `return [...app.directs.values()].some((direct) =>
     direct.replica.keys('message').some((id) =>
     direct.replica.get(id).content === ${JSON.stringify(text)}));`;
@@ -535,11 +575,18 @@ test(
 
     await hide();
 
+    let directRoute;
     await t.test(
       'a direct message notifies once with two hidden tabs',
       async () => {
         const id = await send('hello from bob');
-        await waitNote(annTab, 'bob');
+        assert.ok(id);
+        await waitIn(
+          annTab,
+          `const registration = await navigator.serviceWorker.ready;
+          const notes = await registration.getNotifications();
+          return notes.some((note) => note.tag === 'message:${id}');`,
+        );
         await delay(1500);
         const notes = await notesIn(annTab);
         assert.equal(notes.length, 1);
@@ -548,15 +595,22 @@ test(
         assert.equal(notes[0].tag, `message:${id}`);
         assert.equal(notes[0].data.message, id);
         assert.match(notes[0].data.chat, /_/);
+        directRoute = notes[0].data;
       },
     );
 
     await t.test('notifyText off shows New message', async () => {
       await runIn(
         annTab,
-        `localStorage.setItem('xxii:settings',
-      JSON.stringify({ notifyDirect: true, notifyReplies: true,
-        notifyText: false })); return true;`,
+        preferences({
+          notifyDirect: true,
+          notifyReplies: true,
+          notifyText: false,
+        }),
+      );
+      await waitIn(
+        annBack,
+        'return !app.settings.appearance.settings.notifyText;',
       );
       await send('a secret');
       await waitIn(
@@ -589,9 +643,15 @@ test(
       async () => {
         await runIn(
           annTab,
-          `localStorage.setItem('xxii:settings',
-      JSON.stringify({ notifyDirect: false, notifyReplies: true }));
-      return true;`,
+          preferences({
+            notifyDirect: false,
+            notifyReplies: true,
+            notifyText: true,
+          }),
+        );
+        await waitIn(
+          annBack,
+          'return !app.settings.appearance.settings.notifyDirect;',
         );
         await send('silent one');
         await waitIn(annTab, arrived('silent one'));
@@ -618,6 +678,7 @@ test(
         ${JSON.stringify(annPeer)};`,
       );
       await hide();
+      const previous = new Set((await notesIn(annTab)).map(({ tag }) => tag));
       await runIn(
         bobTab,
         `chatComposer.input.value = 'plain chatter';
@@ -630,9 +691,11 @@ test(
       );
       await waitNote(annTab, 'bob replied in !general');
       await delay(1500);
-      const notes = await notesIn(annTab);
-      assert.equal(notes.length, 3);
-      const reply = notes.find((note) => note.title.includes('replied'));
+      const notes = (await notesIn(annTab)).filter(
+        ({ tag }) => !previous.has(tag),
+      );
+      assert.equal(notes.length, 1);
+      const [reply] = notes;
       assert.equal(reply.body, 'answer for ann');
       assert.equal(reply.data.message, answer);
       assert.equal(
@@ -663,18 +726,17 @@ test(
       async () => {
         await front(browser, annTab);
         await runIn(annTab, `app.selectChat(${GENERAL}); return true;`);
-        const notes = await notesIn(annTab);
-        const direct = notes.find((note) => note.body === 'hello from bob');
+        assert.ok(directRoute);
         await runIn(
           annTab,
           `navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {
-        data: { type: 'xxii:open', chat: ${JSON.stringify(direct.data.chat)},
-          message: ${JSON.stringify(direct.data.message)} } }));
+        data: { type: 'xxii:open', chat: ${JSON.stringify(directRoute.chat)},
+          message: ${JSON.stringify(directRoute.message)} } }));
       return true;`,
         );
         await waitIn(
           annTab,
-          `return app.chat === ${JSON.stringify(direct.data.chat)} &&
+          `return app.chat === ${JSON.stringify(directRoute.chat)} &&
           app.linked === '';`,
         );
       },
@@ -731,12 +793,10 @@ test(
       return !toast.hidden && toast.textContent.includes('${name} joined');
     }
     return toast.hidden;`;
-    await host.run(`localStorage.setItem('xxii:settings',
-    JSON.stringify({ callToasts: false })); return true;`);
+    await host.run(preferences({ callToasts: false }));
     await enter('kim', host.token);
     await waitFront(host.session, toast('kim', false));
-    await host.run(`localStorage.setItem('xxii:settings',
-    JSON.stringify({ callToasts: true })); return true;`);
+    await host.run(preferences({ callToasts: true }));
     await enter('sam', host.token);
     await waitFront(host.session, toast('sam', true));
   },

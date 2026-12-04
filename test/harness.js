@@ -33,9 +33,9 @@ const CALL_FLAGS = MEDIA_FLAGS.concat([
   '--disable-features=WebRtcHideLocalIpsWithMdns',
 ]);
 const READY =
-  'return app.connected === true && app.mesh.peers.has(app.peerId);';
+  'return app.connected === true && app.mesh.peers.has(app.deviceId);';
 const READY_SW = `return app.connected && navigator.serviceWorker.controller &&
-  app.mesh.peers.has(app.peerId);`;
+  app.mesh.peers.has(app.deviceId);`;
 const JOIN = `const button = document.querySelector(
   '#prejoin [data-action=join]');
   if (!button) throw new Error('no join');
@@ -140,6 +140,40 @@ const script = (body) =>
   `(async () => {
     if (!document.querySelector('xxii-app')) return false;
     const { app } = await import('/domain.js');
+    if (app.api && app.userId && globalThis.__xxiiTestNick) {
+      const nick = globalThis.__xxiiTestNick;
+      delete globalThis.__xxiiTestNick;
+      app.syncUsername(nick);
+    }
+    let setup = globalThis.__xxiiHostedSetup;
+    const userId = app.userId;
+    const needsSelection = userId && setup?.userId !== userId;
+    if (app.connected && app.api?.hosted && needsSelection) {
+      const ready = (async () => {
+        const unit = app.api.hosted;
+        const state = await unit.state();
+        const own = state.key.startsWith(userId + ':');
+        if (state.connection !== 'ready' || !own) return false;
+        const scope = 'hosted:chat:general';
+        if (!state.resources.some((row) => row.scope === scope)) {
+          await unit.select({ expected: state.key, scope, selected: true });
+        }
+        await app.api.chat.flush();
+        return true;
+      })();
+      setup = { userId, ready };
+      globalThis.__xxiiHostedSetup = setup;
+    }
+    if (setup && setup.userId === userId) {
+      let ready = false;
+      try {
+        ready = await setup.ready;
+      } finally {
+        if (!ready && globalThis.__xxiiHostedSetup === setup) {
+          delete globalThis.__xxiiHostedSetup;
+        }
+      }
+    }
     const chatComposer = document.querySelector('xxii-chat-composer');
     const composerPart = (selector) => chatComposer.querySelector(selector);
     ${body}
@@ -374,7 +408,7 @@ const tlsTextOf = (environment) => {
   return `${raw}`;
 };
 
-const spawnServer = async (dataPath, environment) => {
+const spawnServer = async (dataPath, environment, root) => {
   const apiText = concretePort(environment, 'XXII_PORT', apiPort);
   const iceText = concretePort(environment, 'XXII_ICE_PORT', icePort);
   const tlsText = tlsTextOf(environment);
@@ -391,6 +425,7 @@ const spawnServer = async (dataPath, environment) => {
     ...process.env,
     ...environment,
     MODE: 'prod',
+    XXII_BIND_HOST: '127.0.0.1',
     XXII_PORT: apiText,
     XXII_ICE_PORT: iceText,
     XXII_DATA: dataPath,
@@ -398,9 +433,10 @@ const spawnServer = async (dataPath, environment) => {
   if (Object.hasOwn(environment, 'MODE')) env.MODE = environment.MODE;
   delete env.NODE_TEST_CONTEXT;
   const stdio = ['ignore', 'pipe', 'pipe'];
-  const options = { cwd: ROOT, env, stdio };
+  const options = { cwd: root, env, stdio };
   const server = spawn(process.execPath, ['server.js'], options);
   server.xxiiPorts = ports;
+  server.xxiiData = dataPath;
   let output = '';
   server.xxiiLog = () => output;
   const texts = [apiText, iceText, tlsText].filter((text) => text !== '');
@@ -422,11 +458,11 @@ const spawnServer = async (dataPath, environment) => {
   throw new Error(`Server did not start:\n${output}`);
 };
 
-const startServer = async (dataPath, environment = {}) => {
+const startServer = async (dataPath, environment = {}, root = ROOT) => {
   let last = new Error('Server did not start');
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      const server = await spawnServer(dataPath, environment);
+      const server = await spawnServer(dataPath, environment, root);
       activeServer = server;
       return server;
     } catch (error) {
@@ -440,7 +476,7 @@ const startServer = async (dataPath, environment = {}) => {
   throw last;
 };
 
-const startCallServer = async (t) => {
+const startCallServer = async (t, environment = {}) => {
   const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
   let server = null;
   t.after(async () => {
@@ -453,7 +489,8 @@ const startCallServer = async (t) => {
     };
     await fs.rm(dataPath, options);
   });
-  server = await startServer(dataPath);
+  server = await startServer(dataPath, environment);
+  server.xxiiData = dataPath;
   return server;
 };
 
@@ -530,23 +567,39 @@ const launch = async (t, flags, env = null) => {
 };
 
 const readServer = async () => {
-  const { Metacom } = require('metacom');
-  const client = await Metacom.connect(`${ORIGIN.replace('http', 'ws')}/`);
-  try {
-    await client.load('sync');
-    let position = 0;
-    let source = '';
-    const deltas = [];
-    let more = true;
-    while (more) {
-      const reply = await client.api.sync.pull({ source, position });
-      deltas.push(...reply.deltas);
-      ({ source, position, more } = reply);
-    }
-    return deltas;
-  } finally {
-    client.close();
+  const root = path.join(activeServer.xxiiData, 'globalstorage');
+  const checkpoint = async () => {
+    const read = (file) => fs.readFile(path.join(root, file), 'utf8');
+    const catalogue = await read('meta.json');
+    const position = await read('position.json').catch((error) => {
+      if (error.code === 'ENOENT') return 'null';
+      throw error;
+    });
+    return [catalogue, position];
+  };
+  const before = await checkpoint();
+  const generation = Math.max(
+    ...before.map((value) => JSON.parse(value)?.generation ?? 0),
+  );
+  const records = [];
+  const list = await fs.readdir(path.join(root, 'records'), {
+    recursive: true,
+    withFileTypes: true,
+  });
+  for (const entry of list) {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    const record = JSON.parse(await fs.readFile(file, 'utf8'));
+    if (record.generation > generation) throw new Error('Storage changed');
+    if (record.evicted || record.deleted) continue;
+    const { entity, id: target, state: data } = record;
+    records.push({ entity, target, data });
   }
+  const after = await checkpoint();
+  if (before.some((value, index) => value !== after[index])) {
+    throw new Error('Storage changed');
+  }
+  return records;
 };
 
 const run = (browser, session, body) => browser.evaluate(session, script(body));
@@ -607,7 +660,7 @@ const snapshotOf = async (browser, session) => {
         ...base,
         connected: app.connected,
         api: Boolean(app.api),
-        peer: app.mesh.peers.has(app.peerId),
+        peer: app.mesh.peers.has(app.deviceId),
       };
     } catch (error) {
       return { ...base, importError: error.message };
@@ -671,10 +724,10 @@ const wait = async (browser, session, body, timeoutMs = 15000) => {
 };
 
 const nickScript = (nick) =>
-  `localStorage.setItem('xxii:nick', ${JSON.stringify(nick)});`;
+  `globalThis.__xxiiTestNick = ${JSON.stringify(nick)};`;
 
 const untilLoaded = async (browser, sessionId) => {
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + 35000;
   const loaded = `document.readyState === 'complete' &&
     location.href !== 'about:blank' &&
     !document.querySelector('[data-startup], script[src="/bootstrap.js"]')`;
@@ -683,7 +736,8 @@ const untilLoaded = async (browser, sessionId) => {
     if (ready) return;
     await delay(50);
   }
-  throw new Error('Page did not load');
+  const detail = await diagnosis(browser, sessionId, 'Page did not load');
+  throw new Error(detail);
 };
 
 const waitHref = async (browser, sessionId, part) => {
@@ -822,11 +876,13 @@ const gesture = async (browser, session, body) => {
   return result.result.value;
 };
 
-const runAppOnce = (apiPort, icePort) =>
+const runAppOnce = (apiPort, icePort, dataPath) =>
   new Promise((resolve) => {
     const env = {
       ...process.env,
       MODE: 'test',
+      XXII_BIND_HOST: '127.0.0.1',
+      XXII_DATA: dataPath,
       XXII_PORT: `${apiPort}`,
       XXII_ICE_PORT: `${icePort}`,
     };
@@ -852,7 +908,13 @@ const runAppTests = async () => {
     const ports = await reservePair();
     const apiPort = ports[0];
     const icePort = ports[1];
-    const result = await runAppOnce(apiPort, icePort);
+    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-app-test-'));
+    let result;
+    try {
+      result = await runAppOnce(apiPort, icePort, dataPath);
+    } finally {
+      await fs.rm(dataPath, { recursive: true, force: true, maxRetries: 5 });
+    }
     lastCode = result.code;
     const failed = result.code !== 0;
     const busy = failed && result.output.includes('EADDRINUSE');
@@ -979,7 +1041,39 @@ const mockRelease = async (browser, worker, version, change = null) => {
   return id;
 };
 
+const establishDirect = async (browser, left, right) => {
+  const user = (tab) => run(browser, tab, 'return app.userId;');
+  const [from, to] = await Promise.all([user(left), user(right)]);
+  const conversation = [from, to].sort().join('_');
+  await run(browser, left, `return app.api.direct.request({ peer: "${to}" });`);
+  await wait(
+    browser,
+    right,
+    `const list = await app.api.direct.list();
+    return list.some((item) => item.conversation === "${conversation}" &&
+      item.state === 'incoming');`,
+    45000,
+  );
+  await run(
+    browser,
+    right,
+    `return app.api.direct.accept({ peer: "${from}" });`,
+  );
+  for (const tab of [left, right]) {
+    await wait(
+      browser,
+      tab,
+      `const list = await app.api.direct.list();
+      return list.some((item) => item.conversation === "${conversation}" &&
+        item.state === 'open' && item.keys >= 2);`,
+      45000,
+    );
+  }
+  return conversation;
+};
+
 module.exports = {
+  establishDirect,
   ORIGIN,
   MEDIA_FLAGS,
   CALL_FLAGS,

@@ -11,15 +11,12 @@ template.innerHTML = `
       new capture
     </button>
     <button id="recordings-import" class="link-btn" type="button">
-      import videos
-    </button>
-    <button id="recordings-link" class="link-btn" type="button" hidden>
-      link videos from disk
+      import recordings
     </button>
     <input
       id="recordings-files"
       type="file"
-      accept="video/*,.m4v"
+      accept="video/*,audio/mp4,.m4a,.m4v"
       multiple
       hidden
     />

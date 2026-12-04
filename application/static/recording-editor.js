@@ -31,7 +31,7 @@ import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
 import { sizeText } from './recording-files.js';
-import { optionOf } from './view.js';
+import { optionOf, paintRange } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
 
@@ -63,20 +63,12 @@ const positioned = (node, start, end, duration) => {
   if (end !== null) node.style.width = `${(100 * (end - start)) / duration}%`;
 };
 
-const descriptorsOf = (entry) =>
-  (entry.segments ?? [{ name: entry.title }]).map(({ name }, index) => ({
-    index,
-    localIndex: index,
-    entry,
-    key: crypto.randomUUID(),
-    name,
-  }));
-
-const fileDescriptor = (file) => ({
+const descriptorOf = (entry) => ({
   index: 0,
+  localIndex: 0,
+  entry,
   key: crypto.randomUUID(),
-  name: file.name,
-  file,
+  name: entry.title,
 });
 
 const optionValue = (input) => {
@@ -142,7 +134,7 @@ class RecordingEditor {
     this.setStatus('Loading recording…');
     try {
       const parts = partsOf(
-        await this.measure(descriptorsOf(this.entry), signal),
+        await this.measure([descriptorOf(this.entry)], signal),
       );
       signal.throwIfAborted();
       this.original = parts;
@@ -169,10 +161,7 @@ class RecordingEditor {
       const measured = [];
       try {
         for (const part of descriptors) {
-          const source = part.entry?.segments
-            ? { ...part, file: await this.hooks.source(part, signal) }
-            : part;
-          measured.push(await readPart(probe, source, signal));
+          measured.push(await readPart(probe, part, signal));
         }
         return measured;
       } finally {
@@ -307,7 +296,7 @@ class RecordingEditor {
       const files = Array.from(nodes['video-files'].files);
       nodes['video-files'].value = '';
       if (files.length > 0) {
-        this.addParts(files.filter(isVideoFile).map(fileDescriptor));
+        this.importClips(files.filter(isVideoFile));
       }
     };
     for (const input of this.optionInputs) {
@@ -386,10 +375,7 @@ class RecordingEditor {
   paintSpeed() {
     const { speed } = this.nodes;
     const value = Number(speed.value);
-    const min = Number(speed.min);
-    const max = Number(speed.max);
-    const percent = (100 * (value - min)) / (max - min);
-    speed.style.setProperty('--played', `${percent}%`);
+    paintRange(speed);
     speed.setAttribute('aria-valuetext', `${value} times normal speed`);
     this.nodes['speed-value'].value = `${value}×`;
   }
@@ -397,7 +383,10 @@ class RecordingEditor {
   addRecording() {
     const id = this.nodes['library-source'].value;
     const recording = this.hooks.library().find((item) => item.id === id);
-    if (recording) this.addParts(descriptorsOf(recording.entry));
+    if (!recording) return;
+    this.runTool('Reading video clip…', (signal) =>
+      this.addParts([descriptorOf(recording.entry)], signal),
+    );
   }
 
   async runTool(title, run, useWaveforms = false) {
@@ -446,16 +435,28 @@ class RecordingEditor {
     this.nodes.progress.value = time;
   }
 
-  addParts(descriptors) {
-    if (!descriptors.length) {
+  importClips(files) {
+    if (!files.length) {
       this.setStatus('Choose a video file.');
       return;
     }
-    this.runTool('Reading video clips…', async (signal) => {
-      const parts = await this.measure(descriptors, signal);
-      signal.throwIfAborted();
-      this.replaceParts([...this.parts, ...parts]);
-    });
+    this.runTool(
+      'Importing video clips into browser storage…',
+      async (signal) => {
+        const descriptors = [];
+        for (const file of files) {
+          const entry = await this.hooks.importClip(file, signal);
+          descriptors.push({ ...descriptorOf(entry), name: file.name });
+        }
+        await this.addParts(descriptors, signal);
+      },
+    );
+  }
+
+  async addParts(descriptors, signal) {
+    const parts = await this.measure(descriptors, signal);
+    signal.throwIfAborted();
+    this.replaceParts([...this.parts, ...parts]);
   }
 
   replaceParts(items) {
@@ -751,8 +752,7 @@ class RecordingEditor {
     const duration = this.duration;
     this.time = Math.min(duration, Math.max(0, Math.round(value)));
     this.nodes.scrub.value = this.time;
-    const percent = (100 * this.time) / Math.max(1, duration);
-    this.nodes.scrub.style.setProperty('--played', `${percent}%`);
+    paintRange(this.nodes.scrub);
     const time = timeInputOf(this.time);
     this.nodes.time.textContent = `${time} / ${timeInputOf(duration)}`;
     this.nodes.scrub.setAttribute('aria-valuetext', time);

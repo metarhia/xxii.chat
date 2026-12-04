@@ -1,19 +1,13 @@
 import {
   EDIT_PREFIX,
-  META_FILE,
-  POSTER_FILE,
-  RECORDINGS,
   TYPES,
-} from './recording-files.js';
-import {
+  createMeta,
   extensionOf,
-  programFileOf,
-  recordingLockOf,
   typeOf,
 } from './recording-files.js';
+import { RecordingWriter } from './recorder.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { posterOf } from './recording-edit-render.js';
-import { folderHandle } from './recording-folder.js';
 
 const VIDEO_TYPES = new Map([
   ['video/mp4', 'mp4'],
@@ -39,12 +33,6 @@ const isVideoFile = (file) =>
     videoExtension(file) || typeOf(file.type ?? file.mime).startsWith('video/'),
   );
 
-const writeBlob = async (directory, name, data, signal) => {
-  const handle = await directory.getFileHandle(name, { create: true });
-  const writable = await handle.createWritable();
-  await data.stream().pipeTo(writable, { signal });
-};
-
 const videoProperties = async (source, signal, makePoster = false) => {
   const video = document.createElement('video');
   video.preload = 'auto';
@@ -64,66 +52,47 @@ const videoProperties = async (source, signal, makePoster = false) => {
   }
 };
 
-const importVideo = async (file, signal, chat = {}, disk = null) => {
-  const extension = videoExtension(file);
-  if (!extension) throw new Error('Choose an MP4, WebM, MOV, or Ogg video.');
-  if (!navigator.locks?.request || !navigator.storage?.getDirectory) {
-    throw new Error('Browser storage for videos is unavailable.');
+const importVideo = async (file, signal, chat = {}) => {
+  const isAudio = extensionOf(file.name) === 'm4a';
+  const extension = isAudio ? 'm4a' : videoExtension(file);
+  if (!extension) {
+    throw new Error('Choose an MP4, WebM, MOV, Ogg, or M4A file.');
   }
-  const mime = TYPES[extension];
-  const source = new File([file], file.name, { type: mime });
-  const { duration, width, height, audio, poster } = await videoProperties(
-    () => source,
-    signal,
-    true,
-  );
   signal.throwIfAborted();
   const id = EDIT_PREFIX + crypto.randomUUID();
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle(RECORDINGS, {
-    create: true,
+  const mime = TYPES[extension];
+  const { duration, width, height, audio, poster } = await videoProperties(
+    () => file,
+    signal,
+    !isAudio,
+  );
+  const title = file.name.replace(/\.[^.]+$/, '').trim() || 'Imported video';
+  const meta = createMeta({
+    id,
+    title,
+    ...chat,
+    started: Date.now(),
+    mime,
+    extension,
   });
-  return navigator.locks.request(recordingLockOf(id), async () => {
-    const directory = await recordings.getDirectoryHandle(id, { create: true });
-    const title = file.name.replace(/\.[^.]+$/, '').trim() || 'Imported video';
-    const now = Date.now();
-    const meta = {
-      id,
-      title,
-      ...chat,
-      started: now,
-      stopped: now,
-      duration,
-      size: file.size,
-      mime,
-      extension,
-      width,
-      height,
-      audio,
-      state: 'done',
-    };
-    try {
-      if (disk) {
-        await folderHandle(disk, id);
-        meta.external = true;
-        meta.folder = 'On disk';
-        const { name, size, lastModified } = file;
-        meta.segments = [{ name, size, duration, lastModified }];
-      } else {
-        await writeBlob(directory, programFileOf(extension), file, signal);
-      }
-      await writeBlob(directory, POSTER_FILE, poster, signal);
-      const json = new Blob([JSON.stringify(meta)], {
-        type: 'application/json',
-      });
-      await writeBlob(directory, META_FILE, json, signal);
-      return id;
-    } catch (error) {
-      await recordings.removeEntry(id, { recursive: true }).catch(() => {});
-      if (disk) await folderHandle(null, id).catch(() => {});
-      throw error;
+  const writer = new RecordingWriter();
+  try {
+    await writer.open(id, { ...meta, width, height, audio, imported: true });
+    const block = 4 * 1024 * 1024;
+    for (let offset = 0; offset < file.size; offset += block) {
+      signal.throwIfAborted();
+      await writer.write(id, file.slice(offset, offset + block), duration);
     }
-  });
+    if (poster) await writer.poster(id, poster);
+    signal.throwIfAborted();
+    await writer.close(id, duration, [], mime);
+    return id;
+  } catch (error) {
+    await writer.discardEdit(id).catch(() => {});
+    throw error;
+  } finally {
+    writer.stop();
+  }
 };
 
 export { isVideoFile, videoProperties, importVideo };

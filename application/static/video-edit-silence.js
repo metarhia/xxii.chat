@@ -109,7 +109,8 @@ const workerLevels = (file, part, values, signal, progress, sampled) => {
       if (data.done) finish();
     };
     try {
-      worker.postMessage({ file, duration: part.duration });
+      const source = file.recording ? { recording: file.recording } : { file };
+      worker.postMessage({ ...source, duration: part.duration });
     } catch (error) {
       finish(error);
     }
@@ -138,7 +139,9 @@ const decode = async (file, part, values, signal, progress, sampled) => {
   }
   signal.throwIfAborted();
   const audio = new globalThis.OfflineAudioContext(1, 1, 16000);
-  const bytes = await file.arrayBuffer();
+  const bytes = file.recording
+    ? await file.slice().arrayBuffer(signal)
+    : await file.arrayBuffer();
   signal.throwIfAborted();
   audioLevels(await audio.decodeAudioData(bytes), values, signal);
   return values;

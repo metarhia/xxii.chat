@@ -1,6 +1,6 @@
 import { EDIT_PREFIX, createMeta, spaceOf } from './recording-files.js';
-import { META_FILE, readMeta, recordingsOf } from './recording-files.js';
-import { programFileOf } from './recording-files.js';
+import { recordingApi } from './recording-client.js';
+import { programFileOf, recordingUrlOf } from './recording-files.js';
 import { RecordingWriter } from './recorder.js';
 import { renderEdit } from './recording-edit-render.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
@@ -8,10 +8,7 @@ import { segmentsOf } from './recording-edit-logic.js';
 
 const isPublished = async (id) => {
   try {
-    const recordings = await recordingsOf(navigator.storage);
-    const directory = await recordings.getDirectoryHandle(id);
-    const file = await directory.getFileHandle(META_FILE);
-    return (await readMeta(file)).state === 'done';
+    return (await recordingApi().meta({ recording: id }))?.state === 'done';
   } catch {
     return false;
   }
@@ -19,12 +16,10 @@ const isPublished = async (id) => {
 
 const verifyEdit = async (id, config) => {
   const { format, parts, timeline, signal, options } = config;
-  const recordings = await recordingsOf(navigator.storage);
-  const directory = await recordings.getDirectoryHandle(id);
   const name = programFileOf(format.extension);
-  const handle = await directory.getFileHandle(name);
+  const url = recordingUrlOf(id, name) + '?preview=1';
   const video = document.createElement('video');
-  const player = new PartPlayer(video, () => handle.getFile());
+  const player = new PartPlayer(video, () => url);
   try {
     const audioOnly = options?.output === 'audio';
     const output = await readPart(player, { index: 0 }, signal, audioOnly);

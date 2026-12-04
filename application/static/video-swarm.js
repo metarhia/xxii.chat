@@ -1,12 +1,16 @@
 import { Metacom, RtcConnection, RtcChannelEndpoint } from './metacom.js';
-import { VideoPieces, checkedManifest, validIndex } from './video-pieces.js';
-import { MAX_PIECES } from './video-pieces.js';
+import { VideoPieces, checkedManifest, hasPart } from './video-pieces.js';
+import { MAX_PIECES, POSTER_INDEX } from './video-pieces.js';
 import { MAX_DETAILS } from './video-metadata.js';
 
 const HEARTBEAT_MS = 8000;
 const REQUEST_MS = 9000;
 const PIECE_WAIT_MS = 30000;
 const MAX_SIGNALS = 80;
+
+const partIndex = (index) =>
+  index === POSTER_INDEX ||
+  (Number.isInteger(index) && index >= 0 && index < MAX_PIECES);
 
 class VideoLink {
   constructor(swarm, peer) {
@@ -80,11 +84,13 @@ class VideoLink {
 
   state() {
     const { pieces } = this.swarm;
+    const indices = [...pieces.pieces];
+    if (pieces.poster) indices.push(POSTER_INDEX);
     this.send({
       type: 'state',
       manifest: pieces.manifest,
       full: Boolean(pieces.source),
-      indices: [...pieces.pieces],
+      indices,
     });
   }
 
@@ -93,7 +99,7 @@ class VideoLink {
       this.endpoint &&
       !this.pending &&
       !this.missing.has(index) &&
-      (this.full || this.indices.has(index))
+      (this.indices.has(index) || (index !== POSTER_INDEX && this.full))
     );
   }
 
@@ -133,16 +139,12 @@ class VideoLink {
       const { full, indices, manifest } = message;
       this.full = full === true;
       this.indices = new Set(
-        Array.isArray(indices)
-          ? indices.filter(
-              (i) => Number.isInteger(i) && i >= 0 && i < MAX_PIECES,
-            )
-          : [],
+        Array.isArray(indices) ? indices.filter(partIndex) : [],
       );
       this.missing.clear();
       if (manifest) await this.swarm.acceptManifest(manifest);
     } else if (message.type === 'have') {
-      if (Number.isInteger(index) && index >= 0 && index < MAX_PIECES) {
+      if (partIndex(index)) {
         this.indices.add(index);
         this.missing.delete(index);
       }
@@ -157,7 +159,7 @@ class VideoLink {
 
   async sendPiece(index) {
     const { pieces } = this.swarm;
-    if (!pieces.manifest || !validIndex(pieces.manifest, index)) return;
+    if (!hasPart(pieces.manifest, index)) return;
     if (this.sending) return;
     this.sending = true;
     try {
@@ -189,11 +191,19 @@ class VideoLink {
 }
 
 class VideoSwarm {
-  constructor({ room, id, source = null, manifest = null, update = () => {} }) {
+  constructor({
+    room,
+    id,
+    source = null,
+    manifest = null,
+    poster = null,
+    update = () => {},
+  }) {
     this.room = room;
     this.peer = crypto.randomUUID();
-    this.pieces = new VideoPieces(id, source);
+    this.pieces = new VideoPieces(id, source, { room });
     this.seed = manifest;
+    this.seedPoster = poster;
     this.update = update;
     this.links = new Map();
     this.signals = new Map();
@@ -222,10 +232,21 @@ class VideoSwarm {
     };
   }
 
-  async start() {
-    if (this.seed) await this.pieces.install(this.seed);
-    else await this.pieces.restore().catch(() => {});
-    if (this.closed) return;
+  async start({ thumbnail = false, offline = false } = {}) {
+    if (this.seed) {
+      await this.pieces.install(this.seed);
+      if (this.seed.details?.poster && !this.pieces.poster) {
+        const bytes = await this.seedPoster?.arrayBuffer();
+        await this.pieces.put(POSTER_INDEX, bytes);
+        if (!this.pieces.poster) {
+          throw new Error('The video thumbnail could not be stored.');
+        }
+      }
+      this.seedPoster = null;
+    } else {
+      await this.pieces.restore().catch(() => {});
+    }
+    if (this.closed || offline || (thumbnail && this.pieces.poster)) return;
     this.changed();
     const url = location.origin.replace(/^http/, 'ws');
     this.client = Metacom.create(url);
@@ -326,13 +347,22 @@ class VideoSwarm {
   }
 
   get(index) {
-    if (!this.pieces.manifest || !validIndex(this.pieces.manifest, index)) {
+    if (!hasPart(this.pieces.manifest, index)) {
       return Promise.reject(new Error('Invalid video piece.'));
     }
     if (this.inflight.has(index)) return this.inflight.get(index);
     const task = this.fetch(index).finally(() => this.inflight.delete(index));
     this.inflight.set(index, task);
     return task;
+  }
+
+  async getPoster() {
+    const deadline = Date.now() + PIECE_WAIT_MS;
+    while (!this.closed && !this.pieces.manifest && Date.now() < deadline) {
+      await this.wait(deadline);
+    }
+    if (this.closed || !this.pieces.manifest?.details?.poster) return null;
+    return this.get(POSTER_INDEX);
   }
 
   async fetch(index) {
@@ -350,6 +380,7 @@ class VideoSwarm {
       }
       this.lastPeer = link.peer;
       const bytes = await link.ask(index);
+      if (this.closed) break;
       if (!bytes) continue;
       const verified = await this.pieces.put(index, bytes);
       if (!verified) {
@@ -357,8 +388,10 @@ class VideoSwarm {
         continue;
       }
       this.received += bytes.byteLength;
-      for (const other of this.links.values()) {
-        other.send({ type: 'have', index });
+      if (this.pieces.has(index)) {
+        for (const other of this.links.values()) {
+          other.send({ type: 'have', index });
+        }
       }
       this.changed();
       return bytes;

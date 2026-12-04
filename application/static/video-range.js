@@ -28,7 +28,14 @@ const ask = (port, message, signal) =>
       if (data.error) reject(new Error(data.error));
       else resolve(data);
     };
-    port.postMessage(message);
+    try {
+      port.postMessage(message);
+    } catch (error) {
+      clearTimeout(timer);
+      pending.removeEventListener('abort', onAbort);
+      port.onmessage = null;
+      reject(error);
+    }
   });
 
 const sendRange = async (event, url) => {
@@ -40,14 +47,20 @@ const sendRange = async (event, url) => {
   const { port1: port, port2 } = channel;
   const transfer = new AbortController();
   const { signal } = transfer;
+  const request = event.request;
   client.postMessage({ type: 'xxii:video-range', id }, [port2]);
   const close = () => {
     if (signal.aborted) return;
     transfer.abort();
-    port.postMessage({ type: 'cancel' });
-    port.close();
+    request.signal.removeEventListener('abort', close);
+    try {
+      port.postMessage({ type: 'cancel' });
+    } finally {
+      port.close();
+    }
   };
-  const request = event.request;
+  request.signal.addEventListener('abort', close, { once: true });
+  if (request.signal.aborted) close();
   try {
     const { size, mime } = await ask(port, { type: 'stat' }, signal);
     const { status, start, end } = rangeOf(request.headers.get('Range'), size);
@@ -65,6 +78,10 @@ const sendRange = async (event, url) => {
       headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
     }
     headers.set('Content-Length', String(end - start + 1));
+    if (request.method === 'HEAD') {
+      close();
+      return new Response(null, { status, headers });
+    }
     let at = start;
     const stream = new ReadableStream({
       async pull(controller) {

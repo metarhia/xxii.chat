@@ -16,6 +16,14 @@ const collectionText = (text) => `
   const collection = document.querySelector(${q(COLLECTIONS)});
   return collection?.textContent.includes(${q(text)});
 `;
+const savedText = (text) => `
+  const { items } = await app.api.personal.query({ entity: 'saved-messages' });
+  return items.some(({ value }) => value?.on && value.text === ${q(text)});
+`;
+const generalMessage = (id) => `
+  app.render();
+  return app.chat === 'general' && Boolean(app.itemOf(${q(id)}));
+`;
 const choose = (label, root = 'dialog[open]') => `
   const buttons = document.querySelectorAll(${q(`${root} button`)});
   const label = ${q(label)};
@@ -34,6 +42,8 @@ const readyVideo = (root) => `
 const checkVideo = async (tab, root) => {
   await tab.wait(readyVideo(root));
   const controls = await tab.run(`
+    const url = document.querySelector(${q(`${root} a[download]`)}).href;
+    const blob = await (await fetch(url)).blob();
     const note = document.querySelector(${q(root)});
     const video = note.querySelector('video');
     const bar = note.querySelector('.video-attachment-controls');
@@ -41,9 +51,7 @@ const checkVideo = async (tab, root) => {
     const frame = note.querySelector('.circle-frame');
     play.focus();
     const { borderRadius, outlineStyle } = getComputedStyle(frame);
-    const download = bar.querySelector('a[download]');
     const transcript = bar.querySelector('.speech-tool [data-icon=transcript]');
-    const blob = await (await fetch(download.href)).blob();
     video.pause();
     bar.querySelector('[aria-label="Mute video message"]').click();
     const seek = bar.querySelector('input');
@@ -143,12 +151,16 @@ const open = async (browser, path = '/') => {
 };
 
 const identify = async (tab, nick) => {
-  await tab.wait('return app.recordings && app.connected;');
+  await tab.wait(`
+    if (!app.recordings || !app.connected || !app.userId || !app.deviceId) {
+      return false;
+    }
+    const upstream = await app.api.identity.upstream();
+    return upstream.state === 'authenticated' && upstream.userId === app.userId;
+  `);
   return tab.run(`
-    const input = document.querySelector('#username-input');
-      input.value = ${q(nick)};
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    return app.peerId;
+    app.syncUsername(${q(nick)});
+    return app.userId;
   `);
 };
 
@@ -190,7 +202,7 @@ test('captions and chapters follow cuts and speed changes', async () => {
 test(
   'contact, chat collection, and video publishing flows',
   {
-    timeout: 140000,
+    timeout: 210000,
   },
   async (t) => {
     await harness.startCallServer(t);
@@ -199,6 +211,7 @@ test(
     const lin = await open(browser);
     const adaId = await identify(ada, 'Ada');
     const linId = await identify(lin, 'Lin');
+    const linDevice = await lin.run('return app.deviceId;');
 
     await t.test(
       'invites open a request that travels over the direct link',
@@ -212,7 +225,7 @@ test(
         await browser.request('Page.navigate', { url }, lin.sessionId);
         await lin.wait(`return ${modal('Request contact')};`);
         await ada.wait(
-          `return app.mesh.links.get(${q(linId)})?.connected;`,
+          `return app.mesh.links.get(${q(linDevice)})?.connected;`,
           30000,
         );
         await lin.run(choose('Send request'));
@@ -240,35 +253,83 @@ test(
     );
 
     await t.test('mentions, saved messages and followed threads', async () => {
+      const text = 'A thread with a useful link https://example.com/';
       const id = await lin.run(`
-      return app.writeMessage("general", "A thread with a useful link https://example.com/",
-        "", []);
-    `);
-      await ada.wait(`return app.view.records.has(${q(id)});`);
-      await ada.run(`
-      app.saveMessage(${q(id)});
-      app.followMessage(${q(id)});
-      app.collections.openSaved();
-    `);
-      await ada.wait(collectionText('useful link'));
-      await ada.run(`
-        document.querySelector('#collections-view textarea').value = 'A note';
-        ${choose('Save note', COLLECTIONS)}
+        const id = await app.writeMessage('general', ${q(text)}, '', []);
+        await app.api.chat.flush();
+        return id;
       `);
+      await Promise.all([
+        ada.wait(generalMessage(id)),
+        lin.wait(generalMessage(id)),
+      ]);
+      await ada.wait('return app.canUsePersonal();');
+      await ada.run(`
+        await app.personal.refresh('saved-messages');
+        app.bookmarkMessage(${q(id)});
+        app.followMessage(${q(id)});
+      `);
+      await ada.wait(savedText(text));
+      await ada.wait(`
+        const target = 'followed-threads:general/' + ${q(id)};
+        const { items } = await app.api.personal.query({ target });
+        return items[0]?.value?.on === true;
+      `);
+      await ada.run('app.collections.openSaved();');
+      await ada.wait(collectionText('useful link'));
+      const noteLayout = await ada.run(`
+        const screen = document.querySelector('#collections-view');
+        const note = screen.querySelector('footer .composer textarea');
+        const chat = chatComposer.input;
+        const find = screen.querySelector('.search input');
+        const chatFind = document.getElementById('search-input');
+        const same = (a, b, properties) => properties.every((property) =>
+          getComputedStyle(a)[property] === getComputedStyle(b)[property]);
+        note.value = 'A note';
+        note.form.requestSubmit();
+        find.value = 'useful link';
+        find.dispatchEvent(new Event('input'));
+        const result = {
+          note: same(note, chat, ['padding', 'backgroundColor', 'lineHeight']),
+          footer: Boolean(note.form.querySelector('button.send[type=submit]')),
+          find: same(find, chatFind, ['backgroundColor', 'padding']),
+          matches: screen.querySelectorAll('.collection-entry').length,
+        };
+        find.value = '';
+        find.dispatchEvent(new Event('input'));
+        return result;
+      `);
+      assert.deepEqual(noteLayout, {
+        note: true,
+        footer: true,
+        find: true,
+        matches: 1,
+      });
+      await ada.wait(savedText('A note'));
       await ada.wait(collectionText('A note'));
       await ada.run(`
         const screen = document.querySelector('#collections-view');
         const entries = [...screen.querySelectorAll('.collection-entry')];
         entries.find((entry) => entry.textContent.includes('A note')).click();
-        screen.querySelector('textarea').value = 'Edited note';
-        ${choose('Update note', COLLECTIONS)}
+        const note = screen.querySelector('textarea');
+        note.value = 'Edited note';
+        note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
       `);
+      await ada.wait(savedText('Edited note'));
       await ada.wait(collectionText('Edited note'));
-      await ada.run(choose('Back to chat', COLLECTIONS));
+      await ada.run(
+        `document.querySelector('${COLLECTIONS} .back-btn').click();`,
+      );
+      await ada.wait(`return !document.querySelector(${q(COLLECTIONS)});`);
+      await lin.wait(`
+        return app.listContacts().some(({ peer, nick }) =>
+          peer === ${q(adaId)} && nick === 'Ada');
+      `);
       await lin.run(`
         app.startReply(${q(id)});
         const input = chatComposer.input;
         input.value = 'A reply for ';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
         input.setSelectionRange(input.value.length, input.value.length);
         composerPart("#mention-btn").click();
         document.querySelector('dialog[open] select').value = ${q(adaId)};
@@ -280,8 +341,11 @@ test(
       );
       await lin.run('await app.sendMessage();');
       await ada.wait(`
+        app.render();
         const link = document.querySelector('.message.mentioned .content a');
-        return link?.textContent === '#Ada';
+        const id = link?.closest('.message').dataset.id;
+        return link?.textContent === '#Ada' &&
+          app.replica.get(id)?.replyTo === ${q(id)};
       `);
       assert.equal(
         await ada.run(`
@@ -311,17 +375,23 @@ test(
       'typed mentions and legacy links display as hashtags',
       async () => {
         const [typed, legacy] = await lin.run(`
-        const text = 'Hello #Ada and \`#Ada\`';
-        const plain = app.writeMessage('general', text, '', []);
-        const old = app.writeMessage('general',
-          'Legacy [@Ada](/?mention=${adaId})', '', []);
-        return [plain, old];
-      `);
+          const text = 'Hello #Ada and \`#Ada\`';
+          const plain = await app.writeMessage('general', text, '', []);
+          const old = await app.writeMessage('general',
+            'Legacy [@Ada](/?mention=${adaId})', '', []);
+          await app.api.chat.flush();
+          return [plain, old];
+        `);
+        assert.ok(typeof typed === 'string' && typeof legacy === 'string');
+        await ada.run('app.selectChat("general");');
         await ada.wait(`
-        const row = app.itemOf(${q(typed)});
-        return row?.classList.contains('mentioned') &&
-          row.querySelectorAll('.content a').length === 1;
-      `);
+          app.render();
+          const row = app.itemOf(${q(typed)});
+          const old = app.itemOf(${q(legacy)});
+          return row?.classList.contains('mentioned') &&
+            row.querySelectorAll('.content a').length === 1 &&
+            Boolean(old?.querySelector('.content a'));
+        `);
         const tags = await ada.run(`
         return [${q(typed)}, ${q(legacy)}].map((id) =>
           app.itemOf(id).querySelector('.content a').textContent);
@@ -339,6 +409,13 @@ test(
     await t.test(
       'inline voice and circle recordings arrive as playable chat media',
       async () => {
+        await browser.request('Page.bringToFront', {}, ada.sessionId);
+        await ada.run('app.selectChat("general");');
+        await lin.run('app.selectChat("general");');
+        await ada.wait(`
+          return !document.hidden && chatComposer.input.checkVisibility() &&
+            !composerPart('#voice-note').disabled;
+        `);
         const inline = '#composer-media';
         const pressMic = () => ada.run('composerPart("#voice-note").click();');
         const pressCamera = () =>
@@ -410,6 +487,7 @@ test(
           ['voice', 'audio'],
           ['circle', 'video'],
         ]) {
+          await browser.request('Page.bringToFront', {}, ada.sessionId);
           const trigger = kind === 'voice' ? '#voice-note' : '#video-note';
           const direct = await ada.run(`
             document.querySelector(${q(trigger)}).click();
@@ -511,6 +589,7 @@ test(
             await checkVideo(ada, '.pending-video .circle-note');
           }
           await ada.run('await app.sendMessage();');
+          await browser.request('Page.bringToFront', {}, lin.sessionId);
           if (kind === 'voice') {
             await browser.request(
               'Emulation.setDeviceMetricsOverride',
@@ -677,6 +756,7 @@ test(
             assert.ok(duration > 0);
           }
         }
+        await browser.request('Page.bringToFront', {}, ada.sessionId);
         await pressCamera();
         await ada.wait(statusIs('Recording', inline));
         await delay(300);
@@ -877,6 +957,17 @@ test(
         .find((button) => button.textContent === 'Publish').click();
     `);
         await lin.wait('return document.querySelector("a.video-post");', 25000);
+        await browser.request('Page.bringToFront', {}, lin.sessionId);
+        await lin.run(
+          'document.querySelector("a.video-post").scrollIntoView();',
+        );
+        await lin.wait(
+          `
+          const image = document.querySelector('a.video-post img');
+          return image?.src.startsWith('blob:') && image.naturalWidth > 0;
+        `,
+          25000,
+        );
         const url = await lin.run(
           'return document.querySelector("a.video-post").href;',
         );
@@ -893,6 +984,9 @@ test(
         await viewer.wait(
           'return document.querySelector("#watch-player").currentTime >= 1.45;',
         );
+        await viewer.wait(`
+          return document.querySelector('#watch-later')?.disabled === false;
+        `);
         await viewer.run(`
       document.querySelector('#watch-later').click();
       document.querySelector('#watch-playlist').click();
@@ -904,6 +998,10 @@ test(
       search.dispatchEvent(new Event('input'));
       return true;
     `);
+        await viewer.wait(`
+          return !document.querySelector('dialog[open]') &&
+            document.querySelector('#watch-later')?.ariaPressed === 'true';
+        `);
         assert.match(
           await viewer.run(
             `const list = document.querySelector('.video-transcript-list');
@@ -963,10 +1061,21 @@ test(
           const output = document.querySelector('#watch-transcript');
           return !output.hidden && output.textContent === 'Shared video speech';
         `);
+        const readWatchLanguage = `
+          const { Metacom } = await import('/metacom.js');
+          const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const worker = navigator.serviceWorker.controller;
+          const url = protocol + '//' + location.host;
+          const client = Metacom.create(url, { worker });
+          const { items } = await client.api.personal.query({
+            target: 'app-settings:main',
+          });
+          const saved = items[0]?.value?.dictationLanguage;
+        `;
+        await viewer.wait(`${readWatchLanguage} return saved === 'fr-FR';`);
         const [lang, saved, mime, duration] = await viewer.run(`
-          const { read } = await import('/app-settings.js');
-          const { dictationLanguage } = read(localStorage);
-          return [window.transcribedLanguage, dictationLanguage,
+          ${readWatchLanguage}
+          return [window.transcribedLanguage, saved,
             ...window.languageSample];
         `);
         assert.equal(lang, 'fr-FR');
@@ -983,15 +1092,21 @@ test(
           const video = document.querySelector('#watch-player');
           video.pause();
           video.currentTime = 2;
+        `);
+        await viewer.wait(`
+          const video = document.querySelector('#watch-player');
+          return !video.seeking && video.currentTime === 2;
+        `);
+        await viewer.run(`
           document.querySelector('#watch-continue').click();
         `);
         await viewer.wait(collectionText('A lesson'));
         await viewer.wait(`
           const view = document.querySelector('#collections-view');
           const row = view?.querySelector('.collection-video');
-          const poster = row?.querySelector('img')?.src;
+          const poster = row?.querySelector('img');
           return row?.querySelector('progress')?.value === 2000 &&
-            poster?.startsWith('data:image/jpeg;');
+            poster?.src.startsWith('blob:') && poster.naturalWidth > 0;
         `);
         const resume = await viewer.run(`
           return document.querySelector('.collection-video-link').href;

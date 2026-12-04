@@ -1,0 +1,17 @@
+({
+  ttl: 5 * 60 * 1000,
+  minTtl: 60 * 1000,
+  maxTtl: 30 * 60 * 1000,
+  grace: 60 * 1000,
+  message: 16384,
+  bytes: 196608,
+  messages: 64,
+  sessions: 256,
+  perUser: 4,
+  perConnection: 2,
+  perSource: 30,
+  window: 60 * 1000,
+  sources: 4096,
+  joins: 3,
+  failures: 8,
+});

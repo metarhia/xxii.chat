@@ -5,6 +5,7 @@ import { helpOf } from './call-keys.js';
 import { CALL_LAYOUTS, STRIP_POSITIONS } from './call-layout.js';
 import { tone } from './call-preferences.js';
 import { readDevices } from './media.js';
+import { preferences } from './preferences.js';
 import { timeText } from './recording-files.js';
 
 const PIP_MISSING = 'Picture-in-picture is not available in this browser';
@@ -440,6 +441,7 @@ const programItems = (stage) => {
 const callItems = (stage, isPhone) => {
   const items = isPhone ? [] : copyItems(stage);
   items.push(
+    option('handoff', 'Move to another device', 'devices'),
     option('shortcuts', 'Keyboard shortcuts · Ctrl /', 'keyboard'),
     option('settings', 'Settings…', 'settings'),
   );
@@ -479,7 +481,7 @@ const CHOICES = {
   'device-mic': (stage, entry) => stage.media?.setMic(entry.value),
   'device-camera': (stage, entry) => stage.media?.setCamera(entry.value),
   'device-speaker': (stage, entry) => stage.media?.setSpeaker(entry.value),
-  'test-speaker': () => tone(readDevices(localStorage).speaker),
+  'test-speaker': () => tone(readDevices(preferences).speaker),
   'layout-choice': (stage, entry) => {
     stage.setLayout(entry.value);
     stage.controls.reopen();

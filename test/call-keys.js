@@ -38,7 +38,7 @@ const openPage = async (browser, nick) => {
   const { sessionId } = target;
   await browser.request('Runtime.enable', {}, sessionId);
   await browser.request('Page.enable', {}, sessionId);
-  const source = `localStorage.setItem('xxii:nick', ${JSON.stringify(nick)});`;
+  const source = `globalThis.__xxiiTestNick = ${JSON.stringify(nick)};`;
   const params = { source };
   await browser.request(
     'Page.addScriptToEvaluateOnNewDocument',

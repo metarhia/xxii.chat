@@ -37,7 +37,7 @@ import { timeText } from './recording-files.js';
 import { DEFAULTS, createToast, addToast } from './call-settings.js';
 import { showsToast, toastText } from './call-settings.js';
 import './call-status.js';
-import { read, ringGainOf } from './app-settings.js';
+import { DEFAULTS as APP_DEFAULTS, ringGainOf } from './app-settings.js';
 import { TONE_HZ, audioContext, closeContext } from './ringtone.js';
 import { shapeBeat } from './ringtone.js';
 import { titleOf } from './call-settings.js';
@@ -263,7 +263,7 @@ class RingAlert {
     });
     document.body.append(this.root);
     const generation = this.generation;
-    const settings = read(globalThis.localStorage);
+    const settings = this.hooks.preferences?.() ?? APP_DEFAULTS;
     this.peak = settings.ring ? ringGainOf(settings.ringVolume) : 0;
     if (this.peak > 0) this.play(generation).catch(() => undefined);
     this.buzz();
@@ -414,7 +414,8 @@ class RingAlert {
     const nick = this.nick;
     const run = async () => {
       if (call === '' || this.call !== call || !document.hidden) return;
-      if (!read(globalThis.localStorage).notifyCalls) return;
+      const settings = this.hooks.preferences?.() ?? APP_DEFAULTS;
+      if (!settings.notifyCalls) return;
       const Notify = globalThis.Notification;
       const worker = globalThis.navigator?.serviceWorker;
       const ready = typeof Notify === 'function' && worker?.ready;
@@ -573,7 +574,11 @@ class CallStage {
     this.session = session;
     this.token = token;
     this.chat = session.chat;
-    this.volume = new ParticipantVolume(this.#onNotice);
+    this.volume = new ParticipantVolume(
+      this.#onNotice,
+      null,
+      this.hooks.personal ?? null,
+    );
     this.tileMenu = new TileMenu(this);
     this.controls = new CallControls(this);
     this.media = new MediaCapture();
@@ -1021,6 +1026,12 @@ class CallStage {
     if (action === 'deny') return void this.deny(endpoint);
     if (action === 'admit-all') return void this.admitAll();
     if (action === 'copy-link') return void this.copyLink();
+    if (action === 'handoff') {
+      if (this.isLeaveConfirmed()) {
+        this.hooks.handoff().catch((error) => this.hooks.fail(error));
+      }
+      return;
+    }
     const hostAction = HOST_ACTIONS[action];
     if (hostAction) {
       const result = hostAction(this, endpoint);
@@ -1145,6 +1156,7 @@ class CallStage {
       this.pushTracks();
       const input = { nick };
       if (this.token) input.token = this.token;
+      if (this.session.handoff) input.handoff = this.session.handoff;
       const result = await this.session.join(input);
       const status = result?.status;
       if (status === 'lobby') {
@@ -1405,8 +1417,8 @@ class CallStage {
       }
       lines.unshift(toastText(recent));
       const count = Math.max(this.people.length, people.length);
-      const isAllowed = read(globalThis.localStorage).callToasts;
-      const hidden = !isAllowed || !showsToast(count);
+      const prefs = this.hooks.notificationPrefs?.() ?? APP_DEFAULTS;
+      const hidden = !prefs.callToasts || !showsToast(count);
       this.status.paintToast(toastText(this.toast), hidden);
     }
     if (lines.length) this.status.announce(lines.join('. '));

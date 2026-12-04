@@ -18,7 +18,7 @@ const {
 } = harness;
 
 const HOLD_SYNC = 'globalThis.__xxiiSyncGate = new Promise(() => {});';
-const NICK = `localStorage.setItem('xxii:nick', 'kim');`;
+const NICK = `globalThis.__xxiiTestNick = 'kim';`;
 
 const openAt = async (browser, url, source = '') => {
   const created = await browser.request('Target.createBrowserContext');
@@ -89,7 +89,7 @@ const TYPE = `const input = document.querySelector('#prejoin-nick');
 const WAITING = `const node = document.getElementById('lobby');
   const text = node ? node.textContent : '';
   const phase = app.callSession ? app.callSession.phase : '';
-  const nick = localStorage.getItem('xxii:nick');
+  const nick = app.username;
   if (phase !== 'lobby' || !text.includes('waiting for an admin')) {
     throw new Error(phase + ' ' + text);
   }
