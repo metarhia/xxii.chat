@@ -131,8 +131,9 @@ test('only devices that may send messages open a conversation', async () => {
   const check = (text) =>
     lib.record.verifyRecord({ text, kind: 'request', resolve });
   assert.equal(await codeOf(check(forged)), 'conversation/relation');
-  const flipped = made.text.replace(/"nonce":"(.)/, (all, c) =>
-    all.replace(c, c === 'A' ? 'B' : 'A'),
+  const flipped = made.text.replace(
+    /("nonce":")(.)/,
+    (_, prefix, char) => prefix + (char === 'A' ? 'B' : 'A'),
   );
   assert.equal(await codeOf(check(flipped)), 'operation/signature');
   assert.equal(await codeOf(check('x'.repeat(5000))), 'conversation/size');
