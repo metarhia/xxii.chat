@@ -1,4 +1,4 @@
-import { readFile, withFile } from './binary-io.js';
+import { readFile, readOptions, withFile } from './binary-io.js';
 import { sha256Hex } from './hash.js';
 import { isDeviceId, isHex64, isUserId } from './ids.js';
 import { isHashObject } from './metautil.js';
@@ -91,7 +91,9 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
   };
 
   const leaseOf = async (expected = null) => {
+    const signal = account.signal?.();
     const own = await account();
+    signal?.throwIfAborted();
     if (!isUserId(own?.userId) || !isDeviceId(own.deviceId)) {
       throw new Error('Studio account is unavailable');
     }
@@ -108,7 +110,7 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
         throw new Error('Studio account changed');
       }
     };
-    return { scope, key, owner, check };
+    return { scope, key, owner, check, signal };
   };
 
   const boundLease = async (owner) => {
@@ -254,7 +256,6 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
   const begin = async (input, { client }) => {
     const asset = assetFields(input);
     const abort = new AbortController();
-    const { signal } = abort;
     let upload;
     const closed = () => {
       abort.abort();
@@ -263,6 +264,9 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
     client.on('close', closed);
     try {
       const lease = await boundLease(input.owner);
+      const signal = lease.signal
+        ? AbortSignal.any([abort.signal, lease.signal])
+        : abort.signal;
       signal.throwIfAborted();
       const slot = uploads.indexOf(null);
       if (slot === -1) throw new Error('Studio uploads are busy');
@@ -402,7 +406,7 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
                   fields: { name, type, created: Date.now() },
                   sync: false,
                 },
-                { signal, confirm: check },
+                { signal },
               ),
           );
           upload.published = true;
@@ -419,30 +423,23 @@ const createStudioStore = ({ replica, proxy, account, report }) => {
     const lease = await leaseOf();
     const record = await replica.read(id);
     if (!matches(record, lease)) return null;
-    const { size, type: mime, checksum } = assetView(record);
-    const authorize = async (candidate) => {
-      await lease.check();
-      return (
-        matches(candidate, lease) &&
-        candidate.data.binary.digest === checksum &&
-        candidate.data.binary.size === size
-      );
-    };
-    await withFile(replica.binary, { record: id, authorize }, (file) =>
+    const { size, type: mime } = assetView(record);
+    await lease.check();
+    await withFile(replica.binary, readOptions(record, lease.signal), (file) =>
       file.manifest(),
     );
     await lease.check();
     const read = async function* (offset, length, signal) {
       await lease.check();
       const abort = new AbortController();
-      const active = signal
-        ? AbortSignal.any([signal, abort.signal])
-        : abort.signal;
-      const bytes = readFile(
-        replica.binary,
-        { record: id, authorize, signal: active },
-        { offset, length, signal: active },
+      const active = AbortSignal.any(
+        [signal, abort.signal, lease.signal].filter(Boolean),
       );
+      const bytes = readFile(replica.binary, readOptions(record, active), {
+        offset,
+        length,
+        signal: active,
+      });
       const stop = async () => {
         abort.abort();
         await bytes.return().catch(() => {});

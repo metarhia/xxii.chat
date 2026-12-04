@@ -1,5 +1,10 @@
 import { fail, utf8 } from './canonical.js';
-import { readFile, withFile } from './binary-io.js';
+import {
+  binaryReadRule,
+  readFile,
+  readOptions,
+  withFile,
+} from './binary-io.js';
 import {
   MAX_CHUNK,
   chunkLength,
@@ -8,6 +13,7 @@ import {
   validateManifest,
 } from './file-manifest.js';
 import { isBlobId } from './file-operation.js';
+import { Permissions } from './globalstorage.js';
 import { sha256Hex } from './hash.js';
 import { isRandomId, isUserId } from './ids.js';
 import { involves, parseScope } from './scopes.js';
@@ -153,11 +159,6 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
     return progress;
   };
 
-  const authorize = (id) => async (record) => {
-    const metadata = await metaOf(record, id);
-    return metadata.binary !== undefined;
-  };
-
   const resume = async (transfer) => {
     const progress = await withFile(
       replica.binary,
@@ -180,8 +181,10 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
     const result = await withFile(
       replica.binary,
       { id: progress.id, signal },
-      (file) =>
-        replica.binary.publish(
+      async (file) => {
+        const sealed = await file.seal({ signal });
+        if (sealed.size !== metadata.length) fail('file/body-length');
+        return replica.binary.publish(
           file,
           {
             entity: ENTITY,
@@ -191,16 +194,9 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
             sync: false,
             expectedRevision: record.revision,
           },
-          {
-            signal,
-            confirm: async () => {
-              const latest = await resume(progress.id);
-              if (!latest?.sealed || latest.size !== metadata.length) {
-                fail('file/body-length');
-              }
-            },
-          },
-        ),
+          { signal },
+        );
+      },
     );
     await metaOf(result, metadata.manifest);
     available.add(metadata.manifest);
@@ -233,10 +229,8 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
     }
     const id = metadata.manifest;
     try {
-      await withFile(
-        replica.binary,
-        { record: record.id, authorize: authorize(id), signal },
-        (file) => file.manifest(),
+      await withFile(replica.binary, readOptions(record, signal), (file) =>
+        file.manifest(),
       );
     } catch (error) {
       if (error?.message !== 'Sealed binary file is missing') throw error;
@@ -428,28 +422,41 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
         transfer: await transferId(id),
         sourceNamespace: source.namespace,
       };
-      signal?.throwIfAborted();
+      const { record } = source;
+      const binary = record.data.binary;
+      if (
+        binary?.namespace !== source.namespace ||
+        binary.size !== manifest.length
+      ) {
+        fail('file/body-length');
+      }
+      const target = await recordId(id);
+      const localScope = await storageScope();
+      await source.check();
+      const permissions = new Permissions(
+        [
+          binaryReadRule(record),
+          {
+            operations: ['write'],
+            ids: [target],
+            entities: [ENTITY],
+            scopes: [localScope],
+            namespaces: [source.namespace],
+          },
+        ],
+        signalOf(signal, source.signal),
+      );
       await replica.binary.link(
-        source.id,
+        record.id,
         {
-          id: await recordId(id),
+          id: target,
           entity: ENTITY,
-          scope: await storageScope(),
+          scope: localScope,
           sync: false,
           expectedRevision: null,
           fields,
         },
-        async (record) => {
-          signal?.throwIfAborted();
-          const binary = record.data.binary;
-          if (
-            binary?.namespace !== source.namespace ||
-            binary.size !== manifest.length
-          ) {
-            return false;
-          }
-          return source.authorize(record);
-        },
+        { permissions, expectedRevision: record.revision },
       );
       available.add(id);
       return manifest.length;
@@ -470,15 +477,13 @@ const createProtectedFileBodies = ({ replica, scope, userId, signal }) => {
     const active = readers.get(id) ?? 0;
     readers.set(id, active + 1);
     try {
-      yield* readFile(
-        replica.binary,
-        {
-          record: await recordId(id),
-          authorize: authorize(id),
-          signal: reading,
-        },
-        { offset: start, length, signal: reading },
-      );
+      const found = await find(id);
+      if (!found?.metadata.binary) fail('file/unavailable');
+      yield* readFile(replica.binary, readOptions(found.record, reading), {
+        offset: start,
+        length,
+        signal: reading,
+      });
     } finally {
       const count = readers.get(id) - 1;
       if (count === 0) readers.delete(id);

@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 
 const build = require('./fixtures/multi-device/membership-build.js');
 const { durable } = require('./fixtures/multi-device/replica.js');
@@ -251,10 +252,11 @@ test('hosted assignments preserve authors and room owners', async (t) => {
   let userId = original;
   const { signal } = new AbortController();
   const lease = () => ({ version: 0, signal, scopes: new Set([scope]) });
+  const account = Object.assign(() => ({ userId }), { signal: () => signal });
   const service = createHostedRecords({
     replica,
     lease,
-    account: () => ({ userId }),
+    account,
   });
   await replica.assign(
     'chat',
@@ -292,6 +294,203 @@ test('hosted assignments preserve authors and room owners', async (t) => {
   userId = original;
   const edited = await service.assign({ ...message, fields: { content: 'x' } });
   assert.equal(edited.value.content, 'x');
+});
+
+test('offline hosted writes observe both leases', async (t) => {
+  const { createHostedRecords } = await import(STATIC + 'hosted-records.js');
+  const { createHosting } = await import(STATIC + 'hosted-service.js');
+  const { createHash } = require('node:crypto');
+  const replica = durable();
+  t.after(() => replica.close());
+  await replica.open();
+  const scope = 'hosted:chat:general';
+  const userId = 'a'.repeat(64);
+  const deviceId = 'b'.repeat(64);
+  const node = 'https://chat.example';
+  const controller = new AbortController();
+  const account = () => ({ userId, deviceId });
+  account.signal = () => controller.signal;
+  const hosting = createHosting({
+    replica,
+    account,
+    connection: () => null,
+    node: () => node,
+    allowOffline: () => true,
+    proxy: { register() {}, broadcast() {} },
+  });
+  const digest = createHash('sha256')
+    .update(`${userId}\0${scope}`)
+    .digest('hex');
+  await replica.assign(
+    'hosted-selection',
+    `hosted-selection:${userId}`,
+    {
+      preferences: [[scope, node]],
+    },
+    { scope: `local:hosted-selection:${userId}` },
+  );
+  await replica.assign(
+    'hosted-access',
+    `hosted-access:${digest}`,
+    {
+      scope,
+      node,
+      allowed: true,
+      writable: true,
+    },
+    { scope: `local:hosted-access:${userId}` },
+  );
+  await replica.assign(
+    'chat',
+    'general',
+    { name: 'General', owner: userId, created: 1 },
+    { scope, sync: true },
+  );
+  let pause;
+  const hosted = createHostedRecords({
+    replica: {
+      read: (id) => replica.read(id),
+      mutate: async (commands, options) => {
+        if (pause) {
+          pause.entered.resolve();
+          await pause.release.promise;
+        }
+        return replica.mutate(commands, options);
+      },
+    },
+    lease: hosting.lease,
+    account,
+    mayWrite: hosting.mayWrite,
+  });
+  const publish = (target) =>
+    hosted.assign({
+      entity: 'message',
+      target,
+      fields: {
+        chat: 'general',
+        author: userId,
+        content: 'offline',
+        timestamp: 1,
+      },
+    });
+  assert.equal((await publish('offline')).value.content, 'offline');
+  assert.equal(hosting.lease().signal.aborted, true);
+
+  for (const [id, revoke] of [
+    ['deselected', hosting.invalidate],
+    ['signed-out', () => controller.abort()],
+  ]) {
+    pause = {
+      entered: Promise.withResolvers(),
+      release: Promise.withResolvers(),
+    };
+    const rejected = assert.rejects(publish(id), { name: 'AbortError' });
+    await pause.entered.promise;
+    revoke();
+    pause.release.resolve();
+    await rejected;
+    assert.equal(await replica.read(id), null);
+  }
+});
+
+test('hosted sync grants bind owners, authors, and hosts', async () => {
+  const { Permissions } = require('globalstorage');
+  const { hostedRules } = await import(STATIC + 'hosted-sync.js');
+  const scope = 'hosted:chat:general';
+  const userId = 'a'.repeat(64);
+  const other = 'b'.repeat(64);
+  const rules = hostedRules([scope], ['write', 'delete', 'sync'], { userId });
+  const permissions = new Permissions(rules);
+  const chat = {
+    scope,
+    entity: 'chat',
+    id: 'general',
+    data: { owner: userId },
+  };
+  const message = {
+    scope,
+    entity: 'message',
+    id: 'message',
+    data: { author: userId, chat: 'general' },
+  };
+  const call = {
+    scope,
+    entity: 'call',
+    id: 'call',
+    data: { host: userId, chat: 'general' },
+  };
+  assert.equal(permissions.allows('write', chat, true), true);
+  assert.equal(permissions.allows('delete', message, true), true);
+  assert.equal(permissions.allows('write', call, true), true);
+  assert.equal(permissions.allows('read', message, true), false);
+  assert.equal(
+    permissions.allows('write', { ...chat, id: 'other' }, true),
+    false,
+  );
+  const foreign = { ...message, data: { ...message.data, author: other } };
+  assert.equal(permissions.allows('delete', foreign, true), false);
+  const misplaced = { ...message, data: { ...message.data, chat: 'other' } };
+  assert.equal(permissions.allows('write', misplaced, true), false);
+
+  const peerRules = hostedRules([scope], ['read', 'sync'], {
+    userId,
+    channels: false,
+  });
+  const peer = new Permissions(peerRules);
+  assert.equal(peer.allows('read', message, true), true);
+  assert.equal(peer.allows('read', chat, true), false);
+});
+
+test('hosted peer revocation aborts an active receive', async () => {
+  const { createHostedPeerStore } = await import(
+    STATIC + 'hosted-peer-store.js'
+  );
+  const { signal } = new AbortController();
+  const scope = 'hosted:chat:general';
+  const device = 'a'.repeat(64);
+  const userId = 'b'.repeat(64);
+  const owner = 'c'.repeat(64);
+  const unit = new EventEmitter();
+  unit.peer = async () => ({
+    device,
+    userId,
+    version: 'grant',
+    send: [scope],
+    receive: [scope],
+    scopes: [scope],
+  });
+  const client = Object.assign(new EventEmitter(), {
+    active: true,
+    api: { hosting: unit },
+  });
+  const started = Promise.withResolvers();
+  let api;
+  const peers = createHostedPeerStore({
+    replica: {
+      receive: async (records, options) => {
+        const gate = Promise.withResolvers();
+        const revoke = () => gate.reject(options.signal.reason);
+        options.signal.addEventListener('abort', revoke, { once: true });
+        started.resolve();
+        await gate.promise;
+      },
+    },
+    proxy: { register: (name, methods) => (api = methods) },
+    connection: () => ({ client, userId: owner, deviceId: owner }),
+    access: async () => ({ signal, userId: owner }),
+    lease: () => ({ signal, scopes: new Set([scope]), version: 'selection' }),
+  });
+  peers.setReachable([device], client);
+  const pushing = api.push(
+    { device, userId, session: 'peer', records: [] },
+    {
+      client,
+    },
+  );
+  const rejected = assert.rejects(pushing, { name: 'AbortError' });
+  await started.promise;
+  unit.emit('peerRevoked', { device });
+  await rejected;
 });
 
 test('the narrow signing service refuses malformed bodies', async () => {

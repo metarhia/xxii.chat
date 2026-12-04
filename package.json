@@ -42,7 +42,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "globalstorage": "git+https://github.com/metarhia/globalstorage.git#1603fc5f7a7b53fc80f49554bd44c07e7a8a58c7",
+    "globalstorage": "git+https://github.com/metarhia/globalstorage.git#b4940c7178c16f0f8d23e2a189be9f53392e273f",
     "impress": "git+https://github.com/metarhia/impress.git#a8f633c27b68a3e3fc2043d1a7f9d37ef5b2c3ce",
     "metacom": "git+https://github.com/metarhia/metacom.git#eb592ae655c714226205fd2396d6e1ffb7273274",
     "metaice": "git+https://github.com/metarhia/metaice.git#main",

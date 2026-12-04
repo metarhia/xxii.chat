@@ -1,4 +1,6 @@
 const MAX_SCOPES = 256;
+const MAX_SYNC_PEERS = 64;
+const LEASE_MS = 60_000;
 const DEVICE = /^[a-f0-9]{64}$/;
 const RESOURCE = /^hosted:(chat|feed):([a-z0-9-]{1,64})$/;
 
@@ -103,6 +105,44 @@ const attachmentOf = async (item, scope, clients) => {
 };
 
 ({
+  subscriptions: new WeakMap(),
+
+  watchSync(client, device, version, signal) {
+    if (signal.aborted) return false;
+    const service = domain['hosted-peer'];
+    let watched = service.subscriptions.get(client);
+    if (!watched) {
+      watched = new Map();
+      service.subscriptions.set(client, watched);
+    }
+    const prior = watched.get(device);
+    if (prior?.version === version) {
+      prior.timer.refresh();
+      return true;
+    }
+    prior?.revoke();
+    if (watched.size >= MAX_SYNC_PEERS) {
+      watched.values().next().value.revoke();
+    }
+    const revoke = () => {
+      const entry = watched.get(device);
+      if (entry?.revoke !== revoke) return;
+      signal.removeEventListener('abort', revoke);
+      clearTimeout(entry.timer);
+      watched.delete(device);
+      try {
+        client.emit('hosting/peerRevoked', { device });
+      } catch {
+        return;
+      }
+    };
+    const timer = setTimeout(revoke, LEASE_MS);
+    timer.unref?.();
+    watched.set(device, { version, revoke, timer });
+    signal.addEventListener('abort', revoke, { once: true });
+    return true;
+  },
+
   async approve(client, input) {
     const { device, scopes, attachment } = input ?? {};
     if (
@@ -191,6 +231,22 @@ const attachmentOf = async (item, scope, clients) => {
         ]),
       )
       .digest('hex');
+    if (!binding) {
+      const signal = AbortSignal.any([
+        domain.auth.permissionSignal(client, nextOwn.sessionId, nextOwn.head),
+        domain.auth.permissionSignal(
+          remote,
+          nextOther.sessionId,
+          nextOther.head,
+        ),
+        left.control.signal,
+        right.control.signal,
+        hosting.control.signal,
+      ]);
+      if (!domain['hosted-peer'].watchSync(client, device, version, signal)) {
+        return null;
+      }
+    }
     return {
       version,
       device,

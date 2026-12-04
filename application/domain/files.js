@@ -75,6 +75,16 @@ const permitted = (client, record, checksum) =>
     domain.hosting.canRead(client, row.id),
   );
 
+const attachmentSignal = (client, principal) => {
+  const hosting = domain.hosting;
+  const selection = hosting.connection(client, principal);
+  return AbortSignal.any([
+    selection.control.signal,
+    hosting.control.signal,
+    domain.auth.permissionSignal(client, principal.sessionId, principal.head),
+  ]);
+};
+
 const matching = (storage, file) => {
   const { scope, data } = file;
   return (
@@ -94,8 +104,30 @@ const stored = async (attachment) => {
   return matching(record, attachment) ? record : null;
 };
 
-const manifestOf = async (replica, record, authorize) => {
-  const file = await replica.binary.open({ record, authorize });
+const readBinary = (replica, record, signal) => {
+  if (!record) throw unavailable();
+  const { Permissions } = npm.globalstorage;
+  const permissions = new Permissions(
+    [
+      {
+        operations: ['read'],
+        ids: [record.id],
+        entities: [BYTE_ENTITY],
+        scopes: [BYTE_SCOPE],
+        namespaces: [record.data.binary.namespace],
+      },
+    ],
+    signal,
+  );
+  return replica.binary.open({
+    record: record.id,
+    expectedRevision: record.revision,
+    permissions,
+  });
+};
+
+const manifestOf = async (replica, record, signal) => {
+  const file = await readBinary(replica, record, signal);
   try {
     return await file.manifest();
   } finally {
@@ -108,7 +140,7 @@ const hasBytes = async (file) => {
   if (!previous) return false;
   const { replica } = db.globalstorage;
   try {
-    await manifestOf(replica, previous.id, (row) => matching(row, file));
+    await manifestOf(replica, previous);
     return true;
   } catch (error) {
     if (error.message !== MISSING_BINARY) throw error;
@@ -176,11 +208,13 @@ const sendBinary = (client, id, file, byteRange, lease) => {
   const { sendBinaryStream } = npm.globalstorage;
   const write = async () => {
     await prepare?.(signal);
-    const binary = await db.globalstorage.replica.binary.open({
-      record: byteId(namespaceOf(file), checksum),
-      authorize: (record) => matching(record, file) && permit(),
+    const valid = await permit();
+    if (!valid) throw unavailable();
+    const binary = await readBinary(
+      db.globalstorage.replica,
+      await stored(file),
       signal,
-    });
+    );
     try {
       await sendBinaryStream(stream, binary.read({ offset, length, signal }), {
         length,
@@ -231,10 +265,12 @@ const peerAttachment = async (client, args) => {
     );
     return allowed && current() && replica.position === position;
   };
+  const valid = await permit();
+  if (!valid) throw unavailable();
   const manifest = await manifestOf(
     replica,
-    byteId(namespaceOf(file), checksum),
-    (record) => matching(record, file) && permit(),
+    await stored(file),
+    session.controller.signal,
   );
   const allowed = await permit();
   if (!allowed) throw unavailable();
@@ -247,7 +283,7 @@ const fetchParent = async (file, lease) => {
   const { checksum, size } = file.data;
   const parent = domain['node-peer'].connector?.files(scope);
   if (!parent) throw unavailable();
-  const { permit, confirm, signal: owner } = lease;
+  const { permit, signal: owner } = lease;
   const signal = AbortSignal.any([parent.signal, owner]);
   const recheck = async () => {
     signal.throwIfAborted();
@@ -295,7 +331,6 @@ const fetchParent = async (file, lease) => {
         throw unavailable();
       }
     }
-    const position = replica.position;
     await recheck();
     await replica.binary.publish(
       handle,
@@ -306,15 +341,7 @@ const fetchParent = async (file, lease) => {
         fields: { checksum, hosted: scope },
         sync: false,
       },
-      {
-        signal,
-        async confirm() {
-          await confirm();
-          if (!parent.check() || replica.position !== position) {
-            throw unavailable();
-          }
-        },
-      },
+      { signal },
     );
   } finally {
     await handle.close();
@@ -350,8 +377,8 @@ const fetchParent = async (file, lease) => {
     if (!Array.isArray(attachments)) return empty;
     const principal = await domain.hosting.principal(client);
     if (!principal?.perms.includes('send-message')) return empty;
-    const access = await domain.hosting.access({ client });
-    if (!access) return empty;
+    const signal = attachmentSignal(client, principal);
+    if (signal.aborted) return empty;
     const own = (record) =>
       record.data.author === principal.userId &&
       domain.hosting.writable(principal, record.scope);
@@ -365,8 +392,7 @@ const fetchParent = async (file, lease) => {
       const result = exists ? present : missing;
       result.push(file.id);
     }
-    const current = await domain.hosting.access({ client });
-    return current?.version === access.version ? { missing, present } : empty;
+    return signal.aborted ? empty : { missing, present };
   },
 
   async save(client, stream, { checksum, attachment }) {
@@ -390,9 +416,7 @@ const fetchParent = async (file, lease) => {
       if (!file || file.data.size !== stream?.size) {
         throw new Error('Attachment is unavailable');
       }
-      const access = await domain.hosting.access({ client });
-      if (!access) throw new Error('Attachment is unavailable');
-      ({ signal } = access.outbound);
+      signal = attachmentSignal(client, principal);
       cancel = () => stream.terminate().catch(() => {});
       signal.addEventListener('abort', cancel, { once: true });
       signal.throwIfAborted();
@@ -402,12 +426,6 @@ const fetchParent = async (file, lease) => {
           current?.sessionId === principal.sessionId &&
           domain.hosting.writable(current, file.scope);
         return writable && permitted(client, file, checksum);
-      };
-      const confirm = async () => {
-        const current = await domain.hosting.access({ client });
-        if (current?.version !== access.version) {
-          throw new Error('Attachment is unavailable');
-        }
       };
       const namespace = namespaceOf(file);
       const id = byteId(namespace, checksum);
@@ -435,10 +453,8 @@ const fetchParent = async (file, lease) => {
       });
       const allowed = await permit();
       if (!allowed) throw new Error('Attachment is unavailable');
-      if (previous) {
-        await confirm();
-        return true;
-      }
+      signal.throwIfAborted();
+      if (previous) return true;
       publishing = true;
       await replica.binary.publish(
         handle,
@@ -449,7 +465,7 @@ const fetchParent = async (file, lease) => {
           fields: { checksum, hosted: file.scope },
           sync: false,
         },
-        { signal, confirm },
+        { signal },
       );
       return true;
     } catch (error) {
@@ -475,25 +491,21 @@ const fetchParent = async (file, lease) => {
     const file = await attachmentOf(client, checksum, attachment, accept);
     if (!file) throw new Error('Attachment is unavailable');
     const { replica } = db.globalstorage;
-    const access = await domain.hosting.access({ client });
-    if (!access) throw new Error('Attachment is unavailable');
     const bytes = byteId(namespaceOf(file), checksum);
     const permit = async () => {
       const allowed = await permitted(client, file, checksum);
       if (!allowed) return false;
       return domain.auth.principal(client)?.sessionId === principal.sessionId;
     };
-    const confirm = async () => {
-      const current = await domain.hosting.access({ client });
-      if (current?.version !== access.version) throw unavailable();
-    };
-    const signal = access.outbound.signal;
-    const authorize = async (record) => matching(record, file) && permit();
+    const signal = attachmentSignal(client, principal);
+    signal.throwIfAborted();
     const fromParent = domain['node-peer'].mirrors(file.scope);
     const findManifest = async (local) => {
       if (!local) return null;
       try {
-        return await manifestOf(replica, bytes, authorize);
+        const valid = await permit();
+        if (!valid) throw unavailable();
+        return await manifestOf(replica, local, signal);
       } catch (error) {
         if (!fromParent || error.message !== MISSING_BINARY) throw error;
         return null;
@@ -514,7 +526,7 @@ const fetchParent = async (file, lease) => {
       let pending = downloads.get(bytes);
       if (!pending) {
         if (downloads.size >= PARENT_DOWNLOADS) throw unavailable();
-        const lease = { permit, confirm, signal };
+        const lease = { permit, signal };
         pending = fetchParent(file, lease).finally(() =>
           downloads.delete(bytes),
         );

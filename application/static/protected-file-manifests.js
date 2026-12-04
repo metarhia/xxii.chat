@@ -1,4 +1,4 @@
-import { readFile, withFile } from './binary-io.js';
+import { readFile, readOptions, withFile } from './binary-io.js';
 import { fail, utf8 } from './canonical.js';
 import { blobIdOf } from './file-manifest.js';
 import { isBlobId } from './file-operation.js';
@@ -67,12 +67,6 @@ const createProtectedFileManifests = ({ replica, scope, userId, signal }) => {
     return { manifest, at, binary };
   };
 
-  const authorize = (id) => async (record) => {
-    await metadata(record, id);
-    signal?.throwIfAborted();
-    return true;
-  };
-
   const clearPending = async (id, binary) => {
     const { transfer } = await address(id);
     await withFile(replica.binary, { id: transfer, signal }, async (file) => {
@@ -119,10 +113,8 @@ const createProtectedFileManifests = ({ replica, scope, userId, signal }) => {
         const { manifest, at, binary } = await metadata(record);
         try {
           await clearPending(manifest, binary);
-          await withFile(
-            replica.binary,
-            { record: record.id, authorize: authorize(manifest), signal },
-            (file) => file.manifest(),
+          await withFile(replica.binary, readOptions(record, signal), (file) =>
+            file.manifest(),
           );
           cached.set(manifest, at);
         } catch (error) {
@@ -183,7 +175,7 @@ const createProtectedFileManifests = ({ replica, scope, userId, signal }) => {
       const range = { offset: 0, length: result.length, signal };
       for await (const piece of readFile(
         replica.binary,
-        { record: key.record, authorize: authorize(id), signal },
+        readOptions(record, signal),
         range,
       )) {
         if (piece.length > result.length - filled) fail('file/manifest-size');

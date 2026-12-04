@@ -568,9 +568,19 @@ const launch = async (t, flags, env = null) => {
 
 const readServer = async () => {
   const root = path.join(activeServer.xxiiData, 'globalstorage');
-  const metaPath = path.join(root, 'meta.json');
-  const before = await fs.readFile(metaPath, 'utf8');
-  const { generation } = JSON.parse(before);
+  const checkpoint = async () => {
+    const read = (file) => fs.readFile(path.join(root, file), 'utf8');
+    const catalogue = await read('meta.json');
+    const position = await read('position.json').catch((error) => {
+      if (error.code === 'ENOENT') return 'null';
+      throw error;
+    });
+    return [catalogue, position];
+  };
+  const before = await checkpoint();
+  const generation = Math.max(
+    ...before.map((value) => JSON.parse(value)?.generation ?? 0),
+  );
   const records = [];
   const list = await fs.readdir(path.join(root, 'records'), {
     recursive: true,
@@ -585,8 +595,8 @@ const readServer = async () => {
     const { entity, id: target, state: data } = record;
     records.push({ entity, target, data });
   }
-  const after = await fs.readFile(metaPath, 'utf8');
-  if (before !== after) {
+  const after = await checkpoint();
+  if (before.some((value, index) => value !== after[index])) {
     throw new Error('Storage changed');
   }
   return records;

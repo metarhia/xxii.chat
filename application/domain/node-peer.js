@@ -155,51 +155,21 @@ const publicState = (state) => {
     : null;
 };
 
-const readableRoot = (material) =>
-  typeof material.name === 'string' &&
-  material.name.length > 0 &&
-  material.name.length <= 4096 &&
-  (material.joinPolicy ?? 'open') === 'open' &&
-  ['public', 'unlisted'].includes(material.visibility ?? 'public');
-
-const parentAuthorizer =
-  (rules, selected, signal) => async (record, previous) => {
-    signal.throwIfAborted();
-    const { id, entity, scope, state } = record;
-    const target = scopeOf(scope);
-    let accept = false;
-    if (!target || !selected.has(scope) || record.strategy !== 'mutable') {
-      return { accept, sync: false };
-    }
-    const material = publicState(state);
-    const delta = { entity, target: id, data: state };
-    if (!material || !db.globalstorage.chat.validate(delta)) {
-      return { accept, sync: false };
-    }
-    if (previous) {
-      const prior = npm.globalstorage.materialize(previous.state);
-      if (rules.violation({ record: prior, delta })) {
-        return { accept, sync: false };
-      }
-      if (
-        (entity === 'chat' || entity === 'feed') &&
-        prior.created !== material.created
-      ) {
-        return { accept, sync: false };
-      }
-    }
-    const hosting = domain.hosting;
-    if (entity === target.entity && id === target.id) {
-      if (readableRoot(material)) accept = await hosting.approved(scope);
-    } else {
-      accept = await hosting.permits(record, selected, material);
-    }
-    signal.throwIfAborted();
-    return { accept, sync: accept };
-  };
-
-const rejectIncoming = () => ({ accept: false, sync: false });
-const rejectOutgoing = () => false;
+const parentValidator = (rules) => (record, previous) => {
+  const { id, entity, state } = record;
+  const material = publicState(state);
+  const delta = { entity, target: id, data: state };
+  if (!material || !domain.hosting.validateRecord(record, material)) {
+    return false;
+  }
+  if (!previous) return true;
+  const prior = npm.globalstorage.materialize(previous.state);
+  return (
+    !rules.violation({ record: prior, delta }) &&
+    ((entity !== 'chat' && entity !== 'feed') ||
+      prior.created === material.created)
+  );
+};
 
 const readChunk = (client, api, request, length, signal) => {
   if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_CHUNK) {
@@ -346,39 +316,21 @@ const readChunk = (client, api, request, length, signal) => {
     return session;
   },
 
-  access(context) {
+  async syncSession(context, lifecycle) {
     const service = domain['node-peer'];
     const session = service.current(context?.client);
     if (!session) return null;
-    const { controller, selected, id } = session;
+    const { controller, selected } = session;
     const signal = AbortSignal.any([
+      lifecycle,
       controller.signal,
       domain.hosting.control.signal,
     ]);
-    const authorize = async (record) => {
-      const material = publicState(record.state);
-      return material
-        ? domain.hosting.permits(record, selected, material)
-        : false;
-    };
-    const version = id + ':' + domain.hosting.version;
+    const scopes = await domain.hosting.syncScopes(selected);
+    signal.throwIfAborted();
     const { Permissions } = npm.globalstorage;
-    return {
-      version,
-      outbound: {
-        signal,
-        authorize,
-        permissions: new Permissions(
-          [{ scopes: [...selected], operations: ['read', 'sync'] }],
-          signal,
-        ),
-      },
-      inbound: {
-        signal,
-        authorize: rejectIncoming,
-        permissions: new Permissions(),
-      },
-    };
+    const { hostedRules } = db.globalstorage.hostedSync;
+    return new Permissions(hostedRules(scopes, ['read', 'sync']), signal);
   },
 
   async channel(client, args) {
@@ -389,7 +341,7 @@ const readChunk = (client, api, request, length, signal) => {
     if (!target || !session.selected.has(target.scope)) return unavailable();
     const { replica } = db.globalstorage;
     const position = replica.position;
-    const access = service.access({ client });
+    const { signal } = domain.hosting.control;
     const view = await replica.read(target.id);
     if (
       !view ||
@@ -403,11 +355,18 @@ const readChunk = (client, api, request, length, signal) => {
     if (!state) return unavailable();
     const { id, entity, scope, revision, strategy, deleted } = view;
     const record = { id, entity, scope, revision, strategy, deleted, state };
-    const allowed = await access.outbound.authorize(record);
+    const material = publicState(state);
+    if (!material) return unavailable();
+    const allowed = await domain.hosting.permits(
+      record,
+      session.selected,
+      material,
+    );
     if (!allowed) return unavailable();
     if (
       replica.position !== position ||
-      service.access({ client })?.version !== access.version
+      signal.aborted ||
+      service.current(client) !== session
     ) {
       return busy();
     }
@@ -430,15 +389,29 @@ const readChunk = (client, api, request, length, signal) => {
   setActive(next) {
     const service = domain['node-peer'];
     const current = service.active;
-    service.active = next;
     if (current === next) return;
-    if (
+    const changed =
       !current ||
       !next ||
       current.endpoint !== next.endpoint ||
       current.session !== next.session ||
-      !sameScopes(current.selected, next.selected)
-    ) {
+      !sameScopes(current.selected, next.selected);
+    clearTimeout(current?.permissionTimer);
+    service.active = next;
+    if (next) {
+      next.permissionControl = changed
+        ? new AbortController()
+        : current.permissionControl;
+      next.permissionTimer = setTimeout(
+        () => {
+          if (service.active === next) service.setActive(null);
+        },
+        Math.max(0, next.expires - Date.now()),
+      );
+      next.permissionTimer.unref?.();
+    }
+    if (changed) {
+      current?.permissionControl.abort();
       domain.hosting.refreshPermissions();
     }
   },
@@ -461,8 +434,10 @@ const readChunk = (client, api, request, length, signal) => {
       endpoint.replace(/^http/, 'ws'),
     );
     const { Permissions, Uplink } = npm.globalstorage;
+    const { hostedRules } = db.globalstorage.hostedSync;
     const source = node.path.resolve('application/static/authorship-rules.js');
     const rules = node.module.createRequire(source)(source);
+    const validate = parentValidator(rules);
     let generation = null;
     let uplink = null;
     let timer = null;
@@ -480,37 +455,26 @@ const readChunk = (client, api, request, length, signal) => {
     const failure = () =>
       report(new Error('Configured parent node is unavailable'));
 
-    const access = () => {
+    const session = (lifecycle) => {
       const active = service.active;
-      if (active?.controller !== generation || active.expires <= Date.now()) {
+      if (
+        !active ||
+        active.controller !== generation ||
+        active.expires <= Date.now()
+      ) {
         return null;
       }
-      const { controller, selected, session } = active;
+      const { controller, selected, permissionControl } = active;
       const signal = AbortSignal.any([
+        lifecycle,
         controller.signal,
+        permissionControl.signal,
         domain.hosting.control.signal,
       ]);
-      return {
-        version: session + ':' + domain.hosting.version,
-        inbound: {
-          signal,
-          permissions: new Permissions(
-            [
-              {
-                scopes: [...selected],
-                operations: ['write', 'delete', 'sync'],
-              },
-            ],
-            signal,
-          ),
-          authorize: parentAuthorizer(rules, selected, signal),
-        },
-        outbound: {
-          signal,
-          authorize: rejectOutgoing,
-          permissions: new Permissions(),
-        },
-      };
+      return new Permissions(
+        hostedRules(selected, ['write', 'delete', 'sync']),
+        signal,
+      );
     };
 
     const files = (scope) => {
@@ -575,6 +539,7 @@ const readChunk = (client, api, request, length, signal) => {
         await replica.receive([record], {
           signal,
           origin: 'node-parent',
+          relay: true,
           permissions: new Permissions(
             [
               {
@@ -585,7 +550,7 @@ const readChunk = (client, api, request, length, signal) => {
             ],
             signal,
           ),
-          authorize: parentAuthorizer(rules, selected, signal),
+          validate,
         });
       }
     };
@@ -631,8 +596,12 @@ const readChunk = (client, api, request, length, signal) => {
           throw new Error('Invalid parent link');
         }
         const previous = service.active;
-        await bootstrap(api, selected, previous?.selected, signal);
-        signal.throwIfAborted();
+        const selectionSignal = AbortSignal.any([
+          signal,
+          domain.hosting.control.signal,
+        ]);
+        await bootstrap(api, selected, previous?.selected, selectionSignal);
+        selectionSignal.throwIfAborted();
         const expires = requestedAt + grant.lease;
         if (expires <= Date.now()) throw new Error('Parent node lease expired');
         if (domain.hosting.version !== version) {
@@ -652,10 +621,16 @@ const readChunk = (client, api, request, length, signal) => {
             endpoint,
             parent: announced,
             name: 'node-parent',
-            access,
+            session,
+            relay: true,
+            validate,
           });
           uplink.on('error', failure);
           uplink.start();
+        } else if (
+          previous?.permissionControl !== service.active.permissionControl
+        ) {
+          uplink.sync().catch(failure);
         }
         const renewIn = Math.max(0, expires - Date.now() - 1_000);
         timer = setTimeout(refresh, Math.min(REFRESH_MS, renewIn));

@@ -85,8 +85,13 @@ const requestedRange = (size, { offset = 0, length = size - offset }) => {
 };
 
 const leaseOf = (client, found, mode) => {
-  const { scope, principal, capability } = found;
+  const { scope, principal } = found;
   const namespace = scopeOf(scope.text);
+  const signal = domain.auth.permissionSignal(
+    client,
+    principal.sessionId,
+    principal.currentHead,
+  );
   const same = (next) =>
     next &&
     next.sessionId === principal.sessionId &&
@@ -94,7 +99,9 @@ const leaseOf = (client, found, mode) => {
     next.userId === principal.userId;
   const authenticate = () => {
     if (!config.protected.persist) throw fail('protected/storage-disabled');
-    if (!same(domain.auth.principal(client))) throw fail('auth/required');
+    if (signal.aborted || !same(domain.auth.principal(client))) {
+      throw fail('auth/required');
+    }
   };
   const check = async () => {
     authenticate();
@@ -108,32 +115,36 @@ const leaseOf = (client, found, mode) => {
     if (!same(result.principal)) throw fail('auth/required');
     authenticate();
   };
-  const confirm = async () => {
-    authenticate();
-    const result = await domain.auth.require(client, capability, scope);
-    if (isFailure(result)) throw result;
-    if (!same(result)) throw fail('auth/required');
-    if (scope.class === 'direct') {
-      const talks = domain.conversation;
-      if (
-        !talks.established(scope.conversation) ||
-        !talks.involves(scope.conversation, principal.userId)
-      ) {
-        throw fail('protected/forbidden');
-      }
-    }
-    authenticate();
-  };
-  return { scope, namespace, check, confirm };
+  return { scope, namespace, check, signal };
 };
 
 const isMissing = (error) =>
   error.message === 'Sealed binary file is missing' ||
   error.message === 'Binary resource is unavailable';
 
-const readAuthorizer = (lease, id) => async (record) => {
+const openBlob = async (lease, record, signal) => {
   await lease.check();
-  return matches(record, lease.namespace, id);
+  const { Permissions } = npm.globalstorage;
+  const active = signal
+    ? AbortSignal.any([signal, lease.signal])
+    : lease.signal;
+  const permissions = new Permissions(
+    [
+      {
+        operations: ['read'],
+        ids: [record.id],
+        entities: [ENTITY],
+        scopes: [lease.namespace],
+        namespaces: [lease.namespace],
+      },
+    ],
+    active,
+  );
+  return replicaOf().binary.open({
+    record: record.id,
+    expectedRevision: record.revision,
+    permissions,
+  });
 };
 
 const upload = async (lease, stream, file, sealed, signal) => {
@@ -271,10 +282,7 @@ const upload = async (lease, stream, file, sealed, signal) => {
         const record = await recordOf(lease.namespace, id);
         if (!record) continue;
         try {
-          const file = await replicaOf().binary.open({
-            record: record.id,
-            authorize: readAuthorizer(lease, id),
-          });
+          const file = await openBlob(lease, record);
           await file.close();
           present.push(id);
         } catch (error) {
@@ -329,12 +337,14 @@ const upload = async (lease, stream, file, sealed, signal) => {
 
   async put(client, args, stream) {
     const { scope, id } = args ?? {};
-    const signal = AbortSignal.timeout(UPLOAD_MS);
+    let signal = AbortSignal.timeout(UPLOAD_MS);
     const abort = () => stop(stream);
-    signal.addEventListener('abort', abort, { once: true });
     try {
       const lease = await domain.blobs.authorize(client, scope, 'write');
       if (isFailure(lease)) throw lease;
+      signal = AbortSignal.any([signal, lease.signal]);
+      signal.throwIfAborted();
+      signal.addEventListener('abort', abort, { once: true });
       if (!isId(id) || !Number.isSafeInteger(stream?.size) || stream.size < 1) {
         throw fail('protected/invalid');
       }
@@ -401,7 +411,7 @@ const upload = async (lease, stream, file, sealed, signal) => {
           fields: { opaqueId: id },
           sync: false,
         },
-        { signal, confirm: lease.confirm },
+        { signal },
       );
       state.count++;
       state.bytes += stream.size;
@@ -431,14 +441,10 @@ const upload = async (lease, stream, file, sealed, signal) => {
       const service = domain.blobs;
       if (service.reading >= ACTIVE_LIMIT) return fail('protected/rate');
       const control = new AbortController();
-      const { signal } = control;
+      const signal = AbortSignal.any([control.signal, lease.signal]);
       let file;
       try {
-        file = await replicaOf().binary.open({
-          record: record.id,
-          authorize: readAuthorizer(lease, id),
-          signal,
-        });
+        file = await openBlob(lease, record, signal);
       } catch (error) {
         if (isMissing(error)) return fail('protected/missing');
         throw error;
@@ -518,7 +524,7 @@ const upload = async (lease, stream, file, sealed, signal) => {
                 sync: false,
                 expectedRevision: revision,
               })),
-              { confirm: lease.confirm },
+              { signal: lease.signal },
             );
             for (const { id, data } of records) {
               const readers = service.readers.get(id);

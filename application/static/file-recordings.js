@@ -46,15 +46,17 @@ const createRecordingSync = (options) => {
   const { report = () => {} } = options;
   let running = null;
 
-  const confirm = (own) => async () => {
+  const check = async (own) => {
     const current = await identity();
     if (current?.userId !== own.userId || current.deviceId !== own.deviceId) {
       throw new Error('Recording publisher account changed');
     }
   };
 
-  const allow = (own) =>
-    replica.mutate(
+  const allow = async (own) => {
+    const signal = identity.signal?.();
+    await check(own);
+    return replica.mutate(
       [
         {
           op: 'assign',
@@ -65,8 +67,9 @@ const createRecordingSync = (options) => {
           sync: false,
         },
       ],
-      { confirm: confirm(own) },
+      { signal },
     );
+  };
 
   const allowed = async (own) => {
     const record = await replica.read(consentId(own));
@@ -78,7 +81,9 @@ const createRecordingSync = (options) => {
   };
 
   const save = async (own, recording, { fileId, length }) => {
+    const signal = identity.signal?.();
     const id = await keyOf(own, recording);
+    await check(own);
     await replica.mutate(
       [
         {
@@ -90,7 +95,7 @@ const createRecordingSync = (options) => {
           sync: false,
         },
       ],
-      { confirm: confirm(own) },
+      { signal },
     );
   };
 
@@ -128,7 +133,7 @@ const createRecordingSync = (options) => {
         continue;
       }
       try {
-        await confirm(own)();
+        await check(own);
         const fileId = stored?.data?.fileId ?? randomId();
         if (!stored) await save(own, id, { fileId, length: null });
         const file = await entry.open();

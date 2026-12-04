@@ -1,7 +1,10 @@
 import { Metacom, MetacomProxy } from './metacom.js';
 import { Replica, Uplink } from './globalstorage.js';
 import { validate as validateChat } from './chat.js';
-import { createHostedRecords } from './hosted-records.js';
+import {
+  createHostedRecords,
+  validateHostedSyncRecord,
+} from './hosted-records.js';
 import { createHostedPeerStore } from './hosted-peer-store.js';
 import { createKnownSignaling } from './known-signaling.js';
 import { createSelectedUpstream } from './selected-upstream.js';
@@ -185,7 +188,9 @@ const replica = new Replica({
       (Object.keys(state).length === 0 ||
         validateChat({ entity, target: id, data: state }))),
 });
+let accountLifetime = new AbortController();
 const account = () => identity.api.identity();
+account.signal = () => accountLifetime.signal;
 const localPreferences = createLocalPreferences({
   replica,
   proxy,
@@ -270,11 +275,16 @@ const hostedPeers = createHostedPeerStore({
   attachments: () => attachments,
   report,
 });
+const hostedSync = {
+  session: async () => (await hosted.access())?.permissions ?? null,
+  relay: true,
+  validate: validateHostedSyncRecord,
+};
 const uplink = new Uplink(replica, proxy.server, {
   unit: 'sync',
   name: 'server',
   endpoint: currentNode.endpoint,
-  access: hosted.access,
+  ...hostedSync,
 });
 const uploader = new FileUploader(
   hosted,
@@ -318,7 +328,7 @@ const selectUpstream = createSelectedUpstream({
     proxy.replaceUpstream(client);
     await uplink.switch(
       client,
-      { endpoint, parent, access: hosted.access },
+      { endpoint, parent, ...hostedSync },
       () => true,
     );
     afterLogin.run();
@@ -366,8 +376,9 @@ const clearAll = async () => {
     throw new Error('Connect before clearing chat storage');
   }
   uploader.forget();
-  const { scopes, signal } = hosting.lease();
-  const confirm = async () => {
+  const { scopes, signal: selection } = hosting.lease();
+  const signal = AbortSignal.any([selection, account.signal()]);
+  const check = async () => {
     signal.throwIfAborted();
     const current = await account();
     if (
@@ -384,6 +395,7 @@ const clearAll = async () => {
       signal.throwIfAborted();
       const { records } = await replica.query({ limit: 32 }, read);
       if (records.length === 0) break;
+      await check();
       await replica.mutate(
         records.map(({ id, entity, scope, revision }) => ({
           id,
@@ -393,7 +405,7 @@ const clearAll = async () => {
           sync: false,
           expectedRevision: revision,
         })),
-        { signal, confirm },
+        { signal },
       );
       const checksums = records
         .filter(({ entity }) => UPLOADED_ENTITIES.includes(entity))
@@ -938,6 +950,8 @@ const knownSignaling = createKnownSignaling({
 });
 
 const accountChanged = (reason) => {
+  accountLifetime.abort();
+  accountLifetime = new AbortController();
   localPreferences.invalidate();
   knownSignaling.stop();
   uplink.stop();

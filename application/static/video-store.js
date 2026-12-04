@@ -1,4 +1,4 @@
-import { readFile, withFile } from './binary-io.js';
+import { readFile, readOptions, withFile } from './binary-io.js';
 import { isDeviceId, isUserId } from './ids.js';
 import { sendBinaryStream } from './globalstorage.js';
 import { sha256Hex } from './hash.js';
@@ -81,7 +81,9 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     if (!client || !isHash(id) || !isHash(room)) {
       throw new Error('Invalid shared video link.');
     }
+    const signal = account.signal?.();
     const owner = accountKey(await account());
+    signal?.throwIfAborted();
     const partition = owner.split(':')[0];
     const hash = await sha256Hex(
       encoder.encode(
@@ -91,7 +93,7 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     const check = async () => {
       if (
         accountKey(await account()) !== owner ||
-        sessions.get(client)?.closed
+        sessions.get(client)?.controller.signal.aborted
       ) {
         throw new Error('Video storage account changed.');
       }
@@ -105,6 +107,7 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
       namespace: `video-${hash}`,
       transfer: `video-${hash}`,
       check,
+      signal,
     };
   };
 
@@ -113,10 +116,10 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     const { client } = context;
     let connection = sessions.get(client);
     if (!connection) {
-      connection = { closed: false, resources: new Map() };
+      connection = { controller: new AbortController(), resources: new Map() };
       sessions.set(client, connection);
       client.on('close', () => {
-        connection.closed = true;
+        connection.controller.abort();
         connection.resources.clear();
       });
     }
@@ -133,12 +136,16 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     const connection = sessions.get(context.client);
     if (
       !connection ||
-      connection.closed ||
+      connection.controller.signal.aborted ||
       connection.resources.get(key.recordId) !== key.owner
     ) {
       throw new Error('Shared video session is unavailable.');
     }
-    return key;
+    const { signal } = connection.controller;
+    return {
+      ...key,
+      signal: key.signal ? AbortSignal.any([key.signal, signal]) : signal,
+    };
   };
 
   const remember = (key, value) => {
@@ -176,12 +183,11 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
   const hasPoster = async (key, manifest) => {
     const expected = manifest?.details?.poster;
     if (!expected) return false;
-    const permitted = (record) => posterMatches(key, expected, record);
+    const record = await replica.read(posterId(key));
+    if (!posterMatches(key, expected, record)) return false;
     try {
-      await withFile(
-        replica.binary,
-        { record: posterId(key), authorize: permitted },
-        (file) => file.manifest(),
+      await withFile(replica.binary, readOptions(record, key.signal), (file) =>
+        file.manifest(),
       );
       await key.check();
       return true;
@@ -228,7 +234,7 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
             fields: fieldsOf(key, manifest),
             expectedRevision: record.revision,
           },
-          { confirm: key.check },
+          { signal: key.signal },
         ),
     );
     if (!binaryMatches(key, manifest, sealed)) {
@@ -244,11 +250,13 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     const { manifest, record } = video;
     const progress = await resume(key, manifest);
     if (record.data.binary) {
-      const allowed = (value) => binaryMatches(key, manifest, value);
+      if (!binaryMatches(key, manifest, record)) {
+        throw new Error('Stored video does not match its manifest');
+      }
       try {
         await withFile(
           replica.binary,
-          { record: record.id, authorize: allowed },
+          readOptions(record, key.signal),
           (file) => file.manifest(),
         );
         video.complete = true;
@@ -380,7 +388,7 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
               sync: false,
               expectedRevision: current?.revision ?? null,
             },
-            { confirm: key.check },
+            { signal: key.signal },
           );
           return posterMatches(key, expected, record);
         } catch (error) {
@@ -442,12 +450,11 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
     if (!found) return false;
     const expected = manifest.details.poster;
     const { size } = expected;
-    const allowed = (record) => posterMatches(key, expected, record);
-    const blocks = readFile(
-      replica.binary,
-      { record: posterId(key), authorize: allowed },
-      { length: size },
-    );
+    const record = await replica.read(posterId(key));
+    if (!posterMatches(key, expected, record)) return false;
+    const blocks = readFile(replica.binary, readOptions(record, key.signal), {
+      length: size,
+    });
     await key.check();
     const outbound = context.createStream('video-poster', size, stream);
     send(key, outbound, blocks, size).catch(report);
@@ -470,13 +477,11 @@ const createVideoStore = ({ replica, proxy, account, report = () => {} }) => {
       const { manifest } = video;
       const length = pieceSize(manifest, index);
       const range = { offset: index * PIECE_BYTES, length };
-      const allowed = (record) => binaryMatches(key, manifest, record);
+      if (video.complete && !binaryMatches(key, manifest, video.record)) {
+        return false;
+      }
       const blocks = video.complete
-        ? readFile(
-            replica.binary,
-            { record: key.recordId, authorize: allowed },
-            range,
-          )
+        ? readFile(replica.binary, readOptions(video.record, key.signal), range)
         : readFile(replica.binary, { id: key.transfer }, range);
       await key.check();
       const outbound = context.createStream('video', length, stream);

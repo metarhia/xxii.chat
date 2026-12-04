@@ -196,10 +196,8 @@ const createLocalPreferences = ({
       expectedRevision: current?.revision,
     };
     if (value !== null) mutation.fields = { key, value };
-    await replica.mutate([mutation], {
-      signal: lease.signal,
-      confirm: lease.check,
-    });
+    await lease.check();
+    await replica.mutate([mutation], { signal: lease.signal });
   };
 
   const savePrivate = async (lease, key, value, previous) => {

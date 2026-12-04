@@ -1,4 +1,4 @@
-import { readFile, withFile } from './binary-io.js';
+import { readFile, readOptions, withFile } from './binary-io.js';
 import { MAX_FILE_SIZE } from './chat.js';
 import { sha256Hex } from './hash.js';
 import { isDeviceId, isHex64, isUserId } from './ids.js';
@@ -70,7 +70,9 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
   let writes = 0;
 
   const owner = async () => {
+    const signal = account.signal?.();
     const own = await account();
+    signal?.throwIfAborted();
     if (!isUserId(own?.userId) || !isDeviceId(own.deviceId)) return null;
     const { userId, deviceId } = own;
     const scope = `local:attachments:${userId}`;
@@ -84,7 +86,7 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
         throw new Error('Local attachment account changed');
       }
     };
-    return { userId, deviceId, scope, current, check };
+    return { userId, deviceId, scope, current, check, signal };
   };
 
   const idOf = async (scope, checksum) => {
@@ -99,23 +101,19 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
     record.data?.checksum === checksum &&
     record.data.binary?.namespace === lease.scope;
 
-  const authorize = (lease, file) => async (record) => {
-    if (!matches(record, lease, file.checksum)) return false;
-    if (record.data.binary.size !== file.size) return false;
-    return lease.current();
-  };
-
   const available = async (lease, file, record) => {
-    if (!record) return false;
-    const allowed = await authorize(lease, file)(record);
-    if (!allowed) return false;
+    if (
+      !matches(record, lease, file.checksum) ||
+      record.data.binary.size !== file.size
+    ) {
+      return false;
+    }
+    const current = await lease.current();
+    if (!current) return false;
     try {
       await withFile(
         replica.binary,
-        {
-          record: record.id,
-          authorize: authorize(lease, file),
-        },
+        readOptions(record, lease.signal),
         (handle) => handle.manifest(),
       );
       return await lease.current();
@@ -148,15 +146,16 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
   };
 
   const useBytes = async (lease, file, record, range, use) => {
+    await lease.check();
+    if (record.data.binary.size !== file.size) throw missing();
     const abort = new AbortController();
-    const signal = range.signal
-      ? AbortSignal.any([abort.signal, range.signal])
-      : abort.signal;
-    const source = readFile(
-      replica.binary,
-      { record: record.id, authorize: authorize(lease, file), signal },
-      { ...range, signal },
+    const signal = AbortSignal.any(
+      [abort.signal, range.signal, lease.signal].filter(Boolean),
     );
+    const source = readFile(replica.binary, readOptions(record, signal), {
+      ...range,
+      signal,
+    });
     const close = async () => {
       abort.abort();
       await source.return().catch(() => {});
@@ -267,7 +266,7 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
         }
         return withFile(
           replica.binary,
-          { id: transfer, namespace: scope },
+          { id: transfer, namespace: scope, signal: lease.signal },
           async (handle) => {
             const progress = await handle.progress();
             let publishing = false;
@@ -295,7 +294,7 @@ const createLocalAttachments = ({ replica, proxy, account, report }) => {
                   fields: { checksum },
                   sync: false,
                 },
-                { confirm: lease.check },
+                { signal: lease.signal },
               );
               await lease.check();
               return true;

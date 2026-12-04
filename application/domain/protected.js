@@ -12,7 +12,6 @@ const OP = 'opaque-operation';
 const ENVELOPE = 'opaque-envelope';
 const EVIDENCE_SCOPE = 'local:opaque-evidence:';
 const HEX = /^[a-f0-9]{64}$/;
-const BATCH = 64;
 
 const mailboxId = (entity, scope, seq) =>
   entity + '-' + scope.slice(EVIDENCE_SCOPE.length) + '-' + seq;
@@ -423,14 +422,21 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
     if (items.fresh.length + entry.envelopes.length > limits.envelopes) {
       return fail('protected/quota');
     }
-    const confirm = domain.protected.confirm(client, principal, scope, 'write');
+    const lease = {
+      check: domain.protected.confirm(client, principal, scope, 'write'),
+      signal: domain.auth.permissionSignal(
+        client,
+        principal.sessionId,
+        principal.currentHead,
+      ),
+    };
     if (fresh.length > 0) {
-      await domain.protected.appendOps(entry, fresh, confirm);
+      await domain.protected.appendOps(entry, fresh, lease);
     }
     if (items.fresh.length > 0) {
-      await domain.protected.appendEnv(entry, items, confirm);
+      await domain.protected.appendEnv(entry, items, lease);
     }
-    await confirm();
+    await lease.check();
     if (fresh.length > 0 || items.fresh.length > 0) {
       await domain.protected.notify(entry, client, {
         ops: fresh.length > 0,
@@ -484,20 +490,24 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
     return { fresh, results };
   },
 
-  async save(entry, entity, items, confirm) {
+  async save(entry, entity, fields, signal) {
     const scope = entry.namespace;
-    const batch = items.map((fields) => ({
-      op: 'assign',
-      id: mailboxId(entity, scope, fields.seq),
-      entity,
-      scope,
-      sync: false,
-      fields,
-    }));
-    await db.globalstorage.replica.mutate(batch, { confirm });
+    await db.globalstorage.replica.mutate(
+      [
+        {
+          op: 'assign',
+          id: mailboxId(entity, scope, fields.seq),
+          entity,
+          scope,
+          sync: false,
+          fields,
+        },
+      ],
+      { signal },
+    );
   },
 
-  async appendOps(entry, fresh, confirm) {
+  async appendOps(entry, fresh, lease) {
     const records = fresh.map(({ seq, header, digest, text }) => ({
       seq,
       device: header.deviceId,
@@ -505,13 +515,17 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
       digest,
       text,
     }));
-    await domain.protected.save(entry, OP, records, confirm);
-    for (const record of records) domain.protected.indexOp(entry, record);
+    await lease.check();
+    for (const record of records) {
+      await domain.protected.save(entry, OP, record, lease.signal);
+      domain.protected.indexOp(entry, record);
+    }
   },
 
-  async appendEnv(entry, items, confirm) {
-    await domain.protected.save(entry, ENVELOPE, items.fresh, confirm);
+  async appendEnv(entry, items, lease) {
+    await lease.check();
     for (const item of items.fresh) {
+      await domain.protected.save(entry, ENVELOPE, item, lease.signal);
       entry.envelopes.push(item);
       entry.known.add(item.digest);
     }
@@ -620,20 +634,20 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
     }
   },
 
-  async compact(entry, horizon, confirm) {
+  async compact(entry, horizon, lease) {
     const before = entry.size;
+    await lease.check();
     while (entry.horizon < horizon) {
-      const end = Math.min(entry.horizon + BATCH, horizon);
-      const items = [];
-      for (let i = entry.horizon; i < end; i++) {
-        items.push({ seq: i + 1, text: '' });
-      }
-      await domain.protected.save(entry, OP, items, confirm);
-      for (let i = entry.horizon; i < end; i++) {
-        entry.size -= entry.lengths[i];
-        entry.lengths[i] = 0;
-      }
-      entry.horizon = end;
+      const i = entry.horizon;
+      await domain.protected.save(
+        entry,
+        OP,
+        { seq: i + 1, text: '' },
+        lease.signal,
+      );
+      entry.size -= entry.lengths[i];
+      entry.lengths[i] = 0;
+      entry.horizon++;
     }
     return before - entry.size;
   },
@@ -679,7 +693,15 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
           if (state.admin !== principal.deviceId) throw fail('auth/denied');
           return true;
         };
-        const bytes = await domain.protected.compact(entry, horizon, confirm);
+        const signal = domain.auth.permissionSignal(
+          client,
+          principal.sessionId,
+          principal.currentHead,
+        );
+        const bytes = await domain.protected.compact(entry, horizon, {
+          check: confirm,
+          signal,
+        });
         return { horizon, bytes };
       });
     } catch (error) {

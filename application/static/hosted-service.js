@@ -116,6 +116,7 @@ const createHosting = (options) => {
   const { node = () => null, allowOffline = () => false } = options;
   const { beforeDeselect, onChange = () => {}, report = () => {} } = options;
   let active = null;
+  let offlineWrites = new AbortController();
   let generation = 0;
   let tail = Promise.resolve();
   let queued = 0;
@@ -158,25 +159,36 @@ const createHosting = (options) => {
     if (!selectedNow(context)) fail('hosting/changed');
   };
 
+  const retireOfflineWrites = () => {
+    offlineWrites.abort();
+    offlineWrites = new AbortController();
+  };
+
   const notify = () => {
+    retireOfflineWrites();
     generation++;
     proxy.broadcast('hosted/changed', {});
     Promise.resolve().then(onChange).catch(report);
   };
 
   const invalidate = () => {
-    if (!active) return;
+    if (!active) {
+      retireOfflineWrites();
+      return;
+    }
     active.controller.abort();
     active = null;
     notify();
   };
 
-  const lease = () => {
+  const lease = ({ forWrite = false } = {}) => {
     const context = active;
     const isCurrent = context && selectedNow(context);
+    const controller = isCurrent ? context.controller : offlineWrites;
+    const available = isCurrent || (forWrite && connection() === null);
     return {
       version: `hosting-${generation}`,
-      signal: isCurrent ? context.controller.signal : AbortSignal.abort(),
+      signal: available ? controller.signal : AbortSignal.abort(),
       scopes: new Set(isCurrent ? context.selected : []),
       writable: new Set(isCurrent ? context.writable : []),
     };
@@ -312,6 +324,7 @@ const createHosting = (options) => {
     if (link === null) return null;
     if (!active || !sameLink(active.link, link)) {
       active?.controller.abort();
+      retireOfflineWrites();
       active = {
         link,
         controller: new AbortController(),

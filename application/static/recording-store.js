@@ -1,4 +1,4 @@
-import { readFile, withFile } from './binary-io.js';
+import { readFile, readOptions, withFile } from './binary-io.js';
 import {
   EDIT_PREFIX,
   POSTER_FILE,
@@ -120,7 +120,9 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
   };
 
   const owner = async () => {
+    const signal = account.signal?.();
     const own = await account();
+    signal?.throwIfAborted();
     if (!isUserId(own?.userId) || !isDeviceId(own.deviceId)) return null;
     const { userId, deviceId } = own;
     const current = async () => {
@@ -131,7 +133,7 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
       const valid = await current();
       if (!valid) throw new Error('Recording account changed');
     };
-    return { scope: `local:recordings:${userId}`, current, check };
+    return { scope: `local:recordings:${userId}`, current, check, signal };
   };
 
   const requireOwner = async () => {
@@ -265,17 +267,6 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
     const size = pending ? view.size : asset?.data?.binary?.size;
     if (!asset || !Number.isSafeInteger(size) || size < 1) return null;
     const mime = file === POSTER_FILE ? TYPES.jpg : view.mime;
-    const authorize = async (candidate) => {
-      if (!matches(candidate, lease, recording, asset.entity)) return false;
-      const binary = candidate.data.binary;
-      if (
-        binary?.namespace !== lease.scope ||
-        binary.digest !== asset.data.binary.digest
-      ) {
-        return false;
-      }
-      return lease.current();
-    };
     await lease.check();
     const read = async function* (offset, length, signal) {
       await lease.check();
@@ -283,9 +274,9 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
         throw new Error('The recording is being finalized');
       }
       const abort = new AbortController();
-      const controller = signal
-        ? AbortSignal.any([signal, abort.signal])
-        : abort.signal;
+      const controller = AbortSignal.any(
+        [signal, abort.signal, lease.signal].filter(Boolean),
+      );
       const options = { offset, length, signal: controller };
       const bytes = pending
         ? readFile(
@@ -293,11 +284,7 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
             { id: transferOf(record.id), signal: controller },
             options,
           )
-        : readFile(
-            replica.binary,
-            { record: asset.id, authorize, signal: controller },
-            options,
-          );
+        : readFile(replica.binary, readOptions(asset, controller), options);
       const cancel = async () => {
         abort.abort();
         await bytes.return().catch(() => {});
@@ -323,9 +310,10 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
     const link = pending
       ? null
       : {
-          id: asset.id,
+          record: asset,
           namespace: asset.data.binary.namespace,
-          authorize,
+          check: lease.check,
+          signal: lease.signal,
         };
     return { meta: view, size, mime, read, link };
   };
@@ -396,7 +384,7 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
               sync: false,
               expectedRevision: record.revision,
             },
-            { confirm: lease.check },
+            { signal: lease.signal },
           );
         });
       } else {
@@ -628,7 +616,7 @@ const createRecordingStore = ({ replica, proxy, account, report }) => {
                   fields: { recording },
                   sync: false,
                 },
-                { confirm: lease.check },
+                { signal: lease.signal },
               );
             } catch (error) {
               await file.abort().catch(report);

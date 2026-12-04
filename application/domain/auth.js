@@ -204,6 +204,7 @@ const clientOf = (target) => target?.client ?? target;
         domain.call.drop(client).catch(() => {});
       }
     }
+    domain['node-peer']?.retire(client);
     state.principal = { ...principal };
     state.usedAt = Date.now();
     const members = auth.sessions.get(principal.userId) ?? new Set();
@@ -218,6 +219,7 @@ const clientOf = (target) => target?.client ?? target;
     const { principal } = state;
     if (principal === null) return;
     state.principal = null;
+    domain.auth.retirePermissions(state);
     const members = domain.auth.sessions.get(principal.userId);
     if (members) {
       members.delete(client);
@@ -241,6 +243,39 @@ const clientOf = (target) => target?.client ?? target;
     }
     state.usedAt = now;
     return domain.auth.describe(state.principal);
+  },
+
+  permissionSignal(client, sessionId, head) {
+    const auth = domain.auth;
+    const state = auth.states.get(client);
+    const principal = state?.principal;
+    if (
+      !principal ||
+      principal.sessionId !== sessionId ||
+      principal.currentHead !== head
+    ) {
+      return AbortSignal.abort();
+    }
+    if (state.permissions) return state.permissions.signal;
+    const permissions = new AbortController();
+    state.permissions = permissions;
+    const expire = () => {
+      const remaining = config.auth.idle - (Date.now() - state.usedAt);
+      if (remaining < 0) {
+        auth.close(client, 'expired');
+      } else {
+        state.permissionTimer = setTimeout(expire, remaining + 1);
+        state.permissionTimer.unref?.();
+      }
+    };
+    expire();
+    return permissions.signal;
+  },
+
+  retirePermissions(state) {
+    state.permissions?.abort();
+    state.permissions = null;
+    clearTimeout(state.permissionTimer);
   },
 
   async require(target, capability, scope) {
@@ -300,6 +335,9 @@ const clientOf = (target) => target?.client ?? target;
       }
       const canCall = principal.perms.includes('receive-call');
       const couldAnnounce = principal.perms.includes('send-message');
+      if (principal.currentHead !== status.head) {
+        domain.auth.retirePermissions(state);
+      }
       principal.perms = entry.perms.slice();
       if (couldAnnounce && !principal.perms.includes('send-message')) {
         domain.presence.leave(client);

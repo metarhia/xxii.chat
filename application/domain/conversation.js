@@ -168,7 +168,7 @@ const isChain = (chain) => {
     return next;
   },
 
-  update(conversation, fields, confirm) {
+  async update(conversation, fields, lease) {
     const scope = SCOPE;
     const entity = ENTITY;
     const id = recordId(conversation);
@@ -177,11 +177,12 @@ const isChain = (chain) => {
         ? { op: 'evict-state', entity, id, scope, sync: false }
         : { op: 'assign', entity, id, scope, sync: false, fields },
     ];
-    return db.globalstorage.replica.mutate(changes, { confirm });
+    await lease.check();
+    return db.globalstorage.replica.mutate(changes, { signal: lease.signal });
   },
 
-  confirm(client, principal, conversation) {
-    return async () => {
+  lease(client, principal, conversation) {
+    const check = async () => {
       const scope = { class: 'direct', conversation };
       const current = await domain.auth.require(client, 'send-message', scope);
       if (isFailure(current)) throw current;
@@ -189,6 +190,12 @@ const isChain = (chain) => {
         throw fail('auth/required');
       }
     };
+    const signal = domain.auth.permissionSignal(
+      client,
+      principal.sessionId,
+      principal.currentHead,
+    );
+    return { check, signal };
   },
 
   established(conversation) {
@@ -324,16 +331,16 @@ const isChain = (chain) => {
       if (isFailure(found)) return found;
       const seen = await self.verify(found, args.text, 'request');
       if (isFailure(seen)) return seen;
-      const confirm = self.confirm(client, found.principal, seen.conversation);
+      const lease = self.lease(client, found.principal, seen.conversation);
       return await self.serial(() =>
-        self.storeRequest(seen, found.chain, confirm),
+        self.storeRequest(seen, found.chain, lease),
       );
     } catch (error) {
       return isFailure(error) ? error : fail('conversation/invalid');
     }
   },
 
-  async storeRequest(seen, chain, confirm) {
+  async storeRequest(seen, chain, lease) {
     const self = domain.conversation;
     const { conversation, userId, peer, text } = seen;
     const known = self.table.get(conversation);
@@ -349,7 +356,7 @@ const isChain = (chain) => {
       requestProof: chain,
       created,
     };
-    await self.update(conversation, fields, confirm);
+    await self.update(conversation, fields, lease);
     self.index(fields);
     const data = { conversation, kind: 'request' };
     for (const id of [peer, userId]) {
@@ -371,16 +378,16 @@ const isChain = (chain) => {
       const request = { digest, userId: entry.from, peer: entry.to };
       const seen = await self.verify(found, args.text, 'accept', request);
       if (isFailure(seen)) return seen;
-      const confirm = self.confirm(client, found.principal, seen.conversation);
+      const lease = self.lease(client, found.principal, seen.conversation);
       return await self.serial(() =>
-        self.storeAccept(entry, seen, found.chain, confirm),
+        self.storeAccept(entry, seen, found.chain, lease),
       );
     } catch (error) {
       return isFailure(error) ? error : fail('conversation/invalid');
     }
   },
 
-  async storeAccept(entry, seen, chain, confirm) {
+  async storeAccept(entry, seen, chain, lease) {
     const self = domain.conversation;
     const { conversation, userId, text } = seen;
     if (self.table.get(conversation) !== entry) {
@@ -391,7 +398,7 @@ const isChain = (chain) => {
       return isSame ? { status: 'duplicate' } : fail('conversation/exists');
     }
     const fields = { accept: text, acceptProof: chain };
-    await self.update(conversation, fields, confirm);
+    await self.update(conversation, fields, lease);
     entry.accept = text;
     self.proofs.set(`${conversation}/${userId}`, chain);
     const data = { conversation, kind: 'accept' };
@@ -428,11 +435,11 @@ const isChain = (chain) => {
         return fail('conversation/forbidden');
       }
       domain.chain.touch(client, 1);
-      const confirm = self.confirm(client, principal, conversation);
+      const lease = self.lease(client, principal, conversation);
       await self.load();
       const known = self.table.get(conversation);
       if (known?.request === request && known.accept === accept) {
-        await confirm();
+        await lease.check();
         return { status: 'duplicate' };
       }
       const { cache } = domain.auth.shared();
@@ -454,7 +461,7 @@ const isChain = (chain) => {
         request: verified,
       });
       return await self.serial(async () => {
-        await confirm();
+        await lease.check();
         const previous = self.table.get(conversation);
         if (
           previous &&
@@ -477,7 +484,7 @@ const isChain = (chain) => {
           acceptProof: to,
           created,
         };
-        await self.update(conversation, fields, confirm);
+        await self.update(conversation, fields, lease);
         self.index(fields);
         for (const id of [userId, peer]) {
           self.notify(id, 'protected/conversation', {
@@ -509,12 +516,19 @@ const isChain = (chain) => {
           return fail('conversation/unknown');
         }
         if (entry.accept !== null) return fail('conversation/exists');
-        await self.update(conversation, null, () => {
-          if (
-            domain.auth.principal(client)?.sessionId !== principal.sessionId
-          ) {
-            throw fail('auth/required');
-          }
+        const signal = domain.auth.permissionSignal(
+          client,
+          principal.sessionId,
+          principal.currentHead,
+        );
+        await self.update(conversation, null, {
+          signal,
+          check() {
+            const current = domain.auth.principal(client);
+            if (current?.sessionId !== principal.sessionId) {
+              throw fail('auth/required');
+            }
+          },
         });
         self.remove(conversation);
         const data = { conversation, kind: 'drop' };

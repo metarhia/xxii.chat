@@ -1,7 +1,8 @@
-import { userFieldOf } from './authorship-rules.js';
 import { isAttachmentParent } from './chat.js';
-import { materialize, Permissions } from './globalstorage.js';
+import { Permissions } from './globalstorage.js';
 import { isDeviceId, isHex64, isUserId } from './ids.js';
+import { validateHostedSyncRecord } from './hosted-records.js';
+import { hostedRules } from './hosted-sync.js';
 import {
   PROFILE_PHOTO,
   isProfilePhotoReference,
@@ -30,16 +31,6 @@ const sameConnection = (left, right) =>
   left.userId === right.userId &&
   left.deviceId === right.deviceId;
 
-const authorOf = (record) => {
-  const field = userFieldOf(record.entity);
-  return field ? materialize(record.state)[field] : undefined;
-};
-
-const authored = (record, userId) => {
-  if (record.entity === 'chat' || record.entity === 'feed') return false;
-  return authorOf(record) === userId;
-};
-
 const cursorOf = (cursor) =>
   cursor?.mode === 'recent' && cursor.position === cursor.horizon
     ? { position: cursor.position }
@@ -61,7 +52,8 @@ const createHostedPeerStore = ({
   report,
 }) => {
   const devices = new Map();
-  const watched = new WeakSet();
+  const watching = new WeakSet();
+  const watchedUnits = new WeakSet();
   let leader = null;
   let pending = 0;
   let transfers = 0;
@@ -87,6 +79,7 @@ const createHostedPeerStore = ({
           device,
           controller: new AbortController(),
           sessionControl: new AbortController(),
+          syncControl: new AbortController(),
           session: '',
           busy: false,
           cursor: null,
@@ -95,8 +88,8 @@ const createHostedPeerStore = ({
         });
       }
     }
-    if (watched.has(client)) return;
-    watched.add(client);
+    if (watching.has(client)) return;
+    watching.add(client);
     client.on('close', () => {
       if (leader !== client) return;
       leader = null;
@@ -143,17 +136,38 @@ const createHostedPeerStore = ({
     const selection = lease();
     if (selection.signal.aborted || selection.scopes.size === 0) return null;
     if (file && !selection.scopes.has(file.scope)) return null;
-    const signal = AbortSignal.any([
+    const signals = [
       selection.signal,
       link.controller.signal,
       link.sessionControl.signal,
-    ]);
+    ];
+    if (!file) signals.push(link.syncControl.signal);
+    const signal = AbortSignal.any(signals);
     const policy = await access();
-    if (!policy || policy.version !== selection.version) return null;
+    if (
+      policy?.signal !== selection.signal ||
+      policy.userId !== current.userId
+    ) {
+      return null;
+    }
     const { client } = current;
     if (!client.api.hosting?.peer) await client.load('hosting');
-    const remote = client.api.hosting?.peer;
+    const unit = client.api.hosting;
+    const remote = unit?.peer;
     if (typeof remote !== 'function') return null;
+    if (!file && !watchedUnits.has(unit)) {
+      watchedUnits.add(unit);
+      unit.on('peerRevoked', ({ device }) => {
+        if (client !== leader) return;
+        const peer = devices.get(device);
+        if (!peer) return;
+        peer.syncControl.abort();
+        peer.syncControl = new AbortController();
+        peer.cursor = null;
+        peer.token = null;
+        peer.version = '';
+      });
+    }
     const scopes = file ? [file.scope] : [...selection.scopes];
     const requested = new Set(scopes);
     const args = { device: link.device, scopes };
@@ -174,42 +188,12 @@ const createHostedPeerStore = ({
     ) {
       return null;
     }
-    const send = new Set(grant.send);
-    const receive = new Set(grant.receive);
     const version = JSON.stringify([
       grant.version,
-      policy.version,
+      selection.version,
       link.session,
     ]);
-    const outbound = {
-      signal,
-      permissions: new Permissions(
-        [{ scopes: [...send], operations: ['read', 'sync'] }],
-        signal,
-      ),
-      authorize: (record) =>
-        send.has(record.scope) &&
-        authored(record, current.userId) &&
-        policy.outbound.authorize(record),
-    };
-    const inbound = {
-      signal,
-      permissions: new Permissions(
-        [{ scopes: [...receive], operations: ['write', 'delete', 'sync'] }],
-        signal,
-      ),
-      origin: 'hosted-peer',
-      authorize: (record, previous) => {
-        const allowed =
-          receive.has(record.scope) &&
-          authored(record, grant.userId) &&
-          (previous === null || authored(previous, grant.userId));
-        return allowed
-          ? policy.inbound.authorize(record, previous)
-          : { accept: false };
-      },
-    };
-    return { version, signal, outbound, inbound };
+    return { version, signal, grant, userId: current.userId };
   };
 
   const boundFile = async (file) => {
@@ -343,7 +327,7 @@ const createHostedPeerStore = ({
     }
   };
 
-  const confirm = async (input, link, policy) => {
+  const checkApproval = async (input, link, policy) => {
     policy.signal.throwIfAborted();
     const latest = await approval(input, link);
     if (latest?.version !== policy.version) {
@@ -361,16 +345,22 @@ const createHostedPeerStore = ({
       const resume =
         input.cursor === link.token && link.version === policy.version;
       const cursor = resume ? cursorOf(link.cursor) : null;
-      let page = await replica.exchange(cursor, policy.outbound);
+      const { signal, grant, userId } = policy;
+      const rules = hostedRules(grant.send, ['read', 'sync'], {
+        userId,
+        channels: false,
+      });
+      const options = { permissions: new Permissions(rules, signal), signal };
+      let page = await replica.exchange(cursor, options);
       for (
         let i = 1;
         i < MAX_SCAN_PAGES && page.records.length === 0 && page.more;
         i++
       ) {
-        page = await replica.exchange(page.cursor, policy.outbound);
+        page = await replica.exchange(page.cursor, options);
       }
-      await confirm(input, link, policy);
-      if (!page.isCurrent()) return null;
+      await checkApproval(input, link, policy);
+      signal.throwIfAborted();
       link.cursor = page.cursor;
       link.version = policy.version;
       link.token = crypto.randomUUID();
@@ -389,10 +379,19 @@ const createHostedPeerStore = ({
     try {
       const policy = await approval(input, link);
       if (!policy) return false;
-      await replica.receive(input.records, {
-        ...policy.inbound,
-        confirm: () => confirm(input, link, policy),
+      const { signal, grant } = policy;
+      const rules = hostedRules(grant.receive, ['write', 'delete', 'sync'], {
+        userId: grant.userId,
+        channels: false,
       });
+      await replica.receive(input.records, {
+        permissions: new Permissions(rules, signal),
+        signal,
+        relay: true,
+        origin: 'hosted-peer',
+        validate: validateHostedSyncRecord,
+      });
+      signal.throwIfAborted();
       return true;
     } finally {
       release(link);

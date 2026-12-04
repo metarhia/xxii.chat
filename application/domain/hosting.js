@@ -420,66 +420,54 @@ const localApproval = (record) =>
     );
   },
 
-  async access(context) {
+  async syncScopes(selected) {
+    const hosting = domain.hosting;
+    const scopes = [];
+    for (const scope of selected) {
+      const target = parse(scope);
+      if (!target) continue;
+      const approved = await hosting.approved(scope);
+      if (!approved) continue;
+      if (await hosting.resource(target)) scopes.push(scope);
+    }
+    return scopes;
+  },
+
+  async syncSession(context, lifetime) {
     const hosting = domain.hosting;
     const { client } = context ?? {};
     if (!client) return null;
     const principal = await hosting.principal(client);
     if (!principal) return null;
-    const state = hosting.connection(client, principal);
-    const selected = new Set(state.selected);
+    const selection = hosting.connection(client, principal);
+    const authority = domain.auth.permissionSignal(
+      client,
+      principal.sessionId,
+      principal.head,
+    );
     const signal = AbortSignal.any([
-      state.control.signal,
+      lifetime,
+      authority,
+      selection.control.signal,
       hosting.control.signal,
     ]);
-    const version = node.crypto
-      .createHash('sha256')
-      .update(
-        JSON.stringify([
-          principal.sessionId,
-          principal.head,
-          state.version,
-          hosting.version,
-          config.hosting.resources,
-        ]),
-      )
-      .digest('hex');
-    const authorize = (
-      record,
-      data = npm.globalstorage.materialize(record.state),
-    ) => hosting.permits(record, selected, data);
-    const { Permissions } = npm.globalstorage;
-    const scopes = [...selected];
+    signal.throwIfAborted();
+    const scopes = await hosting.syncScopes(selection.selected);
+    signal.throwIfAborted();
     const writable = scopes.filter((scope) =>
       hosting.writable(principal, scope),
     );
-    return {
-      version,
-      outbound: {
-        signal,
-        authorize,
-        permissions: new Permissions(
-          [{ scopes, operations: ['read', 'sync'] }],
-          signal,
-        ),
-      },
-      inbound: {
-        signal,
-        permissions: new Permissions(
-          [{ scopes: writable, operations: ['write', 'delete', 'sync'] }],
-          signal,
-        ),
-        authorize: async (record, previous) => {
-          const accept = await hosting.canWrite(
-            principal,
-            record,
-            previous,
-            authorize,
-          );
-          return { accept, sync: true };
-        },
-      },
-    };
+    const { Permissions } = npm.globalstorage;
+    const { hostedRules } = db.globalstorage.hostedSync;
+    return new Permissions(
+      [
+        ...hostedRules(scopes, ['read', 'sync']),
+        ...hostedRules(writable, ['write', 'delete', 'sync'], {
+          userId: principal.userId,
+        }),
+      ],
+      signal,
+    );
   },
 
   writable(principal, scope) {
@@ -489,31 +477,48 @@ const localApproval = (record) =>
     );
   },
 
-  async canWrite(principal, record, previous, authorize) {
-    if (!domain.hosting.writable(principal, record.scope)) return false;
+  validateRecord(record, material) {
+    const { chat, hostedSync } = db.globalstorage;
+    const { entity, id, scope, state, strategy } = record;
+    const target = parse(scope);
+    if (strategy !== 'mutable' || !target) return false;
+    const known =
+      entity === chat.PROFILE_PHOTO
+        ? hostedSync.validHostedPhoto(record, material)
+        : knownRecord(record, target, material);
+    if (!known || !chat.validate({ entity, target: id, data: state })) {
+      return false;
+    }
+    if (CHANNELS.has(entity)) return readable(material, false);
+    if (
+      entity === 'file' &&
+      (material.fileId !== undefined || material.length !== undefined)
+    ) {
+      return false;
+    }
+    if (!ATTACHED.has(entity)) return true;
+    const { message } = material;
+    return (
+      typeof message === 'string' && message.length > 0 && message.length <= 128
+    );
+  },
+
+  validateWrite(record, previous) {
     const { id, entity, state, deleted, revision } = record;
     const material = npm.globalstorage.materialize(state);
-    const permitted = await authorize(record, material);
-    if (!permitted) return false;
+    if (!domain.hosting.validateRecord(record, material)) return false;
     if (previous?.revision === revision) return true;
     if (!previous && (deleted || CHANNELS.has(entity))) return false;
-    const linked = { entity, target: id, data: state };
     const { chat } = db.globalstorage;
-    if (!chat.validate(linked)) return false;
-    if (authorOf(entity, material) !== principal.userId) return false;
+    const author = authorOf(entity, material);
     if (entity === 'reaction') {
       const { message, reaction } = material;
-      const expected = `${message}/${principal.userId}/${reaction}`;
+      const expected = `${message}/${author}/${reaction}`;
       if (id !== expected) return false;
     }
     if (entity === 'vote') {
       const { message, label, occurrence } = material;
-      const input = JSON.stringify([
-        message,
-        principal.userId,
-        label,
-        occurrence,
-      ]);
+      const input = JSON.stringify([message, author, label, occurrence]);
       const digest = node.crypto
         .createHash('sha256')
         .update(input)
@@ -522,7 +527,7 @@ const localApproval = (record) =>
     }
     if (!previous) return true;
     const old = npm.globalstorage.materialize(previous.state);
-    if (authorOf(entity, old) !== principal.userId) return false;
+    if (authorOf(entity, old) !== author) return false;
     if (CHANNELS.has(entity) && old.created !== material.created) return false;
     if (entity === chat.PROFILE_PHOTO) {
       return (

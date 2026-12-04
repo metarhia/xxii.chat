@@ -6,6 +6,8 @@ async () => {
   const root = process.cwd();
   const chatPath = node.path.join(root, 'application/static/chat.js');
   const chat = node.module.createRequire(chatPath)(chatPath);
+  const syncPath = node.path.join(root, 'application/static/hosted-sync.js');
+  const hostedSync = node.module.createRequire(syncPath)(syncPath);
   const dataPath = process.env.XXII_DATA ?? 'application/data';
   const path = node.path.resolve(root, dataPath, 'globalstorage');
   const cacheSize = Number(process.env.XXII_STORAGE_CACHE ?? 64);
@@ -99,13 +101,16 @@ async () => {
     }
     const service = new SyncService(replica, {
       unit: 'sync',
-      access: async (context) => {
-        const access = await domain.hosting.access(context);
-        return access || domain['node-peer'].access(context);
+      relay: true,
+      session: async (context, lifetime) => {
+        const grant = await domain.hosting.syncSession(context, lifetime);
+        return grant ?? domain['node-peer'].syncSession(context, lifetime);
       },
+      validate: (record, previous) =>
+        domain.hosting.validateWrite(record, previous),
     });
     const report = (error) => console.error(error);
-    Object.assign(db.globalstorage, { replica, service, chat });
+    Object.assign(db.globalstorage, { replica, service, chat, hostedSync });
     db.globalstorage.parent = domain['node-peer'].connect(replica, report);
   } catch (error) {
     await replica.close().catch((cause) => console.error(cause));

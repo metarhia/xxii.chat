@@ -15,6 +15,7 @@ import {
   isHostedPhoto,
   isProfilePhotoReference,
 } from './hosted-profile-photo.js';
+import { hostedRules, validHostedPhoto } from './hosted-sync.js';
 
 const CHANNELS = new Set(['chat', 'feed']);
 const CHAT_ONLY = new Set(['call', 'recording']);
@@ -86,6 +87,21 @@ const projection = ({ id, entity, data, revision }) => ({
 const validReference = (record, data) =>
   record.entity !== PROFILE_PHOTO || isProfilePhotoReference(record, data);
 
+const validateHostedSyncRecord = (record, previous) => {
+  const { entity, id, state } = record;
+  const data = materialize(state);
+  const delta = { entity, target: id, data: state };
+  const known = previous ? materialize(previous.state) : null;
+  return (
+    record.strategy === 'mutable' &&
+    contentAllowed(record, data) &&
+    validate(delta) &&
+    violation({ record: known, delta }) === '' &&
+    (!known || !CHANNELS.has(entity) || known.created === data.created) &&
+    (entity !== PROFILE_PHOTO || validHostedPhoto(record, data))
+  );
+};
+
 const ownerOf = (identity) =>
   typeof identity === 'string' ? identity : identity?.userId;
 
@@ -94,6 +110,7 @@ const createHostedRecords = (options) => {
     options;
   let queue = Promise.resolve();
   let pending = 0;
+  let syncGrant = null;
 
   const currentUser = async () => {
     const userId = ownerOf(await account());
@@ -218,9 +235,11 @@ const createHostedRecords = (options) => {
     const { signal, scopes } = lease();
     signal.throwIfAborted();
     if (!scopes.has(scope)) fail('hosting/unavailable');
+    await checkUser(userId);
     await replica.receive([wire], {
       origin: 'hosting-create',
       signal,
+      relay: true,
       permissions: new Permissions(
         [
           {
@@ -232,15 +251,17 @@ const createHostedRecords = (options) => {
         ],
         signal,
       ),
-      authorize(record, previous) {
+      validate(record, previous) {
         const known = previous ? materialize(previous.state) : null;
-        const identity = record.id === id && record.revision === wire.revision;
-        const accept =
-          identity &&
-          (!known || (known.owner === userId && known.created === created));
-        return { accept, sync: true };
+        const value = materialize(record.state);
+        return (
+          !record.deleted &&
+          record.id === id &&
+          value.owner === userId &&
+          value.created === created &&
+          (!known || (known.owner === userId && known.created === created))
+        );
       },
-      confirm: () => checkUser(userId),
     });
     await checkUser(userId);
     const saved = await replica.read(id);
@@ -248,7 +269,8 @@ const createHostedRecords = (options) => {
     return projection(saved);
   };
 
-  const change = async ({ entity, target, fields }) => {
+  const change = async ({ entity, target, fields }, accountSignal) => {
+    accountSignal.throwIfAborted();
     if (
       !ENTITIES.has(entity) ||
       !isId(target) ||
@@ -301,12 +323,15 @@ const createHostedRecords = (options) => {
       fail('hosting/resource');
     }
     const sync = entity !== 'author';
-    const { version } = lease();
+    let signal = accountSignal;
     if (sync) {
+      const selection = lease({ forWrite: true });
+      signal = AbortSignal.any([accountSignal, selection.signal]);
       const allowed = await eligible(scope);
       if (!allowed) fail('hosting/unavailable');
     }
     await checkUser(userId);
+    signal.throwIfAborted();
     const [saved] = await replica.mutate(
       [
         {
@@ -319,78 +344,48 @@ const createHostedRecords = (options) => {
           expectedRevision: previous?.revision ?? null,
         },
       ],
-      {
-        confirm: async () => {
-          await checkUser(userId);
-          if (sync && lease().version !== version) fail('hosting/changed');
-        },
-      },
+      { signal },
     );
     return saved ? projection(saved) : null;
   };
 
   const assign = (args = {}) => {
     if (pending >= MAX_PENDING) fail('hosting/busy');
+    const signal = account.signal();
     pending++;
-    const result = queue.then(() => change(args)).finally(() => pending--);
+    const result = queue
+      .then(() => change(args, signal))
+      .finally(() => pending--);
     queue = result.catch(() => {});
     return result;
   };
 
   const access = async () => {
-    const upstream = typeof client === 'function' ? client() : client;
+    const current = () => (typeof client === 'function' ? client() : client);
+    const upstream = current();
     if (!upstream?.active) return null;
     const userId = await currentUser();
-    if (!userId) return null;
-    const { scopes, writable, version, signal } = lease();
+    if (!userId || current() !== upstream || !upstream.active) return null;
+    const { scopes, writable, signal } = lease();
     if (signal.aborted) return null;
-    const scoped = (record, data) =>
-      scopes.has(record.scope) && contentAllowed(record, data);
-    return {
-      version,
-      outbound: {
+    if (syncGrant?.signal === signal && syncGrant.userId === userId) {
+      return syncGrant;
+    }
+    syncGrant = {
+      userId,
+      signal,
+      permissions: new Permissions(
+        [
+          ...hostedRules(writable, ['read', 'sync'], { userId }),
+          ...hostedRules(scopes, ['write', 'delete', 'sync']),
+        ],
         signal,
-        permissions: new Permissions(
-          [{ scopes: [...writable], operations: ['read', 'sync'] }],
-          signal,
-        ),
-        authorize(record) {
-          const data = materialize(record.state);
-          return (
-            writable.has(record.scope) &&
-            scoped(record, data) &&
-            data[userFieldOf(record.entity)] === userId &&
-            validReference(record, data)
-          );
-        },
-      },
-      inbound: {
-        signal,
-        permissions: new Permissions(
-          [{ scopes: [...scopes], operations: ['write', 'delete', 'sync'] }],
-          signal,
-        ),
-        async authorize(record, previous) {
-          const data = materialize(record.state);
-          const delta = {
-            entity: record.entity,
-            target: record.id,
-            data: record.state,
-          };
-          const known = previous ? materialize(previous.state) : null;
-          const valid =
-            scoped(record, data) &&
-            validate(delta) &&
-            violation({ record: known, delta }) === '';
-          let accept = false;
-          if (valid) accept = await validReference(record, data);
-          return { accept, sync: true };
-        },
-      },
+      ),
     };
+    return syncGrant;
   };
 
   return { query, read, assign, access, visible };
 };
 
-export { createHostedRecords, visible };
+export { createHostedRecords, validateHostedSyncRecord, visible };
