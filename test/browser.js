@@ -662,12 +662,15 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
   });
 
   await t.test('clear database resets tabs, server refills them', async () => {
-    const cleared = (id) => `return app.replica.cleared.includes('${id}');`;
-    const firstLog = await run(first, 'return app.replica.id;');
-    const secondLog = await run(second, 'return app.replica.id;');
+    for (const tab of [first, second]) {
+      await wait(tab, 'return app.connected && app.replica.get("dev");');
+      await run(tab, 'app.selectChat("dev");');
+      await wait(tab, 'return app.chat === "dev";');
+    }
     await run(first, 'await app.clearDatabase(); return true;');
-    await wait(first, cleared(firstLog));
-    await wait(second, cleared(secondLog));
+    for (const tab of [first, second]) {
+      await wait(tab, 'return app.chat === "general";');
+    }
     await focus(second);
     await wait(
       second,
