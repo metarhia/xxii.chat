@@ -27,12 +27,8 @@ const closed = `
 `;
 
 const storedMeta = (id) => `
-  const root = await navigator.storage.getDirectory();
-  const list = await root.getDirectoryHandle('recordings');
-  const directory = await list.getDirectoryHandle(${JSON.stringify(id)});
-  const handle = await directory.getFileHandle('meta.json');
-  const file = await handle.getFile();
-  return JSON.parse(await file.text());
+  const { recordingApi } = await import('/recording-client.js');
+  return recordingApi().meta({ recording: ${JSON.stringify(id)} });
 `;
 
 const picture = (slots) => `
@@ -75,7 +71,7 @@ test('solo capture', { timeout: 180000 }, async (t) => {
   const recording = `return app.capture?.recorder?.state === 'recording';`;
   const elapsed = (ms) => `return app.capture?.recorder?.activeMs >= ${ms};`;
   await wait(`return app.connected && navigator.serviceWorker.controller &&
-    app.mesh.peers.has(app.peerId);`);
+    app.mesh.peers.has(app.deviceId);`);
   await run(`const input = document.querySelector('#username-input');
       input.value = 'alex';
       input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -142,6 +138,8 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       assert.equal(meta.chatName, 'capture');
       assert.ok(meta.duration >= 3000);
       assert.ok(meta.size > 0);
+      assert.equal(Object.hasOwn(meta, 'folder'), false);
+      assert.equal(Object.hasOwn(meta, 'segments'), false);
       const records = `return Array.from(app.replica.keys('recording'));`;
       assert.deepEqual(await run(records), []);
       assert.equal(
@@ -169,10 +167,13 @@ test('solo capture', { timeout: 180000 }, async (t) => {
   await t.test(
     'direct capture publishes a final card and confirms closing',
     async () => {
+      const contact = await harness.openPerson(t, browser);
+      const peer = await harness.run(browser, contact, 'return app.userId;');
+      await harness.establishDirect(browser, sessionId, contact);
+      await browser.request('Page.bringToFront', {}, sessionId);
       await run(`
-      const peer = crypto.randomUUID();
-      await app.openDirect(peer);
-      app.selectDirect(peer);
+      await app.openDirect('${peer}');
+      app.selectDirect('${peer}');
       const close = window.confirm;
       window.captureConfirms = [];
       window.captureConfirm = false;
@@ -233,68 +234,6 @@ test('solo capture', { timeout: 180000 }, async (t) => {
     },
   );
 
-  await t.test('folder capture creates playable parts', async () => {
-    await run(`
-      const root = await navigator.storage.getDirectory();
-      const options = { create: true };
-      const folder = await root.getDirectoryHandle('solo-folder', options);
-      window.captureFolder = folder;
-      window.showDirectoryPicker = () => Promise.resolve(captureFolder);
-      return true;
-    `);
-    await run(`
-      const { chooseRecordingFolder } = await import('/recording-folder.js');
-      await chooseRecordingFolder();
-      ${settingOf('recordingTarget', 'folder')}
-      app.openCapture('');
-      return true;
-    `);
-    await wait(`return app.capture.options.recordingTarget === 'folder';`);
-    await wait(`return document.querySelector('${PANEL} .capture-summary')
-      .textContent.endsWith(' · folder: solo-folder · change');`);
-    await run(`app.capture.options.recordingSegment = 0.05; return true;`);
-    await click(source('camera'));
-    await wait(`return app.capture.media.cameraTrack?.readyState === 'live';`);
-    await click(RECORD);
-    await wait(recording);
-    const id = await run(currentId);
-    await wait(elapsed(6500));
-    await click(RECORD);
-    await wait(`return app.capture.isActive === false;`);
-    const meta = await run(storedMeta(id));
-    assert.equal(meta.state, 'done');
-    assert.equal(meta.folder, 'solo-folder');
-    assert.ok(meta.segments.length >= 2);
-    const files = await run(`
-      const segments = ${JSON.stringify(meta.segments)};
-      return Promise.all(segments.map(async ({ name }) => {
-        const handle = await captureFolder.getFileHandle(name);
-        const file = await handle.getFile();
-        const video = document.createElement('video');
-        const url = URL.createObjectURL(file);
-        try {
-          const loaded = new Promise((resolve, reject) => {
-            video.onloadedmetadata = resolve;
-            video.onerror = () => reject(new Error('Could not play ' + name));
-          });
-          video.src = url;
-          await loaded;
-          return { size: file.size, playable: video.duration > 0 };
-        } finally {
-          video.removeAttribute('src');
-          URL.revokeObjectURL(url);
-        }
-      }));
-    `);
-    const expected = meta.segments.map(({ size }) => ({
-      size,
-      playable: true,
-    }));
-    assert.deepEqual(files, expected);
-    await click('#panel-close-btn');
-    await run(`${settingOf('recordingTarget', 'browser')} return true;`);
-  });
-
   await t.test(
     'the panel has no quality or target and links to settings',
     async () => {
@@ -314,20 +253,6 @@ test('solo capture', { timeout: 180000 }, async (t) => {
         summary: '1080p60 · browser storage · change',
         headerHidden: true,
       });
-      await run(`
-      const { folderHandle } = await import('/recording-folder.js');
-      await folderHandle(null);
-      app.hidePanel(false);
-      ${settingOf('recordingTarget', 'folder')}
-      app.openCapture('');
-      return true;
-    `);
-      assert.equal(
-        await run(`return document.querySelector(
-          '${PANEL} .capture-summary').textContent;`),
-        '1080p60 · folder · change',
-      );
-      await run(`${settingOf('recordingTarget', 'browser')} return true;`);
       await click(`${PANEL} [data-action="capture-settings"]`);
       await wait(`return app.settings.isOpen && app.settings.section ===
       'recordings' && app.panel === '' && app.capture === null;`);
@@ -360,9 +285,16 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       app.settings.section === 'recordings';`);
     await run(`restoreChange(); app.closeSettings(); return true;`);
     await wait(`return !app.settings.isOpen;`);
+    await wait(closed);
   });
 
-  await t.test('capture is unavailable while in a call', async () => {
+  await t.test('capture is unavailable while in a call', async (check) => {
+    check.after(async () => {
+      await run(`await app.closeCall(); return true;`);
+      await wait(
+        `return !document.querySelector('#direct-capture-btn').disabled;`,
+      );
+    });
     await click('#call-btn');
     await wait(`return app.callStage.mode === 'prejoin';`);
     await click('#prejoin [data-action=join]');
@@ -376,10 +308,6 @@ test('solo capture', { timeout: 180000 }, async (t) => {
     );
     await run(`app.openCapture(''); return true;`);
     assert.equal(await run(closed), true);
-    await run(`await app.closeCall(); return true;`);
-    await wait(
-      `return !document.querySelector('#direct-capture-btn').disabled;`,
-    );
   });
 
   await t.test('closing releases a pending microphone', async () => {

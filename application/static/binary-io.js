@@ -179,19 +179,6 @@ const sendBytes = async (stream, source, options) => {
   }
 };
 
-const serialQueue = (limit, busy) => {
-  let pending = 0;
-  let tail = Promise.resolve();
-  const run = (action) => {
-    if (pending >= limit) throw busy();
-    pending++;
-    const work = tail.then(action).finally(() => pending--);
-    tail = work.catch(() => {});
-    return work;
-  };
-  return { run, flush: () => tail };
-};
-
 const binaryReaders = () => {
   const readers = new Map();
   const track = (id, signals, cleanup) => {
@@ -296,7 +283,6 @@ export {
   stopStream,
   sendBytes,
   waitForBinary,
-  serialQueue,
   binaryReaders,
   leasedBinarySources,
 };

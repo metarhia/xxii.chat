@@ -2,7 +2,7 @@ import { createButton, createSceneFields } from './record-panel.js';
 import { SCENE_TYPES, TRANSITIONS, CORNERS, FONTS } from './studio-layout.js';
 import { CHIP_STYLES, OVERLAYS } from './studio-layout.js';
 import { groupOf } from './studio-storage.js';
-import { optionOf, labeled } from './view.js';
+import { optionOf, labeled, paintRange } from './view.js';
 
 const OVERLAY_LABELS = {
   logo: 'Logo',
@@ -43,6 +43,9 @@ const input = (name, label, type, attributes = {}) => {
   control.dataset.studio = name;
   control.type = type;
   Object.assign(control, attributes);
+  if (type === 'range') {
+    control.addEventListener('input', () => paintRange(control));
+  }
   return labeled(control, label);
 };
 
@@ -216,6 +219,7 @@ const paintValues = (box, values) => {
     const control = box.querySelector(`[data-studio="${name}"]`);
     if (control.type === 'checkbox') control.checked = value;
     else if (control !== document.activeElement) control.value = value;
+    if (control.type === 'range') paintRange(control);
   }
 };
 

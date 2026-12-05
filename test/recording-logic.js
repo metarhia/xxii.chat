@@ -2,6 +2,9 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { createMemoryFiles } = require('globalstorage');
+const { productStorage } = require('./fixtures/storage.js');
 
 const loadFiles = () => import('../application/static/recording-files.js');
 const loadWebm = () => import('../application/static/recording-webm.js');
@@ -18,6 +21,80 @@ const input = {
   options: { quality: '720p30' },
   people: ['alex'],
 };
+
+test('recording repair keeps the last acknowledged duration', async (t) => {
+  const { createRecordingStore } =
+    await import('../application/static/recording-store.js');
+  const recording = input.id;
+  const first = Uint8Array.of(1, 2, 3);
+  const tail = Uint8Array.of(4, 5, 6);
+  const userId = '11'.repeat(32);
+  const deviceId = '22'.repeat(32);
+  const account = () => ({ userId, deviceId });
+  const proxy = { register() {}, port: () => true };
+  for (const confirmed of [true, false]) {
+    const name = confirmed ? 'acknowledged tail' : 'unconfirmed tail';
+    await t.test(name, async (t) => {
+      const files = createMemoryFiles();
+      const write = files.binary.write;
+      let interrupted = false;
+      files.binary.write = async (...args) => {
+        await write(...args);
+        if (interrupted && !confirmed) throw new Error('Interrupted append');
+      };
+      const native = await productStorage({ files });
+      t.after(() => native.close());
+      const storage = {
+        binary: native.binary,
+        readRecord: native.readRecord.bind(native),
+        query: native.query.bind(native),
+        set(id, data, options) {
+          if (interrupted && confirmed && data.writing === null) {
+            throw new Error('Interrupted progress update');
+          }
+          return native.set(id, data, options);
+        },
+      };
+      const { api, source } = createRecordingStore({
+        storage,
+        account,
+        proxy,
+        report: assert.fail,
+      });
+      const client = new EventEmitter();
+      const context = { client, peerId: 'recorder' };
+      const append = (bytes, duration) =>
+        api.write(
+          { recording, duration, id: 'bytes' },
+          {
+            ...context,
+            getStream: () => ({
+              size: bytes.length,
+              terminate() {},
+              async *[Symbol.asyncIterator]() {
+                yield bytes;
+              },
+            }),
+          },
+        );
+      await api.open({ recording, meta: input }, context);
+      assert.equal((await append(first, 1000)).size, first.length);
+      interrupted = true;
+      await assert.rejects(append(tail, 3000), /Interrupted /);
+      interrupted = false;
+      client.emit('close');
+      assert.deepEqual(await api.repair(), { repaired: 1, failed: 0 });
+      const view = await api.meta({ recording });
+      assert.equal(view.state, 'interrupted');
+      assert.equal(view.duration, confirmed ? 3000 : 1000);
+      const bytes = confirmed ? Uint8Array.of(...first, ...tail) : first;
+      assert.equal(view.size, bytes.length);
+      const saved = await source(recording, 'program.mp4');
+      const response = await saved.serve(new Request('http://localhost'));
+      assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+    });
+  }
+});
 
 test('names replace unsafe characters and keep the date', async () => {
   const { fileNameOf, stampOf, titleOf, programFileOf } = await loadFiles();
@@ -110,7 +187,6 @@ test('meta starts recording and follows the state machine', async () => {
     size: 0,
     state: 'recording',
     videoDetails: undefined,
-    folder: '',
   });
   assert.deepEqual(STATES, ['recording', 'paused', 'done', 'interrupted']);
   const paused = nextMeta(meta, { type: 'pause' });
@@ -161,28 +237,11 @@ test('closing and interrupting end the recording once', async () => {
   assert.equal(nextMeta(meta, { type: 'unknown' }), meta);
 });
 
-test('folder metadata totals include only closed parts', async () => {
-  const { createMeta, nextMeta } = await loadFiles();
-  const meta = createMeta({ ...input, folder: 'Videos' });
-  assert.equal(meta.folder, 'Videos');
-  assert.deepEqual(meta.segments, []);
-  const progress = { type: 'progress', size: 9, duration: 10 };
-  assert.equal(nextMeta(meta, progress), meta);
-  const first = { name: 'part 01.webm', size: 400, duration: 3000 };
-  const second = { name: 'part 02.webm', size: 333, duration: 2500 };
-  const paused = nextMeta(meta, { type: 'pause' });
-  const closed = nextMeta(paused, { type: 'segment', segment: first });
-  assert.equal(closed.state, 'paused');
-  const both = nextMeta(closed, { type: 'segment', segment: second });
-  assert.deepEqual(both.segments, [first, second]);
-  assert.deepEqual(meta.segments, []);
-  assert.equal(both.size, 733);
-  assert.equal(both.duration, 5500);
-  const interrupted = nextMeta(both, { ...progress, type: 'interrupt' });
-  const done = nextMeta(both, { ...progress, type: 'close', time: 9 });
-  assert.deepEqual(interrupted, { ...both, state: 'interrupted' });
-  assert.deepEqual(done, { ...both, state: 'done', stopped: 9 });
-  assert.equal(nextMeta(done, { type: 'segment', segment: first }), done);
+test('leaves legacy external recording metadata intact', async () => {
+  const { createMeta, isExternalRecording } = await loadFiles();
+  assert.equal(isExternalRecording(createMeta(input)), false);
+  assert.equal(isExternalRecording({ external: true }), true);
+  assert.equal(isExternalRecording({ folder: 'Videos', segments: [] }), true);
 });
 
 test('writes flush every 5 s and save meta every 10 s', async () => {

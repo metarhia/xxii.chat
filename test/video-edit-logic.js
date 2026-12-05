@@ -1,9 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
+const { openProductStorage } = require('./fixtures/multi-device/storage.js');
 const {
   editOptionsOf,
   outputFrameOf,
@@ -44,12 +47,17 @@ const {
 } = require('../application/static/recording-webm-audio.js');
 const { sha256Hex } = require('../application/static/hash.js');
 const {
+  recordingSource,
+} = require('../application/static/recording-client.js');
+const {
   checkedManifest,
   describeVideo,
   MAX_PIECES,
   PIECE_BYTES,
+  POSTER_INDEX,
   VideoPieces,
 } = require('../application/static/video-pieces.js');
+const { createVideoStore } = require('../application/static/video-store.js');
 
 test('reads AAC packets and respects the MP4 priming edit', async () => {
   const fixture = fs.readFileSync(
@@ -135,28 +143,60 @@ test('separates every WebM lace format and reads Opus frame durations', () => {
   assert.throws(() => lacesOf(new Uint8Array([2, 6, 1, 2]), 0, 1));
 });
 
-test('a six GiB video manifest can serve its final piece', async () => {
+test('a six GiB recording serves its final verified HTTP range', async (t) => {
   const size = 6 * 1024 ** 3;
   assert.equal(MAX_PIECES, size / PIECE_BYTES);
   const bytes = new Uint8Array(PIECE_BYTES);
   const hash = await sha256Hex(bytes);
   const hashes = Array(MAX_PIECES).fill(hash);
-  const manifest = { name: 'Large video', mime: 'video/mp4', size, hashes };
-  const fields = [manifest.name, manifest.mime, size, hashes];
+  const version = 3;
+  const mime = 'video/mp4';
+  const name = 'Large video';
+  const digest =
+    '5c32c2b28999325bc5ad39d6530bcb46fbdf1f86375a991b7269764c50b0d109';
+  const manifest = {
+    version,
+    name,
+    mime,
+    size,
+    pieceBytes: PIECE_BYTES,
+    hashes,
+    digest,
+  };
+  const fields = [version, name, mime, size, PIECE_BYTES, hashes, digest];
   const id = await sha256Hex(new TextEncoder().encode(JSON.stringify(fields)));
   assert.deepEqual(await checkedManifest(id, manifest), manifest);
   assert.equal(
     await checkedManifest(id, { ...manifest, size: size + 1 }),
     null,
   );
-  const pieces = new VideoPieces(id, {
-    slice(start, end) {
-      assert.deepEqual([start, end], [size - PIECE_BYTES, size]);
-      return new Blob([bytes]);
-    },
+  const source = recordingSource({
+    id: 'large',
+    extension: 'mp4',
+    size,
+    mime,
   });
+  const start = size - PIECE_BYTES;
+  const last = size - 1;
+  const request = t.mock.method(
+    globalThis,
+    'fetch',
+    async (url, { headers }) => {
+      assert.equal(url, '/recordings/large/program.mp4');
+      assert.equal(headers.Range, `bytes=${start}-${last}`);
+      return new Response(bytes, {
+        status: 206,
+        headers: {
+          'Content-Length': String(PIECE_BYTES),
+          'Content-Range': `bytes ${start}-${last}/${size}`,
+        },
+      });
+    },
+  );
+  const pieces = new VideoPieces(id, source);
   await pieces.install(manifest);
   assert.equal((await pieces.get(MAX_PIECES - 1)).byteLength, PIECE_BYTES);
+  assert.equal(request.mock.callCount(), 1);
   await assert.rejects(
     describeVideo({ size: size + 1 }),
     /between 1 byte and 6 GiB/,
@@ -177,8 +217,166 @@ test('hashes batched reads in the original piece order', async () => {
     new AbortController().signal,
   );
   assert.deepEqual(manifest.hashes, [...Array(32).fill(first), end]);
+  const expected = createHash('sha256')
+    .update(new Uint8Array(await data.arrayBuffer()))
+    .digest('hex');
+  assert.equal(manifest.digest, expected);
   assert.deepEqual(await checkedManifest(id, manifest), manifest);
   assert.equal(advances.at(-1), 1);
+});
+
+test('partial video grants cover one verified piece', async (t) => {
+  const bytes = new Uint8Array(PIECE_BYTES + 37).fill(5);
+  const { id, manifest } = await describeVideo(
+    new Blob([bytes]),
+    'Partial',
+    'video/mp4',
+    () => {},
+    new AbortController().signal,
+  );
+  const storage = await openProductStorage();
+  t.after(() => storage.close());
+  let unit;
+  let lease;
+  let body = bytes.subarray(0, PIECE_BYTES);
+  const context = {
+    client: new EventEmitter(),
+    getStream: () => ({
+      size: body.length,
+      async *[Symbol.asyncIterator]() {
+        yield body;
+      },
+    }),
+  };
+  const key = { id, room: 'a'.repeat(64) };
+  const transfer = {
+    offer(client, reference, options) {
+      assert.equal(client, context.client);
+      lease = options;
+      return { reference };
+    },
+    download({ destination }) {
+      return destination({ digest: manifest.hashes[0], size: 37 });
+    },
+  };
+  createVideoStore({
+    storage,
+    transfer,
+    account: () => null,
+    proxy: { register: (name, api) => (unit = api) },
+  });
+  await unit.install({ ...key, manifest }, context);
+  assert.equal(await unit.openTransfer({ ...key, index: 0 }, context), null);
+  await assert.rejects(
+    unit.openTransfer({ ...key, room: 'b'.repeat(64), index: 0 }, context),
+  );
+  assert.equal(
+    await unit.put({ ...key, index: 0, stream: 'upload' }, context),
+    true,
+  );
+  const source = await unit.openTransfer({ ...key, index: 0 }, context);
+  assert.equal(source.reference.digest, manifest.hashes[0]);
+  assert.equal(source.reference.size, PIECE_BYTES);
+  assert.equal(await storage.binary.has(source.reference), true);
+  assert.equal(await unit.openTransfer({ ...key, index: 1 }, context), null);
+  body = bytes.slice(PIECE_BYTES);
+  body[0] = 1;
+  assert.equal(
+    await unit.openTransfer({ ...key, index: 1, stream: 'wrong' }, context),
+    null,
+  );
+  await assert.rejects(
+    unit.receiveTransfer(
+      { ...key, index: 1, device: crypto.randomUUID() },
+      context,
+    ),
+    /manifest/,
+  );
+  assert.deepEqual((await unit.restore(key, context)).indices, [0]);
+  context.client.emit('close');
+  await assert.rejects(lease.authorize());
+  await lease.dispose();
+  assert.equal(await storage.binary.has(source.reference), false);
+});
+
+test('native thumbnails are scoped to the exact video share', async (t) => {
+  const image = Uint8Array.from([255, 216, 255, 224, 19, 24, 255, 217]);
+  const poster = { size: image.length, checksum: await sha256Hex(image) };
+  const { id, manifest } = await describeVideo(
+    new Blob([new Uint8Array([7, 9])]),
+    'Video with a poster',
+    'video/mp4',
+    () => {},
+    new AbortController().signal,
+    { poster },
+  );
+  assert.deepEqual(manifest.details.poster, poster);
+  const tampered = {
+    ...manifest,
+    details: { ...manifest.details, poster: null },
+  };
+  assert.equal(await checkedManifest(id, tampered), null);
+
+  const storage = await openProductStorage();
+  t.after(() => storage.close());
+  let unit;
+  let userId = 'a'.repeat(64);
+  let body = image;
+  const sent = [];
+  const finished = Promise.withResolvers();
+  const context = {
+    client: new EventEmitter(),
+    getStream: () => ({
+      size: body.length,
+      async *[Symbol.asyncIterator]() {
+        yield body;
+      },
+    }),
+    createStream: () =>
+      Object.assign(new EventEmitter(), {
+        write: (bytes) => sent.push(...bytes) > 0,
+        end: () => finished.resolve(),
+        terminate: () => finished.reject(new Error('Poster transfer failed')),
+      }),
+  };
+  createVideoStore({
+    storage,
+    proxy: { register: (name, api) => (unit = api) },
+    account: () => ({ userId, deviceId: 'b'.repeat(64) }),
+  });
+  const key = { id, room: 'c'.repeat(64) };
+  const request = { ...key, index: POSTER_INDEX, stream: 'poster' };
+  assert.equal(
+    (await unit.install({ ...key, manifest }, context)).poster,
+    false,
+  );
+  body = Uint8Array.from(image, (byte, index) => (index === 5 ? 25 : byte));
+  assert.equal(await unit.put(request, context), false);
+  assert.equal(await unit.get(request, context), false);
+  body = image;
+  assert.equal(await unit.put(request, context), true);
+  assert.equal(await unit.put(request, context), true);
+  const { items } = await storage.query({ entity: 'local-video-poster' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].data.binary.size, image.length);
+  assert.deepEqual(await unit.restore(key, context), {
+    manifest,
+    complete: false,
+    indices: [],
+    poster: true,
+  });
+  const other = { ...request, room: 'd'.repeat(64) };
+  assert.equal(await unit.restore(other, context), null);
+  assert.equal(await unit.get(other, context), false);
+  const original = userId;
+  userId = 'e'.repeat(64);
+  assert.equal(await unit.restore(key, context), null);
+  assert.equal(await unit.get(request, context), false);
+  userId = original;
+  await unit.restore(key, context);
+  assert.equal(await unit.get(request, context), true);
+  await finished.promise;
+  assert.deepEqual(sent, [...image]);
 });
 
 test('resizes and frames turned, cropped video for shorts', () => {
@@ -365,96 +563,63 @@ test('unknown waveform samples are not silent cuts', () => {
   assert.deepEqual(silenceCuts(levels, 3000, 1000), []);
 });
 
-test('a finished recording is the analysis cache identity', async () => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-  const files = new Map();
-  const directory = {
-    async getDirectoryHandle() {
-      return directory;
+test('a finished recording is the analysis cache identity', async (t) => {
+  const responses = new Map();
+  const cache = {
+    async match(url) {
+      return responses.get(url)?.clone();
     },
-    async getFileHandle(name, options = {}) {
-      if (!files.has(name)) {
-        if (!options.create) throw new Error('missing');
-        files.set(name, new Uint8Array());
-      }
-      return {
-        async getFile() {
-          return new File([files.get(name)], name);
-        },
-        async createWritable() {
-          const chunks = [];
-          let open = true;
-          return {
-            async write(data) {
-              if (!open) throw new Error('closed');
-              chunks.push(data);
-            },
-            async close() {
-              if (!open) throw new Error('aborted');
-              open = false;
-              const bytes = await new Blob(chunks).arrayBuffer();
-              files.set(name, new Uint8Array(bytes));
-            },
-            async abort() {
-              open = false;
-              chunks.length = 0;
-            },
-          };
-        },
-      };
+    async put(url, response) {
+      responses.set(url, response.clone());
+    },
+    async keys() {
+      return Array.from(responses.keys(), (url) => new Request(url));
+    },
+    async delete(request) {
+      return responses.delete(request.url);
     },
   };
-  const root = {
-    async getDirectoryHandle() {
-      return directory;
+  const origin = new URL('https://recordings.example/');
+  const caches = {
+    async open(name) {
+      assert.equal(name, 'xxii-recording-waveforms-v1');
+      return cache;
     },
   };
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: { storage: { getDirectory: async () => root } },
-  });
-  try {
-    const entry = { id: 'rec', state: 'done', size: 80 };
-    const part = { entry, localIndex: 0, duration: 1000 };
-    const body = (byte, size = 80) =>
-      new File([new Uint8Array(size).fill(byte)], 'a.mp4');
-    const open = { ...part, entry: { ...entry, state: 'recording' } };
-    assert.equal(await audioCacheOf(open, body(1)), null);
-    const folder = { ...part, entry: { ...entry, segments: [] } };
-    assert.equal(await audioCacheOf(folder, body(1)), null);
-    const first = await audioCacheOf(part, body(1));
-    const values = new Float32Array([0.2, 0.4, 0.1, 0.3]);
-    await writeAudioCache(first, values, new AbortController().signal);
-    assert.equal(await readAudioCache(first, new Float32Array(4)), true);
-    const same = await audioCacheOf(part, body(2));
-    assert.equal(same.key, first.key);
-    assert.equal(await readAudioCache(same, new Float32Array(4)), true);
-    const grown = await audioCacheOf(part, body(1, 81));
-    assert.notEqual(grown.key, first.key);
-    assert.equal(await readAudioCache(grown, new Float32Array(4)), false);
-    const cancelled = new AbortController();
-    const hanging = { aborted: false };
-    directory.getFileHandle = async () => ({
-      async createWritable() {
-        return {
-          async write() {
-            cancelled.abort();
-          },
-          async close() {
-            throw new Error('closed');
-          },
-          async abort() {
-            hanging.aborted = true;
-          },
-        };
-      },
+  const properties = { location: origin, caches };
+  for (const [name, value] of Object.entries(properties)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else delete globalThis[name];
     });
-    const cache = await audioCacheOf(part, body(1));
-    await assert.rejects(writeAudioCache(cache, values, cancelled.signal));
-    assert.equal(hanging.aborted, true);
-  } finally {
-    Object.defineProperty(globalThis, 'navigator', previous);
   }
+  const entry = { id: 'rec', state: 'done', size: 80 };
+  const part = { entry, localIndex: 0, duration: 1000 };
+  const body = (byte, size = 80) =>
+    new File([new Uint8Array(size).fill(byte)], 'a.mp4');
+  const open = { ...part, entry: { ...entry, state: 'recording' } };
+  assert.equal(await audioCacheOf(open, body(1)), null);
+  const folder = { ...part, entry: { ...entry, segments: [] } };
+  assert.equal(await audioCacheOf(folder, body(1)), null);
+  const first = await audioCacheOf(part, body(1));
+  const values = new Float32Array([0.2, 0.4, 0.1, 0.3]);
+  await writeAudioCache(first, values, new AbortController().signal);
+  const restored = new Float32Array(4);
+  assert.equal(await readAudioCache(first, restored), true);
+  assert.deepEqual(restored, values);
+  const same = await audioCacheOf(part, body(2));
+  assert.equal(same.url, first.url);
+  assert.equal(await readAudioCache(same, new Float32Array(4)), true);
+  const grown = await audioCacheOf(part, body(1, 81));
+  assert.notEqual(grown.url, first.url);
+  assert.equal(await readAudioCache(grown, new Float32Array(4)), false);
+  const cancelled = AbortSignal.abort();
+  await assert.rejects(writeAudioCache(grown, values, cancelled), {
+    name: 'AbortError',
+  });
+  assert.deepEqual([...responses.keys()], [first.url]);
 });
 
 test('silence detection keeps padding and ignores short gaps', () => {

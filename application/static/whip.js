@@ -1,4 +1,5 @@
 import { readJson, writeJson } from './view.js';
+import { preferences } from './preferences.js';
 
 const STORAGE_KEY = 'xxii:destinations';
 const DESTINATIONS_EVENT = 'xxii:destinations-changed';
@@ -8,7 +9,9 @@ const MAX_BITRATE = 20000000;
 const DEFAULT_BITRATE = 6000000;
 const MAX_ENABLED = 2;
 const MAX_FRAMERATE = 30;
-const GATHER_MS = 2000;
+const GATHER_START_MS = 30000;
+const GATHER_MS = 4000;
+const CONNECT_MS = 15000;
 const POST_MS = 10000;
 const DELETE_MS = 5000;
 const HEALTH_MS = 2000;
@@ -106,10 +109,10 @@ const destinationsOf = (raw) => {
   return result;
 };
 
-const readDestinations = (storage = globalThis.localStorage) =>
+const readDestinations = (storage = preferences) =>
   destinationsOf(readJson(storage, STORAGE_KEY));
 
-const writeDestinations = (destinations, storage = globalThis.localStorage) =>
+const writeDestinations = (destinations, storage = preferences) =>
   writeJson(storage, STORAGE_KEY, destinations);
 
 const sameDestinations = (left, right) =>
@@ -261,21 +264,41 @@ const healthOf = (before, after, age) => {
   return { mbps, warnings, text };
 };
 
-const gathered = (connection, timeoutMs) =>
-  new Promise((resolve) => {
+const gathered = (connection, signal) =>
+  new Promise((resolve, reject) => {
     let timer = 0;
-    const done = () => {
-      if (connection.iceGatheringState !== 'complete') return;
+    let gathering = false;
+    const finish = (error) => {
       clearTimeout(timer);
-      connection.removeEventListener('icegatheringstatechange', done);
-      resolve();
+      connection.removeEventListener('icegatheringstatechange', advance);
+      signal.removeEventListener('abort', cancel);
+      if (error) reject(error);
+      else resolve();
     };
+    function cancel() {
+      finish(signal.reason);
+    }
+    function advance() {
+      const state = connection.iceGatheringState;
+      if (state === 'complete') {
+        finish();
+        return;
+      }
+      if (state !== 'gathering' || gathering) return;
+      gathering = true;
+      clearTimeout(timer);
+      timer = setTimeout(finish, GATHER_MS);
+    }
+    if (signal.aborted) {
+      cancel();
+      return;
+    }
     timer = setTimeout(() => {
-      connection.removeEventListener('icegatheringstatechange', done);
-      resolve();
-    }, timeoutMs);
-    connection.addEventListener('icegatheringstatechange', done);
-    done();
+      finish(new WhipError('ICE gathering did not start'));
+    }, GATHER_START_MS);
+    signal.addEventListener('abort', cancel, { once: true });
+    connection.addEventListener('icegatheringstatechange', advance);
+    advance();
   });
 
 const headersOf = (token, extra = {}) => {
@@ -349,8 +372,10 @@ class WhipStream {
   #failures = 0;
   #run = 0;
   #retryTimer = 0;
+  #connectTimer = 0;
   #lostTimer = 0;
   #healthTimer = 0;
+  #gathering = null;
   #sample = null;
   #connectedAt = 0;
   #isRelayed = false;
@@ -414,9 +439,13 @@ class WhipStream {
   }
 
   #clear() {
+    this.#gathering?.abort();
+    this.#gathering = null;
+    clearTimeout(this.#connectTimer);
     clearTimeout(this.#lostTimer);
     clearInterval(this.#healthTimer);
     this.#lostTimer = 0;
+    this.#connectTimer = 0;
     this.#healthTimer = 0;
     this.#sample = null;
   }
@@ -457,12 +486,23 @@ class WhipStream {
       });
       const senders = this.#addTracks(connection);
       await connection.setLocalDescription(await connection.createOffer());
-      await gathered(connection, GATHER_MS);
       if (!this.#isCurrent(run)) return;
+      const gathering = new AbortController();
+      this.#gathering = gathering;
+      await gathered(connection, gathering.signal);
+      if (!this.#isCurrent(run)) return;
+      this.#gathering = null;
       const sdp = await this.#post(connection.localDescription.sdp);
       if (!this.#isCurrent(run)) return void this.#drop();
       await connection.setRemoteDescription({ type: 'answer', sdp });
       if (!this.#isCurrent(run)) return;
+      if (connection.connectionState !== 'connected') {
+        this.#connectTimer = setTimeout(() => {
+          if (this.#isCurrent(run)) {
+            this.#fail(run, new WhipError('connection timed out'));
+          }
+        }, CONNECT_MS);
+      }
       const { bitrate } = this.#destination;
       if (senders.video) await limitSender(senders.video, bitrate);
       if (connection.connectionState === 'connected') this.#onState(run);
@@ -548,6 +588,8 @@ class WhipStream {
   }
 
   #connected(run) {
+    clearTimeout(this.#connectTimer);
+    this.#connectTimer = 0;
     clearTimeout(this.#lostTimer);
     this.#lostTimer = 0;
     if (this.#healthTimer) return;

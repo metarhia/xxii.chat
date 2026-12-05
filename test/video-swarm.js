@@ -20,6 +20,22 @@ const openViewer = async (browser, url) => {
     targetId,
     flatten: true,
   });
+  await browser.request('Page.enable', {}, sessionId);
+  await browser.request(
+    'Page.addScriptToEvaluateOnNewDocument',
+    {
+      source: `window.videoPeerMethods = [];
+      window.addEventListener('load', async () => {
+        const { videoClient } = await import('/video-pieces.js');
+        const worker = await videoClient();
+        await worker.load('peertransfer');
+        worker.api.peertransfer.on('request', ({ method, args }) => {
+          window.videoPeerMethods.push([method, args.length ?? null]);
+        });
+      }, { once: true });`,
+    },
+    sessionId,
+  );
   await browser.request('Page.navigate', { url }, sessionId);
   const run = (body) =>
     browser.evaluate(
@@ -87,6 +103,9 @@ test(
     assert.match(new URL(link).hash, /^#[a-f0-9]{64}\.[a-f0-9]{64}$/);
     const viewer = await openViewer(browser, link);
     await viewer.wait('video?.videoWidth === 128 && !keep.hidden');
+    await viewer.wait(
+      'document.querySelector("#watch-later")?.disabled === false',
+    );
     assert.deepEqual(
       await viewer.run(`
     const view = video.closest('xxii-watch');
@@ -107,24 +126,30 @@ test(
       }
       watchLater.click();
       return { detached, actions: [...actions],
-        selected: watchLater.getAttribute('aria-pressed'),
         sameVideo: view.querySelector('video') === video };
     } finally {
       if (!view.isConnected) parent.insertBefore(view, next);
       view.removeEventListener('xxii-watch-action', remember);
-      if (watchLater.getAttribute('aria-pressed') === 'true') {
-        watchLater.click();
-      }
     }`),
       {
         detached: 'false',
         actions: ['later'],
-        selected: 'true',
         sameVideo: true,
       },
     );
+    const later = 'document.querySelector("#watch-later")';
+    await viewer.wait(`${later}.ariaPressed === 'true'`);
+    await viewer.run(`${later}.click();`);
+    await viewer.wait(`${later}.ariaPressed === 'false'`);
     await viewer.run('keep.click();');
     await viewer.wait('keep.textContent === "copy saved"');
+    const methods = await viewer.run('return window.videoPeerMethods;');
+    assert.ok(methods.some(([method]) => method === 'manifest'));
+    assert.ok(
+      methods.some(
+        ([method, length]) => method === 'readRange' && length === 512 * 1024,
+      ),
+    );
 
     await owner.run('document.querySelector("[data-share=stop]").click();');
     await viewer.wait('status.textContent.includes("0 peers")');
@@ -134,20 +159,43 @@ test(
     await next.wait('video?.videoWidth === 128');
     await next.run('await video.play();');
     await next.wait('video.currentTime > 0');
-    const actual = await next.run(`
-    const response = await fetch(video.src, {
-      headers: { Range: ${q(`bytes=${expected.start}-${expected.end}`)} },
-    });
-    return {
-      status: response.status,
-      range: response.headers.get('Content-Range'),
-      bytes: [...new Uint8Array(await response.arrayBuffer())],
+    const actual = await viewer.run(`
+    video.pause();
+    const worker = navigator.serviceWorker;
+    let bridged = false;
+    const onRange = ({ data }) => {
+      if (data?.type === 'xxii:video-range') bridged = true;
     };
+    worker.addEventListener('message', onRange);
+    try {
+      const range = ${q(`bytes=${expected.start}-${expected.end}`)};
+      const headers = { Range: range };
+      const response = await fetch(video.src, { headers });
+      const head = await fetch(video.src, { method: 'HEAD', headers });
+      const unrelated = new URL(video.src);
+      unrelated.pathname = '/shared-video/' + '0'.repeat(64);
+      const denied = await fetch(unrelated);
+      return {
+        status: response.status,
+        range: response.headers.get('Content-Range'),
+        bytes: [...new Uint8Array(await response.arrayBuffer())],
+        head: [head.status, head.headers.get('Content-Range'),
+          (await head.arrayBuffer()).byteLength],
+        denied: denied.status,
+        bridged,
+      };
+    } finally {
+      worker.removeEventListener('message', onRange);
+    }
   `);
+    const range = `bytes ${expected.start}-${expected.end}/${expected.size}`;
     assert.deepEqual(actual, {
       status: 206,
-      range: `bytes ${expected.start}-${expected.end}/${expected.size}`,
+      range,
       bytes: expected.bytes,
+      head: [206, range, 0],
+      denied: 404,
+      bridged: false,
     });
     await harness.stopServer(server);
     await browser.request('Page.reload', {}, viewer.sessionId);

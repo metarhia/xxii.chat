@@ -6,6 +6,7 @@ const harness = require('./harness.js');
 const {
   openTab,
   fixture,
+  loadRecording,
   inspect,
   toneDetector,
   assertMedia,
@@ -17,17 +18,8 @@ const control = (name) => `${dialog} [data-edit="${name}"]`;
 const q = JSON.stringify;
 
 const library = `
-  const root = await navigator.storage.getDirectory();
-  const options = { create: true };
-  const recordings = await root.getDirectoryHandle('recordings', options);
-  const write = async (directory, name, value) => {
-    const handle = await directory.getFileHandle(name, options);
-    const writable = await handle.createWritable();
-    await writable.write(value);
-    await writable.close();
-  };
-  const read = async (directory, name) =>
-    (await directory.getFileHandle(name)).getFile();
+  const { listRecordings } = await import('/recording-client.js');
+  const media = (${loadRecording});
   const digest = async (file) =>
     Array.from(new Uint8Array(
       await crypto.subtle.digest('SHA-256', await file.arrayBuffer()),
@@ -35,38 +27,35 @@ const library = `
 `;
 
 const keys = `
-  const names = [];
-  for await (const key of recordings.keys()) names.push(key);
-  return names.sort();
+  return (await listRecordings()).map(({ id }) => id).sort();
 `;
 
 const seed = `
   ${library}
-  const { formatOf } = await import('/recorder.js');
+  const { RecordingWriter, formatOf } = await import('/recorder.js');
   const format = formatOf((type) => MediaRecorder.isTypeSupported(type));
   const source = await (${fixture})(format.mime);
-  const directory = await recordings.getDirectoryHandle('original', options);
-  const name = 'program.' + format.extension;
+  const id = 'original';
   const metadata = {
-    state: 'done', id: 'original', title: 'Original', call: 'example',
+    title: 'Original', call: 'example', imported: true,
     chat: 'general', chatName: '!general', started: Date.now(),
-    duration: 4210, size: source.size, mime: format.mime,
-    extension: format.extension,
+    mime: format.mime, extension: format.extension,
   };
-  await write(directory, name, source);
-  await write(directory, 'meta.json', JSON.stringify(metadata));
-  window.original = metadata;
+  const writer = new RecordingWriter();
+  try {
+    await writer.open(id, metadata);
+    await writer.write(id, source, 4210);
+    window.original = await writer.close(id, 4210);
+  } finally {
+    writer.stop();
+  }
   return digest(source);
 `;
 
 const readOriginal = `
   ${library}
-  const directory = await recordings.getDirectoryHandle('original');
-  const name = 'program.' + original.extension;
-  return {
-    hash: await digest(await read(directory, name)),
-    meta: JSON.parse(await (await read(directory, 'meta.json')).text()),
-  };
+  const { file, meta } = await media('original');
+  return { hash: await digest(file), meta };
 `;
 
 const editItem = `
@@ -161,43 +150,17 @@ const waitForCopy = async (tab) => {
 
 const savedMedia = (id, silent = false) => `
   ${library}
-  const directory = await recordings.getDirectoryHandle(${q(id)});
-  const meta = JSON.parse(await (await read(directory, 'meta.json')).text());
-  const name = 'program.' + meta.extension;
-  const file = await read(directory, name);
-  const poster = await read(directory, 'poster.jpg');
-  const response = await fetch('/recordings/' + meta.id + '/' + name, {
+  const { meta, file } = await media(${q(id)});
+  const poster = await fetch(meta.posterUrl);
+  if (!poster.ok || poster.headers.get('Content-Type') !== 'image/jpeg') {
+    throw new Error('Recording poster is unavailable');
+  }
+  const response = await fetch('/recordings/' + meta.id + '/' + file.name, {
     headers: { Range: 'bytes=0-15' },
   });
   const result = await (${inspect})(file, ${silent}, ${toneDetector});
-  return { meta, result, size: file.size, poster: poster.size,
+  return { meta, result, size: file.size, poster: (await poster.blob()).size,
     range: response.status };
-`;
-
-const folderSeed = `
-  ${library}
-  const { folderHandle } = await import('/recording-folder.js');
-  const folder = await root.getDirectoryHandle('editor-parts', options);
-  const mime = 'video/webm;codecs=vp9';
-  const source = await (${fixture})(mime, true);
-  const segments = ['first.webm', 'second.webm'].map((name) => ({
-    name, size: source.size, duration: 1000,
-  }));
-  await write(folder, segments[0].name, source);
-  await folderHandle(folder, 'folder-editor');
-  const id = 'folder-editor';
-  const directory = await recordings.getDirectoryHandle(id, options);
-  const meta = {
-    state: 'interrupted', title: 'Two parts', chatName: '!general',
-    started: Date.now(), duration: 2000, size: source.size * 2,
-    extension: 'webm', mime, folder: folder.name, segments,
-  };
-  await write(directory, 'meta.json', JSON.stringify(meta));
-  FileSystemDirectoryHandle.prototype.queryPermission = async () => 'prompt';
-  FileSystemDirectoryHandle.prototype.requestPermission = async () =>
-    window.allowFolder ? 'granted' : 'denied';
-  window.folderSource = source;
-  return { hash: await digest(source), meta };
 `;
 
 const holdWaveform = `
@@ -363,9 +326,8 @@ test(
         try {
           const state = await tab.run(`
           const editor = app.recordings.editor;
-          const signal = editor.lifetime.signal;
-          const file = await editor.hooks.source(editor.parts[0], signal, true);
-          editor.addParts([{ file, key: crypto.randomUUID(), name: 'Copy' }]);
+          editor.nodes['library-source'].value = original.id;
+          editor.nodes['add-recording'].click();
           return [heldWaveform.controller.signal.aborted, editor.parts.length];
         `);
           assert.deepEqual(state, [true, 1]);
@@ -684,6 +646,17 @@ test(
     await t.test(
       'another tab cannot repair or publish an active save',
       async () => {
+        await tab.run(`
+          const { RecordingWriter } = await import('/recorder.js');
+          const prototype = RecordingWriter.prototype;
+          const nativeOpen = prototype.open;
+          prototype.open = async function (id, meta) {
+            prototype.open = nativeOpen;
+            const result = await nativeOpen.call(this, id, meta);
+            window.pendingEdit = { id, extension: meta.extension };
+            return result;
+          };
+        `);
         await tab.run(holdWaveform);
         try {
           await clickEdit(tab, 'save');
@@ -704,14 +677,15 @@ test(
           `),
           true,
         );
-        await tab.wait(`
-      const root = await navigator.storage.getDirectory();
-      const recordings = await root.getDirectoryHandle('recordings');
-      for await (const key of recordings.keys()) {
-        if (key.startsWith('edited-')) return true;
-      }
-      return false;
-    `);
+        await tab.wait('return Boolean(window.pendingEdit);');
+        const { id, extension } = await tab.run('return pendingEdit;');
+        const url = `/recordings/${id}/program.${extension}`;
+        assert.equal(
+          await peer.run(`return (await fetch(${q(url)}, {
+            method: 'HEAD',
+          })).status;`),
+          404,
+        );
         assert.equal(
           await peer.run(`
       const { RecordingWriter } = await import('/recorder.js');
@@ -757,19 +731,11 @@ test(
       'an undecodable export never reaches the library',
       async () => {
         await tab.run(`
-      ${library}
       const { RecordingWriter } = await import('/recorder.js');
       const prototype = RecordingWriter.prototype;
-      const finish = prototype.finishEdit;
-      window.nativeFinish = finish;
-      prototype.finishEdit = async function (id, duration) {
-        await finish.call(this, id, duration);
-        const directory = await recordings.getDirectoryHandle(id);
-        for await (const name of directory.keys()) {
-          if (name.startsWith('program.')) {
-            await write(directory, name, new Uint8Array([1, 2, 3]));
-          }
-        }
+      window.nativeWrite = prototype.write;
+      prototype.write = function (id, chunk, duration) {
+        return nativeWrite.call(this, id, Uint8Array.of(1, 2, 3), duration);
       };
     `);
         await clickEdit(tab, 'save');
@@ -778,7 +744,7 @@ test(
         assert.deepEqual(await tab.run(readOriginal), { hash, meta });
         await tab.run(`
       const { RecordingWriter } = await import('/recorder.js');
-      RecordingWriter.prototype.finishEdit = nativeFinish;
+      RecordingWriter.prototype.write = nativeWrite;
     `);
       },
     );
@@ -825,112 +791,38 @@ test(
       'startup repair deletes an abandoned editor write',
       async () => {
         const existing = await tab.run(library + keys);
-        await tab.run(`
-      ${library}
-      const { RecordingWriter } = await import('/recorder.js');
-      const writer = new RecordingWriter();
-      const meta = { ...original, id: 'edited-abandoned', state: 'recording' };
-      await writer.open(meta.id, meta);
-      await writer.write(meta.id, Uint8Array.of(1, 2, 3).buffer, 100);
-      writer.stop();
-      const directory = await recordings.getDirectoryHandle('edited-ended',
-        options);
-      await write(directory, 'meta.json', JSON.stringify({
-        ...meta, id: 'edited-ended', state: 'interrupted',
-      }));
-    `);
+        const draft = await openTab(browser);
+        const preview = '/recordings/edited-ended/program.mp4?preview=1';
+        const check = `return (await fetch(${q(preview)}, {
+          method: 'HEAD',
+        })).status;`;
+        await draft.run(`
+          const { RecordingWriter } = await import('/recorder.js');
+          const writer = new RecordingWriter();
+          const meta = {
+            title: 'Abandoned edit', started: Date.now(),
+            extension: 'mp4', mime: 'video/mp4',
+          };
+          for (const id of ['edited-abandoned', 'edited-ended']) {
+            await writer.open(id, meta);
+            await writer.write(id, Uint8Array.of(1, 2, 3), 100);
+          }
+          await writer.finishEdit('edited-ended', 100);
+          writer.stop();
+        `);
+        assert.equal(await peer.run(check), 200);
+        await browser.request('Target.closeTarget', {
+          targetId: draft.targetId,
+        });
         await peer.wait(`
-      const { RecordingWriter } = await import('/recorder.js');
-      const writer = new RecordingWriter();
-      try {
-        await writer.repair();
-        ${library}
-        for await (const name of recordings.keys()) {
-          if (['edited-abandoned', 'edited-ended'].includes(name)) return false;
-        }
-        return true;
-      }
-      finally { writer.stop(); }
-    `);
+          const { repaired } = await app.api.recordingstore.repair({});
+          window.abandonedRecovered = (window.abandonedRecovered ?? 0) +
+            repaired;
+          return abandonedRecovered === 2;
+        `);
+        assert.equal(await peer.run(check), 404);
         assert.deepEqual(await tab.run(library + keys), existing);
       },
     );
-  },
-);
-
-test(
-  'scenario 24: a playable interrupted folder recording has one timeline',
-  {
-    timeout: 90000,
-  },
-  async (t) => {
-    await harness.startCallServer(t);
-    const browser = await harness.launch(t, harness.MEDIA_FLAGS);
-    const tab = await openTab(browser);
-    const { hash, meta } = await tab.run(folderSeed);
-    await click(tab, '#recordings-btn');
-    await tab.wait(`
-    return Boolean(document.querySelector(${q(row('folder-editor'))}));
-  `);
-    await edit(tab, 'folder-editor', false);
-    await waitStatus(tab, 'Allow access');
-    await tab.run('window.allowFolder = true;');
-    await clickEdit(tab, 'retry');
-    await waitStatus(tab, 'Part 2 (second.webm)');
-    await tab.run(`
-    ${library}
-    const folder = await root.getDirectoryHandle('editor-parts');
-    await write(folder, 'second.webm', folderSource);
-  `);
-    await clickEdit(tab, 'retry');
-    await tab.wait(`
-    return document.querySelector(${q(control('body'))})?.checkVisibility();
-  `);
-    assert.equal(
-      await tab.run(`
-    return document.querySelector(${q(control('boundaries'))}).textContent;
-  `),
-      'Part 2',
-    );
-    const boundary = await tab.run(
-      'return app.recordings.editor.parts[1].start;',
-    );
-    assert.ok(boundary > 4000, boundary);
-    const editor =
-      await import('../application/static/recording-edit-logic.js');
-    const text = editor.timeInputOf;
-    const duration = await tab.run('return app.recordings.editor.duration;');
-    await cut(tab, text(0), text(boundary - 700));
-    await cut(tab, text(boundary + 700), text(duration));
-    await cut(tab, text(boundary - 200), text(boundary + 200));
-    await input(tab, control('scrub'), boundary - 300, 'input');
-    await clickEdit(tab, 'play');
-    await tab.wait(`
-    const editor = app.recordings.editor;
-    return editor.player.part?.index === 1 && !editor.video.seeking &&
-      editor.video.currentTime >= .199 && editor.video.currentTime <= .7;
-  `);
-    await clickEdit(tab, 'save');
-    const id = await waitForCopy(tab);
-    const saved = await tab.run(savedMedia(id, true));
-    assert.ok(Math.abs(saved.meta.duration - 1000) <= 100);
-    assert.equal(saved.result.hasAudio, false);
-    assert.ok(
-      Math.abs(saved.result.duration - 1) <= 0.1,
-      saved.result.duration,
-    );
-    assert.equal(saved.range, 206);
-    const original = await tab.run(`
-    ${library}
-    const folder = await root.getDirectoryHandle('editor-parts');
-    const directory = await recordings.getDirectoryHandle('folder-editor');
-    const file = await read(directory, 'meta.json');
-    const metadata = JSON.parse(await file.text());
-    const hashes = await Promise.all(metadata.segments.map(async ({ name }) =>
-      digest(await read(folder, name)),
-    ));
-    return { hashes, metadata };
-  `);
-    assert.deepEqual(original, { hashes: [hash, hash], metadata: meta });
   },
 );
