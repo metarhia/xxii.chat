@@ -1,77 +1,181 @@
-({
-  LIMIT: 256,
+const HOSTED = /^hosted:(chat|feed):([a-z0-9-]{1,64})$/;
+const CHECKSUM = /^[0-9a-f]{64}$/;
+const PAGE = 64;
+const MAX_PHOTO_SIZE = 64 * 1024;
 
-  attached() {
-    const { replica, chat } = db.globalstorage;
-    return chat.filesOf(replica);
-  },
+const binaryNamespace = (scope) =>
+  npm.globalstorage.digest('xxii:binary:namespace:1', scope);
 
-  pathOf(checksum) {
-    return node.path.join(db.globalstorage.files, checksum);
-  },
+const profilesOf = async (scopes) => {
+  const { PROFILE_PHOTO } = db.globalstorage.chat;
+  const result = new Map();
+  for (const scope of scopes) {
+    if (!HOSTED.test(scope)) continue;
+    result.set(await binaryNamespace(scope), { scope, entity: 'file' });
+    const namespace = await binaryNamespace(`profile-photo:${scope}`);
+    result.set(namespace, { scope, entity: PROFILE_PHOTO });
+  }
+  return result;
+};
 
-  async exists(checksum) {
-    const path = domain.files.pathOf(checksum);
-    return node.fsp.access(path).then(
-      () => true,
-      () => false,
+const linkMatches = async (record, canRead) => {
+  const { chat, products } = db.globalstorage;
+  if (record.entity === chat.PROFILE_PHOTO) {
+    return record.data.active === true && chat.isProfilePhotoReference(record);
+  }
+  const { data, scope } = record;
+  const target = HOSTED.exec(scope);
+  if (
+    target === null ||
+    data.chat !== target[2] ||
+    data.fileId !== undefined ||
+    typeof data.message !== 'string' ||
+    data.size > chat.MAX_FILE_SIZE
+  ) {
+    return false;
+  }
+  const feed = target[1] === 'feed';
+  const message = await products.read(data.message, {
+    scope,
+    entity: 'message',
+  });
+  const parent =
+    !message && feed
+      ? await products.read(data.message, { scope, entity: 'post' })
+      : message;
+  return (
+    chat.isAttachmentParent(parent, data.chat, feed) &&
+    !parent.data.deleted &&
+    parent.data.author === data.author &&
+    canRead(parent)
+  );
+};
+
+const attachmentOf = async (profile, ref, allows) => {
+  if (
+    !profile ||
+    !CHECKSUM.test(ref.digest) ||
+    !Number.isSafeInteger(ref.size) ||
+    ref.size < 1
+  ) {
+    return null;
+  }
+  const { scope, entity } = profile;
+  const { storage, products } = db.globalstorage;
+  let after = '';
+  for (;;) {
+    const page = await storage.query({
+      entity,
+      scope,
+      where: {
+        externalId: { gt: after },
+        checksum: ref.digest,
+        size: ref.size,
+      },
+      sort: 'externalId',
+      limit: PAGE,
+    });
+    for (const item of page.items) {
+      const id = item.data.externalId;
+      const record = await products.read(id, { scope, entity });
+      if (record?.revision !== item.revision) continue;
+      const permitted = await allows(record);
+      if (!permitted) continue;
+      const linked = await linkMatches(record, allows.parent ?? allows);
+      if (!linked) continue;
+      const latest = await storage.readRecord(record.recordId);
+      if (latest?.revision === record.revision) return record;
+    }
+    if (page.items.length < PAGE) return null;
+    after = page.items.at(-1).data.externalId;
+  }
+};
+
+const permits = (client, operation, writable) => {
+  const peers = domain['node-peer'];
+  const hosting = domain.hosting;
+  const peer = peers.current(client);
+  const read = (record) => {
+    if (!peer) return hosting.canRead(client, record.id);
+    if (peers.current(client) !== peer) return false;
+    return hosting.permits(record, peer.selected, record.data);
+  };
+  if (operation === 'read') return read;
+  const write = async (record) => {
+    if (!writable(record.scope) || peer) return false;
+    const canRead = await read(record);
+    if (!canRead) return false;
+    const principal = await hosting.principal(client);
+    if (!principal?.perms.includes('send-message')) return false;
+    return (
+      record.data.author === principal.userId &&
+      hosting.writable(principal, record.scope)
     );
+  };
+  write.parent = read;
+  return write;
+};
+
+({
+  async storageGrants(client, scopes, writable) {
+    const profiles = await profilesOf(scopes);
+    const write = (scope) =>
+      writable === true || Boolean(writable?.includes?.(scope));
+    const rules = Array.from(profiles, ([namespace, profile]) => ({
+      namespace,
+      read: true,
+      write: write(profile.scope),
+      sync: true,
+    }));
+    const resource = async (operation, ref) => {
+      const profile = profiles.get(ref.namespace);
+      const allows = permits(client, operation, write);
+      const record = await attachmentOf(profile, ref, allows);
+      if (!record) return false;
+      const peers = domain['node-peer'];
+      if (operation !== 'read' || !peers.mirrors(record.scope)) return true;
+      const present = await db.globalstorage.storage.binary.has(ref);
+      if (!present) {
+        await peers.connector?.download(record.scope, ref);
+      }
+      return Boolean(await attachmentOf(profile, ref, allows));
+    };
+    return { rules, resource };
   },
 
-  async missing(checksums) {
-    if (!Array.isArray(checksums)) return [];
-    const attached = domain.files.attached();
-    const list = checksums.slice(0, domain.files.LIMIT);
-    const known = list.filter((checksum) => attached.has(checksum));
-    const found = await Promise.all(known.map(domain.files.exists));
-    return known.filter((checksum, index) => !found[index]);
+  async mirrorGrants(scopes) {
+    const profiles = await profilesOf(scopes);
+    const rules = Array.from(profiles.keys(), (namespace) => ({
+      namespace,
+      write: true,
+      sync: true,
+    }));
+    const resource = async (operation, ref) => {
+      if (operation !== 'write') return false;
+      const allows = (record) => domain['node-peer'].mirrors(record.scope);
+      return Boolean(
+        await attachmentOf(profiles.get(ref.namespace), ref, allows),
+      );
+    };
+    return { rules, resource };
   },
 
-  async *digest(source, hash) {
-    for await (const chunk of source) {
-      hash.update(chunk);
-      yield chunk;
-    }
-  },
-
-  async save(stream, checksum) {
-    const file = domain.files.attached().get(checksum);
-    if (file?.size !== stream.size) {
-      await stream.terminate();
-      throw new Error('File is not attached to any message');
-    }
-    const path = domain.files.pathOf(checksum);
-    const temporary = `${path}.${node.crypto.randomUUID()}`;
-    const hash = node.crypto.createHash('sha256');
-    const source = domain.files.digest(stream, hash);
-    const target = node.fs.createWriteStream(temporary);
-    try {
-      await node.stream.promises.pipeline(source, target);
-      const isSame = hash.digest('hex') === checksum;
-      if (!isSame) throw new Error('File does not match its checksum');
-      await node.fsp.rename(temporary, path);
-      return true;
-    } catch (error) {
-      await node.fsp.rm(temporary, { force: true });
-      throw error;
-    }
-  },
-
-  async send(client, checksum, id) {
-    const isAttached = domain.files.attached().has(checksum);
-    if (!isAttached) throw new Error('File is not attached to any message');
-    const path = domain.files.pathOf(checksum);
-    const { size } = await node.fsp.stat(path);
-    const stream = client.createStream(checksum, size, id);
-    const source = node.fs.createReadStream(path);
-    domain.files.write(source, stream).catch(() => stream.terminate());
-    return { id: stream.id, size };
-  },
-
-  async write(source, stream) {
-    for await (const chunk of source) {
-      if (!stream.write(chunk)) await stream.toPromise('drain');
-    }
-    stream.end();
+  async publishBinary(ref, context, read) {
+    const client = context.client ?? context.peer;
+    const principal = await domain.hosting.principal(client);
+    if (!principal) return false;
+    const selected = domain.hosting.connection(client, principal).selected;
+    const profile = (await profilesOf(selected)).get(ref.namespace);
+    const allows = permits(client, 'write', () => true);
+    const record = await attachmentOf(profile, ref, allows);
+    if (!record) return false;
+    const { chat } = db.globalstorage;
+    if (record.entity !== chat.PROFILE_PHOTO) return true;
+    if (ref.size > MAX_PHOTO_SIZE) return false;
+    const bytes = await read(0, ref.size);
+    return (
+      chat.isProfileJpeg(bytes) &&
+      Boolean(await attachmentOf(profile, ref, allows))
+    );
   },
 });

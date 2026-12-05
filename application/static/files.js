@@ -1,14 +1,14 @@
-import { fsi } from './globalstorage.js';
 import { sha256Hex } from './hash.js';
+import { MAX_FILE_SIZE } from './chat.js';
 
-const DIRECTORY = 'files';
 const DEFAULT_NAME = 'file';
 const DEFAULT_MIME = 'application/octet-stream';
 const STORED_CHANNEL = 'xxii:files';
 const IMAGE = /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml)$/;
 
-const stored = new BroadcastChannel(STORED_CHANNEL);
+let stored = null;
 let fileWork = 0;
+let connection = null;
 
 const hasFileWork = () => fileWork > 0;
 
@@ -26,63 +26,15 @@ const isFileLog = ({ deltas }) =>
 
 const checksumOf = async (blob) => sha256Hex(await blob.arrayBuffer());
 
-const ifMissing = (error) => {
-  if (error.name === 'NotFoundError') return null;
-  throw error;
+const bindAttachments = async (metacom) => {
+  await metacom.load('chatfiles');
+  connection = metacom;
 };
 
-const openFile = async (checksum) => {
-  const root = await navigator.storage.getDirectory();
-  const directory = await root.getDirectoryHandle(DIRECTORY);
-  const handle = await directory.getFileHandle(checksum);
-  return handle.getFile();
-};
-
-const readFile = async ({ checksum, size }) => {
-  const file = await openFile(checksum).catch(ifMissing);
-  return file?.size === size ? file : null;
-};
-
-const isImage = (mime) => IMAGE.test(mime);
-
-const imageSize = async (file) => {
-  if (!isImage(file.type)) return {};
-  const bitmap = await createImageBitmap(file).catch(() => null);
-  if (!bitmap) return {};
-  const { width, height } = bitmap;
-  bitmap.close();
-  return { width, height };
-};
-
-const writeFile = async (checksum, blob) => {
-  await fsi.write(DIRECTORY, checksum, blob);
-  stored.postMessage(checksum);
-};
-
-const saveFile = async ({ checksum, size }, blob) => {
-  const actual = blob.size === size ? await checksumOf(blob) : '';
-  if (actual !== checksum) throw new Error('File does not match its checksum');
-  await writeFile(checksum, blob);
-};
-
-const onFileStored = (listener) => {
-  const channel = new BroadcastChannel(STORED_CHANNEL);
-  channel.addEventListener('message', ({ data }) => listener(data));
-  return channel;
-};
-
-const storeFile = async (file) => {
-  const checksum = await checksumOf(file);
-  await writeFile(checksum, file);
-  const name = file.name || DEFAULT_NAME;
-  const mime = file.type || DEFAULT_MIME;
-  const dimensions = await imageSize(file);
-  return { name, mime, size: file.size, checksum, ...dimensions };
-};
-
-const localFiles = async (files) => {
-  const found = await Promise.all(files.map(readFile));
-  return files.filter((file, index) => found[index]);
+const apiOf = () => {
+  const api = connection?.api.chatfiles;
+  if (!api) throw new Error('Attachment storage is unavailable');
+  return api;
 };
 
 const writeBlob = (stream, blob) =>
@@ -121,9 +73,77 @@ const readBlob = (client, call, signal) =>
     }
   });
 
-const clearFiles = async () => {
-  const names = await fsi.list(DIRECTORY);
-  await Promise.all(names.map((name) => fsi.remove(DIRECTORY, name)));
+const readFile = async ({ checksum, size, mime }) => {
+  const { download, have } = apiOf();
+  const known = await have({ files: [{ checksum, size }] });
+  if (!known.includes(checksum)) return null;
+  try {
+    const blob = await readBlob(connection, (id) =>
+      download({ id, checksum, size }),
+    );
+    if (blob.size !== size) throw new Error('Attachment size changed');
+    return mime ? blob.slice(0, size, mime) : blob;
+  } catch (error) {
+    const code = error?.code ?? error?.message;
+    if (code === 404 || error?.message === 'files/missing') return null;
+    throw error;
+  }
+};
+
+const isImage = (mime) => IMAGE.test(mime);
+
+const imageSize = async (file) => {
+  if (!isImage(file.type)) return {};
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  if (!bitmap) return {};
+  const { width, height } = bitmap;
+  bitmap.close();
+  return { width, height };
+};
+
+const writeFile = async (checksum, blob, expected) => {
+  const { upload } = apiOf();
+  await sendBlob(connection, blob, (id) =>
+    upload({ id, checksum, size: blob.size, expected }),
+  );
+  stored ??= new BroadcastChannel(STORED_CHANNEL);
+  stored.postMessage(checksum);
+};
+
+const saveFile = async ({ checksum, size }, blob) => {
+  const actual = blob.size === size ? await checksumOf(blob) : '';
+  if (actual !== checksum) throw new Error('File does not match its checksum');
+  await writeFile(checksum, blob);
+};
+
+const onFileStored = (listener) => {
+  const channel = new BroadcastChannel(STORED_CHANNEL);
+  channel.addEventListener('message', ({ data }) => listener(data));
+  return channel;
+};
+
+const storeFile = async (file, expected) => {
+  const bytes = file.recording ? file.slice(0, MAX_FILE_SIZE) : file;
+  if (bytes.size !== file.size) throw new RangeError('Attachment is too large');
+  const checksum = await checksumOf(bytes);
+  await writeFile(checksum, file, expected);
+  const name = file.name || DEFAULT_NAME;
+  const mime = file.type || DEFAULT_MIME;
+  const dimensions = await imageSize(file);
+  return { name, mime, size: file.size, checksum, ...dimensions };
+};
+
+const localFiles = async (files) => {
+  const { have } = apiOf();
+  const found = new Set();
+  for (let at = 0; at < files.length; at += 64) {
+    const page = files.slice(at, at + 64);
+    const known = await have({
+      files: page.map(({ checksum, size }) => ({ checksum, size })),
+    });
+    for (const checksum of known) found.add(checksum);
+  }
+  return files.filter(({ checksum }) => found.has(checksum));
 };
 
 class SerialTask {
@@ -161,5 +181,12 @@ export {
   saveFile,
   onFileStored,
 };
-export { localFiles, clearFiles, writeBlob, sendBlob, readBlob, SerialTask };
+export {
+  bindAttachments,
+  localFiles,
+  writeBlob,
+  sendBlob,
+  readBlob,
+  SerialTask,
+};
 export { hasFileWork, withFileWork };
