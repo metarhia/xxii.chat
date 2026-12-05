@@ -11,6 +11,13 @@ interface IceFlags {
 
 interface SettingsNetwork extends HTMLElement {
   set settings(value: IceFlags & { servers: IceServer[] });
+  set selectedNode(value: {
+    endpoint: string;
+    parent: string | null;
+    status: string;
+    reason?: string;
+    review?: { endpoint: string; previous: string; fingerprint: string } | null;
+  });
 }
 
 declare global {
@@ -22,6 +29,7 @@ declare global {
     'xxii-network-flags': CustomEvent<IceFlags>;
     'xxii-network-add': CustomEvent<IceServer>;
     'xxii-network-remove': CustomEvent<number>;
+    'xxii-network-hosted': CustomEvent<'chat' | 'feed'>;
   }
 }
 
