@@ -1,0 +1,32 @@
+({
+  access: 'public',
+
+  errors: {
+    'auth/size': 'Response is too large',
+    'auth/busy': 'Authentication is busy',
+    'auth/limit': 'Too many authentication attempts',
+    'auth/challenge': 'Unknown or used challenge',
+    'auth/expired': 'Challenge expired',
+    'auth/audience': 'Wrong audience',
+    'auth/binding': 'Wrong connection binding',
+    'auth/role': 'Wrong role',
+    'auth/version': 'Unsupported version',
+    'auth/user': 'User does not match',
+    'auth/device': 'Device does not match',
+    'auth/descriptor': 'Device descriptor does not match membership',
+    'auth/signature': 'Invalid signature',
+    'auth/inactive': 'Device is not a member',
+    'auth/revoked': 'Device is revoked',
+    'auth/unknown-user': 'Membership is unknown',
+    'auth/unknown-head': 'Membership head is unknown',
+    'auth/branch': 'Membership head is not canonical',
+    'auth/position': 'Membership position does not match',
+    'auth/proof': 'Invalid membership proof',
+    'auth/proof-size': 'Membership proof is too long',
+    'auth/proof-shape': 'Invalid membership proof',
+    'auth/response-shape': 'Invalid response',
+    'auth/invalid': 'Invalid authentication response',
+  },
+
+  method: async (args) => domain.auth.authenticate(context.client, args),
+});

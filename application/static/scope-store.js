@@ -21,6 +21,7 @@ import { FILE_TYPE, ENTITY, checkFileDelta } from './file-operation.js';
 import { protectedNamespace, protectedPage } from './protected-records.js';
 import { findProductRecord, productId } from './storage-schema.js';
 import { isHashObject } from './metautil.js';
+import { queueLock } from './queue-lock.js';
 
 const SOURCE = 'server';
 const ORIGIN = 'protected';
@@ -100,7 +101,7 @@ const createScopeStore = (options) => {
   let heldKeys = null;
   const closed = new Set();
   let clock = 0;
-  let queue = Promise.resolve();
+  const serial = queueLock();
   let isOpen = false;
   let namespace = '';
   const blocked = new Map();
@@ -184,12 +185,6 @@ const createScopeStore = (options) => {
   const flushOutbox = createWriter(() =>
     state.write('outbox', outbox.export()),
   );
-
-  const serial = (task) => {
-    const next = queue.then(task, task);
-    queue = next.catch(() => {});
-    return next;
-  };
 
   const needsOpen = () => {
     if (!isOpen) fail('personal/closed');
@@ -913,7 +908,7 @@ const createScopeStore = (options) => {
     if (!isOpen) return;
     isOpen = false;
     listeners.clear();
-    await queue;
+    await serial.flush();
     await flushOutbox();
     await persist();
   };
