@@ -13,7 +13,6 @@ template.innerHTML = `
   <div class="settings-rows" data-group="theme"></div>
   <h3 class="settings-group">MESSAGES</h3>
   <div class="settings-rows" data-group="messages"></div>
-  <p class="settings-note">Browser zoom scales the whole interface</p>
 `;
 
 const createSample = () => {
