@@ -2,12 +2,11 @@
 
 Local-first chat on Metarhia: [impress](https://github.com/metarhia/impress)
 server, [metacom](https://github.com/metarhia/metacom) transport, and
-[globalstorage](https://github.com/metarhia/globalstorage) CRDT replicas with
-sync. Terminal-like UI follows the
+[globalstorage](https://github.com/metarhia/globalstorage) Storage with optional
+synchronization. Terminal-like UI follows the
 [chat terminal theme](https://www.figma.com/design/eMClRRHH4GKf3G58RhfK8d).
 
-- Run `npm ci` to install metacom and globalstorage from `master`,
-  metaice from `main`, and impress from `metacom-4`.
+- Run `npm ci` to install the revisions in `package-lock.json`.
 - Start server: `node server`
 - The `api` group serves the app on `XXII_PORT` (default `8000`):
   [`http://127.0.0.1:8000/`](http://127.0.0.1:8000/). One port, no balancer,
@@ -16,16 +15,34 @@ sync. Terminal-like UI follows the
   over UDP and TCP. metaice is the provider behind that group, and impress
   owns the sockets
 - Server data is kept in `application/data`, set `XXII_DATA` to use another
-  folder
+  folder. The node opens its database under `globalstorage` in that directory.
+- Set `XXII_BIND_HOST` to bind the API and TURN sockets to a specific
+  interface. `XXII_API_TLS=1` enables direct TLS for the API, with names
+  supplied by `XXII_API_DOMAINS`.
+- `XXII_STORAGE_CACHE` controls the size of the lazy record cache.
+  The synchronization journal uses
+  `XXII_STORAGE_RECENT_SEGMENTS`, `XXII_STORAGE_SEGMENT_BYTES` and
+  `XXII_STORAGE_RECENT_AGE_MS` to set its count, per-segment size and age.
+- The Service Worker owns the browser database and Metacom connection. Tabs
+  submit commands over local ports. Authoritative data lives in async OPFS
+  and IndexedDB holds derived indexes. Use a fresh XXII_DATA directory when
+  evaluating this local-first storage format.
+- Set `XXII_PERSIST_PRIVATE_CIPHERTEXT=1` to let a node retain encrypted
+  private data for offline delivery. By default, private data stays on
+  authorized devices and waits locally when recipients are unreachable.
 - `npm run static` copies browser builds of metacom, globalstorage, and
   metautil into `application/static`
 
 ## Features
 
-- Contacts: every browser is a peer with a stable id, peers announce
-  themselves to the server and show up with presence (online, offline,
-  linked over WebRTC) and unread direct messages
-- Chats: `!general` exists everywhere, new chats sync to all clients
+- Contacts use account IDs. Each installation has its own device ID and
+  keys. Presence is grouped by account, and direct conversations synchronize
+  between authorized devices.
+- Profile photos use the native file store. Linked devices can retrieve the
+  personal copy. With personal sync enabled, choosing a photo also makes it
+  available in selected channels where this installation can publish.
+- Chats and feeds appear in the node catalogue. Select a channel to sync it
+  on this installation. The hosted `!general` chat is available on each node.
 - Feeds: `#feed` timelines of posts, the first line of a post is its title
   (`Ctrl+Enter` publishes), cards show author, date, excerpt, replies, and
   reactions, a card opens the full post in place with an outline from
@@ -35,7 +52,7 @@ sync. Terminal-like UI follows the
   Each section shows up to ten items until you choose to show more
 - The sidebar's Collections section opens Saved Messages, Followed threads,
   Playlists, Watch Later, and Continue Watching directly
-- Leave a chat, unsubscribe from a feed, or remove a contact from the row
+- Hide a chat or feed, or remove a contact from the row
   menu (`⋯` on hover, right click, or long press) or from the `⋯` button
   of the open chat's top bar. This hides
   the item in this browser only (`xxii:hidden`, synced between tabs): it
@@ -43,8 +60,8 @@ sync. Terminal-like UI follows the
   message notifications, and direct call rings stop. A toast offers
   `undo` for 5 seconds. `Ctrl+K` still finds hidden items with a `hidden`
   mark and opening one brings it back; a removed contact also returns when
-  they send a new direct message. `!general` cannot be left, and leaving the
-  open chat opens `!general`
+  they send a new direct message. Hiding the open chat opens `!general`.
+  Use **Sync settings** to change the channel subscription.
 - Channel names may start with an emoji icon (`📣 news`), owners edit the
   description by clicking it in the top bar
 - Replies stay in the chat in time order. A thread contains a root message
@@ -140,14 +157,15 @@ sync. Terminal-like UI follows the
 - Unread: per chat read time kept in the browser, badges, a `new messages`
   line, a jump-to-latest button with the count, unread total in the tab
   title and on the installed app icon
-- Files: `attach`, drop, or paste files up to 10 MB into messages and posts,
-  each file is stored once by its SHA-256 checksum, the download button saves
-  it from OPFS, the server, or a linked peer; images show previews sized
-  before loading and open in a viewer with arrows and swipe
+- Attach, drop, or paste files up to 10 MB into hosted messages and posts.
+  The native store deduplicates identical bytes within an authorized scope.
+  Downloads use a local copy, the selected node, or an authorized peer.
+  Images show previews sized before loading and open in a viewer with
+  arrows and swipe.
 - **Shared media** in the chat's top-bar menu lists media, files and links
-  from that conversation. Use **Save message** in a message's menu to
-  bookmark it, or open **Collections > Saved Messages** to write a private
-  note. Bookmarks and notes are kept in this browser.
+  from that conversation. Use **Bookmark** in a message's menu, or open
+  **Collections > Saved Messages** to write a private note. Bookmarks and
+  notes are kept in this browser.
 - Use the microphone or circle in the composer to record a voice or video
   message up to 60 seconds. Use the same button again to stop and attach the
   recording. Use **×** to remove it before sending. Voice messages play
@@ -164,18 +182,18 @@ sync. Terminal-like UI follows the
   Existing direct conversations continue to open normally.
 - Composer grows with the text, keeps a draft per chat, typing anywhere
   focuses it
-- Direct messages go only over WebRTC between the two browsers and are
-  kept in OPFS of both, never on the server
-- Automatic mesh: no host or join buttons, browsers connect to every
-  online peer, group chats sync between peers while the server is down,
-  and a dropped link is renegotiated through another linked peer
-- Offline-first: service worker caches the app and keeps all replicas in
-  OPFS, messages written offline reach the server after reconnect
+- Authorized devices exchange signed, encrypted direct messages and files.
+  A node with private persistence enabled can hold opaque ciphertext for
+  authorized offline delivery.
+- Existing authenticated WebRTC links can exchange their permitted content
+  during a node outage. The service worker caches the app and commits offline
+  work to its OPFS database. Pending updates reconcile when an eligible peer
+  or the selected node becomes available.
 - The version button below Settings checks for updates or restarts into an
   available release. Settings > About also shows the version and update
   status. See [Releases](#releases)
-- One WebSocket connection for all tabs through `MetacomProxy`, one tab per
-  browser (Web Locks) runs the WebRTC mesh for all of them
+- Tabs share one selected-node WebSocket through `MetacomProxy`. A tab that
+  holds the Web Lock runs WebRTC links for the installation.
 - Keyboard: `Ctrl+K` jumps to a chat, feed, contact, or command (Settings,
   Keyboard shortcuts, Recordings, New capture), `Ctrl+,` opens settings, `Alt+↑`/`Alt+↓`
   previous or next chat, `Ctrl+F` search, `Ctrl+P` pinned; `↑` in an empty
@@ -191,7 +209,8 @@ sync. Terminal-like UI follows the
 - Nick shared between tabs, members list, and activity log
 - The profile row at the bottom of the sidebar shows the avatar, nick, and
   connection status. The Recordings button turns red during a recording.
-  Set or remove a profile photo in Settings > Profile. Once you set a nick,
+  In Settings > Profile, hover over the avatar to choose or remove a photo.
+  On touchscreens the controls stay visible. Once you set a nick,
   other peers see the photo in their contacts and members lists.
   The version appears below the Settings gear. Hover over the connection
   status for the mesh role and peer count. The installed desktop app
@@ -207,8 +226,8 @@ sync. Terminal-like UI follows the
   the sidebar returns to the chat with its draft): while settings are open
   the sidebar shows the section list under `‹ Settings` instead of contacts,
   feeds, chats, and collections (a hidden sidebar shows for that time), and the
-  center shows the section. Sections: Profile (nick, title for lower thirds,
-  peer id), Appearance, Notifications, Audio & video, Network, Recordings
+  center shows the section. Sections: Profile (nickname, conference title,
+  Person ID), Appearance, Notifications, Audio & video, Network, Recordings
   defaults, Streaming destinations, Storage, Keyboard shortcuts, and About
   (version, update, install, connection, diagnostics log). Opening a chat
   with `Ctrl+K` closes settings. On a phone the list is the sidebar sheet
@@ -233,16 +252,16 @@ sync. Terminal-like UI follows the
   xxii.chat tab is visible, only for messages that arrive while the app is
   open, once per message even with several tabs; a click focuses a tab and
   opens the message
-- Storage (Settings > Storage): browser storage used and available, split
-  into messages, files, recordings, and the app (counted while the section
-  is open), and a switch that asks the browser to keep this site's data when
-  space is low. The danger zone has three actions, each behind a dialog that
-  says what is lost and what stays: `clear` empties the local messages and
-  files (they come back from the server and online peers), `delete` removes
-  every recording from browser storage (copies saved in a folder stay; not
+- Settings > Storage measures this site's local files in OPFS and shows the
+  browser's estimate of available space. A switch asks the browser to keep
+  this site's data when space is low. The danger zone has three actions,
+  each behind a confirmation dialog. The `clear` action empties local
+  messages and files (they come back from the server and online peers).
+  The `delete` action removes every recording from browser storage
+  (exported copies stay; not
   available while a recording runs), and `reset` returns the settings of
   this browser to their defaults in every open tab while keeping the nick,
-  peer id, drafts, read marks, sidebar pins, and streaming destinations
+  Person ID, drafts, read marks, sidebar pins, and streaming destinations
 - Recordings screen in the main area (profile row button, the `Recordings`
   command, the call's `more` menu, or Settings > Recordings): a grid of cards
   with poster, title, one line with the chat, date, and size, icon actions,
@@ -348,9 +367,9 @@ This browser remembers device choices, join defaults, camera mirroring,
 noise suppression, push-to-talk, auto-lower, and network settings. The mic
 caret offers microphone and speaker pickers, a speaker test, strong noise
 suppression, and push-to-talk; the camera caret offers the camera picker,
-mirroring, and on a phone switching cameras. Recording
-defaults include layout, audio mode, quality, and a folder in browsers with
-directory access. A speaker test plays a short tone on the selected output.
+mirroring, and on a phone switching cameras. Recording defaults include
+layout, audio mode, and quality. A speaker test plays a short tone on the
+selected output.
 
 Mirror camera is on by default, in the camera menu and Settings > Audio & video. The
 camera is flipped once at capture, so the self view, the preview, the mini
@@ -372,13 +391,13 @@ and every change applies on the next frame; quality (720p30, 1080p30,
 1080p60) is fixed while recording. The panel starts from the layout, audio,
 and quality defaults of Settings > Recordings. The browser picks the first format it
 can encode: MP4 with H.264 and AAC, MP4 with H.264 and Opus (Chrome on Linux),
-WebM with VP9 and Opus, then VP8. Chunks of one second go to a dedicated worker
-that writes the file into the browser storage (OPFS, `recordings/<id>/` with
-`program.mp4` or `program.webm`, `poster.jpg`, and `meta.json` holding the
-state, size, duration, MIME, options, and people); it flushes every 5 seconds
-and saves the metadata every 10, so a crash loses only the last seconds. WebM
-gets its duration written into the header, MP4 needs no fix. Pause leaves no
-gap in the file. The recorder asks the browser for persistent storage once,
+WebM with VP9 and Opus, then VP8. The recorder sends one-second chunks to the
+browser worker's native binary store in OPFS. The recording, poster, and
+metadata share that store with other local files. The worker flushes about
+every 5 seconds and checkpoints metadata about every 10 seconds. Reopening
+can recover the committed prefix after an interruption. WebM gets its duration
+written into the header. Pause leaves no gap in the file. The recorder asks the
+browser for persistent storage once,
 warns below 2 GB of free space, and stops below 500 MB. While recording the
 topbar shows `● nick recording` to everyone in the call, the recorder's own
 indicator reads `● 12:31 · 84 MB` (`● paused 12:31 · 84 MB`) and opens the
@@ -453,17 +472,13 @@ link.
 A card shows the chat name as its title until you rename the recording, and
 then the chat moves to the line below. That line reads the chat (only when
 renamed), the date (`today 14:05`, `yesterday 14:05`, `Nov 20`, or `Nov 20
-2025`), and the size, with a folder icon when the recording was saved to a
-folder. The duration sits on the poster at the bottom right, and a recording
+2025`), and the size. The duration sits on the poster at the bottom right, and a recording
 that is open or ended unexpectedly shows a badge at the top left. Click the
 poster, press `Enter` on it, or use the play button to play. Icon buttons play,
 edit, download, and delete. The `⋯` button, a right click, or a long press on
-a card opens the actions menu with **Save as**, **Save to folder**, and the
-parts of a multi-part recording. Rename edits the title in place. In
-browsers with file and folder pickers, **Save as** lets you pick a file and
-**Save to folder** copies to the folder remembered in Settings > Recordings.
-Both show progress. Saving to a folder adds ` (2)`, ` (3)`, and so on to
-duplicate names.
+a card opens the actions menu. Rename edits the title in place. In browsers
+with a save-file picker, **Save as** copies to a file you choose and shows
+progress. **Download** also copies the recording out of browser storage.
 
 Open the **Edit** icon beside **Play** for the full-screen editor. Drag a
 range on the waveform timeline or use **New cut** at the playhead to mark
@@ -474,8 +489,8 @@ times save when you leave the field. Use **×** on the row to remove a cut.
 **Play** skips the marked ranges. Drag the ruler to seek. Use **+**, **−**,
 and **Fit timeline** to change zoom, and scroll horizontally to reach later
 sections. Cut times accept millisecond input. Use **Clips** to append
-recordings or video files and change their order. Folder recordings show
-their playable parts on the same timeline. **Cut silent pauses** marks
+recordings or import video files into browser storage, then change their order.
+**Cut silent pauses** marks
 quiet ranges for removal with a little sound padding and supports undo.
 
 Use **Picture** to crop, rotate, mirror, or fit or fill a new aspect ratio
@@ -489,22 +504,22 @@ visible while rendering.
 The editor decodes MP4/AAC and WebM/Opus audio in a worker and draws the
 waveform as analysis progresses. Silent cuts reuse the waveform analysis.
 Recordings stored in the browser library also reuse it across editor sessions.
-Disk-linked and folder recordings are analyzed each time you open the editor.
 Short clips can also use the browser’s Web Audio decoder.
 
-Use **Import videos** to bring videos into Recordings. A card's menu shows
+Use **Import recordings** to copy existing recordings and videos into browser
+storage. To bring back a recording from an older external folder or disk link,
+select the original file or its parts. Add multiple parts to one timeline from
+**Clips**. Importing leaves the original files in place. A card's menu shows
 **Properties** for the format, dimensions, duration, size, bitrate, and audio
 track. **Attach to chat** adds the file to the current chat's composer for
 review and sending. Attachments use the existing 10 MB limit. A video in a
 chat can be downloaded or saved to the browser library with **save video**.
-In browsers with a file picker, **Link videos from disk** adds videos to
-Recordings while keeping the media in its original location. Deleting the
-library entry leaves the file on disk.
 
 Choose **Share video** from a recording's menu to copy an unlisted watch
 link. Anyone with the link can open the player without a chat account.
 Viewers request and verify pieces over WebRTC and can upload pieces they
 already have. **Keep a copy** saves the remaining pieces in browser storage.
+The preview image uses the same link and is verified before display.
 Keep a sharing or watch tab open to serve pieces. A viewer with a saved copy
 can reopen the link and share the video after the publisher leaves. Playback
 requires an online peer with the requested pieces. Select **Stop seeding
@@ -530,34 +545,25 @@ restores playback progress. These collections stay in the browser. Use
 **Keep a copy** on the player when you also want to download the video pieces
 to browser storage and seed them.
 
-In Chromium with a folder picker, **Save recordings to** in Settings > Recordings
-(and in the call's Record tab) can send recordings straight to a chosen folder. Choose
-5-, 10-, 15-, or 30-minute parts, with 10 minutes by default. Paused time
-doesn't count toward the part length. Each part is a playable file. In the
-library, pick a part in the card menu to play, download, or save a copy. Browser storage
-holds the library entry and its poster. Deleting that entry leaves the
-files in the folder.
-
 Use **new capture** on the Recordings screen, the **New capture** command of
 `Ctrl+K`, or a direct chat to record without a call; it opens in the right
 panel.
 Select a camera, microphone, screen or window, and screen audio, and preview
-camera only, screen only, or a screen with a camera bubble. Quality and the
-save target come from Settings > Recordings and show as one line,
+camera only, screen only, or a screen with a camera bubble. The quality
+from Settings > Recordings appears beside the storage location as one line,
 `1080p30 · browser storage · change`; `change` opens that section. While
 recording, the panel header shows the time and size. Closing Capture while
 recording, also through `change`, asks whether to stop. A finished capture started from a direct chat adds a **captured** card
 there.
 
 On app start, a recording left open after a crash is marked **Interrupted**.
-For browser recordings, the app recovers the stored file size and duration
+The app recovers the stored file size and duration
 and fills in the existing WebM duration field. If the file does not provide
-timing, the library uses the last saved duration. Folder entries keep the
-parts closed before the interruption. Each active or paused recording
+timing, the library uses the last saved duration. Each active or paused recording
 holds a browser lock, so opening
 another tab leaves it alone. Interrupted recordings can be played, renamed,
 deleted, and exported. Recording and startup repair require browser Web Locks
-and synchronous OPFS access in a worker.
+and async OPFS in the Service Worker.
 
 Phones show the active tile above a horizontally scrollable strip with the
 controls above the safe area. The bar is one row with mic, camera, react, more,
@@ -615,9 +621,9 @@ Settings > Network still holds public STUN, user servers, and force relay.
 
 Set the displayed version in `application/static/manifest.json` for each
 release. Start `node server` from a complete application checkout. It writes
-`application/static/.release.json` with the release ID and a SHA-256 digest for
-each shell asset before starting Impress. A deployment that ships this
-descriptor can use a read-only static directory.
+`application/static/.release-v6.json` with the release ID and a SHA-256 digest
+for each shell asset before starting Impress. A deployment that ships the
+descriptor for its worker contract can use a read-only static directory.
 
 - The worker verifies every shell asset and publishes the new release only
   after the cache is complete. Each tab keeps its HTML, scripts, styles, and
@@ -628,6 +634,9 @@ descriptor can use a read-only static directory.
 - The worker discards abandoned partial caches and retains complete releases
   used by open tabs. It broadcasts updates after publication. Tabs check on
   startup, reconnect, foregrounding, and every 30 minutes.
+- When the worker contract changes, open tabs keep using their current worker
+  and its cached release. Close every XXII tab and installed app window for
+  that origin, then open XXII again to use the new worker.
 - An idle tab can restart when an update is ready. Calls and streaming, media
   recording, file transfers, active editors, and unsent attachments postpone
   restart. Chat drafts are saved locally. The version button below Settings
@@ -635,81 +644,154 @@ descriptor can use a read-only static directory.
 
 ## Sync
 
-Every copy of the chat is a globalstorage `Replica` synced with
-`SyncService` (serves a replica as a metacom unit) and `Uplink` (syncs a
-replica with a served one):
+The Service Worker owns one Globalstorage database in OPFS. Tabs query its
+materialized data and submit commands to it. Each node opens one native
+Storage for the hosted records and binaries it is authorized to retain. The
+browser stores private operations after verification and exchanges their
+signed encrypted envelopes with authorized devices. The node's opt-in
+mailbox retains opaque ciphertext.
 
-```text
-server: Replica in application/data/chat, unit `sync`
-  ^ worker Uplink over WebSocket, one connection for all tabs
-worker: Replica in OPFS, unit `chat`; Replica per direct pair in OPFS
-        `dm/<pair>`, unit `dm_<pair>`
-  ^ tab Uplinks over MessagePort, follow a clear of the worker
-tab: Replicas in memory; the mesh tab serves them to peers over WebRTC
-  ^ peer Uplinks over RTCDataChannel: direct pair always, group chats
-    while either side has no server
+Open **Chats** or **Feeds** to inspect the selected node's catalogue. Each
+installation chooses which hosted channels to synchronize. A child node may
+offer read-only mirrors of scopes approved at both nodes. Attachments download
+on demand and can be read locally when their effective policy permits.
+
+In **Settings → Network**, the managing device can approve a new upstream.
+The current device keeps one storage uplink. To reach an already authorized
+contact or linked device on a different node, connect to its known endpoint
+using the exact verified device ID. This signaling link does not change the
+storage uplink.
+
+Each authenticated browser connection verifies the node's signature on a
+fresh challenge bound to the endpoint, the session and the storage replica.
+The installation pins the first verified public key for its selected origin.
+If that key changes, Network settings display the previous and replacement
+fingerprints. The managing device can use **Switch node** at the same
+endpoint after independently checking the replacement with the operator.
+The previous pin and its synchronization state remain part of local history.
+
+To obtain the fingerprint on the node, stop the server, set `XXII_DATA` to
+its data directory and run this from the XXII checkout.
+
+```sh
+node <<'NODE'
+const { join } = require('node:path');
+const { openFiles, KeyStore, digest } = require('globalstorage');
+(async () => {
+  const files = await openFiles(join(process.env.XXII_DATA, 'globalstorage'));
+  try {
+    const pem = await new KeyStore(files).export('xxii-node-identity', 'pem');
+    console.log(await digest('xxii:node:key:1', pem));
+  } finally {
+    await files.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+NODE
 ```
 
-Records are CRDT states: fields of `author`, `chat`, `feed`, `post`,
-`message`, `file` (attachment metadata), `reaction` (message, author, and
-emoji switched on or off) are last-writer-wins registers, so a change is
-applied once whichever way it travels. Historic `folder` and `entry` records
-remain readable for replica compatibility. Channels, contacts, and recordings
-stay in their existing stores. An edit writes `content` and `edited`, a delete
-writes an empty
-`content` and `deleted` (records are never removed), and a forwarded copy
-carries `forwarded` (the original id) and `origin` (its author's nick).
-`application/static/chat.js`
-validates deltas in browsers and on the server. Only the `api` thread
-owns the server replica files.
+In **Settings → Profile → Linked devices**, choose **Link** to show a QR code,
+invitation link, and short code. Open **Use an invitation** on the other device
+to enter a link or code or scan the QR. Linking merges eligible personal data
+automatically after device verification. Under **Sync and storage**, use
+**Full** for normal file caching or **Lightweight** to retain media on demand.
+**Local** pauses personal sync.
+Membership permissions and administrative authority come from the signed
+membership chain.
 
-File bytes never go into replicas. A `file` record carries name, mime,
-size, and checksum; the bytes live in OPFS `files/<sha256>` shared by tabs
-and the worker, and on the server in `files/<sha256>` next to the replica.
-The worker uploads group chat files the server is missing, the server
-accepts only bytes that match a `file` record in its replica. Direct
-message files are exchanged only between the two peers over WebRTC.
+The tab holding the `xxii:mesh` lock announces its authenticated device ID and
+handles WebRTC links. The Service Worker authorizes each binary reference
+and verifies incoming ranges. The tab forwards Metacom streams for hosted
+attachments, protected ciphertext and shared video pieces. A recording can
+be published to a permitted personal scope through a reference to its
+finalized local bytes.
 
-## Mesh
+### Node hosting
 
-`application/static/mesh.js` runs in the tab that holds the `xxii:mesh`
-lock. It announces `{ peer, nick }` with `presence/announce`, gets
-`presence/update` events, and opens a link to every online peer. The peer
-with the smaller id answers (serves `chat`, `direct`, and `mesh` units with
-`MetacomPeer`), the other one offers (metacom client over WebRTC with
-uplinks). Signaling goes through `signal/send` while the server is up, and
-through `mesh/relay` of linked peers otherwise. The offering peer exchanges
-files of the direct chat (and of group chats while either side has no
-server) with `files/have`, `get`, and `put`.
+The default node offers `!general`. Creating a channel also selects it on
+the creating installation. This requires either an approved resource scope
+or a device listed as a hosting operator. Operators can create new
+channels and enable or disable hosting for specific channels. `XXII_HOSTED`
+accepts comma-separated scopes such as `hosted:chat:general` or
+`hosted:feed:news`.
 
-| Call                             | Handled by  | Description                                                        |
-| -------------------------------- | ----------- | ------------------------------------------------------------------ |
-| `sync/subscribe`, `pull`, `push` | server      | Worker replica syncs with server                                   |
-| `presence/announce`, `list`      | server      | Peer coordinates and presence                                      |
-| `signal/send`                    | server      | WebRTC signaling to a peer by id                                   |
-| `video/announce`, `leave`        | server      | Unlisted video swarm membership                                    |
-| `video/signal`                   | server      | WebRTC signaling between members of the same video swarm           |
-| `files/missing`, `upload`        | server      | Worker uploads attached files                                      |
-| `files/download`                 | server      | Tab downloads a group chat file                                    |
-| `chat/subscribe`, `pull`, `push` | worker      | Tab replica syncs with worker                                      |
-| `chat/directs`, `openDirect`     | worker      | Direct chat replicas in OPFS                                       |
-| `dm_<pair>/pull`, `push`, ...    | worker      | Tab direct replica syncs                                           |
-| `chat/username`                  | worker      | Pass nick to other tabs                                            |
-| `chat/clear`                     | worker      | Clear worker replicas, tabs follow                                 |
-| `xxii:client`, `xxii:ring`       | worker      | Notification source identity and incoming ring fallback            |
-| `xxii:notify`                    | worker      | Message notification; the click answers a tab with `xxii:open`     |
-| `cache/check`                    | worker      | Check and install a new version                                    |
-| `chat`, `direct` units           | answer peer | Offer peer syncs over WebRTC                                       |
-| `mesh/relay`, `mesh/state`       | answer peer | Relay signaling, server state                                      |
-| `files/have`, `get`, `put`       | answer peer | File exchange between peers                                        |
-| `CallSession` event `stats`      | call tab    | Per-link RTT, loss, streams and candidates sampled once per second |
-| `call/update`                    | server      | Updates endpoint mic, camera, screen, hand, and lower-third title  |
-| `call/host`                      | server      | Admin actions including `stage` and `joinBackstage`                |
-| `reaction` peer message          | call link   | One emoji from the reaction set, at most 3 per second per sender   |
-| `hint` peer message              | call link   | Rendered slot size, frame cap, and camera audio-only request       |
-| `ice/servers`                    | server      | ICE server list for the call tab; host is location.hostname        |
-| `GET /recordings/<id>/<file>`    | worker      | Local playback and downloads with byte ranges                      |
-| `repair`                         | recorder    | Recover interrupted recordings on app start                        |
+To create chats and feeds on your local node, copy the full Device ID under
+**Settings → Profile → Device ID** and add it to `operatorDeviceIds` in
+`application/config/hosting.js`. Each linked device has its own ID. Restart
+the node with the same ports, URL and data directory. When the list is empty,
+the node reads `XXII_HOSTING_OPERATORS` for existing deployments.
+
+A parent admits a child from its `XXII_NODE_PEERS` configuration. It maps
+exact HTTPS origins to objects with a `token` and an array of permitted
+`scopes`. The child supplies its `XXII_NODE_ORIGIN`, the parent URL in
+`XXII_PARENT_ORIGIN`, the matching `XXII_PARENT_TOKEN`, and comma-separated
+`XXII_PARENT_SCOPES`. The configured scope lists must intersect before
+metadata can flow. Read-through attachment retrieval uses the selected parent's
+existing authorized copy. Loopback HTTP is available for local development.
+
+An operator can also pin the child's checkpoint issuer in the corresponding
+`XXII_NODE_PEERS` entry's `checkpoint` field. The child pins the parent's
+issuer with `XXII_PARENT_CHECKPOINT`. Both values contain `chain`, `signer`
+and the PEM public key in `publicKey`. After a parent seals the accepting
+period, the child verifies and retains the signed inclusion receipt.
+
+A child automatically reconciles a restored parent database when its configured
+endpoint and admission still verify. With checkpoint pins enabled, it also
+checks the signed history against the last accepted parent checkpoint, including
+when its permitted scopes change. A conflicting signed history suspends the
+mirror. The child log records the reason, endpoint, replica and fingerprints of
+the previous and presented checkpoints. It keeps local data and the signed
+headers in its local `selected-uplink` records under `local:node-parent`.
+
+To approve a replacement trust boundary, independently verify the intended
+parent origin, replica, signing key and checkpoint against a trusted copy. For
+a changed issuer, update `XXII_PARENT_CHECKPOINT` to its verified pin. Compute
+the fingerprint of a complete signed checkpoint JSON file with the installed
+Globalstorage package:
+
+```sh
+node -e "const h=JSON.parse(require('node:fs').readFileSync(process.argv[1])); require('globalstorage').digest('xxii:parent-checkpoint:1',h).then(console.log)" checkpoint.json
+```
+
+Set `XXII_PARENT_RECOVERY` on the **child** to a JSON object containing the
+exact `endpoint`, `replica`, `previous` and `candidate` values. `previous`
+identifies the independently retained signed checkpoint and `candidate`
+identifies the independently approved signed replacement. Restart the child
+with its existing data directory. It verifies the decision, preserves the old
+header and requests a fresh grant. Remove the approval from the environment
+after reconciliation. A missing checkpoint or invalid signature cannot serve
+as an approval target. The ordinary hosting-operator device list controls
+resource admission and grants no authority over these node trust decisions.
+
+### Mesh and worker interfaces
+
+| Call                                            | Handled by | Description                                                        |
+| ----------------------------------------------- | ---------- | ------------------------------------------------------------------ |
+| `globalstorage/exportPage`, `importPage`        | server     | Authorized record and revision exchange                            |
+| `presence/announce`, `list`                     | server     | Peer coordinates and presence                                      |
+| `signal/send`                                   | server     | WebRTC signaling to a peer by id                                   |
+| `video/announce`, `leave`                       | server     | Unlisted video swarm membership                                    |
+| `video/signal`                                  | server     | WebRTC signaling between members of the same video swarm           |
+| `globalstorage/prepare`, `writeRange`, `finish` | server     | Authorized resumable binary publication                            |
+| `globalstorage/manifest`, `readRange`           | server     | Authorized attachment range download                               |
+| `chat/query`, `read`, `assign`                  | worker     | Tab reads records and submits commands                             |
+| `direct/query`, `mutate`                        | worker     | Read and write authorized direct conversations                     |
+| `chat/clear`                                    | worker     | Clear local public chat, tabs follow                               |
+| `xxii:client`, `xxii:ring`                      | worker     | Notification source identity and incoming ring fallback            |
+| `xxii:notify`                                   | worker     | Message notification; the click answers a tab with `xxii:open`     |
+| `cache/check`                                   | worker     | Check and install a new version                                    |
+| `sync/deliver`                                  | peer       | Protected peer state delivery                                      |
+| `peerfiles/have`                                | peer       | Check availability of permitted ciphertext objects                 |
+| `peertransfer/request`, `reply`                 | peer       | Forward authorized manifest and range calls across a WebRTC link   |
+| `peerbinary/manifest`, `readRange`              | worker     | Verify the grant and stream a bounded range from local storage     |
+| `swarm/hello`, `update`                         | peer       | Authenticate a watch link and exchange video piece availability    |
+| `CallSession` event `stats`                     | call tab   | Per-link RTT, loss, streams and candidates sampled once per second |
+| `call/update`                                   | server     | Updates endpoint mic, camera, screen, hand, and lower-third title  |
+| `call/host`                                     | server     | Admin actions including `stage` and `joinBackstage`                |
+| `reaction` peer message                         | call link  | One emoji from the reaction set, at most 3 per second per sender   |
+| `hint` peer message                             | call link  | Rendered slot size, frame cap, and camera audio-only request       |
+| `ice/servers`                                   | server     | ICE server list for the call tab; host is location.hostname        |
+| `GET /recordings/<id>/<file>`                   | worker     | Local playback and downloads with byte ranges                      |
+| `repair`                                        | recorder   | Recover interrupted recordings on app start                        |
 
 ## Testing
 
@@ -798,14 +880,13 @@ server) with `files/have`, `get`, and `put`.
   `test/hidden-logic.js` checks the hidden store;
   `test/recording-route.js` checks byte ranges (scenario 16),
   `test/recording-repair.js` checks startup recovery and playback (scenario 17),
-  `test/recording-export.js` checks picker and folder export (scenario 18),
-  and `test/recording-folder.js` checks direct-to-folder parts, permissions,
-  and repair (scenario 19).
-  `test/recording-editor.js` checks trim, cuts, edited playback, folder parts,
+  `test/recording-export.js` checks explicit file export and download (scenario 18).
+  `test/recording-editor.js` checks trim, cuts, edited playback,
   cancel, repair, and independent playback of the saved copy (scenario 24).
   `test/capture-logic.js` checks the solo layouts, and `test/capture.js` checks
-  solo capture, storage targets, the direct-chat card, and source cleanup.
-  `test/recording-duration.js` covers timing in WebM and fragmented MP4.
+  solo capture, OPFS storage, the direct-chat card, and source cleanup.
+  `test/recording-logic.js` checks recovered duration and playback bytes at
+  both sides of binary write acknowledgement, plus WebM duration headers.
   `test/studio-stage.js` checks stage moves, program picture and mix,
   the Studio preview, and new people joining backstage (scenario 20).
   `test/studio-layout.js` checks saved data, overlay placement and animation,

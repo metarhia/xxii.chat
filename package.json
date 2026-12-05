@@ -42,9 +42,9 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "globalstorage": "git+https://github.com/metarhia/globalstorage.git#master",
+    "globalstorage": "git+https://github.com/metarhia/globalstorage.git#xxii-unified",
     "impress": "git+https://github.com/metarhia/impress.git#metacom-4",
-    "metacom": "git+https://github.com/metarhia/metacom.git#master",
+    "metacom": "git+https://github.com/metarhia/metacom.git#xxii-unified",
     "metaice": "git+https://github.com/metarhia/metaice.git#main",
     "metautil": "^5.5.2"
   }

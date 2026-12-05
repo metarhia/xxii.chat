@@ -3,13 +3,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const { execFileSync } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
 
 const harness = require('./harness.js');
 
 const { ORIGIN, launch, startServer, stopServer, untilLoaded } = harness;
+const { RELEASE_CACHE, RELEASE_URL } = harness;
 
 const NAMES = [
   'xxii-app',
@@ -255,49 +255,58 @@ test(
   },
 );
 
-test('application starts and joins the mesh', { timeout: 60000 }, async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-startup-'));
-  t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath);
-  t.after(() => stopServer(server));
-  const browser = await launch(t);
-  const session = await openPage(browser);
-  await harness.wait(browser, session, harness.READY);
-  const names = JSON.stringify(NAMES);
-  const state = await harness.run(
-    browser,
-    session,
-    `const names = ${names};
+test(
+  'application starts and joins the mesh',
+  { timeout: 120000 },
+  async (t) => {
+    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-startup-'));
+    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
+    const server = await startServer(dataPath);
+    t.after(() => stopServer(server));
+    const browser = await launch(t);
+    const session = await openPage(browser);
+    await harness.wait(browser, session, harness.READY);
+    await harness.wait(
+      browser,
+      session,
+      `return Boolean(app.replica?.get('general'));`,
+      30000,
+    );
+    const names = JSON.stringify(NAMES);
+    const state = await harness.run(
+      browser,
+      session,
+      `const names = ${names};
     return {
       defined: names.every((name) => customElements.get(name)),
       messages: Boolean(document.querySelector('#chat-messages')),
       api: Boolean(app.api),
       connected: app.connected === true,
-      peer: app.mesh.peers.has(app.peerId),
+      peer: app.mesh.peers.has(app.deviceId),
       controller: Boolean(navigator.serviceWorker.controller),
-      source: app.uplink.link.source !== '',
+      source: Boolean(app.replica?.get('general')),
     };`,
-  );
-  assert.equal(state.defined, true);
-  assert.equal(state.messages, true);
-  assert.equal(state.api, true);
-  assert.equal(state.connected, true);
-  assert.equal(state.peer, true);
-  assert.equal(state.controller, true);
-  assert.equal(state.source, true);
-  assert.equal(
-    browser.errors.some((line) => /SyntaxError/.test(line)),
-    false,
-  );
+    );
+    assert.equal(state.defined, true);
+    assert.equal(state.messages, true);
+    assert.equal(state.api, true);
+    assert.equal(state.connected, true);
+    assert.equal(state.peer, true);
+    assert.equal(state.controller, true);
+    assert.equal(state.source, true);
+    assert.equal(
+      browser.errors.some((line) => /SyntaxError/.test(line)),
+      false,
+    );
 
-  const first = '9.9.9';
-  const next = '9.9.10';
-  const worker = await attachWorker(browser);
-  const run = (tab, body) => harness.run(browser, tab, body);
-  const releaseOf = (tab) =>
-    run(
-      tab,
-      `
+    const first = '9.9.9';
+    const next = '9.9.10';
+    const worker = await attachWorker(browser);
+    const run = (tab, body) => harness.run(browser, tab, body);
+    const releaseOf = (tab) =>
+      run(
+        tab,
+        `
     const manifest = await fetch('/manifest.json').then((r) => r.json());
     const css = getComputedStyle(document.documentElement);
     return {
@@ -307,51 +316,51 @@ test('application starts and joins the mesh', { timeout: 60000 }, async (t) => {
       style: css.getPropertyValue('--test-release').trim().replaceAll("'", ''),
       html: document.querySelector('[name="test-release"]')?.content,
     };`,
+      );
+    const expected = (version) => ({
+      version,
+      manifest: version,
+      script: version,
+      style: version,
+      html: version,
+    });
+    const opening = await releaseOf(session);
+    let previous = null;
+    let updated = null;
+
+    await t.test(
+      'deployment during asset download leaves the current release',
+      async () => {
+        const id = await harness.mockRelease(
+          browser,
+          worker,
+          first,
+          (url, text) =>
+            url === '/default.css' ? text + '\n/* next deployment */' : text,
+        );
+        await assert.rejects(run(session, 'return app.checkUpdate(true);'));
+        assert.deepEqual(await releaseOf(session), opening);
+        const names = await run(session, 'return caches.keys();');
+        assert.ok(!names.includes(`${RELEASE_CACHE}-${id}`));
+      },
     );
-  const expected = (version) => ({
-    version,
-    manifest: version,
-    script: version,
-    style: version,
-    html: version,
-  });
-  const opening = await releaseOf(session);
-  let previous = null;
-  let updated = null;
 
-  await t.test(
-    'deployment during asset download leaves the current release',
-    async () => {
-      const id = await harness.mockRelease(
-        browser,
-        worker,
-        first,
-        (url, text) =>
-          url === '/default.css' ? text + '\n/* next deployment */' : text,
-      );
-      await assert.rejects(run(session, 'return app.checkUpdate(true);'));
-      assert.deepEqual(await releaseOf(session), opening);
-      const names = await run(session, 'return caches.keys();');
-      assert.ok(!names.includes('xxii.release-' + id));
-    },
-  );
-
-  await t.test(
-    'active operations pin a tab while new tabs load a release',
-    async () => {
-      await run(session, 'app.callOpening = true;');
-      await harness.mockRelease(browser, worker, first);
-      previous = await openPage(browser);
-      assert.deepEqual(await releaseOf(previous), expected(first));
-      await harness.wait(
-        browser,
-        session,
-        `return app.nextVersion === '${first}';`,
-      );
-      assert.deepEqual(await releaseOf(session), opening);
-      const blocked = await run(
-        session,
-        `
+    await t.test(
+      'active operations pin a tab while new tabs load a release',
+      async () => {
+        await run(session, 'app.callOpening = true;');
+        await harness.mockRelease(browser, worker, first);
+        previous = await openPage(browser);
+        assert.deepEqual(await releaseOf(previous), expected(first));
+        await harness.wait(
+          browser,
+          session,
+          `return app.nextVersion === '${first}';`,
+        );
+        assert.deepEqual(await releaseOf(session), opening);
+        const blocked = await run(
+          session,
+          `
       const { withFileWork } = await import('/files.js');
       const joining = app.canRestart();
       app.callOpening = false;
@@ -376,100 +385,134 @@ test('application starts and joins the mesh', { timeout: 60000 }, async (t) => {
       app.callOpening = true;
       return { joining, call, transfer, recording, draft };
     `,
-      );
-      assert.deepEqual(blocked, {
-        joining: false,
-        call: false,
-        transfer: false,
-        recording: false,
-        draft: false,
-      });
-      assert.deepEqual(await releaseOf(session), opening);
-    },
-  );
-
-  await t.test('slow releases apply after using the cached shell', async () => {
-    const download = Promise.withResolvers();
-    await harness.mockRelease(browser, worker, next, async (url, source) => {
-      if (url === '/domain.js') await download.promise;
-      return source;
-    });
-    await run(previous, 'app.callOpening = true;');
-    try {
-      updated = await openPage(browser);
-      assert.deepEqual(await releaseOf(updated), expected(first));
-    } finally {
-      download.resolve();
-    }
-    await harness.wait(browser, updated, `return app.version === '${next}';`);
-    assert.deepEqual(await releaseOf(updated), expected(next));
-    assert.deepEqual(await releaseOf(previous), expected(first));
-  });
-
-  await t.test(
-    'interrupted installation recovers offline after worker restart',
-    async () => {
-      const started = Promise.withResolvers();
-      const download = Promise.withResolvers();
-      const id = await harness.mockRelease(
-        browser,
-        worker,
-        '9.9.11',
-        async (url, source) => {
-          if (url === '/domain.js') {
-            started.resolve();
-            await download.promise;
-          }
-          return source;
-        },
-      );
-      try {
-        await run(updated, 'app.checkUpdate(true).catch(() => {});');
-        await started.promise;
-        const names = await run(updated, 'return caches.keys();');
-        assert.ok(names.includes('xxii.release-' + id));
-        await stopServer(server);
-        await browser.request('ServiceWorker.enable', {}, updated);
-        await browser.request('ServiceWorker.stopAllWorkers', {}, updated);
-        await browser.request('Fetch.disable', {}, worker).catch(() => {});
-        assert.deepEqual(await releaseOf(previous), expected(first));
-        await browser.evaluate(updated, 'globalThis.beforeReload = true;');
-        await browser.request('Page.reload', {}, updated);
-        const ready = `return !globalThis.beforeReload && app.api &&
-          !app.connected && app.version === '${next}';`;
-        await harness.wait(browser, updated, ready);
-        assert.deepEqual(await releaseOf(updated), expected(next));
-        const linked = await openPage(browser, '/?offline=1');
-        await harness.wait(browser, linked, ready);
-        assert.equal(
-          await browser.evaluate(linked, 'location.search'),
-          '?offline=1',
         );
+        assert.deepEqual(blocked, {
+          joining: false,
+          call: false,
+          transfer: false,
+          recording: false,
+          draft: false,
+        });
+        assert.deepEqual(await releaseOf(session), opening);
+      },
+    );
+
+    await t.test(
+      'slow releases apply after using the cached shell',
+      async () => {
+        const download = Promise.withResolvers();
+        await harness.mockRelease(
+          browser,
+          worker,
+          next,
+          async (url, source) => {
+            if (url === '/domain.js') await download.promise;
+            return source;
+          },
+        );
+        await run(previous, 'app.callOpening = true;');
+        try {
+          updated = await openPage(browser);
+          assert.deepEqual(await releaseOf(updated), expected(first));
+        } finally {
+          download.resolve();
+        }
         await harness.wait(
           browser,
-          linked,
-          `
-          const names = await caches.keys();
-          return !names.includes('xxii.release-${id}');
-        `,
+          updated,
+          `return app.version === '${next}';`,
         );
-      } finally {
-        download.resolve();
-      }
-    },
-  );
-});
+        assert.deepEqual(await releaseOf(updated), expected(next));
+        assert.deepEqual(await releaseOf(previous), expected(first));
+      },
+    );
+
+    await t.test(
+      'interrupted installation recovers offline after worker restart',
+      async () => {
+        const started = Promise.withResolvers();
+        const download = Promise.withResolvers();
+        const id = await harness.mockRelease(
+          browser,
+          worker,
+          '9.9.11',
+          async (url, source) => {
+            if (url === '/domain.js') {
+              started.resolve();
+              await download.promise;
+            }
+            return source;
+          },
+        );
+        try {
+          await run(updated, 'app.checkUpdate(true).catch(() => {});');
+          await started.promise;
+          const names = await run(updated, 'return caches.keys();');
+          assert.ok(names.includes(`${RELEASE_CACHE}-${id}`));
+          await stopServer(server);
+          await browser.request('ServiceWorker.enable', {}, updated);
+          await browser.request('ServiceWorker.stopAllWorkers', {}, updated);
+          await browser.request('Fetch.disable', {}, worker).catch(() => {});
+          assert.deepEqual(await releaseOf(previous), expected(first));
+          await browser.evaluate(updated, 'globalThis.beforeReload = true;');
+          await browser.request('Page.reload', {}, updated);
+          const ready = `return !globalThis.beforeReload && app.api &&
+          !app.connected && app.version === '${next}';`;
+          await harness.wait(browser, updated, ready);
+          assert.deepEqual(await releaseOf(updated), expected(next));
+          const linked = await openPage(browser, '/?offline=1');
+          await harness.wait(browser, linked, ready);
+          assert.equal(
+            await browser.evaluate(linked, 'location.search'),
+            '?offline=1',
+          );
+          await harness.wait(
+            browser,
+            linked,
+            `
+          const names = await caches.keys();
+          return !names.includes('${RELEASE_CACHE}-${id}');
+        `,
+          );
+        } finally {
+          download.resolve();
+        }
+      },
+    );
+  },
+);
 
 test(
   'the previous release stays active until its client leaves',
   { timeout: 180000 },
   async (t) => {
-    const previousFile = (name) => {
-      const spec = `main:application/static/${name}`;
-      return execFileSync('git', ['show', spec], { encoding: 'utf8' });
-    };
-    const previousWorker = previousFile('worker.js');
-    const previousFolders = previousFile('folders.js');
+    const legacyCache = 'xxii-previous-release';
+    const legacyPath = '/legacy-shell';
+    const legacyMeta = 'xxii.release.meta';
+    const legacyRelease = '/release';
+    const legacyContract = 5;
+    const previousWorker = `
+      self.addEventListener('install', (event) => {
+        const install = async () => {
+          const cache = await caches.open('${legacyCache}');
+          await cache.put('${legacyPath}', new Response('previous release'));
+          const meta = await caches.open('${legacyMeta}');
+          await meta.put('${legacyRelease}',
+            Response.json({ contract: ${legacyContract} }));
+        };
+        event.waitUntil(install());
+      });
+      self.addEventListener('activate', (event) => {
+        event.waitUntil(self.clients.claim());
+      });
+      self.addEventListener('fetch', (event) => {
+        if (new URL(event.request.url).pathname === '${legacyPath}') {
+          event.respondWith(caches.match(event.request, {
+            cacheName: '${legacyCache}',
+          }));
+        }
+      });
+    `;
     const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-migrate-'));
     t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
     const server = await startServer(dataPath);
@@ -482,9 +525,7 @@ test(
       urlPattern: `${ORIGIN}${file}*`,
       requestStage: 'Request',
     });
-    const patterns = ['/worker.js', '/.release.json', '/folders.js'].map(
-      filePattern,
-    );
+    const patterns = ['/worker.js', RELEASE_URL].map(filePattern);
     const enableFetch = (sessionId) =>
       browser.request('Fetch.enable', { patterns }, sessionId).catch(() => {});
     browser.on('Target.attachedToTarget', (event) => {
@@ -516,7 +557,7 @@ test(
         );
       seen.push(`${mode}:${pathname}`);
       try {
-        if (pathname === '/.release.json' && mode === 'fail') {
+        if (pathname === RELEASE_URL && mode === 'fail') {
           await browser.request(
             'Fetch.failRequest',
             { requestId, errorReason: 'Failed' },
@@ -524,8 +565,6 @@ test(
           );
         } else if (pathname === '/worker.js' && mode === 'previous') {
           await fulfill(200, previousWorker, 'text/javascript');
-        } else if (pathname === '/folders.js' && mode === 'previous') {
-          await fulfill(200, previousFolders, 'text/javascript');
         } else {
           await browser.request(
             'Fetch.continueRequest',
@@ -581,7 +620,7 @@ test(
       const names = await caches.keys();
       return {
         legacy: names.some((name) => name.startsWith('xxii-')),
-        release: names.some((name) => name.startsWith('xxii.release-')),
+        release: names.some((name) => name.startsWith('${RELEASE_CACHE}-')),
       };
     })()`;
     const legacy = await until(legacyState);
@@ -593,8 +632,7 @@ test(
       if (!navigator.serviceWorker.controller) return false;
       const names = await caches.keys();
       return {
-        release: names.some((name) =>
-          /^xxii\\.release-[0-9a-f]/.test(name)),
+        release: names.some((name) => name.startsWith('${RELEASE_CACHE}-')),
         legacy: names.some((name) => name.startsWith('xxii-')),
         waiting: Boolean(reg.waiting),
       };
@@ -610,7 +648,7 @@ test(
     const failedAt = Date.now() + 45000;
     let failed = null;
     while (Date.now() < failedAt) {
-      if (seen.includes('fail:/.release.json')) {
+      if (seen.includes('fail:' + RELEASE_URL)) {
         failed = await page.evaluate(releaseState).catch(() => null);
         const kept = failed?.legacy && !failed.release && !failed.waiting;
         if (kept) break;
@@ -621,6 +659,10 @@ test(
     assert.equal(failed?.legacy, true);
     assert.equal(failed?.release, false);
     assert.equal(failed?.waiting, false);
+    const legacyPage = `
+      fetch('${legacyPath}').then((response) => response.text())
+    `;
+    assert.equal(await page.evaluate(legacyPage), 'previous release');
     mode = 'next';
     await page.evaluate(requestUpdate);
     const installed = await until(
@@ -634,6 +676,13 @@ test(
       90000,
     );
     assert.equal(installed, true);
+    assert.equal(await page.evaluate(legacyPage), 'previous release');
+    const previousContract = await page.evaluate(`
+      caches.match('${legacyRelease}', { cacheName: '${legacyMeta}' })
+        .then((response) => response.json())
+        .then(({ contract }) => contract)
+    `);
+    assert.equal(previousContract, legacyContract);
     await page.send('Page.navigate', { url: 'about:blank' });
     await until(`location.href === 'about:blank'`, 15000);
     await page.navigate('/');
@@ -643,14 +692,34 @@ test(
         if (!customElements.get('xxii-app')) return false;
         const { app } = await import('/domain.js');
         if (!app.api) return false;
+        const { WORKER_CONTRACT } = await import('/release-contract.js');
         const release = await app.api.cache.current();
         const names = await caches.keys();
-        const stale = names.some((name) => name.startsWith('xxii-'));
-        const cached = names.includes('xxii.release-' + release.id);
-        return release.contract === 2 && cached && !stale;
+        const cached = names.includes('${RELEASE_CACHE}-' + release.id);
+        const previous = await fetch('${legacyPath}').then((res) => res.text());
+        return release.contract === WORKER_CONTRACT && cached &&
+          previous !== 'previous release';
       })()`,
       90000,
     );
     assert.equal(ready, true);
+    const pairAction = 'xxii-settings-devices button[data-mode="link"]';
+    await harness.run(browser, page.sessionId, 'app.openSettings("profile");');
+    await harness.wait(
+      browser,
+      page.sessionId,
+      `const button = document.querySelector('${pairAction}');
+        return button && button.getClientRects().length && !button.disabled;`,
+    );
+    await harness.run(
+      browser,
+      page.sessionId,
+      `document.querySelector('${pairAction}').click();`,
+    );
+    await harness.wait(
+      browser,
+      page.sessionId,
+      'return Boolean(document.querySelector("xxii-pairing .pairing-qr"));',
+    );
   },
 );
