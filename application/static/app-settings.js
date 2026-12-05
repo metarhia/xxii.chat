@@ -1,6 +1,7 @@
 import { readJson, writeJson } from './view.js';
 import { validLanguage } from './speech.js';
 import { flagOf, countOf } from './layout.js';
+import { itemOfSettings } from './personal-local.js';
 
 const SETTINGS_KEY = 'xxii:settings';
 const VOLUME_MAX = 100;
@@ -63,5 +64,15 @@ const read = (storage) => {
   }
 };
 
+const backendOf = (storage) => ({
+  keys: [SETTINGS_KEY],
+  items: () => [itemOfSettings('app-settings', read(storage))],
+  act: (id, action, ops) => {
+    const merged = { ...read(storage) };
+    for (const { fields } of ops) Object.assign(merged, fields);
+    write(storage, merged);
+  },
+});
+
 export { SETTINGS_KEY, DEFAULTS, OPTIONS };
-export { validate, read, write, ringGainOf };
+export { validate, read, write, ringGainOf, backendOf };
