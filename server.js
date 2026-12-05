@@ -3,9 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { describeRelease } = require('./release-assets.js');
+const { RELEASE_URL } = require('./application/static/release-contract.js');
 
 const root = path.join(__dirname, 'application/static');
-const releasePath = path.join(root, '.release.json');
+const releasePath = path.join(root, RELEASE_URL);
 const descriptor = JSON.stringify(describeRelease(root));
 if (
   !fs.existsSync(releasePath) ||
