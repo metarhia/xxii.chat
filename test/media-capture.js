@@ -152,6 +152,47 @@ test('local capture keeps the source and clears both send slots', async (t) => {
   assert.equal(stream.audio.readyState, 'ended');
 });
 
+test('leaving before preview devices load skips capture', async (t) => {
+  const { media } = await environment(t);
+  const devices = Promise.withResolvers();
+  media.start = () => devices.promise;
+  let captures = 0;
+  navigator.mediaDevices.getUserMedia = async () => {
+    captures++;
+    return source();
+  };
+  const opening = media.openPreview();
+  media.stop();
+  devices.resolve();
+  await opening;
+  assert.equal(captures, 0);
+});
+
+test('a switched microphone discards late capture', async (t) => {
+  const { media } = await environment(t);
+  const late = Promise.withResolvers();
+  const previous = source();
+  const current = source();
+  navigator.mediaDevices.getUserMedia = (options) =>
+    options.audio.deviceId ? Promise.resolve(current) : late.promise;
+  const opening = media.openMic();
+  await media.setMic('other-device');
+  late.resolve(previous);
+  await opening;
+  assert.equal(media.micTrack, current.audio);
+  assert.equal(previous.audio.stops, 1);
+});
+
+test('denied microphone permission leaves no sending track', async (t) => {
+  const { media } = await environment(t);
+  navigator.mediaDevices.getUserMedia = async () => {
+    throw new DOMException('denied', 'NotAllowedError');
+  };
+  await media.openMic();
+  assert.equal(media.micTrack, null);
+  assert.equal(media.micOn, false);
+});
+
 test('leaving during the picker stops every late track', async (t) => {
   const stream = source();
   let finish = null;

@@ -1,9 +1,9 @@
 import { SETTINGS_KEY, readSettings } from './call-settings.js';
 import { writeSettings, validateSettings } from './call-settings.js';
+import { DEFAULTS, backendOf } from './call-settings.js';
 import { readDevices, writeDevices } from './media.js';
-import { folderRecord, pickFolder } from './recording-folder.js';
-import { chooseRecordingFolder } from './recording-folder.js';
 import { DevicePreview } from './device-preview.js';
+import { preferences } from './preferences.js';
 
 const setters = { mic: 'setMic', camera: 'setCamera', speaker: 'setSpeaker' };
 
@@ -68,14 +68,13 @@ const requestAccess = async () => {
 };
 
 class CallPreferences {
-  constructor(screen, stage, notice) {
+  constructor(screen, stage, notice, hub = null) {
     const { profile, media, recordings } = screen.pages;
+    this.hub = hub;
     this.pages = { profile, media, recordings };
     this.stage = stage;
     this.notice = notice;
-    this.settings = readSettings(localStorage);
-    this.isPickingFolder = false;
-    this.folderRevision = 0;
+    this.settings = readSettings(preferences);
     this.hasAccess = false;
     this.isPreviewWanted = false;
     this.preview = new DevicePreview({
@@ -92,32 +91,53 @@ class CallPreferences {
     });
     media.addEventListener('xxii-device-allow', () => this.allow());
     media.addEventListener('xxii-speaker-test', () => {
-      tone(readDevices(localStorage).speaker).catch((error) =>
+      tone(readDevices(preferences).speaker).catch((error) =>
         this.notice(error.message),
       );
     });
-    recordings.addEventListener('xxii-recording-folder', () => {
-      this.selectFolder(pickFolder);
-    });
-    this.refreshFolder();
     globalThis.navigator.mediaDevices?.addEventListener('devicechange', () => {
       if (screen.offsetWidth) this.refresh();
     });
     window.addEventListener('storage', (event) => {
+      if (this.isShared) return;
       if (event.key !== SETTINGS_KEY && event.key !== null) return;
-      this.settings = readSettings(localStorage);
+      this.settings = readSettings(preferences);
       this.paint();
       this.preview.mirror(this.settings.mirror);
       this.stage()?.applyPreferences(this.settings);
     });
     this.paint();
+    this.attach();
+  }
+
+  resetIdentity() {
+    this.settings = DEFAULTS;
+    this.paint();
+    this.preview.mirror(this.settings.mirror);
+  }
+
+  get isShared() {
+    return this.hub?.enabled('call-settings') === true;
+  }
+
+  attach() {
+    const { hub } = this;
+    if (hub === null) return;
+    hub.register('call-settings', backendOf(preferences));
+    hub.subscribe('call-settings', (view) => this.mirror(view));
+  }
+
+  mirror(view) {
+    if (!this.isShared) return;
+    const next = validateSettings(view);
+    if (JSON.stringify(this.settings) === JSON.stringify(next)) return;
+    this.settings = next;
+    this.paint();
+    this.preview.mirror(this.settings.mirror);
+    this.stage()?.applyPreferences(this.settings);
   }
 
   change({ name, value }) {
-    if (name === 'recordingTarget' && value === 'folder') {
-      this.paint();
-      return void this.selectFolder(chooseRecordingFolder, true);
-    }
     this.set(name, value);
   }
 
@@ -128,8 +148,8 @@ class CallPreferences {
         this.notice(error.message),
       );
     } else {
-      writeDevices(localStorage, {
-        ...readDevices(localStorage),
+      writeDevices(preferences, {
+        ...readDevices(preferences),
         [device]: value,
       });
       this.preview.restart();
@@ -143,13 +163,16 @@ class CallPreferences {
   }
 
   set(setting, value) {
-    this.settings = validateSettings({
-      ...readSettings(localStorage),
-      [setting]: value,
-    });
-    if (!writeSettings(localStorage, this.settings)) {
-      this.notice('Could not save call settings');
+    const next = validateSettings({ ...this.settings, [setting]: value });
+    const fields = { [setting]: next[setting] };
+    const saved = this.isShared
+      ? this.hub.write('call-settings', { type: 'set', fields })
+      : writeSettings(preferences, next);
+    if (!saved) {
+      this.paint();
+      return void this.notice('Could not save call settings');
     }
+    this.settings = next;
     this.paint();
     this.preview.mirror(this.settings.mirror);
     if (setting === 'noise') this.preview.restart();
@@ -174,48 +197,13 @@ class CallPreferences {
     await this.refresh();
   }
 
-  async selectFolder(pick, isTarget = false) {
-    const { recordings } = this.pages;
-    if (!recordings.canPickFolder || this.isPickingFolder) return;
-    this.folderRevision++;
-    this.isPickingFolder = true;
-    recordings.folderBusy = true;
-    try {
-      const folder = await pick();
-      if (!folder) return;
-      recordings.folderName = folder.name;
-      if (isTarget) this.set('recordingTarget', 'folder');
-    } catch {
-      this.notice('Could not remember the recordings folder');
-    } finally {
-      this.isPickingFolder = false;
-      recordings.folderBusy = false;
-    }
-  }
-
-  async refreshFolder() {
-    const { recordings } = this.pages;
-    if (!recordings.canPickFolder || this.isPickingFolder) return;
-    const revision = ++this.folderRevision;
-    try {
-      const folder = await folderRecord();
-      if (revision !== this.folderRevision) return;
-      recordings.folderName = folder?.name ?? '';
-    } catch {
-      if (revision === this.folderRevision) {
-        this.notice('Could not read the recordings folder');
-      }
-    }
-  }
-
   async refresh() {
-    this.refreshFolder();
     const devices = globalThis.navigator.mediaDevices;
     try {
       const list = devices?.enumerateDevices
         ? await devices.enumerateDevices()
         : [];
-      const saved = readDevices(localStorage);
+      const saved = readDevices(preferences);
       const isBlocked = needsAccess(list);
       const canAsk = isBlocked && canCapture();
       this.hasAccess = canCapture() && !isBlocked;

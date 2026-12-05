@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const harness = require('./harness.js');
+const { selectHostedChannel } = require('./fixtures/hosted-channel.js');
 
 const {
   MEDIA_FLAGS,
@@ -23,7 +24,8 @@ const {
 
 const EXTRA = '--disable-features=WebRtcHideLocalIpsWithMdns';
 const FLAGS = MEDIA_FLAGS.concat([EXTRA]);
-const CHAT = JSON.stringify('general');
+const GENERAL = { entity: 'chat', id: 'general', name: 'general' };
+const CHAT = JSON.stringify(GENERAL.id);
 const PING = `setInterval(() => {
   const session = app.callSession;
   if (!session || session.phase !== 'joined') return;
@@ -167,6 +169,7 @@ const openPerson = async (t, browser) => {
       .request('Target.disposeBrowserContext', { browserContextId: id })
       .catch(() => undefined),
   );
+  await selectHostedChannel(browser, person.sessionId, GENERAL);
   return person;
 };
 
@@ -334,7 +337,7 @@ const silenceCase = async (t, action) => {
         browser,
         right.sessionId,
         `return !window.pagehideDocument && app.connected &&
-          app.mesh.peers.has(app.peerId);`,
+          app.mesh.peers.has(app.deviceId);`,
       );
     }
     const calls = await run(

@@ -37,7 +37,7 @@ import { timeText } from './recording-files.js';
 import { DEFAULTS, createToast, addToast } from './call-settings.js';
 import { showsToast, toastText } from './call-settings.js';
 import './call-status.js';
-import { read, ringGainOf } from './app-settings.js';
+import { DEFAULTS as APP_DEFAULTS, ringGainOf } from './app-settings.js';
 import { TONE_HZ, audioContext, closeContext } from './ringtone.js';
 import { shapeBeat } from './ringtone.js';
 import { titleOf } from './call-settings.js';
@@ -263,7 +263,7 @@ class RingAlert {
     });
     document.body.append(this.root);
     const generation = this.generation;
-    const settings = read(globalThis.localStorage);
+    const settings = this.hooks.preferences?.() ?? APP_DEFAULTS;
     this.peak = settings.ring ? ringGainOf(settings.ringVolume) : 0;
     if (this.peak > 0) this.play(generation).catch(() => undefined);
     this.buzz();
@@ -414,7 +414,8 @@ class RingAlert {
     const nick = this.nick;
     const run = async () => {
       if (call === '' || this.call !== call || !document.hidden) return;
-      if (!read(globalThis.localStorage).notifyCalls) return;
+      const settings = this.hooks.preferences?.() ?? APP_DEFAULTS;
+      if (!settings.notifyCalls) return;
       const Notify = globalThis.Notification;
       const worker = globalThis.navigator?.serviceWorker;
       const ready = typeof Notify === 'function' && worker?.ready;
@@ -458,7 +459,7 @@ class CallStage {
   #onPhase = null;
   #onTrack = null;
   #onRelay = null;
-  #onCall = null;
+  #onRoster = null;
   #listening = false;
   #onNotice = null;
   #onQuality = null;
@@ -543,7 +544,7 @@ class CallStage {
     this.#onPhase = (phase) => this.onPhase(phase);
     this.#onTrack = (payload) => this.onRemoteTrack(payload);
     this.#onRelay = (endpoint) => this.onRelay(endpoint);
-    this.#onCall = (state) => this.onCallState(state);
+    this.#onRoster = (state) => this.onCallState(state);
     this.#onNotice = (text) => {
       if (!this.qualityNotices.includes(text)) this.qualityNotices.push(text);
       this.showNote(this.media?.note || '');
@@ -573,7 +574,11 @@ class CallStage {
     this.session = session;
     this.token = token;
     this.chat = session.chat;
-    this.volume = new ParticipantVolume(this.#onNotice);
+    this.volume = new ParticipantVolume(
+      this.#onNotice,
+      null,
+      this.hooks.personal ?? null,
+    );
     this.tileMenu = new TileMenu(this);
     this.controls = new CallControls(this);
     this.media = new MediaCapture();
@@ -599,6 +604,7 @@ class CallStage {
     this.levels.on('speaker', () => this.renderTiles());
     this.levels.on('notice', this.#onNotice);
     session.on('state', this.#onPhase);
+    session.on('roster', this.#onRoster);
     session.on('track', this.#onTrack);
     session.on('relay', this.#onRelay);
     session.on('notice', this.#onNotice);
@@ -616,7 +622,6 @@ class CallStage {
       (endpoint, hint) => session.setViewHint(endpoint, hint),
       this.#onNotice,
     );
-    this.hooks.listen(this.#onCall);
     this.talk = createTalk();
     document.addEventListener('keydown', this.#onKey, true);
     document.addEventListener('keyup', this.#onKeyUp, true);
@@ -645,6 +650,7 @@ class CallStage {
     this.closePip(false);
     if (session) {
       session.off('state', this.#onPhase);
+      session.off('roster', this.#onRoster);
       session.off('track', this.#onTrack);
       session.off('relay', this.#onRelay);
       session.off('notice', this.#onNotice);
@@ -680,7 +686,6 @@ class CallStage {
     this.quality.clear();
     this.qualityNotices.length = 0;
     if (this.#listening) {
-      this.hooks.unlisten(this.#onCall);
       document.removeEventListener('keydown', this.#onKey, true);
       document.removeEventListener('keyup', this.#onKeyUp, true);
       document.removeEventListener('visibilitychange', this.onVisibility);
@@ -773,8 +778,10 @@ class CallStage {
     if (state && !this.personOf(this.session?.endpoint)) {
       this.onCallState(state);
     }
+    const entering = this.mode === 'prejoin' || this.mode === 'lobby';
     this.joining = false;
     this.mount('call');
+    if (entering) this.pushTracks();
   }
 
   collapse() {
@@ -1021,6 +1028,12 @@ class CallStage {
     if (action === 'deny') return void this.deny(endpoint);
     if (action === 'admit-all') return void this.admitAll();
     if (action === 'copy-link') return void this.copyLink();
+    if (action === 'handoff') {
+      if (this.isLeaveConfirmed()) {
+        this.hooks.handoff().catch((error) => this.hooks.fail(error));
+      }
+      return;
+    }
     const hostAction = HOST_ACTIONS[action];
     if (hostAction) {
       const result = hostAction(this, endpoint);
@@ -1125,7 +1138,8 @@ class CallStage {
   }
 
   async join() {
-    if (this.mode !== 'prejoin' || this.joining || !this.session) return;
+    const session = this.session;
+    if (this.mode !== 'prejoin' || this.joining || !session) return;
     const admission = admissionOf(this.preview, this.token);
     if (BLOCKED.includes(admission.action)) return;
     requestCallNotifications();
@@ -1134,7 +1148,7 @@ class CallStage {
     const nick = this.readNick();
     try {
       if (this.hooks.ready) await this.hooks.ready();
-      if (this.mode !== 'prejoin' || !this.session) return;
+      if (this.mode !== 'prejoin' || this.session !== session) return;
       const next = admissionOf(this.preview, this.token);
       if (BLOCKED.includes(next.action)) {
         this.joining = false;
@@ -1142,20 +1156,23 @@ class CallStage {
         return;
       }
       this.media?.resume();
-      this.pushTracks();
       const input = { nick };
       if (this.token) input.token = this.token;
-      const result = await this.session.join(input);
+      if (session.handoff) input.handoff = session.handoff;
+      const result = await session.join(input);
+      if (this.session !== session) return;
       const status = result?.status;
       if (status === 'lobby') {
         this.showLobby();
       } else if (status === 'joined') {
-        await this.updateServer(true);
+        if (session.phase !== 'joined') return;
         this.showCall(result.state);
+        await this.updateServer(true);
       } else {
         this.joining = false;
       }
     } catch (error) {
+      if (this.session !== session) return;
       this.joining = false;
       this.showNote(error.message || 'Could not join');
       this.syncControls();
@@ -1405,8 +1422,8 @@ class CallStage {
       }
       lines.unshift(toastText(recent));
       const count = Math.max(this.people.length, people.length);
-      const isAllowed = read(globalThis.localStorage).callToasts;
-      const hidden = !isAllowed || !showsToast(count);
+      const prefs = this.hooks.notificationPrefs?.() ?? APP_DEFAULTS;
+      const hidden = !prefs.callToasts || !showsToast(count);
       this.status.paintToast(toastText(this.toast), hidden);
     }
     if (lines.length) this.status.announce(lines.join('. '));
