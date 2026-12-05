@@ -1,0 +1,54 @@
+{
+  "note": "Test keys only. Browser slot record of device A.",
+  "valid": {
+    "text": "{\"check\":\"fe337ee03244ec3b4593fcf47ce1076f0f894195b18f32c5cd884849f100dd79\",\"createdAt\":1700000000000,\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":{\"pkcs8\":\"MC4CAQAwBQYDK2VuBCIEIED6ktI5hcM6OzVb9eKU08rQ0Ilc5twG85W3Q7e9ZdRx\",\"pub\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\"},\"seq\":1,\"sign\":{\"pkcs8\":\"MC4CAQAwBQYDK2VwBCIEIORFf3xuWjMwSp1CzosJ3-frS6Ut2SzwIedDCTRnoR9Y\",\"pub\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\"},\"suite\":\"xxii-md-v1\",\"v\":1}",
+    "deviceId": "bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128"
+  },
+  "invalid": [
+    {
+      "name": "bad checksum",
+      "text": "{\"check\":\"0e337ee03244ec3b4593fcf47ce1076f0f894195b18f32c5cd884849f100dd79\",\"createdAt\":1700000000000,\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":{\"pkcs8\":\"MC4CAQAwBQYDK2VuBCIEIED6ktI5hcM6OzVb9eKU08rQ0Ilc5twG85W3Q7e9ZdRx\",\"pub\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\"},\"seq\":1,\"sign\":{\"pkcs8\":\"MC4CAQAwBQYDK2VwBCIEIORFf3xuWjMwSp1CzosJ3-frS6Ut2SzwIedDCTRnoR9Y\",\"pub\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\"},\"suite\":\"xxii-md-v1\",\"v\":1}",
+      "error": "keyset/checksum"
+    },
+    {
+      "name": "truncated",
+      "text": "{\"check\":\"fe337ee03244ec3b4593fcf47ce1076f0f894195b18f32c5cd884849f100dd79\",\"createdAt\":1700000000000,\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":{\"pkcs8\":\"MC4C",
+      "error": "canonical/syntax"
+    },
+    {
+      "name": "whitespace",
+      "text": "{\n \"check\": \"fe337ee03244ec3b4593fcf47ce1076f0f894195b18f32c5cd884849f100dd79\",\n \"createdAt\": 1700000000000,\n \"deviceId\": \"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\n \"enc\": {\n  \"pkcs8\": \"MC4CAQAwBQYDK2VuBCIEIED6ktI5hcM6OzVb9eKU08rQ0Ilc5twG85W3Q7e9ZdRx\",\n  \"pub\": \"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\"\n },\n \"seq\": 1,\n \"sign\": {\n  \"pkcs8\": \"MC4CAQAwBQYDK2VwBCIEIORFf3xuWjMwSp1CzosJ3-frS6Ut2SzwIedDCTRnoR9Y\",\n  \"pub\": \"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\"\n },\n \"suite\": \"xxii-md-v1\",\n \"v\": 1\n}",
+      "error": "canonical/not-canonical"
+    },
+    {
+      "name": "signing key of another pair",
+      "text": "{\"check\":\"0fb473d17eae185d6543c236da3a8d25f20830bb51d97b805a5bf2ecdeef021b\",\"createdAt\":1700000000000,\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":{\"pkcs8\":\"MC4CAQAwBQYDK2VuBCIEIED6ktI5hcM6OzVb9eKU08rQ0Ilc5twG85W3Q7e9ZdRx\",\"pub\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\"},\"seq\":1,\"sign\":{\"pkcs8\":\"MC4CAQAwBQYDK2VwBCIEID4skXt59NJUU8CCK45o8mKZuAxUuhBn-I2EJ5wFeMud\",\"pub\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\"},\"suite\":\"xxii-md-v1\",\"v\":1}",
+      "error": "keyset/sign-mismatch"
+    },
+    {
+      "name": "agreement key of another pair",
+      "text": "{\"check\":\"0fe32e627c75ff206fd34c3dbbef228950919e09589e179f5c2a322f386c5bdd\",\"createdAt\":1700000000000,\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":{\"pkcs8\":\"MC4CAQAwBQYDK2VuBCIEIKuPc1gaWwEMhs6ajDH2zSyOHEK-lxMOZhR_SJpe_URo\",\"pub\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\"},\"seq\":1,\"sign\":{\"pkcs8\":\"MC4CAQAwBQYDK2VwBCIEIORFf3xuWjMwSp1CzosJ3-frS6Ut2SzwIedDCTRnoR9Y\",\"pub\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\"},\"suite\":\"xxii-md-v1\",\"v\":1}",
+      "error": "keyset/enc-mismatch"
+    },
+    {
+      "name": "device id of another key",
+      "text": "{\"check\":\"38641b1db2cf9c8d24f0cd64f469e997db0078c003f65db52060ec3b72e1a00d\",\"createdAt\":1700000000000,\"deviceId\":\"8b9cde912dfae9a58c2e6454e3aaf2c24d7f3a424bd8fcff6b362e7a2073a68d\",\"enc\":{\"pkcs8\":\"MC4CAQAwBQYDK2VuBCIEIED6ktI5hcM6OzVb9eKU08rQ0Ilc5twG85W3Q7e9ZdRx\",\"pub\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\"},\"seq\":1,\"sign\":{\"pkcs8\":\"MC4CAQAwBQYDK2VwBCIEIORFf3xuWjMwSp1CzosJ3-frS6Ut2SzwIedDCTRnoR9Y\",\"pub\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\"},\"suite\":\"xxii-md-v1\",\"v\":1}",
+      "error": "keyset/device-id"
+    },
+    {
+      "name": "unknown version",
+      "text": "{\"check\":\"26b17640245097f008356048a43f88958f04667b90590ca8835e2a3d47810ae6\",\"createdAt\":1700000000000,\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":{\"pkcs8\":\"MC4CAQAwBQYDK2VuBCIEIED6ktI5hcM6OzVb9eKU08rQ0Ilc5twG85W3Q7e9ZdRx\",\"pub\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\"},\"seq\":1,\"sign\":{\"pkcs8\":\"MC4CAQAwBQYDK2VwBCIEIORFf3xuWjMwSp1CzosJ3-frS6Ut2SzwIedDCTRnoR9Y\",\"pub\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\"},\"suite\":\"xxii-md-v1\",\"v\":2}",
+      "error": "keyset/version"
+    },
+    {
+      "name": "unknown suite",
+      "text": "{\"check\":\"f4532384331759799d12dcda3d282478ccdaa24a95051d6169d98fade40f9d66\",\"createdAt\":1700000000000,\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":{\"pkcs8\":\"MC4CAQAwBQYDK2VuBCIEIED6ktI5hcM6OzVb9eKU08rQ0Ilc5twG85W3Q7e9ZdRx\",\"pub\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\"},\"seq\":1,\"sign\":{\"pkcs8\":\"MC4CAQAwBQYDK2VwBCIEIORFf3xuWjMwSp1CzosJ3-frS6Ut2SzwIedDCTRnoR9Y\",\"pub\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\"},\"suite\":\"xxii-md-v0\",\"v\":1}",
+      "error": "keyset/suite"
+    },
+    {
+      "name": "zero sequence",
+      "text": "{\"check\":\"a5752651577e44de7322c111830cbe5d0a06ff343a9508d7df0b7c99bbecdc23\",\"createdAt\":1700000000000,\"deviceId\":\"bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128\",\"enc\":{\"pkcs8\":\"MC4CAQAwBQYDK2VuBCIEIED6ktI5hcM6OzVb9eKU08rQ0Ilc5twG85W3Q7e9ZdRx\",\"pub\":\"fArx48ez3yBwRphz8g75ikGlXUtZW_9aFbptyvhoqCM\"},\"seq\":0,\"sign\":{\"pkcs8\":\"MC4CAQAwBQYDK2VwBCIEIORFf3xuWjMwSp1CzosJ3-frS6Ut2SzwIedDCTRnoR9Y\",\"pub\":\"R0q_70heY55OyYYcGSM-zJ552zkwEic-QV8JZx9cFPA\"},\"suite\":\"xxii-md-v1\",\"v\":1}",
+      "error": "keyset/seq"
+    }
+  ]
+}
