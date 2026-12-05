@@ -65,8 +65,7 @@ const isScopeOwner = (state, scope) => {
 
 const isScopeShape = (scope) => {
   if (scope === undefined || scope === null) return false;
-  const isOwned = scope.class === 'personal' || scope.class === 'files';
-  if (isOwned) return isUserId(scope.userId);
+  if (scope.class === 'personal') return isUserId(scope.userId);
   return scope.class === 'direct';
 };
 
@@ -75,8 +74,6 @@ const CAPABILITIES = new Map([
   ['write-personal', { perm: 'write-personal', class: 'personal' }],
   ['read-direct', { perm: 'read-direct', class: 'direct' }],
   ['send-message', { perm: 'send-message', class: 'direct' }],
-  ['read-files', { perm: 'read-personal', class: 'files' }],
-  ['write-files', { perm: 'write-personal', class: 'files' }],
   ['receive-key-personal', { perm: 'read-personal', class: 'personal' }],
   ['receive-key-direct', { perm: 'read-direct', class: 'direct' }],
   ['receive-call', { perm: 'receive-call', class: null }],
@@ -100,28 +97,6 @@ const can = (state, deviceId, capability, scope) => {
   return isScopeOwner(state, scope);
 };
 
-const canAdminister = (state, deviceId, mutable = true) =>
-  mutable && isAdmin(state, deviceId);
-
-const assertCan = (state, deviceId, capability, scope) => {
-  if (!can(state, deviceId, capability, scope)) fail('permission/denied');
-};
-
-const FILE_RULES = {
-  personal: { read: 'read-personal', write: 'write-personal' },
-  files: { read: 'read-personal', write: 'write-personal' },
-  direct: { read: 'read-direct', write: 'send-message' },
-};
-
-const canFiles = (state, deviceId, scope, mode) => {
-  const entry = entryOf(state, deviceId);
-  const rule = FILE_RULES[scope?.class];
-  if (entry === undefined || rule === undefined) return false;
-  if (!isScopeShape(scope) || !isScopeOwner(state, scope)) return false;
-  const perm = mode === 'store' ? 'store-ciphertext' : rule[mode];
-  return perm !== undefined && entry.perms.includes(perm);
-};
-
 const mayReceiveKeys = (state, deviceId, scope) => {
   const capability = `receive-key-${scope?.class}`;
   return can(state, deviceId, capability, scope);
@@ -129,18 +104,6 @@ const mayReceiveKeys = (state, deviceId, scope) => {
 
 const mayDecrypt = (state, deviceId, scope, hasKey) =>
   hasKey === true && mayReceiveKeys(state, deviceId, scope);
-
-const capabilitiesOf = (state, deviceId) => {
-  const entry = entryOf(state, deviceId);
-  const perms = entry === undefined ? [] : entry.perms;
-  return {
-    active: entry !== undefined,
-    admin: isAdmin(state, deviceId),
-    perms: perms.slice(),
-    preset: presetOf(perms),
-    plaintext: perms.some((perm) => READ_PERMS.includes(perm)),
-  };
-};
 
 export {
   PERMS,
@@ -154,10 +117,6 @@ export {
   reducesRead,
   can,
   isAdmin,
-  canAdminister,
-  assertCan,
-  canFiles,
   mayReceiveKeys,
   mayDecrypt,
-  capabilitiesOf,
 };

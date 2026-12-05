@@ -16,7 +16,7 @@ template.innerHTML = `
       <span id="profile-nick" class="profile-nick muted">set your nick</span>
       <span class="profile-status">
         <span id="profile-dot" class="dot" data-status="offline"
-          role="img" aria-label="offline"></span>
+          role="img" aria-label="offline">@</span>
         <span id="profile-state">offline</span>
       </span>
     </span>
@@ -41,9 +41,9 @@ const lineOf = ({ link, isLeader, peers }) => {
   return `${how} · ${plural(peers, 'peer', 'peers')}`;
 };
 
-const paintAvatar = (avatar, photo, nick, peer) => {
+const paintAvatar = (avatar, photo, nick, personId) => {
   if (!showPhoto(avatar, photo)) avatar.textContent = initialsOf(nick);
-  avatar.style.background = colorOf(peer);
+  avatar.style.background = colorOf(personId);
 };
 
 class ProfileRow extends globalThis.HTMLElement {
@@ -92,13 +92,13 @@ class ProfileRow extends globalThis.HTMLElement {
   paint({
     nick = '',
     photo = '',
-    peer = '',
+    personId = '',
     link = 'offline',
     isLeader = true,
     text = '',
   }) {
     const name = nick.trim();
-    paintAvatar(this.#avatar, photo, name, peer);
+    paintAvatar(this.#avatar, photo, name, personId);
     this.#nick.textContent = name || NO_NICK;
     this.#nick.classList.toggle('muted', name === '');
     this.#dot.dataset.status = statusOf(link);

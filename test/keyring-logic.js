@@ -4,17 +4,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/protected-build.js');
+const { codeOf } = require('./fakes.js');
 
 const { INTERACTIVE } = build;
-
-const codeOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
 
 const setup = async () => {
   const lib = await build.load();
@@ -324,17 +316,13 @@ test('scopes are strict', async () => {
   assert.equal(parseScope('personal:' + alice.userId).class, 'personal');
   const pair = lib.ids.conversationIdOf(alice.userId, 'f'.repeat(64));
   assert.equal(parseScope(directScope(pair)).conversation, pair);
-  const files = lib.scopes.filesScope(alice.userId);
-  assert.equal(files, 'files:' + alice.userId);
-  const parsed = parseScope(files);
-  assert.equal(parsed.class, 'files');
-  assert.equal(parsed.userId, alice.userId);
+  const parsed = parseScope('personal:' + alice.userId);
   assert.deepEqual(lib.scopes.participantsOf(parsed), [alice.userId]);
   assert.equal(lib.scopes.involves(parsed, 'f'.repeat(64)), false);
   const bad = [
-    'files:x',
-    'files:' + pair,
-    'files:' + alice.userId.toUpperCase(),
+    'files:' + alice.userId,
+    'direct:' + alice.userId,
+    'personal:' + alice.userId.toUpperCase(),
     'x:1',
     'personal:abc',
     'personal',
@@ -359,18 +347,6 @@ test('scopes are strict', async () => {
     'scope/shape',
     'scope/shape',
   ]);
-});
-
-test('the files scope grants nothing until permissions know it', async () => {
-  const { lib, alice } = await setup();
-  const permissions = await import('../application/static/permissions.js');
-  const state = await alice.state();
-  const scope = lib.scopes.parseScope(lib.scopes.filesScope(alice.userId));
-  const { deviceId } = alice.devices.a;
-  for (const name of ['read-personal', 'write-personal', 'read-direct']) {
-    assert.equal(permissions.can(state, deviceId, name, scope), false);
-  }
-  assert.equal(permissions.mayReceiveKeys(state, deviceId, scope), false);
 });
 
 const fixtureWorld = async (lib, fixture) => {

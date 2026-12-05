@@ -6,15 +6,7 @@ const assert = require('node:assert/strict');
 const build = require('./fixtures/multi-device/membership-build.js');
 const fixture = require('./fixtures/multi-device/recovery.json');
 const chainFixture = require('./fixtures/multi-device/membership-chain.json');
-
-const errorOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
+const { codeOf: errorOf } = require('./fakes.js');
 
 const setup = async () => {
   const lib = await build.addRecovery(await build.addStore(await build.load()));

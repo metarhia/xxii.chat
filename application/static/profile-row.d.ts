@@ -1,7 +1,7 @@
 interface ProfilePhotoState {
   nick?: string;
   photo?: string;
-  peer?: string;
+  personId?: string;
 }
 
 interface ProfileState extends ProfilePhotoState {
@@ -35,7 +35,7 @@ export function paintAvatar(
   avatar: HTMLElement,
   photo: string,
   nick: string,
-  peer: string,
+  personId: string,
 ): void;
 
 export function lineOf(state: {

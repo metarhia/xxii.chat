@@ -1,4 +1,5 @@
-import { checkRelay, createRelayUnit, relayError } from './relay-unit.js';
+import { coded } from './canonical.js';
+import { checkRelay, createRelayUnit } from './relay-unit.js';
 
 const STORAGE = new Set(['push', 'pull', 'prune', 'subscribe']);
 
@@ -41,7 +42,7 @@ const createProtectedRelay = (connection) => {
   });
 
   const unit = (server) => {
-    if (!server?.active) throw relayError('sync/offline');
+    if (!server?.active) throw coded('sync/offline');
     return load(server);
   };
 
@@ -51,7 +52,7 @@ const createProtectedRelay = (connection) => {
     checkRelay(connection, server);
     if (STORAGE.has(name)) {
       const enabled = await storageEnabled();
-      if (!enabled) throw relayError('protected/storage-disabled');
+      if (!enabled) throw coded('protected/storage-disabled');
     }
     const result = await api[name](args);
     checkRelay(connection, server);

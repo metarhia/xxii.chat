@@ -4,17 +4,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const hubKit = require('./fixtures/multi-device/direct-hub.js');
+const { codeOf } = require('./fakes.js');
 
 const { settle, until } = hubKit.fakes;
-
-const codeOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
 
 const bootAll = async (ctx, tags, mesh) => {
   for (const tag of tags) {

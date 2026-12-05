@@ -36,13 +36,33 @@ const createLine = (text) => {
   return line;
 };
 
-const build = ({ title, lines, action }) => {
+const picker = (choices) => {
+  const label = document.createElement('label');
+  label.className = 'confirm-choice';
+  label.append(choices.label ?? 'Reason');
+  const select = document.createElement('select');
+  select.className = 'confirm-select';
+  for (const item of choices.items) {
+    const option = document.createElement('option');
+    option.value = item.value;
+    option.textContent = item.label;
+    option.selected = item.value === choices.value;
+    select.append(option);
+  }
+  label.append(select);
+  return label;
+};
+
+const build = ({ title, lines, action, choices }) => {
   const template = document.createElement('template');
   template.innerHTML = markup;
   const dialog = cloneTemplate(template, 'dialog');
   dialog.setAttribute('aria-label', title);
   dialog.querySelector('.confirm-title').textContent = title;
   dialog.querySelector('.confirm-body').append(...lines.map(createLine));
+  if (choices) {
+    dialog.querySelector('.confirm-body').append(picker(choices));
+  }
   dialog.querySelector('.confirm-action').textContent = action;
   return dialog;
 };
@@ -69,7 +89,11 @@ const confirmDialogType = () => {
       };
       dialog.addEventListener(
         'close',
-        () => this.#finish?.(dialog.returnValue === CONFIRMED),
+        () => {
+          const isConfirmed = dialog.returnValue === CONFIRMED;
+          const select = dialog.querySelector('.confirm-select');
+          this.#finish?.(isConfirmed && select ? select.value : isConfirmed);
+        },
         { signal },
       );
       try {
@@ -96,7 +120,10 @@ const askConfirm = async (options) => {
     const Dialog = confirmDialogType();
     return new Dialog().ask(options);
   }
-  return window.confirm(`${options.title}\n${options.lines.join('\n')}`);
+  const isConfirmed = window.confirm(
+    `${options.title}\n${options.lines.join('\n')}`,
+  );
+  return isConfirmed && options.choices ? options.choices.value : isConfirmed;
 };
 
 export { askConfirm };

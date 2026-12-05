@@ -19,6 +19,7 @@ const files = fs
   .sort();
 
 const UNIT = [
+  'pairing-relay-logic.js',
   'app-settings-logic.js',
   'call-hands-logic.js',
   'call-keys-logic.js',

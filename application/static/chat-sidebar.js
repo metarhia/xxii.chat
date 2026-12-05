@@ -11,6 +11,28 @@ import {
 const VISIBLE_ITEMS = 10;
 const SECTIONS = ['contact', 'feed', 'chat'];
 
+const channelSection = (kind, title) => `
+  <section class="section">
+    <div class="sidebar-section-heading">
+      <h3 class="${kind === 'chat' ? 'small' : ''}">${title}</h3>
+      <button type="button" class="icon-btn" data-hosted="${kind}"
+        aria-label="Browse ${kind}s" title="Browse ${kind}s"></button>
+      <button type="button" class="icon-btn" data-create="${kind}"
+        aria-label="New ${kind}" title="New ${kind}"
+        aria-controls="${kind}-form" aria-expanded="false"></button>
+    </div>
+    <form id="${kind}-form" class="inline-form sidebar-channel-form" hidden>
+      <input id="${kind}-name-input" type="text" maxlength="64"
+        aria-label="New ${kind} name" placeholder="New ${kind} name"
+        enterkeyhint="go" />
+      <button type="submit" class="link-btn">Create</button>
+    </form>
+    <ul id="${kind}-list" class="list"></ul>
+    <button type="button" class="sidebar-action hidden" data-show="${kind}"
+      aria-controls="${kind}-list" aria-expanded="false"></button>
+  </section>
+`;
+
 const markup = `
 <header class="brand">
   <img class="logo" src="/icon.svg" alt="Metarhia" />
@@ -31,35 +53,8 @@ const markup = `
     </button>
   </section>
 
-  <section class="section">
-    <h3>FEEDS</h3>
-    <ul id="feed-list" class="list"></ul>
-    <button type="button" class="sidebar-action hidden" data-show="feed"
-      aria-controls="feed-list" aria-expanded="false"></button>
-    <form id="feed-form" class="inline-form">
-      <input
-        id="feed-name-input"
-        type="text"
-        maxlength="64"
-        placeholder="+ new feed"
-      />
-    </form>
-  </section>
-
-  <section class="section">
-    <h3 class="small">CHATS</h3>
-    <ul id="chat-list" class="list"></ul>
-    <button type="button" class="sidebar-action hidden" data-show="chat"
-      aria-controls="chat-list" aria-expanded="false"></button>
-    <form id="chat-form" class="inline-form">
-      <input
-        id="chat-name-input"
-        type="text"
-        maxlength="64"
-        placeholder="+ new chat"
-      />
-    </form>
-  </section>
+  ${channelSection('feed', 'FEEDS')}
+  ${channelSection('chat', 'CHATS')}
 
   <section class="section">
     <h3 class="small">COLLECTIONS</h3>
@@ -76,7 +71,7 @@ const contactItemTemplate = document.createElement('template');
 contactItemTemplate.innerHTML = `
 <li class="nav-item contact-item">
   <span class="icon">👤</span>
-  <span class="dot"></span>
+  <span class="dot" role="img">@</span>
   <button class="name" type="button"></button>
   <span class="sidebar-pin" role="img" aria-label="Pinned" hidden>📌</span>
   <span class="call-mark hidden"></span>
@@ -145,6 +140,7 @@ const item = (view, existing) => {
     const dot = node.querySelector('.dot');
     dot.dataset.status = view.status;
     dot.title = view.statusLabel;
+    dot.setAttribute('aria-label', view.statusLabel);
     const icon = node.querySelector('.icon');
     if (!showPhoto(icon, view.avatar) && icon.firstElementChild) {
       icon.textContent = '👤';
@@ -173,6 +169,7 @@ const item = (view, existing) => {
 };
 
 class ChatSidebar extends globalThis.HTMLElement {
+  createChannel = null;
   #empty = null;
   #sections = new Map();
 
@@ -180,6 +177,12 @@ class ChatSidebar extends globalThis.HTMLElement {
     if (!this.#empty) {
       this.innerHTML = markup;
       this.#empty = this.querySelector('#contacts-empty');
+      for (const button of this.querySelectorAll('[data-hosted]')) {
+        button.append(createIcon('search', this.ownerDocument));
+      }
+      for (const button of this.querySelectorAll('[data-create]')) {
+        button.append(createIcon('plus', this.ownerDocument));
+      }
       for (const kind of SECTIONS) {
         this.#sections.set(kind, {
           list: this.querySelector(`#${kind}-list`),
@@ -192,11 +195,13 @@ class ChatSidebar extends globalThis.HTMLElement {
     }
     this.addEventListener('submit', this.#submit);
     this.addEventListener('click', this.#click);
+    this.addEventListener('keydown', this.#keydown);
   }
 
   disconnectedCallback() {
     this.removeEventListener('submit', this.#submit);
     this.removeEventListener('click', this.#click);
+    this.removeEventListener('keydown', this.#keydown);
   }
 
   get profile() {
@@ -290,25 +295,58 @@ class ChatSidebar extends globalThis.HTMLElement {
     return peer ? { peer } : { id };
   }
 
-  #submit = (event) => {
+  #showChannelForm(form, open) {
+    const restore = !open && form.contains(this.ownerDocument.activeElement);
+    const toggle = this.querySelector(`[aria-controls="${form.id}"]`);
+    form.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (open) form.querySelector('input').focus();
+    else if (restore) toggle.focus();
+  }
+
+  #keydown = (event) => {
+    if (event.key !== 'Escape') return;
+    const form = event.target.closest('.sidebar-channel-form');
+    if (!form) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.#showChannelForm(form, false);
+  };
+
+  #submit = async (event) => {
     const form = event.target;
     const kind = FORM_KINDS[form.id];
     if (!kind) return;
     event.preventDefault();
     const input = form.querySelector('input');
-    const detail = { kind, value: input.value };
-    const accepted = emit(this, 'xxii-sidebar-create', detail, true);
-    if (accepted) input.value = '';
+    if (input.readOnly || !this.createChannel) return;
+    const submit = form.querySelector('button[type="submit"]');
+    input.readOnly = true;
+    submit.disabled = true;
+    try {
+      if (await this.createChannel(kind, input.value)) {
+        input.value = '';
+        this.#showChannelForm(form, false);
+      }
+    } finally {
+      input.readOnly = false;
+      submit.disabled = false;
+    }
   };
 
   #click = ({ target }) => {
     const button = target.closest('button');
     if (!button) return;
-    const { collection, show } = button.dataset;
+    const { collection, hosted, create, show } = button.dataset;
     if (button.id === 'contact-invite') {
       emit(this, 'xxii-sidebar-invite');
     } else if (collection) {
       emit(this, 'xxii-sidebar-collection', collection);
+    } else if (hosted) {
+      emit(this, 'xxii-sidebar-hosted', hosted);
+    } else if (create) {
+      const form = this.querySelector(`#${create}-form`);
+      this.#showChannelForm(form, form.hidden);
     } else if (show) {
       const section = this.#sections.get(show);
       section.expanded = !section.expanded;

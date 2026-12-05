@@ -2,7 +2,11 @@ interface StoragePageHooks {
   clear(): unknown;
   delete(): unknown;
   reset(): unknown;
-  countRecordings(): Promise<number>;
+  identity?(): unknown;
+  storageDetails(
+    signal: AbortSignal,
+  ): Promise<{ key: string; label: string; bytes: number }[] | null>;
+  measureRecordings(): Promise<{ count: number; bytes: number }>;
   isOffline(): boolean;
   isRecording(): boolean;
 }

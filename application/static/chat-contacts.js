@@ -5,7 +5,6 @@ import { button, element } from './view.js';
 
 const PEER = /^[a-z0-9-]{1,64}$/i;
 const MENTION = /^\/\?mention=([a-z0-9-]{1,64})$/i;
-const REQUESTS = 'contactRequest';
 
 const isContactPeer = (peer) => typeof peer === 'string' && PEER.test(peer);
 const TAG = /(?<![\p{L}\p{M}\p{N}_#-])#[\p{L}\p{M}\p{N}_-]+/gu;
@@ -110,25 +109,6 @@ const contactLink = () => {
   return isContactPeer(peer) ? peer : '';
 };
 
-const requestKey = (peer) => `request-${peer}`;
-
-const requestOf = (replica, chat, peer) => {
-  const record = replica.get(requestKey(peer));
-  return record?.chat === chat && record.author === peer ? record.state : '';
-};
-
-const setRequest = (replica, chat, author, state, nick) =>
-  replica.assign(REQUESTS, requestKey(author), { chat, author, state, nick });
-
-const requestState = (replica, chat, me, peer) => {
-  const mine = requestOf(replica, chat, me);
-  const theirs = requestOf(replica, chat, peer);
-  if (mine === 'accepted' || theirs === 'accepted') return '';
-  if (mine === 'declined' || theirs === 'declined') return 'declined';
-  if (theirs === 'requested') return 'incoming';
-  return mine === 'requested' ? 'outgoing' : '';
-};
-
 const chooseMention = (contacts, insert) => {
   openCollection('Mention someone', (body, close) => {
     const select = element('select');
@@ -161,6 +141,4 @@ export {
   mentionTags,
   resolveMentions,
   chooseMention,
-  setRequest,
-  requestState,
 };

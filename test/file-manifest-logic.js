@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const STATIC = '../application/static/';
 const fixture = require('./fixtures/multi-device/file.json');
 const { generate } = require('./fixtures/multi-device/generate-files.js');
+const { codeOf } = require('./fakes.js');
 
 const USER = 'cd'.repeat(32);
 const OTHER = 'ef'.repeat(32);
@@ -24,15 +25,6 @@ const load = async () => ({
   ids: await import(STATIC + 'ids.js'),
 });
 
-const codeOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
-
 const ringOf = async (lib, scope, owner = USER, keyId = KEY_ID, fill = 7) => {
   const keyring = lib.keyring.createKeyring();
   const key = new Uint8Array(32).fill(fill);
@@ -47,7 +39,7 @@ const bytesOf = (length, seed = 1) => {
 };
 
 const makeFile = async (lib, content) => {
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const keyring = await ringOf(lib, scope);
   const key = { owner: USER, epoch: 0, keyId: KEY_ID };
   const fileId = lib.ids.randomId();
@@ -235,7 +227,7 @@ test('a chunk cannot move to another file or scope', async () => {
   const bytes = a.blobs.get(entries[0].id);
   const code = await codeOf(lib.chunks.openChunk({ ...args, index: 0, bytes }));
   assert.equal(code, 'file/chunk-decrypt');
-  const scope2 = lib.scopes.filesScope(OTHER);
+  const scope2 = lib.scopes.personalScope(OTHER);
   const ring2 = await ringOf(lib, scope2, OTHER, KEY_ID, 7);
   const moved = await lib.manifests.createManifest({
     ...a.manifest,
@@ -252,7 +244,7 @@ test('a chunk cannot move to another file or scope', async () => {
 
 test('a chunk with a wrong plaintext hash is rejected after AEAD', async () => {
   const lib = await load();
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const keyring = await ringOf(lib, scope);
   const real = bytesOf(CHUNK, 3);
   const claimed = bytesOf(CHUNK, 4);
@@ -386,7 +378,7 @@ test('a storage-only node cannot read manifests or chunks', async () => {
     await codeOf(lib.manifests.openManifest({ keyring: empty, text })),
     'file/no-key',
   );
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const wrong = await ringOf(lib, scope, USER, KEY_ID, 99);
   assert.equal(
     await codeOf(lib.manifests.openManifest({ keyring: wrong, text })),
@@ -403,7 +395,7 @@ test('a storage-only node cannot read manifests or chunks', async () => {
 
 test('every chunk gets its own key and nonce', async () => {
   const lib = await load();
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const keyring = await ringOf(lib, scope);
   const contentKey = keyring.material(keyring.find(scope, KEY_ID));
   const seen = new Set();

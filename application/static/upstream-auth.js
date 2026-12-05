@@ -1,6 +1,7 @@
 import { PROTOCOL_VERSION } from './protocol.js';
 import { SUITE } from './suite.js';
 import { originAudience } from './auth.js';
+import { queueLock } from './queue-lock.js';
 
 const DEADLINE_MS = 10000;
 const RETRY_CODES = ['auth/unknown-user', 'auth/unknown-head'];
@@ -29,7 +30,8 @@ const createUpstreamAuth = (options) => {
   const { deadline = DEADLINE_MS } = options;
   let status = idle();
   let known = '';
-  let queue = Promise.resolve();
+  const queue = queueLock();
+  let settled = Promise.resolve(status);
   let listening = null;
   let connection = new AbortController();
 
@@ -139,12 +141,16 @@ const createUpstreamAuth = (options) => {
   const restore = (metacom) => {
     const { signal } = connection;
     settle({ state: 'pending', code: '' });
-    const next = queue.then(() => run(metacom, signal));
-    queue = next.catch(() => {});
-    return next;
+    settled = queue(() => run(metacom, signal));
+    return settled;
   };
 
-  return { restore, disconnect, state: () => ({ ...status }) };
+  return {
+    restore,
+    disconnect,
+    settled: () => settled,
+    state: () => ({ ...status }),
+  };
 };
 
 export { DEADLINE_MS, createUpstreamAuth };

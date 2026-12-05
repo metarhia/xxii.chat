@@ -316,17 +316,13 @@ test(
       const body = await response.text();
       seen.push([path, body.includes('pkcs8')]);
     }
-    const usage = await import('/storage-usage.js');
-    const estimate = await usage.estimate(navigator.storage);
-    const sections = usage.partTexts(usage.breakdownOf(estimate ?? {}));
     const removed = ['directs', 'openDirect'].every(
       (name) => typeof app.api.chat[name] !== 'function');
-    return { seen, sections: sections.map(({ name }) => name), removed };`,
+    return { seen, removed };`,
     );
     for (const [path, leaked] of generic.seen) {
       assert.equal(leaked, false, path);
     }
-    assert.deepEqual(generic.sections, ['recordings', 'app']);
     assert.equal(generic.removed, true);
 
     await run(browser, first, `return await app.api.chat.clear();`);

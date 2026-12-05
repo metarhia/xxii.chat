@@ -2,8 +2,9 @@ import { MAX_FILE_SIZE } from './chat.js';
 import { durationBytesOf, durationSlotOf } from './recording-webm.js';
 import { createIcon } from './icons.js';
 import { openInline } from './collection-dialog.js';
-import { button, element, formatSize } from './view.js';
+import { button, element, formatSize, paintRange } from './view.js';
 import { timeText } from './recording-files.js';
+import { fileUrlOf } from './file-playback.js';
 import { isVideoFile } from './video-library.js';
 import { Menu } from './overlays.js';
 import { audioLanguageStatus, transcribe, canTranscribe } from './speech.js';
@@ -357,7 +358,7 @@ const registerNotes = () => {
       URL.revokeObjectURL(url);
     }
 
-    configure(file, hooks, { save, transcript }) {
+    configure(file, hooks, { save, transcript, menu }) {
       if (this.#player) return;
       this.#hooks = hooks;
       const circle = file.presentation === 'circle';
@@ -426,6 +427,7 @@ const registerNotes = () => {
       const controls = this.#createControls(file, player, play);
       if (save) controls.append(save);
       if (transcript) controls.append(transcript.toggle);
+      if (menu) controls.append(menu);
       this.append(frame, controls, status);
       if (transcript) this.append(transcript.output);
       this.#player = player;
@@ -449,7 +451,7 @@ const registerNotes = () => {
         stop.disabled = paused && currentTime === 0;
         progress.disabled = !known;
         progress.value = String(known ? (currentTime / duration) * PERCENT : 0);
-        progress.style.setProperty('--played', `${progress.value}%`);
+        paintRange(progress);
         const at = timeText(currentTime * SECOND_MS);
         if (known) {
           const total = timeText(duration * SECOND_MS);
@@ -917,12 +919,18 @@ class ChatMedia {
     const { load, file, view } = video;
     const { signal } = job.controller;
     try {
-      const blob = await load(signal);
+      const source = file.fileId ? null : await load(signal);
       if (signal.aborted || video.job !== job || !view.isConnected) {
         return false;
       }
-      if (blob) {
-        view.retain(mediaUrl(blob, file.mime));
+      if (file.fileId) {
+        view.retain(fileUrlOf(file.fileId, file.name, file.chat));
+        return true;
+      }
+      if (source) {
+        const url =
+          typeof source === 'string' ? source : mediaUrl(source, file.mime);
+        view.retain(url);
         return true;
       }
     } catch {
@@ -977,7 +985,8 @@ class ChatMedia {
     const { name, type: mime, size } = file;
     const presentation = circle ? 'circle' : undefined;
     const info = { name, mime, size, presentation };
-    return this.createVideo(info, null, { transcript }, file);
+    const source = file.recording ? file.url : file;
+    return this.createVideo(info, null, { transcript }, source);
   }
 
   create(file, load, actions = {}) {
@@ -994,7 +1003,8 @@ class ChatMedia {
       showSpeedMenu: (anchor, player) => this.showSpeedMenu(anchor, player),
     });
     this.#specs.set(box, { file, load, settled: false, ...voice });
-    const { transcript } = actions;
+    const { transcript, menu } = actions;
+    if (menu) box.querySelector('.voice-playback').append(menu);
     if (transcript) box.append(transcript.toggle, transcript.output);
     return box;
   }

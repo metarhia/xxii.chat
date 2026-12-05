@@ -142,7 +142,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       { enabled: viewport.mobile },
       sessionId,
     );
-    const source = `localStorage.setItem('xxii:nick', 'alex');`;
+    const source = `globalThis.__xxiiTestNick = 'alex';`;
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',
       { source },
@@ -155,6 +155,32 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
 
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body, ms) => harness.wait(browser, session, body, ms);
+  const join = async (session) => {
+    await wait(
+      session,
+      `return Boolean(document.querySelector(
+      '#prejoin [data-action=join]:enabled'));`,
+    );
+    await run(
+      session,
+      `for (const device of ['camera', 'mic']) {
+      const button = document.querySelector(
+        '#prejoin [data-action=' + device + ']');
+      if (button?.ariaPressed === 'true') button.click();
+    }`,
+    );
+    await wait(
+      session,
+      `const pane = document.querySelector('#prejoin');
+      return ['camera', 'mic'].every((device) => pane.querySelector(
+        '[data-action=' + device + ']').ariaPressed === 'false');`,
+    );
+    await run(
+      session,
+      `document.querySelector('#prejoin [data-action=join]')
+      .click();`,
+    );
+  };
   const measure = (session) =>
     run(
       session,
@@ -291,14 +317,22 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       first,
       `app.profileRow.countPeers(4);
       const online = document.getElementById('profile-state').textContent;
-      const dot = document.getElementById('profile-dot').dataset.status;
+      const marker = document.getElementById('profile-dot');
+      const dot = marker.dataset.status;
+      const glyph = marker.textContent;
+      const connected = getComputedStyle(marker).color;
+      marker.dataset.status = 'offline';
+      const disconnected = getComputedStyle(marker).color;
+      marker.dataset.status = dot;
       app.updateInterface();
       app.renderContacts();
-      return { online, dot, now: document.getElementById('profile-state')
-        .textContent };`,
+      return { online, dot, glyph, connected, disconnected,
+        now: document.getElementById('profile-state').textContent };`,
     );
     assert.match(paint.online, / · 4 peers$/);
     assert.equal(paint.dot, 'online');
+    assert.equal(paint.glyph, '@');
+    assert.notEqual(paint.connected, paint.disconnected);
     assert.notEqual(paint.now, paint.online);
   });
 
@@ -533,7 +567,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   });
 
   await t.test('call: every right tab keeps the bars aligned', async () => {
-    await click(first, '#prejoin [data-action=join]');
+    await join(first);
     await wait(first, `return app.callStage?.mode === 'call';`);
     const tabs = ['chat', 'people', 'record', 'studio'];
     for (const tab of tabs) {
@@ -698,7 +732,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       return true;`,
     );
     await wait(phone, `return app.callStage?.mode === 'prejoin';`);
-    await click(phone, '#prejoin [data-action=join]');
+    await join(phone);
     await wait(phone, `return app.callStage?.mode === 'call';`);
     await delay(300);
     await run(phone, `app.callStage.selectTab('people'); return true;`);

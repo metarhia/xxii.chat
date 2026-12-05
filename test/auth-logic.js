@@ -4,28 +4,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/membership-build.js');
+const { codeOf, codeOfSync } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const NOW = 1700000100000;
 const ORIGIN = 'https://chat.example';
-
-const codeOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
-
-const codeOfSync = (task) => {
-  try {
-    task();
-  } catch (error) {
-    return error.code;
-  }
-  return '';
-};
 
 const load = async () => {
   const lib = await build.addStore(await build.load());

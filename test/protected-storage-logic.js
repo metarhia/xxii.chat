@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/protected-build.js');
+const { codeOf } = require('./fakes.js');
 const {
   openProductStorage,
   seedProduct,
@@ -13,15 +14,6 @@ const {
 const load = () => import('../application/static/protected-storage.js');
 
 const USER = 'a'.repeat(64);
-
-const codeOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
 
 test('keys persist before use and survive a restart', async () => {
   const lib = await build.load();

@@ -1,3 +1,5 @@
+import { preferences } from './preferences.js';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SIZE_UNITS = ['B', 'KB', 'MB'];
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+/g;
@@ -69,7 +71,7 @@ const fitSize = (file, maxWidth, maxHeight) => {
 
 const readSetting = (key, fallback) => {
   try {
-    return localStorage.getItem(key) ?? fallback;
+    return preferences.getItem(key) ?? fallback;
   } catch {
     return fallback;
   }
@@ -77,23 +79,12 @@ const readSetting = (key, fallback) => {
 
 const writeSetting = (key, value) => {
   try {
-    localStorage.setItem(key, value);
+    preferences.setItem(key, value);
     return true;
   } catch {
     return false;
   }
 };
-
-const readMap = (key) => {
-  try {
-    const entries = JSON.parse(readSetting(key, '[]'));
-    return new Map(Array.isArray(entries) ? entries : []);
-  } catch {
-    return new Map();
-  }
-};
-
-const writeMap = (key, map) => writeSetting(key, JSON.stringify([...map]));
 
 const readJson = (storage, key) => {
   try {
@@ -180,6 +171,13 @@ const syncChildren = (parent, nodes) => {
   }
 };
 
+const paintRange = (input) => {
+  const min = Number(input.min);
+  const max = Number(input.max || 100);
+  const fraction = max > min ? (input.valueAsNumber - min) / (max - min) : 0;
+  input.style.setProperty('--range-fill', String(fraction));
+};
+
 const setBadge = (badge, count) => {
   badge.textContent = count;
   badge.classList.toggle('hidden', count === 0);
@@ -216,10 +214,10 @@ const isReducedMotion = () => matchMedia(REDUCED_MOTION).matches;
 
 export { pad, timeOf, dateOf, dayKey, dayOf, dayLabel, plural };
 export { textOf, trimmedOf, isText };
-export { formatSize, fitSize, readSetting, writeSetting, readMap, writeMap };
+export { formatSize, fitSize, readSetting, writeSetting };
 export { readJson, writeJson };
 export { element, button, showHosted, cloneTemplate, optionOf, labeled };
-export { syncChildren, setBadge, fillText };
+export { syncChildren, setBadge, fillText, paintRange };
 export { PHONE, isEditable, isReducedMotion };
 
 const emit = (host, type, detail, cancelable = false) => {

@@ -4,17 +4,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const vectors = require('./fixtures/multi-device/canonical.json');
+const { codeOfSync: codeOf } = require('./fakes.js');
 
 const load = () => import('../application/static/canonical.js');
-
-const codeOf = (action) => {
-  try {
-    action();
-  } catch (error) {
-    return error.code;
-  }
-  return '';
-};
 
 test('canonical text sorts keys and parses back unchanged', async () => {
   const { canonicalText, parseCanonical } = await load();

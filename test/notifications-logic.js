@@ -8,8 +8,8 @@ const settings = import('../application/static/app-settings.js');
 const notice = import('../application/static/message-notice.js');
 const worker = import('../application/static/notifications.js');
 
-const ME = 'p-me';
-const OTHER = 'p-alex';
+const ME = 'a'.repeat(64);
+const OTHER = 'b'.repeat(64);
 const PAIR = `${ME}_${OTHER}`;
 const ON = { notifyDirect: true, notifyReplies: true, notifyText: true };
 const names = { nick: (peer) => `nick-${peer}`, chat: (chat) => `!${chat}` };
@@ -118,6 +118,10 @@ test('settings and authors decide whether to notify', async () => {
   assert.equal(noticeOf(input({ ...direct, author: ME })), null);
   assert.equal(noticeOf(input({ ...direct, deleted: 5 })), null);
   assert.equal(noticeOf(input({ content: 'no chat' })), null);
+  assert.equal(
+    noticeOf(input(direct, { canDirect: (chat) => chat !== PAIR })),
+    null,
+  );
   const onlyReplies = { ...ON, notifyDirect: false };
   const inDirect = { ...direct, replyTo: 'm0' };
   const result = noticeOf(input(inDirect, { parent, settings: onlyReplies }));
@@ -143,9 +147,6 @@ const stubGlobals = (t, { hidden = true, posted = [] } = {}) => {
   const values = {
     document: { hidden },
     Notification: { permission: 'granted' },
-    localStorage: {
-      getItem: () => JSON.stringify({ notifyDirect: true }),
-    },
     navigator: {
       serviceWorker: {
         ready: Promise.resolve({
@@ -172,10 +173,14 @@ test('only live messages are posted, once each', async (t) => {
   const now = Date.now();
   const records = new Map([
     ['old', { author: OTHER, nick: 'alex', chat: PAIR, timestamp: now - 5000 }],
-    ['new', { author: OTHER, nick: 'alex', chat: PAIR, timestamp: now + 5 }],
+    ['new', { author: OTHER, nick: 'alex', chat: PAIR, timestamp: now + 5000 }],
   ]);
   const replica = createReplica(records);
-  const notices = new MessageNotices({ me: () => ME, names });
+  const notices = new MessageNotices({
+    me: () => ME,
+    names,
+    preferences: () => ON,
+  });
   notices.watch(replica);
   const delta = (target) => ({ entity: 'message', target, data: {} });
   replica.emit('log', { deltas: [delta('old'), delta('new')] });
@@ -193,9 +198,13 @@ test('only live messages are posted, once each', async (t) => {
 test('a visible page posts nothing', async (t) => {
   const posted = stubGlobals(t, { hidden: false });
   const { MessageNotices } = await notice;
-  const record = { author: OTHER, chat: PAIR, timestamp: Date.now() + 5 };
+  const record = { author: OTHER, chat: PAIR, timestamp: Date.now() + 5000 };
   const replica = createReplica(new Map([['m', record]]));
-  const notices = new MessageNotices({ me: () => ME, names });
+  const notices = new MessageNotices({
+    me: () => ME,
+    names,
+    preferences: () => ON,
+  });
   notices.watch(replica);
   const deltas = [{ entity: 'message', target: 'm', data: {} }];
   replica.emit('log', { deltas });

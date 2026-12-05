@@ -21,9 +21,6 @@ const withFileWork = async (run) => {
   }
 };
 
-const isFileLog = ({ deltas }) =>
-  deltas.some((delta) => delta.entity === 'file');
-
 const checksumOf = async (blob) => sha256Hex(await blob.arrayBuffer());
 
 const bindAttachments = async (metacom) => {
@@ -36,14 +33,6 @@ const apiOf = () => {
   if (!api) throw new Error('Attachment storage is unavailable');
   return api;
 };
-
-const writeBlob = (stream, blob) =>
-  withFileWork(async () => {
-    for await (const chunk of blob.stream()) {
-      if (!stream.write(chunk)) await stream.toPromise('drain');
-    }
-    stream.end();
-  });
 
 const sendBlob = (client, blob, call) =>
   withFileWork(async () => {
@@ -110,12 +99,6 @@ const writeFile = async (checksum, blob, expected) => {
   stored.postMessage(checksum);
 };
 
-const saveFile = async ({ checksum, size }, blob) => {
-  const actual = blob.size === size ? await checksumOf(blob) : '';
-  if (actual !== checksum) throw new Error('File does not match its checksum');
-  await writeFile(checksum, blob);
-};
-
 const onFileStored = (listener) => {
   const channel = new BroadcastChannel(STORED_CHANNEL);
   channel.addEventListener('message', ({ data }) => listener(data));
@@ -131,19 +114,6 @@ const storeFile = async (file, expected) => {
   const mime = file.type || DEFAULT_MIME;
   const dimensions = await imageSize(file);
   return { name, mime, size: file.size, checksum, ...dimensions };
-};
-
-const localFiles = async (files) => {
-  const { have } = apiOf();
-  const found = new Set();
-  for (let at = 0; at < files.length; at += 64) {
-    const page = files.slice(at, at + 64);
-    const known = await have({
-      files: page.map(({ checksum, size }) => ({ checksum, size })),
-    });
-    for (const checksum of known) found.add(checksum);
-  }
-  return files.filter(({ checksum }) => found.has(checksum));
 };
 
 class SerialTask {
@@ -172,21 +142,6 @@ class SerialTask {
   }
 }
 
-export {
-  isImage,
-  isFileLog,
-  checksumOf,
-  storeFile,
-  readFile,
-  saveFile,
-  onFileStored,
-};
-export {
-  bindAttachments,
-  localFiles,
-  writeBlob,
-  sendBlob,
-  readBlob,
-  SerialTask,
-};
+export { isImage, storeFile, readFile, onFileStored };
+export { bindAttachments, sendBlob, SerialTask };
 export { hasFileWork, withFileWork };

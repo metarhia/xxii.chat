@@ -120,6 +120,7 @@ const createHosting = (options) => {
   const { storage, proxy, account, connection } = options;
   const { node = () => null, allowOffline = () => false } = options;
   const { beforeDeselect, onChange = () => {}, report = () => {} } = options;
+  const { prepare = null } = options;
   let active = null;
   let offlineWrites = new AbortController();
   let generation = 0;
@@ -196,14 +197,22 @@ const createHosting = (options) => {
     notify();
   };
 
-  const open = async () => {
+  const readOpen = async () => {
     const owner = await account();
-    if (!validOwner(owner)) {
-      return { owner: null, link: null, saved: new Map() };
-    }
+    if (!validOwner(owner)) return { owner: null, saved: new Map() };
     const saved = await savedScopes(storage, owner.userId);
     if (!sameOwner(owner, await account())) fail('hosting/changed');
-    return { owner, link: linkOf(owner), saved };
+    return { owner, saved };
+  };
+
+  const open = async () => {
+    let snapshot = await readOpen();
+    if (snapshot.owner && !linkOf(snapshot.owner) && prepare) {
+      await prepare();
+      snapshot = await readOpen();
+    }
+    const { owner, saved } = snapshot;
+    return { owner, link: owner ? linkOf(owner) : null, saved };
   };
 
   const grantOf = async ({ userId }, scope) => {

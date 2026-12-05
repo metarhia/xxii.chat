@@ -4,21 +4,13 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/membership-build.js');
+const { codeOf } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const FP = {
   a: 'sha-256 AA:AA:AA',
   b: 'sha-256 BB:BB:BB',
   m: 'sha-256 EE:EE:EE',
-};
-
-const codeOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
 };
 
 const load = async () => {

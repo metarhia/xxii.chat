@@ -28,20 +28,6 @@ const deviceKinds = {
   speaker: 'audiooutput',
 };
 
-const speechLanguage = {
-  label: 'Read aloud language',
-  note: 'Automatic detects the text language when available',
-  fallback: 'Automatic',
-};
-
-const dictationLanguage = (automatic) => ({
-  label: 'Speech to text language',
-  note: automatic
-    ? 'Automatic retries in other languages if the first pass is empty'
-    : 'Used for dictation and audio or video transcripts',
-  fallback: automatic ? 'Automatic' : 'Browser default',
-});
-
 class SettingsMedia extends globalThis.HTMLElement {
   #audio = null;
   #languages = new Map();
@@ -80,14 +66,16 @@ class SettingsMedia extends globalThis.HTMLElement {
     mountCallFields(this, ['audio', 'video', 'joining', 'hands']);
     this.#audio = this.querySelector('[data-group="audio"]');
     if (canSpeak()) {
-      this.#language('speechLanguage', 'read-aloud-language', speechLanguage);
+      this.#language('speechLanguage', 'read-aloud-language', {
+        label: 'Read aloud language',
+        fallback: 'Automatic',
+      });
     }
     if (canRecognize()) {
-      this.#language(
-        'dictationLanguage',
-        'dictation-language',
-        dictationLanguage(canTranscribe()),
-      );
+      this.#language('dictationLanguage', 'dictation-language', {
+        label: 'Speech to text language',
+        fallback: canTranscribe() ? 'Automatic' : 'Browser default',
+      });
       if (canDetectAudioLanguage()) this.#model();
     }
   }
@@ -109,11 +97,13 @@ class SettingsMedia extends globalThis.HTMLElement {
     }
   };
 
-  #language(key, id, { label, note, fallback }) {
+  #language(key, id, { label, fallback }) {
     const select = element('select');
     select.id = id;
     select.dataset.language = key;
-    this.#audio.append(createRow(label, note, select));
+    const row = createRow(label, '', select);
+    row.classList.add('speech-language-row');
+    this.#audio.append(row);
     this.#languages.set(key, { select, fallback });
   }
 
