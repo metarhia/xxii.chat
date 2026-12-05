@@ -20,26 +20,22 @@ test('invalid settings use the documented defaults', async () => {
   assert.equal(DEFAULTS.pushToTalk, true);
   assert.equal(DEFAULTS.autoLower, true);
   assert.equal(DEFAULTS.recordingQuality, '1080p30');
-  assert.equal(DEFAULTS.recordingTarget, 'browser');
-  assert.equal(DEFAULTS.recordingSegment, 10);
 });
 
-test('saved settings take precedence over legacy auto-lower', async () => {
+test('call settings load and save current keys', async () => {
   const { readSettings, writeSettings, DEFAULTS } = await preferences;
-  const map = new Map([['xxii:call-auto-lower', 'off']]);
+  const map = new Map();
   const storage = {
     getItem: (key) => map.get(key),
     setItem: (key, value) => map.set(key, value),
   };
-  assert.equal(readSettings(storage).autoLower, false);
-  assert.equal(JSON.parse(map.get('xxii:call-settings')).autoLower, false);
+  assert.equal(readSettings(storage).autoLower, true);
   const settings = {
     ...DEFAULTS,
     recordingAudio: 'duck',
-    recordingTarget: 'folder',
-    recordingSegment: 15,
     noise: 'strong',
     pushToTalk: false,
+    autoLower: false,
   };
   assert.equal(writeSettings(storage, settings), true);
   assert.deepEqual(readSettings(storage), settings);

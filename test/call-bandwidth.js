@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 
-const { launch, startCallServer, CALL_FLAGS, JOIN, openPerson } = harness;
+const { launch, startCallServer, CALL_FLAGS, JOIN, JOINED, openPerson } =
+  harness;
 
 const waitFor = (browser, session, body) =>
   harness.waitUntil(browser, session, body, { timeoutMs: 20000 });
@@ -46,6 +47,7 @@ test(
     return { endpoint: app.callSession.endpoint, token: app.callToken };`,
     );
     await run(left, JOIN);
+    await waitFor(browser, left, JOINED);
     for (let index = 1; index < 4; index++) {
       const session = await openPerson(t, browser);
       people.push(session);
@@ -56,6 +58,7 @@ test(
       return true;`,
       );
       await run(session, JOIN);
+      await waitFor(browser, session, JOINED);
     }
     const right = people[1];
     for (const session of people) {
@@ -117,13 +120,13 @@ test(
       ),
     );
     await waitFor(browser, left, encodingCheck(remote, true));
-    const restored = await run(
+    await waitFor(
+      browser,
       right,
       `const receiver = app.callSession.receiver(
     ${JSON.stringify(host.endpoint)}, 'camera');
     return receiver.track.enabled === true;`,
     );
-    assert.equal(restored, true);
     for (const session of people) await run(session, 'await app.closeCall();');
   },
 );

@@ -37,11 +37,11 @@ const openPerson = async (t, browser, nick) => {
   await request('Runtime.enable');
   await request('Page.enable');
   await request('Page.addScriptToEvaluateOnNewDocument', {
-    source: `localStorage.setItem('xxii:nick', ${quote(nick)});`,
+    source: `globalThis.__xxiiTestNick = ${quote(nick)};`,
   });
   await request('Page.navigate', { url: harness.ORIGIN });
   await front();
-  await wait('return app.connected && app.mesh.peers.has(app.peerId);');
+  await wait('return app.connected && app.mesh.peers.has(app.deviceId);');
   const click = (selector) =>
     run(`document.querySelector(${quote(selector)}).click();`);
   return { request, run, wait, front, click, nick, endpoint: '', token: '' };

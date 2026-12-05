@@ -47,8 +47,8 @@ test('call button and timeline cards', { timeout: 120000 }, async (t) => {
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body, timeoutMs = 15000) =>
     harness.wait(browser, session, body, timeoutMs);
-  const ready =
-    'return app.connected === true && app.mesh.peers.has(app.peerId);';
+  const ready = `return app.connected && app.mesh.peers.has(app.deviceId) &&
+    Boolean(globalThis.__xxiiHostedSetup && app.replica.get('general'));`;
 
   const session = await openPage(browser);
   await wait(session, ready);
@@ -68,31 +68,41 @@ test('call button and timeline cards', { timeout: 120000 }, async (t) => {
 
   const nick = 'Ada';
   const nickJson = JSON.stringify(nick);
-  await run(
+  const saved = await run(
     session,
     `const { startCall } = await import('/chat.js');
-    startCall(app.replica, {
-      id: 'card-call',
+    const id = crypto.randomUUID();
+    const { userId: principal } = await app.api.identity.identity();
+    await startCall(app.replica, {
+      id,
       chat: app.chat,
-      host: 'ada',
+      host: principal,
       nick: ${nickJson},
       timestamp: Date.now(),
     });
-    return true;`,
+    return { id, principal, host: app.replica.get(id)?.host };`,
   );
-  const shown = `const text = app.messageList.textContent;
-    return text.includes('in call') || text.includes(${nickJson});`;
-  await wait(session, shown);
+  assert.match(saved.principal, /^[0-9a-f]{64}$/);
+  assert.equal(saved.host, saved.principal);
+  const label = `const card = app.messageList.querySelector(
+    'xxii-call-card[data-id="${saved.id}"]');
+    const text = card?.textContent ?? '';`;
+  await wait(
+    session,
+    `${label} return text.includes(${nickJson}) && text.includes('started');`,
+  );
   await run(
     session,
     `const { endCall } = await import('/chat.js');
-    endCall(app.replica, 'card-call', {
+    await endCall(app.replica, ${JSON.stringify(saved.id)}, {
       ended: Date.now(),
       peak: 2,
       names: ${nickJson},
     });
     return true;`,
   );
-  const quiet = `return !app.messageList.textContent.includes('in call');`;
-  await wait(session, quiet);
+  await wait(
+    session,
+    `${label} return text.includes(${nickJson}) && text.includes(' min · ');`,
+  );
 });

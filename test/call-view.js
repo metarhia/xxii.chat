@@ -2,7 +2,6 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
@@ -62,7 +61,7 @@ test('pre-join and the call view', { timeout: 180000 }, async (t) => {
   const wait = (session, body, timeoutMs = 15000) =>
     harness.wait(browser, session, body, timeoutMs);
   const ready =
-    'return app.connected === true && app.mesh.peers.has(app.peerId);';
+    'return app.connected === true && app.mesh.peers.has(app.deviceId);';
 
   const left = await openContext(browser);
   const right = await openContext(browser);
@@ -83,8 +82,7 @@ test('pre-join and the call view', { timeout: 180000 }, async (t) => {
   await wait(left.sessionId, ready);
   await wait(right.sessionId, ready);
 
-  const chat = crypto.randomUUID();
-  const chatJson = JSON.stringify(chat);
+  const chatJson = JSON.stringify('general');
   const escaped = await run(
     left.sessionId,
     `await app.startCall(${chatJson});
@@ -119,9 +117,13 @@ test('pre-join and the call view', { timeout: 180000 }, async (t) => {
     return app.callSession.endpoint;`,
   );
   assert.notEqual(leftEndpoint, rightEndpoint);
-  const join = 'document.querySelector("#prejoin [data-action=join]").click();';
-  await run(left.sessionId, join);
-  await run(right.sessionId, join);
+  const join = `const button = document.querySelector(
+    '#prejoin [data-action=join]:enabled');
+    if (!button) return false;
+    button.click();
+    return true;`;
+  await wait(left.sessionId, join);
+  await wait(right.sessionId, join);
   await awaitTile(browser, left.sessionId, rightEndpoint);
   await awaitTile(browser, right.sessionId, leftEndpoint);
 });

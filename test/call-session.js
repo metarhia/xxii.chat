@@ -562,6 +562,86 @@ test('a new offer replaces a connected answerer', async (t) => {
   assert.deepEqual(next.received, [offer]);
 });
 
+test('session publishes the routed roster in version order', async (t) => {
+  const { CallSession } = await load();
+  const api = createApi();
+  const links = createConnections([]);
+  const events = new Map();
+  api.call.on = (name, listener) => events.set(name, listener);
+  const call = 'room';
+  const ada = person('ada', 1);
+  const bob = person('bob', 2);
+  const session = new CallSession({
+    api,
+    call,
+    endpoint: 'ada',
+    ice,
+    connection: links.connection,
+    pagehide: false,
+  });
+  t.after(() => session.receive('ended', { call }));
+  const rosters = [];
+  session.on('roster', (state) => rosters.push(state));
+  const initial = stateOf(call, 1, [ada]);
+  const joined = stateOf(call, 2, [ada, bob]);
+  api.call.joinResult = { status: 'joined', state: initial };
+  await session.join({});
+  const remoteState = events.get('state');
+  remoteState(joined);
+  remoteState(initial);
+  remoteState(stateOf('different-room', 3, [ada]));
+  assert.deepEqual(rosters, [initial, joined]);
+});
+
+test('stage publishes late capture and honors mute', async () => {
+  const { CallStage } = await import('../application/static/stage.js');
+  const stage = new CallStage(null, { nick: () => 'Ada' });
+  const tracks = new Map();
+  const pending = Promise.withResolvers();
+  stage.session = {
+    phase: 'joining',
+    join: () => pending.promise,
+    setTrack: (slot, track) => tracks.set(slot, track),
+  };
+  stage.mode = 'prejoin';
+  stage.mount = (mode) => {
+    stage.mode = mode;
+  };
+  stage.updateServer = async () => {};
+  stage.media = {
+    micOn: false,
+    micTrack: null,
+    cameraOn: true,
+    cameraTrack: null,
+    resume() {},
+  };
+  const joining = stage.join();
+  assert.equal(tracks.size, 0);
+  const mic = { enabled: true };
+  stage.media.micTrack = mic;
+  stage.session.phase = 'joined';
+  pending.resolve({ status: 'joined' });
+  await joining;
+  assert.equal(tracks.get('mic'), mic);
+  assert.equal(mic.enabled, false);
+});
+
+test('a cancelled join discards its late roster', async () => {
+  const { CallSession } = await load();
+  const api = createApi();
+  const pending = Promise.withResolvers();
+  api.call.join = () => pending.promise;
+  const call = 'room';
+  const session = new CallSession({ api, call, endpoint: 'ada', ice });
+  session.on('roster', () => assert.fail('cancelled roster'));
+  const joining = session.join({});
+  await session.leave();
+  const state = stateOf(call, 1, [person('ada', 1)]);
+  pending.resolve({ status: 'joined', state });
+  assert.equal(await joining, null);
+  assert.equal(session.phase, 'idle');
+});
+
 test('stage restores retained receivers after partial resume', async (t) => {
   const { CallSession } = await load();
   const { CallStage } = await import('../application/static/stage.js');

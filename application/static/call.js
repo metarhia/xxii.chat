@@ -298,6 +298,7 @@ class CallSession extends Emitter {
   #version = -1;
   #state = null;
   #nick = '';
+  #joinAttempt = null;
   #links = new Map();
   #tracks = new Map();
   #token = '';
@@ -345,15 +346,21 @@ class CallSession extends Emitter {
     const given = input.token;
     if (typeof given === 'string' && given !== '') this.#token = given;
     const phase = this.phase;
+    const attempt = {};
+    this.#joinAttempt = attempt;
     this.#setPhase('joining');
     const payload = this.#joinPayload(input);
     try {
       const result = await this.api.call.join(payload);
+      if (this.#joinAttempt !== attempt) return null;
       return this.#joined(result);
     } catch (error) {
+      if (this.#joinAttempt !== attempt) return null;
       const kept = input.resume === true && RESUMABLE.includes(phase);
       this.#setPhase(kept ? phase : 'idle');
       throw error;
+    } finally {
+      if (this.#joinAttempt === attempt) this.#joinAttempt = null;
     }
   }
 
@@ -373,6 +380,7 @@ class CallSession extends Emitter {
   }
 
   async leave() {
+    this.#joinAttempt = null;
     this.#setPhase('leaving');
     this.#relay.close();
     this.#clearPlans();
@@ -569,7 +577,18 @@ class CallSession extends Emitter {
     const resume = input.resume;
     const host = input.host;
     const started = input.started;
-    return { call, endpoint, nick, token, resume, chat, host, started };
+    const handoff = input.handoff;
+    return {
+      call,
+      endpoint,
+      nick,
+      token,
+      resume,
+      chat,
+      host,
+      started,
+      handoff,
+    };
   }
 
   #joined(result) {
@@ -664,6 +683,7 @@ class CallSession extends Emitter {
       link.policy.refresh();
     }
     this.#dropMissing(state.participants);
+    guard(() => this.emit('roster', state), this);
     const local = participantOf(state.participants, this.endpoint);
     if (local) {
       guard(() => this.#openMissing(state, local), this);
@@ -882,6 +902,7 @@ class CallSession extends Emitter {
   }
 
   #shutdown() {
+    this.#joinAttempt = null;
     this.#clearPlans();
     this.#relay.close();
     this.#closeLinks();

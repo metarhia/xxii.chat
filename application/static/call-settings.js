@@ -1,8 +1,8 @@
 import { readJson, writeJson } from './view.js';
 import { flagOf } from './layout.js';
+import { itemOfSettings } from './personal-local.js';
 
 const SETTINGS_KEY = 'xxii:call-settings';
-const LEGACY_AUTO_LOWER_KEY = 'xxii:call-auto-lower';
 const TITLE_LIMIT = 48;
 const NOISE_LEVELS = ['standard', 'strong'];
 const TOAST_LIMIT = 8;
@@ -20,8 +20,6 @@ const DEFAULTS = {
   recordingLayout: 'speakers',
   recordingAudio: 'all',
   recordingQuality: '1080p30',
-  recordingTarget: 'browser',
-  recordingSegment: 10,
 };
 
 const OPTIONS = {
@@ -29,13 +27,7 @@ const OPTIONS = {
   recordingLayout: ['speaker', 'speakers', 'grid', 'pinned'],
   recordingAudio: ['all', 'onScreen', 'duck', 'custom'],
   recordingQuality: ['720p30', '1080p30', '1080p60'],
-  recordingTarget: ['browser', 'folder'],
-  recordingSegment: [5, 10, 15, 30],
 };
-
-const targetLabel = (target) =>
-  target === 'folder' ? 'Folder' : 'Browser storage';
-const segmentLabel = (minutes) => `${minutes} minutes`;
 
 const titleOf = (value) => {
   if (typeof value !== 'string') return '';
@@ -68,17 +60,21 @@ const readSettings = (storage) => {
   try {
     const saved = readJson(storage, SETTINGS_KEY);
     if (saved && typeof saved === 'object') return validateSettings(saved);
-    const legacy = storage.getItem(LEGACY_AUTO_LOWER_KEY);
-    const settings = { ...DEFAULTS };
-    if (legacy === 'off' || legacy === 'on') {
-      settings.autoLower = legacy === 'on';
-      writeSettings(storage, settings);
-    }
-    return settings;
+    return { ...DEFAULTS };
   } catch {
     return { ...DEFAULTS };
   }
 };
+
+const backendOf = (storage) => ({
+  keys: [SETTINGS_KEY],
+  items: () => [itemOfSettings('call-settings', readSettings(storage))],
+  act: (id, action, ops) => {
+    const merged = { ...readSettings(storage) };
+    for (const { fields } of ops) Object.assign(merged, fields);
+    writeSettings(storage, merged);
+  },
+});
 
 const nameOf = (nick) => (typeof nick === 'string' && nick ? nick : 'guest');
 
@@ -111,9 +107,9 @@ const toastText = (toast) => {
 
 const showsToast = (count) => count <= TOAST_LIMIT;
 
-export { SETTINGS_KEY, LEGACY_AUTO_LOWER_KEY, OPTIONS, DEFAULTS };
+export { SETTINGS_KEY, OPTIONS, DEFAULTS };
 export { TOAST_SHOW_MS };
 export { validateSettings, readSettings, writeSettings };
+export { backendOf };
 export { createToast, addToast, toastText, showsToast };
-export { targetLabel, segmentLabel };
 export { TITLE_LIMIT, titleOf };
