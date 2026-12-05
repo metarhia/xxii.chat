@@ -1,28 +1,14 @@
-import { META_FILE, readMeta, recordingsOf } from './recording-files.js';
+import { listRecordings } from './recording-client.js';
+import { isExternalRecording } from './recording-files.js';
 import { plural } from './view.js';
 
 const isFinished = (meta) =>
-  meta?.state === 'done' || meta?.state === 'interrupted';
+  !isExternalRecording(meta) &&
+  (meta?.state === 'done' || meta?.state === 'interrupted');
 
-const idOf = async (directory) => {
-  if (directory.kind !== 'directory') return '';
-  try {
-    const handle = await directory.getFileHandle(META_FILE);
-    return isFinished(await readMeta(handle)) ? directory.name : '';
-  } catch {
-    return '';
-  }
-};
-
-const localIdsOf = async (storage) => {
-  if (typeof storage?.getDirectory !== 'function') return new Set();
-  const recordings = await recordingsOf(storage);
-  if (!recordings) return new Set();
-  const reads = [];
-  for await (const directory of recordings.values()) {
-    reads.push(idOf(directory));
-  }
-  return new Set((await Promise.all(reads)).filter(Boolean));
+const localIdsOf = async () => {
+  const entries = await listRecordings();
+  return new Set(entries.filter(isFinished).map(({ id }) => id));
 };
 
 const sameIds = (first, second) =>

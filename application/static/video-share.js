@@ -6,24 +6,50 @@ import {
   shareUrlOf,
 } from './video-pieces.js';
 import { VideoSwarm } from './video-swarm.js';
+import { MAX_POSTER } from './video-metadata.js';
+import { sha256Hex } from './hash.js';
+import { PREFERENCES_RESET, captureLocalPreferences } from './preferences.js';
 
 const KEY_PREFIX = 'xxii:video-share:';
 
-const savedRoom = (key, id) => {
+const savedRoom = (storage, key, id) => {
   let previous;
   try {
-    previous = readShare(localStorage.getItem(KEY_PREFIX + key) ?? '');
+    previous = readShare(storage.getItem(KEY_PREFIX + key) ?? '');
   } catch {
     return newRoom();
   }
   if (previous?.id === id) return previous.room;
   const room = newRoom();
   try {
-    localStorage.setItem(KEY_PREFIX + key, `#${room}.${id}`);
+    storage.setItem(KEY_PREFIX + key, `#${room}.${id}`);
   } catch {
     return room;
   }
   return room;
+};
+
+const describeShare = async (options, progress, signal) => {
+  const { source, poster, name, mime, details } = options;
+  const file = await source(signal);
+  const image = await poster?.(signal);
+  let descriptor = details?.poster;
+  if (!descriptor && image?.size >= 3 && image.size <= MAX_POSTER) {
+    descriptor = {
+      size: image.size,
+      checksum: await sha256Hex(await image.arrayBuffer()),
+    };
+  }
+  const metadata = descriptor ? { ...details, poster: descriptor } : details;
+  const video = await describeVideo(
+    file,
+    name,
+    mime,
+    progress,
+    signal,
+    metadata,
+  );
+  return { ...video, source: file, poster: image };
 };
 
 class VideoShares {
@@ -32,12 +58,15 @@ class VideoShares {
     this.seeds = new Map();
     this.published = new Map();
     this.dialog = null;
-    window.addEventListener('pagehide', () => {
+    const stop = () => {
+      this.dialog?.close();
       for (const seed of this.seeds.values()) seed.close();
       this.seeds.clear();
       for (const { seed } of this.published.values()) seed.close();
       this.published.clear();
-    });
+    };
+    window.addEventListener('pagehide', stop);
+    window.addEventListener(PREFERENCES_RESET, stop);
   }
 
   get active() {
@@ -61,37 +90,37 @@ class VideoShares {
     this.published.delete(token);
   }
 
-  async publish({ key, name, mime, source, details, url }) {
+  async publish(options) {
+    const { key, url } = options;
+    const { storage, active: isCurrent } = captureLocalPreferences();
     const signal = new AbortController().signal;
-    const file = await source(signal);
-    const { id, manifest } = await describeVideo(
-      file,
-      name,
-      mime,
-      () => {},
-      signal,
-      details,
-    );
+    const video = await describeShare(options, () => {}, signal);
+    const { id, manifest } = video;
+    if (!isCurrent()) throw new Error('The sharing account changed.');
     const expected = url ? readShare(new URL(url).hash) : null;
     if (expected && expected.id !== id) {
       throw new Error(
         'The source changed. Publish it again to create a new link.',
       );
     }
-    const room = expected?.room ?? savedRoom(`published:${key}/${id}`, id);
+    const room =
+      expected?.room ?? savedRoom(storage, `published:${key}/${id}`, id);
     const token = `${room}.${id}`;
+    const result = { url: shareUrlOf(room, id), details: manifest.details };
     const active = this.published.get(token);
     if (active) {
       await active.ready;
-      return shareUrlOf(room, id);
+      if (!isCurrent()) throw new Error('The sharing account changed.');
+      return result;
     }
-    const seed = new VideoSwarm({ id, room, manifest, source: file });
+    const seed = new VideoSwarm({ room, ...video });
     const ready = seed.start();
     const session = { seed, ready };
     this.published.set(token, session);
     try {
       await ready;
-      return shareUrlOf(room, id);
+      if (!isCurrent()) throw new Error('The sharing account changed.');
+      return result;
     } catch (error) {
       if (this.published.get(token) === session) this.published.delete(token);
       seed.close();
@@ -99,8 +128,10 @@ class VideoShares {
     }
   }
 
-  async open({ key, name, mime, source, details: metadata }) {
+  async open(options) {
+    const { key } = options;
     if (this.dialog) return;
+    const { storage, active: isCurrent } = captureLocalPreferences();
     const view = document.createElement('xxii-video-share');
     const control = new AbortController();
     const { signal } = control;
@@ -130,23 +161,21 @@ class VideoShares {
     const active = this.seeds.get(key);
     if (active) return void show(active);
     try {
-      const file = await source(signal);
-      const { id, manifest } = await describeVideo(
-        file,
-        name,
-        mime,
+      const video = await describeShare(
+        options,
         (value) => {
           view.progress = value;
         },
         signal,
-        metadata,
       );
-      const room = savedRoom(key, id);
-      seed = new VideoSwarm({ id, room, manifest, source: file });
+      if (!isCurrent()) throw new Error('The sharing account changed.');
+      const room = savedRoom(storage, key, video.id);
+      seed = new VideoSwarm({ room, ...video });
       const stopPending = () => seed.close();
       signal.addEventListener('abort', stopPending, { once: true });
       await seed.start();
       signal.throwIfAborted();
+      if (!isCurrent()) throw new Error('The sharing account changed.');
       signal.removeEventListener('abort', stopPending);
       this.seeds.set(key, seed);
       show(seed);

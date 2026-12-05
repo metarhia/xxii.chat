@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
+const { fixture: capture } = require('./recording-edit-fixture.js');
 
 const {
   ORIGIN,
@@ -16,41 +17,40 @@ const {
 const ROW = '.recordings-list .recording-item';
 
 const library = (ids) => `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings', {
-    create: true,
-  });
-  const write = async (dir, name, contents) => {
-    const handle = await dir.getFileHandle(name, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(contents);
-    await writable.close();
-  };
+  const { RecordingWriter } = await import('/recorder.js');
+  const capture = ${capture.toString()};
+  const mime = 'video/webm;codecs=vp8';
+  const program = await capture(mime, true);
+  const writer = new RecordingWriter();
   let day = 1;
-  for (const id of ${JSON.stringify(ids)}) {
-    const dir = await recordings.getDirectoryHandle(id, { create: true });
-    const meta = {
-      state: 'done', title: 'Recording ' + id, chatName: '!general',
-      started: Date.now() - 86400000 * day++, duration: 60000, size: 3,
-      extension: 'webm',
-    };
-    await write(dir, 'meta.json', JSON.stringify(meta));
-    await write(dir, 'program.webm', Uint8Array.of(1, 2, 3));
+  try {
+    for (const id of ${JSON.stringify(ids)}) {
+      const started = Date.now() - 86400000 * day++;
+      await writer.open(id, {
+        title: 'Recording ' + id, chatName: '!general', started,
+        extension: 'webm', mime, imported: true,
+      });
+      await writer.write(id, program, 60000);
+      await writer.close(id, 60000);
+    }
+  } finally {
+    writer.stop();
   }
-  return true;
+  const prefix = new Uint8Array(await program.slice(0, 8).arrayBuffer());
+  return { size: program.size, prefix: [...prefix] };
 `;
 
 const records = `
   const { startCall, endCall, startRecording } = await import('/chat.js');
   const now = Date.now();
-  const mine = app.peerId;
+  const mine = app.userId;
   const calls = ['one', 'two', 'three'];
   for (const [index, id] of calls.entries()) {
-    startCall(app.replica, {
+    await startCall(app.replica, {
       id: 'call-' + id, chat: 'general', host: mine, nick: 'alex',
       timestamp: now - 600000 + index * 1000,
     });
-    endCall(app.replica, 'call-' + id, {
+    await endCall(app.replica, 'call-' + id, {
       ended: now - 300000 + index * 1000, peak: 2, names: 'alex, sam',
     });
   }
@@ -58,17 +58,29 @@ const records = `
     ['solo', 'call-one', mine, 'alex'],
     ['pair-a', 'call-two', mine, 'alex'],
     ['pair-b', 'call-two', mine, 'alex'],
-    ['stranger', 'call-three', 'other-peer', 'sam'],
     ['deleted', 'call-three', mine, 'alex'],
   ];
   for (const [index, [id, call, author, nick]] of recorded.entries()) {
-    startRecording(app.replica, {
+    await startRecording(app.replica, {
       id, chat: 'general', call, author, nick,
       timestamp: now - 590000 + index * 1000,
       stopped: now - 400000 + index * 1000,
     });
   }
+  await app.replica.flush();
   return true;
+`;
+
+const stranger = `
+  const { startRecording } = await import('/chat.js');
+  app.syncUsername('sam');
+  const now = Date.now();
+  await startRecording(app.replica, {
+    id: 'stranger', chat: 'general', call: 'call-three', author: app.userId,
+    nick: 'sam', timestamp: now - 587000, stopped: now - 397000,
+  });
+  await app.replica.flush();
+  return app.userId;
 `;
 
 const links = `
@@ -101,7 +113,7 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
     mobile: false,
   };
   await browser.request('Emulation.setDeviceMetricsOverride', size, session);
-  const init = { source: 'localStorage.setItem("xxii:nick", "alex");' };
+  const init = { source: 'globalThis.__xxiiTestNick = "alex";' };
   await browser.request('Page.addScriptToEvaluateOnNewDocument', init, session);
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, session);
   await harness.wait(browser, session, READY, 30000);
@@ -115,6 +127,13 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
 
   await run(`app.selectChat('general'); return true;`);
   await run(records);
+  const guest = await harness.openPerson(t, browser);
+  const author = await harness.run(browser, guest, stranger);
+  await browser.request('Page.bringToFront', {}, session);
+  const owner = await run(`await app.replica.flush(); return app.userId;`);
+  assert.notEqual(author, owner);
+  await wait(`return app.replica.get('stranger')?.author ===
+    ${JSON.stringify(author)};`);
   await wait(`return app.messageList.querySelectorAll('.call-card').length
     >= 8;`);
 
@@ -131,7 +150,7 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
     });
   });
 
-  await run(library(['solo', 'pair-a', 'pair-b']));
+  const program = await run(library(['solo', 'pair-a', 'pair-b']));
   await run(`app.refreshRecordings(); return true;`);
 
   await t.test('notices and pills link to local recordings only', async () => {
@@ -175,15 +194,25 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
       app.recordings.selected === 'solo';`);
     const state = await run(`
       const player = document.querySelector('#recordings-view video');
+      const response = await fetch(player.src, {
+        headers: { Range: 'bytes=0-7' },
+      });
+      const bytes = await response.arrayBuffer();
       return {
         shown: !player.classList.contains('hidden'),
         src: player.getAttribute('src'),
+        range: response.headers.get('Content-Range'),
+        status: response.status,
+        prefix: [...new Uint8Array(bytes)],
         linked: Array.from(document.querySelectorAll(
           '${ROW}.linked'), (row) => row.dataset.id),
       };
     `);
     assert.equal(state.shown, true);
     assert.equal(state.src, '/recordings/solo/program.webm');
+    assert.equal(state.status, 206);
+    assert.equal(state.range, `bytes 0-7/${program.size}`);
+    assert.deepEqual(state.prefix, program.prefix);
     assert.deepEqual(state.linked, ['solo']);
     await closeLibrary();
   });
@@ -230,13 +259,13 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
   );
 
   await t.test('deleting a recording removes its link', async () => {
-    await run(`
-      const root = await navigator.storage.getDirectory();
-      const recordings = await root.getDirectoryHandle('recordings');
-      await recordings.removeEntry('pair-b', { recursive: true });
+    const removed = await run(`
+      const { recordingApi } = await import('/recording-client.js');
+      const removed = await recordingApi().remove({ recording: 'pair-b' });
       app.refreshRecordings();
-      return true;
+      return removed;
     `);
+    assert.equal(removed, true);
     await wait(`return app.messageList.querySelectorAll(
       '[data-action="watch-recording"]').length === 4;`);
     const texts = await run(links);

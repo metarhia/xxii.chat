@@ -26,6 +26,12 @@
     const person = (clients, peer) => {
       const client = createClient();
       clients.push(client);
+      const auth = domain.auth.stateOf(client);
+      domain.auth.attach(client, auth, {
+        userId: peer,
+        deviceId: peer,
+        perms: ['send-message', 'receive-call'],
+      });
       domain.presence.announce(client, { peer, nick: peer });
       return client;
     };

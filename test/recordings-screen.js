@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
+const { fixture: capture } = require('./recording-edit-fixture.js');
 
 const {
   ORIGIN,
@@ -19,16 +20,12 @@ const MENU = '.call-bar-menu';
 const PANEL = '[data-panel="capture"].panel-body';
 
 const fixture = `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings', {
-    create: true,
-  });
-  const write = async (dir, name, contents) => {
-    const handle = await dir.getFileHandle(name, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(contents);
-    await writable.close();
-  };
+  const { RecordingWriter } = await import('/recorder.js');
+  const { titleOf } = await import('/recording-files.js');
+  const capture = ${capture.toString()};
+  const mime = 'video/webm;codecs=vp8';
+  const program = await capture(mime, true);
+  const writer = new RecordingWriter();
   const canvas = document.createElement('canvas');
   canvas.width = 320;
   canvas.height = 180;
@@ -39,34 +36,30 @@ const fixture = `
     canvas.toBlob(resolve, 'image/jpeg');
   });
   const variants = [
-    ['first', 'done', 'Team sync', '!general', 754000, 48200000],
+    ['first', 'done', 'Team sync', '!general', 754000],
     ['second', 'done', 'Interview with a long recording title', '@sam',
-      3725000, 910000000],
-    ['third', 'interrupted', '', '!design', 61000, 3100000],
-    ['fourth', 'done', null, '!design', 5400000, 1500000000],
+      3725000],
+    ['third', 'interrupted', '', '!design', 61000],
+    ['fourth', 'done', null, '!design', 5400000],
   ];
   let day = 20;
-  const { titleOf } = await import('/recording-files.js');
-  for (const [id, state, name, chat, duration, size] of variants) {
-    const dir = await recordings.getDirectoryHandle(id, { create: true });
+  const entries = [];
+  for (const [id, state, name, chat, duration] of variants) {
     const year = new Date().getFullYear() - 1;
     const started = new Date(year, 10, day--, 14, 5).getTime();
     const title = name ?? titleOf(chat, started);
-    const meta = {
-      state, title, chatName: chat, started, duration, size,
-      extension: 'webm',
-    };
-    if (id === 'fourth') {
-      meta.folder = 'picked';
-      meta.segments = [1, 2, 3].map((n) => ({
-        name: 'part 0' + n + '.webm', size: 1000, duration: 1000,
-      }));
-    }
-    await write(dir, 'meta.json', JSON.stringify(meta));
-    await write(dir, 'program.webm', Uint8Array.of(1, 2, 3));
-    if (id !== 'third') await write(dir, 'poster.jpg', poster);
+    await writer.open(id, {
+      title, chatName: chat, started, extension: 'webm', mime, imported: true,
+    });
+    await writer.write(id, program, duration);
+    if (id !== 'third') await writer.poster(id, poster);
+    const entry = state === 'interrupted'
+      ? await writer.abort(id, duration)
+      : await writer.close(id, duration);
+    entries.push([entry.id, entry.state, entry.size]);
   }
-  return true;
+  writer.stop();
+  return { entries, size: program.size };
 `;
 
 const YEAR = new Date().getFullYear() - 1;
@@ -94,6 +87,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       'Target.attachToTarget',
       attach,
     );
+    await browser.request('Runtime.enable', {}, sessionId);
+    await browser.request('Page.enable', {}, sessionId);
     await browser.request('Page.bringToFront', {}, sessionId);
     const size = phone
       ? { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
@@ -103,13 +98,15 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       size,
       sessionId,
     );
-    const init = { source: 'localStorage.setItem("xxii:nick", "alex");' };
+    const init = { source: 'globalThis.__xxiiTestNick = "alex";' };
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',
       init,
       sessionId,
     );
     await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
+    await harness.waitHref(browser, sessionId, ORIGIN);
+    await harness.untilLoaded(browser, sessionId);
     await harness.wait(browser, sessionId, READY, 30000);
     return sessionId;
   };
@@ -135,7 +132,15 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
 
   const first = await open();
   await run(first, `app.selectChat('general'); return true;`);
-  await run(first, fixture);
+  const { entries, size } = await run(first, fixture);
+  assert.ok(size > 1024 && size < 1024 ** 2);
+  assert.deepEqual(entries, [
+    ['first', 'done', size],
+    ['second', 'done', size],
+    ['third', 'interrupted', size],
+    ['fourth', 'done', size],
+  ]);
+  const sizeLabel = `${Math.round(size / 1024)} KB`;
 
   await t.test('the screen reconnects with stable controls', async () => {
     const result = await run(
@@ -180,7 +185,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       first,
       `return app.recordingsView.isOpen &&
       app.app.dataset.view === 'recordings' &&
-      document.querySelectorAll('${ROW}').length >= 4;`,
+      document.querySelectorAll('${ROW}').length >= 4 &&
+      document.querySelector('${ROW} img')?.naturalWidth > 0;`,
     );
     assert.equal(await run(first, visible('#recordings-view')), true);
     assert.equal(await run(first, visible('#chat-view')), false);
@@ -239,7 +245,6 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
           topLeft: state.hidden || (box.left - poster.left < 12 &&
             box.top - poster.top < 12),
           tip: state.title,
-          folder: !row.querySelector('.recording-folder').hidden,
           note: row.querySelector('.recording-note'),
           select: row.querySelector('select'),
           text: row.textContent,
@@ -248,16 +253,21 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       );
       const byId = Object.fromEntries(cards.map((card) => [card.id, card]));
       assert.equal(byId.first.title, 'Team sync');
-      assert.equal(byId.first.meta, `!general · Nov 20 ${YEAR} · 46.0 MB`);
+      assert.equal(byId.first.meta, `!general · Nov 20 ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.first.duration, '12:34');
       assert.equal(byId.second.title, 'Interview with a long recording title');
-      assert.equal(byId.second.meta, `@sam · Nov 19 ${YEAR} · 867.8 MB`);
+      assert.equal(byId.second.meta, `@sam · Nov 19 ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.second.duration, '1:02:05');
       assert.equal(byId.third.title, '!design');
-      assert.equal(byId.third.meta, `Nov 18 ${YEAR} · 3.0 MB`);
+      assert.equal(byId.third.meta, `Nov 18 ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.fourth.title, '!design');
-      assert.equal(byId.fourth.meta, `Nov 17 ${YEAR} · 1.4 GB`);
-      assert.equal(byId.fourth.folder, true);
+      assert.equal(byId.fourth.meta, `Nov 17 ${YEAR} · ${sizeLabel}`);
+      const largeSize = await run(
+        first,
+        `const { sizeText } = await import('/recording-files.js');
+        return [sizeText(48200000), sizeText(1500000000)];`,
+      );
+      assert.deepEqual(largeSize, ['46.0 MB', '1.4 GB']);
       for (const card of cards) {
         assert.equal(card.bottomRight, true, card.id);
         assert.equal(card.topLeft, true, card.id);
@@ -334,66 +344,6 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     },
   );
 
-  await t.test(
-    'the menu lists parts and a radio switches the part',
-    async () => {
-      const row = `${ROW}[data-id=fourth]`;
-      await click(first, `${row} .recording-more`);
-      await wait(
-        first,
-        `return !!document.querySelector('.recording-menu .menu-item');`,
-      );
-      assert.deepEqual(await run(first, MENU_LABELS), [
-        'Play',
-        'Edit',
-        'Share video',
-        'Publish to chat or feed…',
-        'Properties',
-        'Attach to chat',
-        'Download',
-        'Save as…',
-        'Rename',
-        'Delete',
-        'Part 1',
-        'Part 2',
-        'Part 3',
-      ]);
-      const radios = `Array.from(document.querySelectorAll(
-      '.recording-menu [role=menuitemradio]'))`;
-      assert.deepEqual(
-        await run(
-          first,
-          `return ${radios}.map((item) => item.getAttribute('aria-checked'));`,
-        ),
-        ['true', 'false', 'false'],
-      );
-      await run(first, `${radios}[2].click(); return true;`);
-      await wait(first, `return app.recordings.parts.get('fourth') === 2;`);
-      assert.equal(
-        await run(
-          first,
-          `const cards = app.recordings.cards;
-        const entry = cards.get(document.querySelector('${row}')).entry;
-        return app.recordings.partOf(entry).name;`,
-        ),
-        'part 03.webm',
-      );
-      await click(first, `${row} .recording-more`);
-      await wait(
-        first,
-        `return !!document.querySelector('.recording-menu .menu-item');`,
-      );
-      assert.deepEqual(
-        await run(
-          first,
-          `return ${radios}.map((item) => item.getAttribute('aria-checked'));`,
-        ),
-        ['false', 'false', 'true'],
-      );
-      await press(first, 'Escape');
-    },
-  );
-
   await t.test('a poster click or Enter plays the recording', async () => {
     const real = async (selector, type) => {
       const point = await run(
@@ -430,7 +380,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       first,
       `return app.recordings.selected === 'first' &&
       new URL(app.recordings.player.src).pathname ===
-      '/recordings/first/program.webm';`,
+      '/recordings/first/program.webm' &&
+      app.recordings.player.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;`,
     );
     await run(
       first,
@@ -656,7 +607,6 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
 
   await t.test('on a phone Back closes the screen', async () => {
     const phone = await open(true);
-    await run(phone, fixture);
     await click(phone, '#menu-btn');
     await wait(phone, `return app.layers.includes('sidebar');`);
     await click(phone, '#recordings-btn');

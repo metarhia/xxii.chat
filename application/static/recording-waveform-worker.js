@@ -1,6 +1,7 @@
 import { audioReader } from './recording-audio-reader.js';
 import { mp4AudioOf } from './recording-mp4-audio.js';
 import { webmAudioOf } from './recording-webm-audio.js';
+import { recordingSource } from './recording-client.js';
 
 const WINDOW_MS = 50;
 const RESULT_BATCH = 1024;
@@ -157,7 +158,8 @@ const waveformOf = (duration, edit, publish) => {
   };
 };
 
-const analyze = async ({ file, duration }) => {
+const analyze = async ({ file: blob, recording, duration }) => {
+  const file = recording ? recordingSource(recording) : blob;
   const read = audioReader(file);
   const head = await read(0, Math.min(4, file.size));
   const webm =

@@ -14,8 +14,9 @@ const openTab = async (browser) => {
   await browser.request('Page.bringToFront', {}, sessionId);
   const run = (body) => harness.run(browser, sessionId, body);
   const wait = (body) => harness.wait(browser, sessionId, body);
-  await wait('return app.recordings && navigator.serviceWorker.controller;');
-  return { sessionId, run, wait };
+  await wait(`return app.recordings && app.userId &&
+    app.api?.recordingstore && navigator.serviceWorker.controller;`);
+  return { targetId, sessionId, run, wait };
 };
 
 const open = async (t) => {
@@ -88,6 +89,20 @@ const fixture = async (mime, silent = false, pause = false) => {
   for (const track of stream.getTracks()) track.stop();
   await audio?.close();
   return new Blob(chunks, { type: mime });
+};
+
+const loadRecording = async (recording) => {
+  const { recordingApi } = await import('/recording-client.js');
+  const meta = await recordingApi().meta({ recording });
+  if (!meta) throw new Error('Recording metadata is unavailable');
+  const name = 'program.' + meta.extension;
+  const response = await fetch('/recordings/' + recording + '/' + name);
+  if (!response.ok) throw new Error('Recording HTTP download failed');
+  const file = new File([await response.blob()], name, {
+    type: meta.mime,
+    lastModified: meta.stopped,
+  });
+  return { file, meta };
 };
 
 const toneDetector = (audio, video) => {
@@ -253,4 +268,12 @@ const assertMedia = (t, result, duration, seams, silent = false) => {
   t.diagnostic(JSON.stringify({ duration: result.duration, errors }));
 };
 
-module.exports = { open, openTab, fixture, inspect, toneDetector, assertMedia };
+module.exports = {
+  open,
+  openTab,
+  fixture,
+  loadRecording,
+  inspect,
+  toneDetector,
+  assertMedia,
+};

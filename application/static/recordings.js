@@ -1,15 +1,17 @@
-import { META_FILE, POSTER_FILE, TYPES, typeOf } from './recording-files.js';
-import { programFileOf, recordingUrlOf, routeOf } from './recording-files.js';
+import { POSTER_FILE, TYPES, typeOf } from './recording-files.js';
+import { programFileOf, recordingUrlOf } from './recording-files.js';
 import { dateText, isDated, titleOf } from './recording-files.js';
 import { timeText, sizeText } from './recording-files.js';
-import { isFolderRecording, readMeta } from './recording-files.js';
-import { recordingsOf } from './recording-files.js';
-import { isPendingEdit, recordingLockOf } from './recording-files.js';
+import { isExternalRecording } from './recording-files.js';
+import { recordingLockOf } from './recording-files.js';
+import {
+  listRecordings,
+  recordingApi,
+  recordingSource,
+} from './recording-client.js';
 import { exportNameOf, downloadUrlOf, exportFile } from './recording-export.js';
-import { pickExportFile, exportToFolder } from './recording-export.js';
+import { pickExportFile } from './recording-export.js';
 import { mediaNameOf } from './recording-export.js';
-import { canPickFolder, folderHandle } from './recording-folder.js';
-import { folderRecord, folderPermission } from './recording-folder.js';
 import { trimmedOf } from './view.js';
 import { createIcon } from './icons.js';
 import { Menu } from './overlays.js';
@@ -17,9 +19,11 @@ import { RecordingWriter } from './recorder.js';
 import { RecordingEditor } from './recording-editor.js';
 import { importVideo, videoProperties } from './video-library.js';
 import { VideoShares } from './video-share.js';
-import { publishDetails } from './video-metadata.js';
-import { readMap, writeMap } from './view.js';
+import { MAX_POSTER, publishDetails } from './video-metadata.js';
+import { readJson, writeJson } from './view.js';
+import { captureLocalPreferences, preferences } from './preferences.js';
 import { estimate, usageText } from './storage-usage.js';
+import { remoteRecordingOf, remoteLabelOf } from './file-client.js';
 import './recordings-library.js';
 
 const CARD_ACTIONS = {
@@ -35,10 +39,8 @@ const CARD_ACTIONS = {
     card.row.querySelector('.recording-download').click();
   },
   'save-as': (list, card) => card.exports.saveAs.run(),
-  'save-folder': (list, card) => card.exports.saveFolder.run(),
   rename: (list, card) => list.openRename(card),
   delete: (list, card) => list.deleteEntry(card.entry),
-  part: (list, card, item) => list.selectPart(card, item.index),
 };
 const BADGES = {
   recording: 'recording',
@@ -46,17 +48,17 @@ const BADGES = {
   interrupted: 'interrupted',
 };
 const UNEXPECTED_END = 'Recording ended unexpectedly';
-const LOST_PART = `${UNEXPECTED_END}. The last part was lost.`;
 const STORAGE_UNAVAILABLE = 'Browser storage estimate unavailable';
 const REPAIR_CHANNEL = 'xxii-recording-repair';
-const DOWNLOAD_URL_MS = 30000;
-const PUBLICATIONS = 'xxii:published-recordings';
+const PUBLICATIONS = 'xxii:published-recordings:';
 
-const posterData = async (dir, id) => {
+const publicationOf = (id) => readJson(preferences, PUBLICATIONS + id);
+
+const sharePoster = async (id, signal) => {
   try {
-    const entry = await dir.getDirectoryHandle(id);
-    const handle = await entry.getFileHandle(POSTER_FILE);
-    const bitmap = await createImageBitmap(await handle.getFile());
+    const response = await fetch(recordingUrlOf(id, POSTER_FILE), { signal });
+    if (!response.ok) return null;
+    const bitmap = await createImageBitmap(await response.blob());
     try {
       const canvas = document.createElement('canvas');
       const factor = Math.min(1, 224 / Math.max(bitmap.width, bitmap.height));
@@ -65,13 +67,16 @@ const posterData = async (dir, id) => {
       canvas
         .getContext('2d')
         .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const image = canvas.toDataURL('image/jpeg', 0.65);
-      return image.length <= 24000 ? image : '';
+      const image = await new Promise((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.65),
+      );
+      return image && image.size <= MAX_POSTER ? image : null;
     } finally {
       bitmap.close();
     }
   } catch {
-    return '';
+    signal.throwIfAborted();
+    return null;
   }
 };
 
@@ -81,7 +86,7 @@ const sortRecordings = (entries) =>
   entries.toSorted((left, right) => startedOf(right) - startedOf(left));
 
 const labelsOf = (meta, now = Date.now()) => {
-  const { duration, size, started, folder } = meta;
+  const { duration, size, started } = meta;
   const state = trimmedOf(meta.state);
   const hasDate = isDated(started);
   const chat = trimmedOf(meta.chatName) || trimmedOf(meta.chat) || 'No chat';
@@ -103,100 +108,27 @@ const labelsOf = (meta, now = Date.now()) => {
     size: sizeLabel,
     meta: parts.join(' · '),
     badge: Object.hasOwn(BADGES, state) ? BADGES[state] : '',
-    folder: trimmedOf(folder),
   };
 };
 
-const storageText = (capacity, onDisk = 0) => {
-  const text =
-    capacity && Number.isFinite(capacity.usage)
-      ? usageText({ total: capacity.usage, quota: capacity.quota ?? 0 })
-      : STORAGE_UNAVAILABLE;
-  return onDisk > 0 ? `${text} · ${sizeText(onDisk)} on disk` : text;
-};
+const storageText = (capacity) =>
+  capacity && Number.isFinite(capacity.usage)
+    ? usageText({ total: capacity.usage, quota: capacity.quota ?? 0 })
+    : STORAGE_UNAVAILABLE;
 
 const canChange = (meta) =>
-  meta?.state === 'done' || meta?.state === 'interrupted';
+  !isExternalRecording(meta) &&
+  (meta?.state === 'done' || meta?.state === 'interrupted');
 
-const missingPart = (entry) =>
-  entry.external
-    ? 'The linked video is missing.'
-    : `Part not found in ${entry.folder}.`;
+const removable = async () => (await listRecordings()).filter(canChange);
 
-const partFileOf = async (entry, part, isCurrent) => {
-  const folder = await folderHandle(undefined, entry.id);
-  if (!isCurrent()) return null;
-  if (!folder) throw new Error(missingPart(entry));
-  const permission = await folderPermission(folder, 'read', isCurrent);
-  if (!isCurrent()) return null;
-  if (permission !== 'granted') {
-    if (entry.external) throw new Error('Allow access to the linked video.');
-    throw new Error(`Allow access to ${entry.folder} to open this part.`);
-  }
-  try {
-    const handle = entry.external
-      ? folder
-      : await folder.getFileHandle(part.name);
-    const file = await handle.getFile();
-    if (entry.external) {
-      const { size, lastModified } = entry.segments[0];
-      if (file.size !== size || file.lastModified !== lastModified) {
-        throw new Error('This file changed on disk. Link it again.');
-      }
-    }
-    return file;
-  } catch (error) {
-    if (error.name === 'NotFoundError' || error.name === 'TypeMismatchError') {
-      throw new Error(missingPart(entry));
-    }
-    throw error;
-  }
-};
-
-const downloadPart = (file, name) => {
-  const url = URL.createObjectURL(file);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_MS);
-};
-
-const readEntry = async (directory) => {
-  const id = directory.name;
-  if (!routeOf(recordingUrlOf(id, META_FILE))) return null;
-  try {
-    const handle = await directory.getFileHandle(META_FILE);
-    const meta = await readMeta(handle);
-    if (typeof meta?.state !== 'string' || isPendingEdit(id, meta)) return null;
-    const poster = await directory.getFileHandle(POSTER_FILE).catch(() => null);
-    const posterUrl = poster ? recordingUrlOf(id, POSTER_FILE) : '';
-    return { ...meta, id, posterUrl };
-  } catch {
-    return null;
-  }
-};
-
-const entriesOf = async (recordings) => {
-  if (!recordings) return [];
-  const reads = [];
-  for await (const directory of recordings.values()) {
-    if (directory.kind === 'directory') reads.push(readEntry(directory));
-  }
-  const entries = await Promise.all(reads);
-  return sortRecordings(entries.filter(Boolean));
-};
-
-const removableOf = async (storage) => {
-  const recordings = await recordingsOf(storage);
-  const entries = await entriesOf(recordings);
-  return { recordings, entries: entries.filter(canChange) };
-};
-
-const countRecordings = async (storage) => {
-  if (typeof storage?.getDirectory !== 'function') return 0;
-  const { entries } = await removableOf(storage);
-  return entries.length;
+const measureRecordings = async () => {
+  const entries = await removable();
+  const bytes = entries.reduce(
+    (total, { size }) => total + (Number.isFinite(size) && size > 0 ? size : 0),
+    0,
+  );
+  return { count: entries.length, bytes };
 };
 
 const withRecording = (id, options, run) => {
@@ -211,45 +143,33 @@ const withRecording = (id, options, run) => {
   );
 };
 
-const removeRecording = async (recordings, entry) => {
-  try {
-    return await withRecording(entry.id, {}, async (lock) => {
-      if (!lock) return false;
-      await recordings.removeEntry(entry.id, { recursive: true });
-      if (isFolderRecording(entry)) {
-        await folderHandle(null, entry.id).catch(() => {});
-      }
-      return true;
-    });
-  } catch {
-    return false;
-  }
-};
-
-const removeRecordings = async (storage) => {
-  const { recordings, entries } = await removableOf(storage);
+const removeRecordings = async () => {
+  const entries = await removable();
   let removed = 0;
-  for (const entry of entries) {
-    if (await removeRecording(recordings, entry)) removed++;
+  for (const { id: recording } of entries) {
+    if (
+      await recordingApi()
+        .remove({ recording })
+        .catch(() => false)
+    ) {
+      removed++;
+    }
   }
   return { removed, failed: entries.length - removed };
 };
 
-const noteOf = (isFolder) => (isFolder ? LOST_PART : UNEXPECTED_END);
-
 const modelOf = (card) => {
   const { entry, labels } = card;
   const isInterrupted = entry.state === 'interrupted';
-  const isFolder = isFolderRecording(entry);
   return {
     id: entry.id,
     title: labels.title,
     meta: labels.meta,
-    folder: labels.folder,
+    source: entry.remote ? remoteLabelOf(entry.remote) : '',
     duration: labels.duration,
     showDuration: Number.isFinite(entry.duration),
     badge: labels.badge,
-    badgeTitle: isInterrupted ? noteOf(isFolder) : '',
+    badgeTitle: isInterrupted ? UNEXPECTED_END : '',
     playLabel: `Play ${labels.name}`,
     posterUrl: entry.posterUrl,
     canPlay: Boolean(card.canPlay),
@@ -273,6 +193,7 @@ class Recordings {
     this.onList = onList;
     this.attach = hooks.attach;
     this.publish = hooks.publish;
+    this.remote = hooks.remote;
     this.publishing = new Set();
     this.linked = null;
     this.view = root.querySelector('xxii-recordings-library');
@@ -281,17 +202,12 @@ class Recordings {
     this.status = this.view.status;
     this.repairStatus = this.view.repairStatus;
     this.player = this.view.player;
-    this.recordings = null;
     this.selected = '';
-    this.selectedPart = '';
-    this.playUrl = '';
     this.playRequest = 0;
     this.revision = 0;
     this.isChanging = false;
     this.importing = 0;
     this.cards = new WeakMap();
-    this.parts = new Map();
-    this.partRevision = 0;
     this.editor = null;
     this.editorLayers = overlay.layers;
     this.shares = new VideoShares(overlay.layers);
@@ -304,22 +220,6 @@ class Recordings {
       const files = Array.from(picker.files);
       picker.value = '';
       if (files.length) this.importFiles(files, importer);
-    };
-    const linker = root.querySelector('#recordings-link');
-    linker.hidden =
-      !navigator.storage?.getDirectory ||
-      !globalThis.indexedDB ||
-      typeof globalThis.showOpenFilePicker !== 'function';
-    linker.onclick = async () => {
-      try {
-        const handles = await globalThis.showOpenFilePicker({
-          multiple: true,
-          startIn: 'videos',
-        });
-        await this.importFiles(handles, linker);
-      } catch (error) {
-        if (error.name !== 'AbortError') this.setStatus(error.message);
-      }
     };
     this.view.enableGestures();
     this.view.addEventListener('xxii-recording-action', ({ detail }) => {
@@ -343,7 +243,12 @@ class Recordings {
     this.repairChannel?.addEventListener('message', onRepair);
     this.player.addEventListener('error', () => {
       if (this.selected && this.player.error) {
-        this.setStatus('Could not play this recording.');
+        const isRemote = this.selected.startsWith('remote-');
+        this.setStatus(
+          isRemote
+            ? 'This recording is not available from your devices yet.'
+            : 'Could not play this recording.',
+        );
       }
     });
   }
@@ -357,9 +262,6 @@ class Recordings {
     let writer = null;
     let notice = '';
     try {
-      if (typeof Worker !== 'function') {
-        throw new Error('Recording workers are unavailable');
-      }
       writer = new RecordingWriter();
       const { repaired, failed } = await writer.repair();
       if (repaired > 0) this.repairChannel?.postMessage('repaired');
@@ -384,39 +286,43 @@ class Recordings {
     }
     const capacity = estimate(storage);
     try {
-      const recordings = await recordingsOf(storage);
-      const entries = await entriesOf(recordings);
-      const folder = canPickFolder()
-        ? await folderRecord().catch(() => null)
-        : null;
+      const found = await listRecordings();
+      const entries = sortRecordings(
+        found.filter((entry) => !isExternalRecording(entry)),
+      );
       if (revision !== this.revision) return;
       if (this.selected && !entries.some((item) => item.id === this.selected)) {
         this.stopPlayback();
       }
-      this.recordings = recordings;
-      this.list.replaceChildren(
-        ...entries.map((entry) => this.createRow(entry, folder)),
-      );
-      this.setStatus(entries.length ? '' : 'No recordings yet.');
+      const shown = await this.withRemote(entries);
+      if (revision !== this.revision) return;
+      this.list.replaceChildren(...shown.map((entry) => this.createRow(entry)));
+      this.setStatus(shown.length > 0 ? '' : 'No recordings yet.');
       this.onList?.(entries.filter(canChange).map(({ id }) => id));
       this.showLinked();
-      const onDisk = entries.reduce((total, entry) => {
-        const size = isFolderRecording(entry) ? entry.size : 0;
-        return Number.isFinite(size) && size > 0 ? total + size : total;
-      }, 0);
-      this.refreshStorage(capacity, revision, onDisk);
+      this.refreshStorage(capacity, revision);
     } catch {
       if (revision === this.revision) {
         this.setStatus('Could not read the recordings in browser storage.');
-        this.refreshStorage(capacity, revision, 0);
+        this.refreshStorage(capacity, revision);
       }
     }
   }
 
-  async refreshStorage(capacity, revision, onDisk) {
+  async withRemote(entries) {
+    if (!this.remote) return entries;
+    try {
+      const items = await this.remote.list();
+      return sortRecordings([...entries, ...items.map(remoteRecordingOf)]);
+    } catch {
+      return entries;
+    }
+  }
+
+  async refreshStorage(capacity, revision) {
     const info = await capacity;
     if (revision === this.revision) {
-      this.storage.textContent = storageText(info, onDisk);
+      this.storage.textContent = storageText(info);
     }
   }
 
@@ -445,7 +351,6 @@ class Recordings {
     this.revision++;
     this.linked = null;
     this.menu.close();
-    this.parts.clear();
     this.stopPlayback();
     this.list.replaceChildren();
     this.setStatus('');
@@ -471,17 +376,14 @@ class Recordings {
     this.playRequest++;
     if (!this.selected) return;
     this.selected = '';
-    this.selectedPart = '';
     this.player.classList.add('hidden');
     this.player.removeAttribute('src');
     this.player.removeAttribute('poster');
     this.player.load();
-    if (this.playUrl) URL.revokeObjectURL(this.playUrl);
-    this.playUrl = '';
   }
 
-  async play(entry, part) {
-    if (!part && !navigator.serviceWorker?.controller) {
+  async play(entry) {
+    if (!navigator.serviceWorker?.controller) {
       this.setStatus('Recording playback is unavailable. Reload to try again.');
       return;
     }
@@ -489,22 +391,13 @@ class Recordings {
     this.stopPlayback();
     const request = this.playRequest;
     this.selected = entry.id;
-    this.selectedPart = part?.name ?? '';
     const isCurrent = () => request === this.playRequest;
     let url = recordingUrlOf(entry.id, programFileOf(entry.extension));
-    if (part) {
-      try {
-        const file = await partFileOf(entry, part, isCurrent);
-        if (!file || !isCurrent()) return;
-        url = URL.createObjectURL(file);
-        this.playUrl = url;
-      } catch (error) {
-        if (isCurrent()) {
-          this.stopPlayback();
-          this.setStatus(error.message);
-        }
-        return;
-      }
+    if (entry.remote) {
+      const { fileId } = entry.remote;
+      const found = await this.remoteUrl(fileId);
+      if (!found || !isCurrent()) return void this.stopPlayback();
+      url = found;
     }
     this.player.setAttribute('aria-label', labelsOf(entry).name);
     if (entry.posterUrl) this.player.poster = entry.posterUrl;
@@ -514,18 +407,24 @@ class Recordings {
     this.player.play().catch(() => {});
   }
 
+  async remoteUrl(fileId) {
+    try {
+      const reply = await this.remote.url(fileId);
+      return reply.url;
+    } catch {
+      this.setStatus('This recording is not available from your devices yet.');
+      return null;
+    }
+  }
+
   cardById(id) {
     const row = this.view.row(id);
     return row ? this.cards.get(row) : undefined;
   }
 
-  perform({ id, action, event }) {
+  perform({ id, action }) {
     const card = this.cardById(id);
     if (!card) return;
-    if (action === 'download') {
-      card.exports.download?.run?.(event);
-      return;
-    }
     if (action === 'play' || action === 'poster') {
       this.playCard(card);
       return;
@@ -535,27 +434,34 @@ class Recordings {
     if (action === 'more') this.toggleMenu(card);
   }
 
-  createRow(entry, folder) {
+  createRemoteRow(entry) {
     const labels = labelsOf(entry);
-    const card = { entry, labels, folder, exports: {} };
-    const isFolder = isFolderRecording(entry);
+    const card = { entry, labels, exports: {}, canPlay: true };
+    const row = this.view.createItem(modelOf(card));
+    card.row = row;
+    card.more = row.querySelector('.recording-more');
+    this.cards.set(row, card);
+    return row;
+  }
+
+  createRow(entry) {
+    if (entry.remote) return this.createRemoteRow(entry);
+    const labels = labelsOf(entry);
+    const card = { entry, labels, exports: {} };
     const isFinished = canChange(entry);
-    const hasMedia =
-      ['mp4', 'webm', 'mov', 'ogv', 'm4a'].includes(entry.extension) &&
-      (!isFolder || entry.segments.length > 0);
-    const canWrite = globalThis.FileSystemFileHandle?.prototype.createWritable;
+    const hasMedia = ['mp4', 'webm', 'mov', 'ogv', 'm4a'].includes(
+      entry.extension,
+    );
     card.canPlay = isFinished && hasMedia;
     card.canEdit =
       card.canPlay &&
       entry.size !== 0 &&
       !typeOf(entry.mime).startsWith('audio/') &&
       entry.extension !== 'm4a';
-    card.canRename = Boolean(isFinished && canWrite);
-    card.canDelete = Boolean(isFinished && this.recordings.removeEntry);
+    card.canRename = isFinished;
+    card.canDelete = isFinished;
     if (card.canPlay) {
-      card.exports = isFolder
-        ? this.partExports(card)
-        : this.fileExports(card, folder);
+      card.exports = this.fileExports(card);
     }
     const row = this.view.createItem(modelOf(card));
     card.row = row;
@@ -565,14 +471,13 @@ class Recordings {
   }
 
   playCard({ entry }) {
-    const part = this.partOf(entry);
-    return part ? this.play(entry, part) : this.play(entry);
+    return this.play(entry);
   }
 
   openEditor({ entry, labels }) {
     if (this.editor) return;
     this.stopPlayback();
-    const details = readMap(PUBLICATIONS).get(entry.id)?.details;
+    const details = publicationOf(entry.id)?.details;
     const initial = details ? { ...entry, videoDetails: details } : entry;
     this.editor = new RecordingEditor(initial, {
       publish: this.publish
@@ -583,11 +488,15 @@ class Recordings {
         : null,
       name: trimmedOf(entry.title) || labels.name,
       library: () => this.editableSources(),
+      importClip: (file, signal) => this.importClip(file, signal),
       source: (part, signal, bytes) => this.editSource(part, signal, bytes),
       withSource: (parts, run) => this.withEditSources(parts, run),
       exportCopy: (id, extension, name, target) =>
         this.exportCopy(id, extension, name, target),
-      close: () => this.closeEditor(),
+      close: () => {
+        this.closeEditor();
+        this.refresh();
+      },
       saved: async (id, status) => {
         this.closeEditor();
         this.link([id]);
@@ -610,6 +519,13 @@ class Recordings {
       }));
   }
 
+  async importClip(file, signal) {
+    const id = await importVideo(file, signal);
+    const entry = await recordingApi().meta({ recording: id });
+    if (!entry) throw new Error('Could not open the imported video.');
+    return entry;
+  }
+
   async importFiles(files, button) {
     if (button.disabled) return;
     button.disabled = true;
@@ -618,20 +534,16 @@ class Recordings {
     const errors = [];
     const signal = new AbortController().signal;
     try {
-      for (const item of files) {
-        const disk = item.kind === 'file' ? item : null;
-        this.setStatus(`${disk ? 'Linking' : 'Importing'} ${item.name}…`);
+      for (const file of files) {
+        this.setStatus(`Importing ${file.name}…`);
         try {
-          const file = disk ? await disk.getFile() : item;
-          ids.push(await importVideo(file, signal, {}, disk));
+          ids.push(await importVideo(file, signal));
         } catch (error) {
-          const canLink = typeof globalThis.showOpenFilePicker === 'function';
-          const quota = !disk && error.name === 'QuotaExceededError';
           const message =
-            quota && canLink
-              ? 'Browser storage is full. Use Link videos from disk.'
+            error.name === 'QuotaExceededError'
+              ? 'Browser storage is full. Free some space and try again.'
               : error.message;
-          errors.push(`${item.name}. ${message}`);
+          errors.push(`${file.name}. ${message}`);
         }
       }
       const shell = this.root.closest('xxii-app');
@@ -665,9 +577,7 @@ class Recordings {
     }
     return withRecording(entry.id, { mode: 'shared' }, async (lock) => {
       if (!lock) throw new Error('The recording is still open.');
-      const directory = await this.recordings.getDirectoryHandle(entry.id);
-      const file = await directory.getFileHandle(META_FILE);
-      if (!canChange(await readMeta(file))) {
+      if (!canChange(await recordingApi().meta({ recording: entry.id }))) {
         throw new Error('The recording is still open.');
       }
       return run();
@@ -676,19 +586,7 @@ class Recordings {
 
   async editSource(part, signal, bytes = false) {
     signal.throwIfAborted();
-    if (part.file) return part.file;
     const { entry } = part;
-    if (entry.segments) {
-      try {
-        const file = await partFileOf(entry, part, () => !signal.aborted);
-        signal.throwIfAborted();
-        return file;
-      } catch (error) {
-        signal.throwIfAborted();
-        const label = `Part ${(part.localIndex ?? 0) + 1} (${part.name})`;
-        throw new Error(`${label}. ${error.message}`, { cause: error });
-      }
-    }
     if (!bytes && navigator.serviceWorker?.controller) {
       return recordingUrlOf(entry.id, programFileOf(entry.extension));
     }
@@ -708,67 +606,62 @@ class Recordings {
   }
 
   attachToChat({ entry, labels }) {
-    const part = this.partOf(entry);
     this.attach?.(async () => {
       const signal = new AbortController().signal;
-      const file = await this.editSource({ ...part, entry }, signal, true);
-      const name = part?.name ?? mediaNameOf(labels.name, entry.extension);
+      const file = await this.editSource({ entry }, signal, true);
+      const name = mediaNameOf(labels.name, entry.extension);
       const type = typeOf(entry.mime) || TYPES[entry.extension];
-      return new File([file], name, { type });
+      return { ...file, name, type };
     });
   }
 
   videoSource({ entry, labels }) {
-    const part = this.partOf(entry);
-    const key = part ? `${entry.id}/${part.name}` : entry.id;
-    const name = part?.name ?? labels.name;
+    const { id: key, duration } = entry;
     const mime = typeOf(entry.mime) || TYPES[entry.extension];
-    const source = (signal) =>
-      this.editSource({ ...part, entry }, signal, true);
-    const duration = part?.duration ?? entry.duration;
-    return { key, name, mime, source, duration };
+    const source = (signal) => this.editSource({ entry }, signal, true);
+    const poster = (signal) => sharePoster(key, signal);
+    return { key, name: labels.name, mime, source, poster, duration };
   }
 
   shareVideo(card) {
     const video = this.videoSource(card);
-    const saved = readMap(PUBLICATIONS).get(video.key);
+    const saved = publicationOf(video.key);
     const details = saved?.details ?? card.entry.videoDetails;
     this.shares.open({ ...video, details });
   }
 
   async publishEdited(id) {
-    const directory = await this.recordings.getDirectoryHandle(id);
-    const entry = await readEntry(directory);
+    const entry = await recordingApi().meta({ recording: id });
     if (entry) this.publishVideo({ entry, labels: labelsOf(entry) });
   }
 
   async publishVideo(card) {
+    const { storage, active } = captureLocalPreferences();
     const video = this.videoSource(card);
     if (this.publishing.has(video.key)) return;
-    let scope = this.publish.destinations();
+    const scope = this.publish.destinations();
     if (!scope) return;
-    const saved = readMap(PUBLICATIONS).get(video.key);
+    const saved = publicationOf(video.key);
     const media = saved?.details ?? card.entry.videoDetails ?? {};
-    let poster = media.poster;
-    if (!poster) poster = await posterData(this.recordings, card.entry.id);
-    scope = this.publish.destinations();
-    if (!scope) return;
     publishDetails(
       {
         ...scope,
         name: saved?.name ?? video.name,
-        media: { ...media, duration: video.duration ?? 0, poster },
+        media: { ...media, duration: video.duration ?? 0 },
       },
       async ({ target, name, details }) => {
-        if (this.publishing.has(video.key)) return;
+        if (!active() || this.publishing.has(video.key)) return;
         this.publishing.add(video.key);
         this.setStatus('Preparing video for peer-to-peer sharing…');
         try {
-          const url = await this.shares.publish({ ...video, name, details });
-          const published = readMap(PUBLICATIONS);
-          published.set(video.key, { name, details, url });
-          writeMap(PUBLICATIONS, published);
-          this.publish.send(target, url, name, details);
+          const shared = await this.shares.publish({ ...video, name, details });
+          if (!active()) throw new Error('The publishing account changed.');
+          const saved = writeJson(storage, PUBLICATIONS + video.key, {
+            name,
+            ...shared,
+          });
+          if (!saved) throw new Error('Could not save publication details.');
+          await this.publish.send(target, shared.url, name, shared.details);
           this.setStatus('Video published. This tab is seeding it.');
         } catch (error) {
           this.setStatus(error.message);
@@ -781,7 +674,7 @@ class Recordings {
 
   async resumeVideo(card) {
     const video = this.videoSource(card);
-    const saved = readMap(PUBLICATIONS).get(video.key);
+    const saved = publicationOf(video.key);
     if (!saved || this.publishing.has(video.key)) return;
     this.publishing.add(video.key);
     this.setStatus('Preparing video for peer-to-peer sharing…');
@@ -797,7 +690,7 @@ class Recordings {
 
   stopVideo(card) {
     const { key } = this.videoSource(card);
-    const saved = readMap(PUBLICATIONS).get(key);
+    const saved = publicationOf(key);
     if (!saved) return;
     this.shares.stopPublished(saved.url);
     this.setStatus('Stopped seeding the published video from this tab.');
@@ -813,7 +706,6 @@ class Recordings {
     const close = document.createElement('button');
     const control = new AbortController();
     const { signal } = control;
-    const part = this.partOf(entry);
     dialog.className = 'confirm recording-properties';
     dialog.setAttribute('aria-label', 'Media properties');
     heading.textContent = 'Media properties';
@@ -856,15 +748,15 @@ class Recordings {
     document.body.append(dialog);
     this.editorLayers?.push('recording-properties');
     dialog.showModal();
-    const source = () => this.editSource({ ...part, entry }, signal);
+    const source = () => this.editSource({ entry }, signal);
     try {
       const media = await this.withEditSource(entry, () =>
         videoProperties(source, signal),
       );
-      const size = part?.size ?? entry.size;
+      const { size } = entry;
       const bitrate = Math.round((size * 8) / media.duration);
       const rows = [
-        ['File', part?.name ?? labelsOf(entry).name],
+        ['File', labelsOf(entry).name],
         ['Format', typeOf(entry.mime) || TYPES[entry.extension]],
         ['Duration', timeText(media.duration)],
         [
@@ -909,12 +801,6 @@ class Recordings {
     this.editorLayers?.pop('recording-editor');
   }
 
-  partOf(entry) {
-    if (!isFolderRecording(entry)) return null;
-    const index = this.parts.get(entry.id) ?? 0;
-    return entry.segments[index] ?? entry.segments[0] ?? null;
-  }
-
   toggleMenu(card) {
     const isOwn = this.menu.isOpen && this.menu.target === card.entry.id;
     if (isOwn) return void this.menu.close();
@@ -939,6 +825,7 @@ class Recordings {
 
   menuItems(card) {
     const { exports, entry } = card;
+    if (entry.remote) return [{ action: 'play', label: 'Play' }];
     const isSaving = card.row.dataset.saving !== undefined;
     const items = [{ action: 'play', label: 'Play', disabled: !card.canPlay }];
     if (card.canEdit) {
@@ -948,7 +835,7 @@ class Recordings {
         items.push({ action: 'publish', label: 'Publish to chat or feed…' });
       }
       const { key } = this.videoSource(card);
-      const saved = readMap(PUBLICATIONS).get(key);
+      const saved = publicationOf(key);
       if (saved && this.shares.isPublished(saved.url)) {
         items.push({
           action: 'stop-seed',
@@ -968,96 +855,18 @@ class Recordings {
     if (exports.saveAs) {
       items.push({ action: 'save-as', label: 'Save as…', disabled: isSaving });
     }
-    if (exports.saveFolder) {
-      const label = `Save to ${exports.saveFolder.name}`;
-      items.push({ action: 'save-folder', label, disabled: isSaving });
-    }
     const rename = { action: 'rename', label: 'Rename' };
     const remove = { action: 'delete', label: 'Delete' };
     items.push({ ...rename, disabled: !card.canRename });
     items.push({ ...remove, disabled: !card.canDelete });
-    if (card.canPlay && entry.segments?.length > 1) {
-      items.push({ kind: 'separator' }, this.partsGroup(entry));
-    }
     return items;
-  }
-
-  partsGroup(entry) {
-    const current = this.partOf(entry);
-    const items = entry.segments.map((part, index) => ({
-      kind: 'radio',
-      group: 'part',
-      action: 'part',
-      index,
-      label: `Part ${index + 1}`,
-      checked: part === current,
-    }));
-    return { kind: 'group', label: 'Part', items };
   }
 
   choose(card, item) {
     CARD_ACTIONS[item.action]?.(this, card, item);
   }
 
-  selectPart({ row, entry }, index) {
-    this.parts.set(entry.id, index);
-    this.partRevision++;
-    row.querySelector('progress').hidden = true;
-    if (this.selected === entry.id) this.play(entry, this.partOf(entry));
-  }
-
-  partExports(card) {
-    const { entry } = card;
-    const exports = {};
-    const partAction = (action) => {
-      const { revision, partRevision } = this;
-      const part = this.partOf(entry);
-      const isCurrent = () =>
-        revision === this.revision && partRevision === this.partRevision;
-      return part ? action(part, isCurrent) : null;
-    };
-    exports.download = {
-      run: (event) => {
-        event.preventDefault();
-        return partAction(async (part, isCurrent) => {
-          this.setStatus('');
-          try {
-            const file = await partFileOf(entry, part, isCurrent);
-            if (file && isCurrent()) downloadPart(file, part.name);
-          } catch (error) {
-            if (isCurrent()) this.setStatus(error.message);
-          }
-        });
-      },
-    };
-    const canWrite = globalThis.FileSystemFileHandle?.prototype.createWritable;
-    const canStream = Boolean(globalThis.TransformStream);
-    const canSave = typeof globalThis.showSaveFilePicker === 'function';
-    if (!canWrite || !canStream || !canSave) return exports;
-    exports.saveAs = {
-      run: () =>
-        partAction((part, isCurrent) =>
-          this.save(
-            card,
-            async (progress) => {
-              const file = await partFileOf(entry, part, isCurrent);
-              if (!file || !isCurrent()) return;
-              if (navigator.userActivation?.isActive === false) {
-                throw new Error('Folder access granted. Click Save as again.');
-              }
-              const target = await pickExportFile(part.name, entry.extension);
-              if (target && isCurrent()) {
-                await exportFile(file, target, progress);
-              }
-            },
-            isCurrent,
-          ),
-        ),
-    };
-    return exports;
-  }
-
-  fileExports(card, folder) {
+  fileExports(card) {
     const { entry, labels } = card;
     const { id, started, extension } = entry;
     const name = labels.isRenamed
@@ -1078,44 +887,28 @@ class Recordings {
           }),
       };
     }
-    const handle = folder?.handle;
-    const canRequest = handle?.queryPermission && handle.requestPermission;
-    if (canRequest && handle.removeEntry) {
-      exports.saveFolder = {
-        name: folder.name,
-        run: () =>
-          this.save(card, (progress) =>
-            exportToFolder(handle, name, sourceFile, progress),
-          ),
-      };
-    }
     return exports;
   }
 
   async sourceFile(entry) {
-    const directory = await this.recordings.getDirectoryHandle(entry.id);
-    const name = programFileOf(entry.extension);
-    const handle = await directory.getFileHandle(name);
-    return handle.getFile();
+    const current = await recordingApi().meta({ recording: entry.id });
+    if (!canChange(current)) throw new Error('The recording is not available');
+    return recordingSource(current);
   }
 
-  async save({ row }, copy, isCurrent) {
+  async save({ row }, copy) {
     if (row.dataset.saving !== undefined) return;
     const progress = row.querySelector('.recording-export-progress');
     this.setStatus('');
     row.dataset.saving = '';
     try {
       await copy((percent) => {
-        if (isCurrent && !isCurrent()) return;
         progress.value = percent;
         progress.hidden = false;
       });
-    } catch (error) {
-      if (isCurrent && !isCurrent()) return;
+    } catch {
       progress.hidden = true;
-      this.setStatus(
-        isCurrent ? error.message : 'Could not save this recording.',
-      );
+      this.setStatus('Could not save this recording.');
     } finally {
       delete row.dataset.saving;
     }
@@ -1132,22 +925,13 @@ class Recordings {
       this.view.focusRename(row);
       return;
     }
-    const saved = await this.change(entry, 'rename', async (handle, meta) => {
-      const writable = await handle.createWritable();
-      try {
-        await writable.write(JSON.stringify({ ...meta, title }, null, 2));
-        await writable.close();
-      } catch (error) {
-        await writable.abort().catch(() => {});
-        throw error;
-      }
-    });
+    const saved = await this.change('rename', () =>
+      recordingApi().rename({ recording: entry.id, title }),
+    );
     if (!saved) return;
     entry.title = title;
     card.labels = labelsOf(entry);
-    if (!isFolderRecording(entry)) {
-      card.exports = this.fileExports(card, card.folder);
-    }
+    card.exports = this.fileExports(card);
     this.view.paint(row, modelOf(card));
     if (this.selected === entry.id) {
       this.player.setAttribute('aria-label', card.labels.name);
@@ -1155,26 +939,14 @@ class Recordings {
     this.view.finishRename(row);
   }
 
-  async change(entry, action, update) {
+  async change(action, update) {
     if (this.isChanging) return false;
     this.isChanging = true;
     this.setStatus('');
     try {
-      return await withRecording(entry.id, {}, async (lock) => {
-        if (!lock) {
-          this.setStatus('The recording is in use.');
-          return false;
-        }
-        const directory = await this.recordings.getDirectoryHandle(entry.id);
-        const handle = await directory.getFileHandle(META_FILE);
-        const meta = await readMeta(handle);
-        if (!canChange(meta)) {
-          this.setStatus('The recording is still open.');
-          return false;
-        }
-        await update(handle, meta);
-        return true;
-      });
+      const changed = await update();
+      if (!changed) this.setStatus('The recording is in use or unavailable.');
+      return changed;
     } catch {
       this.setStatus(`Could not ${action} this recording.`);
       return false;
@@ -1183,12 +955,12 @@ class Recordings {
     }
   }
 
-  async removeAll(storage) {
+  async removeAll() {
     if (this.isChanging) return { removed: 0, failed: 0 };
     this.isChanging = true;
     try {
       this.stopPlayback();
-      return await removeRecordings(storage);
+      return await removeRecordings();
     } finally {
       this.isChanging = false;
     }
@@ -1197,22 +969,16 @@ class Recordings {
   async deleteEntry(entry) {
     if (this.isChanging) return;
     const { name } = labelsOf(entry);
-    const isFolder = isFolderRecording(entry);
-    let message = `Delete “${name}” from browser storage?`;
-    if (isFolder) {
-      const location = entry.external ? 'on disk' : `in ${entry.folder}`;
-      message = `Delete “${name}” from the library? Files stay ${location}.`;
-    }
+    const message = `Delete “${name}” from browser storage?`;
     if (!window.confirm(message)) return;
     const revision = this.revision;
-    const removed = await this.change(entry, 'delete', async () => {
+    const removed = await this.change('delete', async () => {
       if (this.selected === entry.id) this.stopPlayback();
-      await this.recordings.removeEntry(entry.id, { recursive: true });
-      if (isFolder) await folderHandle(null, entry.id).catch(() => {});
+      return recordingApi().remove({ recording: entry.id });
     });
     if (removed && revision === this.revision) await this.refresh();
   }
 }
 
 export { Recordings, sortRecordings, labelsOf, storageText };
-export { countRecordings };
+export { measureRecordings };

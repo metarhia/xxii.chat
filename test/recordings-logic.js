@@ -35,7 +35,6 @@ test('lists recording details and labels', async () => {
     duration: 3661000,
     size: 1536 * 1024,
     state: 'done',
-    folder: '',
   };
   assert.deepEqual(labelsOf(meta, now), {
     title: 'Team notes',
@@ -47,9 +46,7 @@ test('lists recording details and labels', async () => {
     size: '1.5 MB',
     meta: '!team · Nov 19 · 1.5 MB',
     badge: '',
-    folder: '',
   });
-  assert.equal(labelsOf({ ...meta, folder: 'Movies' }, now).folder, 'Movies');
   const badges = [
     ['recording', 'recording'],
     ['paused', 'paused'],
@@ -110,7 +107,6 @@ test('formats partial metadata and storage estimates', async () => {
     size: 'Unknown size',
     meta: 'Unknown date · Unknown size',
     badge: '',
-    folder: '',
   });
   assert.equal(labelsOf({ title: 'Mine' }).meta.startsWith('No chat'), true);
   assert.equal(labelsOf({ duration: 0 }).duration, '00:00');
@@ -127,7 +123,7 @@ test('formats partial metadata and storage estimates', async () => {
     'Browser storage · 1 KB used',
   );
   assert.equal(
-    storageText({ usage: 2048, quota: 1024 }, 4096),
-    'Browser storage · 2 KB used · 0 B available of 1 KB · 4 KB on disk',
+    storageText({ usage: 2048, quota: 1024 }),
+    'Browser storage · 2 KB used · 0 B available of 1 KB',
   );
 });

@@ -1,5 +1,5 @@
 import { rangeOf } from './recording-files.js';
-import { PIECE_BYTES, isHash } from './video-pieces.js';
+import { PIECE_BYTES, isHash, readShare } from './video-pieces.js';
 
 const MEDIA = '/shared-video/';
 const TIMEOUT_MS = 35000;
@@ -28,26 +28,48 @@ const ask = (port, message, signal) =>
       if (data.error) reject(new Error(data.error));
       else resolve(data);
     };
-    port.postMessage(message);
+    try {
+      port.postMessage(message);
+    } catch (error) {
+      clearTimeout(timer);
+      pending.removeEventListener('abort', onAbort);
+      port.onmessage = null;
+      reject(error);
+    }
   });
 
-const sendRange = async (event, url) => {
+const sendRange = async (event, url, serve) => {
   const id = url.pathname.slice(MEDIA.length);
   if (!isHash(id)) return new Response(null, { status: 404 });
   const client = await self.clients.get(event.clientId);
-  if (!client) return new Response(null, { status: 404 });
+  if (client?.type !== 'window') return new Response(null, { status: 404 });
+  const page = new URL(client.url);
+  const share = readShare(page.hash);
+  if (page.pathname !== '/watch.html' || share?.id !== id) {
+    return new Response(null, { status: 404 });
+  }
+  const { room } = share;
+  const request = event.request;
+  const waitUntil = (task) => event.waitUntil(task);
+  const response = await serve(request, share, { client, waitUntil });
+  if (response) return response;
   const channel = new MessageChannel();
   const { port1: port, port2 } = channel;
   const transfer = new AbortController();
   const { signal } = transfer;
-  client.postMessage({ type: 'xxii:video-range', id }, [port2]);
+  client.postMessage({ type: 'xxii:video-range', id, room }, [port2]);
   const close = () => {
     if (signal.aborted) return;
     transfer.abort();
-    port.postMessage({ type: 'cancel' });
-    port.close();
+    request.signal.removeEventListener('abort', close);
+    try {
+      port.postMessage({ type: 'cancel' });
+    } finally {
+      port.close();
+    }
   };
-  const request = event.request;
+  request.signal.addEventListener('abort', close, { once: true });
+  if (request.signal.aborted) close();
   try {
     const { size, mime } = await ask(port, { type: 'stat' }, signal);
     const { status, start, end } = rangeOf(request.headers.get('Range'), size);
@@ -65,6 +87,10 @@ const sendRange = async (event, url) => {
       headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
     }
     headers.set('Content-Length', String(end - start + 1));
+    if (request.method === 'HEAD') {
+      close();
+      return new Response(null, { status, headers });
+    }
     let at = start;
     const stream = new ReadableStream({
       async pull(controller) {

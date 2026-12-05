@@ -39,7 +39,7 @@ const openPerson = async (t, browser) => {
     await delay(50);
   }
   const ready =
-    'return app.connected === true && app.mesh.peers.has(app.peerId);';
+    'return app.connected === true && app.mesh.peers.has(app.deviceId);';
   await harness.wait(browser, sessionId, ready);
   return { sessionId, browserContextId };
 };
@@ -200,8 +200,12 @@ const METER = `
 
 const distinct = (values) => new Set(values).size;
 
-const peakOf = (browser, session) =>
-  harness.run(browser, session, 'return await window.peak();');
+const inspect = (browser, session, expression) =>
+  browser.evaluate(session, expression).catch((cause) => {
+    throw new Error(`Hidden program probe failed: ${expression}`, { cause });
+  });
+
+const peakOf = (browser, session) => inspect(browser, session, 'window.peak()');
 
 const settle = async (browser, session) => {
   await delay(400);
@@ -246,9 +250,10 @@ test(
       const isVideo = (tile) => tile.placeholder === '';
       return tiles.length === 2 && tiles.every(isVideo);`;
     await harness.wait(browser, session, shown);
+    const probe = (expression) => inspect(browser, session, expression);
     await coverTab(browser, call.first);
     await delay(1500);
-    assert.equal(await run('return document.hidden;'), true);
+    assert.equal(await probe('document.hidden'), true);
     await run(
       `app.callSession.setViewHint(window.ids.remote, {
         slot: 'camera', width: 1280, height: 720, fps: 30,
@@ -259,7 +264,7 @@ test(
 
     const samples = new Array(MEASURE_STEPS + 1).fill(null);
     for (let step = 0; step <= MEASURE_STEPS; step++) {
-      samples[step] = await run('return window.sampleProgram();');
+      samples[step] = await probe('window.sampleProgram()');
       await delay(STEP_MS);
     }
     const first = samples[0];
@@ -277,27 +282,25 @@ test(
     assert.ok(distinct(samples.map((item) => item.remote)) >= 3);
     assert.ok(distinct(samples.map((item) => item.local)) >= 3);
     assert.equal(samples.filter((item) => item.error).length, 0);
-    const tiles = await run(
-      `return window.compositor.tiles.map((tile) =>
-        [tile.id, tile.placeholder]);`,
+    const tiles = await probe(
+      `window.compositor.tiles.map(({ id, placeholder }) => [id, placeholder])`,
     );
     assert.deepEqual(
       tiles.toSorted(),
       [
-        [await run('return window.ids.localTile;'), ''],
-        [await run('return window.ids.remoteTile;'), ''],
+        [await probe('window.ids.localTile'), ''],
+        [await probe('window.ids.remoteTile'), ''],
       ].toSorted(),
     );
 
     const heard = await hears(browser, session, 8000);
     assert.ok(heard > VOICE, `remote voice peak ${heard}`);
-    const gains = await run(
-      `const gains = window.mixer.gains;
-      return [gains.get(window.ids.remoteMic),
-        gains.get(window.ids.localMic)];`,
+    const gains = await probe(
+      '[window.ids.remoteMic, window.ids.localMic].map(' +
+        '(id) => window.mixer.gains.get(id))',
     );
     assert.deepEqual(gains, [1, 0]);
-    assert.equal(await run('return window.mixer.context.state;'), 'running');
+    assert.equal(await probe('window.mixer.context.state'), 'running');
 
     await run('window.optOut.add(window.ids.remote); return true;');
     await harness.wait(
@@ -314,7 +317,7 @@ test(
     assert.ok(muted < SILENCE, `opted-out voice peak ${muted}`);
     const frozen = new Array(4).fill(0);
     for (let i = 0; i < frozen.length; i++) {
-      frozen[i] = await run('return window.sampleProgram().remote;');
+      frozen[i] = await probe('window.sampleProgram().remote');
       await delay(300);
     }
     assert.equal(distinct(frozen), 1);

@@ -5,39 +5,38 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, launch, startCallServer } = harness;
+const { ORIGIN, READY_SW, launch, nickScript, openAt, startCallServer } =
+  harness;
 
 test('scenario 16: serve recording ranges and Unicode filenames', async (t) => {
   await startCallServer(t);
   const browser = await launch(t);
-  const { targetId } = await browser.request('Target.createTarget', {
-    url: `${ORIGIN}/`,
-  });
-  const { sessionId } = await browser.request('Target.attachToTarget', {
-    targetId,
-    flatten: true,
-  });
-  const run = (body) => harness.run(browser, sessionId, body);
-  await harness.wait(
+  const { sessionId } = harness.keep(
+    t,
     browser,
-    sessionId,
-    'return Boolean(navigator.serviceWorker.controller);',
+    await openAt(browser, `${ORIGIN}/`, nickScript('alex')),
   );
+  const run = (body) => harness.run(browser, sessionId, body);
+  await harness.wait(browser, sessionId, READY_SW);
   const bytes = [3, 8, 13, 21, 34, 55, 89, 144];
   const url = '/recordings/fixture/program.mp4';
-  await run(`
-    const root = await navigator.storage.getDirectory();
-    const recordings = await root.getDirectoryHandle('recordings', {
-      create: true,
+  const published = await run(`
+    const { RecordingWriter } = await import('/recorder.js');
+    const writer = new RecordingWriter();
+    await writer.open('fixture', {
+      title: 'Range fixture', extension: 'mp4', started: Date.now(),
     });
-    const directory = await recordings.getDirectoryHandle('fixture', {
-      create: true,
-    });
-    const file = await directory.getFileHandle('program.mp4', { create: true });
-    const writable = await file.createWritable();
-    await writable.write(Uint8Array.from(${JSON.stringify(bytes)}));
-    await writable.close();
+    const size = await writer.write(
+      'fixture', Uint8Array.from(${JSON.stringify(bytes)}), 1200,
+    );
+    const pending = await fetch('${url}', { method: 'HEAD' });
+    const meta = await writer.close('fixture', 1200);
+    return { pending: pending.status, size, meta };
   `);
+  assert.equal(published.pending, 404);
+  assert.equal(published.size, bytes.length);
+  assert.equal(published.meta.size, bytes.length);
+  assert.equal(published.meta.state, 'done');
   const request = (range) =>
     run(`
     const reply = await fetch('${url}', { headers: { Range: '${range}' } });
@@ -67,9 +66,18 @@ test('scenario 16: serve recording ranges and Unicode filenames', async (t) => {
   assert.deepEqual(await request('bytes=8-'), {
     status: 416,
     range: 'bytes */8',
-    length: null,
+    length: '0',
     bytes: [],
   });
+  const head = await run(`
+    const reply = await fetch('${url}', {
+      method: 'HEAD', headers: { Range: 'bytes=2-4' },
+    });
+    const bytes = (await reply.arrayBuffer()).byteLength;
+    return [reply.status, reply.headers.get('Content-Range'),
+      reply.headers.get('Content-Length'), bytes];
+  `);
+  assert.deepEqual(head, [206, 'bytes 2-4/8', '3', 0]);
   const download = await run(`
     const { fileNameOf } = await import('/recording-files.js');
     const started = new Date(2026, 10, 19, 14, 5).getTime();

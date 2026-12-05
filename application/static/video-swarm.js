@@ -1,32 +1,62 @@
-import { Metacom, RtcConnection, RtcChannelEndpoint } from './metacom.js';
-import { VideoPieces, checkedManifest, validIndex } from './video-pieces.js';
-import { MAX_PIECES } from './video-pieces.js';
-import { MAX_DETAILS } from './video-metadata.js';
+import { Metacom, MetacomPeer } from './metacom.js';
+import { CONTROL, createPeerTransferLink } from './peer-transfer-link.js';
+import { hexOf } from './hash.js';
+import { VideoPieces, checkedManifest, hasPart } from './video-pieces.js';
+import { MAX_PIECES, POSTER_INDEX, videoClient } from './video-pieces.js';
 
 const HEARTBEAT_MS = 8000;
-const REQUEST_MS = 9000;
+const encoder = new TextEncoder();
 const PIECE_WAIT_MS = 30000;
 const MAX_SIGNALS = 80;
+
+const partIndex = (index) =>
+  index === POSTER_INDEX ||
+  (Number.isInteger(index) && index >= 0 && index < MAX_PIECES);
 
 class VideoLink {
   constructor(swarm, peer) {
     this.swarm = swarm;
     this.peer = peer;
-    this.connection = new RtcConnection();
+    this.route = { deviceId: crypto.randomUUID() };
     this.full = false;
     this.indices = new Set();
     this.missing = new Set();
-    this.endpoint = null;
-    this.signal = null;
     this.held = [];
-    this.pending = null;
+    this.pending = false;
+    this.ready = false;
     this.closed = false;
-    this.connection.on('close', () => this.close());
+    this.transfer = createPeerTransferLink({
+      principal: () => (this.ready && !this.closed ? this.route : null),
+      browser: () => this.worker,
+      report: () => this.close(),
+      openResource: (input, worker) => {
+        const { pieces } = swarm;
+        if (input?.kind !== 'video' || input.id !== pieces.id) return null;
+        return pieces.offer(input.index, worker);
+      },
+      onRead: (length) => {
+        swarm.uploaded += length;
+        swarm.changed();
+      },
+    });
+    this.onRequest = (frame) => {
+      if (frame.device === this.route.deviceId) {
+        this.transfer.request(frame).catch(() => this.close());
+      }
+    };
+    this.onCancel = (frame) => {
+      if (frame.device === this.route.deviceId) this.transfer.cancel(frame);
+    };
   }
 
   async open() {
     const { swarm, peer } = this;
     const localId = swarm.peer;
+    this.worker = await videoClient();
+    await this.worker.load(CONTROL);
+    if (this.closed) return;
+    this.worker.api[CONTROL].on('request', this.onRequest);
+    this.worker.api[CONTROL].on('cancel', this.onCancel);
     const signaling = {
       send: (message) => swarm.sendSignal(peer, message),
       subscribe: (receive) => {
@@ -38,28 +68,73 @@ class VideoLink {
       },
     };
     const role = localId < peer ? 'answerer' : 'offerer';
-    const channel = await this.connection.open({
+    const rtc = {
       localId,
       peerId: peer,
       role,
       signaling,
       configuration: { iceServers: swarm.iceServers },
       handshakeTimeout: 18000,
-    });
+    };
+    const key = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(swarm.room),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const proof = async (from, to) =>
+      hexOf(
+        new Uint8Array(
+          await crypto.subtle.sign(
+            'HMAC',
+            key,
+            encoder.encode(
+              JSON.stringify(['xxii:video:peer:1', swarm.pieces.id, from, to]),
+            ),
+          ),
+        ),
+      );
+    const [localProof, remoteProof] = await Promise.all([
+      proof(localId, peer),
+      proof(peer, localId),
+    ]);
     if (this.closed) return;
-    const maxMessageSize = this.connection.peerConnection?.sctp?.maxMessageSize;
-    const endpoint = new RtcChannelEndpoint(channel, {
-      maxMessageSize,
-      maxMessageBytes: MAX_PIECES * 77 + MAX_DETAILS,
-      assemblyTimeout: PIECE_WAIT_MS,
-    });
-    this.endpoint = endpoint;
-    endpoint.on('close', () => this.close());
-    endpoint.on('message', (data) => {
-      this.receive(data).catch(() => this.close());
-    });
+    if (role === 'answerer') {
+      const host = new MetacomPeer({ rtc });
+      this.host = host;
+      host.register('swarm', {
+        hello: ({ proof }) => {
+          if (proof !== remoteProof || this.closed) {
+            throw new Error('Invalid watch link');
+          }
+          this.ready = true;
+          return { proof: localProof, state: this.availability() };
+        },
+        update: (message) => this.receive(message),
+      });
+      this.transfer.serve(host);
+      host.on('disconnect', () => this.close());
+      host.on('error', () => this.close());
+      await host.open();
+      return;
+    }
+    const client = Metacom.create(peer, { transport: 'webrtc', rtc });
+    this.client = client;
+    client.on('close', () => this.close());
+    await client.open();
+    await client.load('swarm', CONTROL);
+    if (this.closed) return;
+    client.api.swarm.on('update', (message) =>
+      this.receive(message).catch(() => this.close()),
+    );
+    const answer = await client.api.swarm.hello({ proof: localProof });
+    if (answer?.proof !== remoteProof) throw new Error('Invalid watch peer');
+    if (this.closed) return;
+    this.transfer.join(client);
+    this.ready = true;
+    await this.receive(answer.state);
     this.state();
-    swarm.changed();
   }
 
   receiveSignal(message) {
@@ -67,133 +142,99 @@ class VideoLink {
     else if (this.held.length < MAX_SIGNALS) this.held.push(message);
   }
 
-  send(data) {
-    if (!this.endpoint || this.endpoint.closed) return false;
-    try {
-      this.endpoint.write(JSON.stringify(data));
-      return true;
-    } catch {
-      this.close();
-      return false;
-    }
+  send(message) {
+    if (!this.ready || this.closed) return;
+    if (this.host) this.host.broadcast('swarm/update', message);
+    else this.client.api.swarm.update(message).catch(() => this.close());
+  }
+
+  availability() {
+    const { pieces } = this.swarm;
+    const indices = [...pieces.pieces];
+    if (pieces.poster) indices.push(POSTER_INDEX);
+    return { manifest: pieces.manifest, full: Boolean(pieces.source), indices };
   }
 
   state() {
-    const { pieces } = this.swarm;
-    this.send({
-      type: 'state',
-      manifest: pieces.manifest,
-      full: Boolean(pieces.source),
-      indices: [...pieces.pieces],
-    });
+    this.send(this.availability());
   }
 
   canSend(index) {
     return (
-      this.endpoint &&
+      this.ready &&
       !this.pending &&
       !this.missing.has(index) &&
-      (this.full || this.indices.has(index))
+      (this.indices.has(index) || (index !== POSTER_INDEX && this.full))
     );
   }
 
-  ask(index) {
-    const result = new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.missing.add(index);
-        this.settle(null);
-      }, REQUEST_MS);
-      this.pending = { index, resolve, timer };
-    });
-    if (!this.send({ type: 'get', index })) this.settle(null);
-    return result;
-  }
-
-  settle(value) {
-    const pending = this.pending;
-    this.pending = null;
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.resolve(value);
-    }
-    this.swarm.changed();
-  }
-
-  async receive(data) {
-    if (typeof data !== 'string') {
-      if (data.length < 5 || !this.pending) return;
-      const index = new DataView(data.buffer, data.byteOffset, 4).getUint32(0);
-      if (this.pending.index !== index) return;
-      this.settle(data.slice(4).buffer);
-      return;
-    }
-    const message = JSON.parse(data);
-    const { index } = message;
-    if (message.type === 'state') {
-      const { full, indices, manifest } = message;
-      this.full = full === true;
-      this.indices = new Set(
-        Array.isArray(indices)
-          ? indices.filter(
-              (i) => Number.isInteger(i) && i >= 0 && i < MAX_PIECES,
-            )
-          : [],
-      );
-      this.missing.clear();
-      if (manifest) await this.swarm.acceptManifest(manifest);
-    } else if (message.type === 'have') {
-      if (Number.isInteger(index) && index >= 0 && index < MAX_PIECES) {
-        this.indices.add(index);
-        this.missing.delete(index);
-      }
-    } else if (message.type === 'get') {
-      await this.sendPiece(index);
-    } else if (message.type === 'miss' && this.pending?.index === index) {
-      this.missing.add(index);
-      this.settle(null);
-    }
-    this.swarm.changed();
-  }
-
-  async sendPiece(index) {
-    const { pieces } = this.swarm;
-    if (!pieces.manifest || !validIndex(pieces.manifest, index)) return;
-    if (this.sending) return;
-    this.sending = true;
+  async ask(index) {
+    this.pending = true;
     try {
-      const bytes = await pieces.get(index);
-      if (this.closed) return;
-      if (!bytes) {
-        this.send({ type: 'miss', index });
-        return;
-      }
-      const payload = new Uint8Array(bytes.byteLength + 4);
-      new DataView(payload.buffer).setUint32(0, index);
-      payload.set(new Uint8Array(bytes), 4);
-      this.endpoint.write(payload);
-      this.swarm.uploaded += bytes.byteLength;
-      this.swarm.changed();
+      const bytes = await this.swarm.pieces.receive(
+        index,
+        this.route.deviceId,
+        this.worker,
+      );
+      if (!bytes) this.missing.add(index);
+      return bytes;
+    } catch {
+      this.missing.add(index);
+      return null;
     } finally {
-      this.sending = false;
+      this.pending = false;
+      this.swarm.changed();
     }
+  }
+
+  async receive(message) {
+    if (!this.ready || this.closed) return false;
+    if (partIndex(message?.index)) {
+      this.indices.add(message.index);
+      this.missing.delete(message.index);
+    } else {
+      if (
+        !Array.isArray(message?.indices) ||
+        message.indices.length > MAX_PIECES + 1
+      ) {
+        return false;
+      }
+      this.full = message.full === true;
+      this.indices = new Set(message.indices.filter(partIndex));
+      this.missing.clear();
+      if (message.manifest) await this.swarm.acceptManifest(message.manifest);
+    }
+    this.swarm.changed();
+    return true;
   }
 
   close() {
     if (this.closed) return;
     this.closed = true;
-    this.endpoint?.close();
-    this.connection.close();
+    this.worker?.api[CONTROL]?.off('request', this.onRequest);
+    this.worker?.api[CONTROL]?.off('cancel', this.onCancel);
+    this.transfer.close();
+    this.client?.close();
+    this.host?.close();
     this.swarm.links.delete(this.peer);
-    this.settle(null);
+    this.swarm.changed();
   }
 }
 
 class VideoSwarm {
-  constructor({ room, id, source = null, manifest = null, update = () => {} }) {
+  constructor({
+    room,
+    id,
+    source = null,
+    manifest = null,
+    poster = null,
+    update = () => {},
+  }) {
     this.room = room;
     this.peer = crypto.randomUUID();
-    this.pieces = new VideoPieces(id, source);
+    this.pieces = new VideoPieces(id, source, { room });
     this.seed = manifest;
+    this.seedPoster = poster;
     this.update = update;
     this.links = new Map();
     this.signals = new Map();
@@ -222,10 +263,21 @@ class VideoSwarm {
     };
   }
 
-  async start() {
-    if (this.seed) await this.pieces.install(this.seed);
-    else await this.pieces.restore().catch(() => {});
-    if (this.closed) return;
+  async start({ thumbnail = false, offline = false } = {}) {
+    if (this.seed) {
+      await this.pieces.install(this.seed);
+      if (this.seed.details?.poster && !this.pieces.poster) {
+        const bytes = await this.seedPoster?.arrayBuffer();
+        await this.pieces.put(POSTER_INDEX, bytes);
+        if (!this.pieces.poster) {
+          throw new Error('The video thumbnail could not be stored.');
+        }
+      }
+      this.seedPoster = null;
+    } else {
+      await this.pieces.restore().catch(() => {});
+    }
+    if (this.closed || offline || (thumbnail && this.pieces.poster)) return;
     this.changed();
     const url = location.origin.replace(/^http/, 'ws');
     this.client = Metacom.create(url);
@@ -326,13 +378,22 @@ class VideoSwarm {
   }
 
   get(index) {
-    if (!this.pieces.manifest || !validIndex(this.pieces.manifest, index)) {
+    if (!hasPart(this.pieces.manifest, index)) {
       return Promise.reject(new Error('Invalid video piece.'));
     }
     if (this.inflight.has(index)) return this.inflight.get(index);
     const task = this.fetch(index).finally(() => this.inflight.delete(index));
     this.inflight.set(index, task);
     return task;
+  }
+
+  async getPoster() {
+    const deadline = Date.now() + PIECE_WAIT_MS;
+    while (!this.closed && !this.pieces.manifest && Date.now() < deadline) {
+      await this.wait(deadline);
+    }
+    if (this.closed || !this.pieces.manifest?.details?.poster) return null;
+    return this.get(POSTER_INDEX);
   }
 
   async fetch(index) {
@@ -350,15 +411,13 @@ class VideoSwarm {
       }
       this.lastPeer = link.peer;
       const bytes = await link.ask(index);
+      if (this.closed) break;
       if (!bytes) continue;
-      const verified = await this.pieces.put(index, bytes);
-      if (!verified) {
-        link.close();
-        continue;
-      }
       this.received += bytes.byteLength;
-      for (const other of this.links.values()) {
-        other.send({ type: 'have', index });
+      if (this.pieces.has(index)) {
+        for (const other of this.links.values()) {
+          other.send({ index });
+        }
       }
       this.changed();
       return bytes;

@@ -1,47 +1,47 @@
-import { isFolderRecording, isOpen, RECORDINGS } from './recording-files.js';
+import { isOpen, isExternalRecording } from './recording-files.js';
 import { sha256Hex } from './hash.js';
 
-const VERSION = 3;
-const KEY_BYTES = 64;
+const CACHE = 'xxii-recording-waveforms-v1';
+const LIMIT = 32;
+const MAX_BYTES = 5 * 1024 * 1024;
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 const audioCacheOf = async (part, file) => {
   const { entry, localIndex, duration } = part;
-  if (!entry || isOpen(entry) || isFolderRecording(entry)) return null;
+  if (!entry || isOpen(entry) || isExternalRecording(entry)) return null;
   if (!Number.isSafeInteger(localIndex) || !Number.isFinite(file?.size)) {
     return null;
   }
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle(RECORDINGS);
-  const directory = await recordings.getDirectoryHandle(entry.id);
-  const name = `audio-analysis-${localIndex}.bin`;
-  const identity = [VERSION, entry.id, localIndex, duration, file.size];
+  const identity = [entry.id, entry.stopped, localIndex, duration, file.size];
   const key = await sha256Hex(encoder.encode(JSON.stringify(identity)));
-  return { directory, name, key };
+  const url = new URL('/recordings/waveform/' + key, location.origin);
+  return { cache: await caches.open(CACHE), url: url.href };
 };
 
-const readAudioCache = async ({ directory, name, key }, values) => {
-  const handle = await directory.getFileHandle(name);
-  const file = await handle.getFile();
-  if (file.size !== KEY_BYTES + values.byteLength) return false;
-  const bytes = await file.arrayBuffer();
-  if (decoder.decode(new Uint8Array(bytes, 0, KEY_BYTES)) !== key) return false;
-  values.set(new Float32Array(bytes, KEY_BYTES));
+const readAudioCache = async ({ cache, url }, values) => {
+  const size = values.byteLength;
+  if (size > MAX_BYTES) return false;
+  const response = await cache.match(url);
+  if (!response || Number(response.headers.get('Content-Length')) !== size) {
+    return false;
+  }
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength !== size) return false;
+  values.set(new Float32Array(bytes));
   return true;
 };
 
-const writeAudioCache = async ({ directory, name, key }, values, signal) => {
+const writeAudioCache = async ({ cache, url }, values, signal) => {
   signal.throwIfAborted();
-  const handle = await directory.getFileHandle(name, { create: true });
-  const writer = await handle.createWritable();
-  try {
-    await writer.write(new Blob([encoder.encode(key), values]));
-    signal.throwIfAborted();
-    await writer.close();
-  } catch (error) {
-    await writer.abort().catch(() => {});
-    throw error;
+  if (values.byteLength > MAX_BYTES) return;
+  const headers = {
+    'Content-Length': String(values.byteLength),
+    'Content-Type': 'application/octet-stream',
+  };
+  await cache.put(url, new Response(values, { headers }));
+  const entries = await cache.keys();
+  for (const entry of entries.slice(0, Math.max(0, entries.length - LIMIT))) {
+    await cache.delete(entry);
   }
 };
 

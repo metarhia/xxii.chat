@@ -1,8 +1,6 @@
 import { MediaCapture } from './media.js';
 import { membersOf } from './members.js';
 import { RecordingSession } from './recording-session.js';
-import { targetLabel } from './call-settings.js';
-import { canPickFolder, folderRecord } from './recording-folder.js';
 import './capture-panel.js';
 
 const LAYOUTS = {
@@ -13,20 +11,11 @@ const LAYOUTS = {
 
 const layoutOf = (layout) => ({ ...LAYOUTS[layout], names: false });
 
-const targetOf = (target, folder) => {
-  if (target !== 'folder') return targetLabel(target).toLowerCase();
-  return folder ? `folder: ${folder}` : 'folder';
-};
-
-const summaryOf = ({ quality, recordingTarget }, folder) =>
-  `${quality} · ${targetOf(recordingTarget, folder)} · `;
-
 class SoloCapture extends RecordingSession {
   #panel = null;
   #hooks = null;
   #context = null;
   #disposing = null;
-  folderName = '';
 
   constructor(panel, context, settings, hooks) {
     super(settings, hooks);
@@ -52,7 +41,6 @@ class SoloCapture extends RecordingSession {
       change: (event) => this.#change(event.target),
     });
     this.paint();
-    this.#loadFolderName();
     media.start().catch((error) => {
       if (!this.isDisposed) hooks.fail(error);
     });
@@ -100,7 +88,7 @@ class SoloCapture extends RecordingSession {
     const track = media.screenAudioTrack;
     if (track) track.enabled = this.options.screenAudio;
     panel.paintSources(state);
-    panel.summary = summaryOf(this.options, this.folderName);
+    panel.summary = `${this.options.quality} · browser storage · `;
     const unsupported = !supported
       ? 'Camera and mic capture are unavailable.'
       : '';
@@ -123,16 +111,6 @@ class SoloCapture extends RecordingSession {
       ? disposed.finally(() => media.stop())
       : disposed;
     return this.#disposing;
-  }
-
-  #loadFolderName() {
-    if (!canPickFolder() || this.options.recordingTarget !== 'folder') return;
-    folderRecord()
-      .then((record) => {
-        this.folderName = record?.name ?? '';
-        this.paint();
-      })
-      .catch(() => {});
   }
 
   #click(event) {

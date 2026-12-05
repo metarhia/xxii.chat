@@ -5,28 +5,20 @@ import { Recorder, RecordingWriter } from './recorder.js';
 import { qualityOf } from './layout.js';
 import { titleOf, spaceOf, timeText, sizeText } from './recording-files.js';
 import { defaultsOf, valueOf, paintRecordControl } from './record-panel.js';
-import { canPickFolder, chooseRecordingFolder } from './recording-folder.js';
-import { requireRecordingFolder } from './recording-folder.js';
 import { tickOn } from './clock.js';
+import { preferences } from './preferences.js';
 
 const TICK_FPS = 2;
 const SPACE_TICKS = 20;
 const PERSIST_KEY = 'xxii:storage-persist';
-const MINUTE_MS = 60000;
-const DEFAULT_SETTINGS = [
-  'people',
-  'audio',
-  'quality',
-  'recordingTarget',
-  'recordingSegment',
-];
+const DEFAULT_SETTINGS = ['people', 'audio', 'quality'];
 const LOW_SPACE = 'Less than 2 GB of free space, the recording may stop early';
 const FULL_SPACE = 'Less than 500 MB of free space. Free some space first';
 
 const askPersistence = async (storage) => {
   try {
-    if (localStorage.getItem(PERSIST_KEY)) return;
-    localStorage.setItem(PERSIST_KEY, 'asked');
+    if (preferences.getItem(PERSIST_KEY)) return;
+    preferences.setItem(PERSIST_KEY, 'asked');
   } catch {
     return;
   }
@@ -53,7 +45,6 @@ class RecordingSession {
   #starting = null;
   #stopping = null;
   #disposing = null;
-  #isChoosingFolder = false;
   #isDisposed = false;
   #isWarned = false;
 
@@ -108,9 +99,7 @@ class RecordingSession {
     const state = recorder ? recorder.state : 'idle';
     const time = timeText(recorder?.activeMs ?? 0);
     const size = sizeText(recorder?.size ?? 0);
-    const isBusy = Boolean(
-      this.#starting || this.#stopping || this.#isChoosingFolder,
-    );
+    const isBusy = Boolean(this.#starting || this.#stopping);
     const text = `${time} · ${size}`;
     const studio = this.recordView?.();
     const view = {
@@ -151,9 +140,6 @@ class RecordingSession {
     const { record } = control.dataset;
     if (!Object.hasOwn(this.options, record)) return;
     const value = valueOf(control);
-    if (record === 'recordingTarget' && value === 'folder') {
-      return void this.#chooseFolder();
-    }
     this.options = { ...this.options, [record]: value };
     if (record === 'quality') this.#dropCompositor();
     this.paint();
@@ -175,8 +161,7 @@ class RecordingSession {
 
   start() {
     const isRunning = this.isActive || this.#starting || this.#stopping;
-    const isBlocked = this.#isChoosingFolder || this.#isDisposed;
-    if (isRunning || isBlocked) return this.#starting;
+    if (isRunning || this.#isDisposed) return this.#starting;
     this.notice = '';
     this.#starting = this.#begin()
       .catch((error) => {
@@ -292,24 +277,6 @@ class RecordingSession {
     if (space === 'low') this.#warn();
   }
 
-  async #chooseFolder() {
-    const isUnavailable = !canPickFolder() || this.#isChoosingFolder;
-    const isBusy = this.isActive || this.#starting || this.#isDisposed;
-    if (isUnavailable || isBusy) return;
-    this.#isChoosingFolder = true;
-    this.paint();
-    try {
-      if (await chooseRecordingFolder()) {
-        this.options = { ...this.options, recordingTarget: 'folder' };
-      }
-    } catch {
-      this.notice = 'Could not remember the recordings folder';
-    } finally {
-      this.#isChoosingFolder = false;
-      this.paint();
-    }
-  }
-
   #warn() {
     if (this.#isWarned) return;
     this.#isWarned = true;
@@ -334,13 +301,9 @@ class RecordingSession {
 
   async #begin() {
     const context = this.context();
-    const toFolder =
-      canPickFolder() && this.options.recordingTarget === 'folder';
     const isCurrent = () =>
       !this.#isDisposed && (context.isCurrent?.() ?? true);
-    const target = toFolder ? await requireRecordingFolder(isCurrent) : null;
-    if (!isCurrent()) return;
-    if (!target) await this.#prepareStorage(isCurrent);
+    await this.#prepareStorage(isCurrent);
     if (!isCurrent()) return;
     this.#isWarned = this.notice === LOW_SPACE;
     this.#holds.add('record');
@@ -349,16 +312,7 @@ class RecordingSession {
     const writer = new RecordingWriter();
     this.#writer = writer;
     const quality = qualityOf(this.options);
-    const segmentMs = target ? this.options.recordingSegment * MINUTE_MS : 0;
-    const recorder = new Recorder({
-      compositor,
-      mixer,
-      writer,
-      quality,
-      folder: target?.handle,
-      folderName: target?.name,
-      segmentMs,
-    });
+    const recorder = new Recorder({ compositor, mixer, writer, quality });
     recorder.on('progress', () => this.paint());
     recorder.on('state', (state) => this.#onState(state));
     recorder.on('failure', (error) => this.#onFailure(error));
@@ -444,7 +398,7 @@ class RecordingSession {
     this.tick?.();
     for (const name of this.#peopleNames()) this.#names.add(name);
     const recorder = this.#recorder;
-    if (recorder && !recorder.meta.folder && this.#ticks % SPACE_TICKS === 0) {
+    if (recorder && this.#ticks % SPACE_TICKS === 0) {
       this.#checkSpace();
     }
   }

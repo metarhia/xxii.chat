@@ -6,7 +6,7 @@ interface RecordingItemModel {
   id: string;
   title: string;
   meta: string;
-  folder: string;
+  source: string;
   duration: string;
   showDuration: boolean;
   badge: string;
@@ -21,8 +21,7 @@ interface RecordingItemModel {
 
 interface RecordingAction {
   id: string;
-  action: 'play' | 'edit' | 'poster' | 'delete' | 'more' | 'download';
-  event: Event;
+  action: 'play' | 'edit' | 'poster' | 'delete' | 'more';
 }
 
 interface RecordingPoint {
