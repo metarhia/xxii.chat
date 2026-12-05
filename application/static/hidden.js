@@ -1,27 +1,9 @@
 import { isText } from './view.js';
 
-const HIDDEN_KEY = 'xxii:hidden';
 const KINDS = ['chats', 'feeds', 'contacts'];
 const MAX_HIDDEN = 10000;
 
 const isId = (value) => isText(value, 128) && value !== '';
-
-const idOf = (value) => (typeof value === 'object' ? value?.id : value);
-
-const atOf = (value) => {
-  const at = typeof value === 'object' ? value?.at : 0;
-  return Number.isFinite(at) ? at : 0;
-};
-
-const cleanKind = (values) => {
-  const items = new Map();
-  const list = Array.isArray(values) ? values : [];
-  for (const value of list.slice(0, MAX_HIDDEN)) {
-    const id = idOf(value);
-    if (isId(id) && !items.has(id)) items.set(id, atOf(value));
-  }
-  return items;
-};
 
 const createState = () => ({
   chats: new Map(),
@@ -29,25 +11,14 @@ const createState = () => ({
   contacts: new Map(),
 });
 
-const parseHidden = (text) => {
+const EMPTY = createState();
+
+const stateOfView = (list) => {
   const state = createState();
-  try {
-    const data = JSON.parse(text);
-    for (const kind of KINDS) state[kind] = cleanKind(data?.[kind]);
-  } catch {
-    return state;
+  for (const { kind, id, at } of list) {
+    if (KINDS.includes(kind) && isId(id)) state[kind].set(id, at);
   }
   return state;
-};
-
-const dumpHidden = (state) => {
-  const dump = {
-    chats: Array.from(state.chats.keys()),
-    feeds: Array.from(state.feeds.keys()),
-    contacts: [],
-  };
-  for (const [id, at] of state.contacts) dump.contacts.push({ id, at });
-  return JSON.stringify(dump);
 };
 
 const isReturning = (replica, pair, me, at) => {
@@ -61,61 +32,60 @@ const isReturning = (replica, pair, me, at) => {
 };
 
 class Hidden {
-  #storage = null;
-  #state = createState();
+  #state = EMPTY;
+  #scope = '';
+  #hub;
+  #canUse;
 
-  constructor(storage) {
-    this.#storage = storage;
-    this.reload();
+  constructor(hub, canUse, onChange) {
+    this.#hub = hub;
+    this.#canUse = canUse;
+    hub.subscribe('hidden', (items) => {
+      this.#state = stateOfView(items);
+      this.#scope = hub.scope();
+      onChange();
+    });
   }
 
-  reload() {
-    let text = null;
-    try {
-      text = this.#storage?.getItem(HIDDEN_KEY) ?? null;
-    } catch {
-      text = null;
-    }
-    this.#state = text === null ? createState() : parseHidden(text);
+  #view() {
+    return this.#canUse() && this.#scope === this.#hub.scope()
+      ? this.#state
+      : EMPTY;
   }
 
   has(kind, id) {
-    return this.#state[kind].has(id);
+    return this.#view()[kind].has(id);
   }
 
   size(kind) {
-    return this.#state[kind].size;
+    return this.#view()[kind].size;
   }
 
   hiddenAt(kind, id) {
-    return this.#state[kind].get(id) ?? 0;
+    return this.#view()[kind].get(id) ?? 0;
   }
 
   ids(kind) {
-    return Array.from(this.#state[kind].keys());
+    return Array.from(this.#view()[kind].keys());
   }
 
   hide(kind, id, at = Date.now()) {
-    if (!isId(id) || this.#state[kind].size >= MAX_HIDDEN) return false;
-    this.#state[kind].set(id, kind === 'contacts' ? at : 0);
-    this.#save();
-    return true;
+    if (!this.#canUse() || !isId(id) || this.size(kind) >= MAX_HIDDEN) {
+      return false;
+    }
+    const stamp = kind === 'contacts' ? at : 0;
+    const fields = { kind, id, at: stamp };
+    return this.#hub.write('hidden', {
+      type: 'put',
+      key: `${kind}:${id}`,
+      fields,
+    });
   }
 
   restore(kind, id) {
-    if (!this.#state[kind].delete(id)) return false;
-    this.#save();
-    return true;
-  }
-
-  #save() {
-    try {
-      this.#storage.setItem(HIDDEN_KEY, dumpHidden(this.#state));
-    } catch {
-      return false;
-    }
-    return true;
+    if (!this.has(kind, id)) return false;
+    return this.#hub.write('hidden', { type: 'remove', key: `${kind}:${id}` });
   }
 }
 
-export { HIDDEN_KEY, Hidden, parseHidden, isReturning };
+export { Hidden, isReturning };

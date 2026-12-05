@@ -28,7 +28,7 @@ const bytesOf = (length) => {
 };
 
 const makeFile = async (lib, count, extra = 0) => {
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const keyring = lib.keyring.createKeyring();
   const key = new Uint8Array(32).fill(5);
   await keyring.add({ scope, owner: USER, epoch: 0, keyId: KEY_ID, key });

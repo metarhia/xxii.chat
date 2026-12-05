@@ -34,6 +34,9 @@ interface SidebarCollection {
 }
 
 interface ChatSidebar extends HTMLElement {
+  createChannel:
+    | ((kind: 'chat' | 'feed', value: string) => Promise<boolean>)
+    | null;
   readonly profile: HTMLElement;
   readonly settingsNav: HTMLElement;
   paintCollections(items: SidebarCollection[]): void;
@@ -49,12 +52,9 @@ declare global {
   }
 
   interface HTMLElementEventMap {
-    'xxii-sidebar-create': CustomEvent<{
-      kind: 'chat' | 'feed';
-      value: string;
-    }>;
     'xxii-sidebar-invite': Event;
     'xxii-sidebar-collection': CustomEvent<string>;
+    'xxii-sidebar-hosted': CustomEvent<'chat' | 'feed'>;
   }
 }
 

@@ -5,21 +5,13 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
 const build = require('./fixtures/multi-device/membership-build.js');
+const { codeOf } = require('./fakes.js');
 const {
   openProductStorage,
   seedProduct,
 } = require('./fixtures/multi-device/storage.js');
 
 const STATIC = '../application/static/';
-
-const codeOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
 
 const setup = async () => {
   const lib = await build.addStore(await build.load());

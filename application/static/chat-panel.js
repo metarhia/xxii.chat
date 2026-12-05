@@ -12,7 +12,7 @@ rows.innerHTML = `
   </div>
   <li class="member">
     <span class="member-photo" aria-hidden="true" hidden></span>
-    <span class="dot"></span>
+    <span class="dot" aria-hidden="true">@</span>
     <span class="name"></span>
     <span class="state"></span>
   </li>

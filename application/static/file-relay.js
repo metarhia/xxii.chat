@@ -1,4 +1,5 @@
-import { checkRelay, createRelayUnit, relayError } from './relay-unit.js';
+import { coded } from './canonical.js';
+import { checkRelay, createRelayUnit } from './relay-unit.js';
 import { binaryNamespace, readBytes } from './binary-io.js';
 import { MAX_CHUNK, blobIdOf } from './file-manifest.js';
 import { Permissions } from './globalstorage.js';
@@ -21,7 +22,7 @@ const normalize = (error) => {
       status,
     });
   }
-  return relayError(codeOf(error));
+  return coded(codeOf(error));
 };
 
 const createBlobRelay = (options) => {
@@ -69,7 +70,7 @@ const createBlobRelay = (options) => {
     try {
       const size = reference?.size;
       if (!Number.isSafeInteger(size) || size < 1 || size > BLOB_LIMIT) {
-        throw relayError('protected/size');
+        throw coded('protected/size');
       }
       const mode = request.mode === 'read' ? 'write' : 'read';
       const rule = {
@@ -109,7 +110,7 @@ const createBlobRelay = (options) => {
                   bytes = await readBytes(source, reference.size);
                   const actual = await blobIdOf(bytes);
                   if (actual !== id) {
-                    throw relayError('protected/record');
+                    throw coded('protected/record');
                   }
                 } finally {
                   await reader.close();
@@ -147,12 +148,12 @@ const createBlobRelay = (options) => {
       bytes.length < 1 ||
       bytes.length > BLOB_LIMIT
     ) {
-      throw relayError('protected/size');
+      throw coded('protected/size');
     }
     return call(async (api, server) => {
       signal?.throwIfAborted();
       const actual = await blobIdOf(bytes);
-      if (actual !== id) throw relayError('protected/record');
+      if (actual !== id) throw coded('protected/record');
       const namespace = await namespaceOf(scope, 'write');
       signal?.throwIfAborted();
       const draft = await binary.open({ namespace, size: bytes.length });

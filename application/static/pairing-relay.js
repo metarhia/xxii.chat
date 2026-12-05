@@ -2,7 +2,7 @@ import { createRelayUnit } from './relay-unit.js';
 
 const EVENTS = ['joined', 'message', 'closed'];
 
-const createServerRelay = (connection) => {
+const createServerRelay = (connection, open = null) => {
   const handlers = new Map();
 
   const unit = createRelayUnit('pairing', 'pairing/offline', (api, server) => {
@@ -14,7 +14,18 @@ const createServerRelay = (connection) => {
     return api;
   });
 
-  const call = (name) => async (args) => (await unit(connection()))[name](args);
+  const ready = async () => {
+    const current = connection();
+    if (current?.active || !open) return current;
+    await open();
+    return connection();
+  };
+
+  const call = (name) => async (args) => {
+    const server = await ready();
+    const api = await unit(server);
+    return api[name](args);
+  };
 
   return {
     on: (name, handler) => handlers.set(name, handler),

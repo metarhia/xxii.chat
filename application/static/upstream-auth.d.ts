@@ -39,6 +39,7 @@ interface UpstreamMetacom {
 interface UpstreamAuth {
   restore(metacom: UpstreamMetacom): Promise<UpstreamState>;
   disconnect(code?: string): void;
+  settled(): Promise<UpstreamState>;
   state(): UpstreamState;
 }
 

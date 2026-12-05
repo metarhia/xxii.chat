@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/pairing-build.js');
+const { codeOfSync: codeOf } = require('./fakes.js');
 
 const { NOW, ORIGIN } = build;
 
@@ -23,15 +24,6 @@ const setup = async () => {
       ...extra,
     });
   return { lib, make };
-};
-
-const codeOf = (task) => {
-  try {
-    task();
-  } catch (error) {
-    return error.code;
-  }
-  return '';
 };
 
 test('An invitation carries a fresh 128-bit secret and expires', async () => {

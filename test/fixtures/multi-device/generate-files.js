@@ -29,7 +29,7 @@ const load = async () => ({
 const generate = async () => {
   const lib = await load();
   const { b64u } = lib.canonical;
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const keyring = lib.keyring.createKeyring();
   const key = bytesOf(9, 32);
   await keyring.add({ scope, owner: USER, epoch: 0, keyId: KEY_ID, key });

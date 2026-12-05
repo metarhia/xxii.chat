@@ -4,15 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/membership-build.js');
-
-const errorOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
+const { codeOf: errorOf } = require('./fakes.js');
 
 const TIME = build.created + 100;
 

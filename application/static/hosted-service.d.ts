@@ -91,6 +91,7 @@ interface HostingOptions {
   };
   account(): Promise<HostedOwner | null>;
   connection(): HostedConnection | null;
+  prepare?(): Promise<void>;
   node?(): string | null;
   allowOffline?(owner: HostedOwner): boolean | Promise<boolean>;
   beforeDeselect?(scope: string): Promise<boolean>;

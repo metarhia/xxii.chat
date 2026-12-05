@@ -44,31 +44,6 @@ const texts = (device) =>
     .store.outbox.due(100)
     .map((entry, position) => ({ text: entry.text, position }));
 
-test('the files scope follows the permissions of its owner', async () => {
-  const { lib, alice } = await setup();
-  const { state } = await alice.store.status();
-  const { canFiles, can } = lib.perms;
-  const { parseScope, filesScope, directScope } = lib.scopes;
-  const own = parseScope(filesScope(alice.userId));
-  const [x, y] = [alice.userId, 'f'.repeat(64)].sort();
-  const pair = parseScope(directScope(`${x}_${y}`));
-  const other = parseScope(filesScope('e'.repeat(64)));
-  const id = (label) => alice.devices[label].deviceId;
-  assert.equal(canFiles(state, id('a'), own, 'read'), true);
-  assert.equal(canFiles(state, id('a'), own, 'write'), true);
-  assert.equal(canFiles(state, id('a'), pair, 'write'), true);
-  assert.equal(canFiles(state, id('a'), other, 'read'), false);
-  assert.equal(canFiles(state, id('r'), own, 'read'), true);
-  assert.equal(canFiles(state, id('r'), own, 'write'), false);
-  assert.equal(canFiles(state, id('s'), own, 'store'), true);
-  assert.equal(canFiles(state, id('s'), own, 'read'), false);
-  assert.equal(canFiles(state, id('s'), pair, 'write'), false);
-  assert.equal(canFiles(state, 'f'.repeat(64), own, 'read'), false);
-  assert.equal(can(state, id('a'), 'read-files', own), true);
-  assert.equal(can(state, id('r'), 'write-files', own), false);
-  assert.equal(can(state, id('a'), 'read-files', pair), false);
-});
-
 test('a file reference is a typed operation with a strict shape', async () => {
   const { lib } = await setup();
   const { fileMutation, refOf, checkFileDelta } = lib.fileOp;

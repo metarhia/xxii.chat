@@ -38,6 +38,7 @@ interface RelayConnection {
 
 declare function createServerRelay(
   connection: () => RelayConnection | null,
+  open?: () => Promise<unknown>,
 ): PairingRelay;
 
 export {

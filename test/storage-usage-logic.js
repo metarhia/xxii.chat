@@ -8,95 +8,11 @@ const reset = import('../application/static/settings-reset.js');
 
 const MB = 1024 * 1024;
 
-const createFile = (size, fails = false) => ({
-  kind: 'file',
-  getFile: async () => {
-    if (fails) throw new Error('locked');
-    return { size };
-  },
-});
-
-const createDirectory = (entries) => ({
-  kind: 'directory',
-  values: async function* values() {
-    yield* Object.values(entries);
-  },
-  getDirectoryHandle: async (name) => {
-    if (!entries[name]) throw new DOMException('missing', 'NotFoundError');
-    return entries[name];
-  },
-});
-
-const createStorage = (root) => ({ getDirectory: async () => root });
-
-test('breakdown sums messages, files, recordings, and the app', async () => {
-  const { breakdownOf } = await usage;
-  const sizes = { chat: 3 * MB, dm: MB, files: 80 * MB, recordings: 200 * MB };
-  const parts = breakdownOf({ usage: 300 * MB, quota: 6000 * MB, sizes });
-  assert.deepEqual(parts, {
-    messages: 4 * MB,
-    files: 80 * MB,
-    recordings: 200 * MB,
-    app: 16 * MB,
-    total: 300 * MB,
-    quota: 6000 * MB,
-  });
-});
-
-test('the app part never goes below zero', async () => {
-  const { breakdownOf } = await usage;
-  const sizes = { chat: 5, dm: 5, files: 50, recordings: 100 };
-  const parts = breakdownOf({ usage: 100, quota: 1000, sizes });
-  assert.equal(parts.app, 0);
-  assert.equal(parts.total, 160);
-});
-
-test('missing, zero, and bad numbers count as zero', async () => {
-  const { breakdownOf } = await usage;
-  const empty = {
-    messages: 0,
-    files: 0,
-    recordings: 0,
-    app: 0,
-    total: 0,
-    quota: 0,
-  };
-  assert.deepEqual(breakdownOf(), empty);
-  assert.deepEqual(breakdownOf({}), empty);
-  assert.deepEqual(breakdownOf({ usage: 0, quota: 0, sizes: {} }), empty);
-  const bad = { usage: NaN, quota: -1, sizes: { chat: 'x', files: null } };
-  assert.deepEqual(breakdownOf(bad), empty);
-  const only = breakdownOf({ usage: 2048 });
-  assert.equal(only.app, 2048);
-  assert.equal(only.total, 2048);
-});
-
-test('shares scale to the quota and keep small parts visible', async () => {
-  const { breakdownOf, sharesOf } = await usage;
-  const sizes = { chat: 0, dm: 0, files: 500, recordings: 1, extra: 9 };
-  const parts = breakdownOf({ usage: 600, quota: 1000, sizes });
-  const shares = sharesOf(parts);
-  assert.equal(shares.files, 50);
-  assert.equal(shares.app, 9.9);
-  assert.equal(shares.recordings, 0.5);
-  assert.equal(shares.messages, 0);
-  const none = sharesOf(breakdownOf({}));
-  assert.deepEqual(Object.values(none), [0, 0, 0, 0]);
-  const total = sharesOf(breakdownOf({ usage: 400, quota: 0 }));
-  assert.equal(total.app, 100);
-});
-
-test('texts show the total, the quota, and each part', async () => {
-  const { breakdownOf, usageText, partsText } = await usage;
-  const sizes = { chat: 2 * MB, dm: 0, files: 81 * MB, recordings: 0 };
-  const parts = breakdownOf({ usage: 100 * MB, quota: 1024 * MB, sizes });
+test('texts show the total and the quota', async () => {
+  const { usageText } = await usage;
   assert.equal(
-    usageText(parts),
+    usageText({ total: 100 * MB, quota: 1024 * MB }),
     'Browser storage · 100.0 MB used · 924.0 MB available of 1.0 GB',
-  );
-  assert.equal(
-    partsText(parts),
-    'Messages 2.0 MB · Files 81.0 MB · Recordings 0 B · App 17.0 MB',
   );
   assert.equal(
     usageText({ total: 2048, quota: 0 }),
@@ -120,44 +36,68 @@ test('estimate is feature detected and survives failures', async () => {
   assert.deepEqual(await estimate(odd), { usage: 0, quota: 7 });
 });
 
-test('the walk sums files per top-level directory', async () => {
-  const { measure } = await usage;
-  const root = createDirectory({
-    chat: createDirectory({ a: createFile(10), b: createFile(20) }),
-    dm: createDirectory({ c: createFile(5, true) }),
-    files: createDirectory({
-      d: createDirectory({ e: createFile(100), f: createFile(1) }),
-    }),
-    other: createDirectory({ g: createFile(999) }),
-  });
-  const sizes = await measure(createStorage(root));
-  assert.deepEqual(sizes, { chat: 30, dm: 0, files: 101, recordings: 0 });
-  assert.equal(await measure({}), null);
-  assert.equal(await measure(null), null);
+const file = (name, size) => ({
+  name,
+  kind: 'file',
+  getFile: async () => ({ size }),
 });
 
-test('the walk stops when the signal aborts', async () => {
-  const { measure } = await usage;
-  const controller = new AbortController();
-  let reads = 0;
-  const counting = {
+const dir = (name, entries) => ({
+  name,
+  kind: 'directory',
+  async *values() {
+    yield* entries;
+  },
+});
+
+test('storage details use file sizes instead of the estimate', async () => {
+  const { storageDetails } = await usage;
+  const moved = {
     kind: 'file',
     getFile: async () => {
-      reads++;
-      controller.abort();
-      return { size: 1 };
+      throw new DOMException('File was moved', 'NotFoundError');
     },
   };
-  const root = createDirectory({
-    chat: createDirectory({ a: counting, b: counting, c: counting }),
-    files: createDirectory({ d: counting }),
-  });
-  const sizes = await measure(createStorage(root), controller.signal);
-  assert.equal(sizes, null);
-  assert.equal(reads, 1);
-  const done = new AbortController();
-  done.abort();
-  assert.equal(await measure(createStorage(root), done.signal), null);
+  const { STORAGE_ROOT } = await usage;
+  const root = dir('', [
+    dir(STORAGE_ROOT, [
+      dir('binaries', [
+        dir('scope', [
+          dir('bodies', [
+            dir('done', [file('part', 200), moved]),
+            dir('draft', [file('part', 98)]),
+          ]),
+          dir('pending', [file('draft.json', 2)]),
+        ]),
+      ]),
+      dir('keys', [file('device.json', 8)]),
+      dir('records', [file('message', 20)]),
+    ]),
+    file('unknown', 1),
+  ]);
+  const storage = {
+    getDirectory: async () => root,
+    estimate: async () => ({
+      usage: 3.8 * 1024 ** 3,
+      usageDetails: { fileSystem: 331, caches: 160, indexedDB: 7 },
+    }),
+  };
+  assert.deepEqual(await storageDetails(storage), [
+    { key: 'blobs', label: 'Saved files and media', bytes: 200 },
+    { key: 'pending', label: 'Temporary files', bytes: 100 },
+    { key: 'replica', label: 'Local messages and records', bytes: 20 },
+    { key: 'account', label: 'Account and device data', bytes: 8 },
+    { key: 'other', label: 'Other local files', bytes: 1 },
+  ]);
+});
+
+test('storage details require access to the local file system', async () => {
+  const { storageDetails } = await usage;
+  assert.equal(await storageDetails({}), null);
+  const storage = { estimate: async () => ({ usage: 300 }) };
+  assert.equal(await storageDetails(storage), null);
+  storage.getDirectory = async () => dir('', []);
+  assert.deepEqual(await storageDetails(storage), []);
 });
 
 test('reset removes only settings keys', async () => {
@@ -165,7 +105,7 @@ test('reset removes only settings keys', async () => {
   const entries = {
     'xxii:settings': '{}',
     'xxii:call-settings': '{}',
-    'xxii:call-auto-lower': 'off',
+    'xxii:speech-language:en': 'en',
     'xxii:devices': '{}',
     'xxii:ice': '{}',
     'xxii:call-volume:p-a': '150',

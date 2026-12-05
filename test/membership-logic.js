@@ -539,16 +539,6 @@ test('permission presets and capability checks', async () => {
     }),
   );
   assert.ok(!permissions.can(state, b.deviceId, 'read-direct', direct));
-  assert.ok(permissions.isAdmin(state, b.deviceId));
-  assert.ok(!permissions.isAdmin(state, a.deviceId));
-  assert.ok(permissions.canAdminister(state, b.deviceId));
-  assert.ok(!permissions.canAdminister(state, b.deviceId, false));
-  assert.throws(
-    () =>
-      permissions.assertCan(state, a.deviceId, 'relay', undefined) ||
-      permissions.assertCan(state, 'f'.repeat(64), 'relay'),
-    { code: 'permission/denied' },
-  );
 });
 
 test('storage and relay devices never imply plaintext access', async () => {
@@ -556,10 +546,8 @@ test('storage and relay devices never imply plaintext access', async () => {
   const { permissions } = lib;
   const { a, c } = w.devices;
   const state = await stateAt(lib, { w, events }, 3);
-  const caps = permissions.capabilitiesOf(state, c.deviceId);
-  assert.equal(caps.preset, 'relay');
-  assert.equal(caps.plaintext, false);
-  assert.equal(caps.admin, false);
+  const preset = (at, id) => permissions.presetOf(at.devices.get(id).perms);
+  assert.equal(preset(state, c.deviceId), 'relay');
   const personal = { class: 'personal', userId: state.userId };
   const keyed = permissions.mayDecrypt(state, c.deviceId, personal, true);
   assert.equal(keyed, false);
@@ -571,11 +559,8 @@ test('storage and relay devices never imply plaintext access', async () => {
     false,
   );
   assert.equal(permissions.mayDecrypt(state, a.deviceId, personal, true), true);
-  assert.equal(permissions.capabilitiesOf(state, a.deviceId).admin, true);
-  assert.equal(permissions.capabilitiesOf(state, 'f'.repeat(64)).active, false);
   const storage = await stateAt(lib, { w, events }, 2);
-  const store = permissions.capabilitiesOf(storage, c.deviceId);
-  assert.equal(store.preset, 'storage');
+  assert.equal(preset(storage, c.deviceId), 'storage');
   assert.equal(permissions.can(storage, c.deviceId, 'store-ciphertext'), true);
   assert.equal(
     permissions.mayReceiveKeys(storage, c.deviceId, personal),

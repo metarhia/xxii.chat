@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 
 const STATIC = '../application/static/';
 const fixture = require('./fixtures/multi-device/file.json');
+const { codeOf } = require('./fakes.js');
 
 const USER = 'cd'.repeat(32);
 const KEY_ID = 'BAQEBAQEBAQEBAQEBAQEBA';
@@ -22,15 +23,6 @@ const load = async () => ({
   stream: await import(STATIC + 'file-stream.js'),
 });
 
-const codeOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
-
 const ringOf = async (lib, scope, owner = USER, keyId = KEY_ID, fill = 7) => {
   const keyring = lib.keyring.createKeyring();
   const key = new Uint8Array(32).fill(fill);
@@ -45,7 +37,7 @@ const bytesOf = (length, seed = 1) => {
 };
 
 const makeFile = async (lib, content, extra = {}) => {
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const makeRing = extra.keyring ? null : await ringOf(lib, scope);
   const keyring = extra.keyring ?? makeRing;
   const options = { keyring, scope, owner: USER, media: MEDIA };
@@ -103,7 +95,7 @@ test('a file seals, opens and reads back byte for byte', async () => {
 test('resume re-seals identical bytes and dedups finished chunks', async () => {
   const lib = await load();
   const content = bytesOf(4 * CHUNK + 9);
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const keyring = await ringOf(lib, scope);
   const writer = {
     fileId: 'AgICAgICAgICAgICAgICAg',
@@ -153,7 +145,7 @@ test('resume re-seals identical bytes and dedups finished chunks', async () => {
 test('a new revision shares unchanged chunks only', async () => {
   const lib = await load();
   const content = bytesOf(3 * CHUNK);
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const keyring = await ringOf(lib, scope);
   const writer = {
     fileId: 'AgICAgICAgICAgICAgICAg',
@@ -245,7 +237,7 @@ test('reading fails closed on a bad source and stops fetching', async () => {
 
 test('manifest and chunk limits are enforced when writing', async () => {
   const lib = await load();
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const keyring = await ringOf(lib, scope);
   const base = { keyring, scope, owner: USER, media: MEDIA };
   const small = () => lib.stream.createFileWriter({ ...base, chunkSize: 10 });
@@ -368,7 +360,7 @@ test('the chunker re-blocks any source into exact chunks', async () => {
 
 test('the writer pulls the source lazily', async () => {
   const lib = await load();
-  const scope = lib.scopes.filesScope(USER);
+  const scope = lib.scopes.personalScope(USER);
   const keyring = await ringOf(lib, scope);
   const total = 64 * CHUNK;
   const { state, source } = counting(total, 4000);

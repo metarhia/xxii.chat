@@ -14,8 +14,6 @@ type PresetName = 'interactive' | 'storage' | 'relay' | 'administrator';
 type Capability =
   | 'read-personal'
   | 'write-personal'
-  | 'read-files'
-  | 'write-files'
   | 'read-direct'
   | 'send-message'
   | 'receive-key-personal'
@@ -26,16 +24,7 @@ type Capability =
 
 type Scope =
   | { class: 'personal'; userId: string }
-  | { class: 'files'; userId: string }
   | { class: 'direct'; conversation: string };
-
-interface DeviceCapabilities {
-  active: boolean;
-  admin: boolean;
-  perms: string[];
-  preset: PresetName | 'custom';
-  plaintext: boolean;
-}
 
 declare const PERMS: Perm[];
 declare const READ_PERMS: Perm[];
@@ -54,23 +43,6 @@ declare function can(
   scope?: Scope,
 ): boolean;
 declare function isAdmin(state: MembershipState, deviceId: string): boolean;
-declare function canAdminister(
-  state: MembershipState,
-  deviceId: string,
-  mutable?: boolean,
-): boolean;
-declare function canFiles(
-  state: MembershipState,
-  deviceId: string,
-  scope: Scope | undefined,
-  mode: 'read' | 'write' | 'store',
-): boolean;
-declare function assertCan(
-  state: MembershipState,
-  deviceId: string,
-  capability: Capability | string,
-  scope?: Scope,
-): void;
 declare function mayReceiveKeys(
   state: MembershipState,
   deviceId: string,
@@ -82,17 +54,12 @@ declare function mayDecrypt(
   scope: Scope,
   hasKey: boolean,
 ): boolean;
-declare function capabilitiesOf(
-  state: MembershipState,
-  deviceId: string,
-): DeviceCapabilities;
 
 export {
   Perm,
   PresetName,
   Capability,
   Scope,
-  DeviceCapabilities,
   PERMS,
   READ_PERMS,
   PRESETS,
@@ -104,10 +71,6 @@ export {
   reducesRead,
   can,
   isAdmin,
-  canAdminister,
-  assertCan,
-  canFiles,
   mayReceiveKeys,
   mayDecrypt,
-  capabilitiesOf,
 };

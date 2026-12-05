@@ -4,17 +4,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/protected-build.js');
+const { codeOf } = require('./fakes.js');
 
 const { INTERACTIVE } = build;
-
-const codeOf = async (promise) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
 
 const setup = async () => {
   const lib = await build.load();
