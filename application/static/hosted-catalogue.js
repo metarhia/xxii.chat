@@ -1,3 +1,4 @@
+import { channelName } from './names.js';
 import { scopeOf } from './hosted-service.js';
 import { button, element } from './view.js';
 
@@ -82,7 +83,10 @@ const renderHostedCatalogue = (body, entity, options) => {
       const kind = unavailable.has(scope) ? 'unavailable' : resource.state;
       const row = element('li', 'collection-row');
       const details = element('div', 'collection-entry');
-      const name = resource.name || cached?.name || id;
+      const name = channelName({
+        entity,
+        name: resource.name || cached?.name || id,
+      });
       const title = cached
         ? button(name, () => open(id))
         : element('span', 'collection-entry-title', name);

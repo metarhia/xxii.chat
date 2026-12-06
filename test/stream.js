@@ -542,10 +542,10 @@ test(
     assert.ok(received.kinds.video > 0, 'video packets');
 
     await guest.front();
-    await guest.wait(hasChip(true, 'alex is live'));
+    await guest.wait(hasChip(true, '@alex is live'));
     await guest.wait(announced('alex went live'));
     await host.front();
-    await host.wait(hasChip(true, 'alex is live'));
+    await host.wait(hasChip(true, '@alex is live'));
     assert.equal(
       await host.run(`return document.querySelector('.call-opt-out')
       .checkVisibility() === false;`),
@@ -673,7 +673,7 @@ test(
       receiver.evaluate,
     );
     await guest.front();
-    await guest.wait(hasChip(true, 'alex is live'));
+    await guest.wait(hasChip(true, '@alex is live'));
 
     await host.front();
     await host.click(MORE);

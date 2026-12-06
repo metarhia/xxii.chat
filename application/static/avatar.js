@@ -19,7 +19,8 @@ const colorOf = (endpoint) => {
 };
 
 const initialsOf = (name) => {
-  const text = typeof name === 'string' ? name.trim() : '';
+  const text =
+    typeof name === 'string' ? name.trim().replace(/^(?:@\s*)+/, '') : '';
   if (text === '') return '?';
   const parts = text.split(/\s+/);
   const first = parts[0];

@@ -1100,9 +1100,9 @@ test(
     const cards = await host.run('return window.studioCards();');
     assert.equal(cards.banner.text, 'Studio banner');
     assert.equal(cards.ticker.text, 'This ticker keeps rolling');
-    assert.equal(cards.lowerThird.nick, 'river');
+    assert.equal(cards.lowerThird.nick, '@river');
     assert.equal(cards.lowerThird.text, 'Producer');
-    assert.equal(cards.comment.nick, 'river');
+    assert.equal(cards.comment.nick, '@river');
     assert.equal(cards.comment.text.length, 280);
     const start = '<b>A plain comment</b> with bold\nSecond line';
     assert.ok(cards.comment.text.startsWith(start));

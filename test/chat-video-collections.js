@@ -346,14 +346,14 @@ test(
       await lin.run(choose('Insert mention'));
       assert.equal(
         await lin.run('return chatComposer.input.value;'),
-        'A reply for #Ada ',
+        'A reply for @Ada ',
       );
       await lin.run('await app.sendMessage();');
       await ada.wait(`
         app.render();
         const link = document.querySelector('.message.mentioned .content a');
         const id = link?.closest('.message').dataset.id;
-        return link?.textContent === '#Ada' &&
+        return link?.textContent === '@Ada' &&
           app.replica.get(id)?.replyTo === ${q(id)};
       `);
       assert.equal(
@@ -362,7 +362,7 @@ test(
           const id = link.closest('.message').dataset.id;
           return app.replica.get(id).content;
         `),
-        'A reply for #Ada',
+        'A reply for @Ada',
       );
       await ada.run('app.collections.openFollowed();');
       await ada.wait(collectionText('1 new'));
@@ -380,40 +380,41 @@ test(
       await ada.wait(`return !document.querySelector(${q(COLLECTIONS)});`);
     });
 
-    await t.test(
-      'typed mentions and legacy links display as hashtags',
-      async () => {
-        const [typed, legacy] = await lin.run(`
-          const text = 'Hello #Ada and \`#Ada\`';
+    await t.test('typed and saved mentions display as @handles', async () => {
+      const [typed, legacy, saved] = await lin.run(`
+          const text = 'Hello @Ada, #Ada, mail@Ada and \`@Ada\`';
           const plain = await app.writeMessage('general', text, '', []);
           const old = await app.writeMessage('general',
             'Legacy [@Ada](/?mention=${adaId})', '', []);
+          const targets = JSON.stringify([['#ada', '${adaId}']]);
+          const saved = await app.writeMessage(
+            'general', 'Saved #Ada', '', [], '', targets);
           await app.api.chat.flush();
-          return [plain, old];
+          return [plain, old, saved];
         `);
-        assert.ok(typeof typed === 'string' && typeof legacy === 'string');
-        await ada.run('app.selectChat("general");');
-        await ada.wait(`
+      assert.ok(typeof typed === 'string' && typeof legacy === 'string');
+      await ada.run('app.selectChat("general");');
+      await ada.wait(`
           app.render();
           const row = app.itemOf(${q(typed)});
           const old = app.itemOf(${q(legacy)});
           return row?.classList.contains('mentioned') &&
             row.querySelectorAll('.content a').length === 1 &&
-            Boolean(old?.querySelector('.content a'));
+            Boolean(old?.querySelector('.content a')) &&
+            Boolean(app.itemOf(${q(saved)})?.querySelector('.content a'));
         `);
-        const tags = await ada.run(`
-        return [${q(typed)}, ${q(legacy)}].map((id) =>
+      const tags = await ada.run(`
+        return [${q(typed)}, ${q(legacy)}, ${q(saved)}].map((id) =>
           app.itemOf(id).querySelector('.content a').textContent);
       `);
-        assert.deepEqual(tags, ['#Ada', '#Ada']);
-        assert.equal(
-          await ada.run(
-            `return app.itemOf(${q(typed)}).querySelector('code').textContent;`,
-          ),
-          '#Ada',
-        );
-      },
-    );
+      assert.deepEqual(tags, ['@Ada', '@Ada', '@Ada']);
+      assert.equal(
+        await ada.run(
+          `return app.itemOf(${q(typed)}).querySelector('code').textContent;`,
+        ),
+        '@Ada',
+      );
+    });
 
     await t.test(
       'inline voice and circle recordings arrive as playable chat media',

@@ -1,3 +1,4 @@
+import { channelName, userName } from './names.js';
 import { colorOf, initialsOf, showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
 import {
@@ -10,6 +11,8 @@ import {
 
 const VISIBLE_ITEMS = 10;
 const SECTIONS = ['contact', 'feed', 'chat'];
+const NAV_BUTTONS =
+  '.nav-item .name, .sidebar-collection, .settings-list button';
 
 const channelSection = (kind, title) => `
   <section class="section">
@@ -80,8 +83,8 @@ const contactItemTemplate = document.createElement('template');
 contactItemTemplate.innerHTML = `
 <li class="nav-item contact-item">
   <span class="icon">👤</span>
-  <span class="dot" role="img">@</span>
-  <button class="name" type="button"></button>
+  <button class="name" type="button"><span class="dot">@</span><span
+    class="handle-text"></span></button>
   <span class="sidebar-pin" role="img" aria-label="Pinned" hidden>📌</span>
   <span class="call-mark hidden"></span>
   <button
@@ -210,20 +213,26 @@ const item = (view, existing) => {
   const contact = view.kind === 'contact';
   const template = contact ? contactItemTemplate : chatItemTemplate;
   const node = existing ?? cloneTemplate(template, '.nav-item');
+  const name = node.querySelector('.name');
   if (contact) {
     node.dataset.peer = view.id;
     const dot = node.querySelector('.dot');
     dot.dataset.status = view.status;
     dot.title = view.statusLabel;
-    dot.setAttribute('aria-label', view.statusLabel);
+    const label = userName(view.name);
+    const handle = name.querySelector('.handle-text');
+    handle.textContent = label.slice(1);
+    name.setAttribute('aria-label', label);
+    name.setAttribute('aria-description', view.statusLabel);
     const icon = node.querySelector('.icon');
     paintMark(icon, view.id, view.name, view.avatar, true);
   } else {
     node.dataset.id = view.id;
+    const label = channelName({ entity: view.kind, name: view.name });
+    if (name.textContent !== label) name.textContent = label;
     const icon = node.querySelector('.icon');
     if (view.kind === 'chat') {
-      const label = view.name.replace(/^[!#]/, '');
-      paintMark(icon, view.id, label, view.image, false);
+      paintMark(icon, view.id, label.slice(1), view.image, false);
     } else {
       icon.classList.remove('person-avatar', 'chat-image');
       icon.style.background = '';
@@ -231,8 +240,6 @@ const item = (view, existing) => {
     }
   }
   node.classList.toggle('active', view.active);
-  const name = node.querySelector('.name');
-  if (name.textContent !== view.name) name.textContent = view.name;
   if (view.active) name.setAttribute('aria-current', 'true');
   else name.removeAttribute('aria-current');
   const time = node.querySelector('.time');
@@ -409,7 +416,22 @@ class ChatSidebar extends globalThis.HTMLElement {
   }
 
   #keydown = (event) => {
-    if (event.key !== 'Escape') return;
+    const { key, target, altKey, ctrlKey, metaKey, shiftKey } = event;
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      if (altKey || ctrlKey || metaKey || shiftKey) return;
+      if (!target.matches(NAV_BUTTONS)) return;
+      const buttons = [...this.querySelectorAll(NAV_BUTTONS)].filter(
+        (button) => button.offsetParent,
+      );
+      const index = buttons.indexOf(target);
+      const step = key === 'ArrowUp' ? -1 : 1;
+      const next = buttons[index + step];
+      event.preventDefault();
+      event.stopPropagation();
+      next?.focus();
+      return;
+    }
+    if (key !== 'Escape') return;
     const form = event.target.closest('.sidebar-channel-form');
     if (!form) return;
     event.preventDefault();

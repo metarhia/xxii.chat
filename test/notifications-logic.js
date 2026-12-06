@@ -41,7 +41,7 @@ test('a direct message is titled with the nick', async () => {
   const result = noticeOf(input(record));
   assert.deepEqual(result, {
     type: 'xxii:notify',
-    title: 'alex',
+    title: '@alex',
     body: 'hello there',
     tag: 'message:m1',
     chat: PAIR,
@@ -69,7 +69,7 @@ test('a reply in a group names the chat', async () => {
   const record = { chat: 'general', replyTo: 'm0', content: 'agreed' };
   const parent = { author: ME, chat: 'general' };
   const result = noticeOf(input(record, { parent }));
-  assert.equal(result.title, 'alex replied in !general');
+  assert.equal(result.title, '@alex replied in !general');
   assert.equal(result.body, 'agreed');
   assert.equal(result.chat, 'general');
 });
@@ -79,7 +79,7 @@ test('a post reply uses the feed label', async () => {
   const record = { feed: 'news', replyTo: 'm0', content: 'nice' };
   const parent = { author: ME, feed: 'news' };
   const result = noticeOf(input(record, { parent }));
-  assert.equal(result.title, 'alex replied in !news');
+  assert.equal(result.title, '@alex replied in !news');
 });
 
 test('notifyText off hides the text', async () => {
@@ -125,13 +125,13 @@ test('settings and authors decide whether to notify', async () => {
   const onlyReplies = { ...ON, notifyDirect: false };
   const inDirect = { ...direct, replyTo: 'm0' };
   const result = noticeOf(input(inDirect, { parent, settings: onlyReplies }));
-  assert.equal(result.title, 'alex');
+  assert.equal(result.title, '@alex');
 });
 
 test('the nick falls back to the contact list', async () => {
   const { noticeOf } = await notice;
   const record = { chat: PAIR, nick: '', content: 'hi' };
-  assert.equal(noticeOf(input(record)).title, `nick-${OTHER}`);
+  assert.equal(noticeOf(input(record)).title, `@nick-${OTHER}`);
 });
 
 const createReplica = (records) => {

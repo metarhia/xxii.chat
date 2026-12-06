@@ -27,6 +27,15 @@ const replica = () => {
   return { assign, keys, get };
 };
 
+test('display names have one prefix flush against the name', async () => {
+  const { userName, channelName } =
+    await import('../application/static/names.js');
+  assert.equal(userName('  @ @Марія Лу  '), '@Марія Лу');
+  assert.equal(userName(''), '');
+  assert.equal(channelName({ entity: 'feed', name: '# News' }), '#News');
+  assert.equal(channelName({ entity: 'chat', name: '!! Design' }), '!Design');
+});
+
 test('hosted reloads keep chats and feeds visible', async () => {
   const { ChatProjection } =
     await import('../application/static/chat-projection.js');

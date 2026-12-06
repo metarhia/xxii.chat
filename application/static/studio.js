@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { generateUUID } from './metautil.js';
 import { defaultsOf, valueOf } from './record-panel.js';
 import { builtInScenes, scenesOf, sceneOf, brandOf } from './studio-layout.js';
@@ -170,7 +171,10 @@ class Studio {
 
   toggleComment({ id, nick, content }) {
     if (!this.enabled) return;
-    const value = { nick: nick || 'guest', text: commentText(content) };
+    const value = {
+      nick: userName(nick) || 'guest',
+      text: commentText(content),
+    };
     if (!value.text) return;
     this.#selectOverlay('comment', id, value);
   }
@@ -209,7 +213,7 @@ class Studio {
         const person = this.stage.personOf(entry.id);
         if (!isLowerThirdEligible(person)) continue;
         value = {
-          nick: person.nick || 'guest',
+          nick: userName(person.nick) || 'guest',
           text: person.title || '',
           local: this.stage.session?.endpoint === entry.id,
         };

@@ -381,7 +381,7 @@ test('only an approved device can create new hosted channels', async (t) => {
     const nick = document.querySelector('#profile-nick').textContent;
     return !app.connected && chats.includes('Local chat') &&
       feeds.includes('Local feed') &&
-      nick === 'Offline Nickname' &&
+      nick === '@Offline Nickname' &&
       app.personal.read('call-settings').title === 'Offline Title';
     `,
     6000,

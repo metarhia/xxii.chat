@@ -147,7 +147,7 @@ const toastOf = () => `app.render();
   const toast = document.getElementById('incoming-call');
   if (!toast) throw new Error('no toast');
   const text = toast.textContent || '';
-  const title = ${JSON.stringify(`${NICK} is calling`)};
+  const title = ${JSON.stringify(`@${NICK} is calling`)};
   if (!text.includes(title)) throw new Error(text);
   const video = toast.querySelector('[data-action="video"]');
   const audio = toast.querySelector('[data-action="audio"]');
@@ -169,7 +169,7 @@ const GONE = `app.render();
 const MISSED = `app.render();
   const list = app.messageList;
   const text = list ? list.textContent : '';
-  const title = ${JSON.stringify(`missed call from ${NICK}`)};
+  const title = ${JSON.stringify(`missed call from @${NICK}`)};
   if (text.includes(title) && text.includes('call back')) return true;
   throw new Error(text.slice(0, 180));`;
 

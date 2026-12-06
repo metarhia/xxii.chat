@@ -382,7 +382,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       const width = app.messageList.getBoundingClientRect().width;
       return [card.textContent, card.getBoundingClientRect().width, width];`,
     );
-    assert.equal(info[0], '📞 bob · 3 min · bob, ada');
+    assert.equal(info[0], '📞 @bob · 3 min · @bob, @ada');
     assert.ok(info[1] < info[2] / 2, 'the card fits its text');
   });
 
@@ -610,7 +610,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         ada,
         `app.render();
       return ${rowOf('a line from bob')}
-        ?.querySelector('.origin').textContent === 'from bob';`,
+        ?.querySelector('.origin').textContent === 'from @bob';`,
       );
       await run(
         ada,
@@ -662,7 +662,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     await wait(ada, `return window.copied.startsWith('ada: my edited');`);
     assert.equal(
       await run(ada, 'return window.copied;'),
-      'ada: my edited line\nbob: a line from bob\nbob: reply keeps it',
+      '@ada: my edited line\n@bob: a line from bob\n@bob: reply keeps it',
     );
     const closed = await state();
     assert.deepEqual([closed[0], closed[3]], [true, 0]);

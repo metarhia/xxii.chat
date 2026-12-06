@@ -18,6 +18,8 @@
   --placeholder: #6f7a74;
   --link: #6cc4ff;
   --active: #ff6100;
+  --sidebar-current: color-mix(in srgb, var(--text) 24%, var(--panel));
+  --sidebar-selected: color-mix(in srgb, var(--light) 16%, var(--panel));
   --active-bg: rgba(19, 23, 26, 0.7);
   --unread-bg: rgba(255, 97, 0, 0.12);
   --online: #34c759;
@@ -450,18 +452,35 @@ svg {
   gap: 12px;
   min-height: var(--item-height);
   padding: var(--item-pad) 6px;
-  border-radius: 0 4px 4px 0;
+  border-radius: 4px;
   cursor: pointer;
 }
 
-.nav-item:hover {
-  background: var(--active-bg);
+.nav-item.active,
+.sidebar-collection[aria-current='page'],
+.settings-list button[aria-current='page'] {
+  background: var(--sidebar-current);
 }
 
-.nav-item.active {
-  background: var(--active-bg);
-  box-shadow: inset 3px 0 0 var(--active);
-  color: var(--light);
+@media (hover: hover) {
+  .nav-item:where(:not(.active)):hover,
+  .sidebar-collection:where(:not([aria-current])):hover,
+  .settings-list button:where(:not([aria-current])):hover {
+    background: var(--sidebar-selected);
+  }
+}
+
+.app[data-view] .nav-item.active,
+.nav-item:has(:focus-visible, [aria-expanded='true']),
+.sidebar-collection:focus-visible,
+.settings-list button:focus-visible {
+  background: var(--sidebar-selected);
+}
+
+.nav-item .name:focus-visible,
+.sidebar-collection:focus-visible,
+.settings-list button:focus-visible {
+  outline: none;
 }
 
 .nav-item .icon {
@@ -619,16 +638,6 @@ svg {
 
 .sidebar-collection[data-collection='continueWatching'] > svg {
   color: #34d399;
-}
-
-.sidebar-collection:hover,
-.sidebar-collection[aria-current='page'] {
-  background: var(--active-bg);
-}
-
-.sidebar-collection[aria-current='page'] {
-  color: var(--text);
-  box-shadow: inset 2px 0 0 var(--text);
 }
 
 .activity-item {
@@ -1015,7 +1024,24 @@ xxii-settings-nav {
 
 .actions {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.actions .icon-btn[hidden] {
+  display: none;
+}
+
+.actions .call-count:not([hidden]) {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding-inline: 2px;
+  border-radius: 3px;
+  background: var(--panel);
+  font-size: 9px;
+  line-height: 11px;
 }
 
 .search {
@@ -5525,17 +5551,6 @@ xxii-recordings-screen > .settings-header {
   display: none;
 }
 
-.settings-list button:hover {
-  background: var(--active-bg);
-  color: var(--light);
-}
-
-.settings-list button[aria-current='page'] {
-  background: var(--active-bg);
-  box-shadow: inset 3px 0 0 var(--active);
-  color: var(--light);
-}
-
 .settings-content {
   min-height: 0;
   padding: 16px 24px calc(24px + var(--safe-bottom));
@@ -6140,12 +6155,6 @@ input[role='switch']:focus-visible {
   .app[data-view='settings']:has(.settings-view[data-pane='list']) .sidebar {
     width: 100vw;
     transform: none;
-  }
-
-  .app[data-view='settings']:has(.settings-view[data-pane='list'])
-    .settings-list
-    button[aria-current='page'] {
-    box-shadow: none;
   }
 
   .settings-list button {

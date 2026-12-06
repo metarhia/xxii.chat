@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { plainOf } from './markdown.js';
 import { showPhoto } from './avatar.js';
 import { timeOf } from './view.js';
@@ -12,8 +13,8 @@ rows.innerHTML = `
   </div>
   <li class="member">
     <span class="member-photo" aria-hidden="true" hidden></span>
-    <span class="dot" aria-hidden="true">@</span>
-    <span class="name"></span>
+    <span class="name"><span class="dot"></span><span
+      class="handle-text"></span></span>
     <span class="state"></span>
   </li>
 `;
@@ -86,7 +87,8 @@ class ChatPanel extends globalThis.HTMLElement {
       const item = rows.content.firstElementChild.cloneNode(true);
       const time = timeOf(message.timestamp);
       item.dataset.id = message.id;
-      item.querySelector('.who').textContent = `${message.nick} at ${time}:`;
+      item.querySelector('.who').textContent =
+        `${userName(message.nick)} at ${time}:`;
       const text = message.title ?? plainOf(message.content);
       item.querySelector('.text').textContent = text || '📎 files';
       return item;
@@ -106,8 +108,13 @@ class ChatPanel extends globalThis.HTMLElement {
       const photo = item.querySelector('.member-photo');
       photo.hidden = !showPhoto(photo, avatar);
       if (peer) item.dataset.peer = peer;
-      item.querySelector('.dot').dataset.status = status;
-      item.querySelector('.name').textContent = nick;
+      const dot = item.querySelector('.dot');
+      const handle = userName(nick);
+      dot.dataset.status = status;
+      dot.textContent = handle.slice(0, 1);
+      item.querySelector('.handle-text').textContent = handle
+        ? handle.slice(1)
+        : 'you';
       item.querySelector('.state').textContent = state;
       return item;
     });

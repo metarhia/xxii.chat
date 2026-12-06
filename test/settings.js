@@ -388,7 +388,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     );
     await wait(
       first,
-      `return document.getElementById('profile-nick').textContent === 'alex'
+      `return document.getElementById('profile-nick').textContent === '@alex'
         && document.getElementById('profile-avatar').textContent === 'AL';`,
     );
     await wait(
@@ -398,7 +398,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     );
     await wait(
       second,
-      `return document.getElementById('profile-nick').textContent === 'alex';`,
+      `return document.getElementById('profile-nick').textContent === '@alex';`,
       20000,
     );
     await run(first, 'app.closeSettings(); return true;');

@@ -162,7 +162,7 @@ synchronization. Terminal-like UI follows the
   Downloads use a local copy, the selected node, or an authorized peer.
   Images show previews sized before loading and open in a viewer with
   arrows and swipe.
-- **Shared media** in the chat's top-bar menu lists media, files and links
+- **Shared media** in the chat header lists media, files and links
   from that conversation. Use **Bookmark** in a message's menu, or open
   **Collections > Saved Messages** to write a private note. Bookmarks and
   notes are kept in this browser.
@@ -173,8 +173,8 @@ synchronization. Terminal-like UI follows the
   messages have inline playback, seek, stop, mute, and download controls
   in the composer and chat history.
 - Use **Follow thread** in a message's menu to track replies in
-  **Collections > Followed threads**. Type a contact's nickname with `#`
-  or choose the contact from the **#** button in the composer. The reply
+  **Collections > Followed threads**. Type a contact's nickname with `@`
+  or choose the contact from the **@** button in the composer. The reply
   notification setting also covers followed threads and mentions.
 - **Invite contact** copies a profile link. Opening it lets the other person
   send a message request. Accept or decline in the direct chat. Blocking
@@ -207,6 +207,8 @@ synchronization. Terminal-like UI follows the
   selection, or post. The layout respects safe areas and the on-screen
   keyboard and offers bigger touch targets
 - Nick shared between tabs, members list, and activity log
+- In the sidebar, use ↑ or ↓ to select another row and Enter to open it.
+  The current view and the selected row have distinct backgrounds.
 - The profile row at the bottom of the sidebar shows the avatar, nick, and
   connection status. The Recordings button turns red during a recording.
   In Settings > Profile, hover over the avatar to choose or remove a photo.

@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { parseMarkdown, hasMarkdown, plainInline } from './markdown.js';
 import { highlight } from './syntax.js';
 import { fillText } from './view.js';
@@ -44,7 +45,7 @@ const inlineWrap = ({ type, children }) => {
 const inlineLink = ({ href, title, children }) => {
   const link = createAnchor(href, title);
   const label = href.startsWith('/?mention=') ? plainInline(children) : '';
-  if (label.startsWith('@')) link.textContent = `#${label.slice(1)}`;
+  if (label.startsWith('#')) link.textContent = userName(label.slice(1));
   else link.append(...renderInline(children));
   return link;
 };

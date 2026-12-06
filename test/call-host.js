@@ -77,7 +77,7 @@ const MUTED = `const note = document.querySelector('.notification');
 
 const REMOVED = `const note = document.querySelector('.notification');
   const text = note ? note.textContent : '';
-  if (!text.includes('removed by alex')) throw new Error(text);
+  if (!text.includes('removed by @alex')) throw new Error(text);
   if (app.callSession) throw new Error(app.callSession.phase);
   return true;`;
 
@@ -204,7 +204,7 @@ test(
     await waitFront(browser, host.sessionId, links(1), 15000);
     await waitFront(browser, extra.sessionId, links(1), 15000);
     await waitFront(browser, guest.sessionId, REMOVED, 10000);
-    await waitFront(browser, guest.sessionId, announced('removed by alex'));
+    await waitFront(browser, guest.sessionId, announced('removed by @alex'));
 
     const lobby = keep(
       t,

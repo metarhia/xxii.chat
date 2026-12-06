@@ -1,4 +1,21 @@
+import { createIcon } from './icons.js';
 import { emit } from './view.js';
+
+const TOOLS = [
+  ['call', 'phone', 'Call'],
+  ['direct-capture', 'record', 'Capture'],
+  ['search', 'search', 'Search'],
+  ['pins', 'pin-list', 'Pin list'],
+  ['members', 'people', 'Members'],
+  ['pin-chat', 'pin', 'Pin'],
+  ['shared-media', 'media', 'Shared media'],
+  ['sync-settings', 'sync', 'Sync settings'],
+];
+
+const toolButton = ([id, , label]) => `
+  <button id="${id}-btn" class="icon-btn" type="button"
+    data-action="${id}" title="${label}" aria-label="${label}"></button>
+`;
 
 const markup = `
 <header class="topbar">
@@ -38,32 +55,8 @@ const markup = `
       />
     </form>
   </div>
-  <nav class="actions">
-    <button
-      id="call-btn"
-      class="link-btn"
-      type="button"
-      data-action="call"
-    >
-      call
-    </button>
-    <button id="direct-capture-btn" class="link-btn hidden" type="button">
-      capture
-    </button>
-    <button id="search-btn" class="link-btn">Search</button>
-    <button id="pins-btn" class="link-btn">Pin list</button>
-    <button id="members-btn" class="link-btn">Members</button>
-    <button
-      id="chat-menu-btn"
-      class="link-btn"
-      type="button"
-      aria-haspopup="menu"
-      aria-expanded="false"
-      title="Chat actions"
-      aria-label="Chat actions"
-    >
-      ⋯
-    </button>
+  <nav class="actions" aria-label="Conversation actions">
+    ${TOOLS.map(toolButton).join('')}
   </nav>
 </header>
 <div id="search-bar" class="search hidden">
@@ -81,12 +74,7 @@ const ACTIONS = {
   'chat-title': 'back',
   'mine-btn': 'mine',
   'chat-info': 'edit-topic',
-  'call-btn': 'call',
   'direct-capture-btn': 'capture',
-  'search-btn': 'search',
-  'pins-btn': 'pins',
-  'members-btn': 'members',
-  'chat-menu-btn': 'menu',
 };
 const SEARCH_KEEP =
   '#search-bar, #search-btn, .call-tabs-search, .message-list';
@@ -100,16 +88,18 @@ class ChatHeader extends globalThis.HTMLElement {
     if (this.#connection) return;
     if (!this.#parts) {
       this.innerHTML = markup;
-      const names = [
-        ...Object.keys(ACTIONS),
-        'topic-form',
-        'topic-input',
-        'search-bar',
-        'search-input',
-      ];
       this.#parts = Object.fromEntries(
-        names.map((name) => [name, this.querySelector(`#${name}`)]),
+        Array.from(this.querySelectorAll('[id]'), (part) => [part.id, part]),
       );
+      for (const [id, icon] of TOOLS) {
+        this.#parts[`${id}-btn`].append(createIcon(icon, this.ownerDocument));
+      }
+      this.#parts['direct-capture-btn'].classList.add('hidden');
+      const count = this.ownerDocument.createElement('span');
+      count.className = 'call-count';
+      count.setAttribute('aria-hidden', 'true');
+      this.#parts['call-btn'].append(count);
+      this.#parts['search-btn'].setAttribute('aria-pressed', 'false');
     }
     this.#connection = new AbortController();
     const { signal } = this.#connection;
@@ -118,7 +108,7 @@ class ChatHeader extends globalThis.HTMLElement {
       'click',
       ({ target }) => {
         const control = target.closest('[id]');
-        const action = ACTIONS[control?.id];
+        const action = ACTIONS[control?.id] ?? control?.dataset.action;
         if (action) this.#act(action, control);
       },
       { signal },
@@ -231,11 +221,14 @@ class ChatHeader extends globalThis.HTMLElement {
   }
 
   set panel(name) {
-    this.#parts['pins-btn'].classList.toggle('active', name === 'pins');
-    this.#parts['members-btn'].classList.toggle('active', name === 'members');
+    for (const panel of ['pins', 'members']) {
+      const button = this.#parts[`${panel}-btn`];
+      button.classList.toggle('active', name === panel);
+      button.setAttribute('aria-pressed', String(name === panel));
+    }
   }
 
-  paint({ chat, title, info, article, editable, replies, call }) {
+  paint({ chat, title, info, article, editable, replies, call, pinned, sync }) {
     const parts = this.#parts;
     parts['chat-title'].textContent = title;
     parts['chat-title'].classList.toggle('crumb', article);
@@ -247,17 +240,29 @@ class ChatHeader extends globalThis.HTMLElement {
     mine.textContent = `↩ ${replies}`;
     mine.classList.toggle('hidden', replies === 0);
     const button = parts['call-btn'];
-    button.textContent = call.count === null ? 'call' : `join · ${call.count}`;
+    const live = call.count !== null;
+    button.title = live ? `Join call · ${call.count}` : 'Call';
+    button.setAttribute('aria-label', button.title);
+    const count = button.querySelector('.call-count');
+    count.hidden = !live;
+    count.textContent = live ? String(call.count) : '';
     button.classList.toggle('hidden', call.hidden);
-    button.classList.toggle('active', call.count !== null);
+    button.classList.toggle('active', live);
+    const pin = parts['pin-chat-btn'];
+    pin.title = pinned ? 'Unpin' : 'Pin';
+    pin.setAttribute('aria-label', pin.title);
+    pin.setAttribute('aria-pressed', String(pinned));
+    pin.classList.toggle('active', pinned);
+    parts['sync-settings-btn'].hidden = !sync;
   }
 
   paintCapture({ hidden, active, disabled, title }) {
     const button = this.#parts['direct-capture-btn'];
+    button.setAttribute('aria-pressed', String(active));
     button.classList.toggle('hidden', hidden);
     button.classList.toggle('active', active);
     button.disabled = disabled;
-    button.title = title;
+    button.title = title || 'Capture';
   }
 }
 

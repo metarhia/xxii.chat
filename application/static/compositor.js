@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { REFERENCE_HEIGHT, flagOf, qualityOf, programOf } from './layout.js';
 import { drawArgsOf, selectSpeakers, videoAspect } from './layout.js';
 import { onScreenOf, layoutProgram } from './layout.js';
@@ -48,14 +49,14 @@ const nextSpeech = (previous, members, now) => {
   return next;
 };
 
-const cameraSource = (member, speech, includeMe) => {
+const cameraSource = (member, label, speech, includeMe) => {
   const heard = speech.get(member.endpoint);
   const isStaged = member.stage !== false && (!member.local || includeMe);
   return {
     id: idOf(member.endpoint, 'camera'),
     endpoint: member.endpoint,
     kind: 'camera',
-    nick: member.nick,
+    nick: label,
     hasVideo: member.camera !== null,
     level: member.level,
     spokeAt: heard?.spokeAt ?? 0,
@@ -66,11 +67,11 @@ const cameraSource = (member, speech, includeMe) => {
   };
 };
 
-const screenSource = (member) => ({
+const screenSource = (member, label) => ({
   id: idOf(member.endpoint, 'screen'),
   endpoint: member.endpoint,
   kind: 'screen',
-  nick: `${member.nick} · screen`,
+  nick: `${label} · screen`,
   hasVideo: true,
   level: 0,
   spokeAt: 0,
@@ -84,9 +85,10 @@ const sourcesOf = (members, speech, options, videos) => {
   const includeMe = flagOf(options?.includeMe, true);
   const sources = [];
   for (const member of members) {
-    sources.push(cameraSource(member, speech, includeMe));
+    const label = member.label ?? userName(member.nick);
+    sources.push(cameraSource(member, label, speech, includeMe));
     if (!member.screen) continue;
-    const screen = screenSource(member);
+    const screen = screenSource(member, label);
     const entry = videos?.get(screen.id);
     if (entry?.track === screen.track) {
       screen.screenAspect = videoAspect(entry.video);

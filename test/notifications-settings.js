@@ -474,7 +474,7 @@ test(
       session,
       `const registration = await navigator.serviceWorker.ready;
     const notes = await registration.getNotifications();
-    return notes.some((note) => note.title === 'kim is calling');`,
+    return notes.some((note) => note.title === '@kim is calling');`,
       10000,
     );
   },
@@ -591,7 +591,7 @@ test(
         await delay(1500);
         const notes = await notesIn(annTab);
         assert.equal(notes.length, 1);
-        assert.equal(notes[0].title, 'bob');
+        assert.equal(notes[0].title, '@bob');
         assert.equal(notes[0].body, 'hello from bob');
         assert.equal(notes[0].tag, `message:${id}`);
         assert.equal(notes[0].data.message, id);
@@ -700,7 +700,7 @@ test(
         `return app.writeMessage(${GENERAL}, 'answer for ann',
         ${JSON.stringify(question)}, []);`,
       );
-      await waitNote(annTab, 'bob replied in !general');
+      await waitNote(annTab, '@bob replied in !general');
       await delay(1500);
       const notes = (await notesIn(annTab)).filter(
         ({ tag }) => !previous.has(tag),
@@ -715,15 +715,15 @@ test(
       );
     });
 
-    await t.test('a plain hashtag mention notifies its contact', async () => {
-      const text = 'Look here #ann';
+    await t.test('a typed @mention notifies its contact', async () => {
+      const text = 'Look here @ann';
       await waitIn(
         bobTab,
         `const targets = new Map(JSON.parse(app.mentionTargets('${text}')));
-        return targets.get('#ann') === ${JSON.stringify(annPeer)};`,
+        return targets.get('@ann') === ${JSON.stringify(annPeer)};`,
       );
       const id = await send(text);
-      const title = 'bob mentioned you in !general';
+      const title = '@bob mentioned you in !general';
       await waitNote(annTab, title);
       const notice = (await notesIn(annTab)).find(
         (note) => note.title === title,

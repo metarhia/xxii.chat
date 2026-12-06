@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { REACTIONS, ICONS, CHANNELS, GENERAL } from './chat.js';
 import { MAX_LENGTH, TEXT_LENGTH, QUOTE_LENGTH } from './chat.js';
 import { pairOf, pairFor, otherOf, isPair, isStrongId } from './pair.js';
@@ -238,7 +239,6 @@ const LEAVE_LABELS = {
 const NAV_MENU_ACTIONS = {
   pin: (app, entry, target) => app.setSidebarPin(target, entry.pinned),
   hosted: (app, entry, { kind, id }) => app.openHostedCatalogue(kind, id),
-  media: (app) => app.collections.openMedia(),
   'contact-request': (app, entry, { id }) => app.offerContact(id),
   'contact-block': (app, entry, { id }) => app.toggleBlock(id),
   leave: (app, entry, target) => app.hideTarget(target),
@@ -577,7 +577,7 @@ const createContact = (peer) => ({
   time: 0,
 });
 
-const pickLine = (record) => `${record.nick}: ${record.content}`;
+const pickLine = (record) => `${userName(record.nick)}: ${record.content}`;
 
 const CONTROLS = 'button, a, input, .message-editor, .speech-transcript';
 const replyTargetOf = (event) => {
@@ -625,7 +625,7 @@ const minutesBetween = (start, end) => {
 const minutesOf = (record) => minutesBetween(record.timestamp, record.ended);
 
 const recordingLabel = (record, isLive) => {
-  const nick = record.nick || 'guest';
+  const nick = userName(record.nick) || 'guest';
   if (typeof record.stopped === 'number') {
     const minutes = minutesBetween(record.timestamp, record.stopped);
     const action = record.call === '' ? 'captured' : 'recorded';
@@ -640,12 +640,12 @@ const isInCall = (session) =>
 const isMissed = (record) => record.peak === 1 && isPair(record.chat);
 
 const callLabel = (record, live) => {
-  const nick = record.nick || 'guest';
+  const nick = userName(record.nick) || 'guest';
   if (typeof record.ended === 'number') {
     const missed = isMissed(record);
     if (missed) return `📞 missed call from ${nick}`;
     const minutes = minutesOf(record);
-    const names = record.names ?? '';
+    const names = (record.names || '').split(', ').map(userName).join(', ');
     return `📞 ${nick} · ${minutes} min · ${names}`;
   }
   const time = timeOf(record.timestamp);
@@ -1047,7 +1047,15 @@ class ChatApplication extends Application {
       search: () => this.toggleSearch(),
       pins: () => this.togglePanel('pins'),
       members: () => this.togglePanel('members'),
-      menu: (anchor) => this.toggleNavMenu(anchor),
+      'pin-chat': () => {
+        const target = this.openTarget();
+        this.setSidebarPin(target, !this.sidebarPins.has(keyOf(target)));
+      },
+      'shared-media': () => this.collections.openMedia(),
+      'sync-settings': () => {
+        const { kind, id } = this.openTarget();
+        this.openHostedCatalogue(kind, id);
+      },
       'edit-topic': () => this.editDescription(),
       'save-topic': (text) => this.saveDescription(text),
       'close-search': () => this.closeSearch(),
@@ -1575,7 +1583,7 @@ class ChatApplication extends Application {
     if (!this.userId) return;
     const notices = noteLinks(this, this.mesh.links.values());
     for (const { nick, kind } of notices) {
-      const name = nick || 'A contact';
+      const name = userName(nick) || 'A contact';
       const text =
         kind === 'changed'
           ? `${name} changed identity. Verify them before trusting new messages`
@@ -2100,7 +2108,7 @@ class ChatApplication extends Application {
         if (this.isHiddenChat(channel.id)) continue;
         const { id } = channel;
         const time = dayOf(activity.get(id) ?? channel.created);
-        const row = this.navRow(id, id, entity, labelOf(channel), time);
+        const row = this.navRow(id, id, entity, channel.name, time);
         row.icon = channel.icon ?? ICONS.chat;
         lists[entity].push(row);
       }
@@ -2390,10 +2398,10 @@ class ChatApplication extends Application {
   }
 
   isMatch(message, view) {
-    const nick = message.nick ?? '';
+    const nick = userName(message.nick);
     const title = message.title ?? '';
     const content = message.content ?? '';
-    const names = message.names ?? '';
+    const names = (message.names || '').split(', ').map(userName).join(', ');
     const files = view.attachments.get(message.id) ?? [];
     const fileNames = files.map((file) => file.name).join(' ');
     const parts = [nick, title, content, names, fileNames, message.videoTitle];
@@ -2413,7 +2421,7 @@ class ChatApplication extends Application {
     }
     const peer = this.peerOf(chat);
     const nick = peer === this.userId ? '' : this.nickMap().get(peer);
-    return `@${nick || shortId(peer)}`;
+    return userName(nick || shortId(peer));
   }
 
   chatDescription(items) {
@@ -2441,6 +2449,8 @@ class ChatApplication extends Application {
       info: root ? articleInfo(view) : this.chatDescription(view.items),
       article: Boolean(root),
       editable: !root && this.canDescribe(),
+      pinned: this.sidebarPins.has(keyOf(this.openTarget())),
+      sync: !isPair(this.chat),
       replies: this.repliesCount(this.chat),
       call: {
         count: live?.count ?? null,
@@ -2507,8 +2517,10 @@ class ChatApplication extends Application {
     const recipient = this.view?.records.get(this.targetId());
     const to = recipient?.nick || root?.nick;
     const noun = isPostMode ? 'post' : 'message';
-    const target = to ? `reply to ${to}` : `new ${noun} to ${this.chatName()}`;
-    const nick = this.username ? `@${this.username}` : 'set your nick first';
+    const target = to
+      ? `reply to ${userName(to)}`
+      : `new ${noun} to ${this.chatName()}`;
+    const nick = userName(this.username) || 'set your nick first';
     const hint = isPostMode ? ', first line is the title, Ctrl+Enter' : '';
     const keys = this.callStage?.inCall ? ' · Ctrl D mic · Ctrl E camera' : '';
     const inThread = quote && this.threads.items(this.view).includes(quote.id);
@@ -2518,7 +2530,7 @@ class ChatApplication extends Application {
       info: `${nick}${hint}${keys}`,
       reply: quote && {
         prefix: inThread ? '↩ to thread:' : 'reply to',
-        author: quote.nick,
+        author: userName(quote.nick),
         text: quote.text,
         hasQuote: this.fragments.has(this.chat),
       },
@@ -2559,7 +2571,9 @@ class ChatApplication extends Application {
     for (const reaction of Object.keys(REACTIONS)) {
       const authors = byReaction.get(reaction);
       if (!authors?.size) continue;
-      const names = Array.from(authors, (id) => nicks.get(id) ?? shortId(id));
+      const names = Array.from(authors, (id) =>
+        id === this.userId ? 'you' : userName(nicks.get(id) ?? shortId(id)),
+      );
       const mine = authors.has(this.userId);
       const count = authors.size;
       summary.push({ reaction, count, mine, names: names.toSorted() });
@@ -3414,7 +3428,7 @@ class ChatApplication extends Application {
     for (const contact of this.listContacts()) {
       const id = pairOf(this.userId, contact.peer);
       const { peer, time } = contact;
-      const label = `@${contact.nick}`;
+      const label = userName(contact.nick);
       const unread = this.unreadOf(id);
       const hidden = this.hidden.has('contacts', peer);
       const kind = 'contact';
@@ -3473,7 +3487,7 @@ class ChatApplication extends Application {
 
   renderMembers(contacts = this.listContacts()) {
     const self = createContact('');
-    self.nick = this.username || 'you';
+    self.nick = this.username;
     self.avatar = this.avatarPhoto;
     self.status = this.connected || this.mesh.linked > 0 ? 'online' : 'offline';
     const role = this.mesh.isLeader ? 'mesh tab' : 'follower tab';
@@ -4305,7 +4319,7 @@ class ChatApplication extends Application {
         created,
       });
       this.prove(this.replica, entity, id);
-      this.logger.log(`Created ${entity}:`, name);
+      this.logger.log(`Created ${entity}:`, labelOf({ entity, name }));
       this.selectChat(id);
       return true;
     } catch (error) {
@@ -4345,7 +4359,7 @@ class ChatApplication extends Application {
 
   toggleNavMenu(button) {
     const row = button.closest('.nav-item');
-    const target = row ? this.navTargetOf(row) : this.openTarget();
+    const target = this.navTargetOf(row);
     if (!target) return;
     const isOwn = this.navMenu.isOpen && this.navMenu.target === keyOf(target);
     if (isOwn) return void this.navMenu.close();
@@ -4357,7 +4371,8 @@ class ChatApplication extends Application {
     const anchor = place.anchor ?? null;
     this.navMenu.open({
       id: keyOf(target),
-      items: this.navMenuItems(target, !item),
+      items: this.navMenuItems(target),
+      trigger: anchor ?? item?.querySelector('.row-more'),
       anchor,
       point: anchor ? null : place.point,
       label: 'Actions',
@@ -4365,7 +4380,7 @@ class ChatApplication extends Application {
     });
   }
 
-  navMenuItems(target, isHeader) {
+  navMenuItems(target) {
     const pinned = this.sidebarPins.has(keyOf(target));
     const items = [
       { action: 'pin', label: pinned ? 'Unpin' : 'Pin', pinned: !pinned },
@@ -4379,9 +4394,6 @@ class ChatApplication extends Application {
         action: 'contact-block',
         label: blocked ? 'Unblock contact' : 'Block contact',
       });
-    }
-    if (isHeader) {
-      items.push({ action: 'media', label: 'Shared media' });
     }
     const isHosted = CHANNELS.includes(target.kind);
     if (isHosted) {
@@ -4411,7 +4423,7 @@ class ChatApplication extends Application {
   chooseNavItem(entry, target) {
     const run = NAV_MENU_ACTIONS[entry.action];
     if (!run) return;
-    const modal = ['media', 'contact-request'].includes(entry.action);
+    const modal = entry.action === 'contact-request';
     const perform = () => run(this, entry, target);
     if (modal) this.afterPop(perform);
     else perform();
@@ -4541,7 +4553,7 @@ class ChatApplication extends Application {
     this.announce();
     this.scheduleRender();
     this.updateInterface();
-    this.logger.log('Username updated from other tab:', username);
+    this.logger.log('Username updated from other tab:', userName(username));
     if (!username || !this.nickPrompt) return;
     this.nickPrompt = false;
     this.closeSettings();
@@ -4682,7 +4694,7 @@ class ChatApplication extends Application {
   }
 
   mentionTargets(text, selected) {
-    if (!text.includes('#')) return '[]';
+    if (!text.includes('@') && !selected?.size) return '[]';
     return resolveMentions(text, this.listContacts(), selected);
   }
 
@@ -5496,7 +5508,9 @@ class ChatApplication extends Application {
       alias.setAttribute('aria-label', 'Your nickname');
       alias.placeholder = 'Your nickname';
       alias.maxLength = 32;
-      body.append(element('p', '', `Send a contact request to ${nick}?`));
+      body.append(
+        element('p', '', `Send a contact request to ${userName(nick)}?`),
+      );
       if (!this.username) body.append(alias);
       body.append(
         button('Send request', () => {
@@ -5563,7 +5577,7 @@ class ChatApplication extends Application {
       selected.set(tag.toLowerCase(), peer);
       this.mentionDrafts.set(chat, [...selected]);
       const previous = input.value[selectionStart - 1] ?? '';
-      const prefix = /[\p{L}\p{M}\p{N}_#-]/u.test(previous) ? ' ' : '';
+      const prefix = /[\p{L}\p{M}\p{N}_@#-]/u.test(previous) ? ' ' : '';
       input.setRangeText(
         `${prefix}${tag} `,
         selectionStart,

@@ -19,7 +19,7 @@ const createSample = () => {
   const sample = create('div', 'sample');
   sample.setAttribute('aria-hidden', 'true');
   sample.append(
-    create('span', 'sample-author', 'alex'),
+    create('span', 'sample-author', '@alex'),
     create('span', 'sample-text', SAMPLE_TEXT),
   );
   return sample;
