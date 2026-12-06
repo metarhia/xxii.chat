@@ -19,6 +19,7 @@ import { isVideoFile } from './video-library.js';
 import { bindSendKey } from './chat-composer.js';
 import { withTranscript } from './speech-controls.js';
 import { colorOf } from './replies.js';
+import { colorOf as avatarColor, initialsOf, showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
 import { canSpeak } from './speech.js';
 import { mentions, markMentions } from './chat-contacts.js';
@@ -50,7 +51,10 @@ messageTemplate.innerHTML = `
       <span class="origin"></span>
     </button>
     <div class="message-row">
-      <span class="author"></span>
+      <div class="message-who">
+        <span class="message-avatar" aria-hidden="true"></span>
+        <span class="author"></span>
+      </div>
       <div class="line">
         <div class="content"></div><span class="note"></span>
       </div>
@@ -346,7 +350,9 @@ const addVideoCard = (container, record) => {
     card.append(preview);
   }
   const title = record.videoTitle || record.title || 'Shared video';
-  card.append(element('strong', '', title));
+  const heading = element('strong', 'video-post-title', title);
+  heading.title = title;
+  card.append(heading);
   const parts = ['▶ Watch'];
   if (record.videoDuration > 0) parts.push(timeText(record.videoDuration));
   card.append(element('span', 'muted', parts.join(' · ')));
@@ -362,6 +368,11 @@ const paintTrust = (element, trust) => {
 const fillAuthor = (element, nick, trust) => {
   element.textContent = nick;
   paintTrust(element, trust);
+};
+
+const paintFace = (node, id, name, url) => {
+  node.style.background = avatarColor(id || name);
+  if (!showPhoto(node, url)) node.textContent = initialsOf(name);
 };
 
 const fillPostHeader = (element, post, trust) => {
@@ -683,6 +694,12 @@ class ChatTimeline extends globalThis.HTMLElement {
     }
     element.classList.toggle('thread-continued', isThreadContinued);
     fillTime(element, message);
+    const face = this.#renderers.authorFace?.(message.author);
+    const avatar = element.querySelector('.message-avatar');
+    const url = face?.url ?? '';
+    paintFace(avatar, face?.id || message.author, message.nick, url);
+    if (face?.checksum) avatar.dataset.photoChecksum = face.checksum;
+    else delete avatar.dataset.photoChecksum;
     fillAuthor(element.querySelector('.author'), message.nick, details.trust);
     const content = element.querySelector('.content');
     let previous = details.votes;

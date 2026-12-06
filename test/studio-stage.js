@@ -55,9 +55,13 @@ const openPerson = async (t, browser, nick, options = {}) => {
   await request('Page.navigate', { url: harness.ORIGIN });
   await front();
   await wait('return app.connected && app.mesh.peers.has(app.deviceId);');
-  const click = (selector) =>
-    run(`${selector === RECORD ? 'window.confirm = () => true;' : ''}
-      document.querySelector(${quote(selector)}).click();`);
+  const acceptConfirm =
+    `document.querySelector('xxii-confirm .confirm-action')?.click();`;
+  const click = (selector) => {
+    const accept = selector === RECORD ? acceptConfirm : '';
+    return run(`document.querySelector(${quote(selector)}).click();
+      ${accept}`);
+  };
   return { run, wait, front, click };
 };
 

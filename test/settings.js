@@ -358,7 +358,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     );
     assert.deepEqual(row, {
       buttons: 0,
-      tag: 'DIV',
+      tag: 'BUTTON',
       titled: true,
       label: true,
       recordings: 'BUTTON',
@@ -368,9 +368,10 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       await click(first, `#${id}`);
     }
     await click(first, '#profile-dot');
-    assert.equal(await run(first, 'return app.settings.isOpen;'), false);
-    assert.equal(await run(first, 'return app.layers.length;'), 0);
-    await run(first, `app.openSettings('profile'); return true;`);
+    await wait(
+      first,
+      `return app.settings.isOpen && app.settings.section === 'profile';`,
+    );
     await wait(
       first,
       `return app.settings.isOpen && app.settings.section ===
@@ -491,7 +492,15 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     for (const id of lists) {
       assert.equal(await run(first, visible(`#${id}`)), false, id);
     }
-    assert.equal(await run(first, visible('#sidebar .brand')), false);
+    assert.equal(await run(first, visible('#sidebar .brand')), true);
+    assert.equal(
+      await run(
+        first,
+        `return document.querySelector('.brand').innerText
+        .replace(/\\s+/g, ' ').trim();`,
+      ),
+      'xxii.chat',
+    );
     assert.equal(
       await run(first, visible('.settings-view .settings-list')),
       false,
@@ -503,15 +512,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       ),
       1,
     );
-    assert.equal(await run(first, visible('#settings-exit')), true);
-    assert.equal(
-      await run(
-        first,
-        `return document.getElementById('settings-exit').textContent
-        .trim();`,
-      ),
-      '‹ Settings',
-    );
+    assert.equal(await run(first, visible('#settings-exit')), false);
     const layout = await run(
       first,
       `const rect = (selector) => document.querySelector(selector)
@@ -534,12 +535,12 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     assert.equal(layout.zones[0], 288);
     assert.equal(layout.row, true);
     assert.equal(layout.title, 'Profile');
-    assert.equal(layout.name, 'Profile');
+    assert.equal(layout.name, 'Settings / Profile');
     assert.equal(layout.close, true);
-    assert.equal(layout.back, false);
+    assert.equal(layout.back, true);
     assert.equal(layout.active, true);
     assert.equal(layout.pressed, 'true');
-    await click(first, '#settings-exit');
+    await click(first, '#brand-home');
     await wait(
       first,
       `return !app.settings.isOpen && app.layers.length === 0 &&
@@ -573,7 +574,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       ),
       288,
     );
-    await click(first, '#settings-exit');
+    await click(first, '#brand-home');
     await wait(first, 'return !app.settings.isOpen && app.pops === 0;');
     assert.equal(await run(first, visible('#sidebar')), false);
     assert.equal(
@@ -652,7 +653,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       });
       page.remove();
       root.append(page);
-      form.requestSubmit();
+      form.querySelector('#ice-add').click();
       const preserved = input.value;
       root.remove();
       return { actions, preserved };
@@ -675,10 +676,12 @@ test('settings screen', { timeout: 360000 }, async (t) => {
           const input = [...form.querySelectorAll('input')].at(-1);
           const button = form.querySelector('button');
           const { minHeight, paddingInline } = getComputedStyle(button);
-          const panel = form.closest('.network-panel');
+          const panel = input.closest('.network-panel');
+          const anchor = form.id === 'ice-form'
+            ? form.querySelector('h3') : input;
           const painted = getComputedStyle(panel)
             .backgroundColor.startsWith('rgb(');
-          return [Math.abs(center(input) - center(button)) < 1,
+          return [Math.abs(center(anchor) - center(button)) < 1,
             minHeight, paddingInline, painted];
         });
       `,
@@ -802,9 +805,9 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         media.style.width = '320px';
         const languages = [...media.querySelectorAll('[data-language]')];
         const layout = {
-          mic: [meter.getAttribute('role'), meter.textContent,
-            inline(mic, meter), mic.closest('.row').querySelector('.row-label')
-              .textContent],
+          mic: [meter.getAttribute('role'), meter.offsetWidth,
+            meter.textContent, inline(mic, meter),
+            mic.closest('.row').querySelector('.row-label').textContent],
           languages: languages.map((select) => {
             const row = select.closest('.row');
             const label = row.querySelector('.row-label');
@@ -819,7 +822,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       `,
       );
       assert.deepEqual(audio, {
-        mic: ['meter', '', true, 'Microphone'],
+        mic: ['meter', 96, '', true, 'Microphone'],
         languages: [
           ['Read aloud language', 1, true, false],
           ['Speech to text language', 1, true, false],
@@ -847,6 +850,15 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       return video.srcObject?.getVideoTracks()[0]?.readyState === 'live' &&
         video.videoWidth > 0 && video.classList.contains('mirrored') &&
         video.offsetWidth > 0;`,
+      );
+      assert.equal(
+        await run(
+          first,
+          `const video = document.querySelector('.device-preview');
+          const buttons = video.closest('.row').querySelectorAll('button');
+          return [...buttons].some((button) => button.offsetWidth > 0);`,
+        ),
+        false,
       );
       const kinds = await run(
         first,
@@ -1561,6 +1573,18 @@ test('settings screen', { timeout: 360000 }, async (t) => {
           .getElementById('settings-section-name').textContent === 'Network';`,
         10000,
       );
+      assert.equal(
+        await run(
+          phone,
+          `const add = document.querySelector('#ice-add')
+            .getBoundingClientRect();
+          const heading = document.querySelector('#ice-form h3')
+            .getBoundingClientRect();
+          return add.left > heading.right && add.right <= innerWidth &&
+            add.top <= heading.top && add.bottom >= heading.bottom;`,
+        ),
+        true,
+      );
       await run(phone, 'history.back(); return true;');
       await wait(
         phone,
@@ -1581,6 +1605,14 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         `return app.settings.isOpen && app.settings.section === 'profile' &&
         document.querySelector('xxii-settings').pane === 'section' &&
         app.layers.join() === 'settings,settings-section';`,
+      );
+      await run(phone, `app.openSettings('media');`);
+      await wait(
+        phone,
+        `const meter = document.querySelector('.settings-meter');
+        const bounds = meter.getBoundingClientRect();
+        return bounds.width === 96 && bounds.left >= 0 &&
+          bounds.right <= innerWidth;`,
       );
       await click(phone, '#settings-close');
       await wait(

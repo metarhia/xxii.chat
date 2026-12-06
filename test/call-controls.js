@@ -65,6 +65,17 @@ const click = (selector) => `const node = document.querySelector(
   node.click();
   return true;`;
 
+const dismissConfirm = (accept) => {
+  const choice = accept ? '.confirm-action' : '.confirm-cancel';
+  return `
+  const dialog = document.querySelector('xxii-confirm');
+  const title = dialog?.querySelector('.confirm-title')?.textContent ?? '';
+  window.asked ??= [];
+  if (title) window.asked.push(title);
+  dialog?.querySelector(${JSON.stringify(choice)})?.click();
+  return title;`;
+};
+
 const press = async (browser, session, key) => {
   const known = KEYS[key];
   const base = {
@@ -429,16 +440,7 @@ test(
     });
 
     await t.test('record, the topbar indicator, and the panel', async () => {
-      await run(
-        left,
-        `window.asked = [];
-        window.answer = false;
-        window.confirm = (text) => {
-          window.asked.push(text);
-          return window.answer;
-        };
-        return true;`,
-      );
+      await run(left, 'window.asked = []; return true;');
       await delay(1500);
       await chord(browser, left, 'r', 'KeyR', 82, CTRL_ALT);
       await waitFor(
@@ -503,15 +505,19 @@ test(
       );
       await run(left, click(`${BAR} [data-action=chat]`));
       await gesture(browser, left, click(`${BAR} [data-action=record]`));
+      const firstStop = await run(left, dismissConfirm(false));
       await chord(browser, left, 'r', 'KeyR', 82, CTRL_ALT);
+      const secondStop = await run(left, dismissConfirm(false));
       const asked = await run(left, 'return window.asked;');
+      assert.equal(firstStop, 'Stop the recording?');
+      assert.equal(secondStop, 'Stop the recording?');
       assert.deepEqual(asked, ['Stop the recording?', 'Stop the recording?']);
       assert.equal(
         await run(left, 'return app.callStage.recording.isActive;'),
         true,
       );
-      await run(left, 'window.answer = true; return true;');
       await chord(browser, left, 'r', 'KeyR', 82, CTRL_ALT);
+      await run(left, dismissConfirm(true));
       await waitFor(
         browser,
         left,
@@ -559,6 +565,7 @@ test(
         ['grid', 'menuitemradio', 'false'],
         ['spotlight', 'menuitemradio', 'false'],
         ['sidebar', 'menuitemradio', 'false'],
+        ['picture', 'menuitemradio', 'false'],
       ]);
       assert.deepEqual(menu.checks, [
         'Hide self view',
@@ -1163,8 +1170,8 @@ test(
           .textContent;`,
       );
       assert.match(label, /^● Recording \d\d:\d\d$/);
-      await run(left, 'window.answer = true; return true;');
       await run(left, pick('[data-action=record]'));
+      await run(left, dismissConfirm(true));
       await waitFor(
         browser,
         left,

@@ -593,6 +593,10 @@ class MediaCapture {
     };
   }
 
+  get windowShare() {
+    return this.screenTrack?.getSettings?.().displaySurface === 'window';
+  }
+
   get note() {
     return this.message || this.notice;
   }

@@ -101,9 +101,9 @@ const assertSound = (tiles, options, lib) => {
   assert.equal(new Set(idsOf(tiles)).size, tiles.length);
 };
 
-const assertAspect = (tile, tolerance = 0.04) => {
+const assertAspect = (tile, expected = 16 / 9) => {
   const aspect = tile.width / tile.height;
-  assert.ok(Math.abs(aspect - 16 / 9) < tolerance, `${tile.id} ${aspect}`);
+  assert.ok(Math.abs(aspect - expected) < 0.04, `${tile.id} ${aspect}`);
 };
 
 test('program options default to the Record panel values', async () => {
@@ -118,6 +118,10 @@ test('program options default to the Record panel values', async () => {
     maxSpeakers: 4,
     screen: 'screenSpeakers',
     placement: 'strip',
+    cameraSize: 'm',
+    cameraShape: 'rect',
+    cameraVertical: 'bottom',
+    cameraHorizontal: 'right',
     others: 'hidden',
     othersPosition: 'bottom',
     names: true,
@@ -201,6 +205,10 @@ test('every option accepts its listed values and refuses others', async () => {
     ['people', lib.PEOPLE, 'speakers'],
     ['screen', lib.SCREENS, 'screenSpeakers'],
     ['placement', lib.PLACEMENTS, 'strip'],
+    ['cameraSize', lib.CAMERA_SIZES, 'm'],
+    ['cameraShape', lib.CAMERA_SHAPES, 'rect'],
+    ['cameraVertical', lib.VERTICAL, 'bottom'],
+    ['cameraHorizontal', lib.HORIZONTAL, 'right'],
     ['others', lib.OTHERS, 'hidden'],
     ['othersPosition', lib.POSITIONS, 'bottom'],
     ['noVideo', lib.NO_VIDEO, 'avatar'],
@@ -540,6 +548,28 @@ test('a strip puts speakers beside the screen, or below it', async () => {
   assertSound(tall, portrait, lib);
 });
 
+test('Beside fills the frame as its proportions change', async () => {
+  const { layoutProgram } = await load();
+  const options = { placement: 'strip', cameraShape: 'square' };
+  for (const windowShare of [false, true]) {
+    for (const [width, height, screenAspect, expected] of [
+      [1200, 800, 0.5, [0, 0, 400, 800, 400, 0, 800, 800]],
+      [900, 600, 0.5, [0, 0, 300, 600, 300, 0, 600, 600]],
+      [600, 900, 2, [0, 0, 600, 300, 0, 300, 600, 600]],
+    ]) {
+      const aspect = windowShare
+        ? { windowAspect: screenAspect }
+        : { screenAspect };
+      const screen = share('ada', aspect);
+      const sources = [screen, person('ada')];
+      const tiles = layoutProgram({ ...options, width, height }, sources, BASE);
+      const coords = tiles.flatMap((t) => [t.x, t.y, t.width, t.height]);
+      assert.deepEqual(coords, expected);
+      assert.equal(tiles[0].fit, 'contain');
+    }
+  }
+});
+
 test('a bubble floats speakers over the screen corner', async () => {
   const lib = await load();
   const everyone = team(3).concat([share('bob')]);
@@ -566,6 +596,83 @@ test('a bubble floats speakers over the screen corner', async () => {
   assert.equal(bottom(bubbles[2]), bottom(screen) - 16);
   assert.equal(tiles.indexOf(screen), 0);
   assertSound(tiles, options, lib);
+});
+
+test('camera size presets match beside and over a share', async () => {
+  const lib = await load();
+  const sources = [share('ada'), person('ada')];
+  for (const placement of lib.PLACEMENTS) {
+    const widths = lib.CAMERA_SIZES.map((cameraSize) => {
+      const options = {
+        width: 1000,
+        height: 800,
+        padding: 0,
+        placement,
+        cameraSize,
+      };
+      const [, camera] = lib.layoutProgram(options, sources, BASE);
+      return camera.width;
+    });
+    assert.deepEqual(widths, [180, 250, 340, 460]);
+  }
+});
+
+test('camera pictures fit every shape, size and anchor', async () => {
+  const lib = await load();
+  const sources = [share('ada'), person('ada')];
+  for (const placement of lib.PLACEMENTS) {
+    for (const cameraVertical of lib.VERTICAL) {
+      for (const cameraHorizontal of lib.HORIZONTAL) {
+        for (const cameraShape of lib.CAMERA_SHAPES) {
+          let previous = 0;
+          for (const cameraSize of lib.CAMERA_SIZES) {
+            const options = {
+              placement,
+              cameraVertical,
+              cameraHorizontal,
+              cameraShape,
+              cameraSize,
+              width: 1281,
+              height: 719,
+              padding: 0,
+            };
+            const tiles = lib.layoutProgram(options, sources, BASE);
+            assertSound(tiles, options, lib);
+            const [screen, camera] = tiles;
+            assert.equal(overlaps(screen, camera), placement === 'bubble');
+            assert.ok(camera.width > previous);
+            previous = camera.width;
+            if (cameraShape === 'rect') assertAspect(camera);
+            else if (cameraShape === 'portrait') assertAspect(camera, 9 / 16);
+            else assert.equal(camera.width, camera.height);
+            assert.equal(
+              camera.radius === camera.width / 2,
+              cameraShape === 'circle',
+            );
+            const gap = placement === 'bubble' ? lib.programOf(options).gap : 0;
+            const x = [
+              gap,
+              (options.width - camera.width) / 2,
+              options.width - camera.width - gap,
+            ];
+            const y = [
+              gap,
+              (options.height - camera.height) / 2,
+              options.height - camera.height - gap,
+            ];
+            assert.ok(
+              Math.abs(
+                camera.x - x[lib.HORIZONTAL.indexOf(cameraHorizontal)],
+              ) <= 1,
+            );
+            assert.ok(
+              Math.abs(camera.y - y[lib.VERTICAL.indexOf(cameraVertical)]) <= 1,
+            );
+          }
+        }
+      }
+    }
+  }
 });
 
 test('a share without speakers or people takes the whole area', async () => {

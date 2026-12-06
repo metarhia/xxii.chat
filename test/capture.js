@@ -9,14 +9,8 @@ const { ORIGIN, MEDIA_FLAGS, launch, startCallServer, script } = harness;
 const PANEL = '[data-panel="capture"].panel-body';
 const RECORD = `${PANEL} [data-action="record"]`;
 const PAUSE = `${PANEL} [data-action="record-pause"]`;
-const source = (name) => `${PANEL} [data-source="${name}"]`;
-
-const selection = (name, value) => `
-  const select = document.querySelector('${PANEL} [data-record="${name}"]');
-  select.value = ${JSON.stringify(value)};
-  select.dispatchEvent(new Event('change', { bubbles: true }));
-  return true;
-`;
+const SHARE = `${PANEL} [data-action="share"]`;
+const CAMERA = `${PANEL} [data-action="camera"]`;
 
 const settingOf = (name, value) =>
   `app.preferences.set('${name}', '${value}');`;
@@ -67,7 +61,6 @@ test('solo capture', { timeout: 180000 }, async (t) => {
     );
     assert.equal(result.exceptionDetails, undefined);
   };
-  const set = (name, value) => run(selection(name, value));
   const recording = `return app.capture?.recorder?.state === 'recording';`;
   const elapsed = (ms) => `return app.capture?.recorder?.activeMs >= ${ms};`;
   await wait(`return app.connected && navigator.serviceWorker.controller &&
@@ -83,13 +76,16 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       await run(`${settingOf('recordingQuality', '720p30')}
         app.openCapture(''); return true;`);
       assert.equal(
-        await run(`return app.capture.media.cameraTrack === null &&
-      app.capture.media.micTrack === null;`),
+        await run(`const screen = document.querySelector('${PANEL} xxii-call-view');
+      return app.capture.media.cameraOn === true &&
+      app.capture.media.micOn === true &&
+      app.capture.options.screenAudio === false &&
+      screen.dataset.mode === 'capture' &&
+      document.querySelector('${SHARE}').getAttribute('aria-pressed') === 'false';`),
         true,
       );
-      await click(source('camera'));
-      await click(source('mic'));
-      await click(source('screen'));
+      await wait(picture(['camera']));
+      await click(SHARE);
       await wait(`return app.capture.media.micTrack?.readyState === 'live' &&
       app.capture.media.screenTrack?.readyState === 'live' &&
       app.capture.media.cameraTrack?.readyState === 'live';`);
@@ -105,17 +101,36 @@ test('solo capture', { timeout: 180000 }, async (t) => {
     `),
         true,
       );
-      await set('captureLayout', 'camera');
-      await wait(picture(['camera']));
-      await set('captureLayout', 'screen');
+      await click(CAMERA);
       await wait(picture(['screen']));
-      await set('captureLayout', 'bubble');
+      await click(CAMERA);
       await wait(picture(['screen', 'camera']));
-      await click(source('screenAudio'));
-      assert.equal(await run(`return app.capture.options.screenAudio;`), true);
+      assert.equal(
+        await run(`return app.capture.media.cameraOn === true &&
+      app.capture.media.micOn === true &&
+      app.preferences.settings.recordingScreen === true &&
+      app.preferences.settings.recordingCamera === true &&
+      app.preferences.settings.recordingMic === true;`),
+        true,
+      );
+      await run(`app.preferences.set('recordingScreen', false);
+        app.preferences.set('recordingScreenAudio', false); return true;`);
       await click(RECORD);
       await wait(recording);
       const id = await run(currentId);
+      await click(`${PANEL} [data-action="camera-menu"]`);
+      await run(`const choices = document.querySelectorAll(
+          '.call-bar-menu [data-action=camera-picture]');
+        for (const name of ['Beside', 'XL', '9:16', 'Top', 'Left']) {
+          [...choices].find((item) => item.textContent === name).click();
+        }
+        app.capture.controls.menu.close();`);
+      await wait(`const [screen, camera] = app.capture.compositor.tiles;
+        const beside = camera.x + camera.width <= screen.x ||
+          camera.y + camera.height <= screen.y;
+        return Math.abs(camera.width - camera.height * 9 / 16) <= 1 &&
+          beside && camera.x === 0 && camera.y === 0 &&
+          app.capture.recorder.meta.id === ${JSON.stringify(id)};`);
       await wait(elapsed(1000));
       await wait(`const meta = document.getElementById('panel-meta');
         return !meta.hidden && /^\\d\\d:\\d\\d · [\\d.]+ \\w+$/.test(
@@ -174,18 +189,10 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       await run(`
       await app.openDirect('${peer}');
       app.selectDirect('${peer}');
-      const close = window.confirm;
       window.captureConfirms = [];
-      window.captureConfirm = false;
-      window.confirm = (text) => {
-        captureConfirms.push(text);
-        return captureConfirm;
-      };
-      window.restoreConfirm = () => { window.confirm = close; };
       return true;
     `);
       await click('#direct-capture-btn');
-      await click(source('camera'));
       await wait(
         `return app.capture.media.cameraTrack?.readyState === 'live';`,
       );
@@ -206,16 +213,26 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       );
       await click('#panel-close-btn');
       assert.equal(await run(recording), true);
+      await run(`
+        const title = document.querySelector('.confirm-title').textContent;
+        window.captureConfirms.push(title);
+        document.querySelector('.confirm-cancel').click();
+        return true;
+      `);
       await wait(elapsed(1500));
-      await run(`window.captureConfirm = true; return true;`);
       await click('#panel-close-btn');
+      await run(`
+        const title = document.querySelector('.confirm-title').textContent;
+        window.captureConfirms.push(title);
+        document.querySelector('.confirm-action').click();
+        return true;
+      `);
       await wait(closed);
       await wait(`return directCamera.readyState === 'ended';`);
       const card = `.recording-card[data-id="${id}"]`;
       await wait(`return !!document.querySelector(
         '${card} [data-action="watch-recording"]');`);
       const saved = await run(`const replica = app.replicaOf(app.chat);
-      restoreConfirm();
       return {
         chat: app.chat,
         meta: replica.get('${id}'),
@@ -234,57 +251,76 @@ test('solo capture', { timeout: 180000 }, async (t) => {
     },
   );
 
-  await t.test(
-    'the panel has no quality or target and links to settings',
-    async () => {
-      await run(`${settingOf('recordingQuality', '1080p60')}
+  await t.test('recording uses the call screen controls', async () => {
+    await run(`${settingOf('recordingQuality', '1080p60')}
       app.openCapture(''); return true;`);
-      const panel = await run(`
+    const panel = await run(`
       const root = document.querySelector('${PANEL}');
+      const title = document.getElementById('panel-title');
+      const record = root.querySelector('[data-action="record"]');
+      const pause = root.querySelector('[data-action="record-pause"]');
+      const control = (name) => !!root.querySelector('[data-action="' + name + '"]');
       return {
-        fields: Array.from(root.querySelectorAll('[data-record]'),
-          (control) => control.dataset.record),
-        summary: root.querySelector('.capture-summary').textContent,
+        title: title.textContent,
+        caption: title.classList.contains('caption'),
         headerHidden: document.getElementById('panel-meta').hidden,
+        mode: root.querySelector('xxii-call-view').dataset.mode,
+        controls: ['mic', 'camera', 'share', 'record'].map(control),
+        recordControl: record.classList.contains('call-control'),
+        recordLabel: record.querySelector('.call-label').textContent,
+        pauseHidden: pause.classList.contains('hidden'),
+        qualityValue: app.capture.options.quality,
       };
     `);
-      assert.deepEqual(panel, {
-        fields: ['captureLayout'],
-        summary: '1080p60 · browser storage · change',
-        headerHidden: true,
-      });
-      await click(`${PANEL} [data-action="capture-settings"]`);
-      await wait(`return app.settings.isOpen && app.settings.section ===
-      'recordings' && app.panel === '' && app.capture === null;`);
-      await run(`${settingOf('recordingQuality', '720p30')}
-      app.closeSettings(); return true;`);
-      await wait(`return !app.settings.isOpen;`);
-    },
-  );
+    assert.deepEqual(panel, {
+      title: 'Recording',
+      caption: true,
+      headerHidden: true,
+      mode: 'capture',
+      controls: [true, true, true, true],
+      recordControl: true,
+      recordLabel: 'record',
+      pauseHidden: true,
+      qualityValue: '1080p60',
+    });
+    await run(`${settingOf('recordingQuality', '1080p30')}
+        app.closePanel(); return true;`);
+    await wait(closed);
+  });
 
-  await t.test('change asks before it stops a running capture', async () => {
-    await run(`
-      window.changeAnswers = [];
-      const original = window.confirm;
-      window.confirm = () => changeAnswers.shift() ?? true;
-      window.restoreChange = () => { window.confirm = original; };
-      app.openCapture(''); return true;
-    `);
-    await click(source('mic'));
+  await t.test('record and pause are icon buttons', async () => {
+    await run(`app.openCapture(''); return true;`);
     await wait(`return app.capture.media.micTrack?.readyState === 'live';`);
     await click(RECORD);
     await wait(recording);
-    await run(`changeAnswers.push(false); return true;`);
-    await click(`${PANEL} [data-action="capture-settings"]`);
-    assert.equal(
-      await run(`return app.capture?.isActive && !app.settings.isOpen;`),
-      true,
+    assert.deepEqual(
+      await run(`
+        const root = document.querySelector('${PANEL}');
+        const record = root.querySelector('[data-action="record"]');
+        const pause = root.querySelector('[data-action="record-pause"]');
+        return [
+          record.querySelector('.call-label').textContent,
+          record.classList.contains('recording'),
+          pause.classList.contains('hidden'),
+          pause.querySelector('.call-label').textContent,
+          pause.querySelector('svg').dataset.icon,
+        ];
+      `),
+      ['stop', true, false, 'pause', 'pause'],
     );
-    await click(`${PANEL} [data-action="capture-settings"]`);
-    await wait(`return app.settings.isOpen && app.capture === null &&
-      app.settings.section === 'recordings';`);
-    await run(`restoreChange(); app.closeSettings(); return true;`);
-    await wait(`return !app.settings.isOpen;`);
+    await click(PAUSE);
+    await wait(`return app.capture.recorder.state === 'paused';`);
+    assert.equal(
+      await run(`
+        const pause = document.querySelector('${PAUSE}');
+        return pause.querySelector('.call-label').textContent + ' ' +
+          pause.querySelector('svg').dataset.icon;
+      `),
+      'resume play',
+    );
+    await click(RECORD);
+    await wait(`return app.capture.isActive === false;`);
+    await click('#panel-close-btn');
     await wait(closed);
   });
 
@@ -317,6 +353,7 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       window.releaseMic = Promise.withResolvers();
       devices.getUserMedia = async (options) => {
         const stream = await capture(options);
+        if (!options.audio) return stream;
         window.pendingTrack = stream.getAudioTracks()[0];
         await releaseMic.promise;
         return stream;
@@ -324,7 +361,6 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       window.restoreMic = () => { delete devices.getUserMedia; };
     `);
     await run(`app.openCapture(''); return true;`);
-    await click(source('mic'));
     await wait(`return window.pendingTrack?.readyState === 'live';`);
     await click('#panel-close-btn');
     await wait(closed);

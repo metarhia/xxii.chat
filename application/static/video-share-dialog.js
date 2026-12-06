@@ -1,4 +1,5 @@
 import { emit } from './view.js';
+import { createIcon } from './icons.js';
 
 const markup = `
   <dialog class="confirm video-share" aria-label="Share video">
@@ -16,14 +17,20 @@ const markup = `
     <p data-share="status" role="status">Checking video pieces…</p>
     <progress max="1" value="0" aria-label="Preparing video link"></progress>
     <div data-share="details" hidden>
-      <label>
+      <label class="share-link">
         Video link
-        <input type="url" readonly />
+        <span class="share-url">
+          <input type="url" readonly />
+          <button
+            type="button"
+            class="icon-btn"
+            data-share="copy"
+            title="Copy link"
+            aria-label="Copy link"
+          ></button>
+        </span>
       </label>
       <div class="watch-actions">
-        <button type="button" class="link-btn" data-share="copy">
-          copy link
-        </button>
         <a class="link-btn" target="_blank" rel="noopener noreferrer">
           open player
         </a>
@@ -64,10 +71,9 @@ class VideoShareDialog extends Element {
       },
       { once: true },
     );
-    this.querySelector('[data-share="copy"]').addEventListener(
-      'click',
-      this.#copy,
-    );
+    const copy = this.querySelector('[data-share="copy"]');
+    copy.append(createIcon('copy'));
+    copy.addEventListener('click', this.#copy);
     this.querySelector('[data-share="stop"]').addEventListener('click', () => {
       emit(this, 'xxii-video-share-stop');
     });

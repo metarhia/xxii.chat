@@ -6,6 +6,7 @@ import {
   typeOf,
 } from './recording-files.js';
 import { RecordingWriter } from './recorder.js';
+import { beginActivity } from './activity.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { posterOf } from './recording-edit-render.js';
 
@@ -17,6 +18,9 @@ const VIDEO_TYPES = new Map([
   ['video/x-m4v', 'mp4'],
 ]);
 const VIDEO_EXTENSIONS = ['mp4', 'webm', 'mov', 'ogv', 'm4v'];
+const UPLOAD_SHARE = 0.9;
+const PREVIEW_PROGRESS = 0.93;
+const SEAL_PROGRESS = 0.96;
 
 const videoExtension = ({ name, type, mime }) => {
   const content = typeOf(type ?? mime);
@@ -52,46 +56,86 @@ const videoProperties = async (source, signal, makePoster = false) => {
   }
 };
 
-const importVideo = async (file, signal, chat = {}) => {
+const importVideo = async (file, signal, options = {}) => {
+  const { chat, chatName, onProgress } = options;
   const isAudio = extensionOf(file.name) === 'm4a';
   const extension = isAudio ? 'm4a' : videoExtension(file);
   if (!extension) {
     throw new Error('Choose an MP4, WebM, MOV, Ogg, or M4A file.');
   }
-  signal.throwIfAborted();
-  const id = EDIT_PREFIX + crypto.randomUUID();
-  const mime = TYPES[extension];
-  const { duration, width, height, audio, poster } = await videoProperties(
-    () => file,
-    signal,
-    !isAudio,
-  );
-  const title = file.name.replace(/\.[^.]+$/, '').trim() || 'Imported video';
-  const meta = createMeta({
-    id,
-    title,
-    ...chat,
-    started: Date.now(),
-    mime,
-    extension,
+  const control = new AbortController();
+  const task = beginActivity({
+    title: file.name || 'Video',
+    detail: 'Preparing',
+    progress: 0,
+    cancel: () => control.abort(),
   });
-  const writer = new RecordingWriter();
+  const active = signal
+    ? AbortSignal.any([signal, control.signal])
+    : control.signal;
+  const finish = () => task.finish();
+  let shown = -1;
+  const report = (ratio) => {
+    const next = Math.min(1, Math.max(0, ratio));
+    const percent = Math.floor(next * 100);
+    if (percent === shown && next < 1) return;
+    shown = percent;
+    task.update({ progress: next });
+    onProgress?.(next);
+  };
+  const place = {};
+  if (chat) place.chat = chat;
+  if (chatName) place.chatName = chatName;
+  const id = EDIT_PREFIX + crypto.randomUUID();
+  let writer = null;
+  let opened = false;
   try {
+    active.throwIfAborted();
+    const mime = TYPES[extension];
+    const measured = await videoProperties(() => file, active, !isAudio);
+    const { duration, width, height, audio, poster } = measured;
+    const title = file.name.replace(/\.[^.]+$/, '').trim() || 'Imported video';
+    const meta = createMeta({
+      id,
+      title,
+      ...place,
+      started: Date.now(),
+      mime,
+      extension,
+    });
+    writer = new RecordingWriter();
     await writer.open(id, { ...meta, width, height, audio, imported: true });
+    opened = true;
+    task.update({ detail: 'Uploading' });
     const block = 4 * 1024 * 1024;
     for (let offset = 0; offset < file.size; offset += block) {
-      signal.throwIfAborted();
-      await writer.write(id, file.slice(offset, offset + block), duration);
+      active.throwIfAborted();
+      const part = file.slice(offset, offset + block);
+      await writer.write(id, part, duration, {
+        signal: active,
+        onBytes: (count) => {
+          const ratio = file.size > 0 ? (offset + count) / file.size : 1;
+          report(ratio * UPLOAD_SHARE);
+        },
+      });
     }
-    if (poster) await writer.poster(id, poster);
-    signal.throwIfAborted();
+    report(UPLOAD_SHARE);
+    if (poster) {
+      task.update({ detail: 'Saving preview' });
+      await writer.poster(id, poster, { signal: active });
+      report(PREVIEW_PROGRESS);
+    }
+    active.throwIfAborted();
+    task.update({ detail: 'Finalizing upload', canCancel: false });
     await writer.close(id, duration, [], mime);
-    return id;
+    report(SEAL_PROGRESS);
+    return { id, finish };
   } catch (error) {
-    await writer.discardEdit(id).catch(() => {});
+    finish();
+    if (opened) await writer.discardEdit(id).catch(() => {});
     throw error;
   } finally {
-    writer.stop();
+    writer?.stop();
   }
 };
 

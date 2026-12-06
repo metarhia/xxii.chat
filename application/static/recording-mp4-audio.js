@@ -9,6 +9,35 @@ const MICROSECONDS = 1000000;
 
 const unsupported = () => new Error('Unsupported MP4 audio layout.');
 
+const AAC_RATES = Object.freeze([
+  96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025,
+  8000, 7350,
+]);
+const AAC_CHANNELS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 8]);
+
+const aacTiming = (description) => {
+  const missing = { sampleRate: 0, numberOfChannels: 0 };
+  if (description.length < 2) return missing;
+  const index = ((description[0] & 7) << 1) | (description[1] >> 7);
+  const explicit = index === 15;
+  if (explicit && description.length < 5) return missing;
+  let sampleRate = AAC_RATES[index] ?? 0;
+  if (explicit) {
+    sampleRate =
+      ((description[1] & 0x7f) << 17) |
+      (description[2] << 9) |
+      (description[3] << 1) |
+      (description[4] >> 7);
+  }
+  const channelIndex = explicit
+    ? (description[4] >> 3) & 15
+    : (description[1] >> 3) & 15;
+  return {
+    sampleRate,
+    numberOfChannels: AAC_CHANNELS[channelIndex] ?? 0,
+  };
+};
+
 const movieOf = async (file) => {
   let at = 0;
   while (at < file.size) {
@@ -240,10 +269,13 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
       const description = aacDescription(bytes, view, esds);
       const objectType = description[0] >> 3;
       if (objectType < 1 || objectType === 31) throw unsupported();
+      const timing = aacTiming(description);
+      const boxRate = view.getUint16(entry.start + 24);
+      const boxChannels = view.getUint16(entry.start + 16);
       config = {
         codec: `mp4a.40.${objectType}`,
-        sampleRate: view.getUint16(entry.start + 24),
-        numberOfChannels: view.getUint16(entry.start + 16),
+        sampleRate: boxRate || timing.sampleRate,
+        numberOfChannels: boxChannels || timing.numberOfChannels,
         description,
       };
     } else if (entry.type === 'Opus') {

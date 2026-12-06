@@ -4,8 +4,8 @@ import { writeAudioCache } from './recording-audio-cache.js';
 const AUDIO_WINDOW_MS = 50;
 const QUIET_LEVEL = 0.0126;
 const EDGE_MS = 125;
-const MAX_DECODE_MS = 120000;
-const MAX_DECODE_BYTES = 128 * 1024 * 1024;
+const MAX_DECODE_MS = 2 * 60 * 60 * 1000;
+const MAX_DECODE_BYTES = 512 * 1024 * 1024;
 const WAVEFORM_WORKER = new URL(
   './recording-waveform-worker.js',
   import.meta.url,

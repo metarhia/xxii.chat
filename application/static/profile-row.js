@@ -10,17 +10,18 @@ const WORDS = { server: 'online', p2p: 'peers only', offline: 'offline' };
 
 const template = document.createElement('template');
 template.innerHTML = `
-  <div id="profile-main" class="profile-main" title="offline">
+  <button id="profile-main" class="profile-main" type="button"
+    data-profile-action="profile" title="offline">
     <span id="profile-avatar" class="profile-avatar" aria-hidden="true">?</span>
     <span class="profile-text">
       <span id="profile-nick" class="profile-nick muted">set your nick</span>
       <span class="profile-status">
         <span id="profile-dot" class="dot" data-status="offline"
-          role="img" aria-label="offline">@</span>
+          role="img" aria-label="offline">⏺</span>
         <span id="profile-state">offline</span>
       </span>
     </span>
-  </div>
+  </button>
   <button id="recordings-btn" class="icon-btn" type="button"
     data-profile-action="recordings" title="Recordings"
     aria-label="Recordings"></button>
@@ -34,11 +35,16 @@ template.innerHTML = `
 
 const statusOf = (link) => STATUS_OF[link] ?? 'offline';
 
-const lineOf = ({ link, isLeader, peers }) => {
+const statusWord = ({ link, isLeader }) => {
   const word = WORDS[link] ?? WORDS.offline;
-  if (word === WORDS.offline) return word;
-  const how = isLeader ? word : 'via leader tab';
-  return `${how} · ${plural(peers, 'peer', 'peers')}`;
+  if (word === WORDS.offline || isLeader) return word;
+  return 'via leader tab';
+};
+
+const lineOf = ({ link, isLeader, peers }) => {
+  const status = statusWord({ link, isLeader });
+  if (status === WORDS.offline) return status;
+  return `${status} · ${plural(peers, 'peer', 'peers')}`;
 };
 
 const paintAvatar = (avatar, photo, nick, personId) => {
@@ -149,4 +155,4 @@ class ProfileRow extends globalThis.HTMLElement {
 
 globalThis.customElements.define('xxii-profile-row', ProfileRow);
 
-export { paintAvatar, lineOf };
+export { paintAvatar, lineOf, statusWord };

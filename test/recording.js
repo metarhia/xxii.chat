@@ -23,6 +23,10 @@ const FIELDS = [
   'maxSpeakers',
   'screen',
   'placement',
+  'cameraSize',
+  'cameraShape',
+  'cameraVertical',
+  'cameraHorizontal',
   'others',
   'othersPosition',
   'audio',
@@ -123,7 +127,7 @@ const storedScript = (wanted = '') => `
     jpeg: Array.from(poster.subarray(0, 2)),
   };`;
 
-const playScript = (url) => `
+const playScript = (url, sample = null) => `
   const video = document.createElement('video');
   video.muted = true;
   video.preload = 'auto';
@@ -142,8 +146,20 @@ const playScript = (url) => `
     video.onseeked = () => resolve(true);
     setTimeout(() => resolve(false), 8000);
   });
+  const sample = ${JSON.stringify(sample)};
+  const pixels = [];
+  if (sample) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    context.drawImage(video, 0, 0);
+    for (const [x, y] of sample) {
+      pixels.push([...context.getImageData(x, y, 1, 1).data].slice(0, 3));
+    }
+  }
   video.remove();
-  return { duration, width, height, seeked };`;
+  return { duration, width, height, seeked, pixels };`;
 
 const fetchScript = (url) => `
   const full = await fetch(${JSON.stringify(url)});
@@ -234,21 +250,36 @@ test(
     );
     assert.deepEqual(names, FIELDS);
     await run(
-      `const select = document.querySelector('[data-record=quality]');
-      select.value = '720p30';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-      const people = document.querySelector('[data-record=people]');
-      people.value = 'grid';
-      people.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;`,
+      `const fields = { quality: '720p30', people: 'grid',
+        screen: 'screenSpeaker', placement: 'strip', cameraShape: 'circle',
+        cameraSize: 'l', cameraHorizontal: 'left', cameraVertical: 'top',
+        background: '#00ff80' };
+      for (const [name, value] of Object.entries(fields)) {
+        const select = document.querySelector('.call-record [data-record=' +
+          name + ']');
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }`,
+    );
+    await harness.gesture(
+      browser,
+      left,
+      `document.querySelector('.call-record [data-action=capture-local]')
+        .click();`,
     );
     await harness.wait(
       browser,
       left,
       `const canvas = document.querySelector('.record-preview canvas');
+      const [screen, camera] = app.callStage.recording.compositor.tiles;
       return canvas?.width === 1280 && canvas.height === 720 &&
-        app.callStage.recording.compositor?.frames > 10;`,
+        camera?.width > 0 && camera.radius === camera.width / 2 &&
+        camera.x + camera.width < screen.x && camera.y === screen.y;`,
     );
+    const sample = await run(`const camera = app.callStage.recording
+      .compositor.tiles[1];
+      return [[camera.x + 3, camera.y + 3],
+        [camera.x + camera.width / 2, camera.y + camera.height / 2]];`);
     const stateText = await run(
       `return document.querySelector('.record-state').textContent;`,
     );
@@ -296,9 +327,10 @@ test(
     assert.match(control.state, /^recording · \d\d:\d\d · /);
     assert.ok(control.active >= RECORD_MS, `active ${control.active}`);
     await run(
-      `window.confirm = () => true;
-      document.querySelector('.call-controls [data-action=record]')
-        .click(); return true;`,
+      `document.querySelector('.call-controls [data-action=record]')
+        .click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
+      return true;`,
     );
     await harness.wait(
       browser,
@@ -360,7 +392,13 @@ test(
     assert.ok(sound.peak > 0.02, `peak ${sound.peak}`);
     const file = `program.${stored.meta.extension}`;
     const url = `/recordings/${stored.meta.id}/${file}`;
-    const played = await run(playScript(url));
+    const played = await run(playScript(url, sample));
+    const [corner, center] = played.pixels;
+    assert.ok(
+      corner[0] < 20 && corner[1] > 235 && Math.abs(corner[2] - 128) < 20,
+      `circle corner ${corner}`,
+    );
+    assert.ok(center.some((value, i) => Math.abs(value - corner[i]) > 20));
     assert.ok(
       played.duration >= 4 && played.duration <= 6,
       `${played.duration}`,
@@ -598,9 +636,10 @@ test(
 
     await run(
       left,
-      `window.confirm = () => true;
-      document.querySelector('.call-controls [data-action=record]')
-        .click(); return true;`,
+      `document.querySelector('.call-controls [data-action=record]')
+        .click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
+      return true;`,
     );
     await harness.wait(
       browser,

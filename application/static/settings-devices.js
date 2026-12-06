@@ -420,7 +420,12 @@ class SettingsDevices extends globalThis.HTMLElement {
         return label;
       });
       const title = choices.length > 0 ? 'Device profile' : current.label;
-      rows.push(row(title, [current.note], controls));
+      const profile = create('div', 'segmented');
+      profile.setAttribute('role', 'radiogroup');
+      profile.setAttribute('aria-label', 'Device profile');
+      profile.append(...controls);
+      const choice = choices.length > 0 ? [profile] : [];
+      rows.push(row(title, [current.note], choice));
     }
     const modes = model.storage.modes.map((it) => {
       const label = create('label', 'segment');

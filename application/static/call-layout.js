@@ -1,6 +1,8 @@
 import { TILE_ASPECT, gridShape, gridRects } from './layout.js';
+import { cameraPictureOf, placeCameraPicture } from './layout.js';
+import { besideAspect, fitRect } from './layout.js';
 
-const CALL_LAYOUTS = ['auto', 'grid', 'spotlight', 'sidebar'];
+const CALL_LAYOUTS = ['auto', 'grid', 'spotlight', 'sidebar', 'picture'];
 const STRIP_POSITIONS = ['bottom', 'top', 'left', 'right'];
 const GAP = 8;
 const STRIP_RATIO = 0.22;
@@ -65,10 +67,50 @@ const phoneTiles = (tiles, featured, bounds) => {
 
 const tileId = (endpoint, slot = 'camera') => `${endpoint}/${slot}`;
 
+const pictureTiles = (cameras, screens, bounds, options, picture, inset) => {
+  const remote = cameras.find((tile) => tile.endpoint !== options.self);
+  const hints = [
+    options.pin,
+    options.spotlight,
+    options.speaker !== options.self ? tileId(options.speaker ?? '') : '',
+    remote?.id,
+  ];
+  const main = screens.length ? screens : [featuredOf(cameras, hints)];
+  const small = cameras.filter((tile) => !main.includes(tile));
+  const gap = besideAspect(small.length, picture, screens) ? 0 : GAP;
+  const placed = placeCameraPicture(
+    small.length,
+    bounds,
+    gap,
+    picture,
+    screens,
+  );
+  const cells =
+    main.length === 1
+      ? [placed.area]
+      : gridRects(
+          main.length,
+          placed.area,
+          TILE_ASPECT,
+          gapOf(main.length, placed.area.width, placed.area.height),
+        );
+  const tiles = main.map((tile, i) => ({
+    ...tile,
+    ...fitRect(cells[i], tile.windowAspect),
+    featured: true,
+  }));
+  for (const [index, tile] of small.entries()) {
+    tiles.push({
+      ...tile,
+      ...placed.rects[index],
+      shape: picture.cameraShape,
+      featured: false,
+    });
+  }
+  return { layout: 'picture', tiles, inset };
+};
+
 const callLayout = (people, options = {}) => {
-  const width = Math.max(0, options.width ?? 0);
-  const height = Math.max(0, options.height ?? 0);
-  const bounds = { x: 0, y: 0, width, height };
   const visible = people.filter((person) => {
     if (options.hideSelf && person.endpoint === options.self) return false;
     return !options.hideNoVideo || person.video;
@@ -84,11 +126,21 @@ const callLayout = (people, options = {}) => {
       id: tileId(person.endpoint, 'screen'),
       endpoint: person.endpoint,
       slot: 'screen',
+      windowAspect: person.windowAspect,
+      screenAspect: person.screenAspect,
     }));
   const tiles = cameras.concat(screens);
   const requested = CALL_LAYOUTS.includes(options.layout)
     ? options.layout
     : 'auto';
+  const picture = cameraPictureOf(options.cameraPicture);
+  const beside =
+    requested === 'picture' && besideAspect(cameras.length, picture, screens);
+  const { inset: padding = 0 } = options;
+  const inset = beside ? 0 : padding;
+  const width = Math.max(0, (options.width ?? 0) - inset * 2);
+  const height = Math.max(0, (options.height ?? 0) - inset * 2);
+  const bounds = { x: 0, y: 0, width, height };
   let layout = requested;
   if (layout === 'auto') {
     const hasFocus = tiles.some(
@@ -98,6 +150,9 @@ const callLayout = (people, options = {}) => {
   }
   const phone = options.mobile === true;
   const flat = layout === 'grid' && !phone;
+  if (layout === 'picture' && (tiles.length > 1 || screens[0]?.windowAspect)) {
+    return pictureTiles(cameras, screens, bounds, options, picture, inset);
+  }
   if (flat || tiles.length < 2) {
     return { layout, tiles: gridTiles(tiles, bounds) };
   }

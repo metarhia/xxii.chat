@@ -28,6 +28,7 @@ import {
 } from './video-edit-options.js';
 import { findSilentCuts, levelsOf } from './video-edit-silence.js';
 import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
+import { beginActivity } from './activity.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
 import { sizeText } from './recording-files.js';
@@ -40,6 +41,8 @@ const EDGES = ['start', 'end'];
 const DEFAULT_CUT_MS = 1000;
 const KEY_STEP_MS = 100;
 const WAVEFORM_REFRESH_MS = 500;
+const SAVE_SHARE = 0.9;
+const SEAL_PROGRESS = 0.96;
 const RANGE_ERROR = 'Enter a time within the recording, with start before end.';
 const PICTURE_OPTIONS = [
   'aspect',
@@ -108,6 +111,7 @@ class RecordingEditor {
     this.time = 0;
     this.cutIndex = -1;
     this.saving = null;
+    this.closed = false;
     this.finalizing = false;
     this.asking = false;
     this.timelineView = new RecordingTimeline(
@@ -410,7 +414,13 @@ class RecordingEditor {
     this.nodes['save-status'].hidden = false;
     this.nodes['cancel-save'].disabled = false;
     this.nodes['cancel-save'].textContent = 'cancel';
-    this.nodes.progress.removeAttribute('value');
+    const bar = this.nodes.progress;
+    if (useWaveforms) {
+      bar.removeAttribute('value');
+    } else {
+      bar.max = 1;
+      bar.value = 0;
+    }
     this.setStatus(title);
     try {
       await Promise.all([waveform, this.work]);
@@ -435,22 +445,36 @@ class RecordingEditor {
     this.nodes.progress.value = time;
   }
 
+  showUpload(ratio) {
+    const bar = this.nodes.progress;
+    bar.max = 1;
+    bar.value = ratio;
+  }
+
   importClips(files) {
     if (!files.length) {
       this.setStatus('Choose a video file.');
       return;
     }
-    this.runTool(
-      'Importing video clips into browser storage…',
-      async (signal) => {
-        const descriptors = [];
+    this.runTool('Importing video…', async (signal) => {
+      const descriptors = [];
+      const opened = [];
+      try {
         for (const file of files) {
-          const entry = await this.hooks.importClip(file, signal);
+          this.showUpload(0);
+          const imported = await this.hooks.importClip(file, signal, (ratio) =>
+            this.showUpload(ratio),
+          );
+          opened.push(imported.finish);
+          const entry = imported.entry;
           descriptors.push({ ...descriptorOf(entry), name: file.name });
         }
         await this.addParts(descriptors, signal);
-      },
-    );
+        await this.work;
+      } finally {
+        for (const finish of opened) finish();
+      }
+    });
   }
 
   async addParts(descriptors, signal) {
@@ -1070,13 +1094,23 @@ class RecordingEditor {
     this.setPlaying(false);
     const control = new AbortController();
     this.saving = control;
+    const task = beginActivity({
+      title: name || 'Edited video',
+      detail: 'Saving',
+      progress: 0,
+      cancel: () => {
+        if (this.finalizing) return;
+        control.abort();
+      },
+    });
+    let shown = -1;
     nodes.body.disabled = true;
     nodes.retry.hidden = true;
     nodes['save-status'].hidden = false;
     nodes['cancel-save'].disabled = false;
     nodes['cancel-save'].textContent = 'cancel save';
     nodes.progress.value = 0;
-    nodes.progress.max = timeline.duration;
+    nodes.progress.max = 1;
     this.setStatus('Saving edited copy…');
     try {
       const pick =
@@ -1115,14 +1149,30 @@ class RecordingEditor {
           videoDetails,
           source: this.hooks.source,
           progress: (time) => {
-            nodes.progress.value = time;
+            const ratio = timeline.duration > 0 ? time / timeline.duration : 0;
+            const scaled = Math.min(SAVE_SHARE, ratio * SAVE_SHARE);
+            nodes.progress.value = scaled;
+            const percent = Math.floor(scaled * 100);
+            if (percent === shown) return;
+            shown = percent;
+            task.update({ detail: 'Saving', progress: scaled });
           },
           finalizing: () => {
             this.finalizing = true;
             nodes['cancel-save'].disabled = true;
+            nodes.progress.value = SAVE_SHARE;
+            const detail = 'Finalizing copy';
+            this.setStatus(`${detail}…`);
+            task.update({
+              detail,
+              progress: SAVE_SHARE,
+              canCancel: false,
+            });
           },
         }),
       );
+      nodes.progress.value = SEAL_PROGRESS;
+      task.update({ progress: SEAL_PROGRESS });
       let status = '';
       if (toFile) {
         try {
@@ -1135,19 +1185,25 @@ class RecordingEditor {
       await this.hooks.saved(id, status);
       if (publish) this.hooks.publish(id);
     } catch (error) {
-      if (this.lifetime.signal.aborted) return;
+      if (this.lifetime.signal.aborted || !this.view.isConnected) return;
       this.setStatus(
         control.signal.aborted
           ? 'Saving canceled.'
           : error.message || 'Could not save the edited copy.',
       );
     } finally {
+      const closed = !this.view.isConnected;
       this.saving = null;
       this.finalizing = false;
-      nodes.body.disabled = false;
-      nodes['save-status'].hidden = true;
-      this.paintSave();
-      this.loadWaveforms();
+      task.finish();
+      if (closed) {
+        this.release();
+      } else {
+        nodes.body.disabled = false;
+        nodes['save-status'].hidden = true;
+        this.paintSave();
+        this.loadWaveforms();
+      }
     }
   }
 
@@ -1175,15 +1231,26 @@ class RecordingEditor {
   }
 
   async requestClose() {
+    if (this.saving) {
+      this.hooks.close();
+      return;
+    }
     if (await this.confirmDiscard(true)) this.hooks.close();
   }
 
-  close() {
-    this.stopWaveforms();
+  release() {
     this.lifetime.abort();
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.stopWaveforms();
     this.waveforms.clear();
     this.player.clear();
     this.view.close();
+    if (this.saving) return;
+    this.release();
   }
 }
 

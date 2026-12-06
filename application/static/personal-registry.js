@@ -69,6 +69,10 @@ const CALL_SETTINGS = {
   ),
   recordingAudio: option(['all', 'onScreen', 'duck', 'custom'], 'all'),
   recordingQuality: option(['720p30', '1080p30', '1080p60'], '1080p30'),
+  recordingCamera: bool(true),
+  recordingMic: bool(true),
+  recordingScreen: bool(false),
+  recordingScreenAudio: bool(false),
 };
 
 const ITEM = { on: bool(false), key: text(MAX_KEY) };

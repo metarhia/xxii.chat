@@ -91,12 +91,25 @@ class RecordingWriter {
     return this.#request('open', { recording, meta });
   }
 
-  async write(recording, chunk, duration) {
+  async write(recording, chunk, duration, report = null) {
     const blob = chunk instanceof Blob ? chunk : new Blob([chunk]);
     let size = 0;
+    let sent = 0;
     for (let offset = 0; offset < blob.size; offset += TRANSFER_BYTES) {
       const part = blob.slice(offset, offset + TRANSFER_BYTES);
-      const reply = await this.#stream('write', { recording, duration }, part);
+      const start = sent;
+      const reply = await this.#stream(
+        'write',
+        { recording, duration },
+        part,
+        report
+          ? {
+              signal: report.signal,
+              onBytes: (count) => report.onBytes?.(start + count),
+            }
+          : null,
+      );
+      sent += part.size;
       size = reply.size;
     }
     return size;
@@ -114,11 +127,12 @@ class RecordingWriter {
     return this.#request('repair', {});
   }
 
-  poster(recording, bytes) {
+  poster(recording, bytes, report = null) {
     return this.#stream(
       'poster',
       { recording },
       bytes instanceof Blob ? bytes : new Blob([bytes]),
+      report,
     );
   }
 
@@ -154,10 +168,20 @@ class RecordingWriter {
     return recordingApi()[method](args);
   }
 
-  async #stream(method, args, blob) {
+  async #stream(method, args, blob, report = null) {
     if (this.#stopped) throw new Error('The recording writer is stopped');
     const call = recordingApi()[method];
-    return sendBlob(recordingConnection(), blob, (id) => call({ ...args, id }));
+    const options = {
+      quiet: true,
+      signal: report?.signal ?? null,
+      onBytes: report?.onBytes ?? null,
+    };
+    return sendBlob(
+      recordingConnection(),
+      blob,
+      (id) => call({ ...args, id }),
+      options,
+    );
   }
 }
 

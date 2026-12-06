@@ -6,6 +6,7 @@ import { openCollection } from './collection-dialog.js';
 import { filteredCollection } from './collections-screen.js';
 import { createIcon } from './icons.js';
 import { LATER_NAME as LATER, listIdOf } from './personal-merge.js';
+import { askConfirm } from './confirm-dialog.js';
 
 const HISTORY = 'video-history';
 const PLAYLISTS = 'video-playlists';
@@ -166,7 +167,9 @@ const renderWatchLibrary = (hub, body, mode) => {
       thumbnail.setAttribute('aria-hidden', 'true');
       thumbnail.append(createIcon('play'));
       const caption = element('span', 'collection-video-caption');
-      caption.append(element('span', 'collection-entry-title', name));
+      const title = element('span', 'collection-entry-title', name);
+      title.title = name;
+      caption.append(title);
       if (resume) {
         const position = `Resume at ${resume}`;
         caption.append(element('span', 'collection-entry-meta', position));
@@ -245,14 +248,15 @@ const renderWatchLibrary = (hub, body, mode) => {
     input.placeholder = 'New playlist name';
     input.setAttribute('aria-label', input.placeholder);
     input.maxLength = 70;
-    const remove = button('Delete playlist', () => {
-      if (
-        current === LATER ||
-        !window.confirm(`Delete the playlist “${current}”?`)
-      ) {
-        return;
-      }
-      safely(async () => {
+    const remove = button('Delete playlist', async () => {
+      if (current === LATER) return;
+      const allowed = await askConfirm({
+        title: `Delete the playlist “${current}”?`,
+        lines: [],
+        action: 'delete',
+      });
+      if (!allowed) return;
+      await safely(async () => {
         const list = playlists(hub).get(current);
         if (!list) return;
         await write(hub, PLAYLISTS, { type: 'delete', id: list.id });

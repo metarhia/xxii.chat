@@ -546,9 +546,9 @@ test(
     await t.test('the author deletes on another device', async () => {
       await al.run(`
         if (app.chat !== '${state.pair}') app.selectChat('${state.pair}');
-        window.confirm = () => true;
         app.itemOf('${state.id}').querySelector('.more').click();
         app.menuElement.querySelector('[data-action="delete"]').click();
+        document.querySelector('xxii-confirm .confirm-action')?.click();
         return true;`);
       await everywhere(
         sides,

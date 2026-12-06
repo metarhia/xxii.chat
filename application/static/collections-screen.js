@@ -99,4 +99,28 @@ const filteredCollection = (body, groups, empty, hasGrid = false) => {
   return render;
 };
 
-export { filteredCollection };
+const renderSeeding = (body, shares) => {
+  const list = element('ul', 'collection-list seeding-list');
+  const empty = element('p', 'empty-chat', 'Nothing is seeding.');
+  empty.setAttribute('role', 'status');
+  const render = () => {
+    const items = shares.list();
+    empty.hidden = items.length > 0;
+    const rows = items.map((item) => {
+      const row = element('li', 'collection-row');
+      const name = element('span', 'seeding-name', item.name);
+      const stop = button('Stop seeding', () => shares.stop(item.key));
+      row.append(name, stop);
+      return row;
+    });
+    list.replaceChildren(...rows);
+  };
+  body.append(empty, list);
+  render();
+  shares.onChange = render;
+  return () => {
+    if (shares.onChange === render) shares.onChange = null;
+  };
+};
+
+export { filteredCollection, renderSeeding };

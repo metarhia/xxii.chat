@@ -33,6 +33,14 @@ interface SidebarCollection {
   label: string;
 }
 
+interface SidebarActivity {
+  id: string;
+  title: string;
+  detail: string;
+  progress: number | null;
+  canCancel: boolean;
+}
+
 interface ChatSidebar extends HTMLElement {
   createChannel:
     | ((kind: 'chat' | 'feed', value: string) => Promise<boolean>)
@@ -40,6 +48,8 @@ interface ChatSidebar extends HTMLElement {
   readonly profile: HTMLElement;
   readonly settingsNav: HTMLElement;
   paintCollections(items: SidebarCollection[]): void;
+  paintBrand(context?: string): void;
+  paintActivity(items: SidebarActivity[]): void;
   setCollection(id: string): void;
   paintContacts(items: SidebarContact[]): void;
   paintChannels(view: SidebarView): void;
@@ -55,6 +65,7 @@ declare global {
     'xxii-sidebar-invite': Event;
     'xxii-sidebar-collection': CustomEvent<string>;
     'xxii-sidebar-hosted': CustomEvent<'chat' | 'feed'>;
+    'xxii-sidebar-cancel': CustomEvent<string>;
   }
 }
 

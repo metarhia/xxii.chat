@@ -37,6 +37,11 @@ const option = (tab, name, value) => set(tab, `[data-option="${name}"]`, value);
 const choose = async (tab, id, action) => {
   await click(tab, `${row(id)} .recording-more`);
   await click(tab, `.recording-menu [data-action="${action}"]`);
+  if (action === 'delete') {
+    await tab.run(
+      `document.querySelector('xxii-confirm .confirm-action')?.click();`,
+    );
+  }
 };
 
 const transfer = (tab, selector, names) =>
@@ -183,7 +188,28 @@ test(
       assert.ok(result.peak >= result.rms);
     });
     await click(tab, '#recordings-btn');
-    await transfer(tab, '#recordings-files', ['First clip', 'Second clip']);
+    await t.test('an uploaded video opens paused until Play', async () => {
+      await tab.run(`
+        window.previewStarts = 0;
+        app.recordings.player.addEventListener('play', () => previewStarts++);
+      `);
+      await transfer(tab, '#recordings-files', ['First clip']);
+      await tab.wait(`
+        const { player, importing } = app.recordings;
+        return !importing && player.readyState >= 2 && player.checkVisibility();
+      `);
+      assert.deepEqual(
+        await tab.run(`
+        const { player } = app.recordings;
+        return [previewStarts, player.paused, player.currentTime];
+      `),
+        [0, true, 0],
+      );
+      await click(tab, '.recordings-controls [aria-label="Play recording"]');
+      await tab.wait('return previewStarts === 1;');
+      await tab.run('app.recordings.stopPlayback();');
+    });
+    await transfer(tab, '#recordings-files', ['Second clip']);
     await tab.wait(`
     return document.querySelectorAll('.recording-item').length === 2;
   `);
@@ -705,7 +731,6 @@ test(
       await tab.run('await app.recordings.editor.waveformJob?.done;');
       await click(tab, edit('close'));
       await tab.wait('return !app.recordings.editor;');
-      await tab.run('window.confirm = () => true;');
       await choose(tab, id, 'delete');
       await tab.wait(`return !document.querySelector(${q(row(id))});`);
       const preserved = await tab.run(`

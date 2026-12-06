@@ -7,7 +7,12 @@ const addProtectedFile = async (metacom, blob, meta = {}) => {
   const { files = metacom.api.protectedfiles } = meta;
   const input = { ...meta, name, mime, size: blob.size };
   delete input.files;
-  return sendBlob(metacom, blob, (stream) => files.add({ ...input, stream }));
+  delete input.task;
+  delete input.signal;
+  return sendBlob(metacom, blob, (stream) => files.add({ ...input, stream }), {
+    task: meta.task ?? null,
+    signal: meta.signal ?? null,
+  });
 };
 
 const remoteRecordingOf = (item) => ({

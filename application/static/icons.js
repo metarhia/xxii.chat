@@ -61,6 +61,7 @@ const ICONS = {
     paths: [CIRCLE],
     fills: ['M8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
   },
+  seed: { paths: ['M3 12.5h10', 'M8 10V3', 'M5 6l3-3 3 3'] },
   search: {
     paths: ['M6.8 1.8a5 5 0 1 0 0 10 5 5 0 0 0 0-10z', 'M10.4 10.4l4 4'],
   },
@@ -168,6 +169,9 @@ const ICONS = {
     ],
   },
   folder: { paths: ['M1.5 3.5h4.5l1.5 1.8h7v7.7h-13z'] },
+  import: {
+    paths: ['M2.5 8.5V13h11V8.5', 'M8 10.2V2.6M4.8 5.8 8 2.6l3.2 3.2'],
+  },
   studio: {
     paths: [
       'M1.5 6h13v7.5h-13z',

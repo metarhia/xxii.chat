@@ -14,22 +14,15 @@ template.innerHTML = `
         >Version unknown</span
       >
     </span>
-    <button id="version-btn" class="link-btn" type="button">
-      check now
-    </button>
-  </div>
-  <div class="row">
-    <span class="row-text">
-      <span class="row-label">Install</span>
-      <span id="install-state" class="row-note"></span>
+    <span class="row-field about-actions">
+      <button id="version-btn" class="link-btn" type="button">
+        check now
+      </button>
+      <button id="install-btn" class="link-btn hidden" type="button">
+        install app
+      </button>
+      <span id="install-state" class="row-note" hidden></span>
     </span>
-    <button
-      id="install-btn"
-      class="link-btn hidden"
-      type="button"
-    >
-      install app
-    </button>
   </div>
   <h3 class="settings-group">CONNECTION</h3>
   <div class="row">
@@ -170,7 +163,6 @@ class AboutPage extends globalThis.HTMLElement {
     this.install.classList.toggle('hidden', !info.canInstall);
     this.installState.textContent = installed ? 'Installed' : '';
     this.installState.hidden = !installed;
-    this.install.closest('.row').hidden = !installed && !info.canInstall;
   }
 }
 

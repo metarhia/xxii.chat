@@ -58,6 +58,7 @@ const memberOf = (state, person) => {
     stage: person.stage !== false,
     camera: tracks.camera,
     screen: tracks.screen,
+    windowShare: (local ? media : person)?.windowShare === true,
     mic: tracks.mic,
     screenAudio: tracks.screenAudio,
     level: heard?.level ?? 0,

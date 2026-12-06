@@ -1,8 +1,11 @@
 import { PEOPLE, SCREENS, PLACEMENTS, OTHERS, POSITIONS } from './layout.js';
 import { NO_VIDEO, QUALITIES, MIN_SPEAKERS, MAX_SPEAKERS } from './layout.js';
+import { cameraPictureOf, CAMERA_SIZES, CAMERA_SHAPES } from './layout.js';
+import { VERTICAL, HORIZONTAL } from './layout.js';
 import { OPTIONS } from './call-settings.js';
 import { optionOf, labeled, paintRange } from './view.js';
 import { createSideBar, createSideBody } from './call-side.js';
+import { createIcon } from './icons.js';
 
 const SURFACE_COLOR = '#0f1418';
 const VOLUME_MAX = 200;
@@ -24,6 +27,18 @@ const SHARED_FIELDS = [
   },
 ];
 
+const CAMERA_FIELDS = [
+  { name: 'placement', label: 'Camera picture', values: PLACEMENTS },
+  { name: 'cameraSize', label: 'Camera size', values: CAMERA_SIZES },
+  { name: 'cameraShape', label: 'Camera shape', values: CAMERA_SHAPES },
+  { name: 'cameraVertical', label: 'Vertical position', values: VERTICAL },
+  {
+    name: 'cameraHorizontal',
+    label: 'Horizontal position',
+    values: HORIZONTAL,
+  },
+].map((field) => ({ ...field, kind: 'choice' }));
+
 const PROGRAM_FIELDS = [
   { name: 'people', label: 'People on screen', kind: 'choice', values: PEOPLE },
   {
@@ -33,12 +48,7 @@ const PROGRAM_FIELDS = [
     values: range(MIN_SPEAKERS, MAX_SPEAKERS),
   },
   { name: 'screen', label: 'Screen share', kind: 'choice', values: SCREENS },
-  {
-    name: 'placement',
-    label: 'Speaker placement',
-    kind: 'choice',
-    values: PLACEMENTS,
-  },
+  ...CAMERA_FIELDS,
   { name: 'others', label: 'Others panel', kind: 'choice', values: OTHERS },
   {
     name: 'othersPosition',
@@ -73,7 +83,14 @@ const LABELS = {
     screenSpeaker: 'screen and speaker',
     screenSpeakers: 'screen and speakers',
   },
-  placement: { strip: 'strip', bubble: 'bubble' },
+  placement: { strip: 'Beside', bubble: 'On top of' },
+  cameraSize: { s: 'S', m: 'M', l: 'L', xl: 'XL' },
+  cameraShape: {
+    rect: '16:9',
+    square: '1:1',
+    portrait: '9:16',
+    circle: 'Circle',
+  },
   others: { hidden: 'hidden', strip: 'small tiles', names: 'names only' },
   audio: {
     all: 'everyone',
@@ -88,7 +105,7 @@ const defaultsOf = (settings) => ({
   people: settings?.recordingLayout ?? 'speakers',
   maxSpeakers: 4,
   screen: 'screenSpeakers',
-  placement: 'strip',
+  ...cameraPictureOf(),
   others: 'hidden',
   othersPosition: 'bottom',
   audio: settings?.recordingAudio ?? 'all',
@@ -244,6 +261,28 @@ const paintIndicator = (root, view) => {
   indicator.classList.remove('hidden');
 };
 
+const paintIcon = (button, name) => {
+  const current = button.querySelector('svg');
+  if (current?.dataset.icon === name) return;
+  const icon = createIcon(name, button.ownerDocument);
+  if (current) current.replaceWith(icon);
+  else button.append(icon);
+};
+
+const paintCallPause = (button, view) => {
+  const isCapture = button.closest('.call-bar')?.dataset.mode === 'capture';
+  const isPaused = view.state === 'paused';
+  const isRecording = view.state !== 'idle';
+  const label = isPaused ? 'resume' : 'pause';
+  button.classList.toggle('hidden', !isCapture || !isRecording);
+  button.disabled = !isRecording || view.isBusy;
+  button.setAttribute('aria-pressed', `${isPaused}`);
+  button.title = isPaused ? 'Resume' : 'Pause';
+  button.setAttribute('aria-label', button.title);
+  button.querySelector('.call-label').textContent = label;
+  paintIcon(button, isPaused ? 'play' : 'pause');
+};
+
 const paintRecordButton = (button, view) => {
   const isControl = button.classList.contains('call-control');
   const isActive = view.state !== 'idle';
@@ -255,6 +294,9 @@ const paintRecordButton = (button, view) => {
 };
 
 const paintPause = (button, view) => {
+  if (button.classList.contains('call-pause-control')) {
+    return void paintCallPause(button, view);
+  }
   const isActive = view.state !== 'idle';
   button.disabled = !isActive;
   button.textContent = view.state === 'paused' ? 'resume' : 'pause';
@@ -268,6 +310,10 @@ const syncControl = (control, options, view) => {
       ? view.state !== 'idle' || view.isBusy
       : Boolean(view.sceneName);
   if (name === 'image') return;
+  if (control.type === 'radio') {
+    control.checked = control.value === `${value}`;
+    return;
+  }
   if (control.type === 'checkbox') control.checked = value;
   else if (name === 'background') control.value = value || SURFACE_COLOR;
   else control.value = `${value}`;
@@ -356,14 +402,18 @@ const paintCaptureHeader = (root, text) => {
 const paintPanel = (panel, view, isCall) => {
   const state = panel.querySelector('.record-state');
   const isActive = view.state !== 'idle';
-  const label = view.state === 'paused' ? 'paused' : 'recording';
-  const status = isCall ? `${label} · ${view.text}` : label;
-  state.textContent = isActive ? status : 'not recording';
+  if (state) {
+    const label = view.state === 'paused' ? 'paused' : 'recording';
+    const status = isCall ? `${label} · ${view.text}` : label;
+    state.textContent = isActive ? status : 'not recording';
+  }
   const pause = view.state === 'paused' ? 'paused ' : '';
   if (!isCall) paintCaptureHeader(panel, isActive ? pause + view.text : '');
   const note = panel.querySelector('.record-note');
-  note.textContent = view.notice;
-  note.classList.toggle('hidden', view.notice === '');
+  if (note) {
+    note.textContent = view.notice;
+    note.classList.toggle('hidden', view.notice === '');
+  }
   for (const control of panel.querySelectorAll('[data-record]')) {
     syncControl(control, view.options, view);
   }
@@ -431,7 +481,7 @@ const paintRecordControl = (root, view) => {
   paintIndicator(root, view);
 };
 
-export { FIELDS, PROGRAM_FIELDS, defaultsOf, labelOf, valueOf };
+export { CAMERA_FIELDS, FIELDS, PROGRAM_FIELDS, defaultsOf, labelOf, valueOf };
 export { createSceneFields, paintSceneFields };
 export { createRecordPanel, paintRecordControl };
 export { createProgramControls, createRecordFields, createField };

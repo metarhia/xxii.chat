@@ -52,32 +52,23 @@ const markup = `
   </span>
   <input id="ice-force-relay" type="checkbox" role="switch" />
 </label>
-<h3 class="settings-group">SERVERS</h3>
-<div class="network-panel">
-  <form id="ice-form" class="ice-form">
-    <input
-      id="ice-url"
-      type="text"
-      placeholder="stun: or turn: url"
-      autocomplete="off"
-      spellcheck="false"
-    />
-    <input
-      id="ice-username"
-      type="text"
-      placeholder="username"
-      autocomplete="off"
-    />
-    <input
-      id="ice-credential"
-      type="text"
-      placeholder="credential"
-      autocomplete="off"
-    />
+<form id="ice-form">
+  <header>
+    <h3 class="settings-group">SERVERS</h3>
     <button id="ice-add" class="link-btn" type="submit">Add server</button>
-  </form>
-  <ul id="ice-servers" class="list"></ul>
-</div>
+  </header>
+  <div class="network-panel">
+    <div class="ice-form">
+      <input id="ice-url" type="text" placeholder="stun: or turn: url"
+        autocomplete="off" spellcheck="false" />
+      <input id="ice-username" type="text" placeholder="username"
+        autocomplete="off" />
+      <input id="ice-credential" type="text" placeholder="credential"
+        autocomplete="off" />
+    </div>
+    <ul id="ice-servers" class="list"></ul>
+  </div>
+</form>
 `;
 
 const createIceRow = (server, index) => {

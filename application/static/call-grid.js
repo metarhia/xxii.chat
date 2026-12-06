@@ -105,6 +105,7 @@ const registerGrid = () => {
 
     place(result, pin) {
       this.#ensure();
+      const inset = result.inset ?? 8;
       const placed = new Map(result.tiles.map((tile) => [tile.id, tile]));
       this.dataset.layout = result.layout;
       const tray = this.#strip;
@@ -119,11 +120,13 @@ const registerGrid = () => {
         tile.hidden = !position;
         tile.classList.toggle('pinned', id === pin);
         tile.classList.toggle('featured', position?.featured === true);
+        if (position?.shape) tile.dataset.shape = position.shape;
+        else delete tile.dataset.shape;
         const parent = position?.strip ? tray : this;
         if (tile.parentNode !== parent) parent.append(tile);
         if (!position) continue;
-        tile.style.left = `${position.x + 8}px`;
-        tile.style.top = `${position.y + (position.strip ? 0 : 8)}px`;
+        tile.style.left = `${position.x + inset}px`;
+        tile.style.top = `${position.y + (position.strip ? 0 : inset)}px`;
         tile.style.width = `${position.width}px`;
         tile.style.height = `${position.height}px`;
       }

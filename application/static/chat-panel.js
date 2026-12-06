@@ -69,6 +69,10 @@ class ChatPanel extends globalThis.HTMLElement {
     this.#heading.textContent = text;
   }
 
+  set caption(isCaption) {
+    this.#heading.classList.toggle('caption', isCaption);
+  }
+
   get capturePanel() {
     return this.querySelector('xxii-capture-panel');
   }

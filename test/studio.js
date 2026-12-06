@@ -124,9 +124,14 @@ const setup = async (t, settings = {}) => {
   return { ...page, openPerson };
 };
 
-const click = (page, selector) =>
-  page.inspect(`${selector === RECORD ? 'window.confirm = () => true;' : ''}
-    document.querySelector(${quote(selector)}).click();`);
+const ACCEPT_CONFIRM =
+  `document.querySelector('xxii-confirm .confirm-action')?.click();`;
+
+const click = (page, selector) => {
+  const accept = selector === RECORD ? ACCEPT_CONFIRM : '';
+  return page.inspect(`document.querySelector(${quote(selector)}).click();
+    ${accept}`);
+};
 
 const change = (page, selector, value) =>
   page.inspect(`const control = document.querySelector(${quote(selector)});
@@ -1211,8 +1216,8 @@ test(
       time: media.currentTime, duration: media.duration,
       sources: window.studioAudio.length,
     };
-    window.confirm = () => true;
     button.click();
+    document.querySelector('xxii-confirm .confirm-action')?.click();
     return true;`,
       )
       .catch(diagnoseRestart);
@@ -1252,8 +1257,8 @@ test(
       if (!app.callStage.recording.isActive || !button || button.disabled) {
         return false;
       }
-      window.confirm = () => true;
       button.click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
       return true;`);
     await host
       .wait('return !app.callStage.recording.isActive;')
