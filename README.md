@@ -169,9 +169,13 @@ synchronization. Terminal-like UI follows the
 - Use the microphone or circle in the composer to record a voice or video
   message up to 60 seconds. Use the same button again to stop and attach the
   recording. Use **×** to remove it before sending. Voice messages play
-  inline with a waveform and playback speed. Attached videos and circular
-  messages have inline playback, seek, stop, mute, and download controls
-  in the composer and chat history.
+  inline with a waveform and playback speed. Regular and circular videos show
+  Play/Pause, a seek bar, Stop and a full-screen button along the bottom edge
+  of the player. Rectangular videos show file size, elapsed time and duration
+  in the upper-left corner. These details fade with the controls over three
+  seconds. Move the pointer over the video or use the keyboard to bring them
+  back. Open **Video actions** (⋯) in the upper-right corner for playback,
+  mute, download, save to Recordings and transcript options.
 - Use **Follow thread** in a message's menu to track replies in
   **Collections > Followed threads**. Type a contact's nickname with `@`
   or choose the contact from the **@** button in the composer. The reply
@@ -215,9 +219,9 @@ synchronization. Terminal-like UI follows the
   On touchscreens the controls stay visible. Once you set a nick,
   other peers see the photo in their contacts and members lists.
   The version appears below the Settings gear. Hover over the connection
-  status for the mesh role and peer count. The installed desktop app
-  (standalone or window controls overlay) hides the header with the logo,
-  since the window title shows it
+  status for the mesh role and peer count. In an installed desktop window,
+  the title bar shows the logo and xxii.chat name. In fullscreen, both
+  appear in the sidebar.
 - At most three zones on screen: the sidebar, the center, and one right
   panel (pins, members, capture, or the call tabs) that replaces the open
   one. The pins, members, and capture panels close with `×` at the right of

@@ -315,7 +315,7 @@ test(
     const firstLoads = loads;
     document.body.append(note);
     note.querySelector('.note-speed').click();
-    const menu = document.querySelector('.note-speed-menu');
+    const menu = document.querySelector('.chat-media-menu');
     const opened = menu !== null && !menu.classList.contains('hidden');
     note.remove();
     await new Promise((resolve) => setTimeout(resolve, 0));

@@ -361,7 +361,8 @@ svg {
 }
 
 @media (display-mode: standalone) and (min-width: 901px),
-  (display-mode: window-controls-overlay) and (min-width: 901px) {
+  (display-mode: standalone) and (not (pointer: coarse)),
+  (display-mode: window-controls-overlay) {
   .sidebar > .brand {
     display: none;
   }
@@ -5452,10 +5453,6 @@ xxii-call-status {
   }
 }
 
-.app[data-view='settings'] .sidebar > .brand {
-  display: flex;
-}
-
 .app[data-view='settings'] .sidebar-scroll > .section {
   display: none;
 }
@@ -7441,11 +7438,11 @@ select:not([multiple], [size]):dir(rtl) {
   height: 12px;
 }
 
-.note-speed-menu {
+.chat-media-menu {
   min-width: 90px;
 }
 
-.note-speed-menu .menu-item {
+.chat-media-menu .menu-item {
   min-height: 30px;
 }
 
@@ -7464,40 +7461,24 @@ select:not([multiple], [size]):dir(rtl) {
 
 .video-attachment {
   display: block;
-  width: min(var(--video-thumb), 100%);
+  width: var(--video-thumb);
+  max-width: 100%;
   min-width: 0;
   margin-block: 4px;
 }
 
-.video-attachment-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 4px 0;
-}
-
-.video-attachment-info .file-name {
-  flex: 1;
-}
-
 .video-attachment-frame {
+  position: relative;
   aspect-ratio: 16 / 9;
   border-radius: 6px;
   overflow: hidden;
   background: #000;
 }
 
-.video-attachment:focus-within .video-attachment-frame {
-  outline: 2px solid var(--text);
-  outline-offset: 2px;
-}
-
-.circle-preview,
 .circle-frame {
   aspect-ratio: 1;
-  border-radius: 50%;
-  background: #000;
+  border-radius: 0;
+  background: transparent;
 }
 
 .video-attachment-frame video {
@@ -7509,14 +7490,115 @@ select:not([multiple], [size]):dir(rtl) {
 
 .circle-preview,
 .circle-frame video {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #000;
   object-fit: cover;
+}
+
+.video-attachment:fullscreen {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.video-attachment:fullscreen .video-attachment-frame {
+  flex: 1;
+  min-height: 0;
+  border-radius: 0;
+  background: #000;
+}
+
+.video-attachment:fullscreen video {
+  border-radius: 0;
+  object-fit: contain;
+}
+
+.video-attachment:fullscreen .speech-transcript {
+  max-height: 35%;
+  overflow: auto;
 }
 
 .video-attachment:has(.video-attachment-toggle:enabled) video {
   cursor: pointer;
 }
 
-.video-attachment-controls,
+.video-attachment-controls {
+  --light: #fff;
+  --text: #fff;
+  --raised: #777;
+  --bg: #000;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: end;
+  padding: 4px;
+  pointer-events: none;
+}
+
+.video-playback {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--scrim);
+  pointer-events: auto;
+  animation: video-controls-fade 3s ease-in forwards;
+}
+
+.video-playback-info {
+  position: absolute;
+  top: 4px;
+  inset-inline-start: 4px;
+  display: grid;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--scrim);
+  color: var(--light);
+  font-size: 11px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@keyframes video-controls-fade {
+  from {
+    opacity: 1;
+  }
+  99% {
+    pointer-events: auto;
+  }
+  to {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.video-playback:has(:focus-visible),
+.video-playback:active {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .video-playback {
+    animation-timing-function: step-end;
+  }
+}
+
+.video-attachment-controls .video-menu-toggle {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 4px;
+  background: var(--scrim);
+  pointer-events: auto;
+}
+
+.video-attachment-controls .video-menu-toggle:hover {
+  background: rgb(0 0 0 / 80%);
+}
+
 .recordings-controls {
   display: flex;
   align-items: center;
@@ -7524,7 +7606,7 @@ select:not([multiple], [size]):dir(rtl) {
   margin-top: 4px;
 }
 
-.video-attachment-controls > .link-btn,
+.video-attachment-controls .link-btn,
 .recordings-controls > .link-btn {
   display: grid;
   flex: none;
@@ -7534,7 +7616,6 @@ select:not([multiple], [size]):dir(rtl) {
   padding: 0;
 }
 
-.video-attachment-controls > a:not([href]),
 .recordings-controls > a:not([href]) {
   opacity: 0.4;
 }

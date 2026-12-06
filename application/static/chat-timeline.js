@@ -633,20 +633,10 @@ class ChatTimeline extends globalThis.HTMLElement {
     });
     const video = isVideoFile(file);
     if (video || isNote(file)) {
-      let save;
-      if (video && file.presentation !== 'circle' && !file.fileId) {
-        save = button('');
-        save.append(createIcon('bookmark'));
-        save.title = 'Save video to Recordings';
-        save.setAttribute('aria-label', save.title);
-        save.dataset.action = 'save-video';
-        save.dataset.file = file.id;
-      }
-      const menu = attachmentMenu();
       const view = this.#renderers.createNote(file, load, {
-        save,
+        save: video ? () => this.#renderers.saveVideo(file.id) : undefined,
         transcript,
-        menu,
+        menu: video ? null : attachmentMenu(),
       });
       view.dataset.attachment = file.id;
       return view;

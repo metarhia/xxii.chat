@@ -62,6 +62,7 @@ interface TimelineRenderers {
   ): { previous: unknown[]; tasks: Map<string, unknown> };
   paintReading(id: string, control: HTMLButtonElement): void;
   loadFile(file: Attachment, signal?: AbortSignal): Promise<Blob | undefined>;
+  saveVideo(id: string): void;
   transcriptOf(
     file: Attachment,
     load: LoadAttachment,
@@ -70,7 +71,8 @@ interface TimelineRenderers {
     file: Attachment,
     load: LoadAttachment,
     actions: {
-      save?: HTMLButtonElement;
+      save?: () => void;
+      menu?: HTMLButtonElement | null;
       transcript: TranscriptControls | null;
     },
   ): HTMLElement;

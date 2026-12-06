@@ -2,7 +2,7 @@ import { MAX_FILE_SIZE } from './chat.js';
 import { durationBytesOf, durationSlotOf } from './recording-webm.js';
 import { createIcon } from './icons.js';
 import { openInline } from './collection-dialog.js';
-import { button, element, formatSize, paintRange } from './view.js';
+import { button, element, paintRange } from './view.js';
 import { timeText } from './recording-files.js';
 import { fileUrlOf } from './file-playback.js';
 import { isVideoFile } from './video-library.js';
@@ -21,6 +21,12 @@ const PERCENT = 100;
 const SECOND_MS = 1000;
 const METADATA_TIMEOUT = 10000;
 const VIDEO_LIMIT = 12;
+const MEGABYTE = 1024 * 1024;
+
+const videoSizeText = (bytes) => {
+  const size = bytes / MEGABYTE;
+  return size > 0 && size < 0.01 ? '<0.01mb' : `${Number(size.toFixed(2))}mb`;
+};
 
 const mediaUrl = (blob, mime) =>
   URL.createObjectURL(
@@ -301,6 +307,13 @@ const CIRCLE_TAG = 'xxii-circle-note';
 const VIDEO_TAG = 'xxii-video-attachment';
 const NOTES = [VOICE_TAG, CIRCLE_TAG, VIDEO_TAG].join(', ');
 
+const videoMenuItem = (label, icon, run, disabled = false) => ({
+  label,
+  glyph: createIcon(icon),
+  run,
+  disabled,
+});
+
 const registerNotes = () => {
   const registry = globalThis.customElements;
   if (!registry || registry.get(VOICE_TAG)) return;
@@ -358,7 +371,7 @@ const registerNotes = () => {
       URL.revokeObjectURL(url);
     }
 
-    configure(file, hooks, { save, transcript, menu }) {
+    configure(file, hooks, actions) {
       if (this.#player) return;
       this.#hooks = hooks;
       const circle = file.presentation === 'circle';
@@ -416,26 +429,51 @@ const registerNotes = () => {
         this.classList.add('circle-note');
         frame.classList.add('circle-frame');
         play.classList.add('circle-toggle');
-      } else {
-        const info = element('div', 'video-attachment-info');
-        const name = element('span', 'file-name', file.name);
-        name.title = file.name;
-        info.append(name, element('span', 'file-size', formatSize(file.size)));
-        this.append(info);
       }
       frame.append(player);
-      const controls = this.#createControls(file, player, play);
-      if (save) controls.append(save);
-      if (transcript) controls.append(transcript.toggle);
-      if (menu) controls.append(menu);
-      this.append(frame, controls, status);
+      this.#mountControls(frame, file, player, play, actions);
+      this.append(frame, status);
+      const { transcript } = actions;
       if (transcript) this.append(transcript.output);
       this.#player = player;
       this.#status = status;
     }
 
-    #createControls(file, player, play) {
+    #fullscreenButton(player) {
+      const doc = this.ownerDocument;
+      const failure = 'Could not change full screen for this video.';
+      const toggle = button('', async () => {
+        try {
+          if (doc.fullscreenElement === this) await doc.exitFullscreen();
+          else if (doc.fullscreenEnabled) await this.requestFullscreen();
+          else player.webkitEnterFullscreen();
+          if (this.#status.textContent === failure) this.#status.hidden = true;
+        } catch {
+          this.#status.textContent = failure;
+          this.#status.hidden = false;
+        }
+      });
+      const paint = () => {
+        const active = doc.fullscreenElement === this;
+        toggle.title = active ? 'Exit full screen' : 'Enter full screen';
+        toggle.setAttribute('aria-label', toggle.title);
+        toggle.replaceChildren(createIcon(active ? 'collapse' : 'expand'));
+      };
+      toggle.disabled =
+        !doc.fullscreenEnabled &&
+        typeof player.webkitEnterFullscreen !== 'function';
+      toggle.classList.add('video-fullscreen');
+      this.addEventListener('fullscreenchange', paint);
+      paint();
+      return toggle;
+    }
+
+    #mountControls(frame, file, player, play, options) {
+      const { save, alreadySaved, transcript } = options;
       const controls = element('div', 'video-attachment-controls');
+      const playback = element('div', 'video-playback');
+      const actions = element('div');
+      actions.hidden = true;
       const stop = button('');
       stop.title = 'Stop video message';
       stop.setAttribute('aria-label', stop.title);
@@ -445,6 +483,7 @@ const registerNotes = () => {
       progress.max = String(PERCENT);
       progress.step = 'any';
       progress.setAttribute('aria-label', 'Seek video message');
+      const time = file.presentation === 'circle' ? null : element('span');
       const paintTime = () => {
         const { duration, currentTime, paused } = player;
         const known = Number.isFinite(duration) && duration > 0;
@@ -453,8 +492,9 @@ const registerNotes = () => {
         progress.value = String(known ? (currentTime / duration) * PERCENT : 0);
         paintRange(progress);
         const at = timeText(currentTime * SECOND_MS);
+        const total = known ? timeText(duration * SECOND_MS) : '--:--';
+        if (time) time.textContent = `${at} / ${total}`;
         if (known) {
-          const total = timeText(duration * SECOND_MS);
           progress.setAttribute('aria-valuetext', `${at} of ${total}`);
         } else {
           progress.removeAttribute('aria-valuetext');
@@ -470,33 +510,100 @@ const registerNotes = () => {
           (Number(progress.value) / PERCENT) * player.duration;
         paintTime();
       };
-      for (const event of ['durationchange', 'timeupdate', 'play', 'pause']) {
-        player.addEventListener(event, paintTime);
-      }
+      const events = [
+        'emptied',
+        'durationchange',
+        'timeupdate',
+        'play',
+        'pause',
+      ];
+      for (const event of events) player.addEventListener(event, paintTime);
       paintTime();
-      const mute = button('', () => {
-        player.muted = !player.muted;
-      });
-      const paintMute = () => {
-        const label = player.muted
-          ? 'Unmute video message'
-          : 'Mute video message';
-        mute.title = label;
-        mute.setAttribute('aria-label', label);
-        mute.replaceChildren(
-          createIcon(player.muted ? 'speaker-off' : 'speaker'),
-        );
-      };
-      player.addEventListener('volumechange', paintMute);
-      paintMute();
-      const download = element('a', 'link-btn');
+      const download = element('a');
       download.download = file.name;
-      download.title = 'Download video message';
-      download.setAttribute('aria-label', download.title);
-      download.append(createIcon('download'));
       this.#download = download;
-      controls.append(play, progress, stop, mute, download);
-      return controls;
+      const fullscreen = this.#fullscreenButton(player);
+      const more = button('', () => {
+        const { paused, muted } = player;
+        const playLabel = paused ? 'Play' : 'Pause';
+        const setPlayback = () => {
+          if (player.paused === paused) play.click();
+        };
+        const setMute = () => {
+          player.muted = !muted;
+        };
+        const items = [
+          videoMenuItem(playLabel, paused ? 'play' : 'pause', setPlayback),
+          videoMenuItem('Stop', 'stop', () => stop.click(), stop.disabled),
+          videoMenuItem(
+            muted ? 'Unmute' : 'Mute',
+            muted ? 'speaker-off' : 'speaker',
+            setMute,
+          ),
+          videoMenuItem(
+            'Download',
+            'download',
+            () => download.click(),
+            !this.#url,
+          ),
+        ];
+        if (save) {
+          const label = alreadySaved
+            ? 'Already in Recordings'
+            : 'Save video to Recordings';
+          items.push(videoMenuItem(label, 'bookmark', save, alreadySaved));
+        }
+        const toggle = actions.querySelector('.speech-tool');
+        if (toggle) {
+          const shown = toggle.getAttribute('aria-expanded') === 'true';
+          const label = shown ? 'Hide transcript' : 'Transcript';
+          items.push(videoMenuItem(label, 'transcript', () => toggle.click()));
+        }
+        items.push(
+          videoMenuItem(
+            fullscreen.title,
+            fullscreen.firstElementChild.dataset.icon,
+            () => fullscreen.click(),
+            fullscreen.disabled,
+          ),
+        );
+        this.#hooks.showMenu(more, items);
+      });
+      more.classList.add('video-menu-toggle');
+      more.title = 'Video actions';
+      more.setAttribute('aria-label', more.title);
+      more.setAttribute('aria-haspopup', 'menu');
+      more.setAttribute('aria-expanded', 'false');
+      more.append(createIcon('more'));
+      playback.append(play, progress, stop, fullscreen);
+      if (time) {
+        const info = element('div', 'video-playback-info');
+        info.append(element('span', '', videoSizeText(file.size)), time);
+        playback.append(info);
+      }
+      actions.append(download);
+      if (transcript) actions.append(transcript.toggle);
+      controls.append(playback, more, actions);
+      frame.append(controls);
+      const reveal = () => {
+        for (const fade of playback.getAnimations()) {
+          fade.currentTime = 0;
+          fade.play();
+        }
+      };
+      frame.addEventListener('pointerenter', reveal);
+      frame.addEventListener('pointermove', reveal);
+      frame.addEventListener('pointerdown', reveal);
+      this.addEventListener('fullscreenchange', () => {
+        this.#hooks.closeMenu();
+        reveal();
+      });
+      this.addEventListener('contextmenu', (event) => {
+        if (event.target.closest('.speech-transcript')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (more.getAttribute('aria-expanded') !== 'true') more.click();
+      });
     }
   }
 
@@ -700,8 +807,9 @@ class ChatMedia {
   #prepared = new Set();
   #voices = new Map();
   #specs = new WeakMap();
-  #speedMenu = null;
-  #speedAnchor = null;
+  #menu = null;
+  #menuElement = null;
+  #menuAnchor = null;
 
   #observer = new IntersectionObserver(
     (entries) => {
@@ -726,8 +834,8 @@ class ChatMedia {
   );
 
   close() {
-    this.#speedMenu?.close();
-    this.#speedAnchor = null;
+    this.#menu?.close();
+    this.#menuAnchor = null;
     const playing = this.#playing?.video;
     this.#playing = null;
     playing?.view.player.pause();
@@ -744,10 +852,14 @@ class ChatMedia {
   }
 
   #releaseMenu(node) {
-    const anchor = this.#speedAnchor;
-    if (!anchor || !node.contains(anchor)) return;
-    this.#speedMenu?.close();
-    this.#speedAnchor = null;
+    const anchor = this.#menuAnchor;
+    if (anchor && node.contains(anchor)) {
+      this.#menu.close();
+      this.#menuAnchor = null;
+    }
+    if (this.#menuElement?.parentElement === node) {
+      document.body.append(this.#menuElement);
+    }
   }
 
   #detachVoice(box) {
@@ -783,6 +895,7 @@ class ChatMedia {
   #detachVideo(view) {
     const video = this.#videos.get(view);
     if (!video) return;
+    this.#releaseMenu(view);
     this.#videos.delete(view);
     this.#observer.unobserve(view);
     if (this.#playing?.video === video) this.#playing = null;
@@ -838,31 +951,36 @@ class ChatMedia {
     }
   }
 
-  showSpeedMenu(anchor, player) {
-    if (!this.#speedMenu) {
-      const menu = element('div', 'menu note-speed-menu hidden');
-      this.#speedMenu = new Menu(menu);
-      document.body.append(menu);
+  #showMenu(anchor, options) {
+    if (!this.#menu) {
+      this.#menuElement = element('div', 'menu chat-media-menu hidden');
+      this.#menu = new Menu(this.#menuElement);
     }
     if (anchor.getAttribute('aria-expanded') === 'true') {
-      this.#speedMenu.close();
-      this.#speedAnchor = null;
+      this.#menu.close();
+      this.#menuAnchor = null;
       return;
     }
-    this.#speedAnchor = anchor;
+    const host =
+      anchor.closest('.video-attachment:fullscreen') ?? document.body;
+    if (this.#menuElement.parentElement !== host) {
+      host.append(this.#menuElement);
+    }
+    this.#menuAnchor = anchor;
+    this.#menu.open({ anchor, sheet: false, placement: 'top', ...options });
+  }
+
+  showSpeedMenu(anchor, player) {
     const items = PLAYBACK_RATES.map((rate) => ({
       kind: 'radio',
       label: `${rate}×`,
       checked: rate === player.playbackRate,
       rate,
     }));
-    this.#speedMenu.open({
-      anchor,
+    this.#showMenu(anchor, {
       items,
       label: 'Playback speed',
-      placement: 'top',
       flip: false,
-      sheet: false,
       keyboard: true,
       select: ({ rate }) => {
         if (!player.isConnected) return;
@@ -957,6 +1075,13 @@ class ChatMedia {
       {
         attach: () => this.#attachVideo(view),
         detach: () => this.#detachVideo(view),
+        closeMenu: () => this.#releaseMenu(view),
+        showMenu: (anchor, items) =>
+          this.#showMenu(anchor, {
+            label: 'Video actions',
+            items,
+            select: ({ run }) => run(),
+          }),
         load: () => this.#prepareVideo(this.#videos.get(view), true),
         activate: () => {
           const video = this.#videos.get(view);
@@ -981,12 +1106,13 @@ class ChatMedia {
     return view;
   }
 
-  previewVideo(file, circle, transcript) {
+  previewVideo(file, circle, transcript, save) {
     const { name, type: mime, size } = file;
     const presentation = circle ? 'circle' : undefined;
     const info = { name, mime, size, presentation };
     const source = file.recording ? file.url : file;
-    return this.createVideo(info, null, { transcript }, source);
+    const actions = { transcript, save, alreadySaved: Boolean(file.recording) };
+    return this.createVideo(info, null, actions, source);
   }
 
   create(file, load, actions = {}) {

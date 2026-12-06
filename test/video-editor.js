@@ -526,7 +526,9 @@ test(
     const toolbar = await tab.run(`
       const note = document.querySelector('.attachments xxii-video-attachment');
       const bar = note.querySelector('.video-attachment-controls');
-      const [play, seek, ...actions] = bar.children;
+      const filename = bar.querySelector('a[download]').download;
+      const playback = bar.querySelector('.video-playback');
+      const [play, seek, stop, fullscreen] = playback.children;
       const center = (node) => {
         const { top, height } = node.getBoundingClientRect();
         return top + height / 2;
@@ -534,14 +536,22 @@ test(
       play.focus();
       const frame = note.querySelector('.video-attachment-frame');
       const { borderRadius, outlineStyle } = getComputedStyle(frame);
-      const glyphs = actions.map((action) =>
-        action.firstElementChild.dataset.icon);
+      const more = bar.querySelector('.video-menu-toggle');
+      more.click();
+      const menu = document.getElementById(more.getAttribute('aria-controls'));
+      const glyphs = [...menu.querySelectorAll('.menu-item svg')]
+        .map((icon) => icon.dataset.icon);
       const { canTranscribe } = await import('/speech.js');
-      const icons = ['stop', 'speaker', 'download', 'bookmark'];
+      const icons = ['play', 'stop', 'speaker', 'download', 'bookmark'];
       if (canTranscribe()) icons.push('transcript');
-      icons.push('more');
-      const inline = [seek, ...actions].every((action) =>
-        Math.abs(center(action) - center(play)) < 1);
+      icons.push('expand');
+      more.click();
+      const box = playback.getBoundingClientRect();
+      const picture = frame.getBoundingClientRect();
+      const overlay = [seek, stop, fullscreen].every((node) =>
+        Math.abs(center(node) - center(play)) < 1) &&
+        box.top >= picture.top && box.bottom <= picture.bottom &&
+        seek.offsetWidth > box.width / 2;
       seek.focus();
       seek.value = '50';
       seek.dispatchEvent(new Event('input'));
@@ -549,9 +559,12 @@ test(
       const fill = Number(style.getPropertyValue('--range-fill'));
       const track = style.getPropertyValue('--range-track');
       return {
-        rectangle: borderRadius === '6px' && outlineStyle === 'solid',
-        inline,
+        rectangle: borderRadius === '6px' && outlineStyle === 'none',
+        nameShown: note.innerText.includes(filename),
+        overlay,
         order: play.querySelector('[data-icon=play]') !== null &&
+          stop.querySelector('[data-icon=stop]') !== null &&
+          fullscreen.title === 'Enter full screen' &&
           seek.type === 'range' && glyphs.join() === icons.join(),
         progress: style.appearance === 'none' && style.borderWidth === '0px' &&
           style.boxShadow === 'none' &&
@@ -561,7 +574,8 @@ test(
     `);
     assert.deepEqual(toolbar, {
       rectangle: true,
-      inline: true,
+      nameShown: false,
+      overlay: true,
       order: true,
       progress: true,
     });
@@ -574,12 +588,15 @@ test(
       message.querySelector('.more').click();
       const labels = actions().filter((item) => item.dataset.file);
       app.closeMenu();
-      const videoActions = video.querySelector('.attachment-menu');
-      videoActions.click();
-      const videoItems = actions().map((item) => [
-        item.textContent, item.dataset.file, item.querySelector('svg')
-          ?.dataset.icon,
-      ]);
+      video.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: 190, clientY: 200,
+      }));
+      const more = video.querySelector('.video-menu-toggle');
+      const menu = document.getElementById(more.getAttribute('aria-controls'));
+      const videoItems = [...menu.querySelectorAll('.menu-item')];
+      const save = videoItems.find((item) =>
+        item.textContent === 'Save video to Recordings');
+      save.click();
       file.dispatchEvent(new MouseEvent('contextmenu', {
         bubbles: true, cancelable: true, clientX: 190, clientY: 200,
       }));
@@ -595,20 +612,12 @@ test(
       } finally {
         app.downloadFile = downloadFile;
       }
-      videoActions.click();
-      const save = app.menuElement.querySelector('[data-action="save-video"]');
-      save.click();
       return {
         messageFiles: labels.length,
-        videoItems, fileItems, downloaded,
-        videoId: video.dataset.attachment, fileId: file.dataset.attachment,
+        fileItems, downloaded, fileId: file.dataset.attachment,
       };
     `);
     assert.equal(menus.messageFiles, 0);
-    assert.deepEqual(menus.videoItems, [
-      ['Save', menus.videoId, 'bookmark'],
-      ['Download', menus.videoId, 'download'],
-    ]);
     assert.deepEqual(menus.fileItems, [['Download', menus.fileId, 'download']]);
     assert.equal(menus.downloaded, menus.fileId);
     await tab.wait(`return app.localRecordings.size === 5;`);

@@ -944,6 +944,7 @@ class ChatApplication extends Application {
         this.votingFor(record, blocks, results),
       paintReading: (id, control) => this.paintReading(id, control),
       loadFile: (file, signal) => this.loadFile(file, signal),
+      saveVideo: (id) => this.saveIncomingVideo(id),
       transcriptOf: (file, load) => this.transcriptOf(file, load),
       createNote: (file, load, actions) =>
         this.media.create(file, load, actions),
@@ -1027,8 +1028,10 @@ class ChatApplication extends Application {
       forget: (root) => this.media.forget(root),
       transcriptOf: (file, load) => this.transcriptOf(file, load),
       createNote: (file, load) => this.media.create(file, load),
-      createVideo: (file, circle, transcript) =>
-        this.media.previewVideo(file, circle, transcript),
+      createVideo: (file, circle, transcript) => {
+        const save = () => this.saveVideo(file, this.chat, () => file);
+        return this.media.previewVideo(file, circle, transcript, save);
+      },
     });
     this.composerView.acceptsEnter = (event) => this.isSendKey(event);
     this.composerView.addEventListener('xxii-composer-action', (event) => {
@@ -5334,18 +5337,23 @@ class ChatApplication extends Application {
   async saveIncomingVideo(id) {
     const record = this.recordOf(id);
     if (!record || !isVideoFile(record)) return;
-    this.videoSaves ??= new Set();
-    const saving = this.videoSaves;
-    if (saving.has(id)) return;
-    saving.add(id);
-    try {
+    await this.saveVideo(id, record.chat, async () => {
       const blob = await this.loadFile(record);
       if (!blob) {
         throw new Error('The video is not available yet. Try again shortly.');
       }
-      const file = new File([blob], record.name, { type: record.mime });
+      return new File([blob], record.name, { type: record.mime });
+    });
+  }
+
+  async saveVideo(key, chat, read) {
+    this.videoSaves ??= new Set();
+    const saving = this.videoSaves;
+    if (saving.has(key)) return;
+    saving.add(key);
+    try {
+      const file = await read();
       const signal = new AbortController().signal;
-      const chat = record.chat;
       const chatName = this.chatName(chat);
       const imported = await importVideo(file, signal, { chat, chatName });
       try {
@@ -5357,7 +5365,7 @@ class ChatApplication extends Application {
     } catch (error) {
       this.showNotification(error.message, 'warning');
     } finally {
-      saving.delete(id);
+      saving.delete(key);
     }
   }
 
