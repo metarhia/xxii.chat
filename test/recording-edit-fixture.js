@@ -26,7 +26,7 @@ const open = async (t) => {
   return run;
 };
 
-const fixture = async (mime, silent = false, pause = false) => {
+const fixture = async (mime, silent = false, pause = false, keys = 2000) => {
   const colors = ['#f00000', '#00f000', '#0000f0', '#f0f000', '#f000f0'];
   const pitches = [375, 562.5, 750, 937.5, 1125];
   const times = [0, 1.26, 1.76, 2.61, 3.11];
@@ -54,7 +54,7 @@ const fixture = async (mime, silent = false, pause = false) => {
   };
   const recorder = new globalThis.MediaRecorder(stream, {
     mimeType: mime,
-    videoKeyFrameIntervalDuration: 2000,
+    videoKeyFrameIntervalDuration: keys,
   });
   const chunks = [];
   recorder.ondataavailable = ({ data }) => chunks.push(data);

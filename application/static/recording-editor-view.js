@@ -316,6 +316,14 @@ const markup = `
                     <option value="2160">2160 px</option>
                   </select>
                 </label>
+                <label data-edit="cut-mode-label">
+                  Cut mode
+                  <select data-edit="cut-mode">
+                    <option value="smart">Exact · re-encode cut edges</option>
+                    <option value="copy">Lossless · whole GOPs</option>
+                    <option value="encode">Frame-accurate · re-encode</option>
+                  </select>
+                </label>
                 <label>
                   Quality
                   <select data-option="quality">

@@ -164,6 +164,17 @@ class EditHistory {
   }
 }
 
+const lowerBound = (list, test) => {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (test(list[middle])) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+};
+
 export { initialEdit, timelineOf, partsOf, segmentsOf, segmentTimeOf };
-export { remapEdit };
+export { remapEdit, lowerBound };
 export { timeInputOf, timeFromInput, EditHistory };

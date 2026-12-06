@@ -362,5 +362,5 @@ class Recorder extends Emitter {
   }
 }
 
-export { FORMATS, formatOf, optionsOf, ChunkQueue };
+export { FORMATS, TRANSFER_BYTES, formatOf, optionsOf, ChunkQueue };
 export { RecordingWriter, Recorder };

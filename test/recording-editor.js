@@ -650,12 +650,24 @@ test(
           const { RecordingWriter } = await import('/recorder.js');
           const prototype = RecordingWriter.prototype;
           const nativeOpen = prototype.open;
+          const nativeWrite = prototype.write;
+          window.writeGate = Promise.withResolvers();
           prototype.open = async function (id, meta) {
             prototype.open = nativeOpen;
             const result = await nativeOpen.call(this, id, meta);
             window.pendingEdit = { id, extension: meta.extension };
             return result;
           };
+          prototype.write = async function (...args) {
+            prototype.write = nativeWrite;
+            await writeGate.promise;
+            return nativeWrite.apply(this, args);
+          };
+        `);
+        await tab.run(`
+          const mode = app.recordings.editor.nodes['cut-mode'];
+          mode.value = 'encode';
+          mode.dispatchEvent(new Event('change'));
         `);
         await tab.run(holdWaveform);
         try {
@@ -703,6 +715,7 @@ test(
           false,
         );
         await clickEdit(tab, 'cancel-save');
+        await tab.run('writeGate.resolve();');
         await waitStatus(tab, 'Saving canceled');
         assert.deepEqual(await tab.run(library + keys), ['original']);
       },

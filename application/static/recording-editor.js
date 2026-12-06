@@ -15,6 +15,7 @@ import {
 } from './recording-edit-logic.js';
 import { PartPlayer, readPart, playUntil } from './recording-edit-media.js';
 import { editFormatOf } from './recording-edit-render.js';
+import { openRemux } from './recording-remux-client.js';
 import { saveEdit } from './recording-edit-save.js';
 import {
   editOptionsOf,
@@ -31,7 +32,7 @@ import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
 import { beginActivity } from './activity.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
-import { sizeText } from './recording-files.js';
+import { sizeText, timeText } from './recording-files.js';
 import { optionOf, paintRange } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
@@ -294,6 +295,7 @@ class RecordingEditor {
       this.seek(time);
       this.timelineView.reveal(time);
     };
+    nodes['cut-mode'].onchange = () => this.paintSave();
     nodes['copy-title'].oninput = () => this.paintSave();
     nodes.speed.oninput = () => this.paintSpeed();
     nodes['video-files'].onchange = () => {
@@ -858,7 +860,8 @@ class RecordingEditor {
       row.marker.remove();
     }
     draft.cuts.forEach((cut, index) => {
-      const row = cutRows[index] ?? (cutRows[index] = this.bindCutRow());
+      cutRows[index] ??= this.bindCutRow();
+      const row = cutRows[index];
       const label = `Cut ${index + 1}`;
       row.select.textContent = label;
       row.marker.textContent = label;
@@ -983,7 +986,22 @@ class RecordingEditor {
     const { output } = this.options;
     const audio = output !== 'mute' && segments.some(({ part }) => part.audio);
     const audioOnly = output === 'audio';
-    this.format = editFormatOf(audio, undefined, output);
+    const entry = this.parts[0]?.entry;
+    const cutOnly =
+      this.parts.length === 1 &&
+      !changedOptions(this.options) &&
+      ['mp4', 'webm', 'mov'].includes(entry?.extension);
+    nodes['cut-mode-label'].hidden = !cutOnly;
+    const mode = nodes['cut-mode'].value;
+    this.lossless = cutOnly && mode !== 'encode';
+    this.smart = this.lossless && mode === 'smart';
+    this.encodeFormat = editFormatOf(audio, undefined, output);
+    this.format = this.lossless
+      ? {
+          extension: entry.extension === 'webm' ? 'webm' : 'mp4',
+          mime: entry.extension === 'webm' ? 'video/webm' : 'video/mp4',
+        }
+      : this.encodeFormat;
     const validation = optionsError(this.options);
     this.frame =
       !validation && segments.length
@@ -995,11 +1013,13 @@ class RecordingEditor {
     const picture =
       this.video.requestVideoFrameCallback &&
       globalThis.HTMLCanvasElement?.prototype.captureStream;
-    const canRender = Boolean(
-      (audioOnly || picture) &&
-      (!audio || globalThis.AudioContext) &&
-      this.format,
-    );
+    const canRender =
+      this.lossless ||
+      Boolean(
+        (audioOnly || picture) &&
+        (!audio || globalThis.AudioContext) &&
+        this.format,
+      );
     const error =
       timeline.error ||
       validation ||
@@ -1014,7 +1034,11 @@ class RecordingEditor {
     if (this.frame && !audioOnly) {
       properties.push(`${this.frame.width} × ${this.frame.height}`);
     }
-    if (encoding && !encoding.error) {
+    if (this.smart) {
+      properties.push('Original tracks, re-encoded cut edges');
+    } else if (this.lossless) {
+      properties.push('Original encoded tracks');
+    } else if (encoding && !encoding.error) {
       properties.push(`about ${sizeText(encoding.bytes)}`);
     }
     nodes.format.textContent = properties.join(' · ');
@@ -1085,7 +1109,9 @@ class RecordingEditor {
 
   async save(toFile = false, publish = false) {
     this.commitFocusedCut();
-    const { nodes, timeline, format } = this;
+    const { nodes } = this;
+    let { timeline, format } = this;
+    let remux;
     if (this.saving || this.tool || nodes.save.disabled) return;
     const waveform = this.stopWaveforms();
     const title = nodes['copy-title'].value.trim();
@@ -1125,6 +1151,54 @@ class RecordingEditor {
       await Promise.all([waveform, this.work]);
       const signal = AbortSignal.any([control.signal, this.lifetime.signal]);
       signal.throwIfAborted();
+      if (this.lossless) {
+        const part = this.parts[0];
+        const { smart } = this;
+        this.setStatus(smart ? 'Re-encoding cut edges…' : 'Finding keyframes…');
+        try {
+          remux = await this.hooks.withSource([part], async () =>
+            openRemux(
+              await this.hooks.source(part, signal, true),
+              {
+                extension: format.extension,
+                timeline,
+                duration: part.duration,
+                smart,
+              },
+              signal,
+            ),
+          );
+        } catch (error) {
+          signal.throwIfAborted();
+          const fallback = this.encodeFormat;
+          if (!smart || fallback?.extension !== format.extension) throw error;
+          format = fallback;
+          this.setStatus('Saving edited copy…');
+        }
+      }
+      if (remux) {
+        if (remux.timeline.duration !== timeline.duration) {
+          const length = timeText(remux.timeline.duration);
+          const lines = [`The saved video will be ${length}.`];
+          if (this.smart) {
+            lines.unshift(
+              'Exact cuts are unavailable for this video, so cuts move to ' +
+                'keyframes.',
+            );
+          }
+          const confirmed = await askConfirm({
+            title: 'Save the edited video?',
+            lines,
+            action: 'save',
+          });
+          if (!confirmed) {
+            this.setStatus('');
+            return;
+          }
+        }
+        timeline = remux.timeline;
+        this.setStatus('Copying encoded tracks…');
+      }
       const tracks = remapTracks(
         this.sourceTracks(),
         timeline.kept,
@@ -1139,6 +1213,7 @@ class RecordingEditor {
       }
       const id = await this.hooks.withSource(this.parts, () =>
         saveEdit({
+          remux,
           signal,
           title,
           entry: this.entry,
@@ -1192,6 +1267,7 @@ class RecordingEditor {
           : error.message || 'Could not save the edited copy.',
       );
     } finally {
+      remux?.close();
       const closed = !this.view.isConnected;
       this.saving = null;
       this.finalizing = false;
