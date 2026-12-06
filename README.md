@@ -508,9 +508,12 @@ Use **Picture** to crop, rotate, mirror, or fit or fill a new aspect ratio
 (including square, 1:2 and 9:16). The **Output** tab has a speed slider from
 0.5× to 2× in 0.05× steps, plus resolution, quality, and file size controls.
 Choose video with sound, silent video, or
-audio only. **Save edited copy** renders a separate file to the browser
-library. **Save as** also saves it to a file or downloads it. Keep the tab
-visible while rendering.
+audio only. A cut on one MP4, MOV, or WebM clip defaults to lossless copying
+when the output settings are unchanged. The editor keeps complete groups of
+pictures and asks before saving if a cut has to move to a keyframe.
+For exact cut times, select **Frame-accurate · re-encode** in **Output**.
+**Save edited copy** creates a separate file in the browser library. **Save as** also saves it to a file or downloads it. Keep the tab
+visible during frame-accurate encoding.
 
 The editor decodes MP4/AAC and WebM/Opus audio in a worker and draws the
 waveform as analysis progresses. Silent cuts reuse the waveform analysis.

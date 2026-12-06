@@ -86,7 +86,11 @@ const outputFrameOf = (part, options) => {
 
 const drawVideoFrame = (context, video, options) => {
   const { width, height } = context.canvas;
-  const frame = sourceFrameOf(video.videoWidth, video.videoHeight, options);
+  const frame = sourceFrameOf(
+    video.videoWidth ?? video.displayWidth,
+    video.videoHeight ?? video.displayHeight,
+    options,
+  );
   const xScale = width / frame.width;
   const yScale = height / frame.height;
   const scale =
