@@ -244,7 +244,7 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       assert.equal(saved.meta.call, '');
       assert.equal(saved.meta.chat, saved.chat);
       assert.ok(saved.meta.stopped >= saved.meta.timestamp);
-      assert.match(saved.text, /^● alex captured \d+ min▶ watch$/);
+      assert.match(saved.text, /^● @alex captured \d+ min▶ watch$/);
       assert.equal(saved.confirms.length, 2);
       assert.match(saved.confirms[0], /Stop the recording/);
       assert.deepEqual(saved.general, []);

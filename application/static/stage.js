@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { ParticipantVolume } from './call-volume.js';
 import { TileMenu } from './call-tile-menu.js';
 import { dismissMenu, isInMenu } from './overlays.js';
@@ -426,7 +427,7 @@ class RingAlert {
       const clientId = await notificationClient(registration.active);
       if (this.call !== call || !document.hidden) return;
       const data = { clientId };
-      const title = `${nick} is calling`;
+      const title = `${userName(nick) || 'Someone'} is calling`;
       const loud = { tag, data, renotify: true };
       const didLoud = await notify(registration, title, loud);
       if (this.call !== call) return;
@@ -1369,7 +1370,7 @@ class CallStage {
 
   paintRecording() {
     const recorders = this.people.filter((person) => person.recording);
-    const names = recorders.map((person) => person.nick || 'guest');
+    const names = recorders.map((person) => userName(person.nick) || 'guest');
     const text = names.length > 0 ? `● ${names.join(', ')} recording` : '';
     if (this.recording?.isActive !== true) {
       this.surface?.setOthersRecording?.(text);
@@ -1394,7 +1395,7 @@ class CallStage {
   paintLive() {
     const names = this.people
       .filter((person) => person.live)
-      .map((person) => person.nick || 'guest');
+      .map((person) => userName(person.nick) || 'guest');
     this.surface?.setLive?.({
       text: names.length > 0 ? '● LIVE' : '',
       title: names.length > 0 ? `${names.join(', ')} is live` : '',
@@ -1409,11 +1410,13 @@ class CallStage {
     const lines = [];
     for (const person of people) {
       const { endpoint, hand, recording, admin } = person;
-      const nick = person.nick || 'guest';
+      const nick = userName(person.nick) || 'guest';
       const before = previous.get(endpoint);
       previous.delete(endpoint);
       const local = endpoint === this.session.endpoint;
-      if (!before && !local) membership.push({ kind: 'join', nick });
+      if (!before && !local) {
+        membership.push({ kind: 'join', nick: person.nick });
+      }
       if (hand && !before?.hand) lines.push(`${nick} raised a hand`);
       if (before?.hand && !hand && local) lines.push('Your hand was lowered');
       if (before && local && before.admin !== admin) {
@@ -1429,7 +1432,10 @@ class CallStage {
     for (const person of previous.values()) {
       if (person.endpoint === this.session.endpoint) continue;
       membership.push({ kind: 'leave', nick: person.nick });
-      if (person.recording) lines.push(`${person.nick} stopped recording`);
+      if (person.recording) {
+        const name = userName(person.nick) || 'guest';
+        lines.push(`${name} stopped recording`);
+      }
     }
     const wasLive = this.people.some((person) => person.live);
     if (wasLive && !people.some((person) => person.live)) {
@@ -1745,7 +1751,7 @@ class CallStage {
     if (!this.media || this.mode !== 'prejoin') return;
     const track = this.media.cameraOn ? this.media.cameraTrack : null;
     const live = track && track.readyState === 'live' ? track : null;
-    const nick = this.hooks.nick() || 'you';
+    const nick = userName(this.hooks.nick()) || 'you';
     const color = colorOf(this.session?.endpoint);
     this.surface?.paintPreview?.({ track: live, name: nick, color });
   }
@@ -2014,7 +2020,9 @@ class CallStage {
   nickOf(peer) {
     if (typeof peer !== 'string' || peer === '') return 'someone';
     for (const person of this.people) {
-      if (person.peer === peer && person.nick !== '') return person.nick;
+      if (person.peer === peer && person.nick !== '') {
+        return userName(person.nick);
+      }
     }
     return peer;
   }
@@ -2432,8 +2440,10 @@ relaying for ${from} and ${to}`;
   }
 
   nameOf(endpoint) {
-    if (endpoint === this.session?.endpoint) return this.hooks.nick() || 'you';
-    return this.personOf(endpoint)?.nick || 'guest';
+    if (endpoint === this.session?.endpoint) {
+      return userName(this.hooks.nick()) || 'you';
+    }
+    return userName(this.personOf(endpoint)?.nick) || 'guest';
   }
 
   relaySuffix(endpoint) {

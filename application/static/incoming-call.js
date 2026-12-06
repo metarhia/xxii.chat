@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { createButton } from './record-panel.js';
 import { emit } from './view.js';
 
@@ -27,7 +28,7 @@ const register = () => {
 
     prepare(nick) {
       this.#mount();
-      this.#text.textContent = `${nick} is calling`;
+      this.#text.textContent = `${userName(nick) || 'Someone'} is calling`;
     }
 
     setNotice(text) {

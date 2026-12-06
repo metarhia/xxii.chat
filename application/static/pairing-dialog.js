@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { element, emit } from './view.js';
 import { inspectText } from './pairing-link.js';
 import { canScan, scanPhoto, startScan } from './pairing-scan.js';
@@ -197,7 +198,8 @@ class PairingPanel extends Element {
     if (!visible) return;
     const nodes = [];
     for (const peer of peers) {
-      const label = `${peer.name || 'Device'} · ${peer.deviceId.slice(0, 8)}…`;
+      const name = userName(peer.name) || 'Device';
+      const label = `${name} · ${peer.deviceId.slice(0, 8)}…`;
       const node = element('button', 'link-btn', label);
       node.type = 'button';
       node.dataset.act = 'invite-mesh';

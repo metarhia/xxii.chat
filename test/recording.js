@@ -296,7 +296,7 @@ test(
     );
     const noticed = `const note = document.querySelector('.call-recording');
       return !note.classList.contains('hidden') &&
-        note.textContent === '● alex recording';`;
+        note.textContent === '● @alex recording';`;
     const own = `const note = document.querySelector('.call-recording');
       return !note.classList.contains('hidden') &&
         /^● \\d\\d:\\d\\d · [\\d.]+ (B|KB|MB)$/.test(note.textContent);`;
@@ -433,7 +433,7 @@ test(
       left,
       `return Array.from(document.querySelectorAll('.recording-card'))
         .some((card) =>
-          /^● alex recorded \\d+ min▶ watch$/.test(card.textContent));`,
+          /^● @alex recorded \\d+ min▶ watch$/.test(card.textContent));`,
     );
     await waitFor(
       browser,

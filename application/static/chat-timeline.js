@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import {
   dateOf,
   timeOf,
@@ -366,7 +367,7 @@ const paintTrust = (element, trust) => {
 };
 
 const fillAuthor = (element, nick, trust) => {
-  element.textContent = nick;
+  element.textContent = userName(nick);
   paintTrust(element, trust);
 };
 
@@ -391,7 +392,7 @@ const noteOf = (message, delivery = '') => {
 
 const originOf = (message) => {
   if (!message.forwarded) return '';
-  return message.origin ? `from ${message.origin}` : 'forwarded';
+  return message.origin ? `from ${userName(message.origin)}` : 'forwarded';
 };
 
 const fillTime = (element, message) => {
@@ -417,7 +418,7 @@ const fillQuote = (button, quote) => {
   button.classList.toggle('hidden', !quote);
   if (!quote) return;
   button.dataset.target = quote.id;
-  button.querySelector('.quote-author').textContent = quote.nick;
+  button.querySelector('.quote-author').textContent = userName(quote.nick);
   button.querySelector('.quote-text').textContent = quote.text;
 };
 

@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { emit } from './view.js';
 import { colorOf, initialsOf } from './avatar.js';
 import { showPhoto } from './avatar.js';
@@ -105,7 +106,7 @@ class ProfileRow extends globalThis.HTMLElement {
   }) {
     const name = nick.trim();
     paintAvatar(this.#avatar, photo, name, personId);
-    this.#nick.textContent = name || NO_NICK;
+    this.#nick.textContent = userName(name) || NO_NICK;
     this.#nick.classList.toggle('muted', name === '');
     this.#dot.dataset.status = statusOf(link);
     this.#main.title = text;

@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { plainOf } from './markdown.js';
 import { DEFAULTS } from './app-settings.js';
 import { containerOf, isDeleted, isPair } from './chat.js';
@@ -47,7 +48,7 @@ const noticeOf = ({
     settings,
   });
   if (kind === '') return null;
-  const nick = record.nick || names.nick(record.author);
+  const nick = userName(record.nick || names.nick(record.author));
   const place = kind === 'reply' ? ` replied in ${names.chat(chat)}` : '';
   const title =
     kind === 'mention'

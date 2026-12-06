@@ -487,7 +487,7 @@ test(
         browser,
         right,
         `return document.querySelector('.call-recording')
-          .textContent === '● alex recording';`,
+          .textContent === '● @alex recording';`,
       );
       await run(left, click('.call-recording'));
       await waitFor(

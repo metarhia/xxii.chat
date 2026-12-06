@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { PEOPLE, SCREENS, PLACEMENTS, OTHERS, POSITIONS } from './layout.js';
 import { NO_VIDEO, QUALITIES, MIN_SPEAKERS, MAX_SPEAKERS } from './layout.js';
 import { cameraPictureOf, CAMERA_SIZES, CAMERA_SHAPES } from './layout.js';
@@ -320,7 +321,7 @@ const syncControl = (control, options, view) => {
 };
 
 const paintRows = (box, rows, make) => {
-  const keyOf = (person) => `${person.endpoint}|${person.nick}`;
+  const keyOf = (person) => `${person.endpoint}|${person.label ?? person.nick}`;
   const key = rows.map(keyOf).join('\n');
   box.classList.toggle('hidden', rows.length === 0);
   if (box.dataset.key === key) return;
@@ -333,7 +334,7 @@ const createPinRow = (person) => {
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.dataset.pin = person.endpoint;
-  return labeled(input, person.nick || 'guest');
+  return labeled(input, person.label || userName(person.nick) || 'guest');
 };
 
 const createVolumeRow = (person) => {
@@ -344,7 +345,7 @@ const createVolumeRow = (person) => {
   input.step = `${VOLUME_STEP}`;
   input.dataset.volume = person.endpoint;
   input.addEventListener('input', () => paintRange(input));
-  return labeled(input, person.nick || 'guest');
+  return labeled(input, person.label || userName(person.nick) || 'guest');
 };
 
 const volumeOf = (options, endpoint) => {

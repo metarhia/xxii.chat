@@ -27,7 +27,6 @@ const REACTIONS = {
 
 const REACTION_NAMES = Object.keys(REACTIONS).concat('done');
 const ICONS = { chat: '💬', feed: '📢' };
-const PREFIXES = { chat: '!', feed: '#' };
 const CHANNELS = ['feed', 'chat'];
 const TIMELINE = ['message', 'post'];
 const VISIBILITY = ['unlisted', 'public'];
@@ -66,7 +65,7 @@ const isAttachmentParent = (record, channel, feed) => {
 };
 
 const MAX_MENTION_TARGETS = 128;
-const MENTION_TAG = /^#[\p{L}\p{M}\p{N}_-]{1,100}$/u;
+const MENTION_TAG = /^[@#][\p{L}\p{M}\p{N}_-]{1,100}$/u;
 const MENTION_PEER = /^[a-z0-9-]{1,64}$/i;
 
 const readMentionTargets = (value) => {
@@ -318,8 +317,6 @@ const isPost = (record) => typeof record.feed === 'string';
 const entityOf = (record) => (isPost(record) ? 'post' : 'message');
 
 const containerOf = (record) => record.feed ?? record.chat;
-
-const labelOf = (channel) => `${PREFIXES[channel.entity]}${channel.name}`;
 
 const parseTitle = (text, entity) => {
   const title = text.trim();
@@ -668,7 +665,8 @@ export {
   validateValue,
 };
 export { isPair, byTime };
-export { isFeed, isPost, containerOf, labelOf, parseTitle };
+export { channelName as labelOf } from './names.js';
+export { isFeed, isPost, containerOf, parseTitle };
 export { isFeedComment, isAttachmentParent };
 export { saveAuthor, createChannel, describe };
 export { isAvatar };

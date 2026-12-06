@@ -50,9 +50,9 @@ test('membership toast merges and expires after a gap', async () => {
   let toast = addToast(createToast(), { kind: 'join', nick: 'alex' }, 10);
   toast = addToast(toast, { kind: 'join', nick: 'kim' }, 3009);
   toast = addToast(toast, { kind: 'leave', nick: 'sam' }, 3010);
-  assert.equal(toastText(toast), 'alex and kim joined · sam left');
+  assert.equal(toastText(toast), '@alex and @kim joined · @sam left');
   toast = addToast(toast, { kind: 'leave', nick: 'kim' }, 6010);
-  assert.equal(toastText(toast), 'kim left');
+  assert.equal(toastText(toast), '@kim left');
   assert.equal(showsToast(8), true);
   assert.equal(showsToast(9), false);
 });

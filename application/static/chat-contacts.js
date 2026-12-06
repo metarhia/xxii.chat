@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { markdownLinks, parseMarkdown } from './markdown.js';
 import { MAX_MENTION_TARGETS, readMentionTargets } from './chat.js';
 import { openCollection } from './collection-dialog.js';
@@ -7,11 +8,13 @@ const PEER = /^[a-z0-9-]{1,64}$/i;
 const MENTION = /^\/\?mention=([a-z0-9-]{1,64})$/i;
 
 const isContactPeer = (peer) => typeof peer === 'string' && PEER.test(peer);
-const TAG = /(?<![\p{L}\p{M}\p{N}_#-])#[\p{L}\p{M}\p{N}_-]+/gu;
+const TAG = /(?<![\p{L}\p{M}\p{N}_@#-])[@#][\p{L}\p{M}\p{N}_-]+/gu;
 
 const mentionTag = (nick) => {
-  const slug = nick.trim().replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_');
-  return `#${slug || 'contact'}`;
+  const slug = userName(nick)
+    .slice(1)
+    .replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_');
+  return `@${slug || 'contact'}`;
 };
 
 const visitText = (nodes, map) =>
@@ -30,7 +33,6 @@ const mentionTags = (text) =>
   new Set(Array.from(text.matchAll(TAG), ([tag]) => tag.toLowerCase()));
 
 const resolveMentions = (text, contacts, selected = new Map()) => {
-  if (!text.includes('#')) return '[]';
   const peers = new Map();
   for (const { peer, nick } of contacts) {
     if (!isContactPeer(peer)) continue;
@@ -115,7 +117,11 @@ const chooseMention = (contacts, insert) => {
     select.setAttribute('aria-label', 'Contact');
     for (const { peer, nick } of contacts) {
       if (!isContactPeer(peer)) continue;
-      const option = element('option', '', `${nick} · ${peer.slice(0, 8)}`);
+      const option = element(
+        'option',
+        '',
+        `${userName(nick)} · ${peer.slice(0, 8)}`,
+      );
       option.value = peer;
       select.append(option);
     }

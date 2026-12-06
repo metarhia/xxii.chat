@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { readJson, writeJson } from './view.js';
 import { flagOf } from './layout.js';
 import { itemOfSettings } from './personal-local.js';
@@ -80,8 +81,6 @@ const backendOf = (storage) => ({
   },
 });
 
-const nameOf = (nick) => (typeof nick === 'string' && nick ? nick : 'guest');
-
 const listText = (names) => {
   if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
@@ -94,7 +93,7 @@ const createToast = () => ({ joined: [], left: [], at: -Infinity });
 const addToast = (toast, event, now) => {
   const fresh = now - toast.at >= TOAST_MERGE_MS;
   const base = fresh ? createToast() : toast;
-  const name = nameOf(event.nick);
+  const name = userName(event.nick) || 'guest';
   const joined = base.joined.slice();
   const left = base.left.slice();
   if (event.kind === 'join') joined.push(name);

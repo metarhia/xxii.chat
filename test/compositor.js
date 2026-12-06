@@ -203,7 +203,7 @@ test(
       `screen right ${shared.right}`,
     );
     assert.ok(near(shared.bar, PANEL, 4), `letterbox ${shared.bar}`);
-    assert.equal(shared.label, 'bob · screen');
+    assert.equal(shared.label, '@bob · screen');
     assert.deepEqual(shared.shown, ['bob:1/screen']);
 
     await run(`Object.assign(window.options, {

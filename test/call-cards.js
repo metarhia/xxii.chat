@@ -22,7 +22,7 @@ const openPage = async (browser) => {
 
 const buttonText = `const button = document.querySelector(
   '.topbar [data-action="call"]');
-  const text = button ? button.textContent.trim() : '';
+  const text = button?.getAttribute('aria-label') ?? '';
   return { action: button ? button.dataset.action : '', text };`;
 
 const esc = `const event = new KeyboardEvent('keydown', {
@@ -35,11 +35,11 @@ return true;`;
 
 const settled = `const button = document.querySelector(
   '.topbar [data-action="call"]');
-  const text = button ? button.textContent.trim() : '';
+  const text = button?.getAttribute('aria-label') ?? '';
   const open = document.getElementById('prejoin') !== null;
   const leaving = app.callLeaving !== null;
   const live = app.messageList.textContent.includes('in call');
-  return !open && !leaving && text === 'call' && !live;`;
+  return !open && !leaving && text === 'Call' && !live;`;
 
 test('call button and timeline cards', { timeout: 120000 }, async (t) => {
   await harness.startCallServer(t);
@@ -55,7 +55,7 @@ test('call button and timeline cards', { timeout: 120000 }, async (t) => {
   await run(session, `app.selectChat('general'); return true;`);
   const button = await run(session, buttonText);
   assert.equal(button.action, 'call');
-  assert.equal(button.text, 'call');
+  assert.equal(button.text, 'Call');
 
   await run(
     session,

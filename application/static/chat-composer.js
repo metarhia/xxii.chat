@@ -123,7 +123,7 @@ const markup = `
         title="Mention someone"
         aria-label="Mention someone"
       >
-        #
+        @
       </button>
       <button
         id="emoji-btn"

@@ -191,7 +191,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     );
     const bar = `return !composerPart("#reply-bar").matches('.hidden')
       && composerPart(".reply-text").textContent === 'in dev chat'
-      && chatComposer.input.placeholder === 'reply to ada';`;
+      && chatComposer.input.placeholder === 'reply to @ada';`;
     await wait(first, bar);
     await run(
       first,

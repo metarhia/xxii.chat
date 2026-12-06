@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { isDeleted, threadsOf } from './chat.js';
 import { rootOf, threadOf } from './replies.js';
 import { isImage } from './files.js';
@@ -139,7 +140,7 @@ class ChatCollections {
         [...readSaved()].reverse().map(([key, item]) => {
           const { chat, id, text, nick } = item;
           const details = chat
-            ? [nick, app.chatName(chat)].filter(Boolean).join(' · ')
+            ? [userName(nick), app.chatName(chat)].filter(Boolean).join(' · ')
             : 'Private note';
           const edit = () => {
             note.value = text;
@@ -265,7 +266,7 @@ class ChatCollections {
             (reply) => reply.timestamp > at && !isDeleted(reply),
           );
           const text = descriptionOf(root);
-          const details = [root.nick, app.chatName(chat)];
+          const details = [userName(root.nick), app.chatName(chat)];
           if (unread.length) details.push(`${unread.length} new`);
           const label = details.filter(Boolean).join(' · ');
           const open = entryOf(text, label, () => {
