@@ -1,6 +1,11 @@
 import { UPLOAD_BLOCK, assetFields, groupOf } from './studio-assets.js';
+import { beginActivity } from './activity.js';
+import { sendBlob } from './files.js';
 
 const RETRIES = 3;
+const UPLOAD_SHARE = 0.9;
+const SEAL_PROGRESS = 0.94;
+const OPEN_PROGRESS = 0.97;
 let connection = null;
 
 const bindStudioStore = (metacom) => {
@@ -67,6 +72,19 @@ const updateStudio = async (owner, change, options) => {
   }
 };
 
+const reportChunk = (task, progress, total, offset, count) => {
+  const ratio = total > 0 ? (offset + count) / total : 1;
+  const scaled = Math.min(UPLOAD_SHARE, ratio * UPLOAD_SHARE);
+  const percent = Math.floor(scaled * 100);
+  if (percent === progress.shown) return;
+  progress.shown = percent;
+  task.update({ progress: scaled });
+};
+
+const chunkProgress = (task, progress, total, offset) => (count) => {
+  reportChunk(task, progress, total, offset, count);
+};
+
 const addAsset = async (owner, file) => {
   const api = studioApi();
   const fields = assetFields({
@@ -75,21 +93,41 @@ const addAsset = async (owner, file) => {
     size: file.size,
   });
   const metacom = connection;
-  const { sendBlob } = await import('./files.js');
   const { upload } = await api.begin({ owner, ...fields });
+  const control = new AbortController();
+  const task = beginActivity({
+    title: file.name || 'File',
+    detail: 'Uploading',
+    progress: 0,
+    cancel: () => control.abort(),
+  });
+  const progress = { shown: -1 };
   try {
     for (let offset = 0; offset < file.size; offset += UPLOAD_BLOCK) {
+      control.signal.throwIfAborted();
       const chunk = file.slice(offset, offset + UPLOAD_BLOCK);
-      await sendBlob(metacom, chunk, (id) =>
-        api.append({ owner, upload, id, offset }),
+      const onBytes = chunkProgress(task, progress, file.size, offset);
+      await sendBlob(
+        metacom,
+        chunk,
+        (id) => api.append({ owner, upload, id, offset }),
+        { quiet: true, signal: control.signal, onBytes },
       );
     }
+    task.update({
+      detail: 'Sealing the file and opening it',
+      progress: UPLOAD_SHARE,
+    });
     await api.finish({ owner, upload });
+    task.update({ progress: SEAL_PROGRESS });
+    const assets = await listAssets(api, owner);
+    task.update({ progress: OPEN_PROGRESS });
+    return { assets, finish: () => task.finish() };
   } catch (error) {
+    task.finish();
     await api.cancel({ owner, upload }).catch(() => {});
     throw error;
   }
-  return listAssets(api, owner);
 };
 
 export { addAsset, bindStudioStore, groupOf, readStudio, updateStudio };

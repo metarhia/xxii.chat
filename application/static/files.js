@@ -1,10 +1,12 @@
 import { sha256Hex } from './hash.js';
 import { MAX_FILE_SIZE } from './chat.js';
+import { beginActivity } from './activity.js';
 
 const DEFAULT_NAME = 'file';
 const DEFAULT_MIME = 'application/octet-stream';
 const STORED_CHANNEL = 'xxii:files';
 const IMAGE = /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml)$/;
+const ACTIVITY_BYTES = 1024 * 1024;
 
 let stored = null;
 let fileWork = 0;
@@ -34,14 +36,91 @@ const apiOf = () => {
   return api;
 };
 
-const sendBlob = (client, blob, call) =>
+const trackedBlob = (blob, task, signal, onBytes) => {
+  const total = blob.size;
+  let sent = 0;
+  let shown = -1;
+  let reader = null;
+  const report = () => {
+    onBytes?.(sent);
+    if (!task) return;
+    const ratio = total > 0 ? Math.min(1, sent / total) : 0;
+    const percent = Math.floor(ratio * 100);
+    if (percent === shown) return;
+    shown = percent;
+    task.update({ progress: ratio });
+  };
+  const stop = () => reader?.cancel();
+  signal?.addEventListener('abort', stop);
+  return {
+    name: blob.name,
+    size: blob.size,
+    type: blob.type,
+    stream() {
+      reader = blob.stream().getReader();
+      return new ReadableStream({
+        async pull(controller) {
+          if (signal?.aborted) {
+            await reader.cancel();
+            const error = new DOMException(
+              'The upload was canceled',
+              'AbortError',
+            );
+            controller.error(error);
+            return;
+          }
+          const next = await reader.read();
+          if (next.done) {
+            report();
+            controller.close();
+            return;
+          }
+          const chunk = next.value;
+          sent += chunk.byteLength ?? chunk.length ?? 0;
+          report();
+          controller.enqueue(chunk);
+        },
+        cancel(reason) {
+          return reader.cancel(reason);
+        },
+      });
+    },
+  };
+};
+
+const sendBlob = (client, blob, call, options = {}) =>
   withFileWork(async () => {
-    const uploader = client.createBlobUploader(blob);
-    const results = await Promise.all([
-      call(uploader.id),
-      withFileWork(uploader.upload),
-    ]);
-    return results[0];
+    const task = options.task ?? null;
+    const onBytes = options.onBytes ?? null;
+    const quiet = options.quiet === true;
+    const owned = !quiet && task === null && blob.size >= ACTIVITY_BYTES;
+    const control = new AbortController();
+    const activity = owned
+      ? beginActivity({
+          title: blob.name || DEFAULT_NAME,
+          detail: 'Uploading',
+          progress: 0,
+          cancel: () => control.abort(),
+        })
+      : task;
+    const given = options.signal ?? null;
+    const signal = given
+      ? AbortSignal.any([given, control.signal])
+      : control.signal;
+    const tracked = activity !== null || onBytes !== null || given !== null;
+    const source = tracked
+      ? trackedBlob(blob, activity, signal, onBytes)
+      : blob;
+    try {
+      const uploader = client.createBlobUploader(source);
+      const results = await Promise.all([
+        call(uploader.id),
+        withFileWork(uploader.upload),
+      ]);
+      return results[0];
+    } finally {
+      if (owned) activity.finish();
+    }
   });
 
 const readBlob = (client, call, signal) =>
@@ -90,10 +169,13 @@ const imageSize = async (file) => {
   return { width, height };
 };
 
-const writeFile = async (checksum, blob, expected) => {
+const writeFile = async (checksum, blob, expected, tracking = null) => {
   const { upload } = apiOf();
-  await sendBlob(connection, blob, (id) =>
-    upload({ id, checksum, size: blob.size, expected }),
+  await sendBlob(
+    connection,
+    blob,
+    (id) => upload({ id, checksum, size: blob.size, expected }),
+    tracking ?? {},
   );
   stored ??= new BroadcastChannel(STORED_CHANNEL);
   stored.postMessage(checksum);
@@ -105,15 +187,39 @@ const onFileStored = (listener) => {
   return channel;
 };
 
-const storeFile = async (file, expected) => {
+const storeFile = async (file, expected, tracking = null) => {
   const bytes = file.recording ? file.slice(0, MAX_FILE_SIZE) : file;
   if (bytes.size !== file.size) throw new RangeError('Attachment is too large');
-  const checksum = await checksumOf(bytes);
-  await writeFile(checksum, file, expected);
-  const name = file.name || DEFAULT_NAME;
-  const mime = file.type || DEFAULT_MIME;
-  const dimensions = await imageSize(file);
-  return { name, mime, size: file.size, checksum, ...dimensions };
+  const external = tracking?.task ?? null;
+  const control = new AbortController();
+  let task = external;
+  if (task === null && file.size >= ACTIVITY_BYTES) {
+    task = beginActivity({
+      title: file.name || DEFAULT_NAME,
+      detail: 'Preparing',
+      progress: 0,
+      cancel: () => control.abort(),
+    });
+  }
+  const owned = external === null && task !== null;
+  const given = tracking?.signal ?? null;
+  const signal = given
+    ? AbortSignal.any([given, control.signal])
+    : control.signal;
+  try {
+    const checksum = await checksumOf(bytes);
+    if (signal.aborted) {
+      throw new DOMException('The upload was canceled', 'AbortError');
+    }
+    if (task) task.update({ detail: 'Uploading' });
+    await writeFile(checksum, file, expected, { task, signal });
+    const name = file.name || DEFAULT_NAME;
+    const mime = file.type || DEFAULT_MIME;
+    const dimensions = await imageSize(file);
+    return { name, mime, size: file.size, checksum, ...dimensions };
+  } finally {
+    if (owned) task.finish();
+  }
 };
 
 class SerialTask {

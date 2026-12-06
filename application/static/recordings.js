@@ -25,6 +25,32 @@ import { captureLocalPreferences, preferences } from './preferences.js';
 import { estimate, usageText } from './storage-usage.js';
 import { remoteRecordingOf, remoteLabelOf } from './file-client.js';
 import './recordings-library.js';
+import { beginActivity } from './activity.js';
+import { askConfirm } from './confirm-dialog.js';
+
+const SHOW_MS = 8000;
+
+const whenShown = (video) =>
+  new Promise((resolve) => {
+    const hidden = !video || video.classList.contains('hidden');
+    if (hidden || video.readyState >= 2) {
+      resolve();
+      return;
+    }
+    let stopped = false;
+    const finish = () => {
+      if (stopped) return;
+      stopped = true;
+      resolve();
+    };
+    const timer = setTimeout(finish, SHOW_MS);
+    const done = () => {
+      clearTimeout(timer);
+      finish();
+    };
+    video.addEventListener('loadeddata', done, { once: true });
+    video.addEventListener('error', done, { once: true });
+  });
 
 const CARD_ACTIONS = {
   play: (list, card) => list.playCard(card),
@@ -222,6 +248,9 @@ class Recordings {
       if (files.length) this.importFiles(files, importer);
     };
     this.view.enableGestures();
+    this.view.addEventListener('xxii-recording-close', () => {
+      this.stopPlayback();
+    });
     this.view.addEventListener('xxii-recording-action', ({ detail }) => {
       this.perform(detail);
     });
@@ -326,14 +355,14 @@ class Recordings {
     }
   }
 
-  link(ids) {
-    this.linked = ids;
+  link(ids, { autoplay = true } = {}) {
+    this.linked = { ids, autoplay };
   }
 
   showLinked() {
-    const ids = this.linked;
+    if (!this.linked) return;
+    const { ids, autoplay } = this.linked;
     this.linked = null;
-    if (!ids) return;
     const rows = [...this.list.querySelectorAll('.recording-item')];
     const marked = rows.filter((row) => ids.includes(row.dataset.id));
     for (const row of marked) row.classList.add('linked');
@@ -341,7 +370,7 @@ class Recordings {
     marked[0].scrollIntoView({ block: 'nearest' });
     if (marked.length > 1) return;
     const card = this.cards.get(marked[0]);
-    if (card.canPlay) this.playCard(card);
+    if (card.canPlay) this.play(card.entry, { autoplay });
   }
 
   close() {
@@ -376,13 +405,15 @@ class Recordings {
     this.playRequest++;
     if (!this.selected) return;
     this.selected = '';
+    this.view.useDownload('');
     this.player.classList.add('hidden');
     this.player.removeAttribute('src');
     this.player.removeAttribute('poster');
+    delete this.player.dataset.duration;
     this.player.load();
   }
 
-  async play(entry) {
+  async play(entry, { autoplay = true } = {}) {
     if (!navigator.serviceWorker?.controller) {
       this.setStatus('Recording playback is unavailable. Reload to try again.');
       return;
@@ -396,15 +427,22 @@ class Recordings {
     if (entry.remote) {
       const { fileId } = entry.remote;
       const found = await this.remoteUrl(fileId);
-      if (!found || !isCurrent()) return void this.stopPlayback();
+      if (!isCurrent()) return;
+      if (!found) return void this.stopPlayback();
       url = found;
     }
     this.player.setAttribute('aria-label', labelsOf(entry).name);
+    if (Number.isFinite(entry.duration) && entry.duration > 0) {
+      this.player.dataset.duration = String(Math.round(entry.duration));
+    } else {
+      delete this.player.dataset.duration;
+    }
     if (entry.posterUrl) this.player.poster = entry.posterUrl;
     this.player.src = url;
+    this.view.useDownload(entry.id);
     this.player.classList.remove('hidden');
     this.player.focus();
-    this.player.play().catch(() => {});
+    if (autoplay) this.player.play().catch(() => {});
   }
 
   async remoteUrl(fileId) {
@@ -488,7 +526,8 @@ class Recordings {
         : null,
       name: trimmedOf(entry.title) || labels.name,
       library: () => this.editableSources(),
-      importClip: (file, signal) => this.importClip(file, signal),
+      importClip: (file, signal, onProgress) =>
+        this.importClip(file, signal, onProgress),
       source: (part, signal, bytes) => this.editSource(part, signal, bytes),
       withSource: (parts, run) => this.withEditSources(parts, run),
       exportCopy: (id, extension, name, target) =>
@@ -519,11 +558,16 @@ class Recordings {
       }));
   }
 
-  async importClip(file, signal) {
-    const id = await importVideo(file, signal);
-    const entry = await recordingApi().meta({ recording: id });
-    if (!entry) throw new Error('Could not open the imported video.');
-    return entry;
+  async importClip(file, signal, onProgress) {
+    const imported = await importVideo(file, signal, { onProgress });
+    try {
+      const entry = await recordingApi().meta({ recording: imported.id });
+      if (!entry) throw new Error('Could not open the imported video.');
+      return { entry, finish: imported.finish };
+    } catch (error) {
+      imported.finish();
+      throw error;
+    }
   }
 
   async importFiles(files, button) {
@@ -532,12 +576,15 @@ class Recordings {
     this.importing++;
     const ids = [];
     const errors = [];
+    const opened = [];
     const signal = new AbortController().signal;
     try {
       for (const file of files) {
         this.setStatus(`Importing ${file.name}…`);
         try {
-          ids.push(await importVideo(file, signal));
+          const imported = await importVideo(file, signal);
+          ids.push(imported.id);
+          opened.push(imported.finish);
         } catch (error) {
           const message =
             error.name === 'QuotaExceededError'
@@ -549,11 +596,13 @@ class Recordings {
       const shell = this.root.closest('xxii-app');
       const view = shell?.viewName ?? this.root.closest('.app')?.dataset.view;
       if (view === 'recordings') {
-        if (ids.length) this.link(ids);
+        if (ids.length) this.link(ids, { autoplay: false });
         await this.refresh();
+        await whenShown(this.player);
         if (errors.length) this.setStatus(errors.join(' '));
       }
     } finally {
+      for (const finish of opened) finish();
       this.importing--;
       button.disabled = false;
     }
@@ -795,9 +844,10 @@ class Recordings {
   }
 
   closeEditor() {
-    if (!this.editor) return;
-    this.editor.close();
+    const editor = this.editor;
+    if (!editor) return;
     this.editor = null;
+    editor.close();
     this.editorLayers?.pop('recording-editor');
   }
 
@@ -881,9 +931,10 @@ class Recordings {
     if (typeof globalThis.showSaveFilePicker === 'function') {
       exports.saveAs = {
         run: () =>
-          this.save(card, async (progress) => {
+          this.save(card, async (progress, signal) => {
             const target = await pickExportFile(name, extension, entry.mime);
-            if (target) await exportFile(await sourceFile(), target, progress);
+            if (!target || signal.aborted) return;
+            await exportFile(await sourceFile(), target, progress, signal);
           }),
       };
     }
@@ -896,20 +947,32 @@ class Recordings {
     return recordingSource(current);
   }
 
-  async save({ row }, copy) {
+  async save({ row, labels }, copy) {
     if (row.dataset.saving !== undefined) return;
     const progress = row.querySelector('.recording-export-progress');
+    const control = new AbortController();
+    const task = beginActivity({
+      title: labels?.name || 'Recording',
+      detail: 'Saving',
+      progress: 0,
+      cancel: () => control.abort(),
+    });
     this.setStatus('');
     row.dataset.saving = '';
     try {
       await copy((percent) => {
+        if (control.signal.aborted) return;
         progress.value = percent;
         progress.hidden = false;
-      });
-    } catch {
+        task.update({ progress: percent / 100 });
+      }, control.signal);
+    } catch (error) {
       progress.hidden = true;
-      this.setStatus('Could not save this recording.');
+      if (error?.name !== 'AbortError') {
+        this.setStatus('Could not save this recording.');
+      }
     } finally {
+      task.finish();
       delete row.dataset.saving;
     }
   }
@@ -969,8 +1032,12 @@ class Recordings {
   async deleteEntry(entry) {
     if (this.isChanging) return;
     const { name } = labelsOf(entry);
-    const message = `Delete “${name}” from browser storage?`;
-    if (!window.confirm(message)) return;
+    const allowed = await askConfirm({
+      title: `Delete “${name}” from browser storage?`,
+      lines: [],
+      action: 'delete',
+    });
+    if (!allowed) return;
     const revision = this.revision;
     const removed = await this.change('delete', async () => {
       if (this.selected === entry.id) this.stopPlayback();

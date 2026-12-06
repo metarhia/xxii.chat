@@ -145,10 +145,6 @@ test(
     await wait(`
       return document.querySelector('${LIBRARY} img')?.naturalWidth > 0;
     `);
-    await wait(`
-      return document.querySelector('.recordings-storage').textContent
-        .startsWith('Browser storage');
-    `);
     const listed = await run(`
       const row = document.querySelector('${LIBRARY}');
       return {
@@ -162,7 +158,7 @@ test(
           (control) => control.getAttribute('aria-label') + '|' +
             control.title),
         poster: row.querySelector('img').getAttribute('src'),
-        storage: document.querySelector('.recordings-storage').textContent,
+        storageHidden: document.querySelector('.recordings-storage').hidden,
       };
     `);
     assert.equal(listed.title, '!general');
@@ -177,13 +173,7 @@ test(
       'More actions|More actions',
     ]);
     assert.equal(listed.poster, `/recordings/${listed.id}/poster.jpg`);
-    const size = String.raw`[\d.]+ \w+`;
-    assert.match(
-      listed.storage,
-      new RegExp(
-        `^Browser storage · ${size} used · ${size} available of ${size}$`,
-      ),
-    );
+    assert.equal(listed.storageHidden, true);
 
     await click('.recording-poster-play');
     await wait(`
@@ -199,17 +189,19 @@ test(
       });
       video.currentTime = 2;
       await seeked;
+      const seek = document.querySelector('.recordings-controls input');
       return {
         source: new URL(video.currentSrc).pathname,
         time: video.currentTime,
-        hasControls: video.controls,
+        clock: seek.getAttribute('aria-valuetext'),
       };
     `);
     const program = `/recordings/${listed.id}/program.`;
     assert.ok(playback.source.startsWith(program), playback.source);
     assert.ok(['mp4', 'webm'].includes(playback.source.slice(program.length)));
     assert.ok(Math.abs(playback.time - 2) < 0.2, `seeked to ${playback.time}`);
-    assert.equal(playback.hasControls, true);
+    assert.match(playback.clock, /^00:02 of /);
+    assert.notEqual(playback.clock, '00:02 of 00:00');
     const nativeKeys = await run(`
       const video = document.querySelector('.recordings-player');
       video.focus();

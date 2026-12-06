@@ -86,7 +86,6 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       `navigator.clipboard.writeText = async (text) => {
         window.copied = text;
       };
-      window.confirm = () => true;
       return true;`,
     );
     return sessionId;
@@ -130,6 +129,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     run(
       session,
       `${rowOf(text)}.querySelector('[data-action="${action}"]').click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
       return true;`,
     );
 
@@ -476,7 +476,12 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     );
     await tool(ada, 'gone soon', 'delete');
     await wait(bob, `app.render(); return !app.itemOf('${gone}');`);
-    await run(ada, `return app.deleteMessages(['${root}']);`);
+    await run(
+      ada,
+      `const pending = app.deleteMessages(['${root}']);
+      document.querySelector('xxii-confirm .confirm-action')?.click();
+      return pending;`,
+    );
     await wait(
       bob,
       `app.render();
@@ -687,7 +692,9 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     await run(ada, `app.startPicking('${id}'); return true;`);
     await run(
       ada,
-      `document.querySelector('#pick-delete').click(); return true;`,
+      `document.querySelector('#pick-delete').click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
+      return true;`,
     );
     await wait(ada, `app.render(); return !app.itemOf('${id}');`);
     assert.equal(await run(ada, 'return app.picked;'), null);

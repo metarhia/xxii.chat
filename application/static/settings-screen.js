@@ -6,14 +6,13 @@ const markup = `
     id="settings-back"
     class="link-btn settings-back"
     type="button"
+    title="Close settings"
+    aria-label="Close settings"
   >
-    ‹ Settings
+    ‹
   </button>
   <h2 class="settings-title">
-    <span
-      id="settings-section-name"
-      class="settings-section-name"
-    ></span>
+    Settings / <span id="settings-section-name"></span>
   </h2>
   <button
     id="settings-close"
@@ -74,11 +73,14 @@ const markup = `
 class SettingsScreen extends globalThis.HTMLElement {
   #pages = null;
   #title = null;
+  #back = null;
 
   connectedCallback() {
     if (!this.#pages) {
       this.innerHTML = markup;
       this.#title = this.querySelector('#settings-section-name');
+      this.#back = this.querySelector('#settings-back');
+      this.#paintBack();
       this.#pages = Object.fromEntries(
         Array.from(this.querySelectorAll('[data-page]'), (page) => [
           page.dataset.page,
@@ -94,10 +96,25 @@ class SettingsScreen extends globalThis.HTMLElement {
   }
 
   #click = ({ target }) => {
-    const action = { 'settings-back': 'back', 'settings-close': 'close' };
-    const name = action[target.closest('button')?.id];
-    if (name) emit(this, 'xxii-settings-action', name);
+    const button = target.closest('button');
+    if (!button) return;
+    if (button.id === 'settings-close') {
+      emit(this, 'xxii-settings-action', 'close');
+      return;
+    }
+    if (button.id !== 'settings-back') return;
+    const toList = this.dataset.pane === 'section';
+    const action = toList ? 'back' : 'close';
+    emit(this, 'xxii-settings-action', action);
   };
+
+  #paintBack() {
+    if (!this.#back) return;
+    const toList = this.dataset.pane === 'section';
+    const label = toList ? 'Back' : 'Close settings';
+    this.#back.title = label;
+    this.#back.setAttribute('aria-label', label);
+  }
 
   get pages() {
     return this.#pages;
@@ -109,6 +126,7 @@ class SettingsScreen extends globalThis.HTMLElement {
 
   set pane(value) {
     this.dataset.pane = value;
+    this.#paintBack();
   }
 
   select(id, title) {

@@ -502,14 +502,18 @@ class Studio {
       const file = control.files?.[0];
       control.value = '';
       if (!file) return;
+      let finish = null;
       await this.#enqueue(async () => {
         const { owner } = await readStudio({
           owner: this.#owner,
           assets: false,
         });
-        this.#assets = await addAsset(owner, file);
+        const uploaded = await addAsset(owner, file);
+        finish = uploaded.finish;
+        this.#assets = uploaded.assets;
         await this.#prepareMedia();
       });
+      finish?.();
     }
   }
 

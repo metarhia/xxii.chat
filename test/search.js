@@ -236,6 +236,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       session,
       `if (app.settings.isOpen) app.closeSettings();
       if (app.recordingsView.isOpen) app.closeRecordings();
+      if (app.app.viewName === 'dashboard') app.closeDashboard();
       if (app.panel) app.closePanel();
       app.closeMenu();
       return true;`,

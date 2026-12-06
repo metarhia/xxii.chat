@@ -1,6 +1,7 @@
 import { createIcon } from './icons.js';
 import { Press } from './overlays.js';
-import { emit } from './view.js';
+import { timeText } from './recording-files.js';
+import { button, element, emit, paintRange } from './view.js';
 
 const ACTIONS = {
   'recording-play': 'play',
@@ -9,17 +10,38 @@ const ACTIONS = {
   'recording-delete': 'delete',
   'recording-more': 'more',
 };
+const PERCENT = 100;
+const SECOND_MS = 1000;
+const PLAYER_EVENTS = [
+  'timeupdate',
+  'durationchange',
+  'loadedmetadata',
+  'seeked',
+  'emptied',
+  'play',
+  'pause',
+];
 
 const markup = `
-  <p class="recordings-storage muted"></p>
+  <p class="recordings-storage muted" hidden></p>
   <p class="recordings-status muted hidden" role="status"></p>
   <p class="recordings-repair muted" role="status" hidden></p>
-  <video
-    class="recordings-player hidden"
-    controls
-    playsinline
-    preload="metadata"
-  ></video>
+  <div class="recordings-preview">
+    <video
+      class="recordings-player hidden"
+      playsinline
+      preload="metadata"
+      tabindex="-1"
+    ></video>
+    <button
+      class="recordings-preview-close"
+      type="button"
+      aria-label="Close preview"
+      title="Close preview"
+    >
+      ×
+    </button>
+  </div>
   <ul class="recordings-list list"></ul>
 `;
 
@@ -97,6 +119,84 @@ const actionOf = (control) => {
   return '';
 };
 
+const paintPlay = (player, play) => {
+  const paused = player.paused || player.ended;
+  const label = paused ? 'Play recording' : 'Pause recording';
+  play.setAttribute('aria-label', label);
+  play.title = label;
+  play.replaceChildren(createIcon(paused ? 'play' : 'pause'));
+};
+
+const paintMute = (player, mute) => {
+  const label = player.muted ? 'Unmute recording' : 'Mute recording';
+  mute.title = label;
+  mute.setAttribute('aria-label', label);
+  mute.replaceChildren(createIcon(player.muted ? 'speaker-off' : 'speaker'));
+};
+
+const paintProgress = (player, progress, stop) => {
+  const { duration, currentTime, paused } = player;
+  const known = Number.isFinite(duration) && duration > 0;
+  stop.disabled = paused && currentTime === 0;
+  progress.disabled = !known;
+  progress.value = String(known ? (currentTime / duration) * PERCENT : 0);
+  paintRange(progress);
+  if (!known) return void progress.removeAttribute('aria-valuetext');
+  const at = timeText(currentTime * SECOND_MS);
+  const total = timeText(duration * SECOND_MS);
+  progress.setAttribute('aria-valuetext', `${at} of ${total}`);
+};
+
+const createPlayerControls = (player) => {
+  const controls = element('div', 'recordings-controls');
+  const play = button('');
+  const stop = button('');
+  const progress = element('input');
+  const mute = button('');
+  const download = element('a', 'link-btn');
+  progress.type = 'range';
+  progress.max = String(PERCENT);
+  progress.step = 'any';
+  progress.setAttribute('aria-label', 'Seek recording');
+  stop.title = 'Stop recording';
+  stop.setAttribute('aria-label', stop.title);
+  stop.append(createIcon('stop'));
+  download.title = 'Download recording';
+  download.setAttribute('aria-label', download.title);
+  download.append(createIcon('download'));
+  play.onclick = () => {
+    if (player.paused || player.ended) player.play().catch(() => {});
+    else player.pause();
+  };
+  player.onclick = () => {
+    play.focus({ preventScroll: true });
+    play.click();
+  };
+  stop.onclick = () => {
+    player.pause();
+    player.currentTime = 0;
+    paintProgress(player, progress, stop);
+  };
+  progress.oninput = () => {
+    if (!Number.isFinite(player.duration)) return;
+    player.currentTime = (Number(progress.value) / PERCENT) * player.duration;
+    paintProgress(player, progress, stop);
+  };
+  mute.onclick = () => {
+    player.muted = !player.muted;
+  };
+  const paint = () => {
+    paintPlay(player, play);
+    paintProgress(player, progress, stop);
+  };
+  for (const type of PLAYER_EVENTS) player.addEventListener(type, paint);
+  player.addEventListener('volumechange', () => paintMute(player, mute));
+  paint();
+  paintMute(player, mute);
+  controls.append(play, progress, stop, mute, download);
+  return { controls, download };
+};
+
 const Element = globalThis.HTMLElement ?? class {};
 
 class RecordingsLibrary extends Element {
@@ -106,6 +206,7 @@ class RecordingsLibrary extends Element {
   #status = null;
   #repair = null;
   #player = null;
+  #download = null;
   #lifetime = null;
   #press = null;
   #gestures = false;
@@ -169,8 +270,12 @@ class RecordingsLibrary extends Element {
     const placed = row.parentElement && !this.#list.contains(row);
     if (placed) return;
     row.dataset.id = model.id;
-    row.querySelector('.recording-title').textContent = model.title;
-    row.querySelector('.recording-meta-text').textContent = model.meta;
+    const title = row.querySelector('.recording-title');
+    title.textContent = model.title;
+    title.title = model.title;
+    const meta = row.querySelector('.recording-meta-text');
+    meta.textContent = model.meta;
+    meta.title = model.meta;
     const mark = row.querySelector('.recording-source');
     mark.hidden = model.source === '';
     if (model.source !== '' && mark.childElementCount === 0) {
@@ -246,6 +351,26 @@ class RecordingsLibrary extends Element {
     this.#status = this.querySelector('.recordings-status');
     this.#repair = this.querySelector('.recordings-repair');
     this.#player = this.querySelector('video');
+    const preview = this.querySelector('.recordings-preview');
+    const player = createPlayerControls(this.#player);
+    preview.append(player.controls);
+    this.#download = player.download;
+  }
+
+  useDownload(id) {
+    const link = this.#download;
+    const row = id ? this.row(id) : null;
+    const source = row?.querySelector('.recording-download');
+    const href = source?.getAttribute('href');
+    if (!source || source.hidden || !href || href === '#') {
+      link.removeAttribute('href');
+      link.removeAttribute('download');
+      return;
+    }
+    const name = new URL(href, source.baseURI).searchParams.get('name');
+    link.href = source.href;
+    if (name) link.download = name;
+    else link.removeAttribute('download');
   }
 
   #listen(signal) {
@@ -253,6 +378,9 @@ class RecordingsLibrary extends Element {
       node.addEventListener(type, handler, { ...options, signal });
     };
     on(this.#list, 'click', this.#click);
+    on(this.querySelector('.recordings-preview-close'), 'click', () => {
+      emit(this, 'xxii-recording-close');
+    });
     on(this.#list, 'submit', this.#submit);
     if (this.#gestures) this.#listenGestures(signal);
   }

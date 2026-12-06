@@ -553,6 +553,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       playlists: ['Playlists', 'playlist'],
       later: ['Watch Later', 'clock'],
       continueWatching: ['Continue Watching', 'resume'],
+      seeding: ['Seeding', 'seed'],
     };
     const rows = await run(
       ada,

@@ -226,9 +226,10 @@ test(
 
     await browser.request('Page.bringToFront', {}, left);
     await run(
-      `window.confirm = () => true;
-      document.querySelector('.call-controls [data-action=record]')
-        .click(); return true;`,
+      `document.querySelector('.call-controls [data-action=record]')
+        .click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
+      return true;`,
     );
     await harness.wait(
       browser,

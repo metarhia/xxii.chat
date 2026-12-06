@@ -308,12 +308,23 @@ a suggestion after sustained poor quality. Five poor seconds lower camera
 quality one row; twenty clean seconds restore one row. Screen sharing keeps
 its own budget. Browsers without the required controls show a notice.
 
-The `more` menu of the call offers Auto, Grid, Spotlight and Sidebar layouts,
+The `more` menu of the call offers Auto, Grid, Spotlight, Sidebar and Picture layouts,
 self and camera visibility options, stats, and strip placement (for Spotlight
 and Sidebar). Double-click a tile to pin or unpin it. Auto features a shared screen; Spotlight follows the active
 speaker. Speaking tiles show a green bar and an avatar ring that follows the
 microphone level. The mini call follows the active speaker. Press `F` outside
 text fields for full screen, or `Ctrl+Alt+L` to cycle layouts.
+
+Open the camera caret to arrange small cameras beside or on top of the
+main picture. Choose S, M, L, or XL, a shape (16:9, 1:1, 9:16, or Circle), and
+the horizontal and vertical position. Choosing an option switches the call
+to Picture layout. During solo capture, the same menu arranges the camera
+with the shared screen. In Beside mode, the camera and a shared window or
+screen use the full video frame. As the share or call view changes size, the
+whole share stays visible and the camera expands into the available space at
+its chosen shape. The recording keeps its selected resolution. For a call
+recording, use the camera fields in **Recording options** or in the active
+Studio scene.
 
 The call controls are a toolbar at the bottom of the call: an icon over a short
 label for mic, camera (each with a caret for its device menu), share, react,
@@ -509,7 +520,8 @@ Short clips can also use the browser’s Web Audio decoder.
 Use **Import recordings** to copy existing recordings and videos into browser
 storage. To bring back a recording from an older external folder or disk link,
 select the original file or its parts. Add multiple parts to one timeline from
-**Clips**. Importing leaves the original files in place. A card's menu shows
+**Clips**. A single import opens a paused preview. Press Play to watch it.
+Importing leaves the original files in place. A card's menu shows
 **Properties** for the format, dimensions, duration, size, bitrate, and audio
 track. **Attach to chat** adds the file to the current chat's composer for
 review and sending. Attachments use the existing 10 MB limit. A video in a
@@ -549,7 +561,7 @@ Use **new capture** on the Recordings screen, the **New capture** command of
 `Ctrl+K`, or a direct chat to record without a call; it opens in the right
 panel.
 Select a camera, microphone, screen or window, and screen audio, and preview
-camera only, screen only, or a screen with a camera bubble. The quality
+camera only, screen only, or a screen with the camera beside or over it. The quality
 from Settings > Recordings appears beside the storage location as one line,
 `1080p30 · browser storage · change`; `change` opens that section. While
 recording, the panel header shows the time and size. Closing Capture while

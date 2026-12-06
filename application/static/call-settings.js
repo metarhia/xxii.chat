@@ -20,6 +20,10 @@ const DEFAULTS = {
   recordingLayout: 'speakers',
   recordingAudio: 'all',
   recordingQuality: '1080p30',
+  recordingCamera: true,
+  recordingMic: true,
+  recordingScreen: false,
+  recordingScreenAudio: false,
 };
 
 const OPTIONS = {

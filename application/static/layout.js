@@ -10,6 +10,17 @@ const QUALITY_NAMES = Object.keys(QUALITIES);
 const PEOPLE = ['speaker', 'speakers', 'grid', 'pinned'];
 const SCREENS = ['off', 'screen', 'screenSpeaker', 'screenSpeakers'];
 const PLACEMENTS = ['strip', 'bubble'];
+const SIZE_RATIOS = { s: 0.18, m: 0.25, l: 0.34, xl: 0.46 };
+const CAMERA_SIZES = Object.keys(SIZE_RATIOS);
+const CAMERA_ASPECTS = {
+  rect: TILE_ASPECT,
+  square: 1,
+  portrait: 9 / 16,
+  circle: 1,
+};
+const CAMERA_SHAPES = Object.keys(CAMERA_ASPECTS);
+const HORIZONTAL = ['left', 'center', 'right'];
+const VERTICAL = ['top', 'center', 'bottom'];
 const OTHERS = ['hidden', 'strip', 'names'];
 const POSITIONS = ['bottom', 'right', 'left', 'top'];
 const NO_VIDEO = ['avatar', 'hide'];
@@ -25,10 +36,7 @@ const PADDING = 32;
 const GAP = 16;
 const RADIUS = 12;
 const OTHERS_RATIO = 0.2;
-const SIDE_RATIO = 0.25;
-const BUBBLE_RATIO = 0.18;
 const BUBBLE_SPAN = 0.6;
-const BUBBLE_HEIGHT = 0.5;
 const NAME_HEIGHT_RATIO = 0.045;
 const NAME_WIDTH_RATIO = 0.18;
 
@@ -79,6 +87,14 @@ const qualityOf = (options) => {
   return QUALITIES[name];
 };
 
+const cameraPictureOf = (input) => ({
+  placement: choose(input?.placement, PLACEMENTS, 'strip'),
+  cameraSize: choose(input?.cameraSize, CAMERA_SIZES, 'm'),
+  cameraShape: choose(input?.cameraShape, CAMERA_SHAPES, 'rect'),
+  cameraHorizontal: choose(input?.cameraHorizontal, HORIZONTAL, 'right'),
+  cameraVertical: choose(input?.cameraVertical, VERTICAL, 'bottom'),
+});
+
 const programOf = (options) => {
   const input = options ?? {};
   const quality = qualityOf(input);
@@ -94,7 +110,7 @@ const programOf = (options) => {
     people: choose(input.people, PEOPLE, 'speakers'),
     maxSpeakers: speakersOf(input.maxSpeakers),
     screen: choose(input.screen, SCREENS, 'screenSpeakers'),
-    placement: choose(input.placement, PLACEMENTS, 'strip'),
+    ...cameraPictureOf(input),
     others: choose(input.others, OTHERS, 'hidden'),
     othersPosition: choose(input.othersPosition, POSITIONS, 'bottom'),
     names: flagOf(input.names, true),
@@ -136,23 +152,35 @@ const gridRects = (count, area, aspect, gap) => {
   return rects;
 };
 
+const videoAspect = (video) =>
+  video?.videoHeight ? video.videoWidth / video.videoHeight : 0;
+
+const fitRect = (area, aspect) => {
+  if (!(aspect > 0)) return area;
+  const width = Math.min(area.width, area.height * aspect);
+  const height = width / aspect;
+  const x = area.x + (area.width - width) / 2;
+  const y = area.y + (area.height - height) / 2;
+  return { x, y, width, height };
+};
+
+const pictureBounds = (area, screens) =>
+  screens.length === 1 ? fitRect(area, screens[0].windowAspect) : area;
+
 const drawArgsOf = (sourceWidth, sourceHeight, tile, fit) => {
-  const scaleX = tile.width / sourceWidth;
-  const scaleY = tile.height / sourceHeight;
   if (fit === 'cover') {
-    const scale = Math.max(scaleX, scaleY);
+    const scale = Math.max(
+      tile.width / sourceWidth,
+      tile.height / sourceHeight,
+    );
     const width = tile.width / scale;
     const height = tile.height / scale;
     const sx = (sourceWidth - width) / 2;
     const sy = (sourceHeight - height) / 2;
     return [sx, sy, width, height, tile.x, tile.y, tile.width, tile.height];
   }
-  const scale = Math.min(scaleX, scaleY);
-  const width = sourceWidth * scale;
-  const height = sourceHeight * scale;
-  const dx = tile.x + (tile.width - width) / 2;
-  const dy = tile.y + (tile.height - height) / 2;
-  return [0, 0, sourceWidth, sourceHeight, dx, dy, width, height];
+  const { x, y, width, height } = fitRect(tile, sourceWidth / sourceHeight);
+  return [0, 0, sourceWidth, sourceHeight, x, y, width, height];
 };
 
 const heardAt = (source) => {
@@ -371,36 +399,109 @@ const placeLine = (cell, count, area, side, gap) => {
   return { main: parts.main, rects };
 };
 
-const sideStrip = (count, area, gap) => {
-  const side = area.width >= area.height ? 'right' : 'bottom';
-  const vertical = SIDES[side].vertical;
-  const cell = stripCell(count, area, vertical, SIDE_RATIO, gap);
-  const placed = placeLine(cell, count, area, side, gap);
-  return { area: placed.main, rects: placed.rects, z: 1 };
-};
+const align = (space, position, positions) =>
+  (space * positions.indexOf(position)) / 2;
 
-const bubbleRects = (count, area, gap) => {
-  const span = area.width * BUBBLE_SPAN - gap * (count - 1);
-  const limit = area.width * BUBBLE_RATIO;
-  const tall = area.height * BUBBLE_HEIGHT * TILE_ASPECT;
-  const width = Math.max(0, Math.min(limit, span / count, tall));
-  const height = width / TILE_ASPECT;
-  const right = area.x + area.width - gap;
-  const y = area.y + area.height - gap - height;
-  const rects = new Array(count).fill(null);
-  for (let i = 0; i < count; i++) {
-    const x = right - (count - i) * width - (count - 1 - i) * gap;
-    rects[i] = { x, y, width, height };
+const pictureSide = (area, horizontal, vertical) => {
+  const landscape = area.width >= area.height;
+  if (horizontal !== 'center' && (landscape || vertical === 'center')) {
+    return horizontal;
   }
-  return rects;
+  return vertical === 'top' ? 'top' : 'bottom';
 };
 
-const bubbles = (count, area, gap) => {
-  const rects = bubbleRects(count, area, gap);
-  return { area, rects, z: 2 };
+const besideAspect = (count, picture, screens) => {
+  if (!count || picture.placement !== 'strip' || screens.length !== 1) return 0;
+  const [screen] = screens;
+  return screen.screenAspect || screen.windowAspect || 0;
 };
 
-const PLACERS = { strip: sideStrip, bubble: bubbles };
+const placeBeside = (count, area, gap, picture, screenAspect) => {
+  const { cameraHorizontal, cameraVertical, cameraShape, cameraSize } = picture;
+  const screen = fitRect(area, screenAspect);
+  const spareX = area.width - screen.width;
+  const spareY = area.height - screen.height;
+  const centered = cameraHorizontal === 'center' && cameraVertical === 'center';
+  let side = pictureSide(area, cameraHorizontal, cameraVertical);
+  if (spareX > 1 && (centered || cameraHorizontal !== 'center')) {
+    side = cameraHorizontal === 'left' ? 'left' : 'right';
+  } else if (spareY > 1 && (centered || cameraVertical !== 'center')) {
+    side = cameraVertical === 'top' ? 'top' : 'bottom';
+  }
+  const vertical = SIDES[side].vertical;
+  const span = vertical ? area.width : area.height;
+  const cross = vertical ? area.height : area.width;
+  const spacing = Math.min(gap, span / 3, cross / (count + 1));
+  const spare = vertical ? spareX : spareY;
+  const thickness = Math.max(
+    spare - spacing,
+    (span - spacing) * SIZE_RATIOS[cameraSize],
+  );
+  const { main, strip } = carve(area, side, thickness, spacing);
+  const along = (cross - spacing * (count - 1)) / count;
+  const cell = vertical
+    ? { width: strip.width, height: along }
+    : { width: along, height: strip.height };
+  const aspect = CAMERA_ASPECTS[cameraShape];
+  const width = Math.min(cell.width, cell.height * aspect);
+  const height = width / aspect;
+  const rects = lineRects(count, cell, strip, vertical, spacing).map((box) => ({
+    x: box.x + align(cell.width - width, cameraHorizontal, HORIZONTAL),
+    y: box.y + align(cell.height - height, cameraVertical, VERTICAL),
+    width,
+    height,
+  }));
+  return { area: fitRect(main, screenAspect), rects, z: 1 };
+};
+
+const placeCameraPicture = (count, bounds, gap, picture, screens = []) => {
+  const shareAspect = besideAspect(count, picture, screens);
+  if (shareAspect) return placeBeside(count, bounds, gap, picture, shareAspect);
+  const area = pictureBounds(bounds, screens);
+  if (!count) return { area, rects: [], z: 1 };
+  const { cameraShape, cameraHorizontal, cameraVertical } = picture;
+  const overlay = picture.placement === 'bubble';
+  const aspect = CAMERA_ASPECTS[cameraShape];
+  const side = pictureSide(area, cameraHorizontal, cameraVertical);
+  const vertical = !overlay && SIDES[side].vertical;
+  const span = overlay ? area.width * BUBBLE_SPAN : area.width;
+  const spacing = Math.min(gap, span / (count + 2), area.height / (count + 2));
+  const pad = overlay ? spacing : 0;
+  const columns = vertical ? 1 : count;
+  const rows = vertical ? count : 1;
+  const gutters = 2 * pad + spacing * (columns - 1);
+  const maxWidth = (area.width - gutters) / columns;
+  const maxHeight = (area.height - 2 * pad - spacing * (rows - 1)) / rows;
+  const fitWidth = Math.min(maxWidth, maxHeight * aspect);
+  const largeWidth = Math.min(
+    fitWidth,
+    area.width * SIZE_RATIOS.l,
+    (span - gutters) / columns,
+    area.height * 0.5 * aspect,
+  );
+  const scaled = largeWidth * (SIZE_RATIOS[picture.cameraSize] / SIZE_RATIOS.l);
+  const width = Math.max(0, Math.min(scaled, fitWidth));
+  const height = width / aspect;
+  const groupWidth = columns * width + (columns - 1) * spacing;
+  const groupHeight = rows * height + (rows - 1) * spacing;
+  const x =
+    pad +
+    align(area.width - groupWidth - 2 * pad, cameraHorizontal, HORIZONTAL);
+  const y =
+    pad + align(area.height - groupHeight - 2 * pad, cameraVertical, VERTICAL);
+  const group = {
+    x: area.x + x,
+    y: area.y + y,
+    width: groupWidth,
+    height: groupHeight,
+  };
+  const rects = lineRects(count, { width, height }, group, vertical, spacing);
+  if (overlay) return { area, rects, z: 2 };
+  const bandHeight = side === 'top' ? groupHeight : area.height - y;
+  const thickness = vertical ? groupWidth : bandHeight;
+  const { main } = carve(area, side, thickness, spacing);
+  return { area: main, rects, z: 1 };
+};
 
 const placeOthers = (program, others, inner) => {
   const count = others.length;
@@ -455,11 +556,6 @@ const rowOf = (source, rect, program, now, z) => {
 
 const MAKERS = { strip: tileOf, names: rowOf };
 
-const placeSpeakers = (program, count, main) => {
-  if (count === 0) return { area: main, rects: [], z: 1 };
-  return PLACERS[program.placement](count, main, program.gap);
-};
-
 const screenCells = (shares, area, gap) => {
   if (shares.length === 1) return [area];
   return gridRects(shares.length, area, TILE_ASPECT, gap);
@@ -467,11 +563,26 @@ const screenCells = (shares, area, gap) => {
 
 const placeScreens = (program, scene, featured, main, now) => {
   const shares = scene.screens;
-  const placed = placeSpeakers(program, featured.length, main);
+  const placed = placeCameraPicture(
+    featured.length,
+    main,
+    program.gap,
+    program,
+    shares,
+  );
   const cells = screenCells(shares, placed.area, program.gap);
-  const shown = (source, i) => tileOf(source, cells[i], program, now, 1);
-  const seated = (source, i) =>
-    tileOf(source, placed.rects[i], program, now, placed.z);
+  const shown = (source, i) =>
+    tileOf(source, fitRect(cells[i], source.windowAspect), program, now, 1);
+  const seated = (source, i) => {
+    const tile = tileOf(source, placed.rects[i], program, now, placed.z);
+    if (CAMERA_ASPECTS[program.cameraShape] === 1) {
+      const size = Math.min(tile.width, tile.height);
+      tile.width = size;
+      tile.height = size;
+      tile.radius = program.cameraShape === 'circle' ? size / 2 : 0;
+    }
+    return tile;
+  };
   return shares.map(shown).concat(featured.map(seated));
 };
 
@@ -511,11 +622,18 @@ const onScreenOf = (input, sources, now, speakers) => {
 
 const layoutProgram = (input, sources, now, speakers) => {
   const program = programOf(input);
+  const { scene, featured } = stageOf(program, sources, now, speakers);
+  const beside = besideAspect(featured.length, program, scene.screens);
+  if (beside) {
+    program.padding = lengthOf(input?.padding, 0);
+    program.gap = lengthOf(input?.gap, 0);
+    program.radius = lengthOf(input?.radius, 0);
+  }
   const inner = innerOf(program);
   if (inner.width <= 0 || inner.height <= 0) return [];
-  const { scene, featured } = stageOf(program, sources, now, speakers);
   const others = othersOf(program, scene, featured);
-  const panel = placeOthers(program, others, inner);
+  const bounds = beside ? inner : pictureBounds(inner, scene.screens);
+  const panel = placeOthers(program, others, bounds);
   const hasScreen = scene.screens.length > 0;
   const main = hasScreen
     ? placeScreens(program, scene, featured, panel.main, now)
@@ -529,6 +647,15 @@ const layoutProgram = (input, sources, now, speakers) => {
 
 export { TILE_ASPECT, REFERENCE_HEIGHT, QUALITIES, PEOPLE, SCREENS };
 export { PLACEMENTS, OTHERS, POSITIONS, NO_VIDEO };
+export { CAMERA_SIZES, CAMERA_SHAPES, HORIZONTAL, VERTICAL };
+export {
+  cameraPictureOf,
+  placeCameraPicture,
+  fitRect,
+  besideAspect,
+  pictureBounds,
+  videoAspect,
+};
 export { MIN_SPEAKERS, MAX_SPEAKERS, MAX_GRID, MAX_OTHERS, MAX_SCREENS };
 export { ENTER_MS, LEAVE_MS, RECENT_MS };
 export { choose, flagOf, bounded, countOf };

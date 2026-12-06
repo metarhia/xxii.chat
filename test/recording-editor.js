@@ -765,8 +765,10 @@ test(
         assert.equal(saved.range, 206);
         assertMedia(t, saved.result, 2.12, [0.81, 1.36]);
         assert.deepEqual(await tab.run(readOriginal), { hash, meta });
-        await tab.run('window.confirm = () => true;');
         await click(tab, `${row('original')} .recording-delete`);
+        await tab.run(
+          `document.querySelector('xxii-confirm .confirm-action').click();`,
+        );
         await tab.wait(
           `return !document.querySelector(${q(row('original'))});`,
         );

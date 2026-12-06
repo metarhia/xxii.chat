@@ -25,6 +25,7 @@ import { PHONE, textOf } from './view.js';
 import { Studio, createStudioPanel } from './studio.js';
 import { CALL_LAYOUTS, STRIP_POSITIONS } from './call-layout.js';
 import { tileId, callLayout } from './call-layout.js';
+import { cameraPictureOf } from './layout.js';
 import { createStageView } from './call-stage-view.js';
 import { createTile, streamOf } from './call-tile.js';
 import { isReaction } from './call-hands.js';
@@ -512,12 +513,14 @@ class CallStage {
     this.statsAll = false;
     this.viewHints = null;
     this.recording = null;
+    this.confirming = false;
     this.studio = null;
     this.streaming = null;
     this.quality = new Map();
     this.qualityNotices = [];
     this.levels = null;
     this.layout = 'auto';
+    this.cameraPicture = cameraPictureOf({ placement: 'bubble' });
     this.strip = 'bottom';
     this.hideSelf = false;
     this.hideNoVideo = false;
@@ -1029,9 +1032,8 @@ class CallStage {
     if (action === 'admit-all') return void this.admitAll();
     if (action === 'copy-link') return void this.copyLink();
     if (action === 'handoff') {
-      if (this.isLeaveConfirmed()) {
-        this.hooks.handoff().catch((error) => this.hooks.fail(error));
-      }
+      const result = this.confirmHandoff();
+      if (result?.catch) result.catch((error) => this.hooks.fail(error));
       return;
     }
     const hostAction = HOST_ACTIONS[action];
@@ -1054,7 +1056,7 @@ class CallStage {
 
   onKey(event) {
     if (event.isComposing) return;
-    if (event.target.closest?.('.recordings-player, dialog')) return;
+    if (event.target.closest?.('.recordings-preview, dialog')) return;
     if (event.key === 'Escape' && dismissMenu('escape')) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1082,7 +1084,7 @@ class CallStage {
   onKeyUp(event) {
     const isSpace = event.code === 'Space' || event.key === ' ';
     if (!isSpace || !this.talk.held) return;
-    if (!event.target.closest?.('.recordings-player')) {
+    if (!event.target.closest?.('.recordings-preview')) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -1184,28 +1186,47 @@ class CallStage {
     if (leaving?.catch) leaving.catch((error) => this.hooks.fail(error));
   }
 
-  isLeaveConfirmed() {
+  async acceptConfirm(title, action) {
+    if (this.confirming) return false;
+    const ask = this.hooks.confirm;
+    if (!ask) return true;
+    this.confirming = true;
+    try {
+      const answer = await ask(title, action);
+      return answer !== false;
+    } finally {
+      this.confirming = false;
+    }
+  }
+
+  async isLeaveConfirmed() {
     const isRecording = this.recording?.isActive === true;
     const isLive = this.streaming?.isActive === true;
-    const text = leaveText(isRecording, isLive);
-    const isBusy = isRecording || isLive;
-    return !(isBusy && this.hooks.confirm?.(text) === false);
+    if (!isRecording && !isLive) return true;
+    return this.acceptConfirm(leaveText(isRecording, isLive), 'leave');
   }
 
-  leave() {
-    if (this.isLeaveConfirmed()) this.cancel();
+  async confirmHandoff() {
+    if (!(await this.isLeaveConfirmed())) return;
+    await this.hooks.handoff();
   }
 
-  toggleRecord() {
+  async leave() {
+    if (await this.isLeaveConfirmed()) this.cancel();
+  }
+
+  async toggleRecord() {
     const recording = this.recording;
-    const isAsking = recording?.isActive === true;
-    const isDenied = isAsking && this.hooks.confirm?.(STOP_RECORDING) === false;
-    if (!recording || isDenied) return null;
+    if (!recording) return null;
+    if (recording.isActive) {
+      const allowed = await this.acceptConfirm(STOP_RECORDING, 'stop');
+      if (!allowed) return null;
+    }
     return recording.toggle();
   }
 
-  endEveryone() {
-    if (!this.isLeaveConfirmed()) return;
+  async endEveryone() {
+    if (!(await this.isLeaveConfirmed())) return;
     this.endForAll().catch((error) => this.hooks.fail(error));
   }
 
@@ -1275,6 +1296,7 @@ class CallStage {
         peer: textOf(item.peer),
         camera: item.camera === true,
         screen: item.screen === true,
+        windowShare: item.windowShare === true,
         mic: item.mic !== false,
         admin: item.admin === true,
         hand: item.hand > 0 ? item.hand : 0,
@@ -1576,7 +1598,12 @@ class CallStage {
     const mic = media.micOn;
     const camera = media.cameraOn && !media.cameraPaused;
     const screen = media.screenShared && Boolean(media.screenTrack);
-    const flags = { mic, camera, screen };
+    const flags = {
+      mic,
+      camera,
+      screen,
+      windowShare: screen && media.windowShare,
+    };
     if (includeTitle) flags.title = this.preferences.title;
     if (this.recording?.isActive) flags.recording = true;
     if (this.streaming?.isFlagged) flags.live = true;
@@ -2080,6 +2107,14 @@ class CallStage {
     this.renderTiles();
   }
 
+  setCameraPicture(name, value) {
+    this.cameraPicture = cameraPictureOf({
+      ...this.cameraPicture,
+      [name]: value,
+    });
+    this.setLayout('picture');
+  }
+
   setStrip(strip) {
     if (!STRIP_POSITIONS.includes(strip)) return;
     this.strip = strip;
@@ -2112,11 +2147,16 @@ class CallStage {
   applyLayout() {
     const view = this.surface;
     if (!view?.box) return;
-    const people = this.tileList().map((endpoint) => ({
-      endpoint,
-      video: Boolean(this.videoTrack(endpoint)),
-      screen: Boolean(this.screenTrack(endpoint)),
-    }));
+    const people = this.tileList().map((endpoint) => {
+      const screen = Boolean(this.screenTrack(endpoint));
+      const local = endpoint === this.session?.endpoint;
+      const person = local ? this.media : this.personOf(endpoint);
+      const tile = screen && view.tile(endpoint, 'screen');
+      const screenAspect = tile?.videoAspect ?? 0;
+      const windowAspect = person?.windowShare ? screenAspect : 0;
+      const video = Boolean(this.videoTrack(endpoint));
+      return { endpoint, video, screen, screenAspect, windowAspect };
+    });
     const ids = new Set();
     for (const person of people) {
       ids.add(tileId(person.endpoint));
@@ -2126,10 +2166,12 @@ class CallStage {
     const hint = this.spotlight;
     const spotlight = ids.has(hint) ? hint : tileId(hint);
     const result = callLayout(people, {
-      ...view.box(),
+      ...view.box(0),
+      inset: 8,
       mobile: this.phone?.matches,
       self: this.session?.endpoint,
       layout: this.layout,
+      cameraPicture: this.cameraPicture,
       strip: this.strip,
       pin: this.pin,
       spotlight,
@@ -2261,6 +2303,15 @@ relaying for ${from} and ${to}`;
       let tile = kept.get(endpoint);
       if (!tile) {
         tile = createTile(endpoint, false, 'screen');
+        tile.addEventListener(
+          'resize',
+          () => {
+            if (this.layout !== 'picture') return;
+            this.applyLayout();
+            this.updateViewHints();
+          },
+          true,
+        );
         view.addTile(tile);
       }
       const local = endpoint === this.session?.endpoint;

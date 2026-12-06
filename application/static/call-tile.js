@@ -1,4 +1,5 @@
 import { initialsOf } from './avatar.js';
+import { videoAspect } from './layout.js';
 import { createButton } from './record-panel.js';
 import { REACTION_SHOW_MS } from './call-hands.js';
 
@@ -130,6 +131,10 @@ const registerTile = () => {
 
     get slot() {
       return this.dataset.slot ?? 'camera';
+    }
+
+    get videoAspect() {
+      return videoAspect(this.#video);
     }
 
     initialize(endpoint, local, slot = 'camera') {

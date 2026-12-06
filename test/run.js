@@ -19,6 +19,7 @@ const files = fs
   .sort();
 
 const UNIT = [
+  'activity-logic.js',
   'pairing-relay-logic.js',
   'app-settings-logic.js',
   'settings-sync-logic.js',

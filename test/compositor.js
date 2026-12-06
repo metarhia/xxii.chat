@@ -11,12 +11,13 @@ const SETUP = `
   const { Compositor } = await import('/compositor.js');
   const { colorOf } = await import('/avatar.js');
   window.Compositor = Compositor;
-  const paint = (width, height, left, right, top, bottom) => {
+  const paint = (width, height, left, right) => {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext('2d');
     const render = () => {
+      const { width, height } = canvas;
       context.fillStyle = left;
       context.fillRect(0, 0, width / 2, height);
       context.fillStyle = right;
@@ -205,6 +206,70 @@ test(
     assert.equal(shared.label, 'bob · screen');
     assert.deepEqual(shared.shown, ['bob:1/screen']);
 
+    await run(`Object.assign(window.options, {
+      screen: 'screenSpeaker', placement: 'bubble', cameraShape: 'circle',
+      cameraHorizontal: 'left', cameraVertical: 'center',
+    });`);
+    await harness.wait(
+      browser,
+      session,
+      `const camera = window.tile('ada', 'camera');
+      if (!camera || camera.radius !== camera.width / 2) return false;
+      const corner = window.at('ada', 'camera', 0.05, 0.05);
+      const inside = window.at('ada', 'camera', 0.25, 0.5);
+      return corner[0] > 200 && corner[1] > 200 &&
+        inside[0] > 200 && inside[1] < 40;`,
+    );
+
+    await run(`window.recorder = new MediaRecorder(window.compositor.stream);
+      window.recorder.start();
+      window.list[1].windowShare = true;
+      window.tracks.share.canvas.width = 300;
+      window.tracks.share.canvas.height = 600;`);
+    const windowFrame = (aspect) => `
+      const screen = window.tile('bob', 'screen');
+      const camera = window.tile('ada', 'camera');
+      const error = Math.abs(screen.width - screen.height * ${aspect});
+      const center = screen.y + (screen.height - camera.height) / 2;
+      return error <= Math.max(1, ${aspect}) &&
+        camera.x === screen.x + 11 && Math.abs(camera.y - center) <= 1;
+    `;
+    await harness.wait(browser, session, windowFrame(0.5));
+    const narrow = await run(`return window.tile('ada', 'camera').width;`);
+    await run(`window.tracks.share.canvas.width = 900;
+      window.tracks.share.canvas.height = 300;`);
+    await harness.wait(browser, session, windowFrame(3));
+    assert.ok(
+      await run(`return window.tile('ada', 'camera').width > ${narrow};`),
+    );
+    await run(`window.options.placement = 'strip';
+      window.options.cameraVertical = 'top';`);
+    await harness.wait(
+      browser,
+      session,
+      `
+      const screen = window.tile('bob', 'screen');
+      const camera = window.tile('ada', 'camera');
+      return camera.y === 0 && camera.y + camera.height === screen.y &&
+        screen.x === 0 && screen.width === 1280 &&
+        screen.y + screen.height === 720;
+    `,
+    );
+    await run(`window.list[1].windowShare = false;
+      window.tracks.share.canvas.width = 350;
+      window.tracks.share.canvas.height = 450;`);
+    await harness.wait(
+      browser,
+      session,
+      `
+      const screen = window.tile('bob', 'screen');
+      const camera = window.tile('ada', 'camera');
+      return camera.x === 0 && camera.width === 720 && camera.height === 720 &&
+        screen.x === 720 && screen.y === 0 &&
+        screen.width === 560 && screen.height === 720;
+    `,
+    );
+
     const changed = await run(
       `window.options = { ...window.options, background: '#ff00ff',
         quality: '1080p60' };
@@ -217,6 +282,24 @@ test(
       width: 1280,
       height: 720,
     });
+    const recorded = await run(`const recorder = window.recorder;
+      const data = new Promise((resolve) => {
+        recorder.ondataavailable = (event) => resolve(event.data);
+      });
+      recorder.stop();
+      const url = URL.createObjectURL(await data);
+      const video = document.createElement('video');
+      try {
+        await new Promise((resolve, reject) => {
+          video.onloadedmetadata = resolve;
+          video.onerror = () => reject(new Error('Cannot read recording'));
+          video.src = url;
+        });
+        return [video.videoWidth, video.videoHeight];
+      } finally {
+        URL.revokeObjectURL(url);
+      }`);
+    assert.deepEqual(recorded, [1280, 720]);
 
     const sized = await run(
       `const big = new window.Compositor({

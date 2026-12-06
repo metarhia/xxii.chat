@@ -281,18 +281,36 @@ class Application extends Emitter {
     return !this.isRestarting;
   }
 
-  async restart(automatic = false) {
-    if (!this.#nextRelease || !this.canRestart()) return;
+  #canApplyAutomatically() {
     const attempt = `${RESTART_KEY}:${this.#nextRelease}`;
-    if (automatic && sessionStorage.getItem(attempt)) return;
-    const activeAt = this.activeAt;
+    const isFresh = !sessionStorage.getItem(attempt);
+    return isFresh && this.canRestart();
+  }
+
+  async #readyRelease(automatic) {
     const release = await this.api?.cache.current();
-    if (release?.id !== this.#nextRelease || !this.canRestart()) return;
-    if (automatic && activeAt !== this.activeAt) return;
+    if (release?.id === this.#nextRelease) return release;
+    if (automatic) return null;
+    const checked = await this.api?.cache.check();
+    const isReady = checked?.id && checked.id !== this.#release;
+    if (!isReady) return null;
+    return checked;
+  }
+
+  async restart(automatic = false) {
+    if (!this.#nextRelease || this.isRestarting) return false;
+    if (automatic && !this.#canApplyAutomatically()) return false;
+    const activeAt = this.activeAt;
+    const release = await this.#readyRelease(automatic);
+    const interrupted = automatic && activeAt !== this.activeAt;
+    const denied = automatic && !this.#canApplyAutomatically();
+    if (!release || interrupted || denied) return false;
+    const attempt = `${RESTART_KEY}:${release.id}`;
     sessionStorage.setItem(attempt, '1');
     this.isRestarting = true;
     this.logger.log(`Restarting with version ${release.version}`);
     location.reload();
+    return true;
   }
 
   #setupNetworkStatus() {

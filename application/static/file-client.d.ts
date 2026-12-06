@@ -34,6 +34,8 @@ declare function addProtectedFile(
     expected?: { userId: string; deviceId: string };
     chunkSize?: number;
     files?: { add(args: unknown): Promise<unknown> };
+    task?: { update(patch: unknown): void; finish(): void } | null;
+    signal?: AbortSignal | null;
   },
 ): Promise<{ fileId: string; rev: number; length: number; manifestId: string }>;
 declare function remoteRecordingOf(item: FileListItem): RemoteRecording;

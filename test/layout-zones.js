@@ -331,7 +331,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     );
     assert.match(paint.online, / · 4 peers$/);
     assert.equal(paint.dot, 'online');
-    assert.equal(paint.glyph, '@');
+    assert.equal(paint.glyph, '⏺');
     assert.notEqual(paint.connected, paint.disconnected);
     assert.notEqual(paint.now, paint.online);
   });

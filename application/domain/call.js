@@ -1,5 +1,13 @@
 const POLICIES = ['open', 'link', 'approval'];
-const FLAGS = ['mic', 'camera', 'screen', 'recording', 'optOut', 'live'];
+const FLAGS = [
+  'mic',
+  'camera',
+  'screen',
+  'windowShare',
+  'recording',
+  'optOut',
+  'live',
+];
 const REQUESTS = ['mute', 'unmute', 'stopCamera', 'stopScreen'];
 const EMPTY = Object.freeze([]);
 const SIGNAL_BURST = 200;
@@ -140,6 +148,7 @@ const memberOf = (state, client, peer, endpoint, nick, now) => ({
   mic: false,
   camera: false,
   screen: false,
+  windowShare: false,
   hand: 0,
   recording: false,
   optOut: false,
@@ -162,6 +171,7 @@ const peopleOf = (state, admins) =>
     mic: item.mic,
     camera: item.camera,
     screen: item.screen,
+    windowShare: item.screen && item.windowShare,
     hand: item.hand,
     recording: item.recording,
     optOut: item.optOut,

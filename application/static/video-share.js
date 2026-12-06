@@ -57,6 +57,8 @@ class VideoShares {
     this.layers = layers;
     this.seeds = new Map();
     this.published = new Map();
+    this.catalog = new Map();
+    this.onChange = null;
     this.dialog = null;
     const stop = () => {
       this.dialog?.close();
@@ -64,6 +66,8 @@ class VideoShares {
       this.seeds.clear();
       for (const { seed } of this.published.values()) seed.close();
       this.published.clear();
+      this.catalog.clear();
+      this.onChange?.();
     };
     window.addEventListener('pagehide', stop);
     window.addEventListener(PREFERENCES_RESET, stop);
@@ -84,10 +88,42 @@ class VideoShares {
     return this.published.has(token);
   }
 
+  list() {
+    return [...this.catalog.values()].map(({ key, name, url }) => ({
+      key,
+      name,
+      url,
+    }));
+  }
+
+  stop(key) {
+    this.catalog.get(key)?.stop();
+  }
+
   stopPublished(url) {
     const token = new URL(url).hash.slice(1);
     this.published.get(token)?.seed.close();
     this.published.delete(token);
+    this.#forget(token);
+  }
+
+  #remember(key, item) {
+    this.catalog.set(key, item);
+    this.onChange?.();
+  }
+
+  #forget(key) {
+    if (!this.catalog.delete(key)) return;
+    this.onChange?.();
+  }
+
+  #rememberPublished(token, name, url) {
+    this.#remember(token, {
+      key: token,
+      name: name || 'Video',
+      url,
+      stop: () => this.stopPublished(url),
+    });
   }
 
   async publish(options) {
@@ -111,6 +147,7 @@ class VideoShares {
     if (active) {
       await active.ready;
       if (!isCurrent()) throw new Error('The sharing account changed.');
+      this.#rememberPublished(token, options.name, result.url);
       return result;
     }
     const seed = new VideoSwarm({ room, ...video });
@@ -120,6 +157,7 @@ class VideoShares {
     try {
       await ready;
       if (!isCurrent()) throw new Error('The sharing account changed.');
+      this.#rememberPublished(token, options.name, result.url);
       return result;
     } catch (error) {
       if (this.published.get(token) === session) this.published.delete(token);
@@ -144,18 +182,29 @@ class VideoShares {
       if (this.dialog === view) this.dialog = null;
       this.layers?.pop('video-share');
     });
+    const drop = () => {
+      shown?.close();
+      this.seeds.delete(key);
+      this.#forget(key);
+    };
     view.addEventListener('xxii-video-share-stop', () => {
       if (!shown) return;
-      shown.close();
-      this.seeds.delete(key);
+      drop();
       view.close();
     });
     document.body.append(view);
     this.layers?.push('video-share');
     view.open();
-    const show = (active) => {
-      shown = active;
-      view.showLink(shareUrlOf(active.room, active.pieces.id));
+    const show = (activeSeed) => {
+      shown = activeSeed;
+      const url = shareUrlOf(activeSeed.room, activeSeed.pieces.id);
+      this.#remember(key, {
+        key,
+        name: options.name || 'Video',
+        url,
+        stop: drop,
+      });
+      view.showLink(url);
       view.status = 'Sharing while this tab stays open.';
     };
     const active = this.seeds.get(key);

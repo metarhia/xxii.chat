@@ -277,6 +277,24 @@ test(
     await run(left, 'app.callStage.expand();');
     await run(left, setView('auto'));
     assert.equal(await run(left, 'return app.callStage.layout;'), 'auto');
+    await run(
+      left,
+      `navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 320;
+      const context = canvas.getContext('2d');
+      const stream = canvas.captureStream(15);
+      const [track] = stream.getVideoTracks();
+      const settings = track.getSettings.bind(track);
+      track.getSettings = () => ({ ...settings(), displaySurface: 'window' });
+      window.paintShare = setInterval(() => {
+        context.fillStyle = 'blue';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      }, 60);
+      return stream;
+    };`,
+    );
     await gesture(
       browser,
       left,
@@ -306,6 +324,8 @@ test(
       left,
       `app.callStage.togglePin(${JSON.stringify(remote)});
     app.callStage.setLayout('auto');
+    clearInterval(window.paintShare);
+    delete navigator.mediaDevices.getDisplayMedia;
     app.callStage.media.stopScreen();`,
     );
     await waitFor(

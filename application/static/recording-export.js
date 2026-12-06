@@ -33,7 +33,7 @@ const pickExportFile = async (name, extension, mime = '') => {
   }
 };
 
-const exportFile = async (file, target, progress) => {
+const exportFile = async (file, target, progress, signal) => {
   let bytes = 0;
   let percent = 0;
   const { size } = file;
@@ -50,7 +50,7 @@ const exportFile = async (file, target, progress) => {
     },
   });
   const writable = await target.createWritable();
-  await file.stream().pipeThrough(counter).pipeTo(writable);
+  await file.stream().pipeThrough(counter).pipeTo(writable, { signal });
   progress(100);
 };
 

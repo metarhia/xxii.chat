@@ -563,7 +563,6 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     const color = `return ${button};`;
     assert.equal(await run(first, color), false);
     await run(first, `app.openCapture(''); return true;`);
-    await click(first, `${PANEL} [data-source="mic"]`);
     await wait(
       first,
       `return app.capture.media.micTrack?.readyState === 'live';`,

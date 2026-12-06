@@ -94,6 +94,7 @@ test('screen capture options, focus, quality, and browser stop', async (t) => {
   assert.equal(media.screenTrack, stream.video);
   assert.equal(media.screenAudioTrack, stream.audio);
   assert.equal(media.screenShared, true);
+  assert.equal(media.windowShare, false);
   assert.equal(stream.video.contentHint, 'detail');
   await media.toggleScreenMotion();
   assert.equal(stream.video.contentHint, 'motion');
@@ -113,6 +114,7 @@ test('focus is only controlled for tabs and windows', async (t) => {
   const { media, focuses } = await environment(t, async () => stream);
   await media.openScreen();
   assert.deepEqual(focuses, []);
+  assert.equal(media.windowShare, false);
 });
 
 test('local capture keeps the source and clears both send slots', async (t) => {
@@ -137,18 +139,22 @@ test('local capture keeps the source and clears both send slots', async (t) => {
   assert.equal(tracks.get('screen'), null);
   assert.equal(tracks.get('screenAudio'), null);
   assert.equal(flags.at(-1).screen, false);
+  assert.equal(flags.at(-1).windowShare, false);
+  assert.equal(media.windowShare, true);
   await media.openScreen(true);
   stage.pushTracks();
   await stage.updateServer();
   assert.equal(tracks.get('screen'), stream.video);
   assert.equal(tracks.get('screenAudio'), stream.audio);
   assert.equal(flags.at(-1).screen, true);
+  assert.equal(flags.at(-1).windowShare, true);
   media.stopScreen();
   stage.pushTracks();
   await stage.updateServer();
   assert.equal(tracks.get('screen'), null);
   assert.equal(tracks.get('screenAudio'), null);
   assert.equal(flags.at(-1).screen, false);
+  assert.equal(flags.at(-1).windowShare, false);
   assert.equal(stream.audio.readyState, 'ended');
 });
 

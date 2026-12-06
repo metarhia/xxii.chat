@@ -20,6 +20,10 @@ test('invalid settings use the documented defaults', async () => {
   assert.equal(DEFAULTS.pushToTalk, true);
   assert.equal(DEFAULTS.autoLower, true);
   assert.equal(DEFAULTS.recordingQuality, '1080p30');
+  assert.equal(DEFAULTS.recordingCamera, true);
+  assert.equal(DEFAULTS.recordingMic, true);
+  assert.equal(DEFAULTS.recordingScreen, false);
+  assert.equal(DEFAULTS.recordingScreenAudio, false);
 });
 
 test('call settings load and save current keys', async () => {

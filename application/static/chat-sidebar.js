@@ -1,4 +1,4 @@
-import { showPhoto } from './avatar.js';
+import { colorOf, initialsOf, showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
 import {
   cloneTemplate,
@@ -35,8 +35,12 @@ const channelSection = (kind, title) => `
 
 const markup = `
 <header class="brand">
-  <img class="logo" src="/icon.svg" alt="Metarhia" />
-  <h1>xxii.chat</h1>
+  <button id="brand-home" class="brand-home" type="button"
+    aria-label="xxii.chat">
+    <img class="logo" src="/icon.svg" alt="" />
+    <span class="brand-name">xxii.chat</span>
+  </button>
+  <span id="brand-context" class="brand-context" hidden></span>
 </header>
 
 <div class="sidebar-scroll">
@@ -59,6 +63,11 @@ const markup = `
   <section class="section">
     <h3 class="small">COLLECTIONS</h3>
     <ul id="collection-list" class="list"></ul>
+  </section>
+
+  <section id="activity-section" class="section" hidden>
+    <h3 class="small">IN PROGRESS</h3>
+    <ul id="activity-list" class="list"></ul>
   </section>
 
   <xxii-settings-nav></xxii-settings-nav>
@@ -126,9 +135,75 @@ chatItemTemplate.innerHTML = `
 </li>
 `;
 
+const activityCancel = (item, doc) => {
+  const cancel = element('button', 'icon-btn activity-cancel');
+  cancel.type = 'button';
+  cancel.dataset.activity = item.id;
+  cancel.title = 'Cancel';
+  cancel.setAttribute('aria-label', `Cancel ${item.title}`);
+  cancel.append(createIcon('close', doc));
+  return cancel;
+};
+
+const paintActivityProgress = (track, progress) => {
+  const fill = track.querySelector('.activity-fill');
+  if (typeof progress !== 'number') {
+    fill.style.width = '';
+    track.removeAttribute('aria-valuenow');
+    return;
+  }
+  const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100);
+  fill.style.width = `${percent}%`;
+  track.setAttribute('aria-valuenow', String(percent));
+};
+
+const activityRow = (item, doc) => {
+  const row = element('li', 'activity-item');
+  row.dataset.activity = item.id;
+  const title = element('span', 'activity-title', item.title);
+  const detail = element('span', 'activity-detail', item.detail);
+  const track = element('div', 'activity-track');
+  const fill = element('span', 'activity-fill');
+  track.append(fill);
+  track.setAttribute('role', 'progressbar');
+  track.setAttribute('aria-valuemin', '0');
+  track.setAttribute('aria-valuemax', '100');
+  track.setAttribute('aria-label', item.title);
+  paintActivityProgress(track, item.progress);
+  row.append(title, detail, track);
+  if (item.canCancel) row.append(activityCancel(item, doc));
+  return row;
+};
+
+const updateActivity = (row, item) => {
+  const title = row.querySelector('.activity-title');
+  if (title.textContent !== item.title) title.textContent = item.title;
+  const detail = row.querySelector('.activity-detail');
+  if (detail.textContent !== item.detail) detail.textContent = item.detail;
+  const track = row.querySelector('.activity-track');
+  track.setAttribute('aria-label', item.title);
+  paintActivityProgress(track, item.progress);
+  const cancel = row.querySelector('.activity-cancel');
+  if (item.canCancel && !cancel) {
+    row.append(activityCancel(item, row.ownerDocument));
+  } else if (!item.canCancel && cancel) {
+    cancel.remove();
+  } else if (cancel) {
+    cancel.setAttribute('aria-label', `Cancel ${item.title}`);
+  }
+  return row;
+};
+
 const FORM_KINDS = {
   'feed-form': 'feed',
   'chat-form': 'chat',
+};
+
+const paintMark = (icon, id, name, url, isPerson) => {
+  icon.classList.toggle('person-avatar', isPerson);
+  icon.classList.toggle('chat-image', !isPerson);
+  icon.style.background = colorOf(id);
+  if (!showPhoto(icon, url)) icon.textContent = initialsOf(name);
 };
 
 const item = (view, existing) => {
@@ -142,12 +217,18 @@ const item = (view, existing) => {
     dot.title = view.statusLabel;
     dot.setAttribute('aria-label', view.statusLabel);
     const icon = node.querySelector('.icon');
-    if (!showPhoto(icon, view.avatar) && icon.firstElementChild) {
-      icon.textContent = '👤';
-    }
+    paintMark(icon, view.id, view.name, view.avatar, true);
   } else {
     node.dataset.id = view.id;
-    node.querySelector('.icon').textContent = view.icon;
+    const icon = node.querySelector('.icon');
+    if (view.kind === 'chat') {
+      const label = view.name.replace(/^[!#]/, '');
+      paintMark(icon, view.id, label, view.image, false);
+    } else {
+      icon.classList.remove('person-avatar', 'chat-image');
+      icon.style.background = '';
+      icon.textContent = view.icon;
+    }
   }
   node.classList.toggle('active', view.active);
   const name = node.querySelector('.name');
@@ -223,6 +304,29 @@ class ChatSidebar extends globalThis.HTMLElement {
       return row;
     });
     this.querySelector('#collection-list').replaceChildren(...rows);
+  }
+
+  paintBrand(context = '') {
+    const note = this.querySelector('#brand-context');
+    const home = this.querySelector('#brand-home');
+    if (!note || !home) return;
+    note.hidden = context === '';
+    if (context) note.textContent = `/ ${context}`;
+    const label = context ? `Leave ${context.toLowerCase()}` : 'xxii.chat';
+    home.setAttribute('aria-label', label);
+  }
+
+  paintActivity(items) {
+    const section = this.querySelector('#activity-section');
+    const list = this.querySelector('#activity-list');
+    if (!section || !list) return;
+    section.hidden = items.length === 0;
+    const rows = items.map((item) => {
+      const current = list.querySelector(`[data-activity="${item.id}"]`);
+      if (current) return updateActivity(current, item);
+      return activityRow(item, this.ownerDocument);
+    });
+    syncChildren(list, rows);
   }
 
   setCollection(id) {
@@ -338,7 +442,11 @@ class ChatSidebar extends globalThis.HTMLElement {
     const button = target.closest('button');
     if (!button) return;
     const { collection, hosted, create, show } = button.dataset;
-    if (button.id === 'contact-invite') {
+    if (button.id === 'brand-home') {
+      emit(this, 'xxii-sidebar-home');
+    } else if (button.dataset.activity) {
+      emit(this, 'xxii-sidebar-cancel', button.dataset.activity);
+    } else if (button.id === 'contact-invite') {
       emit(this, 'xxii-sidebar-invite');
     } else if (collection) {
       emit(this, 'xxii-sidebar-collection', collection);

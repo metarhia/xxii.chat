@@ -53,7 +53,7 @@ const picker = (choices) => {
   return label;
 };
 
-const build = ({ title, lines, action, choices }) => {
+const build = ({ title, lines = [], action, choices }) => {
   const template = document.createElement('template');
   template.innerHTML = markup;
   const dialog = cloneTemplate(template, 'dialog');

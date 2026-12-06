@@ -9,7 +9,14 @@ const ready = 'return app.connected && app.mesh.peers.has(app.deviceId);';
 const settings = `const flags = ['pushToTalk', 'autoLower', 'joinMicOff'];
   return flags.concat(['mirror', 'recordingAudio']).map((name) => {
     const field = document.querySelector('[data-setting="' + name + '"]');
-    return field.type === 'checkbox' ? field.checked : field.value;
+    if (field.type === 'checkbox') return field.checked;
+    if (field.type === 'radio') {
+      const chosen = document.querySelector(
+        '[data-setting="' + name + '"]:checked',
+      );
+      return chosen ? chosen.value : '';
+    }
+    return field.value;
   });`;
 const joined = `return app.callStage?.mode === 'call';`;
 const setup = `Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia',
@@ -68,9 +75,10 @@ test(
     for (const name of flags.concat(['joinCameraOff', 'mirror'])) {
       document.querySelector('[data-setting="' + name + '"]').click();
     }
-    const select = document.querySelector('[data-setting=recordingAudio]');
-    select.value = 'duck';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const duck = document.querySelector(
+      '[data-setting=recordingAudio][value=duck]',
+    );
+    duck.click();
     sessionStorage.setItem('firstPage', String(performance.timeOrigin));`);
     await wait(`const { items } = await app.api.personal.query({
       entity: 'call-settings', limit: 16
