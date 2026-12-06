@@ -201,7 +201,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       return true;`,
     );
   const backgrounds = (state) => state.bars.map((bar) => bar.background);
-  const installed = (session, isOn) =>
+  const displayMode = (session, mode) =>
     run(
       session,
       `const own = (sheet) => sheet.href?.startsWith(location.origin);
@@ -211,15 +211,13 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         .find((item) => item.media?.mediaText.includes('display-mode'));
       const { media } = window.installedRule;
       window.installedQuery ??= media.mediaText;
-      media.mediaText = ${isOn}
-        ? 'all and (min-width: 901px)' : window.installedQuery;
-      return window.installedQuery;`,
+      media.mediaText = window.installedQuery.replaceAll(
+        'display-mode: ${mode}', 'display-mode: browser');`,
     );
   const brandShown = (session) =>
     run(
       session,
-      `await new Promise((r) => setTimeout(r, 100));
-      return getComputedStyle(
+      `return getComputedStyle(
         document.querySelector('.sidebar > .brand')).display !== 'none';`,
     );
 
@@ -337,12 +335,10 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   });
 
   await t.test(
-    'the installed desktop app hides the sidebar brand',
+    'the installed desktop window shows its sidebar brand in fullscreen',
     async () => {
       assert.equal(await brandShown(first), true);
-      const query = await installed(first, true);
-      assert.match(query, /\(display-mode: standalone\) and \(min-width/);
-      assert.match(query, /\(display-mode: window-controls-overlay\)/);
+      await displayMode(first, 'standalone');
       assert.equal(await brandShown(first), false);
       const top = await run(
         first,
@@ -350,7 +346,32 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         .getBoundingClientRect().top < 40;`,
       );
       assert.equal(top, true);
-      await installed(first, false);
+      await run(first, 'app.openSettings("profile");');
+      assert.equal(await brandShown(first), false);
+      await browser.request(
+        'Emulation.setDeviceMetricsOverride',
+        { ...DESKTOP, width: 760, deviceScaleFactor: 1 },
+        first,
+      );
+      assert.equal(await brandShown(first), false);
+      await displayMode(first, 'window-controls-overlay');
+      assert.equal(await brandShown(first), false);
+      await displayMode(first, 'standalone');
+      await harness.gesture(
+        browser,
+        first,
+        'await document.documentElement.requestFullscreen();',
+      );
+      assert.equal(await brandShown(first), true);
+      await run(first, 'await document.exitFullscreen();');
+      assert.equal(await brandShown(first), false);
+      await browser.request(
+        'Emulation.setDeviceMetricsOverride',
+        { ...DESKTOP, deviceScaleFactor: 1 },
+        first,
+      );
+      await run(first, 'app.closeSettings();');
+      await displayMode(first, 'browser');
       assert.equal(await brandShown(first), true);
     },
   );
@@ -761,9 +782,9 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     const chat = await measure(phone);
     const composer2 = chat.bars.find((bar) => bar.name.startsWith('composer'));
     near(composer2.height, chat.barHeight, 'sheet composer');
-    await installed(phone, true);
+    await displayMode(phone, 'standalone');
     assert.equal(await brandShown(phone), true);
-    await installed(phone, false);
+    await displayMode(phone, 'browser');
   });
 
   assert.deepEqual(browser.errors, []);

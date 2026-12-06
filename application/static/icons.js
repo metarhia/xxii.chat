@@ -170,6 +170,9 @@ const ICONS = {
   expand: {
     paths: ['M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9'],
   },
+  collapse: {
+    paths: ['M9 3v4h4M13.5 2.5 9 7M7 13V9H3M2.5 13.5 7 9'],
+  },
   play: { fills: ['M5 2.8v10.4l8.5-5.2z'] },
   pause: { fills: ['M4 3h3v10H4zM9 3h3v10H9z'] },
   stop: { fills: ['M4 4h8v8H4z'] },

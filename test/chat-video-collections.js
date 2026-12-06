@@ -50,18 +50,44 @@ const checkVideo = async (tab, root) => {
     const play = bar.querySelector('.circle-toggle');
     const frame = note.querySelector('.circle-frame');
     play.focus();
-    const { borderRadius, outlineStyle } = getComputedStyle(frame);
-    const transcript = bar.querySelector('.speech-tool [data-icon=transcript]');
+    const { outlineStyle } = getComputedStyle(frame);
+    const { borderRadius } = getComputedStyle(video);
+    const playback = bar.querySelector('.video-playback');
     video.pause();
-    bar.querySelector('[aria-label="Mute video message"]').click();
+    play.blur();
+    frame.dispatchEvent(new PointerEvent('pointerenter'));
+    const [fade] = playback.getAnimations();
+    const duration = fade.effect.getTiming().duration;
+    fade.currentTime = duration / 2;
+    const opacity = () => Number(getComputedStyle(playback).opacity);
+    const partial = opacity() > 0 && opacity() < 1;
+    fade.finish();
+    const hidden = opacity() === 0;
+    frame.dispatchEvent(new PointerEvent('pointermove'));
+    const revealed = opacity() > 0.99;
+    const more = bar.querySelector('.video-menu-toggle');
+    more.click();
+    const menu = document.getElementById(more.getAttribute('aria-controls'));
+    const items = [...menu.querySelectorAll('[role=menuitem]')];
+    const labels = items.map((item) => item.textContent);
+    items.find((item) => item.textContent === 'Mute').click();
     const seek = bar.querySelector('input');
     seek.value = 20;
     seek.dispatchEvent(new Event('input'));
+    const box = playback.getBoundingClientRect();
+    const picture = video.getBoundingClientRect();
+    const menuBox = more.getBoundingClientRect();
     return { native: video.controls, download: blob.size > 0,
       muted: video.muted, position: Math.round(100 * video.currentTime /
         video.duration), round: borderRadius === '50%', outlineStyle,
-      first: play === bar.firstElementChild && play.nextElementSibling === seek,
-      transcript: Boolean(transcript) };
+      overlay: play === playback.firstElementChild &&
+        play.nextElementSibling === seek && seek.nextElementSibling.title ===
+          'Stop video message' && seek.offsetWidth > box.width / 2 &&
+        Math.abs(picture.bottom - box.bottom - 4) < 1 &&
+        Math.abs(picture.width - box.width - 8) < 1 &&
+        Math.abs(menuBox.top - picture.top - 4) < 1 &&
+        Math.abs(picture.right - menuBox.right - 4) < 1,
+      duration, partial, hidden, revealed, labels };
   `);
   assert.deepEqual(controls, {
     native: false,
@@ -69,9 +95,21 @@ const checkVideo = async (tab, root) => {
     muted: true,
     position: 20,
     round: true,
-    outlineStyle: 'solid',
-    first: true,
-    transcript: true,
+    outlineStyle: 'none',
+    overlay: true,
+    duration: 3000,
+    partial: true,
+    hidden: true,
+    revealed: true,
+    labels: [
+      'Play',
+      'Stop',
+      'Mute',
+      'Download',
+      'Save video to Recordings',
+      'Transcript',
+      'Enter full screen',
+    ],
   });
   await tab.run(`
     const note = document.querySelector(${q(root)});
@@ -200,6 +238,114 @@ test('captions and chapters follow cuts and speed changes', async () => {
     ],
   });
   assert.deepEqual(captionCues(vttOf(result.cues)), result.cues);
+});
+
+test('regular and circular chat videos can play in full screen', async (t) => {
+  await harness.startCallServer(t);
+  const browser = await harness.launch(t, harness.MEDIA_FLAGS);
+  const tab = await open(browser);
+  await tab.wait('return app.recordings && app.userId;');
+  await tab.run(`
+    app.selectChat('general');
+    const clip = await (${fixture})('video/mp4');
+    const file = (name) => new File([clip], name, { type: 'video/mp4' });
+    const circle = file('Circle.mp4');
+    app.noteInfo.set(circle, { data: { presentation: 'circle' } });
+    app.addFiles([file('Rectangle.mp4'), circle]);
+  `);
+  for (const tag of ['xxii-video-attachment', 'xxii-circle-note']) {
+    const root = `.pending-video ${tag}`;
+    const note = `document.querySelector(${q(root)})`;
+    const toggle = `${note}.querySelector('.video-fullscreen')`;
+    await tab.wait(readyVideo(root));
+    const nameShown = await tab.run(`
+      const note = ${note};
+      const filename = note.querySelector('a[download]').download;
+      return note.innerText.includes(filename);
+    `);
+    assert.equal(nameShown, false);
+    const readout = await tab.run(`
+      const note = ${note};
+      const info = note.querySelector('.video-playback-info');
+      if (!info) return null;
+      const [size, time] = info.children;
+      const frame = note.querySelector('.video-attachment-frame');
+      const box = frame.getBoundingClientRect();
+      const label = info.getBoundingClientRect();
+      const corner = Math.abs(label.left - box.left - 4) < 1 &&
+        Math.abs(label.top - box.top - 4) < 1 &&
+        size.getBoundingClientRect().bottom <= time.getBoundingClientRect().top;
+      const visible = () => info.checkVisibility({ opacityProperty: true });
+      note.querySelector('.video-playback').getAnimations()[0].finish();
+      const hidden = !visible();
+      frame.dispatchEvent(new PointerEvent('pointermove'));
+      const revealed = visible();
+      const seek = note.querySelector('input[type=range]');
+      const position = () => seek.ariaValueText.replace(' of ', ' / ');
+      seek.value = '50';
+      seek.dispatchEvent(new Event('input'));
+      const sought = time.textContent === position();
+      note.querySelector('[aria-label="Stop video message"]').click();
+      const reset = time.textContent.startsWith('00:00 / ') &&
+        time.textContent === position();
+      return { size: size.textContent, corner, hidden, revealed, sought,
+        reset };
+    `);
+    if (tag === 'xxii-video-attachment') {
+      assert.match(readout.size, /^<?\d+(?:\.\d+)?mb$/);
+      assert.ok(readout.corner && readout.hidden && readout.revealed);
+      assert.ok(readout.sought && readout.reset);
+    } else {
+      assert.equal(readout, null);
+    }
+    const corners = await tab.run(`
+      const note = ${note};
+      const frame = note.querySelector('.video-attachment-frame');
+      frame.scrollIntoView({ block: 'center' });
+      frame.dispatchEvent(new PointerEvent('pointermove'));
+      const rect = frame.getBoundingClientRect();
+      const hit = (x, y) => document.elementFromPoint(x, y)?.closest('button');
+      return [
+        hit(rect.right - 14, rect.top + 14)?.title,
+        hit(rect.right - 14, rect.bottom - 14)?.title,
+      ];
+    `);
+    assert.deepEqual(corners, ['Video actions', 'Enter full screen']);
+    await harness.gesture(browser, tab.sessionId, `${toggle}.click();`);
+    await tab.wait(`return document.fullscreenElement === ${note} &&
+      ${toggle}.title === 'Exit full screen';`);
+    const fullscreen = await tab.run(`
+      const note = ${note};
+      const video = note.querySelector('video');
+      const { width, height } = video.getBoundingClientRect();
+      const paused = video.paused;
+      note.querySelector('.video-menu-toggle').click();
+      const menu = note.querySelector('[role=menu]');
+      const items = [...menu.querySelectorAll('[role=menuitem]')];
+      const play = items.find((item) => item.textContent === 'Play');
+      const box = play.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + 8, box.y + box.height / 2);
+      play.click();
+      return { paused, fillsScreen: width === innerWidth &&
+        height === innerHeight, menu: play.contains(hit) };
+    `);
+    assert.deepEqual(fullscreen, {
+      paused: true,
+      fillsScreen: true,
+      menu: true,
+    });
+    await tab.wait(`return !${note}.querySelector('video').paused;`);
+    await tab.run(`
+      const note = ${note};
+      note.querySelector('.video-menu-toggle').click();
+      const exit = note.querySelector('[role=menu] [data-icon=collapse]');
+      exit.closest('button').click();
+    `);
+    await tab.wait(`return !document.fullscreenElement &&
+      !${note}.querySelector('[role=menu]') &&
+      ${toggle}.title === 'Enter full screen';`);
+    await tab.run(`${note}.querySelector('video').pause();`);
+  }
 });
 
 test(
@@ -626,7 +772,7 @@ test(
               const transcript = note.querySelector('.speech-tool');
               const matched = size(speed) === size(transcript);
               speed.click();
-              const menu = document.querySelector('.note-speed-menu');
+              const menu = document.querySelector('.chat-media-menu');
               const top = speed.getBoundingClientRect().top;
               const above = menu.getBoundingClientRect().bottom <= top;
               const options = [...menu.querySelectorAll('.menu-item')];
