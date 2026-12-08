@@ -763,7 +763,6 @@ class ChatApplication extends Application {
       this.scheduleRender();
     });
     this.hidden = new Hidden(this.personal, canUse, onChange);
-    this.navTarget = null;
     this.undo = null;
     this.undoTimer = null;
     this.cache = new Map();
