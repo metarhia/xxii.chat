@@ -7,7 +7,7 @@ import { recordingLockOf } from './recording-files.js';
 import {
   listRecordings,
   recordingApi,
-  recordingSource,
+  recordingFile,
 } from './recording-client.js';
 import { exportNameOf, downloadUrlOf, exportFile } from './recording-export.js';
 import { pickExportFile } from './recording-export.js';
@@ -944,7 +944,7 @@ class Recordings {
   async sourceFile(entry) {
     const current = await recordingApi().meta({ recording: entry.id });
     if (!canChange(current)) throw new Error('The recording is not available');
-    return recordingSource(current);
+    return recordingFile(current);
   }
 
   async save({ row, labels }, copy) {

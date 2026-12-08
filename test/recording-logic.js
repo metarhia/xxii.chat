@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { createMemoryFiles } = require('globalstorage');
+const { BinaryStore, createMemoryFiles } = require('globalstorage');
 const { productStorage } = require('./fixtures/storage.js');
 
 const loadFiles = () => import('../application/static/recording-files.js');
@@ -89,6 +89,73 @@ test('recording repair keeps the last acknowledged duration', async (t) => {
       assert.equal(view.duration, confirmed ? 3000 : 1000);
       const bytes = confirmed ? Uint8Array.of(...first, ...tail) : first;
       assert.equal(view.size, bytes.length);
+      const saved = await source(recording, 'program.mp4');
+      const response = await saved.serve(new Request('http://localhost'));
+      assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+    });
+  }
+});
+
+test('staged tab writes fold into the next stage', async (t) => {
+  const { createRecordingStore } =
+    await import('../application/static/recording-store.js');
+  const recording = input.id;
+  const first = Uint8Array.of(1, 2, 3);
+  const tail = Uint8Array.of(4, 5, 6);
+  const userId = '11'.repeat(32);
+  const deviceId = '22'.repeat(32);
+  const account = () => ({ userId, deviceId });
+  const proxy = { register() {}, port: () => true };
+  for (const written of [true, false]) {
+    const name = written ? 'written tail' : 'missing tail';
+    await t.test(name, async (t) => {
+      const files = createMemoryFiles();
+      const storage = await productStorage({ files });
+      t.after(() => storage.close());
+      const tab = new BinaryStore(files);
+      t.after(() => tab.close());
+      const { api, source } = createRecordingStore({
+        storage,
+        account,
+        proxy,
+        report: assert.fail,
+      });
+      const client = new EventEmitter();
+      const context = { client, peerId: 'recorder' };
+      const { draft } = await api.open({ recording, meta: input }, context);
+      const place = async (offset, bytes) => {
+        const file = await tab.open({ ...draft, existing: true });
+        try {
+          await file.write(bytes, offset);
+        } finally {
+          await file.close();
+        }
+      };
+      const stage = (bytes, duration, slot) =>
+        api.stage({ recording, size: bytes.length, duration, slot }, context);
+      await assert.rejects(
+        stage(first, 1000, { offset: 4, scale: 1000000 }),
+        /duration slot/,
+      );
+      assert.deepEqual(await stage(first, 1000), { offset: 0 });
+      await place(0, first);
+      assert.deepEqual(await stage(tail, 3000), { offset: first.length });
+      const [item] = (await api.list()).items;
+      assert.equal(item.size, first.length);
+      assert.equal(item.duration, 1000);
+      if (written) await place(first.length, tail);
+      client.emit('close');
+      assert.deepEqual(await api.repair(), { repaired: 1, failed: 0 });
+      const view = await api.meta({ recording });
+      const bytes = written ? Uint8Array.of(...first, ...tail) : first;
+      assert.equal(view.state, 'interrupted');
+      assert.equal(view.duration, written ? 3000 : 1000);
+      assert.equal(view.size, bytes.length);
+      const reference = await api.reference({ recording });
+      assert.equal(reference.size, bytes.length);
+      const reader = await tab.openSealed(reference);
+      assert.deepEqual(await reader.read(0, bytes.length), bytes);
+      await reader.close();
       const saved = await source(recording, 'program.mp4');
       const response = await saved.serve(new Request('http://localhost'));
       assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);

@@ -13,9 +13,17 @@ const HEX = Array.from({ length: 256 }, (_, i) =>
 );
 const formatEncoder = new TextEncoder();
 
+const codedError = (code, message) => {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+};
+
 const isUuid = (value) => typeof value === 'string' && UUID.test(value);
 
 const isDigest = (value) => typeof value === 'string' && DIGEST.test(value);
+
+const isDigestList = (list) => Array.isArray(list) && list.every(isDigest);
 
 const isSegment = (value) => {
   const isName = typeof value === 'string' && SEGMENT.test(value);
@@ -40,6 +48,15 @@ const isPlainObject = (value) => {
 
 const isString = (value) =>
   typeof value === 'string' && !LONE_SURROGATE.test(value);
+
+const hasExactKeys = (object, names) => {
+  if (!isPlainObject(object)) return false;
+  if (Object.keys(object).length !== names.length) return false;
+  for (let i = 0; i < names.length; i++) {
+    if (!Object.hasOwn(object, names[i])) return false;
+  }
+  return true;
+};
 
 const isJson = (value, depth = 0) => {
   if (value === null || typeof value === 'boolean') return true;
@@ -126,9 +143,23 @@ const sha256 = async (bytes) => {
   return toHex(new Uint8Array(hash));
 };
 
-const digest = (domain, value) => {
-  const text = `${domain}\n${canonical(value)}`;
-  return sha256(formatEncoder.encode(text));
+const domainBytes = (domain, value) =>
+  formatEncoder.encode(`${domain}\n${canonical(value)}`);
+
+const digest = (domain, value) => sha256(domainBytes(domain, value));
+
+const parseJson = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+const withoutSignature = (value) => {
+  const body = { ...value };
+  delete body.signature;
+  return body;
 };
 
 const shardOf = (key) => key.slice(-2);
@@ -392,6 +423,9 @@ const createMemoryFiles = () => {
 
 const PART_SIZE = 4 * 1024 * 1024;
 const PART_GROUP = 4;
+const FOLDER_CACHE = 1024;
+const PART_CACHE = 1024;
+const PART_BATCH = 64;
 const ROOT_PREFIX = 'globalstorage-';
 const PART_PATTERN = /^([0-9]{6,})\.bin$/;
 
@@ -430,6 +464,142 @@ const publish = async (handle, data, position, signal) => {
   }
 };
 
+// Sync access writes in place, like the Node backend: receipts confirm bytes
+// only after they are written, so a torn write is never confirmed
+const syncAccess = async (handle, task) => {
+  const access = await handle.createSyncAccessHandle();
+  try {
+    const { bytes, position, size } = task;
+    if (bytes && access.write(bytes, { at: position }) !== bytes.byteLength) {
+      throw new Error('Binary part write is incomplete');
+    }
+    if (size !== undefined) access.truncate(size);
+    access.flush();
+  } finally {
+    access.close();
+  }
+};
+
+// The I/O worker runs this source on its own, so it uses only its argument
+const ioWorkerMain = (sync) => {
+  const folders = new Map();
+  const folderOf = async (path) => {
+    const key = path.join('/');
+    const known = folders.get(key);
+    if (known) return known;
+    let directory = await navigator.storage.getDirectory();
+    for (let i = 0; i < path.length; i++) {
+      directory = await directory.getDirectoryHandle(path[i]);
+    }
+    folders.set(key, directory);
+    return directory;
+  };
+  globalThis.onmessage = async ({ data }) => {
+    const { id, path, body, parts, bytes } = data;
+    try {
+      const parent = await folderOf(path);
+      const directory = await parent.getDirectoryHandle(body);
+      for (let i = 0; i < parts.length; i++) {
+        const { name, start, end, position, size } = parts[i];
+        const handle = await directory.getFileHandle(name, { create: true });
+        const piece = bytes?.subarray(start, end);
+        await sync(handle, { bytes: piece, position, size });
+      }
+      globalThis.postMessage({ id });
+    } catch (error) {
+      globalThis.postMessage({ id, name: error.name, message: error.message });
+    }
+  };
+  const file = globalThis.FileSystemFileHandle;
+  const isReady = typeof file?.prototype?.createSyncAccessHandle === 'function';
+  globalThis.postMessage({ ready: isReady });
+};
+
+const IO_UNAVAILABLE = new Error('Binary I/O worker is unavailable');
+
+// A window starts its own I/O worker. Service workers cannot start one and
+// keep writing through createWritable
+const ioModeOf = () => {
+  const file = globalThis.FileSystemFileHandle;
+  if (typeof file?.prototype?.createSyncAccessHandle === 'function') {
+    return 'direct';
+  }
+  const isWindow = typeof globalThis.document === 'object';
+  return isWindow && typeof globalThis.Worker === 'function' ? 'worker' : '';
+};
+
+const createIoWorker = () => {
+  let worker = null;
+  let url = null;
+  let ready = null;
+  let isBroken = false;
+  let sequence = 0;
+  const pending = new Map();
+  const stop = (reason) => {
+    worker?.terminate();
+    worker = null;
+    if (url !== null) URL.revokeObjectURL(url);
+    url = null;
+    ready?.resolve(false);
+    for (const job of pending.values()) job.reject(reason);
+    pending.clear();
+  };
+  const fail = () => {
+    isBroken = true;
+    stop(IO_UNAVAILABLE);
+  };
+  const receive = ({ data }) => {
+    if (data.ready !== undefined) {
+      if (!data.ready) fail();
+      ready.resolve(data.ready);
+      return;
+    }
+    const job = pending.get(data.id);
+    if (!job) return;
+    pending.delete(data.id);
+    if (data.name) job.reject(new DOMException(data.message, data.name));
+    else job.resolve(true);
+  };
+  const start = () => {
+    ready = Promise.withResolvers();
+    try {
+      const source = `(${ioWorkerMain})(${syncAccess});`;
+      const type = 'text/javascript';
+      url = URL.createObjectURL(new Blob([source], { type }));
+      worker = new Worker(url, { name: 'globalstorage-io' });
+      worker.onmessage = receive;
+      worker.onerror = fail;
+      worker.onmessageerror = fail;
+    } catch {
+      fail();
+    }
+  };
+  // False means nothing was sent and the caller writes another way
+  const run = async (message, transfer) => {
+    if (isBroken) return false;
+    if (worker === null) start();
+    const isReady = await ready.promise;
+    if (!isReady) return false;
+    sequence += 1;
+    const id = sequence;
+    const done = new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+    });
+    worker.postMessage({ ...message, id }, transfer);
+    try {
+      return await done;
+    } catch (error) {
+      if (error !== IO_UNAVAILABLE) throw error;
+      if (transfer.length > 0) {
+        throw new Error('Binary I/O worker stopped', { cause: error });
+      }
+      return false;
+    }
+  };
+  const close = () => stop(new Error('Binary storage is closed'));
+  return { run, close };
+};
+
 const openFiles = async (name) => {
   if (!isSegment(name)) throw new TypeError(`Invalid storage name: ${name}`);
   if (!navigator.locks) throw new Error('Web Locks are required');
@@ -437,19 +607,50 @@ const openFiles = async (name) => {
   const rootName = ROOT_PREFIX + name;
   const root = await storageRoot.getDirectoryHandle(rootName, { create: true });
   const lockPrefix = `globalstorage:${name}:`;
+  const ioMode = ioModeOf();
+  const ioWorker = ioMode === 'worker' ? createIoWorker() : null;
+
+  // Only body folders are ever removed, so every other handle stays valid
+  const folders = new Map();
+
+  const remember = (location, directory) => {
+    if (folders.size >= FOLDER_CACHE) {
+      folders.delete(folders.keys().next().value);
+    }
+    folders.set(location, directory);
+  };
 
   const resolveFolder = async (folder, isCreate) => {
-    const parts = checkFolder(folder).split('/');
+    const known = folders.get(checkFolder(folder));
+    if (known) return known;
+    const parts = folder.split('/');
     let directory = root;
+    let location = '';
     for (let i = 0; i < parts.length; i++) {
+      location = i === 0 ? parts[i] : `${location}/${parts[i]}`;
+      const cached = folders.get(location);
+      if (cached) {
+        directory = cached;
+        continue;
+      }
       const options = { create: isCreate };
       directory = await directory.getDirectoryHandle(parts[i], options);
+      remember(location, directory);
     }
     return directory;
   };
 
   const findFolder = (folder) =>
     whenFound(() => resolveFolder(folder, false), null);
+
+  const resolveBody = async (folder, body, isCreate) => {
+    const parent = await resolveFolder(folder, isCreate);
+    const options = { create: isCreate };
+    return parent.getDirectoryHandle(checkName(body), options);
+  };
+
+  const findBody = (folder, body) =>
+    whenFound(() => resolveBody(folder, body, false), null);
 
   const readText = async (directory, fileName) => {
     const getFile = async () => {
@@ -497,6 +698,77 @@ const openFiles = async (name) => {
   const bodyFolder = (folder, body) =>
     `${checkFolder(folder)}/${checkName(body)}`;
 
+  const syncPart = async (directory, index, task) => {
+    const handle = await directory.getFileHandle(partName(index), {
+      create: true,
+    });
+    await syncAccess(handle, task);
+  };
+
+  const partsOf = (offset, length) => {
+    const parts = [];
+    for (let start = 0; start < length;) {
+      const position = offset + start;
+      const index = Math.floor(position / PART_SIZE);
+      const within = position % PART_SIZE;
+      const end = start + Math.min(length - start, PART_SIZE - within);
+      const isWhole = within === 0 && end - start === PART_SIZE;
+      const size = isWhole ? PART_SIZE : undefined;
+      const name = partName(index);
+      parts.push({ index, name, start, end, position: within, size });
+      start = end;
+    }
+    return parts;
+  };
+
+  // Parts are locked in ascending order, like every other writer
+  const lockParts = (folder, body, parts, fn) => {
+    const location = bodyFolder(folder, body);
+    const locked = parts.reduceRight((inner, { index }) => {
+      const key = `part:${location}:${index}`;
+      return () => lock(key, 'exclusive', inner);
+    }, fn);
+    return locked();
+  };
+
+  const sendParts = (folder, body, parts, bytes, options) => {
+    const { signal, transfer = false } = options;
+    let data = bytes;
+    let isOwned = transfer;
+    const isExact = bytes?.byteLength === bytes?.buffer.byteLength;
+    if (bytes && !isExact) {
+      data = bytes.slice();
+      isOwned = true;
+    }
+    const path = [rootName, ...checkFolder(folder).split('/')];
+    const message = { path, body: checkName(body), parts, bytes: data };
+    const send = () => {
+      signal?.throwIfAborted();
+      return ioWorker.run(message, isOwned ? [data.buffer] : []);
+    };
+    return lockParts(folder, body, parts, send);
+  };
+
+  const writePart = (directory, folder, body, index, within, data, signal) => {
+    const isWhole = within === 0 && data.byteLength === PART_SIZE;
+    const position = isWhole ? undefined : within;
+    const key = `part:${bodyFolder(folder, body)}:${index}`;
+    const replace = async () => {
+      signal?.throwIfAborted();
+      if (ioMode === 'direct') {
+        const size = isWhole ? PART_SIZE : undefined;
+        const task = { bytes: data, position: within, size };
+        await syncPart(directory, index, task);
+        return;
+      }
+      const handle = await directory.getFileHandle(partName(index), {
+        create: true,
+      });
+      await publish(handle, data, position, signal);
+    };
+    return lock(key, 'exclusive', replace);
+  };
+
   const partFile = (directory, index) => {
     if (!directory) return null;
     const getFile = async () => {
@@ -506,112 +778,135 @@ const openFiles = async (name) => {
     return whenFound(getFile, null);
   };
 
-  const writePart = (directory, location, index, within, data, signal) => {
-    const isWhole = within === 0 && data.byteLength === PART_SIZE;
-    const position = isWhole ? undefined : within;
-    const key = `part:${location}:${index}`;
-    const replace = async () => {
-      signal?.throwIfAborted();
-      const handle = await directory.getFileHandle(partName(index), {
-        create: true,
-      });
-      await publish(handle, data, position, signal);
+  // Snapshots are kept only by the readers of bodies that cannot change
+  // while they are open
+  const bodyParts = (folder, body, isStable) => {
+    let directory = null;
+    const files = isStable ? new Map() : null;
+    return async (index) => {
+      const known = files?.get(index);
+      if (known) return known;
+      directory ??= await findBody(folder, body);
+      const file = await partFile(directory, index);
+      if (file && files) {
+        if (files.size >= PART_CACHE) files.delete(files.keys().next().value);
+        files.set(index, file);
+      }
+      return file;
     };
-    return lock(key, 'exclusive', replace);
   };
 
-  const partSlice = async (directory, index, offset, length) => {
-    const file = await partFile(directory, index);
+  const partSlice = async (fileOf, index, offset, length) => {
+    const file = await fileOf(index);
     if (!file || file.size < offset + length) {
       throw new Error('Confirmed binary bytes are missing');
     }
     return file.slice(offset, offset + length);
   };
 
-  const binaryRead = async (folder, body, offset, length) => {
+  const readParts = async (fileOf, offset, length) => {
     if (length === 0) return new Uint8Array(0);
-    const directory = await findFolder(bodyFolder(folder, body));
     const firstIndex = Math.floor(offset / PART_SIZE);
     const firstOffset = offset % PART_SIZE;
     if (firstOffset + length <= PART_SIZE) {
-      const slice = await partSlice(directory, firstIndex, firstOffset, length);
+      const slice = await partSlice(fileOf, firstIndex, firstOffset, length);
       return new Uint8Array(await slice.arrayBuffer());
     }
     const bytes = new Uint8Array(length);
-    let moved = 0;
-    while (moved < length) {
+    const reads = [];
+    for (let moved = 0; moved < length;) {
       const position = offset + moved;
       const index = Math.floor(position / PART_SIZE);
       const within = position % PART_SIZE;
       const count = Math.min(length - moved, PART_SIZE - within);
-      const slice = await partSlice(directory, index, within, count);
-      bytes.set(new Uint8Array(await slice.arrayBuffer()), moved);
+      const target = moved;
+      const read = async () => {
+        const slice = await partSlice(fileOf, index, within, count);
+        bytes.set(new Uint8Array(await slice.arrayBuffer()), target);
+      };
+      reads.push(read());
       moved += count;
     }
+    const results = await Promise.allSettled(reads);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
     return bytes;
   };
 
-  // One native slice stream per physical part. The file snapshot never
-  // escapes this stream's read lock or lifetime.
-  const binaryStream = (folder, body, offset, length, blockSize) => {
-    let directory;
-    let reader = null;
+  // Exact blocks from one file snapshot per physical part. A pending read
+  // settles before cancellation completes, so the snapshot never outlives
+  // the protection held by the stream owner.
+  const streamParts = (fileOf, offset, length, blockSize) => {
+    let file = null;
+    let index = -1;
     let reading = null;
     let isCancelled = false;
     let position = offset;
-    let remaining = length;
+    const end = offset + length;
     const read = async () => {
-      if (remaining === 0) return null;
-      if (reader === null) {
-        directory ??= await findFolder(bodyFolder(folder, body));
-        const index = Math.floor(position / PART_SIZE);
-        const within = position % PART_SIZE;
-        const count = Math.min(remaining, PART_SIZE - within);
-        const slice = await partSlice(directory, index, within, count);
-        if (isCancelled) return null;
-        reader = slice.stream().getReader({ mode: 'byob' });
-      }
+      const part = Math.floor(position / PART_SIZE);
       const within = position % PART_SIZE;
-      const count = Math.min(remaining, PART_SIZE - within, blockSize);
-      const { value } = await reader.read(new Uint8Array(count));
-      if (isCancelled) return null;
-      if (!value?.byteLength) {
+      const count = Math.min(end - position, PART_SIZE - within, blockSize);
+      if (part !== index) {
+        file = await fileOf(part);
+        index = part;
+      }
+      if (!file || file.size < within + count) {
         throw new Error('Confirmed binary bytes are missing');
       }
-      position += value.byteLength;
-      remaining -= value.byteLength;
-      if (remaining === 0 || position % PART_SIZE === 0) {
-        reader.releaseLock();
-        reader = null;
-      }
-      return value;
+      const slice = file.slice(within, within + count);
+      const bytes = new Uint8Array(await slice.arrayBuffer());
+      position += count;
+      return bytes;
     };
     const pull = async (controller) => {
+      if (position >= end) return void controller.close();
       reading = read();
       try {
         const bytes = await reading;
         if (isCancelled) return;
-        if (bytes !== null) controller.enqueue(bytes);
-        if (remaining === 0) controller.close();
-      } catch (error) {
-        await reader?.cancel().catch(() => {});
-        throw error;
+        controller.enqueue(bytes);
+        if (position >= end) controller.close();
       } finally {
         reading = null;
       }
     };
-    const cancel = async (reason) => {
+    const cancel = async () => {
       isCancelled = true;
+      file = null;
       await reading?.catch(() => {});
-      await reader?.cancel(reason);
     };
     return new ReadableStream({ pull, cancel }, { highWaterMark: 0 });
   };
 
+  const blobParts = async (fileOf, size, type) => {
+    const pieces = [];
+    for (let first = 0; first * PART_SIZE < size; first += PART_BATCH) {
+      const batch = [];
+      for (let i = first; i < first + PART_BATCH && i * PART_SIZE < size; i++) {
+        const length = Math.min(PART_SIZE, size - i * PART_SIZE);
+        batch.push(partSlice(fileOf, i, 0, length));
+      }
+      const slices = await Promise.all(batch);
+      pieces.push(...slices);
+    }
+    return new Blob(pieces, { type });
+  };
+
+  const binaryRead = (folder, body, offset, length) =>
+    readParts(bodyParts(folder, body, false), offset, length);
+
+  const binaryStream = (folder, body, offset, length, blockSize) =>
+    streamParts(bodyParts(folder, body, false), offset, length, blockSize);
+
   const binary = {
-    async write(folder, body, offset, bytes, { signal } = {}) {
-      const location = bodyFolder(folder, body);
-      const directory = await resolveFolder(location, true);
+    async write(folder, body, offset, bytes, options = {}) {
+      const { signal } = options;
+      const directory = await resolveBody(folder, body, true);
+      if (ioWorker !== null) {
+        const parts = partsOf(offset, bytes.byteLength);
+        if (await sendParts(folder, body, parts, bytes, options)) return;
+      }
       let moved = 0;
       while (moved < bytes.byteLength) {
         const group = [];
@@ -622,7 +917,7 @@ const openFiles = async (name) => {
           const count = Math.min(bytes.byteLength - moved, PART_SIZE - within);
           const data = bytes.subarray(moved, moved + count);
           group.push(
-            writePart(directory, location, index, within, data, signal),
+            writePart(directory, folder, body, index, within, data, signal),
           );
           moved += count;
         }
@@ -633,8 +928,17 @@ const openFiles = async (name) => {
     },
     read: binaryRead,
     stream: binaryStream,
+    open(folder, body) {
+      const fileOf = bodyParts(folder, body, true);
+      return {
+        read: (offset, length) => readParts(fileOf, offset, length),
+        stream: (offset, length, blockSize) =>
+          streamParts(fileOf, offset, length, blockSize),
+        blob: (size, type) => blobParts(fileOf, size, type),
+      };
+    },
     async size(folder, body) {
-      const directory = await findFolder(bodyFolder(folder, body));
+      const directory = await findBody(folder, body);
       if (!directory) return -1;
       let last = null;
       let highest = -1;
@@ -650,7 +954,7 @@ const openFiles = async (name) => {
       return highest * PART_SIZE + file.size;
     },
     async truncate(folder, body, size) {
-      const directory = await resolveFolder(bodyFolder(folder, body), true);
+      const directory = await resolveBody(folder, body, true);
       const keep = Math.ceil(size / PART_SIZE);
       for await (const entry of directory.values()) {
         if (entry.kind === 'file' && partIndex(entry.name) >= keep) {
@@ -660,6 +964,14 @@ const openFiles = async (name) => {
       const tail = size % PART_SIZE;
       if (tail === 0) return;
       const index = keep - 1;
+      if (ioMode === 'direct') {
+        await syncPart(directory, index, { size: tail });
+        return;
+      }
+      if (ioWorker !== null) {
+        const parts = [{ index, name: partName(index), size: tail }];
+        if (await sendParts(folder, body, parts, undefined, {})) return;
+      }
       const handle = await directory.getFileHandle(partName(index), {
         create: true,
       });
@@ -715,7 +1027,9 @@ const openFiles = async (name) => {
     lock,
     tryLock,
     binary,
-    async close() {},
+    async close() {
+      ioWorker?.close();
+    },
   };
 };
 
@@ -988,16 +1302,18 @@ const hasSorted = (list, item) => {
   return index < list.length && list[index] === item;
 };
 
-const joinDots = (source, delta) => {
-  let missing = null;
-  for (let i = 0; i < delta.length; i++) {
-    const dot = delta[i];
-    if (hasSorted(source, dot)) continue;
-    missing ??= [];
-    missing.push(dot);
+const diffDots = (source, target) => {
+  const added = [];
+  for (let i = 0; i < target.length; i++) {
+    const dot = target[i];
+    if (!hasSorted(source, dot)) added.push(dot);
   }
-  if (missing === null) return source;
-  return source.concat(missing).sort();
+  return added.length > 0 ? added : null;
+};
+
+const joinDots = (source, delta) => {
+  const missing = diffDots(source, delta);
+  return missing === null ? source : source.concat(missing).sort();
 };
 
 // Equal dots must carry equal entries; a forged collision resolves to the
@@ -1041,9 +1357,11 @@ const joinGset = (source, delta) => {
   const items = source.$gset;
   const added = diffGset(source, delta);
   if (added === CRDT_NO_CHANGE) return source;
-  const result = items.concat(added.$gset);
-  result.sort((a, b) => compareCrdtText(canonical(a), canonical(b)));
-  return { $gset: result };
+  const keyed = items
+    .concat(added.$gset)
+    .map((item) => [canonical(item), item]);
+  keyed.sort((a, b) => compareCrdtText(a[0], b[0]));
+  return { $gset: keyed.map((pair) => pair[1]) };
 };
 
 // Later time wins, then larger replica id, then larger value: every replica
@@ -1170,15 +1488,6 @@ const apply = (source, deltas) => {
   let result = source;
   for (let i = 0; i < deltas.length; i++) result = merge(result, deltas[i]);
   return result;
-};
-
-const diffDots = (source, target) => {
-  const added = [];
-  for (let i = 0; i < target.length; i++) {
-    const dot = target[i];
-    if (!hasSorted(source, dot)) added.push(dot);
-  }
-  return added.length > 0 ? added : null;
 };
 
 const diffEntries = (source, target) => {
@@ -1856,15 +2165,9 @@ const rgaInsert = (state, path, index, values, stamp) => {
   return wrapCrdtPath(state, path, rgaLeaf(items, []));
 };
 
-const rgaRemove = (state, path, index, count, stamp) => {
-  checkCrdtPath(path);
-  checkCrdtStamp(stamp);
-  const body = crdtBodyAt(state, path, '$rga');
-  const sequence = body === null ? [] : rgaSequence(body);
-  checkRgaRange(index, count, sequence.length);
-  const removes = rgaIds(sequence, index, index + count);
-  return wrapCrdtPath(state, path, rgaLeaf({}, removes));
-};
+const emptyMutable = () => ({ life: {}, fields: {} });
+
+const isPresent = (state) => materialize(state.life ?? {}).present === true;
 
 const assign = (fields, stamp) => {
   checkCrdtStamp(stamp);
@@ -1892,15 +2195,6 @@ const increment = (state, path, amount, replica) => {
   if (!isReplica(replica)) throw new TypeError('Invalid CRDT replica');
   const body = crdtBodyAt(state, path, '$counter');
   return wrapCrdtPath(state, path, counterDelta(body, amount, replica));
-};
-
-const hasExactKeys = (object, names) => {
-  if (!isPlainObject(object)) return false;
-  if (Object.keys(object).length !== names.length) return false;
-  for (let i = 0; i < names.length; i++) {
-    if (!Object.hasOwn(object, names[i])) return false;
-  }
-  return true;
 };
 
 const isDotList = (list) => {
@@ -2120,15 +2414,10 @@ const isSortedHashes = (list) => {
 const isSchemaVersion = (schema) =>
   schema === null || (Number.isSafeInteger(schema) && schema >= 0);
 
-const hasRevisionShape = (node) => {
-  if (!isPlainObject(node)) return false;
-  const keys = Object.keys(node);
-  if (keys.length !== REVISION_NODE_KEYS.length) return false;
-  for (let i = 0; i < REVISION_NODE_KEYS.length; i++) {
-    if (!Object.hasOwn(node, REVISION_NODE_KEYS[i])) return false;
-  }
-  return isSortedHashes(node.parents) && isSchemaVersion(node.schema);
-};
+const hasRevisionShape = (node) =>
+  hasExactKeys(node, REVISION_NODE_KEYS) &&
+  isSortedHashes(node.parents) &&
+  isSchemaVersion(node.schema);
 
 const isRevisionNode = (node) => {
   if (!hasRevisionShape(node)) return false;
@@ -2230,6 +2519,15 @@ const applyDelta = (base, ops) => {
     result = isRoot ? op[1] : patchRevision(result, op, 0, owned);
   }
   return result;
+};
+
+// Nodes are content-addressed and immutable: one operation reads each once
+const memoLoad = (load) => {
+  const loaded = new Map();
+  return (hash) => {
+    if (!loaded.has(hash)) loaded.set(hash, load(hash));
+    return loaded.get(hash);
+  };
 };
 
 const loadRevision = async (load, hash) => {
@@ -2701,13 +2999,15 @@ const isJournalEntry = (entry) =>
   typeof entry.deleted === 'boolean' &&
   typeof entry.local === 'boolean';
 
+const entryBytes = (entry) => JSON.stringify(entry).length * 2;
+
 class JournalItem {
   entry = null;
   bytes = 0;
 
-  constructor(entry) {
+  constructor(entry, bytes = entryBytes(entry)) {
     this.entry = entry;
-    this.bytes = JSON.stringify(entry).length * 2;
+    this.bytes = bytes;
   }
 }
 
@@ -2862,8 +3162,8 @@ class Journal {
     return item.entry.time < now - this.#ageMs;
   }
 
-  #keep(entry) {
-    const item = new JournalItem(entry);
+  #keep(entry, bytes) {
+    const item = new JournalItem(entry, bytes);
     this.sequence = entry.seq;
     this.#items.set(entry.seq, item);
     this.#size += item.bytes;
@@ -2893,8 +3193,15 @@ class Journal {
     if (!isJournalEntry(entry) || entry.seq !== this.sequence + 1) {
       throw new Error('Out-of-order journal update');
     }
-    const isOversized = JSON.stringify(entry).length * 2 > this.#maxBytes / 64;
-    if (!this.#isUsable || isOversized) {
+    // A large mutable delta is optional: readers fall back to the full state
+    const maxEntryBytes = this.#maxBytes / 64;
+    let bytes = entryBytes(entry);
+    if (entry.delta !== undefined && bytes > maxEntryBytes) {
+      entry = { ...entry };
+      delete entry.delta;
+      bytes = entryBytes(entry);
+    }
+    if (!this.#isUsable || bytes > maxEntryBytes) {
       await this.#reset(entry.seq);
       return;
     }
@@ -2909,7 +3216,7 @@ class Journal {
       const text = JSON.stringify({ epoch, entries, checksum });
       await this.#files.write(JOURNAL_FOLDER, segmentName(segment), text);
       this.#lastSegment = entries;
-      this.#keep(entry);
+      this.#keep(entry, bytes);
       const after = segmentOf(Math.max(1, this.#earliest));
       for (let index = before; index < after; index++) {
         await this.#files.remove(JOURNAL_FOLDER, segmentName(index));
@@ -3335,7 +3642,7 @@ class RecordFiles {
   async evict(id, signal) {
     signal?.throwIfAborted();
     await this.#files.remove(recordFolder(id), `${id}.json`);
-    this.forget();
+    this.#forget(id);
   }
 
   async boundaries(id) {
@@ -3836,24 +4143,6 @@ const normalizeSchema = (schema, reserved = []) => {
   return entities;
 };
 
-const fieldType = (def) => {
-  const type =
-    typeof def === 'string' ? def : def?.one || def?.many || def?.type;
-  return typeof type === 'string' && type.startsWith('?')
-    ? type.slice(1)
-    : type;
-};
-
-const referenceNames = (entity, names) => {
-  const fields = pairsOf(entityOptions(entity, names).fields);
-  const refs = [];
-  for (let i = 0; i < fields.length; i++) {
-    const pair = fields[i];
-    if (names.has(fieldType(pair[1]))) refs.push(pair[0]);
-  }
-  return refs;
-};
-
 const TYPE_CHECKS = {
   string: (value) => typeof value === 'string',
   number: (value) => Number.isFinite(value),
@@ -3905,11 +4194,7 @@ const validateData = (entity, data) => {
 
 const VIEW_EVENTS = ['change', 'delete'];
 
-const conflictError = (message) => {
-  const error = new Error(message);
-  error.code = 'ECONFLICT';
-  return error;
-};
+const conflictError = (message) => codedError('ECONFLICT', message);
 
 const fieldAccessor = (name, field) => ({
   get() {
@@ -4024,7 +4309,9 @@ class Record {
       ? this.#pending.get(name).value
       : this.#data?.[name];
     if (!field?.reference) {
-      return value === undefined ? undefined : copyJson(value);
+      // Stored and pending values are already canonical JSON: copy only objects
+      const isObject = typeof value === 'object' && value !== null;
+      return isObject ? copyJson(value) : value;
     }
     if (!field.many || value === null || value === undefined) {
       return toReference(this.#storage, field, value);
@@ -4632,6 +4919,11 @@ const binarySearch = (sorted, key, isAfter) => {
   return low;
 };
 
+const readMany = (source, ids) =>
+  source.getMany
+    ? source.getMany(ids)
+    : Promise.all(ids.map((id) => source.get(id)));
+
 class MemoryTable {
   constructor() {
     this.entries = new Map();
@@ -4672,15 +4964,11 @@ class MemoryIndex {
     this.definitions = definitions;
     this.generation = -1;
     this.building = null;
-    this.byEntity = new Map();
+    this.byEntity = Map.groupBy(definitions, (item) => item.entity);
     this.tables = new Map();
     this.owned = new Map();
     for (let i = 0; i < definitions.length; i++) {
-      const definition = definitions[i];
-      const list = this.byEntity.get(definition.entity) ?? [];
-      list.push(definition);
-      this.byEntity.set(definition.entity, list);
-      this.tables.set(definition.name, new MemoryTable());
+      this.tables.set(definitions[i].name, new MemoryTable());
     }
   }
 
@@ -4835,16 +5123,10 @@ class IndexSet {
   constructor(definitions, backend) {
     this.definitions = definitions;
     this.backend = backend;
-    this.byEntity = new Map();
+    this.byEntity = Map.groupBy(definitions, (item) => item.entity);
     this.isStale = false;
     this.pending = null;
     this.tail = Promise.resolve();
-    for (let i = 0; i < definitions.length; i++) {
-      const definition = definitions[i];
-      const list = this.byEntity.get(definition.entity) ?? [];
-      list.push(definition);
-      this.byEntity.set(definition.entity, list);
-    }
   }
 
   definitionsOf(entity) {
@@ -4901,9 +5183,7 @@ class IndexSet {
     const changes = [];
     for (let i = 0; i < changed.ids.length; i += HYDRATE_BATCH) {
       const ids = changed.ids.slice(i, i + HYDRATE_BATCH);
-      const items = source.getMany
-        ? await source.getMany(ids)
-        : await Promise.all(ids.map((id) => source.get(id)));
+      const items = await readMany(source, ids);
       for (let j = 0; j < ids.length; j++) {
         const item = items[j];
         const isLive = item && !item.meta.deleted;
@@ -5116,13 +5396,7 @@ class IdbIndex {
     this.opening = null;
     this.building = null;
     this.hash = '';
-    this.byEntity = new Map();
-    for (let i = 0; i < definitions.length; i++) {
-      const definition = definitions[i];
-      const list = this.byEntity.get(definition.entity) ?? [];
-      list.push(definition);
-      this.byEntity.set(definition.entity, list);
-    }
+    this.byEntity = Map.groupBy(definitions, (item) => item.entity);
   }
 
   open() {
@@ -5804,9 +6078,7 @@ class QueryRun {
     const sorted = ordered ? remaining.toSorted() : remaining;
     for (let i = 0; i < sorted.length; i += QUERY_BATCH) {
       const batch = sorted.slice(i, i + QUERY_BATCH);
-      const items = this.source.getMany
-        ? await this.source.getMany(batch)
-        : await Promise.all(batch.map((id) => this.source.get(id)));
+      const items = await readMany(this.source, batch);
       for (let j = 0; j < items.length; j++) {
         if (items[j]) await this.accept(items[j]);
       }
@@ -6187,7 +6459,7 @@ const openJson = async (key, frame, context) => {
 const signedBytes = (domain, value) => {
   const isDomain = typeof domain === 'string' && CRYPTO_DOMAIN.test(domain);
   if (!isDomain) throw new TypeError('Invalid signature domain');
-  return cryptoEncoder.encode(`${domain}\n${canonical(value)}`);
+  return domainBytes(domain, value);
 };
 
 const sign = async (privateKey, domain, value) => {
@@ -7156,6 +7428,15 @@ const binaryCipherFiles = (files, options) => {
     );
   };
 
+  const open = (folder, body) => {
+    if (!keyFor(namespaceOf(folder))) return binary.open?.(folder, body);
+    return {
+      read: (offset, length) => read(folder, body, offset, length),
+      stream: (offset, length, block) =>
+        stream(folder, body, offset, length, block),
+    };
+  };
+
   // Descriptor access establishes the persistent namespace policy before any
   // pending/sealed handle is exposed, including plaintext streaming handles.
   const checked =
@@ -7170,7 +7451,7 @@ const binaryCipherFiles = (files, options) => {
     write: checked('write', true),
     list: checked('list', false),
     remove: checked('remove', false),
-    binary: { read, write, stream, size, truncate, remove, bodies },
+    binary: { read, write, stream, open, size, truncate, remove, bodies },
   };
 };
 
@@ -7185,22 +7466,19 @@ const BINARY_MAX_READ = 16 * 1024 * 1024;
 const BINARY_MAX_WRITE = 16 * 1024 * 1024;
 const BINARY_MAX_INFLIGHT = 64 * 1024 * 1024;
 const BINARY_MAX_HANDLES = 256;
+const BINARY_MAX_DESCRIPTORS = 1024;
 const BINARY_MAX_OPERATIONS = 256;
 const BINARY_BLOCK = 1024 * 1024;
+const BINARY_HASHES = 4;
+const BINARY_HASH_KINDS = ['sha256', 'tree'];
+const BINARY_TREE_LEAF = 64 * 1024;
 const BINARY_STATES = ['pending', 'sealed'];
 const BINARY_MISSING = 'BINARY_MISSING';
 const BINARY_BUSY = 'BINARY_BUSY';
 
-const binaryError = (message, code) => {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-};
+const binaryMissing = () => codedError(BINARY_MISSING, 'Binary is unavailable');
 
-const binaryMissing = () =>
-  binaryError('Binary is unavailable', BINARY_MISSING);
-
-const binaryBusy = () => binaryError('Binary is in use', BINARY_BUSY);
+const binaryBusy = () => codedError(BINARY_BUSY, 'Binary is in use');
 
 const binaryFolder = (namespace, kind) => {
   if (!isSegment(namespace)) throw new TypeError('Invalid binary namespace');
@@ -7227,6 +7505,38 @@ const binaryCheckLength = (value, maximum) => {
 
 const binaryIsChunkSize = (value) =>
   Number.isSafeInteger(value) && value > 0 && value <= BINARY_MAX_CHUNK;
+
+const binaryIsTreeChunk = (value) =>
+  binaryIsChunkSize(value) &&
+  value >= BINARY_TREE_LEAF &&
+  (value & (value - 1)) === 0;
+
+const binaryHashKind = (value) => value.hash ?? 'sha256';
+
+// Only the tree scheme is written, so SHA-256 files stay unchanged
+const binaryHashField = (hash) => (hash === 'tree' ? { hash } : {});
+
+const binaryCheckHash = (hash, chunkSize) => {
+  if (!BINARY_HASH_KINDS.includes(hash)) return false;
+  return hash !== 'tree' || binaryIsTreeChunk(chunkSize);
+};
+
+// RFC 9162 2.1.1 over 64 KiB leaves: a power-of-two chunk is a complete
+// subtree, so chunk roots combine into the root of the whole object.
+// WebCrypto copies its input when called, so one buffer serves every leaf
+const binaryTreeChunk = async (bytes) => {
+  const scratch = new Uint8Array(BINARY_TREE_LEAF + 1);
+  const leaves = [];
+  for (let at = 0; at < bytes.length; at += BINARY_TREE_LEAF) {
+    const leaf = bytes.subarray(at, at + BINARY_TREE_LEAF);
+    scratch.set(leaf, 1);
+    leaves.push(sha256(scratch.subarray(0, leaf.length + 1)));
+  }
+  return merkleRoot(await Promise.all(leaves));
+};
+
+const binaryChunkHash = (value) =>
+  binaryHashKind(value) === 'tree' ? binaryTreeChunk : sha256;
 
 const binaryBlockSize = (chunkSize) => {
   const count = Math.max(1, Math.floor(BINARY_CHUNK / chunkSize));
@@ -7307,9 +7617,11 @@ const binaryCopyRanges = (ranges) =>
 const binaryManifest = (value) => {
   if (!isPlainObject(value)) throw new TypeError('Invalid binary manifest');
   const { size, chunkSize, digest, chunks } = value;
+  const hash = binaryHashKind(value);
   const isSize = Number.isSafeInteger(size) && size >= 0;
   const isShape = isSize && binaryIsChunkSize(chunkSize) && isDigest(digest);
-  if (!isShape || !Array.isArray(chunks)) {
+  const isHash = binaryCheckHash(hash, chunkSize);
+  if (!isShape || !isHash || !Array.isArray(chunks)) {
     throw new TypeError('Invalid binary manifest');
   }
   const count = Math.ceil(size / chunkSize);
@@ -7327,12 +7639,14 @@ const binaryManifest = (value) => {
     chunkSize,
     digest,
     chunks: Object.freeze(list),
+    ...binaryHashField(hash),
   });
 };
 
 const binarySameManifest = (left, right) => {
   if (left.size !== right.size || left.digest !== right.digest) return false;
   if (left.chunkSize !== right.chunkSize) return false;
+  if (binaryHashKind(left) !== binaryHashKind(right)) return false;
   for (let i = 0; i < left.chunks.length; i++) {
     if (left.chunks[i] !== right.chunks[i]) return false;
   }
@@ -7369,7 +7683,9 @@ const binaryReceipt = (text, namespace, body, partSize) => {
   const isLength = Number.isSafeInteger(length) && length >= 0;
   const isBounded = isSize && isLength && (size === null || length <= size);
   const isState = BINARY_STATES.includes(state);
-  const isValid = isFormat && isBounded && isState;
+  const hash = binaryHashKind(value);
+  const isHash = binaryCheckHash(hash, chunkSize);
+  const isValid = isFormat && isBounded && isState && isHash;
   if (!isValid || !binaryIsChunkSize(chunkSize)) {
     throw new Error('Invalid binary receipt');
   }
@@ -7386,7 +7702,9 @@ const binaryReceipt = (text, namespace, body, partSize) => {
     throw new Error('Invalid binary receipt');
   }
   const isCovered = state === 'pending' || binaryContains(ranges, 0, length);
-  if (!isCovered || (manifest !== null && manifest.chunkSize !== chunkSize)) {
+  const isChunked = manifest === null || manifest.chunkSize === chunkSize;
+  const isHashed = manifest === null || binaryHashKind(manifest) === hash;
+  if (!isCovered || !isChunked || !isHashed) {
     throw new Error('Invalid binary receipt');
   }
   const version = BINARY_VERSION;
@@ -7401,6 +7719,7 @@ const binaryReceipt = (text, namespace, body, partSize) => {
     manifest,
     ranges,
     state,
+    ...binaryHashField(hash),
   };
 };
 
@@ -7442,8 +7761,6 @@ const binaryProgress = (receipt) => {
   return { size, length, confirmed, ranges: binaryCopyRanges(ranges) };
 };
 
-const binaryHash = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
 const binarySettle = async (promise) => {
   try {
     await promise;
@@ -7452,40 +7769,65 @@ const binarySettle = async (promise) => {
   }
 };
 
-// One traversal feeds two independent contexts: whole file and current chunk
-const binaryScan = async (stream, size, chunkSize, signal) => {
-  const whole = createHash('sha256');
+// One traversal feeds the whole-file context while complete chunks are
+// hashed natively, a bounded number at a time, and the next block is read
+const binaryScan = async (stream, receipt, signal) => {
+  const { size, chunkSize } = receipt;
+  const isTree = binaryHashKind(receipt) === 'tree';
+  const chunkHash = binaryChunkHash(receipt);
+  const whole = isTree ? null : createHash('sha256');
   const chunks = [];
   const reader = stream.getReader();
+  let next = size > 0 ? reader.read() : null;
   let chunk = null;
+  let used = 0;
   let position = 0;
+  const hash = async (bytes) => {
+    const digest = chunkHash(bytes);
+    digest.catch(() => {});
+    chunks.push(digest);
+    const waiting = chunks.length - BINARY_HASHES - 1;
+    if (waiting >= 0) await chunks[waiting];
+  };
   try {
     while (position < size) {
       signal?.throwIfAborted();
-      const { done, value } = await reader.read();
+      const { done, value } = await next;
+      next = null;
       if (done || value.length > size - position) {
         throw new Error('Confirmed binary bytes are missing');
       }
-      whole.update(value);
+      if (position + value.length < size) next = reader.read();
+      whole?.update(value);
       let offset = 0;
       while (offset < value.length) {
-        const room = chunkSize - (position % chunkSize);
-        const count = Math.min(room, value.length - offset);
-        if (chunk === null) chunk = createHash('sha256');
-        chunk.update(value.subarray(offset, offset + count));
+        const length = Math.min(chunkSize, size - position + used);
+        const count = Math.min(length - used, value.length - offset);
+        const piece = value.subarray(offset, offset + count);
         offset += count;
         position += count;
-        if (position % chunkSize !== 0) continue;
-        chunks.push(chunk.digest('hex'));
+        if (used === 0 && count === length) {
+          await hash(piece);
+          continue;
+        }
+        chunk ??= new Uint8Array(length);
+        chunk.set(piece, used);
+        used += count;
+        if (used < length) continue;
+        const bytes = chunk;
         chunk = null;
+        used = 0;
+        await hash(bytes);
       }
     }
   } finally {
+    next?.catch(() => {});
     await binarySettle(reader.cancel());
   }
-  if (chunk !== null) chunks.push(chunk.digest('hex'));
-  const digest = whole.digest('hex');
-  return { size, chunkSize, digest, chunks };
+  const roots = await Promise.all(chunks);
+  const digest = isTree ? await merkleRoot(roots) : whole.digest('hex');
+  const field = binaryHashField(binaryHashKind(receipt));
+  return { size, chunkSize, digest, chunks: roots, ...field };
 };
 
 const binaryHold = async (files, key) => {
@@ -7718,7 +8060,10 @@ class BinaryBudget {
     this.#usedBytes += physical;
   }
 
-  #apply(key, size, isGrowOnly) {
+  async #update(files, folder, body, size, isGrowOnly) {
+    if (this.#maxBytes === Infinity) return;
+    const key = `${folder}/${body}`;
+    await this.#track(files, key, folder, body);
     const current = this.#sizes.get(key);
     if (isGrowOnly && size <= current) return;
     const usedBytes = this.#usedBytes + size - current;
@@ -7729,18 +8074,12 @@ class BinaryBudget {
     this.#sizes.set(key, size);
   }
 
-  async resize(files, folder, body, size) {
-    if (this.#maxBytes === Infinity) return;
-    const key = `${folder}/${body}`;
-    await this.#track(files, key, folder, body);
-    this.#apply(key, size, false);
+  resize(files, folder, body, size) {
+    return this.#update(files, folder, body, size, false);
   }
 
-  async grow(files, folder, body, end) {
-    if (this.#maxBytes === Infinity) return;
-    const key = `${folder}/${body}`;
-    await this.#track(files, key, folder, body);
-    this.#apply(key, end, true);
+  grow(files, folder, body, end) {
+    return this.#update(files, folder, body, end, true);
   }
 
   forget(folder, body) {
@@ -7754,6 +8093,7 @@ class BinaryBudget {
 
 class BinaryReader {
   #files = null;
+  #source = null;
   #handles = null;
   #budget = null;
   #release = null;
@@ -7771,6 +8111,7 @@ class BinaryReader {
     this.#release = release;
     this.#body = descriptor.body;
     this.#bodies = binaryFolder(namespace, 'bodies');
+    this.#source = this.#files.binary.open?.(this.#bodies, this.#body) ?? null;
     this.namespace = namespace;
     this.digest = manifest.digest;
     this.size = manifest.size;
@@ -7791,18 +8132,33 @@ class BinaryReader {
     binaryCheckLength(offset + length, this.size);
     if (length === 0) return new Uint8Array(0);
     const release = this.#budget.reserve(length);
-    const read = this.#files.binary.read(
-      this.#bodies,
-      this.#body,
-      offset,
-      length,
-    );
+    const read = this.#source
+      ? this.#source.read(offset, length)
+      : this.#files.binary.read(this.#bodies, this.#body, offset, length);
     this.#reads.add(read);
     try {
       return await read;
     } finally {
       this.#reads.delete(read);
       release();
+    }
+  }
+
+  // A lazy blob reads the stored parts directly and is not protected by this
+  // reader: once the binary is removed, reading it fails
+  async blob(options = {}) {
+    this.#check();
+    const { type = '' } = options;
+    if (typeof type !== 'string') throw new TypeError('Invalid blob type');
+    const making = this.#source?.blob
+      ? this.#source.blob(this.size, type)
+      : new Response(this.stream()).blob();
+    this.#reads.add(making);
+    try {
+      const blob = await making;
+      return blob.type === type ? blob : new Blob([blob], { type });
+    } finally {
+      this.#reads.delete(making);
     }
   }
 
@@ -7816,9 +8172,13 @@ class BinaryReader {
     if (blockSize < 1) throw new RangeError('Invalid stream block size');
     binaryCheckLength(blockSize, BINARY_MAX_READ);
     const files = this.#files.binary;
+    const source = this.#source;
     const bodies = this.#bodies;
     const body = this.#body;
-    const open = () => files.stream(bodies, body, offset, count, blockSize);
+    const open = () =>
+      source
+        ? source.stream(offset, count, blockSize)
+        : files.stream(bodies, body, offset, count, blockSize);
     return binaryStream(open, {
       blockSize,
       signal,
@@ -7929,7 +8289,7 @@ class BinaryDraft {
     const release = this.#budget.reserve(bytes.byteLength);
     try {
       const owned = new Uint8Array(bytes);
-      const writing = this.#track(this.#write(owned, offset, options));
+      const writing = this.#track(this.#write(owned, offset, options, true));
       return writing.finally(release);
     } catch (error) {
       release();
@@ -7937,19 +8297,21 @@ class BinaryDraft {
     }
   }
 
-  #write(bytes, offset, options) {
+  // An owned buffer may be handed to the file system and is not used after
+  #write(bytes, offset, options, isOwned = false) {
     const { overwrite = false, signal } = options;
     signal?.throwIfAborted();
     if (this.#reader !== null) throw new Error('Sealed binary is immutable');
     if (overwrite && this.manifest !== null) {
       throw new TypeError('Manifest-bound binary cannot be overwritten');
     }
-    const write = () => this.#writeLocked(bytes, offset, overwrite, signal);
+    const write = () =>
+      this.#writeLocked(bytes, offset, overwrite, signal, isOwned);
     return this.#mutate(write);
   }
 
   // Overwrite order: withdraw confirmation, write bytes, confirm again
-  async #writeLocked(bytes, offset, isOverwrite, signal) {
+  async #writeLocked(bytes, offset, isOverwrite, signal, isOwned) {
     const receipt = await this.#loadPending();
     const start = offset ?? receipt.length;
     const end = start + bytes.byteLength;
@@ -7961,7 +8323,7 @@ class BinaryDraft {
     signal?.throwIfAborted();
     const verified = receipt.manifest !== null;
     if (verified) {
-      this.#verify(bytes, start, end);
+      await this.#verify(bytes, start, end);
       if (binaryContains(receipt.ranges, start, end)) {
         return binaryProgress(receipt);
       }
@@ -7981,6 +8343,7 @@ class BinaryDraft {
     signal?.throwIfAborted();
     await this.#files.binary.write(this.#bodies, this.id, start, bytes, {
       signal,
+      transfer: isOwned,
     });
     const length = Math.max(current.length, end);
     const next = { ...current, length, ranges };
@@ -7988,18 +8351,24 @@ class BinaryDraft {
     return binaryProgress(next);
   }
 
-  #verify(bytes, start, end) {
+  async #verify(bytes, start, end) {
     const { size, chunkSize, chunks } = this.manifest;
+    const chunkHash = binaryChunkHash(this.manifest);
     const isStartAligned = start % chunkSize === 0;
     const isEndAligned = end === size || end % chunkSize === 0;
     if (!isStartAligned || !isEndAligned) {
       throw new RangeError('Binary write is not aligned to manifest chunks');
     }
+    const hashes = [];
     for (let position = start; position < end; position += chunkSize) {
       const from = position - start;
       const to = Math.min(end, position + chunkSize) - start;
-      const hash = binaryHash(bytes.subarray(from, to));
-      if (hash !== chunks[position / chunkSize]) {
+      hashes.push(chunkHash(bytes.subarray(from, to)));
+    }
+    const digests = await Promise.all(hashes);
+    const first = start / chunkSize;
+    for (let i = 0; i < digests.length; i++) {
+      if (digests[i] !== chunks[first + i]) {
         throw new Error('Binary chunk hash mismatch');
       }
     }
@@ -8344,7 +8713,8 @@ class BinaryDraft {
       length: size,
       signal,
     });
-    const manifest = await binaryScan(source, size, chunkSize, signal);
+    const scanned = { size, chunkSize, ...binaryHashField(receipt.hash) };
+    const manifest = await binaryScan(source, scanned, signal);
     const expected = receipt.manifest;
     if (expected !== null && !binarySameManifest(expected, manifest)) {
       throw new Error('Binary content does not match its manifest');
@@ -8378,6 +8748,7 @@ class BinaryStore {
   #budget = null;
   #handles = new Set();
   #opening = new Set();
+  #descriptors = new Map();
   #chunkSize = BINARY_CHUNK;
   #isClosed = false;
   #context = null;
@@ -8424,6 +8795,15 @@ class BinaryStore {
     if (!isUuid(id)) throw new TypeError('Invalid binary id');
     const hasManifest = options.manifest !== undefined;
     const manifest = hasManifest ? binaryManifest(options.manifest) : null;
+    const { hash } = options;
+    if (hash !== undefined && !BINARY_HASH_KINDS.includes(hash)) {
+      throw new TypeError('Invalid binary hash');
+    }
+    if (manifest !== null && hash !== undefined) {
+      if (hash !== binaryHashKind(manifest)) {
+        throw new Error('Binary hash conflicts with its manifest');
+      }
+    }
     const maxSize =
       (manifest?.chunkSize ?? this.#chunkSize) * BINARY_MAX_CHUNKS;
     if (size !== undefined) binaryCheckLength(size, maxSize);
@@ -8437,15 +8817,16 @@ class BinaryStore {
     try {
       const key = binaryMutationKey(namespace, id);
       const prepare = () =>
-        this.#prepare(
+        this.#prepare({
           namespace,
           id,
-          declared,
+          size: declared,
           manifest,
+          hash,
           existing,
           signal,
-          options.recover !== false,
-        );
+          recover: options.recover !== false,
+        });
       const prepared = await this.#files.lock(key, 'exclusive', prepare);
       signal?.throwIfAborted();
       const draft = { namespace, id, release, reader: null, ...prepared };
@@ -8458,7 +8839,9 @@ class BinaryStore {
     }
   }
 
-  async #prepare(namespace, id, size, manifest, existing, signal, recover) {
+  async #prepare(request) {
+    const { namespace, id, size, manifest, hash, existing } = request;
+    const { signal, recover } = request;
     signal?.throwIfAborted();
     const partSize = binaryPartSize(this.#files);
     const pending = binaryFolder(namespace, 'pending');
@@ -8472,6 +8855,10 @@ class BinaryStore {
       const physical = await this.#files.binary.size(bodies, id);
       if (physical >= 0) throw new Error('Binary body already exists');
       const chunkSize = manifest?.chunkSize ?? this.#chunkSize;
+      const kind = manifest?.hash ?? hash ?? 'sha256';
+      if (!binaryCheckHash(kind, chunkSize)) {
+        throw new RangeError('Tree hash needs a power-of-two chunk size');
+      }
       const created = {
         version: BINARY_VERSION,
         namespace,
@@ -8483,6 +8870,7 @@ class BinaryStore {
         manifest,
         ranges: [],
         state: 'pending',
+        ...binaryHashField(kind),
       };
       await this.#files.write(pending, name, JSON.stringify(created), {
         signal,
@@ -8493,7 +8881,12 @@ class BinaryStore {
     const isSizeConflict = size !== null && receipt.size !== size;
     const isSameManifest =
       expected !== null && binarySameManifest(expected, manifest ?? expected);
-    if (isSizeConflict || (manifest !== null && !isSameManifest)) {
+    const isHashConflict =
+      hash !== undefined && hash !== binaryHashKind(receipt);
+    if (isSizeConflict || isHashConflict) {
+      throw new Error('Binary draft options conflict');
+    }
+    if (manifest !== null && !isSameManifest) {
       throw new Error('Binary draft options conflict');
     }
     const pendingTransfer = receipt.state === 'pending' && expected !== null;
@@ -8529,7 +8922,9 @@ class BinaryStore {
       const release = this.#budget.reserve(count);
       try {
         const chunk = await binaryTryRead(files, bodies, body, start, count);
-        if (chunk === null || binaryHash(chunk) !== chunks[index]) continue;
+        const chunkHash = binaryChunkHash(manifest);
+        const hash = chunk === null ? null : await chunkHash(chunk);
+        if (hash !== chunks[index]) continue;
       } finally {
         release();
       }
@@ -8560,9 +8955,30 @@ class BinaryStore {
   async #find(ref) {
     const { namespace, digest, size } = binaryRef(ref);
     const found = await binaryReadDescriptor(this.#files, namespace, digest);
+    const key = `${namespace}/${digest}`;
+    this.#descriptors.delete(key);
     if (found === null) return null;
+    if (this.#descriptors.size >= BINARY_MAX_DESCRIPTORS) {
+      this.#descriptors.delete(this.#descriptors.keys().next().value);
+    }
+    this.#descriptors.set(key, found);
     const isSize = size === undefined || found.manifest.size === size;
     return isSize ? found : null;
+  }
+
+  // A remembered descriptor only selects the body to protect: the descriptor
+  // is read again under that protection before a reader is returned
+  #known(ref) {
+    const { namespace, digest, size } = binaryRef(ref);
+    const found = this.#descriptors.get(`${namespace}/${digest}`);
+    if (found === undefined) return null;
+    const isSize = size === undefined || found.manifest.size === size;
+    return isSize ? found : null;
+  }
+
+  #forget(descriptor) {
+    const { namespace, manifest } = descriptor;
+    this.#descriptors.delete(`${namespace}/${manifest.digest}`);
   }
 
   openPreview({ namespace, id, size }) {
@@ -8618,8 +9034,17 @@ class BinaryStore {
   }
 
   async #openReader(ref) {
+    const known = this.#known(ref);
+    const reader = known === null ? null : await this.#protect(ref, known);
+    if (reader !== null) return reader;
     const found = await this.#find(ref);
     if (found === null) throw binaryMissing();
+    const current = await this.#protect(ref, found);
+    if (current === null) throw binaryMissing();
+    return current;
+  }
+
+  async #protect(ref, found) {
     const { namespace, body } = found;
     const release = await binaryHold(
       this.#files,
@@ -8627,7 +9052,10 @@ class BinaryStore {
     );
     try {
       const current = await this.#find(ref);
-      if (current === null || current.body !== body) throw binaryMissing();
+      if (current === null || current.body !== body) {
+        await release();
+        return null;
+      }
       const reader = new BinaryReader(this.#context, current, release);
       this.#handles.add(reader);
       return reader;
@@ -8718,6 +9146,7 @@ class BinaryStore {
     if (found === null) return false;
     const files = this.#files;
     const status = await binaryDropSealed(files, this.#budget, found, options);
+    if (status === 'removed') this.#forget(found);
     if (status === 'busy') throw binaryBusy();
     if (status === 'pinned') throw new Error('Pinned binary cannot be evicted');
     if (status === 'local-only') {
@@ -8843,7 +9272,10 @@ class BinaryStore {
       const drop = () =>
         binaryDropSealed(files, budget, found, { protectPin: true });
       const status = isKept ? 'kept' : await drop();
-      if (status === 'removed') result.removed.push(digest);
+      if (status === 'removed') {
+        this.#forget(found);
+        result.removed.push(digest);
+      }
       if (status === 'busy') result.busy.push(digest);
       live.add(found.body);
     }
@@ -8908,6 +9340,13 @@ const mediaOpen = async (binary, ref, pending) => {
   }
 };
 
+const mediaMatches = (reader, ref) => {
+  const isNamespace = reader.namespace === ref.namespace;
+  const isDigest = ref.digest === undefined || reader.digest === ref.digest;
+  const isSize = ref.size === undefined || reader.size === ref.size;
+  return isNamespace && isDigest && isSize;
+};
+
 const mediaRespond = (reader, request, contentType) => {
   const { size } = reader;
   const range = mediaRange(request.headers.get('Range'), size);
@@ -8942,12 +9381,18 @@ const serveMedia = async (binary, request, ref, options = {}) => {
     const headers = { Allow: 'GET, HEAD' };
     return new Response(null, { status: 405, headers });
   }
-  const reader = await mediaOpen(binary, ref, options.pending);
+  const owned = options.reader;
+  if (owned && !mediaMatches(owned, ref)) {
+    throw new TypeError('Media reader does not match its reference');
+  }
+  let reader = owned;
+  reader ??= await mediaOpen(binary, ref, options.pending);
   if (reader === null) return new Response(null, { status: 404 });
+  const release = () => (owned ? undefined : reader.close());
   try {
     const isAuthorized = await authorize?.(ref);
     if (isAuthorized === false) {
-      await reader.close();
+      await release();
       return new Response(null, { status: 404 });
     }
     signal.throwIfAborted();
@@ -8958,14 +9403,14 @@ const serveMedia = async (binary, request, ref, options = {}) => {
     );
     const isEmpty = request.method === 'HEAD' || length === 0;
     if (isEmpty) {
-      await reader.close();
+      await release();
       return new Response(null, { status, headers });
     }
     const lifetime = Promise.withResolvers();
     waitUntil?.(lifetime.promise);
     const close = async () => {
       try {
-        await reader.close();
+        await release();
       } finally {
         lifetime.resolve();
       }
@@ -8979,7 +9424,7 @@ const serveMedia = async (binary, request, ref, options = {}) => {
     });
     return new Response(body, { status, headers });
   } catch (error) {
-    await reader.close();
+    await release();
     throw error;
   }
 };
@@ -8990,29 +9435,9 @@ const BLOCK_DOMAIN = 'gs:block:1';
 const TAIL_FILE = 'tail.json';
 const GENESIS_DATA = { genesis: true };
 
-const chainError = (message, code) => {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-};
-
-const parseChainJson = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-};
-
 const blockFolderOf = (folder, hash) => `${folder}/blocks/${hash.slice(0, 2)}`;
 
-const blockBody = (block) => {
-  const body = { ...block };
-  delete body.signature;
-  return body;
-};
-
-const hashBlock = (block) => digest(BLOCK_DOMAIN, blockBody(block));
+const hashBlock = (block) => digest(BLOCK_DOMAIN, withoutSignature(block));
 
 const isSequence = (value) => Number.isSafeInteger(value) && value >= 0;
 
@@ -9092,7 +9517,7 @@ class Blockchain {
   async head() {
     const tail = await this.#readTail();
     if (tail === null || tail.chain !== this.#id) {
-      throw chainError('Chain tail is unavailable', 'EINVALID');
+      throw codedError('EINVALID', 'Chain tail is unavailable');
     }
     return { hash: tail.hash, sequence: tail.sequence };
   }
@@ -9109,13 +9534,13 @@ class Blockchain {
         return;
       }
       if (chain && chain !== tail.chain) {
-        throw chainError(`Chain id mismatch: ${tail.chain}`, 'EINVALID');
+        throw codedError('EINVALID', `Chain id mismatch: ${tail.chain}`);
       }
       this.#id = tail.chain;
       await this.#settleTail(tail);
       const entry = await this.#load(tail.hash);
       const reason = await this.#checkLink(tail.hash, tail.sequence, entry);
-      if (reason) throw chainError(reason, 'EINVALID');
+      if (reason) throw codedError('EINVALID', reason);
     });
   }
 
@@ -9132,9 +9557,9 @@ class Blockchain {
   async #readTail() {
     const text = await this.#files.read(this.#folder, TAIL_FILE);
     if (text === undefined) return null;
-    const tail = parseChainJson(text);
+    const tail = parseJson(text);
     if (checkTail(tail)) return tail;
-    throw chainError('Corrupted chain tail', 'EINVALID');
+    throw codedError('EINVALID', 'Corrupted chain tail');
   }
 
   async #writeTail(tail) {
@@ -9148,11 +9573,11 @@ class Blockchain {
     if (candidate !== undefined) {
       const entry = await this.#load(hash);
       const reason = await this.#checkLink(hash, sequence, entry);
-      if (reason) throw chainError(reason, 'EINVALID');
+      if (reason) throw codedError('EINVALID', reason);
       const block = await this.#readCandidate(candidate);
       if (block) {
         if (block.previous !== hash || block.sequence !== sequence + 1) {
-          throw chainError('Invalid standalone append intent', 'EINVALID');
+          throw codedError('EINVALID', 'Invalid standalone append intent');
         }
         await this.#removeBlockFile(candidate);
       }
@@ -9164,9 +9589,9 @@ class Blockchain {
 
   async #refresh() {
     const tail = await this.#readTail();
-    if (tail === null) throw chainError('Chain tail is missing', 'EINVALID');
+    if (tail === null) throw codedError('EINVALID', 'Chain tail is missing');
     if (tail.chain !== this.#id) {
-      throw chainError(`Foreign chain tail: ${tail.chain}`, 'EINVALID');
+      throw codedError('EINVALID', `Foreign chain tail: ${tail.chain}`);
     }
     return this.#settleTail(tail);
   }
@@ -9189,7 +9614,7 @@ class Blockchain {
       ? await verify(publicKey, BLOCK_DOMAIN, hash, signature)
       : false;
     if (!verified) {
-      throw chainError('Audit signer does not match trusted key', 'EUNTRUSTED');
+      throw codedError('EUNTRUSTED', 'Audit signer does not match trusted key');
     }
     return { hash, block: { ...block, signature } };
   }
@@ -9253,12 +9678,12 @@ class Blockchain {
       if (tail.hash === hash) return hash;
       const isNext = tail.sequence + 1 === block.sequence;
       if (!isNext || tail.hash !== block.previous) {
-        throw chainError('Chain tail moved since prepare', 'ECONFLICT');
+        throw codedError('ECONFLICT', 'Chain tail moved since prepare');
       }
       const actual = await hashBlock(block);
       const reason = await this.#checkLink(hash, block.sequence, { block });
       if (actual !== hash || reason) {
-        throw chainError('Prepared block is not valid', 'EINVALID');
+        throw codedError('EINVALID', 'Prepared block is not valid');
       }
       await this.#writeBlockFile(hash, block);
       return this.#publish(prepared);
@@ -9270,14 +9695,14 @@ class Blockchain {
       const tail = await this.#refresh();
       if (!candidate) return this.tail;
       if (!isDigest(candidate)) {
-        throw chainError('Invalid audit hash', 'EINVALID');
+        throw codedError('EINVALID', 'Invalid audit hash');
       }
       if (tail.hash === candidate) {
         const entry = await this.#load(candidate);
         const reason = await this.#checkLink(candidate, tail.sequence, entry);
-        if (reason) throw chainError(reason, 'EINVALID');
+        if (reason) throw codedError('EINVALID', reason);
         if (isCommitted) return this.tail;
-        throw chainError('Audit tail is ahead of the record', 'EINVALID');
+        throw codedError('EINVALID', 'Audit tail is ahead of the record');
       }
       const block = await this.#readCandidate(candidate);
       const isNext = block !== null && block.sequence === tail.sequence + 1;
@@ -9294,25 +9719,25 @@ class Blockchain {
       }
       const isMember = await this.#isMember(candidate, block.sequence);
       if (!isMember) return this.tail;
-      throw chainError('Uncommitted audit block is linked', 'EINVALID');
+      throw codedError('EINVALID', 'Uncommitted audit block is linked');
     });
   }
 
   async #readCandidate(hash) {
     const entry = await this.#load(hash);
     if (entry.reason || entry.marker) {
-      throw chainError(entry.reason || 'Candidate block is pruned', 'EINVALID');
+      throw codedError('EINVALID', entry.reason || 'Candidate block is pruned');
     }
     if (!entry.block) return null;
     const reason = await this.#checkLink(hash, entry.block.sequence, entry);
-    if (reason) throw chainError(reason, 'EINVALID');
+    if (reason) throw codedError('EINVALID', reason);
     return entry.block;
   }
 
   async #checkMember(hash, block) {
     const isMember = block ? await this.#isMember(hash, block.sequence) : false;
     if (isMember) return;
-    throw chainError('Committed audit block is missing', 'EINVALID');
+    throw codedError('EINVALID', 'Committed audit block is missing');
   }
 
   async #isMember(hash, sequence, tail = this.#tail) {
@@ -9341,7 +9766,7 @@ class Blockchain {
         reason: (pruned && 'Invalid pruning marker') || '',
       };
     }
-    const value = parseChainJson(text);
+    const value = parseJson(text);
     if (value !== null && value.pruned === true) {
       return { block: null, marker: value, reason: '' };
     }
@@ -9360,12 +9785,12 @@ class Blockchain {
     const entry = await this.#load(hash);
     if (entry.block) {
       const reason = await this.#checkLink(hash, entry.block.sequence, entry);
-      if (reason) throw chainError(reason, 'EINVALID');
+      if (reason) throw codedError('EINVALID', reason);
       return entry.block;
     }
     if (entry.marker?.hash === hash) return entry.marker;
-    if (entry.reason) throw chainError(entry.reason, 'EINVALID');
-    throw chainError(`Block not found: ${hash}`, 'ENOTFOUND');
+    if (entry.reason) throw codedError('EINVALID', entry.reason);
+    throw codedError('ENOTFOUND', `Block not found: ${hash}`);
   }
 
   // Content-addressed write, the block does not become a chain member
@@ -9379,11 +9804,11 @@ class Blockchain {
     const reason = await this.#checkLink(hash, value.sequence, {
       block: value,
     });
-    if (reason) throw chainError(reason, 'EINVALID');
+    if (reason) throw codedError('EINVALID', reason);
     await this.serialize(async () => {
       const existing = await this.#load(hash);
       if (existing.marker || existing.block) return;
-      if (existing.reason) throw chainError(existing.reason, 'EINVALID');
+      if (existing.reason) throw codedError('EINVALID', existing.reason);
       await this.#writeBlockFile(hash, value);
     });
     return hash;
@@ -9518,17 +9943,12 @@ const MERKLE_EMPTY =
   'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const merkleEncoder = new TextEncoder();
 
-const hashBytes = async (bytes) => {
-  const hash = await crypto.subtle.digest('SHA-256', bytes);
-  return toHex(new Uint8Array(hash));
-};
-
 const leafHash = (kind, hash) => {
   const text = merkleEncoder.encode(canonical([kind, hash]));
   const bytes = new Uint8Array(text.length + 1);
   bytes[0] = MERKLE_LEAF;
   bytes.set(text, 1);
-  return hashBytes(bytes);
+  return sha256(bytes);
 };
 
 const nodeHash = (left, right) => {
@@ -9536,7 +9956,7 @@ const nodeHash = (left, right) => {
   bytes[0] = MERKLE_NODE;
   bytes.set(fromHex(left), 1);
   bytes.set(fromHex(right), 33);
-  return hashBytes(bytes);
+  return sha256(bytes);
 };
 
 // RFC 9162 2.1.1: k is the largest power of two smaller than size
@@ -9616,8 +10036,7 @@ const leafHashesOf = async (leaves) => {
 
 const EPOCH_PAGE = 256;
 
-const treeError = () =>
-  Object.assign(new Error('Invalid epoch tree'), { code: 'EINVALID' });
+const treeError = () => codedError('EINVALID', 'Invalid epoch tree');
 
 const epochPageName = (depth, number) => `${depth}-${number}.json`;
 
@@ -9816,20 +10235,6 @@ const PERIOD_BOUNDS = {
   year: yearPeriod,
 };
 
-const checkpointError = (message, code) => {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-};
-
-const parseCheckpointJson = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-};
-
 const periodOf = (level, timeMs, epochMs = EPOCH_MS) => {
   const bounds = PERIOD_BOUNDS[level];
   if (!bounds) throw new TypeError(`Unknown period level: ${level}`);
@@ -9849,25 +10254,11 @@ const isWithin = (outer, inner) =>
 const isParentOf = (parent, child) =>
   PERIOD_PARENT[child.level] === parent.level && isWithin(parent, child);
 
-const checkpointBody = (checkpoint) => {
-  const body = { ...checkpoint };
-  delete body.signature;
-  return body;
-};
-
 const hashCheckpoint = (checkpoint) =>
-  digest(CHECKPOINT_DOMAIN, checkpointBody(checkpoint));
+  digest(CHECKPOINT_DOMAIN, withoutSignature(checkpoint));
 
 const isPosition = (value) =>
   value === null || (Number.isSafeInteger(value) && value >= 0);
-
-const isDigestList = (list) => {
-  if (!Array.isArray(list)) return false;
-  for (let i = 0; i < list.length; i++) {
-    if (!isDigest(list[i])) return false;
-  }
-  return true;
-};
 
 const isCheckpoint = (value) => {
   if (typeof value !== 'object' || value === null) return false;
@@ -10222,9 +10613,9 @@ class Checkpoints {
   async #readJson(folder, name) {
     const text = await this.#files.read(folder, name);
     if (text === undefined) return null;
-    const value = parseCheckpointJson(text);
+    const value = parseJson(text);
     if (value !== null) return value;
-    throw checkpointError(`Corrupted file: ${folder}/${name}`, 'EINVALID');
+    throw codedError('EINVALID', `Corrupted file: ${folder}/${name}`);
   }
 
   #writeJson(folder, name, value) {
@@ -10238,7 +10629,7 @@ class Checkpoints {
     const isSame = checkpoint.level === level && checkpoint.start === start;
     if (isCheckpoint(checkpoint) && isSame) return checkpoint;
     const message = `Corrupted checkpoint: ${level} ${start}`;
-    throw checkpointError(message, 'EINVALID');
+    throw codedError('EINVALID', message);
   }
 
   #pages(period, published = false) {
@@ -10253,7 +10644,7 @@ class Checkpoints {
   async #loadState() {
     const state = await this.#readJson(this.#folder, 'state.json');
     if (state !== null && state.chain !== this.#chain.id) {
-      throw checkpointError('Checkpoints belong to another chain', 'EINVALID');
+      throw codedError('EINVALID', 'Checkpoints belong to another chain');
     }
     return state;
   }
@@ -10278,11 +10669,11 @@ class Checkpoints {
       if (!checkpoint || checkpoint.end <= start) continue;
       const valid = await this.#isVerified(checkpoint);
       if (!valid) {
-        throw checkpointError('Invalid checkpoint signature', 'EINVALID');
+        throw codedError('EINVALID', 'Invalid checkpoint signature');
       }
       return checkpoint;
     }
-    throw checkpointError('Missing sealed checkpoint', 'EINVALID');
+    throw codedError('EINVALID', 'Missing sealed checkpoint');
   }
 
   // A peer may have missed periods or retained a child of a pruned rollup.
@@ -10389,9 +10780,9 @@ class Checkpoints {
       const checkpoint = await this.read(level, period.start);
       if (!checkpoint) continue;
       const hash = await hashCheckpoint(checkpoint);
-      const valid = await this.#isVerified(checkpoint);
+      const valid = await this.#isVerified(checkpoint, hash);
       if (hash !== head.hash || !valid) {
-        throw checkpointError('Invalid checkpoint head', 'EINVALID');
+        throw codedError('EINVALID', 'Invalid checkpoint head');
       }
       return checkpoint;
     }
@@ -10402,7 +10793,7 @@ class Checkpoints {
     const head = await this.#chain.head();
     const stop = state ? state.sequence : -1;
     if (head.sequence < stop) {
-      throw checkpointError('Chain is behind the sealed range', 'EINVALID');
+      throw codedError('EINVALID', 'Chain is behind the sealed range');
     }
     // Audit links run backward. Spill only verified headers when the backlog
     // exceeds one page, then consume them forward across epoch boundaries.
@@ -10422,14 +10813,14 @@ class Checkpoints {
       const block = await this.#chain.readBlock(hash);
       if (block.pruned || block.sequence !== sequence) {
         const message = `Unsealed block unavailable: ${hash}`;
-        throw checkpointError(message, 'EINVALID');
+        throw codedError('EINVALID', message);
       }
       page.push({ hash, sequence, timestamp: block.timestamp });
       hash = block.previous;
     }
     const sealed = state ? state.hash : null;
     if (hash !== sealed) {
-      throw checkpointError('Chain does not extend sealed range', 'EINVALID');
+      throw codedError('EINVALID', 'Chain does not extend sealed range');
     }
     page.reverse();
     let position = 0;
@@ -10443,7 +10834,7 @@ class Checkpoints {
         ? await digest('gs:checkpoint-scan:1', packet)
         : null;
       if (checksum !== next) {
-        throw checkpointError('Invalid checkpoint scan page', 'EINVALID');
+        throw codedError('EINVALID', 'Invalid checkpoint scan page');
       }
       next = packet.next;
       page = packet.blocks;
@@ -10478,9 +10869,9 @@ class Checkpoints {
     let arrival = 0;
     for (let i = 0; i < names.length; i++) {
       const text = await this.#files.read(folder, names[i]);
-      const entry = text === undefined ? null : parseCheckpointJson(text);
+      const entry = text === undefined ? null : parseJson(text);
       if (!isPendingEntry(entry)) {
-        throw checkpointError('Corrupted pending commitment', 'EINVALID');
+        throw codedError('EINVALID', 'Corrupted pending commitment');
       }
       pending.set(entry.hash, entry);
       bytes += text.length;
@@ -10530,9 +10921,9 @@ class Checkpoints {
   async #sign(body) {
     const hash = await hashCheckpoint(body);
     if (!isSegment(this.#signer?.keyId) || !this.#publicKey) {
-      throw checkpointError(
-        'Checkpoint signer and trusted key required',
+      throw codedError(
         'EUNTRUSTED',
+        'Checkpoint signer and trusted key required',
       );
     }
     const { privateKey } = this.#signer;
@@ -10540,9 +10931,9 @@ class Checkpoints {
     const checkpoint = { ...body, signature };
     const valid = await isSignedBy(checkpoint, hash, this.#publicKey);
     if (!valid) {
-      throw checkpointError(
-        'Checkpoint signer does not match trusted key',
+      throw codedError(
         'EUNTRUSTED',
+        'Checkpoint signer does not match trusted key',
       );
     }
     return { hash, checkpoint };
@@ -10560,10 +10951,16 @@ class Checkpoints {
     const count = content.count ?? leaves.length;
     const previous = state.heads[level]?.hash ?? null;
     const signer = this.#signer?.keyId;
-    const header = { level, start, end, chain: state.chain, protocol: 1 };
+    const header = {
+      level,
+      start,
+      end,
+      chain: state.chain,
+      protocol: CHECKPOINT_PROTOCOL,
+    };
     const range = { first, last, count, root: await root, previous };
     if (!signer) {
-      throw checkpointError('Checkpoint signer required', 'EUNTRUSTED');
+      throw codedError('EUNTRUSTED', 'Checkpoint signer required');
     }
     const existing = await prior;
     const body = { ...header, ...range, signer };
@@ -10574,12 +10971,12 @@ class Checkpoints {
     const known = existing ? await hashCheckpoint(existing) : '';
     const isSame = known === hash;
     if (existing && !isSame) {
-      throw checkpointError('Sealed checkpoint differs', 'ECONFLICT');
+      throw codedError('ECONFLICT', 'Sealed checkpoint differs');
     }
     const signed = isSame ? { checkpoint: existing } : await this.#sign(body);
-    const valid = isSame ? await this.#isVerified(existing) : true;
+    const valid = isSame ? await this.#isVerified(existing, known) : true;
     if (!valid) {
-      throw checkpointError('Invalid checkpoint signature', 'EINVALID');
+      throw codedError('EINVALID', 'Invalid checkpoint signature');
     }
     if (!isSame) {
       await this.#writeJson(folder, `${start}.json`, signed.checkpoint);
@@ -10604,11 +11001,11 @@ class Checkpoints {
       const child = this.#periodOf(level, time);
       const checkpoint = await this.read(level, child.start);
       if (checkpoint === null) {
-        throw checkpointError(`Missing child: ${level} ${time}`, 'EINVALID');
+        throw codedError('EINVALID', `Missing child: ${level} ${time}`);
       }
       const valid = await this.#isVerified(checkpoint);
       if (!valid) {
-        throw checkpointError('Invalid child checkpoint', 'EINVALID');
+        throw codedError('EINVALID', 'Invalid child checkpoint');
       }
       children.push(await hashCheckpoint(checkpoint));
       if (first === null) first = checkpoint.first;
@@ -10677,20 +11074,20 @@ class Checkpoints {
 
   async #checkCommitment(commitment, publicKey, nowMs) {
     if (!isCheckpoint(commitment)) {
-      throw checkpointError('Invalid commitment', 'EINVALID');
+      throw codedError('EINVALID', 'Invalid commitment');
     }
     if (commitment.chain === this.#chain.id) {
-      throw checkpointError('Commitment of the own chain', 'EINVALID');
+      throw codedError('EINVALID', 'Commitment of the own chain');
     }
     if (commitment.end > nowMs) {
-      throw checkpointError('Commitment from the future', 'EINVALID');
+      throw codedError('EINVALID', 'Commitment from the future');
     }
     const hash = await hashCheckpoint(commitment);
     const isSigned = publicKey
       ? await isSignedBy(commitment, hash, publicKey)
       : false;
     if (!isSigned) {
-      throw checkpointError('Invalid commitment signature', 'EUNTRUSTED');
+      throw codedError('EUNTRUSTED', 'Invalid commitment signature');
     }
     return hash;
   }
@@ -10707,7 +11104,7 @@ class Checkpoints {
       (expected && commitment?.chain !== expected) ||
       (signer && commitment?.signer !== signer)
     ) {
-      throw checkpointError('Commitment identity mismatch', 'EUNTRUSTED');
+      throw codedError('EUNTRUSTED', 'Commitment identity mismatch');
     }
     const nowMs = options.now ?? this.#now();
     const hash = await this.#checkCommitment(commitment, publicKey, nowMs);
@@ -10726,26 +11123,23 @@ class Checkpoints {
       const heads = saved ?? {};
       const last = heads.latest ?? heads[level];
       if (last && last.hash !== hash && last.header?.end > commitment.end) {
-        throw checkpointError(
-          'Conflicting or stale child commitment',
-          'ECONFLICT',
-        );
+        throw codedError('ECONFLICT', 'Conflicting or stale child commitment');
       }
       if (last?.header && last.hash !== hash) {
         const digest = await hashCheckpoint(last.header);
         const prior = await isSignedBy(last.header, last.hash, publicKey);
         const evidence = options.evidence ?? [];
-        if (!Array.isArray(evidence) || evidence.length > 128) {
-          throw checkpointError('Child continuity evidence limit', 'ELIMIT');
+        if (!Array.isArray(evidence) || evidence.length > MAX_CONTINUITY) {
+          throw codedError('ELIMIT', 'Child continuity evidence limit');
         }
         const result = await compareAnchor(last.header, commitment, {
           publicKey,
           evidence,
         });
         if (digest !== last.hash || !prior || result !== 'extends') {
-          throw checkpointError(
-            'Child checkpoint continuity is unverified',
+          throw codedError(
             'ECONFLICT',
+            'Child checkpoint continuity is unverified',
           );
         }
       }
@@ -10757,7 +11151,7 @@ class Checkpoints {
       const entry = { hash, start, arrival, child };
       const text = canonical(entry);
       if (this.#pendingBytes + text.length > this.#maxPendingBytes) {
-        throw checkpointError('Pending commitments limit', 'ELIMIT');
+        throw codedError('ELIMIT', 'Pending commitments limit');
       }
       const folder = `${this.#folder}/pending`;
       const slot = { start: commitment.start, hash, header: commitment };
@@ -10787,7 +11181,7 @@ class Checkpoints {
       const hash = await hashCheckpoint(child);
       const index = parent.children.indexOf(hash);
       if (index < 0) {
-        throw checkpointError(`Child not in parent: ${hash}`, 'EINVALID');
+        throw codedError('EINVALID', `Child not in parent: ${hash}`);
       }
       const leaves = parent.children.map((item) => ['checkpoint', item]);
       const path = await inclusionProof(await leafHashesOf(leaves), index);
@@ -10804,7 +11198,7 @@ class Checkpoints {
     const proof = await this.#readJson(folder, `${hash}.json`);
     if (proof === null) return null;
     if (!isProof(proof) || proof.leaf.hash !== hash) {
-      throw checkpointError('Corrupted proof', 'EINVALID');
+      throw codedError('EINVALID', 'Corrupted proof');
     }
     const steps = await this.#extend(proof.steps);
     return { ...proof, steps };
@@ -10861,7 +11255,7 @@ class Checkpoints {
     let checked = 0;
     while (time < state.cursor) {
       if (++checked > maxPeriods) {
-        throw checkpointError('Proof lookup limit', 'ELIMIT');
+        throw codedError('ELIMIT', 'Proof lookup limit');
       }
       const epoch = await this.read('epoch', time);
       if (epoch === null) {
@@ -10887,7 +11281,7 @@ class Checkpoints {
     if (stored?.leaf.kind === 'block') return stored;
     const block = await this.#chain.readBlock(blockHash);
     if (block.pruned) {
-      throw checkpointError(`Block detail was pruned: ${blockHash}`, 'EPRUNED');
+      throw codedError('EPRUNED', `Block detail was pruned: ${blockHash}`);
     }
     const state = await this.#loadState();
     if (!state || block.sequence > state.sequence) return null;
@@ -10933,10 +11327,10 @@ class Checkpoints {
     const top = proof.steps.at(-1).checkpoint;
     const verified = await verifyProof(proof, top, this.#publicKey);
     if (!verified) {
-      throw checkpointError('Invalid invocation inclusion', 'EINVALID');
+      throw codedError('EINVALID', 'Invalid invocation inclusion');
     }
     const receipt = {
-      protocol: 1,
+      protocol: CHECKPOINT_PROTOCOL,
       chain: this.#chain.id,
       signer: this.#signer.keyId,
       contract,
@@ -10978,8 +11372,9 @@ class Checkpoints {
     );
   }
 
-  async #isVerified(checkpoint) {
-    const hash = await hashCheckpoint(checkpoint);
+  async #isVerified(checkpoint, knownHash) {
+    const hash =
+      knownHash === undefined ? await hashCheckpoint(checkpoint) : knownHash;
     const { children } = checkpoint;
     if (children) {
       const leaves = children.map((item) => ['checkpoint', item]);
@@ -10995,19 +11390,15 @@ class Checkpoints {
     for (let i = 0; i < pinned.length; i++) {
       const hash = pinned[i];
       const folder = this.#hashFolder('proofs', hash);
-      const stored = await this.#storedProof(hash);
-      let proof = stored;
-      if (proof === null) proof = await this.receipt(hash);
-      if (proof === null) proof = await this.#blockProof(hash);
+      let proof = await this.#storedProof(hash);
+      proof ??= await this.receipt(hash);
+      proof ??= await this.#blockProof(hash);
       if (proof === null) {
-        throw checkpointError(
-          `Requested proof unavailable: ${hash}`,
-          'EPRUNED',
-        );
+        throw codedError('EPRUNED', `Requested proof unavailable: ${hash}`);
       }
       const top = proof.steps[proof.steps.length - 1].checkpoint;
       const isValid = await verifyProof(proof, top, this.#publicKey);
-      if (!isValid) throw checkpointError(`Invalid proof: ${hash}`, 'EINVALID');
+      if (!isValid) throw codedError('EINVALID', `Invalid proof: ${hash}`);
       await this.#writeJson(folder, `${hash}.json`, proof);
       count++;
     }
@@ -11077,7 +11468,7 @@ class Checkpoints {
         const top = steps[steps.length - 1].checkpoint;
         const valid = await verifyProof(proof, top, this.#publicKey);
         if (!valid) {
-          throw checkpointError('Invalid pruning proof', 'EINVALID');
+          throw codedError('EINVALID', 'Invalid pruning proof');
         }
         await this.#writeJson(
           this.#hashFolder('proofs', hash),
@@ -11108,7 +11499,7 @@ class Checkpoints {
       }
       const hash = await hashCheckpoint(child);
       if (hash !== checkpoint.children[i]) {
-        throw checkpointError(`Child mismatch: ${hash}`, 'EINVALID');
+        throw codedError('EINVALID', `Child mismatch: ${hash}`);
       }
       if (level === 'epoch') {
         await this.#pruneEpoch(child, pinned, marker, counts);
@@ -11168,7 +11559,7 @@ class Checkpoints {
         if (checkpoint?.children) {
           const isValid = await this.#isVerified(checkpoint);
           if (!isValid) {
-            throw checkpointError('Unverified checkpoint', 'EINVALID');
+            throw codedError('EINVALID', 'Unverified checkpoint');
           }
           const hash = await hashCheckpoint(checkpoint);
           const marker = { period, checkpoint: hash };
@@ -11194,12 +11585,6 @@ const CONTRACT_ENCODER = new TextEncoder();
 const CONTRACT_LOCAL = new WeakMap();
 const CONTRACT_REGISTRY = new Map();
 
-const contractError = (message, code) => {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-};
-
 const checkDefinition = (name, version) => {
   if (typeof name !== 'string' || name === '') {
     throw new TypeError('Contract name must be a non-empty string');
@@ -11212,7 +11597,7 @@ const checkDefinition = (name, version) => {
 const checkSize = (value, label) => {
   const size = CONTRACT_ENCODER.encode(canonical(value)).length;
   if (size <= CONTRACT_MAX_BYTES) return;
-  throw contractError(`Contract ${label} is too large`, 'ELIMIT');
+  throw codedError('ELIMIT', `Contract ${label} is too large`);
 };
 
 const defineContract = async (procedure, options) => {
@@ -11239,7 +11624,7 @@ const checkContractRead = async (access, record, id) => {
   }
   const allowed = await access.canRead(resource, data);
   access.signal?.throwIfAborted();
-  if (!allowed) throw contractError('Contract read denied', 'EACCESS');
+  if (!allowed) throw codedError('EACCESS', 'Contract read denied');
 };
 
 const auditFailure = async (storage, evidence, error) => {
@@ -11290,12 +11675,12 @@ class DataReader {
   }
 
   async #read(id) {
-    if (this.#closed) throw contractError('Contract reader closed', 'ECLOSED');
+    if (this.#closed) throw codedError('ECLOSED', 'Contract reader closed');
     if (!isUuid(id)) throw new TypeError('Invalid contract record id');
     this.#signal?.throwIfAborted();
     const isKnown = this.#reads.has(id);
     if (!isKnown && this.#reads.size >= this.#maxReads) {
-      throw contractError('Contract read set limit', 'ELIMIT');
+      throw codedError('ELIMIT', 'Contract read set limit');
     }
     if (!isKnown) this.#reads.set(id, undefined);
     this.#active++;
@@ -11303,16 +11688,16 @@ class DataReader {
       const record = await this.#storage.readRecord(id);
       this.#signal?.throwIfAborted();
       if (this.#closed) {
-        throw contractError('Contract reader closed', 'ECLOSED');
+        throw codedError('ECLOSED', 'Contract reader closed');
       }
       await checkContractRead(this.#access, record, id);
       if (this.#closed) {
-        throw contractError('Contract reader closed', 'ECLOSED');
+        throw codedError('ECLOSED', 'Contract reader closed');
       }
       const revision = record?.revision ?? null;
       const previous = this.#reads.get(id);
       if (previous !== undefined && previous !== revision) {
-        throw contractError('Record changed during reading', 'ECONFLICT');
+        throw codedError('ECONFLICT', 'Record changed during reading');
       }
       this.#reads.set(id, revision);
       return record;
@@ -11342,7 +11727,7 @@ class SmartContract {
 
   constructor(token, hash, definition, procedure, storage, access) {
     if (token !== CONTRACT_INTERNAL) {
-      throw contractError('Verified definition required', 'EUNTRUSTED');
+      throw codedError('EUNTRUSTED', 'Verified definition required');
     }
     this.#storage = storage;
     this.#access = access;
@@ -11442,16 +11827,16 @@ class SmartContract {
       record.entity === CONTRACT_ENTITY && record.strategy === 'immutable';
     const isObject = typeof data === 'object' && data !== null;
     if (!isRecord || !isObject || data.type !== CONTRACT_TYPE) {
-      throw contractError('Not a smart contract record', 'EINVALID');
+      throw codedError('EINVALID', 'Not a smart contract record');
     }
     const { name, version, source } = data;
     if (typeof source !== 'string') {
-      throw contractError('Invalid contract source', 'EINVALID');
+      throw codedError('EINVALID', 'Invalid contract source');
     }
     checkDefinition(name, version);
     const actual = await digest(CONTRACT_DOMAIN, data);
     if (actual !== hash) {
-      throw contractError('Contract definition hash mismatch', 'EINVALID');
+      throw codedError('EINVALID', 'Contract definition hash mismatch');
     }
     return data;
   }
@@ -11460,14 +11845,14 @@ class SmartContract {
     const registered =
       CONTRACT_LOCAL.get(storage)?.get(hash) ?? CONTRACT_REGISTRY.get(hash);
     if (registered) return registered;
-    if (!loader) throw contractError('Contract is not trusted', 'EUNTRUSTED');
+    if (!loader) throw codedError('EUNTRUSTED', 'Contract is not trusted');
     const procedure = await loader(copyJson(definition), hash);
     if (typeof procedure !== 'function') {
-      throw contractError('Contract loader returned no function', 'EUNTRUSTED');
+      throw codedError('EUNTRUSTED', 'Contract loader returned no function');
     }
     const loaded = await defineContract(procedure, definition);
     if (loaded.hash !== hash) {
-      throw contractError('Loaded contract source differs', 'EUNTRUSTED');
+      throw codedError('EUNTRUSTED', 'Loaded contract source differs');
     }
     return procedure;
   }
@@ -11476,7 +11861,7 @@ class SmartContract {
     if (!isDigest(hash)) throw new TypeError(`Invalid contract hash: ${hash}`);
     const record = await storage.readRecord(uuidFromDigest(hash));
     if (!record) {
-      throw contractError(`Contract not found: ${hash}`, 'ENOTFOUND');
+      throw codedError('ENOTFOUND', `Contract not found: ${hash}`);
     }
     await checkContractRead(options.access, record, record.id);
     const definition = await SmartContract.#verify(record, hash);
@@ -11510,7 +11895,7 @@ class SmartContract {
     const { target, input = null, signal = null } = options;
     if (!isUuid(target)) throw new TypeError('Invalid target id');
     if (storage !== this.#storage) {
-      throw contractError('Different contract store', 'EUNTRUSTED');
+      throw codedError('EUNTRUSTED', 'Different contract store');
     }
     checkSize(input, 'input');
     const invocation = createUuid();
@@ -11524,7 +11909,7 @@ class SmartContract {
       if (options.expected !== undefined) {
         const pair = reader.observed.find(([id]) => id === target);
         if (options.expected !== pair?.[1]) {
-          throw contractError('Target revision changed', 'ECONFLICT');
+          throw codedError('ECONFLICT', 'Target revision changed');
         }
       }
       const entity = options.entity ?? current;
@@ -11532,7 +11917,7 @@ class SmartContract {
       const context = { target, invocation, signal };
       const result = await this.#run(reader, copyJson(input), context);
       if (!reader.close()) {
-        throw contractError('Pending contract reads', 'EBUSY');
+        throw codedError('EBUSY', 'Pending contract reads');
       }
       const observed = reader.observed;
       const digested = await digest('gs:record:1', result);
@@ -11579,10 +11964,10 @@ const remoteContract = async (
     !isDigest(request.contract) ||
     !isUuid(request.target)
   ) {
-    throw contractError('Invalid contract request', 'EPROTOCOL');
+    throw codedError('EPROTOCOL', 'Invalid contract request');
   }
   if (invoke && request.expected !== undefined && !isDigest(request.expected)) {
-    throw contractError('Invalid expected revision', 'EPROTOCOL');
+    throw codedError('EPROTOCOL', 'Invalid expected revision');
   }
   if (
     !invoke &&
@@ -11590,7 +11975,7 @@ const remoteContract = async (
       !isDigest(request.block) ||
       !isDigest(request.revision))
   ) {
-    throw contractError('Invalid invocation identity', 'EPROTOCOL');
+    throw codedError('EPROTOCOL', 'Invalid invocation identity');
   }
   const { target, contract } = request;
   const allow = async (meta) => {
@@ -11604,7 +11989,7 @@ const remoteContract = async (
     };
     const accepted = await authorize(subject, context, access);
     if (accepted !== true) {
-      throw contractError('Contract access denied', 'EACCESS');
+      throw codedError('EACCESS', 'Contract access denied');
     }
     access.signal.throwIfAborted();
   };
@@ -11633,7 +12018,7 @@ const remoteContract = async (
       ? await scoped.canRead(record, record.data)
       : false;
     if (!permitted) {
-      throw contractError('Contract access denied', 'EACCESS');
+      throw codedError('EACCESS', 'Contract access denied');
     }
     await allow(record);
     return record;
@@ -11659,15 +12044,15 @@ const remoteContract = async (
     };
   }
   if (record.revision !== request.revision && !access.allowHistory(record)) {
-    throw contractError('Historical evidence denied', 'EACCESS');
+    throw codedError('EACCESS', 'Historical evidence denied');
   }
   const receipt = await storage.checkpoints?.invocation(request);
   if (!receipt) {
-    throw contractError('Invocation evidence unavailable', 'EUNTRUSTED');
+    throw codedError('EUNTRUSTED', 'Invocation evidence unavailable');
   }
   const final = await readable();
   if (final.revision !== request.revision && !access.allowHistory(final)) {
-    throw contractError('Historical evidence denied', 'EACCESS');
+    throw codedError('EACCESS', 'Historical evidence denied');
   }
   checkSize(receipt, 'evidence');
   return receipt;
@@ -11679,11 +12064,7 @@ const SELECTORS = ['scope', 'entity', 'namespace', 'prefix'];
 const RIGHTS = ['read', 'write', 'delete', 'sync'];
 const RULE_KEYS = SELECTORS.concat(RIGHTS, ['ids', 'fields']);
 
-const accessDenied = () => {
-  const error = new Error('Globalstorage access denied');
-  error.code = 'EACCESS';
-  return error;
-};
+const accessDenied = () => codedError('EACCESS', 'Globalstorage access denied');
 
 const isGrantValue = (value) => {
   if (value === null) return true;
@@ -11947,11 +12328,6 @@ class Permissions {
   }
 }
 
-const fullAccess = () => {
-  const rule = { read: true, write: true, delete: true, sync: true };
-  return Permissions.local([rule]);
-};
-
 // record-auth.js
 
 const RECORD_SIGNATURE = 'gs:record-signature:1';
@@ -12105,13 +12481,6 @@ const untilAborted = (promise, signal) => {
 };
 
 const SYNC_STORAGE = Symbol('storage synchronization');
-const SYNC_STATES = ['detached', 'attaching', 'active', 'suspended', 'closing'];
-
-const syncError = (code, message) => {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-};
 
 const pageSize = (limit) => {
   if (limit === undefined) return PAGE_LIMIT;
@@ -12158,7 +12527,7 @@ const localBinaryRef = (remote, value) => {
     local.digest !== remote.digest ||
     (remote.size !== undefined && local.size !== remote.size)
   ) {
-    throw syncError('EPROTOCOL', 'Local and remote binary identities differ');
+    throw codedError('EPROTOCOL', 'Local and remote binary identities differ');
   }
   return local;
 };
@@ -12243,6 +12612,15 @@ const readSealed = async (binary, ref, offset, length) => {
 };
 
 // Private exchanges authenticate every payload with its direction and context
+const rangeContext = (unit, direction, ref, offset, length) => [
+  unit,
+  direction,
+  ref.namespace,
+  ref.digest,
+  offset,
+  length,
+];
+
 const encodeMessage = async (key, context, value) => {
   if (!key) return value;
   const frame = await sealJson(key, value, context);
@@ -12252,7 +12630,7 @@ const encodeMessage = async (key, context, value) => {
 const decodeMessage = async (key, context, payload) => {
   if (!key) return payload;
   if (typeof payload !== 'string') {
-    throw syncError('ECIPHER', 'Expected cipher');
+    throw codedError('ECIPHER', 'Expected cipher');
   }
   return openJson(key, cryptoFromBase64Url(payload), context);
 };
@@ -12292,13 +12670,13 @@ const receiveBytes = async (readable, length, signal) => {
     for await (const chunk of readable) {
       signal?.throwIfAborted();
       if (chunk.byteLength > length - position) {
-        throw syncError('EPROTOCOL', 'Transfer exceeded declared length');
+        throw codedError('EPROTOCOL', 'Transfer exceeded declared length');
       }
       output.set(chunk, position);
       position += chunk.byteLength;
     }
     if (position !== length) {
-      throw syncError('EPROTOCOL', 'Transfer ended early');
+      throw codedError('EPROTOCOL', 'Transfer ended early');
     }
     return output;
   } catch (error) {
@@ -12366,22 +12744,18 @@ const readableData = async (internals, envelope, access) => {
   return internals.materialize(envelope);
 };
 
+// Shared, and resolvable when the reader needs a value
+const isExportable = (internals, meta, access) => {
+  if (meta.sync === 'local') return false;
+  if (internals.entities.get(meta.entity)?.sync === 'local') return false;
+  const isConflicted = meta.strategy === 'versioned' && meta.heads.length > 1;
+  return !(access.needsData && isConflicted);
+};
+
 const canRead = async (internals, envelope, access) => {
   if (!envelope) return false;
   const { meta } = envelope;
-  if (
-    meta.sync === 'local' ||
-    internals.entities.get(meta.entity)?.sync === 'local'
-  ) {
-    return false;
-  }
-  if (
-    access.needsData &&
-    meta.strategy === 'versioned' &&
-    meta.heads.length > 1
-  ) {
-    return false;
-  }
+  if (!isExportable(internals, meta, access)) return false;
   const data = await readableData(internals, envelope, access);
   return access.canRead(meta, data);
 };
@@ -12416,7 +12790,7 @@ const revisionPage = async (storage, meta, access, cursor, known) => {
     walks.delete(cursor);
   } else {
     if (known && !validHeads(known)) {
-      throw syncError('EPROTOCOL', 'Invalid known heads');
+      throw codedError('EPROTOCOL', 'Invalid known heads');
     }
     walk = {
       id: meta.id,
@@ -12444,13 +12818,13 @@ const revisionPage = async (storage, meta, access, cursor, known) => {
     const node = await records.readNode(meta.id, hash, meta);
     if (!node) {
       if (!cut || !walk.boundaries.has(hash)) {
-        throw syncError('EPROTOCOL', 'Missing advertised revision');
+        throw codedError('EPROTOCOL', 'Missing advertised revision');
       }
       continue;
     }
     if (!output) {
       if (walk.visited.size >= MAX_WALK_NODES) {
-        throw syncError('ELIMIT', 'Revision transfer traversal limit');
+        throw codedError('ELIMIT', 'Revision transfer traversal limit');
       }
       walk.visited.add(hash);
       walk.stack.push({ hash, output: true });
@@ -12464,7 +12838,7 @@ const revisionPage = async (storage, meta, access, cursor, known) => {
     }
     const size = JSON.stringify(node).length * 2;
     if (size > PAGE_BUDGET) {
-      throw syncError('ELIMIT', 'Revision node exceeds page budget');
+      throw codedError('ELIMIT', 'Revision node exceeds page budget');
     }
     if (nodes.length && bytes + size > PAGE_BUDGET) {
       walk.stack.push(frame);
@@ -12528,7 +12902,7 @@ const exportRecord = async (
   if (!access.allowHistory(meta)) throw accessDenied();
   if (negotiate && !walk && known?.id !== meta.id) return { need: meta.id };
   const shared = known?.id === meta.id ? known.heads : [];
-  if (!validHeads(shared)) throw syncError('EPROTOCOL', 'Invalid known heads');
+  if (!validHeads(shared)) throw codedError('EPROTOCOL', 'Invalid known heads');
   if (meta.heads.every((hash) => shared.includes(hash))) return null;
   const ancestry = await revisionPage(storage, meta, access, walk, shared);
   const { next, ...data } = ancestry;
@@ -12595,7 +12969,7 @@ const snapshotPage = (storage, cursor, options) => {
         !isUuid(horizon?.epoch) ||
         !Number.isSafeInteger(horizon.seq)
       ) {
-        throw syncError('EPROTOCOL', 'Invalid inventory cursor');
+        throw codedError('EPROTOCOL', 'Invalid inventory cursor');
       }
       for await (const meta of internals.records.scan(scan)) {
         const accepted = await take(meta, null, { scan: meta.id, horizon });
@@ -12635,8 +13009,41 @@ const snapshotPage = (storage, cursor, options) => {
   });
 };
 
-// Inventory and revision cursors can pass over UUIDs outside the grant.
-const filteredScans = new WeakMap();
+// Inventory and revision cursors can pass over UUIDs outside the grant,
+// so they leave this replica sealed. A sealed cursor survives reconnects
+// and is bound to its selection; after a restart the scan starts over.
+const cursorKeys = new WeakMap();
+
+const cursorKey = (storage) => {
+  let key = cursorKeys.get(storage);
+  if (!key) {
+    key = generateKeys('data').then(({ secretKey }) => secretKey);
+    cursorKeys.set(storage, key);
+  }
+  return key;
+};
+
+const cursorContext = (selection) => ['export-cursor', selection ?? {}];
+
+const sealCursor = async (storage, cursor, selection) => {
+  const key = await cursorKey(storage);
+  const frame = await sealJson(key, copyJson(cursor), cursorContext(selection));
+  return { continuation: cryptoBase64Url(frame) };
+};
+
+const openCursor = async (storage, cursor, selection) => {
+  if (!cursor || !Object.hasOwn(cursor, 'continuation')) return cursor;
+  if (typeof cursor.continuation !== 'string') {
+    throw codedError('EPROTOCOL', 'Invalid continuation');
+  }
+  const key = await cursorKey(storage);
+  try {
+    const frame = cryptoFromBase64Url(cursor.continuation);
+    return await openJson(key, frame, cursorContext(selection));
+  } catch {
+    return null;
+  }
+};
 
 const filteredPage = async (storage, start, options) => {
   const { access } = options;
@@ -12673,7 +13080,7 @@ const filteredPage = async (storage, start, options) => {
   await internal.observe(() => {
     access.signal.throwIfAborted();
     if (generation !== internal.sequence()) {
-      throw syncError('ECONFLICT', 'Permissions require a fresh export');
+      throw codedError('ECONFLICT', 'Permissions require a fresh export');
     }
   });
   page.records = records;
@@ -12683,21 +13090,14 @@ const filteredPage = async (storage, start, options) => {
 const exportPage = async (storage, cursor, options) => {
   const access = options.access;
   if (!access) throw accessDenied();
-  let scans = filteredScans.get(access.signal);
-  if (!scans) {
-    scans = new Map();
-    filteredScans.set(access.signal, scans);
-  }
-  const start = cursor?.continuation ? scans.get(cursor.continuation) : cursor;
+  const { selection } = options;
+  const start = await openCursor(storage, cursor, selection);
   const page =
     access.hasReadFilter === false
       ? await snapshotPage(storage, start, options)
       : await filteredPage(storage, start, options);
   if (page.cursor?.scan || page.cursor?.record) {
-    const continuation = crypto.randomUUID();
-    if (scans.size >= MAX_WALKS) scans.delete(scans.keys().next().value);
-    scans.set(continuation, page.cursor);
-    page.cursor = { continuation };
+    page.cursor = await sealCursor(storage, page.cursor, selection);
   }
   return page;
 };
@@ -12706,21 +13106,8 @@ const currentRead = async (storage, id, revision, access) => {
   const internal = storage[SYNC_STORAGE];
   const snapshot = await internal.observe(async () => {
     const row = await internal.records.read(id);
-    if (
-      !row ||
-      row.meta.sync === 'local' ||
-      internal.entities.get(row.meta.entity)?.sync === 'local'
-    ) {
-      return null;
-    }
+    if (!row || !isExportable(internal, row.meta, access)) return null;
     if (revision && row.meta.revision !== revision) return null;
-    if (
-      access.needsData &&
-      row.meta.strategy === 'versioned' &&
-      row.meta.heads.length > 1
-    ) {
-      return null;
-    }
     const data = await readableData(internal, row, access);
     return {
       generation: internal.sequence(),
@@ -12737,7 +13124,7 @@ const currentRead = async (storage, id, revision, access) => {
 };
 
 const knownRevisionHeads = async (storage, id, access) => {
-  if (!isUuid(id)) throw syncError('EPROTOCOL', 'Invalid revision record');
+  if (!isUuid(id)) throw codedError('EPROTOCOL', 'Invalid revision record');
   const internals = storage[SYNC_STORAGE];
   const generation = await internals.observe(internals.sequence);
   const allowed = await currentRead(storage, id, null, access);
@@ -12769,7 +13156,7 @@ const checkIncoming = (storage, message, before) => {
   const entity = storage.entity(message.entity);
   const isIdentity = isUuid(message.id) && typeof message.scope === 'string';
   if (!isIdentity || entity.strategy !== message.strategy) {
-    throw syncError('EPROTOCOL', 'Unexpected record identity or strategy');
+    throw codedError('EPROTOCOL', 'Unexpected record identity or strategy');
   }
   if (entity.sync === 'local') throw accessDenied();
   if (
@@ -12778,14 +13165,14 @@ const checkIncoming = (storage, message, before) => {
       message.heads.length ||
       (entity.strategy === 'immutable' && message.deleted))
   ) {
-    throw syncError('EPROTOCOL', 'Invalid record header');
+    throw codedError('EPROTOCOL', 'Invalid record header');
   }
   if (
     message.schema !== entity.version ||
     !isDigest(message.revision) ||
     typeof message.deleted !== 'boolean'
   ) {
-    throw syncError('EPROTOCOL', 'Invalid schema or revision');
+    throw codedError('EPROTOCOL', 'Invalid schema or revision');
   }
   const kinds = {
     mutable: 'state',
@@ -12802,13 +13189,13 @@ const checkIncoming = (storage, message, before) => {
       entity.sign !== 'required'
     )
   ) {
-    throw syncError('EPROTOCOL', 'Wrong record message');
+    throw codedError('EPROTOCOL', 'Wrong record message');
   }
   if (!before) return entity;
   const { meta } = before;
   if (meta.sync === 'local') throw accessDenied();
   const isSame = meta.entity === message.entity && meta.scope === message.scope;
-  if (!isSame) throw syncError('EPROTOCOL', 'Record identity conflicts');
+  if (!isSame) throw codedError('EPROTOCOL', 'Record identity conflicts');
   return entity;
 };
 
@@ -12833,14 +13220,13 @@ const receivedPlan = (
 };
 
 const receiveMutable = async (internals, entity, message, before, access) => {
-  if (!isDelta(message.state)) throw syncError('EPROTOCOL', 'Invalid delta');
-  const state = before?.state ?? { life: {}, fields: {} };
+  if (!isDelta(message.state)) throw codedError('EPROTOCOL', 'Invalid delta');
+  const state = before?.state ?? emptyMutable();
   const next = merge(state, message.state);
 
-  const wasPresent = materialize(state.life ?? {}).present === true;
-  const isPresent = materialize(next.life ?? {}).present === true;
-  const previous = wasPresent ? materialize(state.fields ?? {}) : null;
-  const data = isPresent ? materialize(next.fields ?? {}) : null;
+  const previous = isPresent(state) ? materialize(state.fields ?? {}) : null;
+  const isLive = isPresent(next);
+  const data = isLive ? materialize(next.fields ?? {}) : null;
   const identity = {
     id: message.id,
     entity: entity.name,
@@ -12848,12 +13234,12 @@ const receiveMutable = async (internals, entity, message, before, access) => {
   };
   // Authorize the joined result and the state it replaces, not the fragment
   if (previous !== null) access.assert('write', identity, previous);
-  if (!isPresent) access.assert('delete', identity, previous);
+  if (!isLive) access.assert('delete', identity, previous);
   if (data !== null) {
     internals.checkData(entity, data, previous);
     access.assert('write', identity, data);
   }
-  await access.validate({ ...message, deleted: !isPresent }, data, previous);
+  await access.validate({ ...message, deleted: !isLive }, data, previous);
   if (
     next === state &&
     before?.meta.schema === entity.version &&
@@ -12868,7 +13254,7 @@ const receiveMutable = async (internals, entity, message, before, access) => {
     message,
     before,
     next,
-    !isPresent,
+    !isLive,
     access,
   );
   const delta = diff(state, next);
@@ -12882,7 +13268,7 @@ const receiveImmutable = async (internals, entity, message, before, access) => {
   await access.validate(message, value, before?.state ?? null);
   if (before) {
     if (canonical(before.state) !== canonical(value)) {
-      throw syncError('ECONFLICT', 'Immutable record differs');
+      throw codedError('ECONFLICT', 'Immutable record differs');
     }
     if (
       before.meta.schema === entity.version &&
@@ -12948,17 +13334,16 @@ const receiveRevisions = async (internals, entity, message, before, access) => {
     scope: message.scope,
   };
   const { nodes, boundaries = [], heads: advertised } = message;
-  const validHashes = (list) => Array.isArray(list) && list.every(isDigest);
   if (
     !Array.isArray(nodes) ||
     nodes.length > NODE_PAGE ||
     !validHeads(advertised) ||
     !advertised.length ||
-    !validHashes(boundaries) ||
+    !isDigestList(boundaries) ||
     boundaries.length > MAX_WALK_NODES ||
     typeof message.more !== 'boolean'
   ) {
-    throw syncError('EPROTOCOL', 'Invalid revision page');
+    throw codedError('EPROTOCOL', 'Invalid revision page');
   }
   if (!access.allowHistory(identity)) throw accessDenied();
   access.assert('write', identity);
@@ -12968,11 +13353,11 @@ const receiveRevisions = async (internals, entity, message, before, access) => {
   const cuts = new Set(boundaries);
   for (const pair of nodes) {
     if (!Array.isArray(pair) || pair.length !== 2) {
-      throw syncError('EPROTOCOL', 'Invalid revision entry');
+      throw codedError('EPROTOCOL', 'Invalid revision entry');
     }
     const [hash, node] = pair;
     if (JSON.stringify(node).length * 2 > PAGE_BUDGET) {
-      throw syncError('ELIMIT', 'Revision node exceeds page budget');
+      throw codedError('ELIMIT', 'Revision node exceeds page budget');
     }
     await validateNode(hash, node, identity);
     if (
@@ -12980,7 +13365,7 @@ const receiveRevisions = async (internals, entity, message, before, access) => {
       node.schema < 1 ||
       (advertised.includes(hash) && node.schema !== entity.version)
     ) {
-      throw syncError('ESCHEMA', 'Unexpected revision schema');
+      throw codedError('ESCHEMA', 'Unexpected revision schema');
     }
     const exists = await load(hash);
     const state = await reconstruct(
@@ -12988,7 +13373,7 @@ const receiveRevisions = async (internals, entity, message, before, access) => {
       (id) => (id === hash ? node : load(id)),
       revisionConfig,
     );
-    if (!state) throw syncError('EPROTOCOL', 'Missing revision base');
+    if (!state) throw codedError('EPROTOCOL', 'Missing revision base');
     if (!state.present) {
       access.assert('delete', identity);
     } else if (node.schema === entity.version) {
@@ -13003,7 +13388,7 @@ const receiveRevisions = async (internals, entity, message, before, access) => {
     if (!exists) await records.writeNode(message.id, hash, node, identity);
     walk.sent.add(hash);
     if (walk.sent.size > MAX_WALK_NODES) {
-      throw syncError('ELIMIT', 'Revision transfer traversal limit');
+      throw codedError('ELIMIT', 'Revision transfer traversal limit');
     }
     if (hash === walk.tip) continue;
     const [parent] = node.parents;
@@ -13034,12 +13419,12 @@ const receiveRevisions = async (internals, entity, message, before, access) => {
     );
     for (const hash of walk.sent) {
       if (!links.has(hash)) {
-        throw syncError('EPROTOCOL', 'Unreachable revision in transfer');
+        throw codedError('EPROTOCOL', 'Unreachable revision in transfer');
       }
     }
     const graph = describeGraph(links, retained);
     if (graph.incomplete || !advertised.every((hash) => links.has(hash))) {
-      throw syncError('EPROTOCOL', 'Incomplete advertised revision ancestry');
+      throw codedError('EPROTOCOL', 'Incomplete advertised revision ancestry');
     }
     const allowedCuts = new Set();
     for (const node of links.values()) {
@@ -13048,7 +13433,7 @@ const receiveRevisions = async (internals, entity, message, before, access) => {
       }
     }
     if (boundaries.some((hash) => !allowedCuts.has(hash))) {
-      throw syncError('EPROTOCOL', 'Unrelated compaction boundary');
+      throw codedError('EPROTOCOL', 'Unrelated compaction boundary');
     }
     heads = graph.heads;
   } else if (boundaries.length) {
@@ -13058,7 +13443,7 @@ const receiveRevisions = async (internals, entity, message, before, access) => {
         (hash) => hash !== walk.cut && !oldBoundaries.includes(hash),
       )
     ) {
-      throw syncError('EPROTOCOL', 'Unrelated compaction boundary');
+      throw codedError('EPROTOCOL', 'Unrelated compaction boundary');
     }
   }
   if (
@@ -13136,7 +13521,7 @@ const receiveWith = async (storage, internals, message, access, signal) => {
       ? message.revision
       : await logicalRevision(message, message.state);
   if (revision !== message.revision) {
-    throw syncError('EPROTOCOL', 'Record revision mismatch');
+    throw codedError('EPROTOCOL', 'Record revision mismatch');
   }
   signal?.throwIfAborted();
   const grant = {
@@ -13173,7 +13558,7 @@ const receiveWith = async (storage, internals, message, access, signal) => {
       }
     }
   }
-  throw syncError('EPROTOCOL', 'Unknown record message');
+  throw codedError('EPROTOCOL', 'Unknown record message');
 };
 
 // Application validators run outside the record owner. Immutable-node staging
@@ -13239,7 +13624,7 @@ const prepareImport = async (storage, message, access, signal) => {
   };
   const history = message.kind === 'revisions';
   if (history && validatingWalks.has(access.signal)) {
-    throw syncError('ECONFLICT', 'Concurrent revision import');
+    throw codedError('ECONFLICT', 'Concurrent revision import');
   }
   if (history) validatingWalks.add(access.signal);
   try {
@@ -13268,7 +13653,7 @@ const receiveRecord = async (storage, message, access, signal) => {
       if (error !== staleImport) throw error;
     }
   }
-  throw syncError('ECONFLICT', 'Permissions changed throughout import');
+  throw codedError('ECONFLICT', 'Permissions changed throughout import');
 };
 
 const importPage = async (storage, records, options) => {
@@ -13277,7 +13662,7 @@ const importPage = async (storage, records, options) => {
   const selection = checkSelection(options.selection);
   const signal = combinedSignal(access.signal, options.signal);
   if (!Array.isArray(records) || records.length > PAGE_LIMIT) {
-    throw syncError('ELIMIT', 'Invalid record page');
+    throw codedError('ELIMIT', 'Invalid record page');
   }
   for (const record of records) {
     signal.throwIfAborted();
@@ -13353,14 +13738,6 @@ const registerStorage = (host, storage, options = {}) => {
     }
   };
   const binary = storage.binary;
-  const rangeContext = (direction, ref, offset, length) => [
-    unit,
-    direction,
-    ref.namespace,
-    ref.digest,
-    offset,
-    length,
-  ];
 
   const contractRoutes = {};
   if (typeof options.authorizeContract === 'function') {
@@ -13385,7 +13762,7 @@ const registerStorage = (host, storage, options = {}) => {
           return encodeMessage(access.cipher, [...tag, 'reply'], result);
         } catch (error) {
           const code = REMOTE_STATUS[error.code] ? error.code : 'ECONTRACT';
-          throw syncError(code, 'Contract request did not complete');
+          throw codedError(code, 'Contract request did not complete');
         }
       });
     }
@@ -13404,7 +13781,7 @@ const registerStorage = (host, storage, options = {}) => {
       const ref = binaryReferenceOf(reference);
       await access.binary('write', ref);
       if (manifest?.digest !== ref.digest || manifest.size !== ref.size) {
-        throw syncError('EPROTOCOL', 'Manifest does not match reference');
+        throw codedError('EPROTOCOL', 'Manifest does not match reference');
       }
       if (await binary.has(ref)) return [];
       return withTransfer(binary, ref, manifest, async (draft) => {
@@ -13418,7 +13795,7 @@ const registerStorage = (host, storage, options = {}) => {
       await access.binary('read', ref);
       const bytes = await readSealed(binary, ref, offset, length);
       await access.binary('read', ref);
-      const context2 = rangeContext('download', ref, offset, length);
+      const context2 = rangeContext(unit, 'download', ref, offset, length);
       const payload = access.cipher
         ? await sealBytes(access.cipher, bytes, context2)
         : bytes;
@@ -13436,17 +13813,17 @@ const registerStorage = (host, storage, options = {}) => {
       const { offset, length } = transferRangeOf(args.offset, args.length);
       await access.binary('write', ref);
       const size = args.size ?? length;
-      if (size !== length + (access.cipher ? 29 : 0)) {
-        throw syncError('EPROTOCOL', 'Invalid packet length');
+      if (size !== length + (access.cipher ? CRYPTO_FRAME_OVERHEAD : 0)) {
+        throw codedError('EPROTOCOL', 'Invalid packet length');
       }
       const readable = streamsOf(context).getStream(args.streamId);
       const packet = await receiveBytes(readable, size, access.signal);
-      const context2 = rangeContext('upload', ref, offset, length);
+      const context2 = rangeContext(unit, 'upload', ref, offset, length);
       const bytes = access.cipher
         ? await openBytes(access.cipher, packet, context2)
         : packet;
       if (bytes.byteLength !== length) {
-        throw syncError('EPROTOCOL', 'Range size');
+        throw codedError('EPROTOCOL', 'Range size');
       }
       await access.binary('write', ref);
       const signal = access.signal;
@@ -13557,7 +13934,7 @@ const registerStorage = (host, storage, options = {}) => {
       }),
       anchor: route(async ({ commitment, evidence }, context, access) => {
         const points = storage.checkpoints;
-        if (!points) throw syncError('ENOANCHOR', 'Anchoring is off');
+        if (!points) throw codedError('ENOANCHOR', 'Anchoring is off');
         access.assert('write', { id: '', entity: 'anchor', scope: 'audit' });
         const issuer = await options.resolveCheckpointKey?.(
           commitment,
@@ -13616,17 +13993,28 @@ class SyncSession {
   #onLocal = null;
   #onRemote = null;
   #onClose = null;
+  #onClosed = null;
   #timer = null;
   #isDirty = false;
   status = 'attaching';
   reason = '';
 
-  constructor(storage, connection, options) {
+  constructor(storage, connection, options, onClosed = null) {
     this.#storage = storage;
     this.#connection = connection;
     this.#options = options;
+    this.#onClosed = onClosed;
     this.#selection = checkSelection(structuredClone(options.selection ?? {}));
     if (!options.access?.assert || !options.access.signal) throw accessDenied();
+    if (
+      options.verifyAnchor &&
+      !options.compareAnchor &&
+      !options.checkpointKey
+    ) {
+      throw new TypeError(
+        'verifyAnchor requires compareAnchor or checkpointKey',
+      );
+    }
     this.#signal = combinedSignal(
       this.#controller.signal,
       options.access.signal,
@@ -13673,7 +14061,7 @@ class SyncSession {
     if (!this.#connection.api?.[unit]) await this.#connection.load(unit);
     this.#remote = this.#connection.api[unit];
     if (!this.#remote) {
-      throw syncError('EPROTOCOL', `Remote has no ${unit} unit`);
+      throw codedError('EPROTOCOL', `Remote has no ${unit} unit`);
     }
   }
 
@@ -13681,7 +14069,7 @@ class SyncSession {
     await this.#bindUnit();
     this.signal.throwIfAborted();
     this.#onClose = () =>
-      this.#controller.abort(syncError('EDETACHED', 'Connection closed'));
+      this.#controller.abort(codedError('EDETACHED', 'Connection closed'));
     this.#connection.on?.('close', this.#onClose);
     this.status = 'active';
   }
@@ -13710,7 +14098,7 @@ class SyncSession {
       !Number.isSafeInteger(boundary.seq) ||
       boundary.seq < 0
     ) {
-      throw syncError('EPROTOCOL', 'Invalid remote boundary');
+      throw codedError('EPROTOCOL', 'Invalid remote boundary');
     }
     const verify = this.#options.verify;
     const isVerified = verify ? await verify(boundary) : true;
@@ -13736,6 +14124,8 @@ class SyncSession {
               evidence,
             })
         : null);
+    // An anchor is kept only when later anchors can be compared with it
+    if (boundary.anchor && !compare) return 'unverified';
     if (boundary.anchor && (!state.anchor || this.#options.verifyAnchor)) {
       const trusted = await this.#options.verifyAnchor?.(boundary.anchor);
       if (!trusted) return 'unverified';
@@ -13775,7 +14165,7 @@ class SyncSession {
     this.status = 'suspended';
     this.reason = reason;
     this.#controller.abort(
-      syncError('ESUSPENDED', `Synchronization ${reason}`),
+      codedError('ESUSPENDED', `Synchronization ${reason}`),
     );
     return this;
   }
@@ -13873,6 +14263,7 @@ class SyncSession {
         : null;
       this.#state.pull = page.cursor;
       if (!page.more) return;
+      await this.#saveState(this.signal);
     } while (!this.signal.aborted);
     this.signal.throwIfAborted();
   }
@@ -13901,7 +14292,7 @@ class SyncSession {
           ack.seq < remote.seq ||
           ack.epoch !== remote.epoch
         ) {
-          throw syncError('EPROTOCOL', 'Remote publication boundary changed');
+          throw codedError('EPROTOCOL', 'Remote publication boundary changed');
         }
         this.#state.remote = ack;
       }
@@ -13916,6 +14307,7 @@ class SyncSession {
         : null;
       this.#state.push = page.cursor;
       if (!page.more) return;
+      await this.#saveState(this.signal);
     } while (!this.signal.aborted);
     this.signal.throwIfAborted();
   }
@@ -13944,7 +14336,7 @@ class SyncSession {
 
   async #contractCall(method, request) {
     if (this.status !== 'active') {
-      throw syncError('EDETACHED', 'Inactive uplink');
+      throw codedError('EDETACHED', 'Inactive uplink');
     }
     if (typeof this.#remote?.[method] !== 'function') throw accessDenied();
     const { unit = SYNC_UNIT, token, key, access } = this.#options;
@@ -13972,7 +14364,7 @@ class SyncSession {
   async #submitAnchor(issuer) {
     const storage = this.#storage;
     const points = storage.checkpoints;
-    if (!points) throw syncError('ENOANCHOR', 'Anchoring is off');
+    if (!points) throw codedError('ENOANCHOR', 'Anchoring is off');
     await storage.seal();
     const peer = this.#options.peer ?? this.#connection.url;
     const publicBytes = await crypto.subtle.exportKey('spki', issuer.publicKey);
@@ -14005,7 +14397,7 @@ class SyncSession {
       const result = await this.#call('anchor', { commitment, evidence });
       const hash = await hashCheckpoint(commitment);
       if (result?.accepted !== true || result.hash !== hash) {
-        throw syncError('EPROTOCOL', 'Unexpected checkpoint acceptance');
+        throw codedError('EPROTOCOL', 'Unexpected checkpoint acceptance');
       }
       if (result.proof === null) return result;
       const proof = result.proof;
@@ -14018,7 +14410,7 @@ class SyncSession {
         ? await verifyReceipt(commitment, proof, top, resolve)
         : false;
       if (!included) {
-        throw syncError('EPROTOCOL', 'Invalid checkpoint inclusion receipt');
+        throw codedError('EPROTOCOL', 'Invalid checkpoint inclusion receipt');
       }
       const first = proof.steps[0].checkpoint;
       if (
@@ -14026,13 +14418,13 @@ class SyncSession {
         first.end !== result.period?.end ||
         first.level !== result.period?.level
       ) {
-        throw syncError('EPROTOCOL', 'Checkpoint receipt period mismatch');
+        throw codedError('EPROTOCOL', 'Checkpoint receipt period mismatch');
       }
       const slot = `${first.level}-${first.start}.json`;
       const anchored = await hashCheckpoint(first);
       const known = await files.read(`${folder}/roots`, slot);
       if (known && known !== anchored) {
-        throw syncError('EPROTOCOL', 'Conflicting parent epoch');
+        throw codedError('EPROTOCOL', 'Conflicting parent epoch');
       }
       signal.throwIfAborted();
       if (!known) {
@@ -14103,7 +14495,7 @@ class SyncSession {
       manifest.digest !== ref.digest ||
       (ref.size !== undefined && manifest.size !== ref.size)
     ) {
-      throw syncError('EPROTOCOL', 'Remote manifest mismatch');
+      throw codedError('EPROTOCOL', 'Remote manifest mismatch');
     }
     const download = async (draft) => {
       const missing = missingRanges(await draft.progress());
@@ -14157,7 +14549,7 @@ class SyncSession {
           range[1] - range[0] > manifest.chunkSize,
       )
     ) {
-      throw syncError('EPROTOCOL', 'Invalid requested binary ranges');
+      throw codedError('EPROTOCOL', 'Invalid requested binary ranges');
     }
     await mapConcurrent(parts, TRANSFER_CONCURRENCY, async (range) => {
       const length = range[1] - range[0];
@@ -14178,8 +14570,8 @@ class SyncSession {
     let packet;
     try {
       const response = await untilAborted(request, signal);
-      if (response.length !== length + (key ? 29 : 0)) {
-        throw syncError('EPROTOCOL', 'Invalid range length');
+      if (response.length !== length + (key ? CRYPTO_FRAME_OVERHEAD : 0)) {
+        throw codedError('EPROTOCOL', 'Invalid range length');
       }
       packet = await receiveBytes(readable, response.length, signal);
     } catch (error) {
@@ -14187,28 +14579,15 @@ class SyncSession {
       throw error;
     }
     if (!key) return packet;
-    const context = [
-      unit,
-      'download',
-      ref.namespace,
-      ref.digest,
-      offset,
-      length,
-    ];
+    const context = rangeContext(unit, 'download', ref, offset, length);
     return openBytes(key, packet, context);
   }
 
   async #writeRange(ref, offset, bytes, signal) {
     const unit = this.#options.unit ?? SYNC_UNIT;
     const key = this.#options.key ?? null;
-    const context = [
-      unit,
-      'upload',
-      ref.namespace,
-      ref.digest,
-      offset,
-      bytes.byteLength,
-    ];
+    const length = bytes.byteLength;
+    const context = rangeContext(unit, 'upload', ref, offset, length);
     const payload = key ? await sealBytes(key, bytes, context) : bytes;
     const stream = this.#connection.createStream(
       ref.digest,
@@ -14217,7 +14596,7 @@ class SyncSession {
     const params = {
       reference: ref,
       offset,
-      length: bytes.byteLength,
+      length,
       size: payload.byteLength,
       streamId: stream.id,
     };
@@ -14234,7 +14613,7 @@ class SyncSession {
 
   async #close() {
     this.status = 'closing';
-    this.#controller.abort(syncError('EDETACHED', 'Synchronization detached'));
+    this.#controller.abort(codedError('EDETACHED', 'Synchronization detached'));
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
     if (this.#onLocal) this.#storage.off('change', this.#onLocal);
@@ -14248,6 +14627,7 @@ class SyncSession {
     }
     await Promise.allSettled(closing);
     this.status = 'detached';
+    this.#onClosed?.(this);
   }
 
   async recover(options = {}) {
@@ -14257,7 +14637,7 @@ class SyncSession {
       !reasons.includes(this.reason) ||
       options.approve !== true
     ) {
-      throw syncError('ETRUST', 'Recovery needs approval');
+      throw codedError('ETRUST', 'Recovery needs approval');
     }
     if (['unverified', 'integrity'].includes(this.reason)) {
       const verified = options.anchor
@@ -14270,7 +14650,7 @@ class SyncSession {
     const signal = this.#options.access.signal;
     signal.throwIfAborted();
     if (this.status !== 'suspended' || this.#closed) {
-      throw syncError('EDETACHED', 'Recovery session changed');
+      throw codedError('EDETACHED', 'Recovery session changed');
     }
     const previous = this.#state.anchor;
     this.#state.anchor = options.anchor ?? null;
@@ -14307,7 +14687,7 @@ class Synchronization {
   // Exactly one uplink per replica; duplicate attach is rejected
   async attach(connection, options = {}) {
     if (this.#lease || this.#retiring) {
-      throw syncError('EATTACHED', 'Uplink already owned or retiring');
+      throw codedError('EATTACHED', 'Uplink already owned or retiring');
     }
     const session = new SyncSession(this.#storage, connection, options);
     const started = Promise.withResolvers();
@@ -14317,7 +14697,7 @@ class Synchronization {
     this.#lease = this.#storage[SYNC_STORAGE].files
       .tryLock('uplink', async (held) => {
         if (!held) {
-          throw syncError('EATTACHED', 'Another context owns the uplink');
+          throw codedError('EATTACHED', 'Another context owns the uplink');
         }
         try {
           await session.start();
@@ -14362,29 +14742,38 @@ class Synchronization {
 
   sync() {
     if (!this.#session || this.#session.status !== 'active') {
-      return Promise.reject(syncError('EDETACHED', 'No active uplink'));
+      return Promise.reject(codedError('EDETACHED', 'No active uplink'));
     }
     return this.#session.run();
   }
 
   async recover(options = {}) {
     const session = this.#session;
-    if (!session) throw syncError('EDETACHED', 'No uplink to recover');
+    if (!session) throw codedError('EDETACHED', 'No uplink to recover');
     await session.recover(options);
   }
 
-  // Direct authenticated peers are exchange transports, not extra uplinks
+  // Direct authenticated peers are exchange transports, not extra uplinks.
+  // A peer leaves the set when it closes; a lost connection closes it.
+  // A peer suspended for trust stays until it is recovered or closed.
   async exchange(connection, options = {}) {
-    const session = new SyncSession(this.#storage, connection, options);
+    let lost = null;
+    const forget = (peer) => {
+      this.#peers.delete(peer);
+      if (lost) connection.off?.('close', lost);
+    };
+    const session = new SyncSession(this.#storage, connection, options, forget);
+    lost = () => session.close();
     this.#peers.add(session);
     try {
       await session.start();
-      return session;
     } catch (error) {
-      this.#peers.delete(session);
       await session.close();
       throw error;
     }
+    connection.on?.('close', lost);
+    if (connection.active === false) await lost();
+    return session;
   }
 
   exportPage(cursor, options) {
@@ -14399,45 +14788,35 @@ class Synchronization {
     return this.#session?.status === 'active' && this.#session.confirmed(meta);
   }
 
-  invokeContract(request) {
-    if (!this.#session) {
-      return Promise.reject(syncError('EDETACHED', 'No uplink'));
-    }
-    return this.#session.contract('invokeContract', request);
+  #uplink() {
+    if (!this.#session) throw codedError('EDETACHED', 'No uplink');
+    return this.#session;
   }
 
-  contractEvidence(request) {
-    if (!this.#session) {
-      return Promise.reject(syncError('EDETACHED', 'No uplink'));
-    }
-    return this.#session.contract('contractEvidence', request);
+  async invokeContract(request) {
+    return this.#uplink().contract('invokeContract', request);
   }
 
-  anchor() {
-    if (!this.#session) {
-      return Promise.reject(syncError('EDETACHED', 'No uplink'));
-    }
-    return this.#session.anchor();
+  async contractEvidence(request) {
+    return this.#uplink().contract('contractEvidence', request);
   }
 
-  download(reference, options) {
+  async anchor() {
+    return this.#uplink().anchor();
+  }
+
+  async download(reference, options) {
     if (options?.connection) {
       return this.#binaryOperation('download', reference, options);
     }
-    if (!this.#session) {
-      return Promise.reject(syncError('EDETACHED', 'No uplink'));
-    }
-    return this.#session.download(reference, options);
+    return this.#uplink().download(reference, options);
   }
 
-  upload(reference, options) {
+  async upload(reference, options) {
     if (options?.connection) {
       return this.#binaryOperation('upload', reference, options);
     }
-    if (!this.#session) {
-      return Promise.reject(syncError('EDETACHED', 'No uplink'));
-    }
-    return this.#session.upload(reference, options);
+    return this.#uplink().upload(reference, options);
   }
 
   async #binaryOperation(method, reference, options) {
@@ -14465,15 +14844,6 @@ const REVISION_CONFIG = {
   snapshotFactor: 1.5,
 };
 const MUTATIONS = ['insert', 'set', 'update', 'delete', 'increment', 'swap'];
-const emptyMutable = () => ({ life: {}, fields: {} });
-
-const isPresent = (state) => materialize(state.life ?? {}).present === true;
-
-const storageError = (code, message) => {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-};
 
 const commandOf = (op, id, data, options) => ({ op, id, data, options });
 
@@ -14548,13 +14918,18 @@ const openStorageFiles = (options) => {
   return openFiles(location, options);
 };
 
+const matchesOptions = (meta, options) =>
+  (options.entity === undefined || options.entity === meta.entity) &&
+  (options.scope === undefined || options.scope === meta.scope) &&
+  (options.revision === undefined || options.revision === meta.revision);
+
 const matchesTarget = (meta, entity, command) => {
   const { entity: name, scope, revision } = command.options;
   if (meta && name !== undefined && name !== meta.entity) {
-    throw storageError('EENTITY', `Record ${meta.id} is another entity`);
+    throw codedError('EENTITY', `Record ${meta.id} is another entity`);
   }
   if (meta && scope !== undefined && scope !== meta.scope) {
-    throw storageError('ESCOPE', 'Record scope conflicts');
+    throw codedError('ESCOPE', 'Record scope conflicts');
   }
   if (meta && meta.schema !== entity.version && !command.upgrade) {
     throw schemaError('Explicit schema upgrade required');
@@ -14591,6 +14966,25 @@ const auditPayload = (envelope, before, plan) => {
   });
   if (plan.evidence) payload.evidence = plan.evidence;
   return payload;
+};
+
+// Deletion retires every field, so a re-created record starts empty
+const clearFields = (state, stamp) => {
+  let delta = {};
+  const keys = Object.keys(state.fields ?? {});
+  for (let i = 0; i < keys.length; i++) {
+    const path = ['fields', keys[i]];
+    delta = merge(delta, change(state, path, 'lww', undefined, stamp));
+  }
+  return delta.fields ?? {};
+};
+
+// A declared kind wins; an undeclared field keeps the kind it already has
+const fieldKind = (entity, state, field, fallback) => {
+  const declared = entity.fields.get(field)?.crdt;
+  if (declared) return declared;
+  const path = ['fields'].concat(field.split('.'));
+  return kindOf(crdtNodeAt(state, path)) ?? fallback;
 };
 
 const projectionDelta = (previous, data) => {
@@ -14685,7 +15079,7 @@ class Storage {
     const meta = await this.#records.readJson('meta.json');
     if (meta) {
       if (meta.format !== RECORD_FORMAT || !isUuid(meta.replica)) {
-        throw storageError('ECORRUPT', 'Unsupported storage metadata');
+        throw codedError('ECORRUPT', 'Unsupported storage metadata');
       }
       this.#replica = meta.replica;
     } else {
@@ -14755,7 +15149,7 @@ class Storage {
     this.#frontier = text ?? '';
     if (text === undefined) {
       if (this.#sequence) {
-        throw storageError('ECORRUPT', 'Missing publication frontier');
+        throw codedError('ECORRUPT', 'Missing publication frontier');
       }
       return null;
     }
@@ -14763,7 +15157,7 @@ class Storage {
     try {
       frontier = JSON.parse(text);
     } catch {
-      throw storageError('ECORRUPT', 'Malformed publication frontier');
+      throw codedError('ECORRUPT', 'Malformed publication frontier');
     }
     if (
       !isPlainObject(frontier) ||
@@ -14780,11 +15174,11 @@ class Storage {
           frontier.eviction < 0 ||
           frontier.eviction >= frontier.seq))
     ) {
-      throw storageError('ECORRUPT', 'Invalid publication frontier');
+      throw codedError('ECORRUPT', 'Invalid publication frontier');
     }
     const envelope = await this.#records.read(frontier.id);
     if (envelope && envelope.meta.seq > frontier.seq) {
-      throw storageError('ECORRUPT', 'Record is ahead of its frontier');
+      throw codedError('ECORRUPT', 'Record is ahead of its frontier');
     }
     const isCommitted =
       frontier.evicted === true
@@ -14794,7 +15188,7 @@ class Storage {
       !isCommitted &&
       (envelope?.meta.revision ?? null) !== frontier.previous
     ) {
-      throw storageError('ECORRUPT', 'Previous record contradicts frontier');
+      throw codedError('ECORRUPT', 'Previous record contradicts frontier');
     }
     if (
       isCommitted &&
@@ -14802,7 +15196,7 @@ class Storage {
       (envelope.meta.revision !== frontier.revision ||
         envelope.meta.audit !== frontier.block)
     ) {
-      throw storageError('ECORRUPT', 'Record contradicts publication frontier');
+      throw codedError('ECORRUPT', 'Record contradicts publication frontier');
     }
     if (isCommitted && frontier.evicted && frontier.strategy === 'versioned') {
       await this.#records.purgeNodes(frontier.id);
@@ -15002,7 +15396,7 @@ class Storage {
     }
     const heads = meta.heads;
     if (revision === undefined && heads.length > 1) {
-      throw storageError('ECONFLICT', `Record ${meta.id} has competing heads`);
+      throw codedError('ECONFLICT', `Record ${meta.id} has competing heads`);
     }
     const load = (hash) =>
       hash === revision && node
@@ -15056,7 +15450,7 @@ class Storage {
     const command = commandOf('insert', id, data, options);
     return this.#write(() => this.#apply(command)).then((revision) => {
       if (revision === false) {
-        throw storageError('ESTALE', 'Record changed before insert');
+        throw codedError('ESTALE', 'Record changed before insert');
       }
       return id;
     });
@@ -15079,7 +15473,7 @@ class Storage {
 
   joinDelta(id, delta, options = {}) {
     if (options.sync !== 'local' || !isDelta(delta)) {
-      throw schemaError('Expected a local projection delta');
+      return Promise.reject(schemaError('Expected a local projection delta'));
     }
     const fields = copyJson(delta);
     return this.#write(async () => {
@@ -15117,27 +15511,18 @@ class Storage {
 
   setPolicy(id, policy, options = {}) {
     if (!['sync', 'local'].includes(policy)) {
-      throw new TypeError('Invalid sync policy');
+      return Promise.reject(new TypeError('Invalid sync policy'));
     }
     return this.#write(async () => {
       const before = await this.#records.read(id);
-      if (
-        !before ||
-        (options.revision !== undefined &&
-          options.revision !== before.meta.revision) ||
-        (options.entity !== undefined &&
-          options.entity !== before.meta.entity) ||
-        (options.scope !== undefined && options.scope !== before.meta.scope)
-      ) {
-        return false;
-      }
+      if (!before || !matchesOptions(before.meta, options)) return false;
       const entity = this.entity(before.meta.entity);
       if (entity.sync === 'local' && policy === 'sync') {
         throw schemaError('Local-only entity');
       }
       if (before.meta.sync === policy) return before.meta.revision;
       if (policy === 'sync' && entity.strategy === 'versioned') {
-        throw storageError(
+        throw codedError(
           'EPRIVATEHISTORY',
           'Publish the current value as a new versioned record',
         );
@@ -15158,18 +15543,11 @@ class Storage {
 
   async evict(id, options = {}) {
     const observed = await this.metadata(id);
-    if (
-      !observed ||
-      (options.entity !== undefined && options.entity !== observed.entity) ||
-      (options.scope !== undefined && options.scope !== observed.scope) ||
-      (options.revision !== undefined && options.revision !== observed.revision)
-    ) {
-      return false;
-    }
+    if (!observed || !matchesOptions(observed, options)) return false;
     if (observed.sync !== 'local') {
       const available = await options.remoteAvailable?.(observed);
       if (available !== true) {
-        throw storageError(
+        throw codedError(
           'EUNAVAILABLE',
           'Eviction requires a verified remote revision',
         );
@@ -15245,15 +15623,15 @@ class Storage {
     const entityName = before?.meta.entity ?? command.options.entity;
     const entity = this.entity(entityName ?? DEFAULT_ENTITY);
     const isMissing = !before || before.meta.deleted;
-    if (command.op === 'insert' && before && !before.meta.deleted) {
+    if (command.op === 'insert' && !isMissing) {
       if (entity.strategy !== 'immutable') {
-        throw storageError('EEXIST', `Record ${command.id} exists`);
+        throw codedError('EEXIST', `Record ${command.id} exists`);
       }
     }
     const isCreate = command.op === 'insert' || command.op === 'set';
     if (isMissing && !isCreate) {
       if (command.op === 'delete') return false;
-      throw storageError('ENOTFOUND', `Record ${command.id} not found`);
+      throw codedError('ENOTFOUND', `Record ${command.id} not found`);
     }
     if (!matchesTarget(before?.meta, entity, command)) return false;
     const strategy = entity.strategy;
@@ -15268,7 +15646,7 @@ class Storage {
 
   async #checkParents(meta, parents) {
     if (!Array.isArray(parents) || (meta && parents.length === 0)) {
-      throw storageError('EVERSIONED', 'Expected published revision parents');
+      throw codedError('EVERSIONED', 'Expected published revision parents');
     }
     const heads = meta?.heads ?? [];
     if (parents.every((hash) => heads.includes(hash))) return;
@@ -15276,7 +15654,7 @@ class Storage {
       ? await this.#records.loadNodes(meta.id, heads, meta)
       : null;
     if (!nodes || parents.some((hash) => !nodes.has(hash))) {
-      throw storageError('EVERSIONED', 'Unknown published revision parent');
+      throw codedError('EVERSIONED', 'Unknown published revision parent');
     }
   }
 
@@ -15289,15 +15667,12 @@ class Storage {
 
   async #applyImmutable(command, entity, before) {
     if (command.op !== 'insert' && command.op !== 'set') {
-      throw storageError('EIMMUTABLE', 'Immutable records only support insert');
+      throw codedError('EIMMUTABLE', 'Immutable records only support insert');
     }
     const data = copyJson(command.data);
     if (before) {
       if (canonical(before.state) !== canonical(data)) {
-        throw storageError(
-          'ECONFLICT',
-          `Immutable record ${command.id} differs`,
-        );
+        throw codedError('ECONFLICT', `Immutable record ${command.id} differs`);
       }
       const needsSignature = command.options.sign && !before.meta.proof;
       if (!command.upgrade && !command.options.evidence && !needsSignature) {
@@ -15311,7 +15686,8 @@ class Storage {
 
   async #applyMutable(command, entity, before) {
     const state = before?.state ?? emptyMutable();
-    const current = isPresent(state) ? materialize(state.fields ?? {}) : null;
+    const wasPresent = isPresent(state);
+    const current = wasPresent ? materialize(state.fields ?? {}) : null;
     if (
       command.op === 'swap' &&
       !matchesExpected(current ?? {}, command.data.expected)
@@ -15320,11 +15696,10 @@ class Storage {
     }
     const stamp = this.#stamp(state);
     const isDelete = command.op === 'delete';
-    const wasPresent = isPresent(state);
     const life =
       isDelete || !wasPresent ? assign({ present: !isDelete }, stamp) : {};
     const fields = isDelete
-      ? {}
+      ? clearFields(state, stamp)
       : this.#fieldsDelta(command, entity, state, current, stamp);
     const delta = { life, fields };
     const next = merge(state, delta);
@@ -15348,9 +15723,16 @@ class Storage {
     if (command.op === 'increment') {
       const { field, amount } = command.data;
       const path = ['fields'].concat(field.split('.'));
-      const kind = entity.fields.get(field)?.crdt ?? 'counter';
+      const kind = fieldKind(entity, state, field, 'counter');
       if (kind === 'g-counter' && amount < 0) {
         throw new RangeError('Grow-only counter cannot decrease');
+      }
+      if (kind === 'lww') {
+        const value = readField(current ?? {}, field.split('.'));
+        if (!Number.isSafeInteger(value)) {
+          throw schemaError(`Field ${field} is not an integer`);
+        }
+        return change(state, path, kind, value + amount, stamp).fields ?? {};
       }
       return increment(state, path, amount, this.#replica).fields;
     }
@@ -15360,7 +15742,7 @@ class Storage {
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
       const value = changes[key];
-      const kind = entity.fields.get(key)?.crdt ?? 'lww';
+      const kind = fieldKind(entity, state, key, 'lww');
       const target = value === undefined ? undefined : copyJson(value);
       const part = change(state, ['fields', key], kind, target, stamp);
       delta = merge(delta, part);
@@ -15371,20 +15753,19 @@ class Storage {
   async #applyVersioned(command, entity, before) {
     const { op, options } = command;
     if (op === 'increment' || op === 'swap') {
-      throw storageError('EVERSIONED', `${op} is not supported for versions`);
+      throw codedError('EVERSIONED', `${op} is not supported for versions`);
     }
     const id = command.id;
-    const load = (hash) => this.#records.readNode(id, hash, before?.meta);
+    const load = memoLoad((hash) =>
+      this.#records.readNode(id, hash, before?.meta),
+    );
     const heads = before?.meta.heads ?? [];
     const parents = options.parents ?? heads;
     if (options.parents !== undefined) {
       await this.#checkParents(before?.meta, parents);
     }
     if (parents.length > 1 && !options.parents) {
-      throw storageError(
-        'ECONFLICT',
-        'Competing heads require explicit parents',
-      );
+      throw codedError('ECONFLICT', 'Competing heads require explicit parents');
     }
     let current = null;
     if (parents.length === 1) {
@@ -15586,7 +15967,7 @@ class Storage {
         await this.#records.purgeNodes(id);
       }
     } catch (error) {
-      this.#failure = storageError(
+      this.#failure = codedError(
         'ERECOVER',
         'Commit interrupted, verify the persisted revision',
       );
@@ -15626,7 +16007,7 @@ class Storage {
       );
       if (!conflicts.length) return true;
       const names = conflicts.map((conflict) => conflict.index).join(', ');
-      throw storageError('EUNIQUE', `Unique key conflict: ${names}`);
+      throw codedError('EUNIQUE', `Unique key conflict: ${names}`);
     };
     if (!entity.encrypt) {
       const { backend } = this.#indexes;
@@ -15653,10 +16034,7 @@ class Storage {
         if (
           uniqueEntries(needed[i], item.data).some((key) => keys[i].has(key))
         ) {
-          throw storageError(
-            'EUNIQUE',
-            `Unique key conflict: ${needed[i].name}`,
-          );
+          throw codedError('EUNIQUE', `Unique key conflict: ${needed[i].name}`);
         }
       }
     }
@@ -15757,11 +16135,8 @@ class Storage {
 
     const snapshot = await this.readRecord(id);
     if (!snapshot) return null;
-    if (cached && !cached.isDeleted && cached.revision === snapshot.revision) {
-      return cached;
-    }
     if (cached && !cached.isDeleted) {
-      cached.applyCommit(snapshot);
+      if (cached.revision !== snapshot.revision) cached.applyCommit(snapshot);
       return cached;
     }
     const view = createView(this, this.entity(snapshot.entity), snapshot);
@@ -15779,7 +16154,7 @@ class Storage {
     return this.#write(async () => {
       const before = await this.#records.read(id);
       if (before?.meta.strategy !== 'versioned') {
-        throw storageError('EVERSIONED', 'Versioned record is required');
+        throw codedError('EVERSIONED', 'Versioned record is required');
       }
       const { meta } = before;
       const entity = this.entity(meta.entity);
@@ -15790,7 +16165,7 @@ class Storage {
       }
       await this.#checkParents(meta, [left, right]);
       const identity = { id, entity: meta.entity, scope: meta.scope };
-      const load = (hash) => this.#records.readNode(id, hash, meta);
+      const load = memoLoad((hash) => this.#records.readNode(id, hash, meta));
       const result = await mergeRevisions(
         identity,
         left,
@@ -15813,7 +16188,7 @@ class Storage {
         (hash) => (hash === result.hash ? result.node : load(hash)),
         REVISION_CONFIG,
       );
-      if (!merged) throw storageError('ECONFLICT', 'Unresolved merged head');
+      if (!merged) throw codedError('ECONFLICT', 'Unresolved merged head');
       if (merged.present) this.#checkData(entity, merged.value, null);
       plan.deleted = !merged.present;
       const entry = { kind: 'revision', revision: result.hash };
@@ -15827,7 +16202,7 @@ class Storage {
     return this.#write(async () => {
       const before = await this.#records.read(id);
       if (before?.meta.strategy !== 'versioned') {
-        throw storageError('EVERSIONED', 'Versioned record is required');
+        throw codedError('EVERSIONED', 'Versioned record is required');
       }
       const nodes = await this.#records.loadNodes(id);
       const plan = compactPlan(nodes, before.meta.heads, retain);
@@ -15991,7 +16366,7 @@ class Storage {
         if (meta.deleted && meta.strategy !== 'versioned') continue;
         const envelope = await this.#records.read(meta.id);
         if (!envelope) {
-          throw storageError('ECORRUPT', 'Binary mark record is missing');
+          throw codedError('ECORRUPT', 'Binary mark record is missing');
         }
         if (meta.strategy === 'versioned') {
           await this.#markVersionedBinaries(
@@ -16016,17 +16391,17 @@ class Storage {
     const boundaries = await this.#records.boundaries(id);
     const graph = describeGraph(nodes, boundaries);
     if (graph.incomplete || heads.some((hash) => !nodes.has(hash))) {
-      throw storageError(
+      throw codedError(
         'ECORRUPT',
         'Binary mark has incomplete revision history',
       );
     }
-    const load = (hash) => this.#records.readNode(id, hash, meta);
+    const load = memoLoad((hash) => this.#records.readNode(id, hash, meta));
     for (const hash of nodes.keys()) {
       signal?.throwIfAborted();
       const state = await reconstruct(hash, load, REVISION_CONFIG);
       if (!state) {
-        throw storageError('ECORRUPT', 'Binary mark revision is missing');
+        throw codedError('ECORRUPT', 'Binary mark revision is missing');
       }
       if (state.present) markBinaryReferences(state.value, namespace, marked);
     }
@@ -16044,8 +16419,13 @@ class Storage {
       throw schemaError('Upgrade must target the current schema version');
     }
     let count = 0;
+    const conflicts = [];
     for await (const meta of this.#records.scan()) {
       if (meta.entity !== entityName || meta.schema !== from || meta.deleted) {
+        continue;
+      }
+      if (meta.heads.length > 1) {
+        conflicts.push(meta.id);
         continue;
       }
       const snapshot = await this.readRecord(meta.id);
@@ -16058,6 +16438,13 @@ class Storage {
       const command = commandOf('set', meta.id, next, options);
       command.upgrade = true;
       if (await this.#write(() => this.#apply(command))) count++;
+    }
+    if (conflicts.length > 0) {
+      const error = conflictError(
+        `${conflicts.length} records have competing heads`,
+      );
+      Object.assign(error, { count, conflicts });
+      throw error;
     }
     return count;
   }
@@ -16120,7 +16507,7 @@ class Storage {
       for (const { subject, value } of state.reads) {
         if (access.canRead) {
           const allowed = await access.canRead(subject, value);
-          if (!allowed) throw storageError('EACCESS', 'Contract read denied');
+          if (!allowed) throw codedError('EACCESS', 'Contract read denied');
         } else {
           access.assert('read', subject, value);
         }

@@ -1,4 +1,5 @@
 import { programFileOf, recordingUrlOf } from './recording-files.js';
+import { binaryWorker } from './binary-client.js';
 
 let connection = null;
 
@@ -58,12 +59,25 @@ const streamResponse = (response) => {
   });
 };
 
-const recordingSource = (entry) => {
+const recordingSource = (entry, blob = null) => {
   const { id, extension, size, mime } = entry;
   const name = programFileOf(extension);
   const url = recordingUrlOf(id, name);
+  const recording = { id, extension, size, mime };
+  if (blob?.size === size) {
+    return {
+      recording,
+      blob,
+      name,
+      url,
+      type: mime,
+      size,
+      stream: () => blob.stream(),
+      slice: (start, end) => blob.slice(start, end),
+    };
+  }
   return {
-    recording: { id, extension, size, mime },
+    recording,
     name,
     url,
     type: mime,
@@ -85,10 +99,24 @@ const recordingSource = (entry) => {
   };
 };
 
+const recordingFile = async (entry) => {
+  const io = await binaryWorker();
+  if (!io) return recordingSource(entry);
+  try {
+    const recording = entry.id;
+    const reference = await recordingApi().reference({ recording });
+    if (!reference) return recordingSource(entry);
+    return recordingSource(entry, await io.blob(reference, entry.mime));
+  } catch {
+    return recordingSource(entry);
+  }
+};
+
 export {
   bindRecordingStore,
   recordingApi,
   recordingConnection,
   recordingSource,
+  recordingFile,
   listRecordings,
 };

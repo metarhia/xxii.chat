@@ -22,9 +22,10 @@ const openRemux = async (file, options, signal) => {
     else reply.resolve(data);
   };
   try {
-    const source = file.recording
-      ? { recording: file.recording }
-      : { blob: file };
+    const source =
+      file.recording && !file.blob
+        ? { recording: file.recording }
+        : { blob: file.blob ?? file };
     worker.postMessage({ ...source, extension, timeline, duration, smart });
     const plan = await reply.promise;
     const copy = async (write, progress) => {

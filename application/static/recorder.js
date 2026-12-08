@@ -2,8 +2,10 @@ import { Emitter } from './metautil.js';
 import { createMeta, POSTER_MS } from './recording-files.js';
 import { recordingApi, recordingConnection } from './recording-client.js';
 import { sendBlob } from './files.js';
+import { binaryWorker } from './binary-client.js';
+import { durationSlotOf } from './recording-webm.js';
 
-const TRANSFER_BYTES = 4 * 1024 * 1024;
+const TRANSFER_BYTES = 16 * 1024 * 1024;
 const TIMESLICE_MS = 1000;
 const AUDIO_BITS = 128000;
 const KEY_FRAME_MS = 2000;
@@ -86,33 +88,67 @@ class ChunkQueue {
 
 class RecordingWriter {
   #stopped = false;
+  #direct = new Map();
 
-  open(recording, meta) {
-    return this.#request('open', { recording, meta });
+  async open(recording, meta) {
+    const reply = await this.#request('open', { recording, meta });
+    const io = reply?.draft ? await binaryWorker() : null;
+    if (io) {
+      const isHead = meta?.extension === 'webm' && meta.imported !== true;
+      this.#direct.set(recording, { io, draft: reply.draft, isHead });
+    }
+    return reply;
   }
 
   async write(recording, chunk, duration, report = null) {
-    const blob = chunk instanceof Blob ? chunk : new Blob([chunk]);
+    const target = this.#direct.get(recording);
+    const bytes = Boolean(target) && chunk instanceof Uint8Array;
+    const data = bytes || chunk instanceof Blob ? chunk : new Blob([chunk]);
+    const total = bytes ? data.byteLength : data.size;
     let size = 0;
     let sent = 0;
-    for (let offset = 0; offset < blob.size; offset += TRANSFER_BYTES) {
-      const part = blob.slice(offset, offset + TRANSFER_BYTES);
+    for (let offset = 0; offset < total; offset += TRANSFER_BYTES) {
+      const part = data.slice(offset, offset + TRANSFER_BYTES);
       const start = sent;
-      const reply = await this.#stream(
-        'write',
-        { recording, duration },
-        part,
-        report
-          ? {
-              signal: report.signal,
-              onBytes: (count) => report.onBytes?.(start + count),
-            }
-          : null,
-      );
-      sent += part.size;
+      const reply = target
+        ? await this.#place(recording, target, part, duration, report)
+        : await this.#stream(
+            'write',
+            { recording, duration },
+            part,
+            report
+              ? {
+                  signal: report.signal,
+                  onBytes: (count) => report.onBytes?.(start + count),
+                }
+              : null,
+          );
+      sent += bytes ? part.byteLength : part.size;
       size = reply.size;
+      if (target) report?.onBytes?.(sent);
     }
     return size;
+  }
+
+  async #place(recording, target, part, duration, report) {
+    if (this.#stopped) throw new Error('The recording writer is stopped');
+    report?.signal?.throwIfAborted();
+    let bytes =
+      part instanceof Blob ? new Uint8Array(await part.arrayBuffer()) : part;
+    let slot;
+    if (target.isHead) {
+      target.isHead = false;
+      const head = durationSlotOf(bytes);
+      if (head) {
+        bytes = head.bytes;
+        slot = { offset: head.offset, scale: head.scale };
+      }
+    }
+    const size = bytes.byteLength;
+    const args = { recording, size, duration, slot };
+    const { offset } = await this.#request('stage', args);
+    const { length } = await target.io.write(target.draft, offset, bytes);
+    return { size: length };
   }
 
   pause(recording) {
@@ -137,6 +173,7 @@ class RecordingWriter {
   }
 
   async close(recording, duration, people, mime) {
+    this.#forget(recording);
     const reply = await this.#request('close', {
       recording,
       duration,
@@ -147,11 +184,13 @@ class RecordingWriter {
   }
 
   async abort(recording, duration) {
+    this.#forget(recording);
     const reply = await this.#request('abort', { recording, duration });
     return reply.meta;
   }
 
   discardEdit(recording) {
+    this.#forget(recording);
     return this.#request('discardEdit', { recording });
   }
 
@@ -161,6 +200,10 @@ class RecordingWriter {
 
   stop() {
     this.#stopped = true;
+  }
+
+  #forget(recording) {
+    this.#direct.delete(recording);
   }
 
   async #request(method, args) {

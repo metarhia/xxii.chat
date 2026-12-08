@@ -33,11 +33,14 @@ const ENTITY = 'local-recording';
 const POSTER = 'local-recording-poster';
 const ID = /^[a-z0-9][a-z0-9-]{0,95}$/;
 const EXTENSIONS = new Set(['mp4', 'webm', 'm4a', 'mov', 'ogv']);
-const MAX_BYTES = 4 * 1024 * 1024;
+const MAX_BYTES = 16 * 1024 * 1024;
+const MAX_STAGE = 64 * 1024 * 1024;
 const MAX_POSTER = 2 * 1024 * 1024;
 const MAX_META = 32 * 1024;
 const MAX_QUEUE = 32;
 const MAX_OPEN = 8;
+const KEEP_MS = 30000;
+const MAX_KEPT = 16;
 const PAGE = 64;
 const MAX_PAGE = 100;
 const encoder = new TextEncoder();
@@ -94,6 +97,16 @@ const viewOf = (meta, poster) => ({
 const isFinished = ({ data }) =>
   data?.meta?.state === 'done' || data?.meta?.state === 'interrupted';
 
+const slotOf = (value) => {
+  if (value === undefined || value === null) return null;
+  const { offset, scale } = value;
+  const isOffset = Number.isSafeInteger(offset) && offset >= 0;
+  if (!isOffset || !Number.isFinite(scale) || scale <= 0) {
+    throw new Error('Invalid recording duration slot');
+  }
+  return { offset, scale };
+};
+
 const recoveredMeta = ({ meta, writing }, size) => {
   // Only an acknowledged append advances the duration staged for that chunk.
   const duration =
@@ -105,6 +118,7 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
   const binary = storage.binary;
   const sessions = new Map();
   const readers = binaryReaders();
+  const lent = new Map();
   const closing = new Set();
   const queue = queueLock({
     limit: MAX_QUEUE,
@@ -191,11 +205,11 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
   };
 
   const transferOf = (id) => `capture-${id}`;
-  const useDraft = (lease, id, use, create = false) =>
-    withDraft(binary, lease.scope, transferOf(id), use, {
-      existing: !create,
-      signal: lease.signal,
-    });
+  const useDraft = (lease, id, use, create = false) => {
+    const options = { existing: !create, signal: lease.signal };
+    if (create) options.hash = 'tree';
+    return withDraft(binary, lease.scope, transferOf(id), use, options);
+  };
   const discardDraft = async (lease, id) =>
     binary.discard(await draftKey(lease.scope, transferOf(id)));
   const create = async (lease, entity, id, data) => {
@@ -231,10 +245,52 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     return record;
   };
 
+  const retire = (key, entry) => {
+    clearTimeout(entry.timer);
+    if (lent.get(key) === entry) lent.delete(key);
+    return entry.reader.then((reader) => reader?.close());
+  };
+
+  const retireAll = (id) =>
+    Promise.allSettled(
+      Array.from(lent, ([key, entry]) => entry.id === id && retire(key, entry)),
+    );
+
+  // A sealed body stays open between range requests of one player
+  const lend = (id, reference) => {
+    const key = `${id}/${reference.namespace}/${reference.digest}`;
+    let entry = lent.get(key);
+    if (entry) {
+      lent.delete(key);
+    } else {
+      const reader = binary.openSealed(reference).catch(() => null);
+      entry = { id, reader, users: 0, timer: 0 };
+    }
+    lent.set(key, entry);
+    for (const [old, item] of lent) {
+      if (lent.size <= MAX_KEPT) break;
+      if (item.users === 0) retire(old, item).catch(report);
+    }
+    entry.users++;
+    clearTimeout(entry.timer);
+    let isReturned = false;
+    const release = () => {
+      if (isReturned) return;
+      isReturned = true;
+      entry.users--;
+      if (entry.users > 0 || lent.get(key) !== entry) return;
+      const idle = () => retire(key, entry).catch(report);
+      entry.timer = setTimeout(idle, KEEP_MS);
+      entry.timer.unref?.();
+    };
+    return { reader: entry.reader, release };
+  };
+
   const finishReaders = async (id, action) => {
     closing.add(id);
     try {
       await readers.cancel(id);
+      await retireAll(id);
       return await action();
     } finally {
       closing.delete(id);
@@ -358,21 +414,28 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     const serve = async (request, waitUntil) => {
       let lifetime;
       const reading = readers.track(record.id, [lease.signal], () => lifetime);
+      const loan = pending ? null : lend(record.id, reference);
+      const done = () => {
+        loan?.release();
+        return reading.close();
+      };
       const hold = (promise) => {
         lifetime = promise;
-        waitUntil?.(promise.finally(reading.close));
-        if (!waitUntil) promise.finally(reading.close);
+        waitUntil?.(promise.finally(done));
+        if (!waitUntil) promise.finally(done);
       };
       try {
+        const reader = await loan?.reader;
         return await serveMedia(binary, request, reference, {
           pending,
+          reader,
           contentType: mime,
           signal: reading.signal,
           waitUntil: hold,
           authorize: current,
         });
       } finally {
-        if (!lifetime) await reading.close();
+        if (!lifetime) await done();
       }
     };
     return { meta: view, size, mime, read, link, serve };
@@ -573,8 +636,66 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
           await discardDraft(lease, id).catch(report);
           throw error;
         }
-        return { meta: made };
+        const key = await draftKey(lease.scope, transferOf(id));
+        return { meta: made, draft: { namespace: key.namespace, id: key.id } };
       }),
+
+    stage: ({ recording, size, duration, slot }, context) =>
+      run(async () => {
+        const lease = await requireOwner();
+        const record = await sessionOf(lease, recording, context);
+        if (record.data.verifying) throw new Error('The edited copy is frozen');
+        if (!Number.isSafeInteger(size) || size < 1 || size > MAX_STAGE) {
+          throw new Error('Invalid recording write size');
+        }
+        const head = slotOf(slot);
+        const result = await useDraft(lease, record.id, async (file) => {
+          if (file.manifest !== null) {
+            throw new Error('The recording is not writable');
+          }
+          const { length } = await file.progress();
+          const current = recoveredMeta(record.data, length);
+          const isHead =
+            length === 0 &&
+            current.extension === 'webm' &&
+            current.imported !== true;
+          if (head && !isHead) {
+            throw new Error('Invalid recording duration slot');
+          }
+          const writing = {
+            size: length + size,
+            duration: Math.max(
+              current.duration,
+              durationOf(duration, current.duration),
+            ),
+          };
+          const meta = nextMeta(current, {
+            type: 'progress',
+            size: length,
+            duration: current.duration,
+          });
+          await update(lease, record, {
+            meta,
+            slot: head ?? record.data.slot ?? null,
+            writing,
+          });
+          return { offset: length };
+        });
+        if (!result) throw new Error('The recording is not writable');
+        return result;
+      }),
+
+    reference: async ({ recording } = {}) => {
+      const lease = await owner();
+      if (!lease || !validId(recording)) return null;
+      const record = await recordOf(lease, recording);
+      const reference = record?.data?.binary;
+      if (!record || !isFinished(record)) return null;
+      if (reference?.namespace !== lease.namespace) return null;
+      await lease.check();
+      const { namespace, digest, size } = reference;
+      return { namespace, digest, size };
+    },
 
     write: fromStream(
       MAX_BYTES,

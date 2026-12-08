@@ -1,5 +1,6 @@
 import { MetacomProxy } from './metacom.js';
 import { open } from './globalstorage.js';
+import { bodyKeyOf } from './binary-io.js';
 import { productSchema, productRecord } from './storage-schema.js';
 import { createHostedRecords } from './hosted-records.js';
 import { createHostedPeerStore } from './hosted-peer-store.js';
@@ -144,10 +145,7 @@ async function initialize() {
   const storage = await open({
     path: STORAGE_NAME,
     schema: productSchema,
-    binary: {
-      encryption: (namespace) =>
-        namespace.startsWith('protected-') ? 'xxii-protected-bodies' : null,
-    },
+    binary: { encryption: bodyKeyOf },
   });
   try {
     await Promise.all(

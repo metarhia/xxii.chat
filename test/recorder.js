@@ -369,9 +369,8 @@ test('recorder ignores pause before start and a second start', async () => {
 });
 
 test('recording writer awaits bounded Blob uploads', async (t) => {
-  const { RecordingWriter } = await load();
+  const { RecordingWriter, TRANSFER_BYTES: block } = await load();
   const { bindRecordingStore } = await loadClient();
-  const block = 4 * 1024 * 1024;
   const partSizes = [];
   const received = new Map();
   let size = 0;
