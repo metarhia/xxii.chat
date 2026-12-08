@@ -458,18 +458,9 @@ class CallStage {
   #onKey = null;
   #people = [];
   #byEndpoint = new Map();
-  #onPhase = null;
-  #onTrack = null;
-  #onRelay = null;
-  #onRoster = null;
   #listening = false;
   #onNotice = null;
-  #onQuality = null;
-  #onStats = null;
-  #onDenied = null;
-  #onRequest = null;
-  #onRemoved = null;
-  #onMessage = null;
+  #sessionEvents = [];
   #onKeyUp = null;
   #onBlur = null;
   #onClick = null;
@@ -545,28 +536,31 @@ class CallStage {
     this.pip = null;
     this.talk = createTalk();
     this.#onKey = (event) => this.onKey(event);
-    this.#onPhase = (phase) => this.onPhase(phase);
-    this.#onTrack = (payload) => this.onRemoteTrack(payload);
-    this.#onRelay = (endpoint) => this.onRelay(endpoint);
-    this.#onRoster = (state) => this.onCallState(state);
     this.#onNotice = (text) => {
       if (!this.qualityNotices.includes(text)) this.qualityNotices.push(text);
       this.showNote(this.media?.note || '');
     };
-    this.#onQuality = (quality) => this.onQuality(quality);
-    this.#onStats = ({ endpoint, stats }) => {
-      if (!this.session || !this.tileList().includes(endpoint)) return;
-      this.stats.set(endpoint, stats);
-      this.paintStats(endpoint);
-    };
-    this.#onDenied = () => {
-      this.hooks.notice?.('The admin did not let you in');
-    };
-    this.#onRequest = (data) => {
-      this.onRequest(data).catch((error) => this.hooks.fail(error));
-    };
-    this.#onRemoved = (data) => this.onRemoved(data);
-    this.#onMessage = (payload) => this.onPeerMessage(payload);
+    this.#sessionEvents = Object.entries({
+      state: (phase) => this.onPhase(phase),
+      roster: (state) => this.onCallState(state),
+      track: (payload) => this.onRemoteTrack(payload),
+      relay: (endpoint) => this.onRelay(endpoint),
+      notice: this.#onNotice,
+      quality: (quality) => this.onQuality(quality),
+      stats: ({ endpoint, stats }) => {
+        if (!this.session || !this.tileList().includes(endpoint)) return;
+        this.stats.set(endpoint, stats);
+        this.paintStats(endpoint);
+      },
+      denied: () => {
+        this.hooks.notice?.('The admin did not let you in');
+      },
+      request: (data) => {
+        this.onRequest(data).catch((error) => this.hooks.fail(error));
+      },
+      removed: (data) => this.onRemoved(data),
+      message: (payload) => this.onPeerMessage(payload),
+    });
     this.#onKeyUp = (event) => this.onKeyUp(event);
     this.#onBlur = () => this.talkStep('blur');
     this.#onClick = (event) => this.onClick(event);
@@ -607,17 +601,9 @@ class CallStage {
     });
     this.levels.on('speaker', () => this.renderTiles());
     this.levels.on('notice', this.#onNotice);
-    session.on('state', this.#onPhase);
-    session.on('roster', this.#onRoster);
-    session.on('track', this.#onTrack);
-    session.on('relay', this.#onRelay);
-    session.on('notice', this.#onNotice);
-    session.on('quality', this.#onQuality);
-    session.on('stats', this.#onStats);
-    session.on('denied', this.#onDenied);
-    session.on('request', this.#onRequest);
-    session.on('removed', this.#onRemoved);
-    session.on('message', this.#onMessage);
+    for (const [name, listener] of this.#sessionEvents) {
+      session.on(name, listener);
+    }
     this.hands = new Map();
     this.lowerState = createAutoLower();
     this.sendLimiter = createLimiter();
@@ -653,17 +639,9 @@ class CallStage {
     this.status?.hideToast();
     this.closePip(false);
     if (session) {
-      session.off('state', this.#onPhase);
-      session.off('roster', this.#onRoster);
-      session.off('track', this.#onTrack);
-      session.off('relay', this.#onRelay);
-      session.off('notice', this.#onNotice);
-      session.off('quality', this.#onQuality);
-      session.off('stats', this.#onStats);
-      session.off('denied', this.#onDenied);
-      session.off('request', this.#onRequest);
-      session.off('removed', this.#onRemoved);
-      session.off('message', this.#onMessage);
+      for (const [name, listener] of this.#sessionEvents) {
+        session.off(name, listener);
+      }
     }
     this.tileMenu?.stop();
     this.tileMenu = null;

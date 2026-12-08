@@ -258,7 +258,8 @@ class VideoPieces {
     }
     const { manifest, source } = this;
     const offset = index * PIECE_BYTES;
-    let bytes = this.memory.get(index);
+    const verified = this.memory.get(index);
+    let bytes = verified;
     if (!bytes) {
       if (source) {
         bytes = await source.slice(offset, offset + PIECE_BYTES).arrayBuffer();
@@ -267,6 +268,7 @@ class VideoPieces {
       }
     }
     if (bytes?.byteLength === pieceSize(manifest, index)) {
+      if (bytes === verified) return bytes;
       const hash = await sha256Hex(bytes);
       if (hash === manifest.hashes[index]) return bytes;
     }

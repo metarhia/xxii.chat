@@ -1,3 +1,5 @@
+import { concat } from './canonical.js';
+
 const EBML_HEADER = 0x1a45dfa3;
 const SEGMENT = 0x18538067;
 const INFO = 0x1549a966;
@@ -117,14 +119,14 @@ const spliced = (head, info, content) => {
   const sizeBytes = encodeSize(content.length + DURATION_ELEMENT.length);
   const before = head.subarray(0, info.at);
   const after = head.subarray(info.end);
-  const parts = [before, idBytes, sizeBytes, content, DURATION_ELEMENT, after];
-  const total = parts.reduce((sum, part) => sum + part.length, 0);
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const part of parts) {
-    bytes.set(part, at);
-    at += part.length;
-  }
+  const bytes = concat(
+    before,
+    idBytes,
+    sizeBytes,
+    content,
+    DURATION_ELEMENT,
+    after,
+  );
   const lead = info.at + idBytes.length + sizeBytes.length;
   const offset = lead + content.length + DURATION_ELEMENT.length - FLOAT_BYTES;
   return { bytes, offset };
