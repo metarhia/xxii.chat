@@ -109,7 +109,10 @@ const workerLevels = (file, part, values, signal, progress, sampled) => {
       if (data.done) finish();
     };
     try {
-      const source = file.recording ? { recording: file.recording } : { file };
+      const source =
+        file.recording && !file.blob
+          ? { recording: file.recording }
+          : { file: file.blob ?? file };
       worker.postMessage({ ...source, duration: part.duration });
     } catch (error) {
       finish(error);

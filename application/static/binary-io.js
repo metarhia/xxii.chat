@@ -16,6 +16,9 @@ const binaryNamespace = (scope) => {
   return namespace;
 };
 
+const bodyKeyOf = (namespace) =>
+  namespace.startsWith('protected-') ? 'xxii-protected-bodies' : null;
+
 const draftKey = async (scope, id, options = {}) => {
   const namespace = await (options.namespace ?? binaryNamespace(scope));
   const hash = await digest('xxii:binary:draft:1', [scope, id]);
@@ -273,6 +276,7 @@ const leasedBinarySources = (binary, report) => {
 export {
   WRITE_BLOCK,
   binaryNamespace,
+  bodyKeyOf,
   draftKey,
   withDraft,
   readRange,

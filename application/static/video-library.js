@@ -5,7 +5,7 @@ import {
   extensionOf,
   typeOf,
 } from './recording-files.js';
-import { RecordingWriter } from './recorder.js';
+import { RecordingWriter, TRANSFER_BYTES } from './recorder.js';
 import { beginActivity } from './activity.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { posterOf } from './recording-edit-render.js';
@@ -107,10 +107,9 @@ const importVideo = async (file, signal, options = {}) => {
     await writer.open(id, { ...meta, width, height, audio, imported: true });
     opened = true;
     task.update({ detail: 'Uploading' });
-    const block = 4 * 1024 * 1024;
-    for (let offset = 0; offset < file.size; offset += block) {
+    for (let offset = 0; offset < file.size; offset += TRANSFER_BYTES) {
       active.throwIfAborted();
-      const part = file.slice(offset, offset + block);
+      const part = file.slice(offset, offset + TRANSFER_BYTES);
       await writer.write(id, part, duration, {
         signal: active,
         onBytes: (count) => {
