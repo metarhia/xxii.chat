@@ -9,6 +9,7 @@ import { RecordingWriter, TRANSFER_BYTES } from './recorder.js';
 import { beginActivity } from './activity.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { posterOf } from './recording-edit-render.js';
+import { prepareWaveform } from './video-edit-silence.js';
 
 const VIDEO_TYPES = new Map([
   ['video/mp4', 'mp4'],
@@ -126,7 +127,8 @@ const importVideo = async (file, signal, options = {}) => {
     }
     active.throwIfAborted();
     task.update({ detail: 'Finalizing upload', canCancel: false });
-    await writer.close(id, duration, [], mime);
+    const entry = await writer.close(id, duration, [], mime);
+    prepareWaveform(entry, audio);
     report(SEAL_PROGRESS);
     return { id, finish };
   } catch (error) {

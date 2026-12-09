@@ -69,6 +69,20 @@ const originalOf = (tab, title) =>
     title === ${q(title)})?.id ?? null;
 `);
 
+const waveformCached = (id) => `
+  const { audioCacheOf, readAudioCache } =
+    await import('/recording-audio-cache.js');
+  const { recordingApi } = await import('/recording-client.js');
+  const { AUDIO_WINDOW_MS, emptyLevels } =
+    await import('/video-edit-silence.js');
+  const entry = await recordingApi().meta({ recording: ${q(id)} });
+  const { duration } = entry;
+  const part = { entry, localIndex: 0, duration };
+  const cache = await audioCacheOf(part, entry);
+  const values = emptyLevels(Math.ceil(duration / AUDIO_WINDOW_MS));
+  return readAudioCache(cache, values);
+`;
+
 test(
   'video editor joins, crops and exports media for chat',
   {
@@ -216,6 +230,7 @@ test(
     const first = await originalOf(tab, 'First clip');
     const second = await originalOf(tab, 'Second clip');
     await t.test('reuses and validates persisted audio analysis', async () => {
+      await tab.wait(waveformCached(first));
       const result = await tab.run(`
         const { audioCacheOf, readAudioCache } =
           await import('/recording-audio-cache.js');
@@ -233,14 +248,12 @@ test(
         const values = await levelsOf(
           part, () => file, signal, progress, sample,
         );
-        const { name, size, lastModified } = file;
-        const noReads = { name, size, lastModified, arrayBuffer: () => {
-          throw new Error('A cache hit should not read the video');
-        } };
-        const reopened = await levelsOf(part, () => noReads, signal, progress);
-        const kept = await readAudioCache(await audioCacheOf(part, noReads),
+        const reopened = await levelsOf(part, () => {
+          throw new Error('A cache hit should not open the video');
+        }, signal, progress);
+        const kept = await readAudioCache(await audioCacheOf(part, file),
           new Float32Array(values.length));
-        const resized = { ...noReads, size: size + 1 };
+        const resized = { size: file.size + 1 };
         const cache = await audioCacheOf(part, resized);
         const stale = await readAudioCache(cache,
           new Float32Array(values.length));
@@ -249,7 +262,7 @@ test(
         return { streamed, same, kept, stale };
       `);
       assert.deepEqual(result, {
-        streamed: true,
+        streamed: false,
         same: true,
         kept: true,
         stale: false,
@@ -467,6 +480,7 @@ test(
       document.querySelectorAll('.recording-item').length === 4;
   `);
     const square = await originalOf(tab, 'Square version');
+    await tab.wait(waveformCached(square));
     const result = await tab.run(`
     ${readEntries}
     const { videoProperties } = await import('/video-library.js');
