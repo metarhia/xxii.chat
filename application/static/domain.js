@@ -76,6 +76,7 @@ import { MAX_LENGTH as MAX_PROTECTED_FILE } from './file-manifest.js';
 import { localIdsOf, sameIds } from './recording-links.js';
 import { linksOf, callLinkText } from './recording-links.js';
 import { resetSettings, resetPersonal } from './settings-reset.js';
+import { clearSiteData, announceCleared, onCleared } from './site-data.js';
 import { SoloCapture } from './capture.js';
 import { SettingsView } from './settings.js';
 import './app-shell.js';
@@ -1388,6 +1389,7 @@ class ChatApplication extends Application {
     window.addEventListener('resize', () => this.closeMenu());
     window.addEventListener('popstate', () => this.handlePopState());
     window.addEventListener('storage', (event) => this.handleStorage(event));
+    onCleared(() => location.replace('/'));
     navigator.serviceWorker?.addEventListener('message', (event) =>
       this.handleWorkerMessage(event.data),
     );
@@ -2976,6 +2978,7 @@ class ChatApplication extends Application {
       clear: () => this.clearDatabase(),
       delete: () => this.deleteRecordings(),
       reset: () => this.resetSettings(),
+      wipe: () => this.clearDevice(),
       personal: this.personal,
       measureRecordings,
       storageDetails: (signal) => this.measureStorage(signal),
@@ -6204,6 +6207,23 @@ class ChatApplication extends Application {
       this.logger.log('Database clear failed:', error.message);
       this.showNotification('Could not clear messages and files', 'error');
     }
+  }
+
+  async clearDevice() {
+    this.logger.log('Clearing all data on this device...');
+    const failed = await clearSiteData();
+    if (failed.length === 0) {
+      this.logger.log('All data on this device cleared');
+      announceCleared();
+      this.isRestarting = true;
+      return void location.replace('/');
+    }
+    for (const { part, error } of failed) {
+      this.logger.log(`Could not clear ${part}:`, error.message);
+    }
+    const parts = failed.map(({ part }) => part).join(', ');
+    const text = `Could not clear ${parts}. Close other tabs and try again`;
+    this.showNotification(text, 'error');
   }
 
   async deleteRecordings() {

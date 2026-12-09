@@ -20,6 +20,7 @@ import { canTranscribe } from './speech.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
 import { Appearance } from './appearance.js';
 import { bindLocalPreferences, PREFERENCES_RESET } from './preferences.js';
+import { onCleared } from './site-data.js';
 
 const markup = `
 <header>
@@ -568,6 +569,7 @@ window.addEventListener('pagehide', () => {
   releasePoster();
   swarm?.close();
 });
+onCleared(() => location.reload());
 window.addEventListener(PREFERENCES_RESET, () => {
   stopTranscription();
   releasePoster();
