@@ -28,30 +28,6 @@ import './recordings-library.js';
 import { beginActivity } from './activity.js';
 import { askConfirm } from './confirm-dialog.js';
 
-const SHOW_MS = 8000;
-
-const whenShown = (video) =>
-  new Promise((resolve) => {
-    const hidden = !video || video.classList.contains('hidden');
-    if (hidden || video.readyState >= 2) {
-      resolve();
-      return;
-    }
-    let stopped = false;
-    const finish = () => {
-      if (stopped) return;
-      stopped = true;
-      resolve();
-    };
-    const timer = setTimeout(finish, SHOW_MS);
-    const done = () => {
-      clearTimeout(timer);
-      finish();
-    };
-    video.addEventListener('loadeddata', done, { once: true });
-    video.addEventListener('error', done, { once: true });
-  });
-
 const CARD_ACTIONS = {
   play: (list, card) => list.playCard(card),
   edit: (list, card) => list.openEditor(card),
@@ -60,7 +36,7 @@ const CARD_ACTIONS = {
   seed: (list, card) => list.resumeVideo(card),
   'stop-seed': (list, card) => list.stopVideo(card),
   properties: (list, card) => list.showProperties(card.entry),
-  attach: (list, card) => list.attachToChat(card),
+  attach: (list, card) => list.attachToChat([card]),
   download: (list, card) => {
     card.row.querySelector('.recording-download').click();
   },
@@ -169,15 +145,11 @@ const withRecording = (id, options, run) => {
   );
 };
 
-const removeRecordings = async () => {
-  const entries = await removable();
+const removeRecordings = async (entries) => {
+  const api = recordingApi();
   let removed = 0;
   for (const { id: recording } of entries) {
-    if (
-      await recordingApi()
-        .remove({ recording })
-        .catch(() => false)
-    ) {
+    if (await api.remove({ recording }).catch(() => false)) {
       removed++;
     }
   }
@@ -201,6 +173,7 @@ const modelOf = (card) => {
     canPlay: Boolean(card.canPlay),
     canEdit: Boolean(card.canEdit),
     canDelete: Boolean(card.canDelete),
+    canAttach: Boolean(card.canAttach),
     download: card.exports.download,
   };
 };
@@ -249,11 +222,15 @@ class Recordings {
     };
     this.view.enableGestures();
     this.view.addEventListener('xxii-recording-close', () => {
-      this.stopPlayback();
+      this.closePreview();
     });
     this.view.addEventListener('xxii-recording-action', ({ detail }) => {
       this.perform(detail);
     });
+    this.view.addEventListener(
+      'xxii-recordings-selection-action',
+      ({ detail }) => this.performSelection(detail),
+    );
     this.view.addEventListener('xxii-recording-rename', ({ detail }) => {
       const card = this.cardById(detail.id);
       if (card) this.renameTo(card, detail.title);
@@ -320,12 +297,12 @@ class Recordings {
         found.filter((entry) => !isExternalRecording(entry)),
       );
       if (revision !== this.revision) return;
-      if (this.selected && !entries.some((item) => item.id === this.selected)) {
-        this.stopPlayback();
-      }
       const shown = await this.withRemote(entries);
       if (revision !== this.revision) return;
-      this.list.replaceChildren(...shown.map((entry) => this.createRow(entry)));
+      if (this.selected && !shown.some((item) => item.id === this.selected)) {
+        this.stopPlayback();
+      }
+      this.view.replaceItems(shown.map((entry) => this.createRow(entry)));
       this.setStatus(shown.length > 0 ? '' : 'No recordings yet.');
       this.onList?.(entries.filter(canChange).map(({ id }) => id));
       this.showLinked();
@@ -355,22 +332,23 @@ class Recordings {
     }
   }
 
-  link(ids, { autoplay = true } = {}) {
-    this.linked = { ids, autoplay };
+  link(ids, { play = true } = {}) {
+    this.linked = { ids, play };
   }
 
   showLinked() {
     if (!this.linked) return;
-    const { ids, autoplay } = this.linked;
+    const { ids, play } = this.linked;
     this.linked = null;
-    const rows = [...this.list.querySelectorAll('.recording-item')];
-    const marked = rows.filter((row) => ids.includes(row.dataset.id));
-    for (const row of marked) row.classList.add('linked');
-    if (marked.length === 0) return;
-    marked[0].scrollIntoView({ block: 'nearest' });
-    if (marked.length > 1) return;
-    const card = this.cards.get(marked[0]);
-    if (card.canPlay) this.play(card.entry, { autoplay });
+    const row = this.view.select(ids);
+    if (!row) return;
+    row.scrollIntoView({ block: 'nearest' });
+    const card = this.cards.get(row);
+    if (play && this.view.selection.length === 1 && card.canPlay) {
+      this.playCard(card);
+    } else {
+      row.focus({ preventScroll: true });
+    }
   }
 
   close() {
@@ -381,7 +359,7 @@ class Recordings {
     this.linked = null;
     this.menu.close();
     this.stopPlayback();
-    this.list.replaceChildren();
+    this.view.replaceItems([]);
     this.setStatus('');
   }
 
@@ -392,13 +370,20 @@ class Recordings {
     }
     if (this.menu.dismiss('escape')) return true;
     if (this.selected) {
-      this.stopPlayback();
+      this.closePreview();
       return true;
     }
     const form = this.list.querySelector('form:not(.hidden)');
-    if (!form) return false;
-    form.querySelector('.recording-cancel').click();
+    if (form) form.querySelector('.recording-cancel').click();
+    else if (this.view.selection.length) this.view.select([]);
+    else return false;
     return true;
+  }
+
+  closePreview() {
+    const row = this.view.row(this.selected);
+    this.stopPlayback();
+    (row ?? this.list).focus({ preventScroll: true });
   }
 
   stopPlayback() {
@@ -413,7 +398,7 @@ class Recordings {
     this.player.load();
   }
 
-  async play(entry, { autoplay = true } = {}) {
+  async play(entry) {
     if (!navigator.serviceWorker?.controller) {
       this.setStatus('Recording playback is unavailable. Reload to try again.');
       return;
@@ -442,7 +427,7 @@ class Recordings {
     this.view.useDownload(entry.id);
     this.player.classList.remove('hidden');
     this.player.focus();
-    if (autoplay) this.player.play().catch(() => {});
+    this.player.play().catch(() => {});
   }
 
   async remoteUrl(fileId) {
@@ -464,12 +449,23 @@ class Recordings {
     const card = this.cardById(id);
     if (!card) return;
     if (action === 'play' || action === 'poster') {
-      this.playCard(card);
+      if (card.canPlay) this.playCard(card);
       return;
     }
     if (action === 'edit') return void this.openEditor(card);
     if (action === 'delete') return void this.deleteEntry(card.entry);
     if (action === 'more') this.toggleMenu(card);
+  }
+
+  performSelection(action) {
+    const cards = this.view.selection.map((id) => this.cardById(id));
+    if (!cards.length) return;
+    if (action === 'delete' && cards.every((card) => card?.canDelete)) {
+      return void this.deleteEntries(cards.map(({ entry }) => entry));
+    }
+    if (action === 'attach' && cards.every((card) => card?.canAttach)) {
+      this.attachToChat(cards);
+    }
   }
 
   createRemoteRow(entry) {
@@ -498,6 +494,7 @@ class Recordings {
       entry.extension !== 'm4a';
     card.canRename = isFinished;
     card.canDelete = isFinished;
+    card.canAttach = Boolean(this.attach && card.canPlay);
     if (card.canPlay) {
       card.exports = this.fileExports(card);
     }
@@ -580,7 +577,6 @@ class Recordings {
     const signal = new AbortController().signal;
     try {
       for (const file of files) {
-        this.setStatus(`Importing ${file.name}…`);
         try {
           const imported = await importVideo(file, signal);
           ids.push(imported.id);
@@ -596,9 +592,11 @@ class Recordings {
       const shell = this.root.closest('xxii-app');
       const view = shell?.viewName ?? this.root.closest('.app')?.dataset.view;
       if (view === 'recordings') {
-        if (ids.length) this.link(ids, { autoplay: false });
+        if (ids.length) {
+          this.stopPlayback();
+          this.link(ids, { play: false });
+        }
         await this.refresh();
-        await whenShown(this.player);
         if (errors.length) this.setStatus(errors.join(' '));
       }
     } finally {
@@ -654,13 +652,17 @@ class Recordings {
     link.click();
   }
 
-  attachToChat({ entry, labels }) {
+  attachToChat(cards) {
     this.attach?.(async () => {
       const signal = new AbortController().signal;
-      const file = await this.editSource({ entry }, signal, true);
-      const name = mediaNameOf(labels.name, entry.extension);
-      const type = typeOf(entry.mime) || TYPES[entry.extension];
-      return { ...file, name, type };
+      const files = [];
+      for (const { entry, labels } of cards) {
+        const file = await this.editSource({ entry }, signal, true);
+        const name = mediaNameOf(labels.name, entry.extension);
+        const type = typeOf(entry.mime) || TYPES[entry.extension];
+        files.push({ ...file, name, type });
+      }
+      return files;
     });
   }
 
@@ -897,7 +899,7 @@ class Recordings {
     }
     if (card.canPlay) {
       items.push({ action: 'properties', label: 'Properties' });
-      if (this.attach) {
+      if (card.canAttach) {
         items.push({ action: 'attach', label: 'Attach to chat' });
       }
     }
@@ -1023,27 +1025,47 @@ class Recordings {
     this.isChanging = true;
     try {
       this.stopPlayback();
-      return await removeRecordings();
+      return await removeRecordings(await removable());
     } finally {
       this.isChanging = false;
     }
   }
 
-  async deleteEntry(entry) {
+  deleteEntry(entry) {
+    return this.deleteEntries([entry]);
+  }
+
+  async deleteEntries(entries) {
     if (this.isChanging) return;
-    const { name } = labelsOf(entry);
-    const allowed = await askConfirm({
-      title: `Delete “${name}” from browser storage?`,
-      lines: [],
-      action: 'delete',
-    });
-    if (!allowed) return;
-    const revision = this.revision;
-    const removed = await this.change('delete', async () => {
-      if (this.selected === entry.id) this.stopPlayback();
-      return recordingApi().remove({ recording: entry.id });
-    });
-    if (removed && revision === this.revision) await this.refresh();
+    const many = entries.length > 1;
+    const subject = many
+      ? `${entries.length} selected recordings`
+      : `“${labelsOf(entries[0]).name}”`;
+    this.isChanging = true;
+    try {
+      const allowed = await askConfirm({
+        title: `Delete ${subject} from browser storage?`,
+        lines: [],
+        action: 'delete',
+      });
+      if (!allowed) return;
+      if (entries.some(({ id }) => id === this.selected)) this.stopPlayback();
+      const { removed, failed } = await removeRecordings(entries);
+      if (!this.root.isOpen) return;
+      if (removed) await this.refresh();
+      if (failed && this.root.isOpen) {
+        const message = many
+          ? `Could not delete ${failed} of ${entries.length} recordings.`
+          : 'The recording is in use or unavailable.';
+        this.setStatus(message);
+      }
+    } catch {
+      if (this.root.isOpen) {
+        this.setStatus(`Could not delete ${subject}.`);
+      }
+    } finally {
+      this.isChanging = false;
+    }
   }
 }
 

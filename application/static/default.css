@@ -2208,8 +2208,7 @@ xxii-chat-composer {
   line-height: 28px;
 }
 
-.recordings-preview:has(.recordings-player.hidden) .recordings-preview-close,
-.recordings-preview:has(.recordings-player.hidden) .recordings-controls {
+.recordings-preview:has(.recordings-player.hidden) {
   display: none;
 }
 
@@ -2910,6 +2909,24 @@ xxii-chat-composer {
 
 .recording-item.linked {
   box-shadow: inset 4px 0 0 var(--active);
+}
+
+.recordings-list:focus-visible,
+.recording-item:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.recordings-selection:not([hidden]) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  background: var(--bg);
 }
 
 .recording-poster {

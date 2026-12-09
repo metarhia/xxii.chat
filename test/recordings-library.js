@@ -13,16 +13,16 @@ const CONTROL = '.call-controls';
 const MENU = '.call-bar-menu';
 const TITLE = 'Review — Київ';
 
-const acceptDelete = async (browser, sessionId, run, accept) => {
-  const opened = new Promise((resolve) => {
-    browser.on('Page.javascriptDialogOpening', resolve);
-  });
-  const click = run(`document.querySelector('.recording-delete').click();`);
-  const dialog = await Promise.race([opened, click]);
-  assert.equal(dialog?.type, 'confirm');
-  assert.ok(dialog.message.includes(TITLE));
-  await browser.request('Page.handleJavaScriptDialog', { accept }, sessionId);
-  await click;
+const acceptDelete = async (run, wait, accept) => {
+  await run(`document.querySelector('.recording-delete').click();`);
+  await wait(`return Boolean(document.querySelector('.confirm[open]'));`);
+  const title = await run(`
+    return document.querySelector('.confirm-title').textContent;
+  `);
+  assert.ok(title.includes(TITLE));
+  const action = accept ? '.confirm-action' : '.confirm-cancel';
+  await run(`document.querySelector('${action}').click();`);
+  await wait('return !app.recordings.isChanging;');
 };
 
 test(
@@ -265,9 +265,9 @@ test(
     await click('#recordings-btn');
     await wait(renamed);
 
-    await acceptDelete(browser, sessionId, run, false);
+    await acceptDelete(run, wait, false);
     assert.equal(await run(renamed), true);
-    await acceptDelete(browser, sessionId, run, true);
+    await acceptDelete(run, wait, true);
     await wait(`return document.querySelector('.recordings-status').textContent
       === 'No recordings yet.';`);
     const exists = await run(`

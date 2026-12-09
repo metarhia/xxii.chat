@@ -895,7 +895,7 @@ class ChatApplication extends Application {
       (ids) => this.setLocalRecordings(new Set(ids)),
       {
         remote: createRemote(() => this.api?.protectedfiles),
-        attach: (read) => this.attachRecording(read),
+        attach: (read) => this.attachRecordings(read),
         publish: {
           destinations: () => this.videoDestinations(),
           send: (target, url, title, details) =>
@@ -3178,6 +3178,7 @@ class ChatApplication extends Application {
       this.viewScroll = this.chatMessages.scrollTop;
       this.app.setView('recordings');
       this.pushLayer('recordings');
+      this.recordings.list.focus({ preventScroll: true });
     }
     this.renderRecordingsState();
     this.refreshRecordings();
@@ -5315,12 +5316,12 @@ class ChatApplication extends Application {
     this.exportFile(id).catch((error) => this.report(error));
   }
 
-  async attachRecording(read) {
+  async attachRecordings(read) {
     const chat = this.chat;
     try {
-      const file = await read();
+      const files = await read();
       const protectedChat = isPair(chat);
-      if (!protectedChat && file.size > MAX_FILE_SIZE) {
+      if (!protectedChat && files.some(({ size }) => size > MAX_FILE_SIZE)) {
         const size = `This file exceeds ${MAX_FILE_MB} MB.`;
         const tip = 'Use Publish to chat or feed to share the full video.';
         const message = `${size} ${tip}`;
@@ -5328,7 +5329,7 @@ class ChatApplication extends Application {
         return;
       }
       if (chat === this.chat) this.closeRecordings();
-      this.afterPop(() => this.addFiles([file], chat));
+      this.afterPop(() => this.addFiles(files, chat));
     } catch (error) {
       this.showNotification(error.message, 'warning');
     }

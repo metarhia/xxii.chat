@@ -12,6 +12,7 @@ const ACTIONS = {
 };
 const PERCENT = 100;
 const SECOND_MS = 1000;
+const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 const PLAYER_EVENTS = [
   'timeupdate',
   'durationchange',
@@ -42,11 +43,25 @@ const markup = `
       ×
     </button>
   </div>
-  <ul class="recordings-list list"></ul>
+  <div
+    class="recordings-selection"
+    role="group"
+    aria-label="Selected recordings"
+    hidden
+  >
+    <span class="muted" role="status"></span>
+    <button class="link-btn" type="button" data-selection="attach">
+      Attach to chat
+    </button>
+    <button class="link-btn" type="button" data-selection="delete">
+      Delete selected
+    </button>
+  </div>
+  <ul class="recordings-list list" tabindex="0" aria-label="Recordings"></ul>
 `;
 
 const itemMarkup = `
-  <li class="recording-item">
+  <li class="recording-item" tabindex="-1">
     <div class="recording-poster">
       <img alt="" loading="lazy" />
       <button class="recording-poster-play" type="button"></button>
@@ -210,6 +225,9 @@ class RecordingsLibrary extends Element {
   #lifetime = null;
   #press = null;
   #gestures = false;
+  #selected = new Set();
+  #anchor = '';
+  #selectionBar = null;
 
   connectedCallback() {
     if (!this.#list) this.#mount();
@@ -243,9 +261,45 @@ class RecordingsLibrary extends Element {
     return this.#player;
   }
 
+  get selection() {
+    return Array.from(this.#list.children, (row) => row.dataset.id).filter(
+      (id) => this.#selected.has(id),
+    );
+  }
+
   row(id) {
     const safe = globalThis.CSS.escape(id);
     return this.#list.querySelector(`[data-id="${safe}"]`);
+  }
+
+  replaceItems(rows) {
+    const active = this.ownerDocument.activeElement;
+    const focused = active?.closest('.recording-item');
+    const inside = this.#list.contains(focused);
+    const index = inside ? [...this.#list.children].indexOf(focused) : -1;
+    this.#list.replaceChildren(...rows);
+    this.#selected = new Set(this.selection);
+    if (!this.row(this.#anchor)) this.#anchor = '';
+    this.#paintSelection();
+    if (this.#selectionBar.hidden && this.#selectionBar.contains(active)) {
+      const next = this.row(this.selection[0] ?? '') ?? rows[0] ?? this.#list;
+      next.focus({ preventScroll: true });
+    }
+    if (!inside) return;
+    const next =
+      this.row(focused.dataset.id) ??
+      rows[Math.min(index, rows.length - 1)] ??
+      this.#list;
+    next.focus({ preventScroll: true });
+  }
+
+  select(ids) {
+    this.#selected = new Set(ids);
+    const selection = this.selection;
+    this.#selected = new Set(selection);
+    this.#anchor = selection[0] ?? '';
+    this.#paintSelection();
+    return this.row(this.#anchor);
   }
 
   createItem(model) {
@@ -270,6 +324,7 @@ class RecordingsLibrary extends Element {
     const placed = row.parentElement && !this.#list.contains(row);
     if (placed) return;
     row.dataset.id = model.id;
+    row.dataset.canAttach = String(model.canAttach);
     const title = row.querySelector('.recording-title');
     title.textContent = model.title;
     title.title = model.title;
@@ -296,6 +351,7 @@ class RecordingsLibrary extends Element {
     row.querySelector('.recording-play').disabled = !model.canPlay;
     row.querySelector('.recording-edit').hidden = !model.canEdit;
     row.querySelector('.recording-delete').disabled = !model.canDelete;
+    this.#paintRowSelection(row);
     this.setDownload(row, model.download);
   }
 
@@ -347,6 +403,7 @@ class RecordingsLibrary extends Element {
     this.#rows = doc.createElement('template');
     this.#rows.innerHTML = itemMarkup;
     this.#list = this.querySelector('.recordings-list');
+    this.#selectionBar = this.querySelector('.recordings-selection');
     this.#storage = this.querySelector('.recordings-storage');
     this.#status = this.querySelector('.recordings-status');
     this.#repair = this.querySelector('.recordings-repair');
@@ -378,6 +435,11 @@ class RecordingsLibrary extends Element {
       node.addEventListener(type, handler, { ...options, signal });
     };
     on(this.#list, 'click', this.#click);
+    on(this.#list, 'keydown', this.#key);
+    on(this.#selectionBar, 'click', ({ target }) => {
+      const action = target.closest('[data-selection]')?.dataset.selection;
+      if (action) emit(this, 'xxii-recordings-selection-action', action);
+    });
     on(this.querySelector('.recordings-preview-close'), 'click', () => {
       emit(this, 'xxii-recording-close');
     });
@@ -415,13 +477,22 @@ class RecordingsLibrary extends Element {
 
   #click = (event) => {
     const row = event.target.closest('.recording-item');
-    if (!row || !this.#list.contains(row)) return;
-    if (event.target.closest('.recording-cancel')) {
-      this.finishRename(row);
+    if (!row) {
+      this.select([]);
       return;
     }
+    if (event.target.closest('form')) {
+      if (event.target.closest('.recording-cancel')) this.finishRename(row);
+      return;
+    }
+    const toggle = event.ctrlKey || event.metaKey;
     const control = event.target.closest('button, a');
-    if (!control || !row.contains(control)) return;
+    if (!control || toggle || event.shiftKey) {
+      event.preventDefault();
+      this.#selectRow(row, row, event.shiftKey, toggle);
+      row.focus();
+      return;
+    }
     const action = actionOf(control);
     if (!action) return;
     emit(this, 'xxii-recording-action', {
@@ -429,6 +500,102 @@ class RecordingsLibrary extends Element {
       action,
     });
   };
+
+  #key = (event) => {
+    if (event.altKey || event.target.closest('form')) return;
+    const { key, shiftKey } = event;
+    const toggle = event.ctrlKey || event.metaKey;
+    const rows = [...this.#list.children];
+    const row = event.target.closest('.recording-item');
+    if (ARROWS.includes(key) && rows.length) {
+      event.preventDefault();
+      const next = this.#arrowTarget(rows, row, key);
+      if (next === row) return;
+      if (!toggle || shiftKey) {
+        this.#selectRow(next, row ?? next, shiftKey, toggle);
+      }
+      next.focus();
+    } else if (toggle && key.toLowerCase() === 'a') {
+      event.preventDefault();
+      this.select(rows.map(({ dataset }) => dataset.id));
+    } else if (key === ' ' && row && (event.target === row || toggle)) {
+      event.preventDefault();
+      this.#selectRow(row, row, shiftKey, toggle);
+    } else if (key === 'Enter' && row && event.target === row) {
+      event.preventDefault();
+      emit(this, 'xxii-recording-action', {
+        id: row.dataset.id,
+        action: 'play',
+      });
+    } else if (key === 'Delete' && this.#selected.size) {
+      event.preventDefault();
+      emit(this, 'xxii-recordings-selection-action', 'delete');
+    }
+  };
+
+  #arrowTarget(rows, row, key) {
+    if (!row) return this.row(this.#anchor) ?? rows[0];
+    const index = rows.indexOf(row);
+    const columns = getComputedStyle(this.#list).gridTemplateColumns.split(
+      ' ',
+    ).length;
+    if (key === 'ArrowRight') return rows[index + 1] ?? row;
+    if (key === 'ArrowLeft') return rows[index - 1] ?? row;
+    if (key === 'ArrowUp') return rows[index - columns] ?? row;
+    const next = index + columns;
+    const lastRow = Math.floor((rows.length - 1) / columns);
+    if (Math.floor(index / columns) === lastRow) return row;
+    return rows[Math.min(next, rows.length - 1)];
+  }
+
+  #selectRow(row, from, extend, toggle) {
+    const id = row.dataset.id;
+    if (extend) {
+      const rows = [...this.#list.children];
+      const anchor = this.row(this.#anchor) ?? from;
+      this.#anchor = anchor.dataset.id;
+      const first = rows.indexOf(anchor);
+      const last = rows.indexOf(row);
+      if (!toggle) this.#selected.clear();
+      for (const item of rows.slice(
+        Math.min(first, last),
+        Math.max(first, last) + 1,
+      )) {
+        this.#selected.add(item.dataset.id);
+      }
+    } else {
+      this.#anchor = id;
+      if (!toggle) this.#selected.clear();
+      if (toggle && this.#selected.has(id)) this.#selected.delete(id);
+      else this.#selected.add(id);
+    }
+    this.#paintSelection();
+  }
+
+  #paintRowSelection(row) {
+    const selected = this.#selected.has(row.dataset.id);
+    row.classList.toggle('linked', selected);
+    const title = row.querySelector('.recording-title').textContent;
+    row.setAttribute('aria-label', selected ? `${title}, selected` : title);
+  }
+
+  #paintSelection() {
+    const selected = [];
+    for (const row of this.#list.children) {
+      this.#paintRowSelection(row);
+      if (this.#selected.has(row.dataset.id)) selected.push(row);
+    }
+    const bar = this.#selectionBar;
+    const count = selected.length;
+    bar.hidden = count < 2;
+    bar.querySelector('[role="status"]').textContent = `${count} selected`;
+    bar.querySelector('[data-selection="attach"]').disabled = selected.some(
+      (row) => row.dataset.canAttach !== 'true',
+    );
+    bar.querySelector('[data-selection="delete"]').disabled = selected.some(
+      (row) => row.querySelector('.recording-delete').disabled,
+    );
+  }
 
   #submit = (event) => {
     const form = event.target;
