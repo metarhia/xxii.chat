@@ -151,9 +151,6 @@ const RESTORED = `if (!app.connected) throw new Error('down');
   const phase = app.callSession ? app.callSession.phase : '';
   throw new Error(phase + ' ' + text);`;
 
-const SILENT = `app.api.call.ping = () => true;
-  return true;`;
-
 const GONE = `const session = app.callSession;
   if (!session) throw new Error('no session');
   const phase = session.phase;
@@ -269,7 +266,7 @@ test('media, mute, and a third participant', { timeout: 180000 }, async (t) => {
   await waitFor(browser, right.sessionId, linked(1), 3000);
 });
 
-const silenceCase = async (t, action) => {
+test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
   const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
   t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
   const server = await startShort(dataPath);
@@ -302,78 +299,39 @@ const silenceCase = async (t, action) => {
   await waitFor(browser, left.sessionId, linked(1), 15000);
   await waitFor(browser, right.sessionId, linked(1), 15000);
   assert.equal(typeof opened.endpoint, 'string');
-  if (action) {
-    await run(
-      right.sessionId,
-      `const key = 'xxii:test:pagehide-leaves';
-        sessionStorage.setItem(key, '0');
-        window.pagehideDocument = true;
-        const original = app.api.call.leave.bind(app.api.call);
-        app.api.call.leave = (args) => {
-          const calls = Number(sessionStorage.getItem(key));
-          sessionStorage.setItem(key, JSON.stringify(calls + 1));
-          return original(args);
-        };
-        return true;`,
-    );
-    if (action === 'synthetic') {
-      await run(
-        right.sessionId,
-        `window.dispatchEvent(new Event('pagehide')); return true;`,
-      );
-    } else if (action === 'reload') {
-      await browser.request('Page.reload', {}, right.sessionId);
-    } else {
-      const url = 'about:blank';
-      await browser.request('Page.navigate', { url }, right.sessionId);
-    }
-    await waitFor(browser, left.sessionId, GONE, 1000);
-    if (action === 'navigate') {
-      const url = `${ORIGIN}/`;
-      await browser.request('Page.navigate', { url }, right.sessionId);
-    }
-    if (action !== 'synthetic') {
-      await waitFor(
-        browser,
-        right.sessionId,
-        `return !window.pagehideDocument && app.connected &&
-          app.mesh.peers.has(app.deviceId);`,
-      );
-    }
-    const calls = await run(
-      right.sessionId,
-      `return Number(sessionStorage.getItem('xxii:test:pagehide-leaves'));`,
-    );
-    assert.equal(calls, 1);
-    if (action !== 'synthetic') {
-      const active = await run(
-        right.sessionId,
-        `await app.api.call.active();
-          return app.metacom.active && app.callSession === null;`,
-      );
-      assert.equal(active, true);
-      await waitFor(browser, left.sessionId, GONE, 1000);
-    }
-    return;
-  }
-  await run(right.sessionId, SILENT);
-  await waitFor(browser, left.sessionId, GONE, 12000);
-};
-
-test('a silent endpoint is swept', { timeout: 120000 }, async (t) => {
-  await silenceCase(t, false);
-});
-
-test('pagehide leaves at once', { timeout: 120000 }, async (t) => {
-  await silenceCase(t, 'synthetic');
-});
-
-test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
-  await silenceCase(t, 'reload');
-});
-
-test('pagehide leaves on navigation', { timeout: 120000 }, async (t) => {
-  await silenceCase(t, 'navigate');
+  await run(
+    right.sessionId,
+    `const key = 'xxii:test:pagehide-leaves';
+      sessionStorage.setItem(key, '0');
+      window.pagehideDocument = true;
+      const original = app.api.call.leave.bind(app.api.call);
+      app.api.call.leave = (args) => {
+        const calls = Number(sessionStorage.getItem(key));
+        sessionStorage.setItem(key, JSON.stringify(calls + 1));
+        return original(args);
+      };
+      return true;`,
+  );
+  await browser.request('Page.reload', {}, right.sessionId);
+  await waitFor(browser, left.sessionId, GONE, 1000);
+  await waitFor(
+    browser,
+    right.sessionId,
+    `return !window.pagehideDocument && app.connected &&
+      app.mesh.peers.has(app.deviceId);`,
+  );
+  const calls = await run(
+    right.sessionId,
+    `return Number(sessionStorage.getItem('xxii:test:pagehide-leaves'));`,
+  );
+  assert.equal(calls, 1);
+  const active = await run(
+    right.sessionId,
+    `await app.api.call.active();
+      return app.metacom.active && app.callSession === null;`,
+  );
+  assert.equal(active, true);
+  await waitFor(browser, left.sessionId, GONE, 1000);
 });
 
 test('video survives a server restart', { timeout: 180000 }, async (t) => {

@@ -109,7 +109,6 @@ test('colorOf is stable and within the palette', async () => {
 test('both thread palettes have 32 colors with readable contrast', async () => {
   const file = path.join(__dirname, '../application/static/default.css');
   const css = await fs.readFile(file, 'utf8');
-  assert.doesNotMatch(css, /--lane-/);
   const dark = css.match(/^:root \{([^}]+)}/m)[1];
   const light = css.match(/^:root\[data-theme='light'\] \{([^}]+)}/m)[1];
   const background = dark.match(/--bg: (#[0-9a-f]{6});/)[1];

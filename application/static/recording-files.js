@@ -3,11 +3,8 @@ import { pad, timeOf } from './view.js';
 const POSTER_FILE = 'poster.jpg';
 const PROGRAM = 'program';
 const EDIT_PREFIX = 'edited-';
-const STATES = ['recording', 'paused', 'done', 'interrupted'];
 const OPEN_STATES = ['recording', 'paused'];
 
-const FLUSH_MS = 5000;
-const META_MS = 10000;
 const POSTER_MS = 3000;
 const MEGABYTE = 1024 * 1024;
 const GIGABYTE = 1024 * MEGABYTE;
@@ -232,17 +229,6 @@ const nextMeta = (meta, event) => {
   return step ? step(meta, event) : meta;
 };
 
-const scheduleOf = (marks, now) => {
-  const meta = now - marks.metaAt >= META_MS;
-  const flush = meta || now - marks.flushedAt >= FLUSH_MS;
-  return { flush, meta };
-};
-
-const markedOf = (marks, due, now) => ({
-  flushedAt: due.flush ? now : marks.flushedAt,
-  metaAt: due.meta ? now : marks.metaAt,
-});
-
 const spaceOf = (estimate) => {
   const quota = Number.isFinite(estimate?.quota) ? estimate.quota : Infinity;
   const usage = Number.isFinite(estimate?.usage) ? estimate.usage : 0;
@@ -252,8 +238,7 @@ const spaceOf = (estimate) => {
   return 'ok';
 };
 
-export { POSTER_FILE, STATES, TYPES };
-export { FLUSH_MS, META_MS, POSTER_MS, LOW_BYTES, STOP_BYTES };
+export { POSTER_FILE, TYPES, POSTER_MS, LOW_BYTES, STOP_BYTES };
 export {
   stampOf,
   isDated,
@@ -265,7 +250,7 @@ export {
 };
 export { recordingUrlOf, timeText, sizeText };
 export { typeOf, extensionOf, routeOf, rangeOf };
-export { createMeta, nextMeta, isOpen, scheduleOf, markedOf, spaceOf };
+export { createMeta, nextMeta, isOpen, spaceOf };
 export { isExternalRecording };
 export { EDIT_PREFIX, isPendingEdit, recordingLockOf };
 export { safeChar };

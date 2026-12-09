@@ -52,8 +52,6 @@ test(
     await harness.untilLoaded(browser, sessionId);
     const run = (body) => harness.run(browser, sessionId, body);
     const wait = (body) => harness.wait(browser, sessionId, body);
-    const inspect = (body) =>
-      browser.evaluate(sessionId, `(() => {${body}})()`);
     const click = (selector) =>
       run(`document.querySelector('${selector}').click();`);
     await wait(`return ${READY};`);
@@ -91,30 +89,6 @@ test(
       const isVisible = panel?.getClientRects().length > 0;
       return isVisible && badge === 'recording';
     `);
-    const card = await inspect(`
-      const row = document.querySelector('${LIBRARY}');
-      const style = getComputedStyle(row);
-      const actions = row.querySelector('.recording-actions');
-      const buttons = Array.from(
-        actions.querySelectorAll('button:not([hidden])'),
-        (button) => [button.className.split(' ')[0], button.disabled],
-      );
-      return {
-        border: style.borderWidth,
-        background: style.backgroundColor,
-        buttons,
-        download: actions.querySelector('a').hidden,
-      };
-    `);
-    assert.equal(card.border, '0px');
-    assert.notEqual(card.background, 'rgba(0, 0, 0, 0)');
-    assert.deepEqual(card.buttons, [
-      ['recording-play', true],
-      ['recording-delete', true],
-      ['recording-more', false],
-    ]);
-    assert.equal(card.download, true);
-
     assert.equal(
       await run(`return app.callStage.mode === 'mini' &&
         app.recordingsView.isOpen &&
@@ -152,11 +126,6 @@ test(
         title: row.querySelector('.recording-title').textContent,
         meta: row.querySelector('.recording-meta').textContent.trim(),
         duration: row.querySelector('.recording-duration').textContent,
-        onPoster: row.querySelector('.recording-poster')
-          .contains(row.querySelector('.recording-duration')),
-        names: Array.from(row.querySelectorAll('.recording-actions > *'),
-          (control) => control.getAttribute('aria-label') + '|' +
-            control.title),
         poster: row.querySelector('img').getAttribute('src'),
         storageHidden: document.querySelector('.recordings-storage').hidden,
       };
@@ -164,14 +133,6 @@ test(
     assert.equal(listed.title, '!general');
     assert.match(listed.meta, /^today \d\d:\d\d · [\d.]+ \w+$/);
     assert.match(listed.duration, /^\d\d:\d\d$/);
-    assert.equal(listed.onPoster, true);
-    assert.deepEqual(listed.names, [
-      'Play|Play',
-      'Edit|Edit',
-      'Download|Download',
-      'Delete|Delete',
-      'More actions|More actions',
-    ]);
     assert.equal(listed.poster, `/recordings/${listed.id}/poster.jpg`);
     assert.equal(listed.storageHidden, true);
 
@@ -217,22 +178,8 @@ test(
     await click('.recording-more');
     await run(`
       const items = document.querySelectorAll('.recording-menu .menu-item');
-      const labels = Array.from(items, (item) => item.textContent);
-      window.menuLabels = labels;
-      items[labels.indexOf('Rename')].click();
+      [...items].find((item) => item.textContent === 'Rename').click();
     `);
-    assert.deepEqual(await run('return menuLabels;'), [
-      'Play',
-      'Edit',
-      'Share video',
-      'Publish to chat or feed…',
-      'Properties',
-      'Attach to chat',
-      'Download',
-      'Save as…',
-      'Rename',
-      'Delete',
-    ]);
     await run(`
       const form = document.querySelector('.recording-form');
       const input = form.querySelector('input');

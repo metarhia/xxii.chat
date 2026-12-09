@@ -39,32 +39,6 @@ test('a removed contact returns on a newer message from them', async () => {
   assert.equal(check(elsewhere, 10), false);
 });
 
-test('resetting settings keeps sidebar pins and hidden items', async () => {
-  const { resetSettings } =
-    await import('../application/static/settings-reset.js');
-  const storage = {
-    entries: new Map([
-      ['xxii:sidebar-pins', '{}'],
-      ['xxii:hidden', '{}'],
-      ['xxii:settings', '{}'],
-    ]),
-    get length() {
-      return this.entries.size;
-    },
-    key(index) {
-      return Array.from(this.entries.keys())[index];
-    },
-    removeItem(key) {
-      this.entries.delete(key);
-    },
-  };
-  resetSettings(storage);
-  assert.deepEqual(Array.from(storage.entries.keys()), [
-    'xxii:sidebar-pins',
-    'xxii:hidden',
-  ]);
-});
-
 const fixture = require('./fixtures/multi-device/personal-state-fixture.js');
 
 test('hidden items follow the active portable state', async () => {

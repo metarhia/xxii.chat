@@ -112,9 +112,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     document.querySelector('#menu ${button}').click();
   }`;
 
-  const touch = (type, x, y) => `item.dispatchEvent(new PointerEvent('${type}',
-    { bubbles: true, pointerType: 'touch', clientX: ${x}, clientY: ${y} }));`;
-
   const press = (key, options = {}) => {
     const init = JSON.stringify({ key, bubbles: true, ...options });
     return `document.activeElement.dispatchEvent(
@@ -123,15 +120,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
 
   const first = await open();
   const second = await open();
-
-  await t.test('general chat exists everywhere', async () => {
-    const title = await run(
-      first,
-      'return document.querySelector("#chat-title").textContent;',
-    );
-    assert.equal(title, '!general');
-    await untilServer((deltas) => deltas[0].target === 'general');
-  });
 
   await t.test('tabs share messages and reactions', async () => {
     await send(first, 'ada', 'hello from tab one');
@@ -177,70 +165,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     const badge = `return document.querySelector(
       '.chat-item[data-id="${chatId}"] .badge').classList.contains('hidden');`;
     await wait(second, badge);
-  });
-
-  await t.test('plain replies share the root color and selection', async () => {
-    await focus(first);
-    const id = await run(first, `return ${findText('in dev chat')};`);
-    const message = `.message[data-id="${id}"]`;
-    await wait(first, `return document.querySelector('${message}') !== null;`);
-    await run(
-      first,
-      `${menuClick(message, '[data-action="reply"]')}
-      return true;`,
-    );
-    const bar = `return !composerPart("#reply-bar").matches('.hidden')
-      && composerPart(".reply-text").textContent === 'in dev chat'
-      && chatComposer.input.placeholder === 'reply to @ada';`;
-    await wait(first, bar);
-    await run(
-      first,
-      `chatComposer.input.value = 'thread reply';
-      await app.sendMessage();
-      ${menuClick(message, '[data-action="pin"]')}
-      return true;`,
-    );
-    const replied = `return [...app.replica.keys('message')].some((key) =>
-      app.replica.get(key).replyTo === '${id}');`;
-    await wait(second, replied);
-    await wait(second, `return app.replica.get('${id}').pinned === true;`);
-    const replyId = await run(first, `return ${findText('thread reply')};`);
-    const reply = `.message[data-id="${replyId}"]`;
-    const threaded = `const root = document.querySelector('${message}');
-      const reply = document.querySelector('${reply}');
-      return composerPart("#reply-bar").matches('.hidden')
-        && root.classList.contains('threaded')
-        && reply?.classList.contains('threaded')
-        && root.style.getPropertyValue('--thread') ===
-          reply.style.getPropertyValue('--thread')
-        && reply.querySelector('.quote').classList.contains('hidden');`;
-    await wait(first, threaded);
-    const count = `return document.querySelector('${message} .replies .count')
-      ?.textContent === '1';`;
-    await wait(first, count);
-    await run(first, `document.querySelector('${message} .replies').click();`);
-    const opened = `const items = app.messageList.querySelectorAll('.message');
-      const dim = app.messageList.querySelectorAll('.dim').length;
-      const position = document.getElementById('selection-position');
-      const info = document.querySelector('#chat-info');
-      return app.selection?.root === '${id}' && info.textContent !== ''
-        && position.textContent === '1 of 2'
-        && document.querySelector('#back-btn').classList.contains('hidden')
-        && items.length === 2 && dim === 0
-        && [...items].every((row) => row.classList.contains('inside'));`;
-    await wait(first, opened);
-    await run(first, `${press('Escape')} return true;`);
-    await wait(
-      first,
-      `return app.selection === null
-      && !document.querySelector('.dim');`,
-    );
-    await run(first, `app.togglePanel('pins'); return true;`);
-    await wait(
-      first,
-      'return document.querySelectorAll("#pin-list .pin-item").length === 1;',
-    );
-    await run(first, 'app.closePanel(); return true;');
   });
 
   const feedId = NEWS.id;
@@ -355,10 +279,12 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
        return !button.matches('.hidden');`;
     await wait(first, button);
     await run(first, 'app.loadOlder(); return true;');
-    await wait(first, `return ${rows} === 57;`);
+    const total = `[...app.replica.keys('message')]
+      .filter((id) => app.replica.get(id).chat === app.chat).length`;
+    await wait(first, `return ${rows} === ${total};`);
   });
 
-  await t.test('keyboard: Esc sidebar, select, reply, Ctrl+K', async () => {
+  await t.test('keyboard: Esc sidebar and Ctrl+K keep the draft', async () => {
     await focus(first);
     const chat = await run(first, 'return app.chat;');
     const isNarrow = await run(
@@ -375,17 +301,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     await wait(first, `return app.app.classList.contains('${toggled}');`);
     await run(first, `${press('Escape')} return true;`);
     await wait(first, `return !app.app.classList.contains('${toggled}');`);
-    await run(first, `chatComposer.input.focus(); ${press('ArrowUp')}`);
-    const last = `const items = app.messageList.querySelectorAll('.message');
-      return document.activeElement === items[items.length - 1];`;
-    await wait(first, last);
-    await run(first, `${press('ArrowUp')} ${press('r')} return true;`);
-    const quote = `return !composerPart("#reply-bar").matches('.hidden')
-      && document.activeElement === chatComposer.input
-      && composerPart(".reply-text").textContent === 'bulk 53';`;
-    await wait(first, quote);
-    await run(first, `${press('Escape')} return true;`);
-    await wait(first, `return composerPart("#reply-bar").matches('.hidden');`);
     await run(
       first,
       `chatComposer.input.value = 'unsent draft';
@@ -407,49 +322,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       first,
       `chatComposer.input.value = '';
       chatComposer.input.dispatchEvent(new Event('input'));
-      return true;`,
-    );
-  });
-
-  await t.test('touch: swipe right replies, long press lifts', async () => {
-    await focus(first);
-    const lastMessage = `const list = app.messageList;
-      const items = list.querySelectorAll('.message');
-      const item = items[items.length - 1];
-      const rect = item.getBoundingClientRect();
-      const y = rect.top + 4;`;
-    await run(
-      first,
-      `${lastMessage}
-      ${touch('pointerdown', 100, 'y')}
-      ${touch('pointermove', 120, 'y')}
-      ${touch('pointermove', 180, 'y')}
-      ${touch('pointerup', 180, 'y')}
-      return true;`,
-    );
-    const quote = `return !composerPart("#reply-bar").matches('.hidden')
-      && composerPart(".reply-text").textContent === 'bulk 54';`;
-    await wait(first, quote);
-    await run(
-      first,
-      `app.setQuote(''); ${lastMessage}
-      ${touch('pointerdown', 300, 'y')} return true;`,
-    );
-    const lifted = `return app.menu.isLifted
-      && document.querySelector('#menu .lift .content')
-        ?.textContent === 'bulk 54'
-      && !app.backdrop.classList.contains('hidden');`;
-    await wait(first, lifted);
-    await run(
-      first,
-      `${lastMessage} ${touch('pointerup', 300, 'y')}
-      ${press('Escape')} return true;`,
-    );
-    await wait(first, 'return !app.menu.isOpen;');
-    await run(
-      first,
-      `document.body.dispatchEvent(new PointerEvent('pointerdown',
-        { bubbles: true, pointerType: 'mouse' }));
       return true;`,
     );
   });

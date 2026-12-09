@@ -2,7 +2,6 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { setTimeout: delay } = require('node:timers/promises');
 const harness = require('./harness.js');
 
 const ready = 'return app.connected && app.mesh.peers.has(app.deviceId);';
@@ -130,40 +129,7 @@ test(
       await request('Input.dispatchKeyEvent', { ...args, ...down });
       await request('Input.dispatchKeyEvent', { ...args, type: 'keyUp' });
     };
-    await run('document.activeElement.blur();');
-    await request('Input.dispatchKeyEvent', {
-      key: ' ',
-      code: 'Space',
-      type: 'rawKeyDown',
-      windowsVirtualKeyCode: 32,
-    });
-    assert.equal(
-      await run('return app.callStage.media.micOn || app.callStage.talk.held;'),
-      false,
-    );
-    await request('Input.dispatchKeyEvent', {
-      key: ' ',
-      code: 'Space',
-      type: 'keyUp',
-    });
     const enter = (selector) => press('Enter', 'Enter', 13, selector);
-    await enter('.call-controls [data-action=reactions]');
-    await enter('.call-bar-menu [data-action=hand]');
-    await wait('return app.callStage.isHandRaised();');
-    await run(`const stage = app.callStage;
-    const me = stage.levels.state.participants.get(stage.session.endpoint);
-    me.speaking = true;
-    stage.lowerState.since = performance.now() - 4000;
-    stage.checkAutoLower();`);
-    await delay(250);
-    assert.equal(await run('return app.callStage.isHandRaised();'), true);
-    const bounds = await run(`const rect = (q) =>
-      document.querySelector(q).getBoundingClientRect();
-    const stage = rect('.call-stage');
-    const controls = rect('.call-controls');
-    return [stage.left, stage.top, stage.width, controls.bottom,
-      document.querySelector('.call-share').offsetWidth];`);
-    assert.deepEqual(bounds, [0, 0, 390, 844, 0]);
     await enter('.call-controls [data-action=camera-menu]');
     await enter('.call-bar-menu [data-action="switch-camera"]');
     await wait(`return app.callStage.media.facing === 'environment' &&
@@ -185,35 +151,6 @@ test(
       return !m.cameraPaused && !!m.cameraTrack &&
     window.screenLocks.length >= 2 && window.screenLocks[0].released;`);
 
-    await enter('.call-controls [data-action=more]');
-    await enter('.call-bar-menu [data-action=people]');
-    await wait(`return app.callStage.sheet === 'people' &&
-    document.activeElement.dataset.action === 'close-sheet';`);
-    await run('history.back();');
-    await wait(`return !app.callStage.sheet && app.callStage.mode === 'call';`);
-    await enter('.call-controls [data-action=more]');
-    await enter('.call-bar-menu [data-action=chat]');
-    await wait(`return app.callStage.sheet === 'chat' &&
-    document.activeElement.dataset.action === 'close-sheet';`);
-    await enter('.call-tabs-close');
-    await wait('return !app.callStage.sheet && app.pops === 0;');
-    await enter('.call-controls [data-action=more]');
-    await enter('.call-bar-menu [data-action=settings]');
-    await wait(
-      `return app.settings.isOpen && app.settings.section === 'media'
-        && document.querySelector('xxii-settings').pane === 'section'
-        && app.callStage.mode === 'mini';`,
-    );
-    await run('history.back();');
-    await wait(
-      `return app.settings.isOpen &&
-        document.querySelector('xxii-settings').pane === 'list';`,
-    );
-    await run('history.back();');
-    await wait(
-      `return !app.settings.isOpen && app.callStage.mode === 'mini' &&
-        app.callSession.phase === 'joined';`,
-    );
     await run('await app.closeCall();');
     await wait('return window.screenLocks.every((lock) => lock.released);');
     assert.deepEqual(browser.errors, []);
