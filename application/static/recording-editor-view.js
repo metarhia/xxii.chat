@@ -131,6 +131,7 @@ const markup = `
               <div class="recording-edit-cut-columns" aria-hidden="true">
                 <span>Start</span>
                 <span>End</span>
+                <span>Est. size</span>
               </div>
               <ul
                 class="recording-edit-cuts"
@@ -138,9 +139,10 @@ const markup = `
                 aria-label="Cut ranges"
               ></ul>
               <div class="recording-edit-pause">
-                <label for="recording-pause-minimum">
-                  Minimum pause
-                </label>
+                <div class="recording-edit-pause-labels">
+                  <label for="recording-pause-minimum">Minimum pause</label>
+                  <p data-edit="estimated-size"></p>
+                </div>
                 <select id="recording-pause-minimum" data-edit="pause-minimum">
                   <option value="500">0.5 s</option>
                   <option value="1000" selected>1 s</option>
@@ -572,6 +574,7 @@ const cutRowOf = () => {
     <button class="link-btn" type="button" data-cut="select"></button>
     <input type="text" data-time="cut-start" />
     <input type="text" data-time="cut-end" />
+    <span class="recording-edit-cut-size" tabindex="0"></span>
     <button class="link-btn" type="button" data-cut="remove">×</button>
   `;
   const marker = document.createElement('button');
@@ -584,6 +587,7 @@ const cutRowOf = () => {
     remove: element.querySelector('[data-cut="remove"]'),
     start: element.querySelector('[data-time="cut-start"]'),
     end: element.querySelector('[data-time="cut-end"]'),
+    size: element.querySelector('.recording-edit-cut-size'),
     invalid: false,
   };
 };
