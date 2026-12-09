@@ -3,7 +3,7 @@ import { sha256Hex } from './hash.js';
 
 const CACHE = 'xxii-recording-waveforms-v1';
 const LIMIT = 32;
-const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_AUDIO_CACHE_BYTES = 5 * 1024 * 1024;
 const encoder = new TextEncoder();
 
 const audioCacheOf = async (part, file) => {
@@ -20,7 +20,7 @@ const audioCacheOf = async (part, file) => {
 
 const readAudioCache = async ({ cache, url }, values) => {
   const size = values.byteLength;
-  if (size > MAX_BYTES) return false;
+  if (size > MAX_AUDIO_CACHE_BYTES) return false;
   const response = await cache.match(url);
   if (!response || Number(response.headers.get('Content-Length')) !== size) {
     return false;
@@ -33,7 +33,7 @@ const readAudioCache = async ({ cache, url }, values) => {
 
 const writeAudioCache = async ({ cache, url }, values, signal) => {
   signal.throwIfAborted();
-  if (values.byteLength > MAX_BYTES) return;
+  if (values.byteLength > MAX_AUDIO_CACHE_BYTES) return;
   const headers = {
     'Content-Length': String(values.byteLength),
     'Content-Type': 'application/octet-stream',
@@ -45,4 +45,4 @@ const writeAudioCache = async ({ cache, url }, values, signal) => {
   }
 };
 
-export { audioCacheOf, readAudioCache, writeAudioCache };
+export { audioCacheOf, readAudioCache, writeAudioCache, MAX_AUDIO_CACHE_BYTES };

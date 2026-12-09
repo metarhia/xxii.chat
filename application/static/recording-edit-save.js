@@ -6,12 +6,14 @@ import { renderEdit, posterOf } from './recording-edit-render.js';
 import { codecEdit, canRetry } from './recording-edit-codec.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { segmentsOf } from './recording-edit-logic.js';
+import { prepareWaveform } from './video-edit-silence.js';
 
-const isPublished = async (id) => {
+const publishedEdit = async (id) => {
   try {
-    return (await recordingApi().meta({ recording: id }))?.state === 'done';
+    const entry = await recordingApi().meta({ recording: id });
+    return entry?.state === 'done' ? entry : null;
   } catch {
-    return false;
+    return null;
   }
 };
 
@@ -32,7 +34,7 @@ const verifyEdit = async (id, config) => {
     ) {
       throw new Error('The encoder did not preserve the audio in this edit.');
     }
-    return output.duration;
+    return output;
   } finally {
     player.clear();
   }
@@ -97,16 +99,18 @@ const saveWith = async (options) => {
     signal.throwIfAborted();
     if (poster) await writer.poster(id, await poster.arrayBuffer());
     await writer.finishEdit(id, timeline.duration);
-    const duration = await verifyEdit(id, options);
+    const { duration, audio } = await verifyEdit(id, options);
     signal.throwIfAborted();
     options.finalizing?.();
+    let finished;
     try {
-      await writer.close(id, duration, [], mime);
+      finished = await writer.close(id, duration, [], mime);
     } catch (error) {
-      const published = await isPublished(id);
-      if (!published) throw error;
+      finished = await publishedEdit(id);
+      if (!finished) throw error;
     }
     saved = true;
+    prepareWaveform(finished, audio && options.options?.output !== 'mute');
     return id;
   } finally {
     if (!saved) await writer.discardEdit(id).catch(() => {});
