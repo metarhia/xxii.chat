@@ -1,6 +1,6 @@
 import { createIcon } from './icons.js';
 import { Press } from './overlays.js';
-import { timeText } from './recording-files.js';
+import { sizeText, timeText } from './recording-files.js';
 import { button, element, emit, paintRange } from './view.js';
 
 const ACTIONS = {
@@ -41,20 +41,6 @@ const markup = `
       title="Close preview"
     >
       ×
-    </button>
-  </div>
-  <div
-    class="recordings-selection"
-    role="group"
-    aria-label="Selected recordings"
-    hidden
-  >
-    <span class="muted" role="status"></span>
-    <button class="link-btn" type="button" data-selection="attach">
-      Attach to chat
-    </button>
-    <button class="link-btn" type="button" data-selection="delete">
-      Delete selected
     </button>
   </div>
   <ul class="recordings-list list" tabindex="0" aria-label="Recordings"></ul>
@@ -228,6 +214,7 @@ class RecordingsLibrary extends Element {
   #selected = new Set();
   #anchor = '';
   #selectionBar = null;
+  #selectionSummary = null;
 
   connectedCallback() {
     if (!this.#list) this.#mount();
@@ -281,7 +268,7 @@ class RecordingsLibrary extends Element {
     this.#selected = new Set(this.selection);
     if (!this.row(this.#anchor)) this.#anchor = '';
     this.#paintSelection();
-    if (this.#selectionBar.hidden && this.#selectionBar.contains(active)) {
+    if (this.#selectionBar?.hidden && this.#selectionBar.contains(active)) {
       const next = this.row(this.selection[0] ?? '') ?? rows[0] ?? this.#list;
       next.focus({ preventScroll: true });
     }
@@ -325,6 +312,7 @@ class RecordingsLibrary extends Element {
     if (placed) return;
     row.dataset.id = model.id;
     row.dataset.canAttach = String(model.canAttach);
+    row.dataset.size = Number.isFinite(model.size) ? String(model.size) : '';
     const title = row.querySelector('.recording-title');
     title.textContent = model.title;
     title.title = model.title;
@@ -403,7 +391,11 @@ class RecordingsLibrary extends Element {
     this.#rows = doc.createElement('template');
     this.#rows.innerHTML = itemMarkup;
     this.#list = this.querySelector('.recordings-list');
-    this.#selectionBar = this.querySelector('.recordings-selection');
+    const screen = this.closest('xxii-recordings-screen');
+    this.#selectionBar = screen?.querySelector('.recordings-selection');
+    this.#selectionSummary = screen?.querySelector(
+      '.recordings-selection-summary',
+    );
     this.#storage = this.querySelector('.recordings-storage');
     this.#status = this.querySelector('.recordings-status');
     this.#repair = this.querySelector('.recordings-repair');
@@ -436,10 +428,12 @@ class RecordingsLibrary extends Element {
     };
     on(this.#list, 'click', this.#click);
     on(this.#list, 'keydown', this.#key);
-    on(this.#selectionBar, 'click', ({ target }) => {
-      const action = target.closest('[data-selection]')?.dataset.selection;
-      if (action) emit(this, 'xxii-recordings-selection-action', action);
-    });
+    if (this.#selectionBar) {
+      on(this.#selectionBar, 'click', ({ target }) => {
+        const action = target.closest('[data-selection]')?.dataset.selection;
+        if (action) emit(this, 'xxii-recordings-selection-action', action);
+      });
+    }
     on(this.querySelector('.recordings-preview-close'), 'click', () => {
       emit(this, 'xxii-recording-close');
     });
@@ -586,9 +580,17 @@ class RecordingsLibrary extends Element {
       if (this.#selected.has(row.dataset.id)) selected.push(row);
     }
     const bar = this.#selectionBar;
+    if (!bar) return;
     const count = selected.length;
     bar.hidden = count < 2;
-    bar.querySelector('[role="status"]').textContent = `${count} selected`;
+    const summary = this.#selectionSummary;
+    summary.hidden = bar.hidden;
+    const sizes = selected.map((row) => row.dataset.size);
+    const total = sizeText(
+      sizes.reduce((bytes, size) => bytes + Number(size), 0),
+    );
+    const size = sizes.includes('') ? `${total} known` : total;
+    summary.textContent = bar.hidden ? '' : `${count} selected · ${size}`;
     bar.querySelector('[data-selection="attach"]').disabled = selected.some(
       (row) => row.dataset.canAttach !== 'true',
     );

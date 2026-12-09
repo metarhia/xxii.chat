@@ -106,13 +106,14 @@ const remapEdit = (draft, before, after) => {
   return { ...draft, start: 0, end: after.at(-1).end, cuts };
 };
 
-const timeInputOf = (time) => {
+const timeInputOf = (time, showHours = true) => {
   const seconds = Math.floor(time / 1000);
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
   const pad = (value) => String(value).padStart(2, '0');
   const fraction = String(time % 1000).padStart(3, '0');
-  return `${pad(hours)}:${pad(minutes % 60)}:${pad(seconds % 60)}.${fraction}`;
+  const clock = `${pad(minutes % 60)}:${pad(seconds % 60)}.${fraction}`;
+  return showHours || hours > 0 ? `${pad(hours)}:${clock}` : clock;
 };
 
 const timeFromInput = (text) => {

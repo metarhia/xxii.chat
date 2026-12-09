@@ -760,11 +760,11 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       await run(
         first,
         `return document.querySelector(
-        '.recordings-selection span').textContent;`,
+        '.recordings-selection-summary').textContent;`,
       ),
-      '2 selected',
+      `2 selected · ${Math.round((size * 2) / 1024)} KB`,
     );
-    await click(first, '.recordings-selection [data-selection="attach"]');
+    await click(first, '.settings-header [data-selection="attach"]');
     await wait(
       first,
       `
@@ -780,7 +780,7 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     );
     await openLibrary();
     await selectGroup();
-    await click(first, '.recordings-selection [data-selection="delete"]');
+    await click(first, '.settings-header [data-selection="delete"]');
     await wait(
       first,
       `return document.querySelector('.confirm-title')
@@ -792,7 +792,7 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       await run(first, 'return app.recordings.view.selection;'),
       ['first', 'second'],
     );
-    await click(first, '.recordings-selection [data-selection="delete"]');
+    await click(first, '.settings-header [data-selection="delete"]');
     await wait(first, visible('.confirm-action'));
     await click(first, '.confirm-action');
     await wait(

@@ -17,6 +17,19 @@ template.innerHTML = `
       ‹
     </button>
     <h2 class="settings-title">Recordings</h2>
+    <div
+      class="recordings-selection"
+      role="group"
+      aria-label="Selected recordings"
+      hidden
+    >
+      <button class="link-btn" type="button" data-selection="attach">
+        Attach to chat
+      </button>
+      <button class="link-btn" type="button" data-selection="delete">
+        Delete selected
+      </button>
+    </div>
     <button
       id="recordings-capture"
       class="icon-btn"
@@ -49,6 +62,7 @@ template.innerHTML = `
     </button>
   </header>
   <xxii-recordings-library class="recordings-body"></xxii-recordings-library>
+  <p class="recordings-selection-summary muted" role="status" hidden></p>
 `;
 
 class RecordingsScreen extends globalThis.HTMLElement {

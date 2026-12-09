@@ -5,6 +5,7 @@ interface RecordingDownload {
 interface RecordingItemModel {
   id: string;
   title: string;
+  size?: number;
   meta: string;
   source: string;
   duration: string;

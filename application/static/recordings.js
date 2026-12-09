@@ -162,6 +162,7 @@ const modelOf = (card) => {
   return {
     id: entry.id,
     title: labels.title,
+    size: entry.size,
     meta: labels.meta,
     source: entry.remote ? remoteLabelOf(entry.remote) : '',
     duration: labels.duration,
@@ -535,7 +536,7 @@ class Recordings {
       },
       saved: async (id, status) => {
         this.closeEditor();
-        this.link([id]);
+        this.link([id], { play: false });
         await this.refresh();
         if (status) this.setStatus(status);
       },

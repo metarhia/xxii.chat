@@ -32,8 +32,8 @@ import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
 import { beginActivity } from './activity.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
-import { sizeText, timeText } from './recording-files.js';
-import { optionOf, paintRange } from './view.js';
+import { timeText } from './recording-files.js';
+import { paintRange } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
 
@@ -80,13 +80,6 @@ const descriptorOf = (entry) => ({
   key: crypto.randomUUID(),
   name: entry.title,
 });
-
-const sourceSizeOf = (segments) =>
-  segments.reduce(
-    (bytes, { part, start, end }) =>
-      bytes + (part.entry?.size * (end - start)) / part.duration,
-    0,
-  );
 
 const optionValue = (input) => {
   if (input.type === 'checkbox') return input.checked;
@@ -321,11 +314,7 @@ class RecordingEditor {
     for (const input of this.optionInputs) {
       input.onchange = () => this.updateOption(input);
     }
-    const sources = this.hooks.library();
-    nodes['library-source'].replaceChildren(
-      ...sources.map(({ id, name }) => optionOf(id, name)),
-    );
-    nodes['add-recording'].disabled = !sources.length;
+    nodes['add-recording'].disabled = !this.hooks.library().length;
     for (const edge of EDGES) this.bindHandle(edge);
     this.bindTabs();
     view.addEventListener(CLOSE, () => this.requestClose(), {
@@ -400,12 +389,28 @@ class RecordingEditor {
   }
 
   addRecording() {
-    const id = this.nodes['library-source'].value;
-    const recording = this.hooks.library().find((item) => item.id === id);
-    if (!recording) return;
-    this.runTool('Reading video clip…', (signal) =>
-      this.addParts([descriptorOf(recording.entry)], signal),
+    const recordings = this.hooks.library();
+    if (!recordings.length) return;
+    const dialog = this.nodes['insert-dialog'];
+    this.nodes['insert-list'].replaceChildren(
+      ...recordings.map(({ id, name, entry }) => {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'link-btn';
+        button.dataset.id = id;
+        button.textContent = name;
+        button.onclick = () => {
+          dialog.close();
+          this.runTool('Reading video clip…', (signal) =>
+            this.addParts([descriptorOf(entry)], signal),
+          );
+        };
+        item.append(button);
+        return item;
+      }),
     );
+    dialog.showModal();
   }
 
   async runTool(title, run, useWaveforms = false) {
@@ -509,6 +514,8 @@ class RecordingEditor {
   }
 
   cutSilence() {
+    const controls = this.nodes['pause-controls'];
+    if (controls.hidden) return;
     const minimum = Number(this.nodes['pause-minimum'].value);
     this.runTool(
       'Detecting silent pauses…',
@@ -524,6 +531,7 @@ class RecordingEditor {
           ),
         );
         signal.throwIfAborted();
+        controls.hidden = true;
         const combined = [...this.draft.cuts, ...cuts];
         const draft = { ...this.draft, cuts: combined };
         const next = timelineOf(this.duration, draft);
@@ -1059,7 +1067,12 @@ class RecordingEditor {
       (audioOnly && !audio && 'There is no audio in the kept clips.') ||
       (!canRender && 'This browser cannot render an edited recording.');
     const invalidCut = this.cutRows.some(({ invalid }) => invalid);
-    this.paintSizes(segments, encoding, error || invalidCut);
+    for (const [index, { start, end }] of this.draft.cuts.entries()) {
+      const row = this.cutRows[index];
+      row.length.textContent = row.invalid
+        ? '—'
+        : timeInputOf(end - start, false);
+    }
     nodes.play.disabled = Boolean(timeline.error || invalidCut);
     nodes.validation.textContent = error || '';
     nodes.validation.hidden = !error;
@@ -1071,8 +1084,6 @@ class RecordingEditor {
       properties.push('Original tracks, re-encoded cut edges');
     } else if (this.lossless) {
       properties.push('Original encoded tracks');
-    } else if (encoding && !encoding.error) {
-      properties.push(`about ${sizeText(encoding.bytes)}`);
     }
     nodes.format.textContent = properties.join(' · ');
     nodes.save.disabled = Boolean(
@@ -1088,21 +1099,6 @@ class RecordingEditor {
       nodes.save.disabled || audioOnly || !this.hooks.publish;
     nodes.chapters.disabled =
       !this.duration || Boolean(this.saving || this.tool);
-  }
-
-  paintSizes(segments, encoding, invalid) {
-    for (const [index, cut] of this.draft.cuts.entries()) {
-      const row = this.cutRows[index];
-      const bytes = row.invalid
-        ? NaN
-        : sourceSizeOf(segmentsOf(this.parts, [{ ...cut, output: 0 }]));
-      row.size.textContent = Number.isFinite(bytes) ? sizeText(bytes) : '—';
-    }
-    const bytes = this.lossless ? sourceSizeOf(segments) : encoding?.bytes;
-    this.nodes['estimated-size'].textContent =
-      !invalid && Number.isFinite(bytes)
-        ? `Estimated output · ${sizeText(bytes)}`
-        : '';
   }
 
   sourceTracks() {
@@ -1301,8 +1297,7 @@ class RecordingEditor {
         try {
           await this.hooks.exportCopy(id, format.extension, name, target);
         } catch {
-          status =
-            'The copy is in Recordings. Save as could not write the file.';
+          status = 'The copy is in Recordings. The download failed.';
         }
       }
       await this.hooks.saved(id, status);
@@ -1347,7 +1342,7 @@ class RecordingEditor {
             ? 'Your edits will be lost. The original recording stays.'
             : 'Restore the original timeline and clear its edit history.',
         ],
-        action: 'discard changes',
+        action: 'Discard',
       });
     } finally {
       this.asking = false;

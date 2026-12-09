@@ -422,8 +422,8 @@ test(
     );
     await click(tab, edit('undo'));
     await click(tab, toolTab('clips'));
-    await set(tab, edit('library-source'), second);
     await click(tab, edit('add-recording'));
+    await click(tab, `${edit('insert-dialog')} [data-id="${second}"]`);
     await tab.wait('return app.recordings.editor.parts.length === 2;');
     await transfer(tab, edit('video-files'), ['Device clip']);
     await tab.wait('return app.recordings.editor.parts.length === 3;');
@@ -488,7 +488,7 @@ test(
     await set(tab, edit('copy-title'), 'Square version', 'input');
     await click(tab, edit('save-as'));
     await tab.wait(`
-    return !app.recordings.editor && app.recordings.selected &&
+    return !app.recordings.editor && !app.recordings.selected &&
       document.querySelectorAll('.recording-item').length === 4;
   `);
     const square = await originalOf(tab, 'Square version');
