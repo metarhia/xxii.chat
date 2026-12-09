@@ -51,6 +51,8 @@ const WAVEFORM_REFRESH_MS = 500;
 const SAVE_SHARE = 0.9;
 const SEAL_PROGRESS = 0.96;
 const RANGE_ERROR = 'Enter a time within the recording, with start before end.';
+const spanSaveStatus = (saved, total) =>
+  saved < total ? `Saved ${saved} of ${total} spans.` : '';
 const PICTURE_OPTIONS = [
   'aspect',
   'rotation',
@@ -281,9 +283,10 @@ class RecordingEditor {
       redo: () => this.restore('redo'),
       discard: () => this.discard(),
       save: () => this.save(),
-      publish: () => this.save(false, true),
+      'save-spans': () => this.save({ spans: true }),
+      publish: () => this.save({ publish: true }),
       chapters: () => this.openChapters(),
-      'save-as': () => this.save(true),
+      'save-as': () => this.save({ toFile: true }),
       'add-videos': () => nodes['video-files'].click(),
       'add-recording': () => this.addRecording(),
       silence: () => this.cutSilence(),
@@ -1019,9 +1022,7 @@ class RecordingEditor {
     if (context) drawVideoFrame(context, this.video, this.options);
   }
 
-  paintSave() {
-    const timeline = this.timeline;
-    const { nodes } = this;
+  outputOf(timeline) {
     const segments = timeline.kept ? segmentsOf(this.parts, timeline.kept) : [];
     const { output } = this.options;
     const audio = output !== 'mute' && segments.some(({ part }) => part.audio);
@@ -1031,41 +1032,59 @@ class RecordingEditor {
       this.parts.length === 1 &&
       !changedOptions(this.options) &&
       ['mp4', 'webm', 'mov'].includes(entry?.extension);
-    nodes['cut-mode-label'].hidden = !cutOnly;
-    const mode = nodes['cut-mode'].value;
-    this.lossless = cutOnly && mode !== 'encode';
-    this.smart = this.lossless && mode === 'smart';
-    this.encodeFormat = editFormatOf(audio, undefined, output);
-    this.format = this.lossless
+    const mode = this.nodes['cut-mode'].value;
+    const lossless = cutOnly && mode !== 'encode';
+    const smart = lossless && mode === 'smart';
+    const encodeFormat = editFormatOf(audio, undefined, output);
+    const format = lossless
       ? {
           extension: entry.extension === 'webm' ? 'webm' : 'mp4',
           mime: entry.extension === 'webm' ? 'video/webm' : 'video/mp4',
         }
-      : this.encodeFormat;
+      : encodeFormat;
     const validation = optionsError(this.options);
-    this.frame =
+    const frame =
       !validation && segments.length
         ? outputFrameOf(segments[0].part, this.options)
         : null;
     const encoding =
-      this.frame &&
-      encodingOf(this.frame, timeline.duration, this.options, audio);
+      frame && encodingOf(frame, timeline.duration, this.options, audio);
     const picture =
       this.video.requestVideoFrameCallback &&
       globalThis.HTMLCanvasElement?.prototype.captureStream;
-    const canRender =
-      this.lossless ||
-      Boolean(
-        (audioOnly || picture) &&
-        (!audio || globalThis.AudioContext) &&
-        this.format,
-      );
+    const canEncode = Boolean(
+      (audioOnly || picture) &&
+      (!audio || globalThis.AudioContext) &&
+      encodeFormat,
+    );
+    const canRender = lossless || canEncode;
     const error =
       timeline.error ||
       validation ||
       encoding?.error ||
       (audioOnly && !audio && 'There is no audio in the kept clips.') ||
       (!canRender && 'This browser cannot render an edited recording.');
+    return {
+      cutOnly,
+      smart,
+      lossless,
+      encodeFormat,
+      format,
+      frame,
+      canRender,
+      canEncode,
+      error,
+    };
+  }
+
+  paintSave() {
+    const { nodes, timeline } = this;
+    const output = this.outputOf(timeline);
+    const { cutOnly, smart, lossless, format, frame, canRender, error } =
+      output;
+    this.frame = frame;
+    nodes['cut-mode-label'].hidden = !cutOnly;
+    const audioOnly = this.options.output === 'audio';
     const invalidCut = this.cutRows.some(({ invalid }) => invalid);
     for (const [index, { start, end }] of this.draft.cuts.entries()) {
       const row = this.cutRows[index];
@@ -1076,24 +1095,25 @@ class RecordingEditor {
     nodes.play.disabled = Boolean(timeline.error || invalidCut);
     nodes.validation.textContent = error || '';
     nodes.validation.hidden = !error;
-    const properties = canRender ? [this.format.extension.toUpperCase()] : [];
-    if (this.frame && !audioOnly) {
-      properties.push(`${this.frame.width} × ${this.frame.height}`);
+    const properties = canRender ? [format.extension.toUpperCase()] : [];
+    if (frame && !audioOnly) {
+      properties.push(`${frame.width} × ${frame.height}`);
     }
-    if (this.smart) {
+    if (smart) {
       properties.push('Original tracks, re-encoded cut edges');
-    } else if (this.lossless) {
+    } else if (lossless) {
       properties.push('Original encoded tracks');
     }
     nodes.format.textContent = properties.join(' · ');
-    nodes.save.disabled = Boolean(
-      error ||
+    const blocked = Boolean(
       invalidCut ||
-      !(timeline.changed || this.chapterMarks) ||
       !nodes['copy-title'].value.trim() ||
       this.saving ||
       this.tool,
     );
+    nodes.save.disabled =
+      blocked || Boolean(error) || !(timeline.changed || this.chapterMarks);
+    nodes['save-spans'].disabled = blocked || !this.draft.cuts.length;
     nodes['save-as'].disabled = nodes.save.disabled;
     nodes.publish.disabled =
       nodes.save.disabled || audioOnly || !this.hooks.publish;
@@ -1151,53 +1171,14 @@ class RecordingEditor {
     );
   }
 
-  async save(toFile = false, publish = false) {
-    this.commitFocusedCut();
-    const { nodes } = this;
-    let { timeline, format } = this;
+  async saveCopy({ title, timeline, output, span }, signal, events) {
+    let { format } = output;
+    const { lossless, smart, encodeFormat, canEncode } = output;
+    const exactSpan = span && smart && canEncode;
     let remux;
-    if (this.saving || this.tool || nodes.save.disabled) return;
-    const waveform = this.stopWaveforms();
-    const title = nodes['copy-title'].value.trim();
-    const name = mediaNameOf(title, format.extension);
-    this.playback?.abort();
-    this.setPlaying(false);
-    const control = new AbortController();
-    this.saving = control;
-    const task = beginActivity({
-      title: name || 'Edited video',
-      detail: 'Saving',
-      progress: 0,
-      cancel: () => {
-        if (this.finalizing) return;
-        control.abort();
-      },
-    });
-    let shown = -1;
-    nodes.body.disabled = true;
-    nodes.retry.hidden = true;
-    nodes['save-status'].hidden = false;
-    nodes['cancel-save'].disabled = false;
-    nodes['cancel-save'].textContent = 'cancel save';
-    nodes.progress.value = 0;
-    nodes.progress.max = 1;
-    this.setStatus('Saving edited copy…');
     try {
-      const pick =
-        toFile && typeof globalThis.showSaveFilePicker === 'function';
-      const target = pick
-        ? await pickExportFile(name, format.extension, format.mime)
-        : null;
-      if (pick && !target) {
-        this.setStatus('');
-        return;
-      }
-      await Promise.all([waveform, this.work]);
-      const signal = AbortSignal.any([control.signal, this.lifetime.signal]);
-      signal.throwIfAborted();
-      if (this.lossless) {
+      if (lossless) {
         const part = this.parts[0];
-        const { smart } = this;
         this.setStatus(smart ? 'Re-encoding cut edges…' : 'Finding keyframes…');
         try {
           remux = await this.hooks.withSource([part], async () =>
@@ -1214,17 +1195,25 @@ class RecordingEditor {
           );
         } catch (error) {
           signal.throwIfAborted();
-          const fallback = this.encodeFormat;
-          if (!smart || fallback?.extension !== format.extension) throw error;
-          format = fallback;
-          this.setStatus('Saving edited copy…');
+          if (
+            !smart ||
+            (!exactSpan && encodeFormat?.extension !== format.extension)
+          ) {
+            throw error;
+          }
+          format = encodeFormat;
         }
+      }
+      if (exactSpan && remux && remux.timeline.duration !== timeline.duration) {
+        remux.close();
+        remux = null;
+        format = encodeFormat;
       }
       if (remux) {
         if (remux.timeline.duration !== timeline.duration) {
           const length = timeText(remux.timeline.duration);
           const lines = [`The saved video will be ${length}.`];
-          if (this.smart) {
+          if (smart) {
             lines.unshift(
               'Exact cuts are unavailable for this video, so cuts move to ' +
                 'keyframes.',
@@ -1233,12 +1222,9 @@ class RecordingEditor {
           const confirmed = await askConfirm({
             title: 'Save the edited video?',
             lines,
-            action: 'save',
+            action: 'Save',
           });
-          if (!confirmed) {
-            this.setStatus('');
-            return;
-          }
+          if (!confirmed) return null;
         }
         timeline = remux.timeline;
         this.setStatus('Copying encoded tracks…');
@@ -1255,7 +1241,7 @@ class RecordingEditor {
       if (!videoDetails) {
         throw new Error('The edited video details exceed the 64 KB limit.');
       }
-      const id = await this.hooks.withSource(this.parts, () =>
+      return await this.hooks.withSource(this.parts, () =>
         saveEdit({
           remux,
           signal,
@@ -1267,9 +1253,86 @@ class RecordingEditor {
           format,
           videoDetails,
           source: this.hooks.source,
-          progress: (time) => {
-            const ratio = timeline.duration > 0 ? time / timeline.duration : 0;
-            const scaled = Math.min(SAVE_SHARE, ratio * SAVE_SHARE);
+          progress: (time) => events.progress(time / timeline.duration),
+          finalizing: events.finalizing,
+        }),
+      );
+    } finally {
+      remux?.close();
+    }
+  }
+
+  async save({ toFile = false, publish = false, spans = false } = {}) {
+    this.commitFocusedCut();
+    const { nodes } = this;
+    const button = spans ? nodes['save-spans'] : nodes.save;
+    if (this.saving || this.tool || button.disabled) return;
+    const title = nodes['copy-title'].value.trim();
+    const timelines = spans
+      ? this.draft.cuts.map(({ start, end }) => ({
+          kept: [{ start, end, output: 0 }],
+          duration: Math.max(1, Math.round((end - start) / this.options.speed)),
+        }))
+      : [this.timeline];
+    const copies = timelines.map((timeline, index) => ({
+      title: spans ? `${title} (span ${index + 1})` : title,
+      timeline,
+      output: this.outputOf(timeline),
+      span: spans,
+    }));
+    const invalid = copies.find(({ output }) => output.error);
+    if (invalid) {
+      this.setStatus(`${invalid.title}. ${invalid.output.error}`);
+      return;
+    }
+    const waveform = this.stopWaveforms();
+    const { format } = copies[0].output;
+    const name = mediaNameOf(title, format.extension);
+    this.playback?.abort();
+    this.setPlaying(false);
+    const control = new AbortController();
+    this.saving = control;
+    const task = beginActivity({
+      title: spans ? title : name || 'Edited video',
+      detail: 'Saving',
+      progress: 0,
+      cancel: () => {
+        if (this.finalizing) return;
+        control.abort();
+      },
+    });
+    nodes.body.disabled = true;
+    nodes.retry.hidden = true;
+    nodes['save-status'].hidden = false;
+    nodes['cancel-save'].disabled = false;
+    nodes['cancel-save'].textContent = 'cancel save';
+    nodes.progress.value = 0;
+    nodes.progress.max = 1;
+    this.setStatus(spans ? 'Saving spans…' : 'Saving edited copy…');
+    const ids = [];
+    try {
+      const pick =
+        toFile && typeof globalThis.showSaveFilePicker === 'function';
+      const target = pick
+        ? await pickExportFile(name, format.extension, format.mime)
+        : null;
+      if (pick && !target) {
+        this.setStatus('');
+        return;
+      }
+      await Promise.all([waveform, this.work]);
+      const signal = AbortSignal.any([control.signal, this.lifetime.signal]);
+      for (const [index, copy] of copies.entries()) {
+        signal.throwIfAborted();
+        if (spans) {
+          this.setStatus(`Saving span ${index + 1} of ${copies.length}…`);
+        }
+        let shown = -1;
+        const progress = (ratio) =>
+          ((index + Math.min(1, ratio)) / copies.length) * SAVE_SHARE;
+        const id = await this.saveCopy(copy, signal, {
+          progress: (ratio) => {
+            const scaled = progress(ratio);
             nodes.progress.value = scaled;
             const percent = Math.floor(scaled * 100);
             if (percent === shown) return;
@@ -1279,38 +1342,51 @@ class RecordingEditor {
           finalizing: () => {
             this.finalizing = true;
             nodes['cancel-save'].disabled = true;
-            nodes.progress.value = SAVE_SHARE;
+            nodes.progress.value = progress(1);
             const detail = 'Finalizing copy';
             this.setStatus(`${detail}…`);
             task.update({
               detail,
-              progress: SAVE_SHARE,
+              progress: progress(1),
               canCancel: false,
             });
           },
-        }),
-      );
+        });
+        if (!id) break;
+        ids.push(id);
+        if (index + 1 < copies.length) {
+          this.finalizing = false;
+          nodes['cancel-save'].disabled = false;
+          task.update({ canCancel: true });
+        }
+      }
+      if (!ids.length) {
+        this.setStatus('');
+        return;
+      }
       nodes.progress.value = SEAL_PROGRESS;
       task.update({ progress: SEAL_PROGRESS });
-      let status = '';
+      let status = spanSaveStatus(ids.length, copies.length);
       if (toFile) {
         try {
-          await this.hooks.exportCopy(id, format.extension, name, target);
+          await this.hooks.exportCopy(ids[0], format.extension, name, target);
         } catch {
           status = 'The copy is in Recordings. The download failed.';
         }
       }
-      await this.hooks.saved(id, status);
-      if (publish) this.hooks.publish(id);
+      await this.hooks.saved(ids, status);
+      if (publish) this.hooks.publish(ids[0]);
     } catch (error) {
-      if (this.lifetime.signal.aborted || !this.view.isConnected) return;
-      this.setStatus(
-        control.signal.aborted
-          ? 'Saving canceled.'
-          : error.message || 'Could not save the edited copy.',
-      );
+      const message = control.signal.aborted
+        ? 'Saving canceled.'
+        : error.message || 'Could not save the edited copy.';
+      if (ids.length && ids.length < copies.length) {
+        const status = spanSaveStatus(ids.length, copies.length);
+        await this.hooks.saved(ids, `${status} ${message}`);
+      } else if (this.view.isConnected && !this.lifetime.signal.aborted) {
+        this.setStatus(message);
+      }
     } finally {
-      remux?.close();
       const closed = !this.view.isConnected;
       this.saving = null;
       this.finalizing = false;
@@ -1350,6 +1426,11 @@ class RecordingEditor {
   }
 
   async requestClose() {
+    const picker = this.nodes['insert-dialog'];
+    if (picker.open) {
+      picker.close();
+      return;
+    }
     if (this.saving) {
       this.hooks.close();
       return;

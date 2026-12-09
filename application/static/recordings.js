@@ -515,7 +515,7 @@ class Recordings {
     this.stopPlayback();
     const details = publicationOf(entry.id)?.details;
     const initial = details ? { ...entry, videoDetails: details } : entry;
-    this.editor = new RecordingEditor(initial, {
+    const editor = new RecordingEditor(initial, {
       publish: this.publish
         ? (id) =>
             this.publishEdited(id).catch((error) =>
@@ -534,15 +534,16 @@ class Recordings {
         this.closeEditor();
         this.refresh();
       },
-      saved: async (id, status) => {
-        this.closeEditor();
-        this.link([id], { play: false });
+      saved: async (ids, status) => {
+        if (this.editor === editor) this.closeEditor();
+        if (!this.editor && this.root.isOpen) this.link(ids, { play: false });
         await this.refresh();
         if (status) this.setStatus(status);
       },
     });
+    this.editor = editor;
     this.editorLayers?.push('recording-editor');
-    this.editor.open();
+    editor.open();
   }
 
   editableSources() {

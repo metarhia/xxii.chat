@@ -867,6 +867,54 @@ test(
       },
     );
     await t.test(
+      'saves each selected span locally with its own thumbnail',
+      async () => {
+        const [source] = await tab.run(library + keys);
+        await edit(tab, source);
+        assert.equal(
+          await tab.run(`
+            return app.recordings.editor.nodes['save-spans'].disabled;
+          `),
+          true,
+        );
+        await cut(tab, '00:00:00.100', '00:00:00.600');
+        await cut(tab, '00:00:00.900', '00:00:01.700');
+        await input(tab, control('copy-title'), 'Excerpt', 'input');
+        await tab.run(`
+          window.spanDownloads = 0;
+          app.recordings.editor.hooks.exportCopy = () => spanDownloads++;
+        `);
+        await clickEdit(tab, 'save-spans');
+        await tab.wait(`
+          const recordings = app.recordings;
+          const ids = recordings.view.selection;
+          return !recordings.editor && ids.length === 2 &&
+            ids.every((id) => recordings.view.row(id)
+              .querySelector('img')?.naturalWidth > 0);
+        `);
+        const result = await tab.run(`
+          ${library}
+          const items = (await listRecordings())
+            .filter(({ title }) => title.startsWith('Excerpt (span '))
+            .sort((a, b) => a.title.localeCompare(b.title));
+          return {
+            titles: items.map(({ title }) => title),
+            durations: items.map(({ duration }) => duration),
+            player: app.recordings.selected,
+            downloads: spanDownloads,
+          };
+        `);
+        assert.deepEqual(result.titles, [
+          'Excerpt (span 1)',
+          'Excerpt (span 2)',
+        ]);
+        assert.ok(Math.abs(result.durations[0] - 500) <= 100, result.durations);
+        assert.ok(Math.abs(result.durations[1] - 800) <= 100, result.durations);
+        assert.equal(result.player, '');
+        assert.equal(result.downloads, 0);
+      },
+    );
+    await t.test(
       'startup repair deletes an abandoned editor write',
       async () => {
         const existing = await tab.run(library + keys);

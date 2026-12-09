@@ -166,14 +166,14 @@ const markup = `
                   data-edit="add-recording"
                   aria-haspopup="dialog"
                 >
-                  Insert
+                  insert
                 </button>
                 <button
                   class="link-btn"
                   type="button"
                   data-edit="add-videos"
                 >
-                  Upload
+                  upload
                 </button>
                 <input
                   type="file"
@@ -473,6 +473,14 @@ const markup = `
           </button>
           <button class="link-btn" type="button" data-edit="save">
             Save
+          </button>
+          <button
+            class="link-btn"
+            type="button"
+            data-edit="save-spans"
+            title="Save each marked range as a separate recording"
+          >
+            Save spans
           </button>
           <button class="link-btn" type="button" data-edit="save-as">
             Download
