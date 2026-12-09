@@ -111,8 +111,10 @@ const input = (tab, selector, value, type) =>
   input.dispatchEvent(new Event(${q(type)}, { bubbles: true }));
 `);
 
-const cutField = (name) =>
-  `${dialog} .recording-edit-cuts li.selected [data-time="cut-${name}"]`;
+const cutField = (name) => {
+  const selected = '[data-cut="select"][aria-pressed="true"]';
+  return `${control('cuts')} li:has(${selected}) [data-time="cut-${name}"]`;
+};
 
 const time = (tab, name, value) => input(tab, cutField(name), value, 'change');
 
@@ -527,12 +529,61 @@ test(
             index: 1,
           },
         );
+        assert.deepEqual(
+          await tab.run(`
+            const editor = app.recordings.editor;
+            const { cutRows } = editor;
+            const first = [...cutRows[0].element.children];
+            const second = [...cutRows[1].element.children];
+            const press = (key) => document.activeElement.dispatchEvent(
+              new KeyboardEvent('keydown', { key, bubbles: true }),
+            );
+            first[1].focus();
+            press('ArrowRight');
+            const right = document.activeElement === first[2];
+            press('ArrowDown');
+            const down = document.activeElement === second[2];
+            press('ArrowRight');
+            const size = document.activeElement === second[3];
+            press('ArrowLeft');
+            press('ArrowUp');
+            const up = document.activeElement === first[2];
+            const selected = getComputedStyle(first[2]).backgroundColor;
+            const other = getComputedStyle(first[1]).backgroundColor;
+            const bounds = (cell) => cell.getBoundingClientRect();
+            const gaps = [
+              bounds(first[1]).left - bounds(first[0]).right,
+              bounds(second[0]).top - bounds(first[0]).bottom,
+            ];
+            return {
+              right, down, size, up,
+              highlighted: selected !== other,
+              heights: [...new Set(first.map((cell) => cell.offsetHeight))],
+              gaps,
+              label: first[0].textContent,
+              estimates: first[3].textContent.length > 1 &&
+                editor.nodes['estimated-size'].textContent
+                  .startsWith('Estimated output'),
+            };
+          `),
+          {
+            right: true,
+            down: true,
+            size: true,
+            up: true,
+            highlighted: true,
+            heights: [28],
+            gaps: [2, 2],
+            label: '#1',
+            estimates: true,
+          },
+        );
         const cutCount = 32;
         await tab.run(`
           const add = document.querySelector(${q(control('new-cut'))});
           for (let i = 2; i < ${cutCount}; i++) add.click();
         `);
-        assert.equal(
+        assert.deepEqual(
           await tab.run(`
             const list = document.querySelector(${q(control('cuts'))});
             const start = list.querySelector('[data-time="cut-start"]');
@@ -542,24 +593,33 @@ test(
             const silence = document.querySelector(${q(control('silence'))});
             const [startHeading, endHeading] = list.previousElementSibling
               .children;
-            return list.scrollHeight > list.clientHeight &&
-              list.clientHeight > 240 &&
-              list.scrollWidth === list.clientWidth &&
-              !list.querySelector('label') &&
-              start.getAttribute('aria-label') === 'Cut 1 start' &&
-              end.getAttribute('aria-label') === 'Cut 1 end' &&
-              start.getBoundingClientRect().left ===
-                startHeading.getBoundingClientRect().left &&
-              end.getBoundingClientRect().left ===
-                endHeading.getBoundingClientRect().left &&
-              start.getBoundingClientRect().bottom ===
-                end.getBoundingClientRect().bottom &&
-              end.getBoundingClientRect().right <=
-                remove.getBoundingClientRect().left &&
-              remove.offsetWidth === remove.offsetHeight &&
-              pause.offsetHeight === silence.offsetHeight;
+            const bounds = (cell) => cell.getBoundingClientRect();
+            return {
+              scrolls: list.scrollHeight > list.clientHeight,
+              roomForRows: list.clientHeight > 240,
+              fits: list.scrollWidth === list.clientWidth,
+              labels: [start, end].map((cell) =>
+                cell.getAttribute('aria-label')),
+              startAligned: bounds(start).left === bounds(startHeading).left,
+              endAligned: bounds(end).left === bounds(endHeading).left,
+              sameHeight: bounds(start).bottom === bounds(end).bottom,
+              removeFits: bounds(end).right <= bounds(remove).left,
+              squareRemove: remove.offsetWidth === remove.offsetHeight,
+              pauseControlsAligned: pause.offsetHeight === silence.offsetHeight,
+            };
           `),
-          true,
+          {
+            scrolls: true,
+            roomForRows: true,
+            fits: true,
+            labels: ['Cut 1 start', 'Cut 1 end'],
+            startAligned: true,
+            endAligned: true,
+            sameHeight: true,
+            removeFits: true,
+            squareRemove: true,
+            pauseControlsAligned: true,
+          },
         );
         await click(
           tab,

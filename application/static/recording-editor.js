@@ -38,6 +38,12 @@ import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
 
 const TIME_KEYS = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
+const CUT_MOVES = {
+  ArrowUp: [-1, 0],
+  ArrowDown: [1, 0],
+  ArrowLeft: [0, -1],
+  ArrowRight: [0, 1],
+};
 const EDGES = ['start', 'end'];
 const DEFAULT_CUT_MS = 1000;
 const KEY_STEP_MS = 100;
@@ -74,6 +80,13 @@ const descriptorOf = (entry) => ({
   key: crypto.randomUUID(),
   name: entry.title,
 });
+
+const sourceSizeOf = (segments) =>
+  segments.reduce(
+    (bytes, { part, start, end }) =>
+      bytes + (part.entry?.size * (end - start)) / part.duration,
+    0,
+  );
 
 const optionValue = (input) => {
   if (input.type === 'checkbox') return input.checked;
@@ -632,7 +645,7 @@ class RecordingEditor {
     else this.paintRanges();
   }
 
-  openCut(index) {
+  openCut(index, cell = 'start') {
     this.commitFocusedCut();
     const cut = this.draft.cuts[index];
     this.cutIndex = index;
@@ -642,7 +655,7 @@ class RecordingEditor {
     this.timelineView.reveal(cut.start);
     const row = this.cutRows[index];
     row.element.scrollIntoView({ block: 'nearest' });
-    row.start.focus({ preventScroll: true });
+    row[cell].focus({ preventScroll: true });
   }
 
   removeCut(row) {
@@ -788,7 +801,7 @@ class RecordingEditor {
   paintRanges() {
     const { cutRows, cutIndex, drag, drawnCut, duration, nodes } = this;
     for (const [index, cut] of this.draft.cuts.entries()) {
-      const { marker, select, element } = cutRows[index];
+      const { marker, select } = cutRows[index];
       const selected = index === cutIndex;
       const start = selected && drag?.edge === 'start' ? drag.time : cut.start;
       const end = selected && drag?.edge === 'end' ? drag.time : cut.end;
@@ -796,7 +809,6 @@ class RecordingEditor {
       marker.title = `${marker.textContent} · ${range}`;
       marker.setAttribute('aria-pressed', String(selected));
       select.setAttribute('aria-pressed', String(selected));
-      element.classList.toggle('selected', selected);
       positioned(marker, start, end, duration);
     }
     if (drawnCut) {
@@ -830,21 +842,41 @@ class RecordingEditor {
 
   bindCutRow() {
     const row = cutRowOf();
-    const activate = () => this.openCut(this.cutRows.indexOf(row));
-    row.select.onclick = activate;
-    row.marker.onclick = activate;
+    row.select.onclick = () =>
+      this.openCut(this.cutRows.indexOf(row), 'select');
+    row.marker.onclick = () => this.openCut(this.cutRows.indexOf(row));
     row.remove.onclick = () => this.removeCut(row);
+    row.element.addEventListener('focusin', () => {
+      this.cutIndex = this.cutRows.indexOf(row);
+      this.paintRanges();
+    });
+    row.element.onkeydown = (event) => {
+      const move = CUT_MOVES[event.key];
+      if (
+        !move ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      const [vertical, horizontal] = move;
+      const index = this.cutRows.indexOf(row);
+      const column = Array.from(row.element.children).indexOf(event.target);
+      this.cutRows[index + vertical]?.element.children[
+        column + horizontal
+      ]?.focus();
+    };
     for (const edge of EDGES) {
       const input = row[edge];
-      input.onfocus = () => {
-        this.cutIndex = this.cutRows.indexOf(row);
-        this.paintRanges();
-      };
       input.onchange = () => this.applyCutInput(row, edge);
       input.onkeydown = (event) => {
         if (event.key !== 'Enter') return;
         event.preventDefault();
         input.blur();
+        input.focus({ preventScroll: true });
       };
     }
     this.nodes.cuts.append(row.element);
@@ -862,9 +894,9 @@ class RecordingEditor {
     draft.cuts.forEach((cut, index) => {
       cutRows[index] ??= this.bindCutRow();
       const row = cutRows[index];
-      const label = `Cut ${index + 1}`;
-      row.select.textContent = label;
-      row.marker.textContent = label;
+      row.select.textContent = `#${index + 1}`;
+      row.select.setAttribute('aria-label', `Go to cut ${index + 1}`);
+      row.marker.textContent = `Cut ${index + 1}`;
       row.remove.setAttribute('aria-label', `Remove cut ${index + 1}`);
       for (const edge of EDGES) {
         const input = row[edge];
@@ -1027,6 +1059,7 @@ class RecordingEditor {
       (audioOnly && !audio && 'There is no audio in the kept clips.') ||
       (!canRender && 'This browser cannot render an edited recording.');
     const invalidCut = this.cutRows.some(({ invalid }) => invalid);
+    this.paintSizes(segments, encoding, error || invalidCut);
     nodes.play.disabled = Boolean(timeline.error || invalidCut);
     nodes.validation.textContent = error || '';
     nodes.validation.hidden = !error;
@@ -1055,6 +1088,21 @@ class RecordingEditor {
       nodes.save.disabled || audioOnly || !this.hooks.publish;
     nodes.chapters.disabled =
       !this.duration || Boolean(this.saving || this.tool);
+  }
+
+  paintSizes(segments, encoding, invalid) {
+    for (const [index, cut] of this.draft.cuts.entries()) {
+      const row = this.cutRows[index];
+      const bytes = row.invalid
+        ? NaN
+        : sourceSizeOf(segmentsOf(this.parts, [{ ...cut, output: 0 }]));
+      row.size.textContent = Number.isFinite(bytes) ? sizeText(bytes) : '—';
+    }
+    const bytes = this.lossless ? sourceSizeOf(segments) : encoding?.bytes;
+    this.nodes['estimated-size'].textContent =
+      !invalid && Number.isFinite(bytes)
+        ? `Estimated output · ${sizeText(bytes)}`
+        : '';
   }
 
   sourceTracks() {
