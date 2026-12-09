@@ -16,6 +16,7 @@ interface RecordingItemModel {
   canPlay: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  canAttach: boolean;
   download?: RecordingDownload;
 }
 
@@ -41,7 +42,10 @@ interface RecordingsLibrary extends HTMLElement {
   readonly status: HTMLElement;
   readonly repairStatus: HTMLElement;
   readonly player: HTMLVideoElement;
+  readonly selection: string[];
   row(id: string): HTMLElement | null;
+  replaceItems(rows: HTMLElement[]): void;
+  select(ids: string[]): HTMLElement | null;
   createItem(model: RecordingItemModel): HTMLElement;
   paint(row: HTMLElement, model: RecordingItemModel): void;
   setDownload(row: HTMLElement, download?: RecordingDownload): void;
@@ -61,6 +65,7 @@ declare global {
     'xxii-recording-rename': CustomEvent<RecordingRename>;
     'xxii-recording-menu': CustomEvent<RecordingPoint>;
     'xxii-recording-hold': CustomEvent<RecordingPoint>;
+    'xxii-recordings-selection-action': CustomEvent<'attach' | 'delete'>;
   }
 }
 

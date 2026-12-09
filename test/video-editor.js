@@ -202,25 +202,37 @@ test(
       assert.ok(result.peak >= result.rms);
     });
     await click(tab, '#recordings-btn');
-    await t.test('an uploaded video opens paused until Play', async () => {
+    await t.test('an upload shows only the thumbnail until Play', async () => {
       await tab.run(`
         window.previewStarts = 0;
-        app.recordings.player.addEventListener('play', () => previewStarts++);
+        window.importStatuses = [];
+        const { player, status } = app.recordings;
+        player.addEventListener('play', () => previewStarts++);
+        window.importStatusObserver = new MutationObserver(() => {
+          importStatuses.push(status.textContent);
+        });
+        importStatusObserver.observe(status, { childList: true });
       `);
       await transfer(tab, '#recordings-files', ['First clip']);
       await tab.wait(`
-        const { player, importing } = app.recordings;
-        return !importing && player.readyState >= 2 && player.checkVisibility();
+        const poster = document.querySelector('.recording-item img');
+        return !app.recordings.importing && poster?.naturalWidth > 0;
       `);
       assert.deepEqual(
         await tab.run(`
         const { player } = app.recordings;
-        return [previewStarts, player.paused, player.currentTime];
+        importStatusObserver.disconnect();
+        const showedHint = importStatuses.some((text) =>
+          text.startsWith('Importing'));
+        return [previewStarts, player.checkVisibility(),
+          player.hasAttribute('src'), showedHint];
       `),
-        [0, true, 0],
+        [0, false, false, false],
       );
-      await click(tab, '.recordings-controls [aria-label="Play recording"]');
-      await tab.wait('return previewStarts === 1;');
+      await click(tab, '.recording-item .recording-poster-play');
+      await tab.wait(`
+        return previewStarts === 1 && app.recordings.player.checkVisibility();
+      `);
       await tab.run('app.recordings.stopPlayback();');
     });
     await transfer(tab, '#recordings-files', ['Second clip']);

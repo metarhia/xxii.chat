@@ -404,6 +404,67 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     await run(first, `app.recordings.stopPlayback(); return true;`);
   });
 
+  await t.test('arrows and modifiers select videos in the grid', async () => {
+    const selected = await run(
+      first,
+      `const rows = [...document.querySelectorAll('${ROW}')];
+      const pick = (index, options = {}, target = '.recording-title') =>
+        rows[index].querySelector(target).dispatchEvent(new MouseEvent(
+          'click', { bubbles: true, cancelable: true, ...options },
+        ));
+      const key = (key, options = {}) => document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true,
+          cancelable: true, ...options }),
+      );
+      const marked = () => rows
+        .filter((row) => row.classList.contains('linked'))
+        .map((row) => row.dataset.id);
+      pick(0);
+      key('ArrowDown');
+      const down = marked();
+      key('ArrowUp');
+      const up = marked();
+      key('ArrowRight');
+      const right = marked();
+      key('ArrowLeft');
+      key('ArrowRight', { shiftKey: true });
+      const extended = marked();
+      key('ArrowLeft', { shiftKey: true });
+      const shrunk = marked();
+      key('ArrowRight', { ctrlKey: true });
+      const focused = document.activeElement.dataset.id;
+      const beforeToggle = marked();
+      key(' ', { ctrlKey: true });
+      const keyboardToggle = marked();
+      pick(3, { ctrlKey: true }, '.recording-poster-play');
+      const toggled = marked();
+      pick(2, { shiftKey: true });
+      const ranged = marked();
+      const playerHidden = !app.recordings.player.checkVisibility();
+      key('a', { ctrlKey: true });
+      const all = marked();
+      key('Escape');
+      return { down, up, right, extended, shrunk, focused, beforeToggle,
+        keyboardToggle, toggled, ranged, all, playerHidden, cleared: marked() };
+      `,
+    );
+    assert.deepEqual(selected, {
+      down: ['fourth'],
+      up: ['first'],
+      right: ['second'],
+      extended: ['first', 'second'],
+      shrunk: ['first'],
+      focused: 'second',
+      beforeToggle: ['first'],
+      keyboardToggle: ['first', 'second'],
+      toggled: ['first', 'second', 'fourth'],
+      ranged: ['third', 'fourth'],
+      all: ['first', 'second', 'third', 'fourth'],
+      playerHidden: true,
+      cleared: [],
+    });
+  });
+
   await t.test(
     'a right click opens the card menu and Rename edits in place',
     async () => {
@@ -666,6 +727,80 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       phone,
       `return !app.recordingsView.isOpen &&
       app.layers.length === 0;`,
+    );
+  });
+
+  await t.test('the selected group can be attached or deleted', async () => {
+    await browser.request('Page.bringToFront', {}, first);
+    const openLibrary = async () => {
+      await click(first, '#recordings-btn');
+      await wait(
+        first,
+        `return !!document.querySelector(
+        '${ROW}[data-id=second]');`,
+      );
+    };
+    const selectGroup = () =>
+      run(
+        first,
+        `
+      const title = (id) => document.querySelector(
+        '${ROW}[data-id=' + id + '] .recording-title');
+      title('first').click();
+      title('second').dispatchEvent(new MouseEvent('click', {
+        ctrlKey: true, bubbles: true, cancelable: true,
+      }));
+      return app.recordings.view.selection;
+    `,
+      );
+    await openLibrary();
+    assert.deepEqual(await selectGroup(), ['first', 'second']);
+    await run(first, 'await app.recordings.refresh();');
+    assert.equal(
+      await run(
+        first,
+        `return document.querySelector(
+        '.recordings-selection span').textContent;`,
+      ),
+      '2 selected',
+    );
+    await click(first, '.recordings-selection [data-selection="attach"]');
+    await wait(
+      first,
+      `
+      return !app.recordingsView.isOpen && app.pendingOf(app.chat).length === 2;
+    `,
+    );
+    assert.deepEqual(
+      await run(
+        first,
+        'return app.pendingOf(app.chat).map(({ name }) => name);',
+      ),
+      ['Team sync.webm', 'Interview with a long recording title.webm'],
+    );
+    await openLibrary();
+    await selectGroup();
+    await click(first, '.recordings-selection [data-selection="delete"]');
+    await wait(
+      first,
+      `return document.querySelector('.confirm-title')
+      ?.textContent.includes('2 selected recordings');`,
+    );
+    await click(first, '.confirm-cancel');
+    await wait(first, 'return !app.recordings.isChanging;');
+    assert.deepEqual(
+      await run(first, 'return app.recordings.view.selection;'),
+      ['first', 'second'],
+    );
+    await click(first, '.recordings-selection [data-selection="delete"]');
+    await wait(first, visible('.confirm-action'));
+    await click(first, '.confirm-action');
+    await wait(
+      first,
+      `return !app.recordings.isChanging &&
+      !document.querySelector('${ROW}[data-id=first]') &&
+      !document.querySelector('${ROW}[data-id=second]') &&
+      !!document.querySelector('${ROW}[data-id=third]');`,
     );
   });
 
