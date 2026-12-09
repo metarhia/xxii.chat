@@ -494,7 +494,7 @@ const markup = `
             aria-label="Saving edited copy"
           ></progress>
           <button class="link-btn" type="button" data-edit="cancel-save">
-            cancel save
+            cancel
           </button>
         </div>
       </div>

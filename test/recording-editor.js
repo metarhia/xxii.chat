@@ -336,11 +336,15 @@ test(
           const state = await tab.run(`
           const editor = app.recordings.editor;
           editor.nodes['add-recording'].click();
+          const picker = editor.nodes['insert-dialog'];
+          const width = picker.getBoundingClientRect().width;
+          const wide = picker.open && width >= Math.min(720, innerWidth - 32);
           editor.nodes['insert-list'].querySelector('[data-id="original"]')
             .click();
-          return [heldWaveform.controller.signal.aborted, editor.parts.length];
+          return [heldWaveform.controller.signal.aborted, editor.parts.length,
+            wide];
         `);
-          assert.deepEqual(state, [true, 1]);
+          assert.deepEqual(state, [true, 1, true]);
         } finally {
           await tab.run('waveformGate.resolve();');
         }
@@ -741,6 +745,17 @@ test(
             true,
           );
           assert.deepEqual(await tab.run(library + keys), ['original']);
+          assert.deepEqual(
+            await tab.run(`
+              const sidebar = document.querySelector('#activity-list');
+              return {
+                progress: sidebar.querySelector('.activity-detail').textContent,
+                cancel: app.recordings.editor.nodes['cancel-save']
+                  .textContent.trim(),
+              };
+            `),
+            { progress: 'Saving · 0%', cancel: 'cancel' },
+          );
         } finally {
           await tab.run('waveformGate.resolve();');
         }

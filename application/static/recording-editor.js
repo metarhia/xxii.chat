@@ -436,7 +436,6 @@ class RecordingEditor {
     this.nodes.body.disabled = true;
     this.nodes['save-status'].hidden = false;
     this.nodes['cancel-save'].disabled = false;
-    this.nodes['cancel-save'].textContent = 'cancel';
     const bar = this.nodes.progress;
     if (useWaveforms) {
       bar.removeAttribute('value');
@@ -1305,7 +1304,6 @@ class RecordingEditor {
     nodes.retry.hidden = true;
     nodes['save-status'].hidden = false;
     nodes['cancel-save'].disabled = false;
-    nodes['cancel-save'].textContent = 'cancel save';
     nodes.progress.value = 0;
     nodes.progress.max = 1;
     this.setStatus(spans ? 'Saving spans…' : 'Saving edited copy…');
