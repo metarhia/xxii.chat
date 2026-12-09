@@ -2376,6 +2376,10 @@ xxii-chat-composer {
   width: 100%;
 }
 
+.confirm.recording-edit-insert {
+  width: min(720px, calc(100vw - 32px));
+}
+
 .recording-edit-insert ul {
   display: grid;
   gap: 4px;
@@ -2914,11 +2918,18 @@ xxii-chat-composer {
 }
 
 .recording-item.linked {
+  background: var(--sidebar-selected);
+}
+
+.recording-item:focus-within {
   background: var(--sidebar-current);
 }
 
-.recordings-list:focus-visible,
-.recording-item:focus-visible {
+.recording-item:focus {
+  outline: none;
+}
+
+.recordings-list:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 2px;
 }

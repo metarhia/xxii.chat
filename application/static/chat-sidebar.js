@@ -148,15 +148,21 @@ const activityCancel = (item, doc) => {
   return cancel;
 };
 
-const paintActivityProgress = (track, progress) => {
+const paintActivityProgress = (row, { detail, progress }) => {
+  const percent = Number.isFinite(progress)
+    ? Math.round(Math.min(1, Math.max(0, progress)) * 100)
+    : null;
+  const label = row.querySelector('.activity-detail');
+  const value = percent === null ? '' : `${percent}%`;
+  const text = [detail, value].filter(Boolean).join(' · ');
+  if (label.textContent !== text) label.textContent = text;
+  const track = row.querySelector('.activity-track');
   const fill = track.querySelector('.activity-fill');
-  if (typeof progress !== 'number') {
-    fill.style.width = '';
+  fill.style.width = value;
+  if (percent === null) {
     track.removeAttribute('aria-valuenow');
     return;
   }
-  const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100);
-  fill.style.width = `${percent}%`;
   track.setAttribute('aria-valuenow', String(percent));
 };
 
@@ -164,7 +170,7 @@ const activityRow = (item, doc) => {
   const row = element('li', 'activity-item');
   row.dataset.activity = item.id;
   const title = element('span', 'activity-title', item.title);
-  const detail = element('span', 'activity-detail', item.detail);
+  const detail = element('span', 'activity-detail');
   const track = element('div', 'activity-track');
   const fill = element('span', 'activity-fill');
   track.append(fill);
@@ -172,8 +178,8 @@ const activityRow = (item, doc) => {
   track.setAttribute('aria-valuemin', '0');
   track.setAttribute('aria-valuemax', '100');
   track.setAttribute('aria-label', item.title);
-  paintActivityProgress(track, item.progress);
   row.append(title, detail, track);
+  paintActivityProgress(row, item);
   if (item.canCancel) row.append(activityCancel(item, doc));
   return row;
 };
@@ -181,11 +187,8 @@ const activityRow = (item, doc) => {
 const updateActivity = (row, item) => {
   const title = row.querySelector('.activity-title');
   if (title.textContent !== item.title) title.textContent = item.title;
-  const detail = row.querySelector('.activity-detail');
-  if (detail.textContent !== item.detail) detail.textContent = item.detail;
-  const track = row.querySelector('.activity-track');
-  track.setAttribute('aria-label', item.title);
-  paintActivityProgress(track, item.progress);
+  row.querySelector('.activity-track').setAttribute('aria-label', item.title);
+  paintActivityProgress(row, item);
   const cancel = row.querySelector('.activity-cancel');
   if (item.canCancel && !cancel) {
     row.append(activityCancel(item, row.ownerDocument));

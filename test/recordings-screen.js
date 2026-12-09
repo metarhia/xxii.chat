@@ -436,6 +436,13 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       const beforeToggle = marked();
       key(' ', { ctrlKey: true });
       const keyboardToggle = marked();
+      const [selected, current, ordinary] = rows.slice(0, 3)
+        .map((row) => getComputedStyle(row));
+      const backgrounds = [selected, current, ordinary]
+        .map((style) => style.backgroundColor);
+      const separateBackgrounds = new Set(backgrounds).size === 3;
+      const noOutline = current.outlineStyle === 'none' &&
+        current.boxShadow === 'none' && current.borderWidth === '0px';
       pick(3, { ctrlKey: true }, '.recording-poster-play');
       const toggled = marked();
       pick(2, { shiftKey: true });
@@ -445,7 +452,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       const all = marked();
       key('Escape');
       return { down, up, right, extended, shrunk, focused, beforeToggle,
-        keyboardToggle, toggled, ranged, all, playerHidden, cleared: marked() };
+        keyboardToggle, toggled, ranged, all, playerHidden, cleared: marked(),
+        separateBackgrounds, noOutline };
       `,
     );
     assert.deepEqual(selected, {
@@ -462,6 +470,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       all: ['first', 'second', 'third', 'fourth'],
       playerHidden: true,
       cleared: [],
+      separateBackgrounds: true,
+      noOutline: true,
     });
   });
 
