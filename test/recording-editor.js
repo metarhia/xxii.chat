@@ -145,9 +145,10 @@ const waitStatus = (tab, text) =>
 `);
 
 const waitForCopy = async (tab) => {
-  await tab.wait(`return app.recordings.selected.startsWith('edited-') &&
-    !!document.querySelector('.recording-item.linked');`);
-  return tab.run('return app.recordings.selected;');
+  await tab.wait(`return !app.recordings.editor &&
+    app.recordings.view.selection[0]?.startsWith('edited-');`);
+  assert.equal(await tab.run('return app.recordings.selected;'), '');
+  return tab.run('return app.recordings.view.selection[0];');
 };
 
 const savedMedia = (id, silent = false) => `
@@ -319,6 +320,12 @@ test(
           return !editor.tool && editor.waveforms.has(editor.parts[0].key);
         `);
         await waitStatus(tab, 'No additional silent pauses');
+        assert.equal(
+          await tab.run(`
+            return app.recordings.editor.nodes['pause-controls'].hidden;
+          `),
+          true,
+        );
       },
     );
     await t.test(
@@ -328,8 +335,9 @@ test(
         try {
           const state = await tab.run(`
           const editor = app.recordings.editor;
-          editor.nodes['library-source'].value = original.id;
           editor.nodes['add-recording'].click();
+          editor.nodes['insert-list'].querySelector('[data-id="original"]')
+            .click();
           return [heldWaveform.controller.signal.aborted, editor.parts.length];
         `);
           assert.deepEqual(state, [true, 1]);
@@ -544,7 +552,7 @@ test(
             press('ArrowDown');
             const down = document.activeElement === second[2];
             press('ArrowRight');
-            const size = document.activeElement === second[3];
+            const length = document.activeElement === second[3];
             press('ArrowLeft');
             press('ArrowUp');
             const up = document.activeElement === first[2];
@@ -556,26 +564,24 @@ test(
               bounds(second[0]).top - bounds(first[0]).bottom,
             ];
             return {
-              right, down, size, up,
+              right, down, length, up,
               highlighted: selected !== other,
               heights: [...new Set(first.map((cell) => cell.offsetHeight))],
               gaps,
               label: first[0].textContent,
-              estimates: first[3].textContent.length > 1 &&
-                editor.nodes['estimated-size'].textContent
-                  .startsWith('Estimated output'),
+              duration: first[3].textContent,
             };
           `),
           {
             right: true,
             down: true,
-            size: true,
+            length: true,
             up: true,
             highlighted: true,
             heights: [28],
             gaps: [2, 2],
             label: '#1',
-            estimates: true,
+            duration: '00:00.700',
           },
         );
         const cutCount = 32;
@@ -589,10 +595,8 @@ test(
             const start = list.querySelector('[data-time="cut-start"]');
             const end = list.querySelector('[data-time="cut-end"]');
             const remove = list.querySelector('[data-cut="remove"]');
-            const pause = document.querySelector('[data-edit="pause-minimum"]');
-            const silence = document.querySelector(${q(control('silence'))});
-            const [startHeading, endHeading] = list.previousElementSibling
-              .children;
+            const [startHeading, endHeading, lengthHeading] =
+              list.previousElementSibling.children;
             const bounds = (cell) => cell.getBoundingClientRect();
             return {
               scrolls: list.scrollHeight > list.clientHeight,
@@ -605,7 +609,7 @@ test(
               sameHeight: bounds(start).bottom === bounds(end).bottom,
               removeFits: bounds(end).right <= bounds(remove).left,
               squareRemove: remove.offsetWidth === remove.offsetHeight,
-              pauseControlsAligned: pause.offsetHeight === silence.offsetHeight,
+              lengthHeading: lengthHeading.textContent,
             };
           `),
           {
@@ -618,7 +622,7 @@ test(
             sameHeight: true,
             removeFits: true,
             squareRemove: true,
-            pauseControlsAligned: true,
+            lengthHeading: 'Length',
           },
         );
         await click(
