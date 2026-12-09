@@ -13,6 +13,7 @@ const DECLINED_NOTE =
 const UNSUPPORTED_NOTE = 'Not supported in this browser';
 const BUSY_TITLE = 'Allowed only while not recording';
 const NO_RECORDINGS = 'No recordings in this browser';
+const BUSY_KINDS = ['delete', 'wipe'];
 
 const CLEAR_TEXT =
   'Messages come back from the server and online peers. Files only this ' +
@@ -36,6 +37,11 @@ const IDENTITY_OTHERS_TEXT =
   'If this device was linked to others, they keep everything they have ' +
   'and still list the old device until the managing device revokes it. ' +
   'Nothing is deleted or wiped there.';
+const WIPE_OTHERS_TEXT =
+  'Data that exists only here is lost. Linked devices keep their data and ' +
+  'still list this device until the managing device revokes it.';
+const WIPE_OFFLINE_TEXT =
+  'You are offline: the app cannot load again until you reconnect.';
 
 const template = document.createElement('template');
 template.innerHTML = `
@@ -72,7 +78,12 @@ const usageEntry = ({ key, label, bytes }) => {
 
 const recordingsText = (count) => plural(count, 'recording', 'recordings');
 
-const dialogOf = (kind, { count, bytes, isOffline }) => {
+const wipeText = (host) =>
+  `Everything this browser keeps for ${host} is deleted: messages, files, ` +
+  'recordings, account keys, settings, cookies and files the app does not ' +
+  'know. XXII Chat then starts as a new install.';
+
+const dialogOf = (kind, { count, bytes, isOffline, host }) => {
   if (kind === 'clear') {
     const lines = [CLEAR_TEXT];
     if (isOffline) lines.push(OFFLINE_TEXT);
@@ -87,6 +98,11 @@ const dialogOf = (kind, { count, bytes, isOffline }) => {
   if (kind === 'synced') {
     const lines = [SYNCED_TEXT, RESET_KEPT_TEXT];
     return { title: 'Reset settings on all devices?', lines, action: 'reset' };
+  }
+  if (kind === 'wipe') {
+    const lines = [wipeText(host), WIPE_OTHERS_TEXT];
+    if (isOffline) lines.push(WIPE_OFFLINE_TEXT);
+    return { title: 'Clear all data?', lines, action: 'clear all' };
   }
   if (kind === 'identity') {
     const lines = [IDENTITY_TEXT, IDENTITY_OTHERS_TEXT];
@@ -167,6 +183,7 @@ class StoragePage extends globalThis.HTMLElement {
       reset: createButton('reset'),
       synced: createButton('reset'),
       identity: createButton('reset'),
+      wipe: createButton('clear all'),
     };
     this.rows = {
       clear: createRow(
@@ -193,9 +210,14 @@ class StoragePage extends globalThis.HTMLElement {
       ),
       identity: createRow(
         'Reset device identity',
-        'This device leaves its account with new keys; other devices ' +
-          'keep their data and must revoke the old device',
+        'Device leaves with new keys; others keep data and must revoke its ' +
+          'old identity',
         this.buttons.identity,
+      ),
+      wipe: createRow(
+        'Clear all data on this device',
+        'Deletes everything this site keeps in this browser',
+        this.buttons.wipe,
       ),
     };
     this.rows.synced.hidden = true;
@@ -210,6 +232,7 @@ class StoragePage extends globalThis.HTMLElement {
       this.rows.reset,
       this.rows.synced,
       this.rows.identity,
+      this.rows.wipe,
     );
   }
 
@@ -318,12 +341,13 @@ class StoragePage extends globalThis.HTMLElement {
   #context() {
     const bytes = this.sizes?.recordings ?? 0;
     const { count } = this;
-    return { count, bytes, isOffline: this.#hooks.isOffline() };
+    const host = globalThis.location.host;
+    return { count, bytes, isOffline: this.#hooks.isOffline(), host };
   }
 
   async #confirm(kind, signal) {
     if (!this.#hooks || this.#pending) return;
-    if (kind === 'delete' && this.#hooks.isRecording()) return;
+    if (BUSY_KINDS.includes(kind) && this.#hooks.isRecording()) return;
     const button = this.buttons[kind];
     this.#pending = kind;
     let confirmed;
@@ -384,6 +408,8 @@ class StoragePage extends globalThis.HTMLElement {
     this.buttons.synced.disabled = this.#pending === 'synced';
     this.rows.identity.hidden = typeof this.#hooks.identity !== 'function';
     this.buttons.identity.disabled = this.#pending === 'identity';
+    this.buttons.wipe.disabled = this.#pending === 'wipe' || isRecording;
+    this.buttons.wipe.title = isRecording ? BUSY_TITLE : '';
   }
 
   paint() {

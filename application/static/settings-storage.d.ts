@@ -3,6 +3,7 @@ interface StoragePageHooks {
   delete(): unknown;
   reset(): unknown;
   identity?(): unknown;
+  wipe(): unknown;
   storageDetails(
     signal: AbortSignal,
   ): Promise<{ key: string; label: string; bytes: number }[] | null>;

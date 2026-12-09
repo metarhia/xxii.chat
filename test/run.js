@@ -130,6 +130,7 @@ const UNIT = [
   'replies.js',
   'rtc-binding-logic.js',
   'peer-auth-logic.js',
+  'site-data-logic.js',
   'storage-usage-logic.js',
   'upstream-auth-logic.js',
   'studio-layout.js',
@@ -172,6 +173,7 @@ const BROWSER = [
   'notifications-settings.js',
   'search.js',
   'settings.js',
+  'site-data.js',
   'sidebar-actions.js',
 ];
 
