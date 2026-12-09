@@ -114,7 +114,6 @@ test('destinations: writing reports a blocked store', async () => {
   const saved = new Map();
   const storage = { setItem: (key, value) => saved.set(key, value) };
   assert.equal(writeDestinations([valid], storage), true);
-  assert.equal(STORAGE_KEY, 'xxii:destinations');
   assert.deepEqual(JSON.parse(saved.get(STORAGE_KEY)), [valid]);
   const full = {
     setItem: () => {

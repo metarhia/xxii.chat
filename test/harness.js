@@ -1101,7 +1101,6 @@ module.exports = {
   openAt,
   openPerson,
   keep,
-  detailOf,
   front,
   waitFront,
   waitUntil,

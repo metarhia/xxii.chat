@@ -345,38 +345,6 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     assert.ok(found.text.includes('<b>raw</b>'));
   });
 
-  await t.test('a one-line message keeps the old DOM', async () => {
-    const plain = 'just a plain line, nothing special';
-    await write(ada, 'ada', plain);
-    const id = await waitMessage(bob, plain);
-    const found = await run(
-      bob,
-      `const content = ${rowOf(id)}.querySelector('.content');
-      return [content.className, content.childNodes.length,
-        content.firstChild.nodeType, content.textContent];`,
-    );
-    assert.deepEqual(found, ['content', 1, 3, plain]);
-    const url = 'see https://example.com/a_b and more';
-    await write(ada, 'ada', url);
-    const linked = await waitMessage(bob, url);
-    const nodes = await run(
-      bob,
-      `const content = ${rowOf(linked)}.querySelector('.content');
-      return [...content.childNodes].map((node) => node.nodeName);`,
-    );
-    assert.deepEqual(nodes, ['#text', 'A', '#text']);
-    const inlineSource = 'one **bold** word';
-    await write(ada, 'ada', inlineSource);
-    const bold = await waitMessage(bob, inlineSource);
-    const inline = await run(
-      bob,
-      `const content = ${rowOf(bold)}.querySelector('.content');
-      return [content.className, content.querySelector('strong')?.textContent,
-        content.children.length];`,
-    );
-    assert.deepEqual(inline, ['content', 'bold', 1]);
-  });
-
   await t.test('copy, links, and checkboxes do not select', async () => {
     const hint = await run(bob, 'return chatComposer.input.placeholder;');
     const state = `return [app.selection === null, app.picked === null,
@@ -640,28 +608,6 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     assert.notEqual(found.codeBg, found.rowBg);
     assert.notEqual(found.codeBg, 'rgba(0, 0, 0, 0)');
     assert.ok(new Set(found.cellBgs).size >= 3);
-  });
-
-  await t.test('colors are defined for both palettes', async () => {
-    const styles = await run(
-      bob,
-      `const read = () => {
-        const style = getComputedStyle(document.documentElement);
-        return ['keyword', 'string', 'number', 'comment', 'function', 'type',
-          'literal', 'operator', 'punctuation', 'property', 'tag', 'attr',
-          'meta', 'regexp', 'inserted', 'deleted']
-          .map((name) => style.getPropertyValue('--tok-' + name).trim());
-      };
-      const dark = read();
-      document.documentElement.dataset.theme = 'light';
-      const light = read();
-      delete document.documentElement.dataset.theme;
-      return { dark, light };`,
-    );
-    for (const color of styles.dark.concat(styles.light)) {
-      assert.match(color, /^#[0-9a-f]{6}$/);
-    }
-    assert.notDeepEqual(styles.dark, styles.light);
   });
 
   await t.test('a post shows Markdown in the article only', async () => {

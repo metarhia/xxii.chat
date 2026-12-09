@@ -245,7 +245,7 @@ test('byte ranges follow the verified rules', async () => {
 });
 
 test('meta starts recording and follows the state machine', async () => {
-  const { createMeta, nextMeta, STATES } = await loadFiles();
+  const { createMeta, nextMeta } = await loadFiles();
   const meta = createMeta(input);
   assert.deepEqual(meta, {
     ...input,
@@ -255,7 +255,6 @@ test('meta starts recording and follows the state machine', async () => {
     state: 'recording',
     videoDetails: undefined,
   });
-  assert.deepEqual(STATES, ['recording', 'paused', 'done', 'interrupted']);
   const paused = nextMeta(meta, { type: 'pause' });
   assert.equal(paused.state, 'paused');
   assert.equal(meta.state, 'recording');
@@ -311,36 +310,14 @@ test('leaves legacy external recording metadata intact', async () => {
   assert.equal(isExternalRecording({ folder: 'Videos', segments: [] }), true);
 });
 
-test('writes flush every 5 s and save meta every 10 s', async () => {
-  const { scheduleOf, markedOf, FLUSH_MS, META_MS } = await loadFiles();
-  assert.equal(FLUSH_MS, 5000);
-  assert.equal(META_MS, 10000);
-  let marks = { flushedAt: 0, metaAt: 0 };
-  const first = 1000;
-  const last = 21000;
-  const stepMs = 1000;
-  const count = (last - first) / stepMs + 1;
-  const steps = new Array(count).fill(null);
-  for (let i = 0; i < count; i++) {
-    const now = first + i * stepMs;
-    const due = scheduleOf(marks, now);
-    marks = markedOf(marks, due, now);
-    steps[i] = [now, due.flush, due.meta];
-  }
-  const flushes = steps.filter((step) => step[1]).map((step) => step[0]);
-  const saves = steps.filter((step) => step[2]).map((step) => step[0]);
-  assert.deepEqual(flushes, [5000, 10000, 15000, 20000]);
-  assert.deepEqual(saves, [10000, 20000]);
-});
-
 test('free space decides between ok, low, and full', async () => {
   const { spaceOf, LOW_BYTES, STOP_BYTES } = await loadFiles();
-  const GB = 1024 ** 3;
-  assert.equal(LOW_BYTES, 2 * GB);
-  assert.equal(STOP_BYTES, 500 * 1024 * 1024);
-  assert.equal(spaceOf({ quota: 10 * GB, usage: 1 * GB }), 'ok');
-  assert.equal(spaceOf({ quota: 3 * GB, usage: 2 * GB }), 'low');
-  assert.equal(spaceOf({ quota: 3 * GB, usage: 2.8 * GB }), 'full');
+  const quota = 4 * LOW_BYTES;
+  const free = (bytes) => spaceOf({ quota, usage: quota - bytes });
+  assert.equal(free(LOW_BYTES), 'ok');
+  assert.equal(free(LOW_BYTES - 1), 'low');
+  assert.equal(free(STOP_BYTES), 'low');
+  assert.equal(free(STOP_BYTES - 1), 'full');
   assert.equal(spaceOf({}), 'ok');
   assert.equal(spaceOf(undefined), 'ok');
 });

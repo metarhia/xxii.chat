@@ -30,7 +30,10 @@ test('estimate is feature detected and survives failures', async () => {
   assert.equal(await estimate({}), null);
   const failing = { estimate: async () => Promise.reject(new Error('no')) };
   assert.equal(await estimate(failing), null);
-  const working = { estimate: async () => ({ usage: 5, quota: 10 }) };
+  const working = {
+    estimate: async () => ({ usage: 5, quota: 10 }),
+    getDirectory: assert.fail,
+  };
   assert.deepEqual(await estimate(working), { usage: 5, quota: 10 });
   const odd = { estimate: async () => ({ usage: undefined, quota: 7 }) };
   assert.deepEqual(await estimate(odd), { usage: 0, quota: 7 });
@@ -112,6 +115,9 @@ test('reset removes only settings keys', async () => {
     'xxii:call-volume:p-b': '50',
     'xxii:nick': 'alex',
     'xxii:peer': 'p-me',
+    'xxii:device': 'a'.repeat(64),
+    'xxii:sidebar-pins': '{}',
+    'xxii:hidden': '{}',
     'xxii:drafts': '[]',
     'xxii:read': '[]',
     'xxii:destinations': '[]',
@@ -131,6 +137,9 @@ test('reset removes only settings keys', async () => {
   assert.deepEqual(Array.from(map.keys()), [
     'xxii:nick',
     'xxii:peer',
+    'xxii:device',
+    'xxii:sidebar-pins',
+    'xxii:hidden',
     'xxii:drafts',
     'xxii:read',
     'xxii:destinations',

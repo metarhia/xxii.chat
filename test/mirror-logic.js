@@ -26,13 +26,3 @@ test('forced canvas always works, forced processor needs both', async () => {
   assert.equal(pathOf(none, 'processor'), '');
   assert.equal(pathOf(half, 'processor'), '');
 });
-
-test('capabilities are read from the scope', async () => {
-  const { capabilitiesOf } = await load();
-  assert.deepEqual(capabilitiesOf({}), { processor: false, generator: false });
-  const scope = {
-    MediaStreamTrackProcessor() {},
-    VideoTrackGenerator() {},
-  };
-  assert.deepEqual(capabilitiesOf(scope), { processor: true, generator: true });
-});

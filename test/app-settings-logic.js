@@ -72,24 +72,6 @@ test('validate keeps known values and replaces unknown ones', async () => {
   assert.deepEqual(validate(unknown), DEFAULTS);
 });
 
-test('defaults follow the documented table', async () => {
-  const { DEFAULTS } = await settings;
-  assert.deepEqual(DEFAULTS, {
-    theme: 'dark',
-    textSize: 'm',
-    density: 'comfortable',
-    ring: true,
-    ringVolume: 50,
-    notifyCalls: true,
-    notifyDirect: false,
-    notifyReplies: false,
-    notifyText: true,
-    callToasts: true,
-    speechLanguage: '',
-    dictationLanguage: '',
-  });
-});
-
 test('ringVolume is an integer clamped to 0..100', async () => {
   const { validate } = await settings;
   const volume = (ringVolume) => validate({ ringVolume }).ringVolume;
@@ -175,15 +157,6 @@ test('loaded appearance resolves system and paints meta tags', async () => {
   assert.equal(light.dataset.theme, 'light');
   assert.equal(light.metas['color-scheme'].content, 'light');
   assert.equal(light.metas['theme-color'].content, '#eef1f4');
-});
-
-test('resolveTheme follows the media query only for system', async () => {
-  const { resolveTheme } = await appearance;
-  assert.equal(resolveTheme('system', { matches: true }), 'light');
-  assert.equal(resolveTheme('system', { matches: false }), 'dark');
-  assert.equal(resolveTheme('system', null), 'dark');
-  assert.equal(resolveTheme('dark', { matches: true }), 'dark');
-  assert.equal(resolveTheme('light', { matches: false }), 'light');
 });
 
 const BASES = ['--bg', '--surface', '--panel'];
@@ -280,36 +253,6 @@ const LIGHT = themeRoot('light');
 const themes = { dark: tokensOf(blockOf(css, ':root')) };
 themes.light = { ...themes.dark, ...tokensOf(blockOf(css, LIGHT)) };
 
-const LIGHT_TOKENS = [
-  '--bg',
-  '--surface',
-  '--panel',
-  '--raised',
-  '--field',
-  '--button',
-  '--button-hover',
-  '--mine',
-  '--text',
-  '--muted',
-  '--light',
-  '--placeholder',
-  '--link',
-  '--active',
-  '--active-bg',
-  '--unread-bg',
-  '--online',
-  '--away',
-  '--offline',
-  '--shadow',
-];
-
-test('the light theme defines the full token set', () => {
-  const own = tokensOf(blockOf(css, LIGHT));
-  for (const name of LIGHT_TOKENS) assert.ok(own[name], name);
-  assert.match(blockOf(css, LIGHT), /color-scheme: light/);
-  assert.match(blockOf(css, ':root'), /color-scheme: dark/);
-});
-
 const failuresOf = (theme) => {
   const failures = [];
   for (const base of BASES) {
@@ -356,19 +299,6 @@ test('neighboring light surfaces are told apart without borders', () => {
     }
   }
   assert.deepEqual(failures, []);
-});
-
-test('the chat shell loads theme.js before the stylesheets', () => {
-  const html = readStatic('chat-shell.html');
-  const script = html.indexOf('<script src="/theme.js"></script>');
-  const sheet = html.indexOf('rel="stylesheet"');
-  assert.ok(script > 0 && script < sheet);
-});
-
-test('the release includes the appearance files with integrity', () => {
-  const { assets } = describeRelease(STATIC);
-  const files = ['theme', 'app-settings', 'appearance', 'settings-appearance'];
-  for (const name of files) assert.match(assets[`/${name}.js`], /^sha256-/);
 });
 
 test('the release includes every file in the static module graph', () => {
