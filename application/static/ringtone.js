@@ -1,3 +1,5 @@
+import { delay } from './metautil.js';
+
 const TONE_HZ = 440;
 const FLOOR = 0.0001;
 const ATTACK_S = 0.03;
@@ -34,7 +36,7 @@ const testRing = async (peak) => {
     gain.connect(context.destination);
     shapeBeat(gain, context.currentTime, peak);
     oscillator.start();
-    await new Promise((resolve) => setTimeout(resolve, CYCLE_MS));
+    await delay(CYCLE_MS);
     oscillator.stop();
   } finally {
     closeContext(context);

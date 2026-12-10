@@ -1,10 +1,7 @@
 ({
   access: 'public',
 
-  errors: {
-    'call/forbidden': 'Forbidden',
-    'call/exists': 'Call already exists',
-  },
+  errors: domain.call.errors,
 
   method: async (args) => domain.call.open(context.client, args),
 });

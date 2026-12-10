@@ -1,4 +1,5 @@
 import { createIcon } from './icons.js';
+import { element } from './view.js';
 
 const TABS = ['chat', 'people', 'record', 'studio'];
 
@@ -9,27 +10,21 @@ const LABELS = {
   studio: 'Studio',
 };
 
-const createElement = (tag, className) => {
-  const element = document.createElement(tag);
-  element.className = className;
-  return element;
-};
-
 const createTab = (name) => {
-  const tab = createElement('button', `call-tab call-tab-${name}`);
+  const tab = element('button', `call-tab call-tab-${name}`);
   tab.type = 'button';
   tab.dataset.tab = name;
   tab.setAttribute('role', 'tab');
   tab.setAttribute('aria-selected', 'false');
-  const label = createElement('span', 'call-tab-label');
+  const label = element('span', 'call-tab-label');
   label.textContent = LABELS[name];
-  const badge = createElement('span', 'call-tab-badge hidden');
+  const badge = element('span', 'call-tab-badge hidden');
   tab.append(label, badge);
   return tab;
 };
 
 const createClose = () => {
-  const close = createElement('button', 'call-tabs-close');
+  const close = element('button', 'call-tabs-close');
   close.type = 'button';
   close.dataset.action = 'close-sheet';
   close.title = 'Close panel';
@@ -41,7 +36,7 @@ const createClose = () => {
 const SEARCH_HINT = 'Search the chat · Ctrl F';
 
 const createSearch = () => {
-  const search = createElement('button', 'call-tabs-search hidden');
+  const search = element('button', 'call-tabs-search hidden');
   search.type = 'button';
   search.dataset.action = 'search-chat';
   search.title = SEARCH_HINT;
@@ -52,8 +47,8 @@ const createSearch = () => {
 };
 
 const createTabs = (hasStudio) => {
-  const tabs = createElement('div', 'call-tabs');
-  const list = createElement('div', 'call-tablist');
+  const tabs = element('div', 'call-tabs');
+  const list = element('div', 'call-tablist');
   list.setAttribute('role', 'tablist');
   list.setAttribute('aria-label', 'Call panels');
   const names = hasStudio ? TABS : TABS.filter((name) => name !== 'studio');
@@ -63,13 +58,13 @@ const createTabs = (hasStudio) => {
 };
 
 const createSideBar = (...controls) => {
-  const bar = createElement('footer', 'side-bar');
+  const bar = element('footer', 'side-bar');
   bar.append(...controls);
   return bar;
 };
 
 const createSideBody = (...children) => {
-  const body = createElement('div', 'side-body');
+  const body = element('div', 'side-body');
   body.append(...children);
   return body;
 };
@@ -174,7 +169,7 @@ const registerSide = () => {
 
 const createSide = (hasStudio, ...panes) => {
   registerSide();
-  const side = createElement(TAG, 'call-side');
+  const side = element(TAG, 'call-side');
   side.append(createTabs(hasStudio), ...panes);
   return side;
 };

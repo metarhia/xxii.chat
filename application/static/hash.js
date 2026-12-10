@@ -1,7 +1,6 @@
-const hexOf = (data) =>
-  Array.from(new Uint8Array(data), (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('');
+import { hex } from './canonical.js';
+
+const hexOf = (data) => hex(new Uint8Array(data));
 
 const sha256Hex = async (data) =>
   hexOf(await crypto.subtle.digest('SHA-256', data));
