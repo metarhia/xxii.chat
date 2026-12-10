@@ -266,7 +266,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         lines: nick.bottom <= state.top + 1,
         avatarSpans: avatar.top <= nick.bottom && avatar.bottom >= state.top,
         inside: nick.top >= bar.top && state.bottom <= bar.bottom,
-        buttons: ['#recordings-btn', '#settings-btn'].every((id) =>
+        buttons: ['#settings-btn'].every((id) =>
           Math.abs(mid(rect(id)) - mid(nick)) <= 2 &&
           rect(id).left > nick.right - 1),
         text: document.getElementById('profile-state').textContent,

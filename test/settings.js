@@ -352,7 +352,8 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         tag: main.tagName,
         titled: main.title !== '',
         label: dot.getAttribute('aria-label') === main.title,
-        recordings: document.getElementById('recordings-btn').tagName,
+        recordings: document.getElementById('recordings-btn')
+          .dataset.collection,
         settings: document.getElementById('settings-btn').tagName,
       };`,
     );
@@ -361,7 +362,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       tag: 'BUTTON',
       titled: true,
       label: true,
-      recordings: 'BUTTON',
+      recordings: 'recordings',
       settings: 'BUTTON',
     });
     for (const id of ['profile-main', 'profile-avatar', 'profile-nick']) {
@@ -483,14 +484,14 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await run(first, 'app.closeSettings(); return true;');
   });
 
-  await step('the list is in the sidebar and the lists are gone', async () => {
+  await step('settings stay beside the other sidebar lists', async () => {
     await click(first, '#settings-btn');
     await wait(first, 'return app.settings.isOpen;');
     await click(first, '.settings-list [data-section="profile"]');
     assert.equal(await run(first, visible('#sidebar .settings-list')), true);
     const lists = ['contact-list', 'feed-list', 'chat-list', 'collection-list'];
     for (const id of lists) {
-      assert.equal(await run(first, visible(`#${id}`)), false, id);
+      assert.equal(await run(first, visible(`#${id}`)), true, id);
     }
     assert.equal(await run(first, visible('#sidebar .brand')), true);
     assert.equal(
@@ -526,7 +527,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         name: [...document.querySelectorAll('.settings-view .settings-title')]
           .map((node) => node.textContent.trim()).join(),
         close: document.getElementById('settings-close').offsetWidth > 0,
-        back: document.getElementById('settings-back').offsetWidth > 0,
+        menu: document.getElementById('settings-menu').offsetWidth > 0,
         active: button.classList.contains('active'),
         pressed: button.getAttribute('aria-pressed'),
       };`,
@@ -537,7 +538,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     assert.equal(layout.title, 'Profile');
     assert.equal(layout.name, 'Settings / Profile');
     assert.equal(layout.close, true);
-    assert.equal(layout.back, true);
+    assert.equal(layout.menu, true);
     assert.equal(layout.active, true);
     assert.equal(layout.pressed, 'true');
     await click(first, '#brand-home');
@@ -547,7 +548,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       app.pops === 0;`,
     );
     assert.equal(await run(first, visible('#chat-list')), true);
-    assert.equal(await run(first, visible('#sidebar .settings-list')), false);
+    assert.equal(await run(first, visible('#sidebar .settings-list')), true);
     assert.equal(
       await run(
         first,
@@ -576,13 +577,11 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     );
     await click(first, '#brand-home');
     await wait(first, 'return !app.settings.isOpen && app.pops === 0;');
-    assert.equal(await run(first, visible('#sidebar')), false);
+    assert.equal(await run(first, visible('#sidebar')), true);
     assert.equal(
       await run(first, `return app.app.classList.contains('sidebar-hidden');`),
-      true,
+      false,
     );
-    await run(first, 'app.toggleSidebar(); return true;');
-    assert.equal(await run(first, visible('#sidebar')), true);
   });
 
   await step('opening a chat with Ctrl+K closes settings', async () => {
@@ -608,7 +607,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       && app.pops === 0 && app.layers.length === 0;`,
     );
     assert.equal(await run(first, visible('#chat-list')), true);
-    assert.equal(await run(first, visible('#sidebar .settings-list')), false);
+    assert.equal(await run(first, visible('#sidebar .settings-list')), true);
     assert.equal(await run(first, visible('#chat-view')), true);
     await run(first, `app.selectChat('general'); return true;`);
   });
@@ -986,9 +985,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         const rect = (id) => get(id).getBoundingClientRect();
         const version = rect('profile-version');
         const gear = rect('settings-btn');
-        const recordings = rect('recordings-btn');
-        return recordings.top === gear.top && recordings.right < gear.left &&
-          version.top >= gear.bottom &&
+        return version.top >= gear.bottom &&
           Math.abs(version.left + version.width / 2 -
             gear.left - gear.width / 2) < 1;
       `,
@@ -1530,7 +1527,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
   );
 
   await step(
-    'on a phone Back closes the section, then the screen',
+    'on a phone the gear opens profile and Back leaves settings',
     async () => {
       const phone = await open(`${ORIGIN}/`, true);
       await click(phone, '#menu-btn');
@@ -1538,39 +1535,33 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       await click(phone, '#settings-btn');
       await wait(
         phone,
-        `return app.settings.isOpen && app.pops === 0 &&
-        document.querySelector('xxii-settings').pane === 'list'
-        && !app.layers.includes('sidebar');`,
+        `return app.settings.isOpen && app.settings.section === 'profile' &&
+        app.pops === 0 && app.layers.join() === 'settings' &&
+        !app.layers.includes('sidebar');`,
       );
       await wait(
         phone,
-        `const box = document.querySelector('#sidebar .settings-list')
-        .getBoundingClientRect();
-        const bar = document.querySelector('.profile-row')
-        .getBoundingClientRect();
-        return box.left >= 0 && box.width === innerWidth &&
-          bar.left >= 0 && bar.bottom === innerHeight &&
-          document.querySelector('.settings-view').offsetWidth === 0 &&
-          document.getElementById('settings-btn').classList
-          .contains('active');`,
+        `const view = document.querySelector('.settings-view');
+        return view.offsetWidth === innerWidth &&
+          document.getElementById('username-input').offsetWidth > 0 &&
+          document.querySelector('.settings-list [data-section="profile"]')
+            .getAttribute('aria-current') === 'page';`,
         10000,
       );
       await click(phone, '.settings-list [data-section="network"]');
       await wait(
         phone,
-        `return document.querySelector('xxii-settings').pane === 'section' &&
+        `return app.settings.section === 'network' &&
         document.getElementById('ice-url').offsetWidth > 0 &&
-        app.layers.join() === 'settings,settings-section';`,
+        app.layers.join() === 'settings';`,
       );
       await wait(
         phone,
-        `const list = document.querySelector('#sidebar .settings-list')
-        .getBoundingClientRect();
-        const view = document.querySelector('.settings-view');
-        const back = document.getElementById('settings-back');
-        return list.right <= 0 && view.offsetWidth === innerWidth &&
-          back.offsetWidth > 0 && document
-          .getElementById('settings-section-name').textContent === 'Network';`,
+        `const view = document.querySelector('.settings-view');
+        return view.offsetWidth === innerWidth &&
+          document.getElementById('settings-section-name').textContent ===
+          'Network' &&
+          document.getElementById('settings-menu').offsetWidth > 0;`,
         10000,
       );
       assert.equal(
@@ -1588,13 +1579,6 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       await run(phone, 'history.back(); return true;');
       await wait(
         phone,
-        `const settings = document.querySelector('xxii-settings');
-        return app.settings.isOpen && settings.pane === 'list'
-        && app.layers.join() === 'settings';`,
-      );
-      await run(phone, 'history.back(); return true;');
-      await wait(
-        phone,
         `return !app.settings.isOpen && app.layers.length === 0;`,
       );
       await click(phone, '#menu-btn');
@@ -1603,8 +1587,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       await wait(
         phone,
         `return app.settings.isOpen && app.settings.section === 'profile' &&
-        document.querySelector('xxii-settings').pane === 'section' &&
-        app.layers.join() === 'settings,settings-section';`,
+        app.layers.join() === 'settings';`,
       );
       await run(phone, `app.openSettings('media');`);
       await wait(

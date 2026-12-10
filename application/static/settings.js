@@ -64,14 +64,15 @@ class SettingsView {
     });
     recordings.addEventListener('xxii-recordings-open', () => hooks.library());
     nav.addEventListener('xxii-settings-choose', ({ detail }) => {
-      this.choose(detail);
+      if (this.isOpen) this.choose(detail);
+      else hooks.open(detail);
     });
-    nav.addEventListener('xxii-settings-action', () => hooks.close());
     root.addEventListener('xxii-settings-action', ({ detail }) => {
-      if (detail === 'back') hooks.closeLayer('settings-section');
+      if (detail === 'sidebar') hooks.sidebar();
       else hooks.close();
     });
     this.select(DEFAULT_SECTION);
+    this.nav.selected = '';
   }
 
   get isOpen() {
@@ -101,17 +102,13 @@ class SettingsView {
       this.app.setView('settings');
       this.hooks.pushLayer('settings');
     }
-    if (section === '' && isNew && this.hooks.isNarrow()) {
-      this.root.pane = 'list';
-      this.select(this.section);
-      return;
-    }
     this.choose(section === '' ? this.section : section);
   }
 
   hide() {
     this.app.setView('');
     this.showList();
+    this.nav.selected = '';
   }
 
   syncStorage() {
@@ -120,12 +117,9 @@ class SettingsView {
   }
 
   choose(section) {
-    this.select(section);
-    if (!this.hooks.isNarrow()) return;
     this.root.pane = 'section';
-    this.hooks.pushLayer('settings-section');
-    this.hooks.preview(this.section === 'media');
-    this.syncStorage();
+    this.select(section);
+    if (this.hooks.isNarrow()) this.hooks.closeSidebar();
   }
 
   showList() {

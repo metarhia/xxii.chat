@@ -1,16 +1,8 @@
+import { menuButton } from './icons.js';
 import { emit } from './view.js';
 
 const markup = `
 <header class="settings-header">
-  <button
-    id="settings-back"
-    class="link-btn settings-back"
-    type="button"
-    title="Close settings"
-    aria-label="Close settings"
-  >
-    ‹
-  </button>
   <h2 class="settings-title">
     Settings / <span id="settings-section-name"></span>
   </h2>
@@ -73,14 +65,14 @@ const markup = `
 class SettingsScreen extends globalThis.HTMLElement {
   #pages = null;
   #title = null;
-  #back = null;
 
   connectedCallback() {
     if (!this.#pages) {
       this.innerHTML = markup;
+      const menu = menuButton(this.ownerDocument);
+      menu.id = 'settings-menu';
+      this.querySelector('header').prepend(menu);
       this.#title = this.querySelector('#settings-section-name');
-      this.#back = this.querySelector('#settings-back');
-      this.#paintBack();
       this.#pages = Object.fromEntries(
         Array.from(this.querySelectorAll('[data-page]'), (page) => [
           page.dataset.page,
@@ -98,23 +90,14 @@ class SettingsScreen extends globalThis.HTMLElement {
   #click = ({ target }) => {
     const button = target.closest('button');
     if (!button) return;
-    if (button.id === 'settings-close') {
-      emit(this, 'xxii-settings-action', 'close');
+    if (button.id === 'settings-menu') {
+      emit(this, 'xxii-settings-action', 'sidebar');
       return;
     }
-    if (button.id !== 'settings-back') return;
-    const toList = this.dataset.pane === 'section';
-    const action = toList ? 'back' : 'close';
-    emit(this, 'xxii-settings-action', action);
+    if (button.id === 'settings-close') {
+      emit(this, 'xxii-settings-action', 'close');
+    }
   };
-
-  #paintBack() {
-    if (!this.#back) return;
-    const toList = this.dataset.pane === 'section';
-    const label = toList ? 'Back' : 'Close settings';
-    this.#back.title = label;
-    this.#back.setAttribute('aria-label', label);
-  }
 
   get pages() {
     return this.#pages;
@@ -126,7 +109,6 @@ class SettingsScreen extends globalThis.HTMLElement {
 
   set pane(value) {
     this.dataset.pane = value;
-    this.#paintBack();
   }
 
   select(id, title) {

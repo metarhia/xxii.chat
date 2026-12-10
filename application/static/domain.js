@@ -137,7 +137,6 @@ import { renderHostedCatalogue } from './hosted-catalogue.js';
 import { button, element } from './view.js';
 import { readShare, videoUrlOf } from './video-pieces.js';
 import { renderWatchLibrary } from './watch-library.js';
-import { renderSeeding } from './collections-screen.js';
 import { timeText, typeOf } from './recording-files.js';
 
 const CLOSING_REASONS = ['escape', 'tab', 'select'];
@@ -164,8 +163,9 @@ const COLLECTION_COMMANDS = [
   'playlists',
   'later',
   'continueWatching',
-  'seeding',
 ];
+
+const COLLECTION_NAV = ['recordings', ...COLLECTION_COMMANDS];
 
 const COMMANDS = {
   playlists: {
@@ -193,11 +193,6 @@ const COMMANDS = {
     label: 'Followed threads',
     run: (app) => app.collections.openFollowed(),
   },
-  seeding: {
-    iconName: 'seed',
-    label: 'Seeding',
-    run: (app) => app.openSeeding(),
-  },
   settings: {
     icon: '⚙',
     label: 'Settings',
@@ -209,7 +204,7 @@ const COMMANDS = {
     run: (app) => app.openSettings('shortcuts'),
   },
   recordings: {
-    icon: '▶',
+    iconName: 'recordings',
     label: 'Recordings',
     run: (app) => app.openLibrary(),
   },
@@ -888,6 +883,9 @@ class ChatApplication extends Application {
     library.addEventListener('xxii-recordings-close', () => {
       this.closeRecordings();
     });
+    library.addEventListener('xxii-recordings-sidebar', () => {
+      this.toggleSidebar();
+    });
     this.recordings = new Recordings(
       library,
       () => this.refreshRecordings(),
@@ -909,7 +907,10 @@ class ChatApplication extends Application {
     this.render();
     this.updateInterface();
     const collection = new URLSearchParams(location.search).get('collection');
-    if (COLLECTION_COMMANDS.includes(collection)) {
+    if (
+      collection === 'recordings' ||
+      COLLECTION_COMMANDS.includes(collection)
+    ) {
       history.replaceState(history.state, '', location.pathname);
       COMMANDS[collection].run(this);
       return;
@@ -1156,13 +1157,10 @@ class ChatApplication extends Application {
       this.handleVersionClick(),
     );
     this.profileRow.addEventListener('xxii-profile-settings', () =>
-      this.openSettings(''),
+      this.openSettings('profile'),
     );
     this.profileRow.addEventListener('xxii-profile-profile', () =>
       this.openSettings('profile'),
-    );
-    this.profileRow.addEventListener('xxii-profile-recordings', () =>
-      this.openLibrary(),
     );
     this.setupSettingsEvents();
     this.panelView.addEventListener('xxii-panel-close', () =>
@@ -1191,7 +1189,7 @@ class ChatApplication extends Application {
     this.sidebar.addEventListener('xxii-sidebar-hosted', ({ detail }) =>
       this.openHostedCatalogue(detail),
     );
-    const collections = COLLECTION_COMMANDS.map((id) => {
+    const collections = COLLECTION_NAV.map((id) => {
       const { iconName, label } = COMMANDS[id];
       return { id, iconName, label };
     });
@@ -1217,9 +1215,6 @@ class ChatApplication extends Application {
     this.chatView.addEventListener('drop', (event) => {
       event.preventDefault();
       this.addFiles(event.dataTransfer.files);
-    });
-    window.addEventListener('blur', () => {
-      if (this.filter === '') this.closeSearch();
     });
     this.sidebar.createChannel = (kind, value) => this.addChannel(kind, value);
 
@@ -2965,6 +2960,9 @@ class ChatApplication extends Application {
       pushLayer: (name) => this.ensureLayer(name),
       closeLayer: (name) => this.closeLayer(name),
       close: () => this.closeSettings(),
+      open: (section) => this.openSettings(section),
+      sidebar: () => this.toggleSidebar(),
+      closeSidebar: () => this.closeSidebar(),
       isNarrow: () => isNarrow(),
       devices: () => this.preferences.refresh(),
       preview: (isOn) => this.preferences.setPreview(isOn),
@@ -3143,8 +3141,14 @@ class ChatApplication extends Application {
       this.closeSpeechTools();
       this.viewScroll = this.chatMessages.scrollTop;
     }
+    if (!isNarrow() && this.app.classList.contains('sidebar-hidden')) {
+      this.toggleSidebar();
+    }
     this.settings.open(section);
     this.paintSettingsButton();
+    this.sidebar
+      .querySelector('.settings-list [aria-current="page"]')
+      ?.scrollIntoView({ block: 'nearest' });
   }
 
   paintSettingsButton() {
@@ -3202,12 +3206,6 @@ class ChatApplication extends Application {
     const { label } = COMMANDS[id];
     this.openCollectionView(id, label, (body) =>
       renderWatchLibrary(this.personal, body, label),
-    );
-  }
-
-  openSeeding() {
-    this.openCollectionView('seeding', 'Seeding', (body) =>
-      renderSeeding(body, this.recordings.shares),
     );
   }
 
@@ -3375,7 +3373,7 @@ class ChatApplication extends Application {
     const isBusy = Boolean(this.callOpening || this.callSession);
     const isRecording = this.isRecording();
     this.recordingsView.captureBusy = isBusy;
-    this.profileRow.paintRecordings(isOpen, isRecording);
+    this.sidebar.paintRecordings(isOpen, isRecording);
     this.settings?.refresh();
   }
 
@@ -4134,6 +4132,12 @@ class ChatApplication extends Application {
 
   handleSettingsKey(event) {
     const isCommand = event.ctrlKey || event.metaKey;
+    const find = event.key.toLowerCase() === 'f';
+    if (isCommand && find && this.app.viewName === 'collections') {
+      event.preventDefault();
+      this.collectionsView.toggleFind();
+      return;
+    }
     const shortcut = isCommand && SCREEN_SHORTCUTS[event.key.toLowerCase()];
     if (!shortcut) return;
     event.preventDefault();
@@ -4163,6 +4167,7 @@ class ChatApplication extends Application {
       return void this.closeDashboard();
     }
     if (this.app.viewName === 'collections') {
+      if (this.collectionsView.closeFind()) return;
       if (this.app.menuOpen) return void this.closeSidebar();
       return void this.closeCollections();
     }

@@ -52,6 +52,13 @@ const itemMarkup = `
       <img alt="" loading="lazy" />
       <button class="recording-poster-play" type="button"></button>
       <span class="recording-state" hidden></span>
+      <span
+        class="recording-seed"
+        role="img"
+        aria-label="Seeding"
+        title="Seeding"
+        hidden
+      ></span>
       <span class="recording-duration" hidden></span>
     </div>
     <div class="recording-info">
@@ -295,6 +302,7 @@ class RecordingsLibrary extends Element {
       row.querySelector(`.recording-${name}`).prepend(createIcon(name));
     }
     row.querySelector('.recording-poster-play').append(createIcon('play'));
+    row.querySelector('.recording-seed').append(createIcon('seed'));
     row.querySelector('.recording-more').prepend(createIcon('more'));
     const image = row.querySelector('img');
     if (model.posterUrl) {
@@ -333,6 +341,7 @@ class RecordingsLibrary extends Element {
     state.hidden = model.badge === '';
     state.textContent = model.badge;
     state.title = model.badgeTitle;
+    row.querySelector('.recording-seed').hidden = !model.seeding;
     const poster = row.querySelector('.recording-poster-play');
     poster.setAttribute('aria-label', model.playLabel);
     poster.disabled = !model.canPlay;

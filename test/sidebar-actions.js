@@ -661,12 +661,12 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
 
   await t.test('collections open directly from the sidebar', async () => {
     const commands = {
+      recordings: ['Recordings', 'recordings'],
       saved: ['Saved Messages', 'bookmark'],
       followed: ['Followed threads', 'threads'],
       playlists: ['Playlists', 'playlist'],
       later: ['Watch Later', 'clock'],
       continueWatching: ['Continue Watching', 'resume'],
-      seeding: ['Seeding', 'seed'],
     };
     const rows = await run(
       ada,
@@ -679,6 +679,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     );
     assert.deepEqual(rows, Object.entries(commands));
     for (const [id, [title]] of Object.entries(commands)) {
+      if (id === 'recordings') continue;
       const result = await run(
         ada,
         `const item = document.querySelector('[data-collection="${id}"]');
@@ -725,7 +726,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
         `return app.app.viewName === 'collections' && !app.app.menuOpen &&
         document.querySelector('#sidebar').getBoundingClientRect().right <= 0;`,
       );
-      await click(ada, '.collections-sidebar');
+      await click(ada, '.collections-header .menu-btn');
       await wait(
         ada,
         `return app.app.menuOpen &&
@@ -739,7 +740,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
           'Followed threads' &&
         document.querySelector('#sidebar').getBoundingClientRect().right <= 0;`,
       );
-      await click(ada, '.collections-sidebar');
+      await click(ada, '.collections-header .menu-btn');
       await wait(ada, `return app.app.menuOpen;`);
       await run(ada, `app.selectChat('general');`);
       await wait(

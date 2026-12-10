@@ -23,9 +23,6 @@ template.innerHTML = `
       </span>
     </span>
   </button>
-  <button id="recordings-btn" class="icon-btn" type="button"
-    data-profile-action="recordings" title="Recordings"
-    aria-label="Recordings"></button>
   <button id="settings-btn" class="icon-btn" type="button"
     data-profile-action="settings" title="Settings" aria-label="Settings">
     <span id="settings-dot" class="update-dot" hidden>•</span>
@@ -61,7 +58,6 @@ class ProfileRow extends globalThis.HTMLElement {
   #state = null;
   #info = { link: 'offline', isLeader: true, peers: 0 };
   #gear = null;
-  #recordings = null;
   #version = null;
   #update = null;
 
@@ -82,10 +78,8 @@ class ProfileRow extends globalThis.HTMLElement {
     this.#dot = this.querySelector('#profile-dot');
     this.#state = this.querySelector('#profile-state');
     this.#gear = this.querySelector('#settings-btn');
-    this.#recordings = this.querySelector('#recordings-btn');
     this.#version = this.querySelector('#profile-version');
     this.#update = this.querySelector('#settings-dot');
-    this.#recordings.prepend(createIcon('recordings', this.ownerDocument));
     this.#gear.prepend(createIcon('settings', this.ownerDocument));
   }
 
@@ -127,11 +121,6 @@ class ProfileRow extends globalThis.HTMLElement {
   paintSettings(isOpen) {
     this.#gear.classList.toggle('active', isOpen);
     this.#gear.setAttribute('aria-pressed', String(isOpen));
-  }
-
-  paintRecordings(isOpen, isRecording) {
-    this.#recordings.classList.toggle('active', isOpen);
-    this.#recordings.classList.toggle('recording', isRecording);
   }
 
   setVersionBusy(isBusy) {

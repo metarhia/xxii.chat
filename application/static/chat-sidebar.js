@@ -1,6 +1,7 @@
 import { channelName, userName } from './names.js';
 import { colorOf, initialsOf, showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
+import { sidebarButton } from './sidebar-row.js';
 import {
   cloneTemplate,
   element,
@@ -11,8 +12,7 @@ import {
 
 const VISIBLE_ITEMS = 10;
 const SECTIONS = ['contact', 'feed', 'chat'];
-const NAV_BUTTONS =
-  '.nav-item .name, .sidebar-collection, .settings-list button';
+const NAV_BUTTONS = '.nav-item .name, .sidebar-row';
 
 const channelSection = (kind, title) => `
   <section class="section">
@@ -73,7 +73,10 @@ const markup = `
     <ul id="activity-list" class="list"></ul>
   </section>
 
-  <xxii-settings-nav></xxii-settings-nav>
+  <section class="section">
+    <h3 class="small">SETTINGS</h3>
+    <xxii-settings-nav></xxii-settings-nav>
+  </section>
 </div>
 
 <xxii-profile-row class="profile-row"></xxii-profile-row>
@@ -304,16 +307,32 @@ class ChatSidebar extends globalThis.HTMLElement {
   }
 
   paintCollections(commands) {
+    const doc = this.ownerDocument;
     const rows = commands.map(({ id, iconName, label }) => {
       const row = element('li');
-      const button = element('button', 'sidebar-collection');
-      button.type = 'button';
+      const button = sidebarButton(doc, { icon: iconName, label });
+      button.classList.add('sidebar-collection');
       button.dataset.collection = id;
-      button.append(createIcon(iconName), document.createTextNode(label));
+      if (id === 'recordings') button.id = 'recordings-btn';
       row.append(button);
       return row;
     });
     this.querySelector('#collection-list').replaceChildren(...rows);
+  }
+
+  paintRecordings(isOpen, isRecording) {
+    const button = this.querySelector('#recordings-btn');
+    if (!button) return;
+    button.classList.toggle('active', isOpen);
+    button.classList.toggle('recording', isRecording);
+    if (!isOpen) {
+      button.removeAttribute('aria-current');
+      return;
+    }
+    for (const item of this.querySelectorAll('.sidebar-collection')) {
+      if (item === button) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    }
   }
 
   paintBrand(context = '') {

@@ -200,6 +200,52 @@ const ICONS = {
       'M1.5 6l1.5-3.5h2L3.5 6M5.5 6 7 2.5h2L7.5 6M9.5 6 11 2.5h2L11.5 6',
     ],
   },
+  menu: { paths: ['M2.5 4h11M2.5 8h11M2.5 12h11'] },
+  profile: {
+    paths: [
+      'M8 7.8a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z',
+      'M3.2 13.6c.5-2.3 2.3-3.6 4.8-3.6s4.3 1.3 4.8 3.6',
+    ],
+  },
+  appearance: {
+    paths: [
+      'M8 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2z',
+      'M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5',
+      'M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1',
+      'M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1',
+    ],
+  },
+  bell: {
+    paths: [
+      'M5 11.2 5.6 10V7.2a2.4 2.4 0 0 1 4.8 0V10l.6 1.2z',
+      'M4 11.2h8',
+      'M7.1 12.4a.9.9 0 0 0 1.8 0',
+    ],
+  },
+  av: {
+    paths: [
+      'M1.5 5h6.5v5H1.5z',
+      'M8 6.6 11.2 4.8v5.4L8 8.4',
+      'M12.2 6.2a2.2 2.2 0 0 1 0 2.6',
+    ],
+  },
+  network: {
+    paths: [
+      'M4 2.6a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z',
+      'M12 2.6a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z',
+      'M8 10.2a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z',
+      'M5.3 5.4 7.1 10.4M10.7 5.4 8.9 10.4',
+    ],
+  },
+  storage: {
+    paths: [
+      'M3 4.2c0-1 2.2-1.8 5-1.8s5 .8 5 1.8v7.2',
+      'M3 4.2c0 1 2.2 1.8 5 1.8s5-.8 5-1.8',
+      'M3 11.4c0 1 2.2 1.8 5 1.8s5-.8 5-1.8v-7.2',
+      'M3 7.8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8',
+    ],
+  },
+  info: { paths: [CIRCLE, 'M8 7.2v4.2', 'M8 4.7h.01'] },
 };
 
 const createShape = (doc, d, isFilled) => {
@@ -224,4 +270,14 @@ const createIcon = (name, doc = document) => {
   return svg;
 };
 
-export { createIcon };
+const menuButton = (doc = document) => {
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'icon-btn menu-btn';
+  button.title = 'Chats';
+  button.setAttribute('aria-label', 'Chats');
+  button.append(createIcon('menu', doc));
+  return button;
+};
+
+export { createIcon, menuButton };

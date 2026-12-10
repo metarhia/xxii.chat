@@ -473,7 +473,8 @@ test(
       await ada.wait(savedText('Edited note'));
       await ada.wait(collectionText('Edited note'));
       await ada.run(
-        `document.querySelector('${COLLECTIONS} .back-btn').click();`,
+        `document.dispatchEvent(new KeyboardEvent('keydown',
+          { key: 'Escape', bubbles: true }));`,
       );
       await ada.wait(`return !document.querySelector(${q(COLLECTIONS)});`);
       await lin.wait(`
