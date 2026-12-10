@@ -66,21 +66,6 @@ const segmentsOf = (parts, kept, speed = 1) => {
   return segments;
 };
 
-const segmentDuration = ({ start, end, speed = 1 }) => (end - start) / speed;
-
-const segmentTimeOf = (segments, time) => {
-  const segment =
-    segments.find((span) => time < span.output + segmentDuration(span)) ??
-    segments.at(-1);
-  return {
-    segment,
-    time: Math.min(
-      segment.end,
-      segment.start + (time - segment.output) * (segment.speed ?? 1),
-    ),
-  };
-};
-
 const remapEdit = (draft, before, after) => {
   const removed = [
     { start: 0, end: draft.start },
@@ -176,6 +161,6 @@ const lowerBound = (list, test) => {
   return low;
 };
 
-export { initialEdit, timelineOf, partsOf, segmentsOf, segmentTimeOf };
+export { initialEdit, timelineOf, partsOf, segmentsOf };
 export { remapEdit, lowerBound };
 export { timeInputOf, timeFromInput, EditHistory };

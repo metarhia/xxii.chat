@@ -41,18 +41,5 @@ const register = (tag, className) => {
   registry.define(tag, TimelineCard);
 };
 
-const card = (tag, view) => {
-  register(tag, tag === RECORDING ? 'recording-card' : '');
-  const element = document.createElement(tag);
-  element.paint(view);
-  return element;
-};
-
-const createCallCard = (view) => card(CALL, view);
-
-const createRecordingCard = (view) => card(RECORDING, view);
-
 register(CALL, '');
 register(RECORDING, 'recording-card');
-
-export { createCallCard, createRecordingCard };

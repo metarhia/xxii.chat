@@ -158,7 +158,8 @@ test('program tiles become hints sized in 40 pixel steps', async () => {
 });
 
 test('time and size read as clock and bytes', async () => {
-  const { timeText, sizeText } = await loadRecord();
+  const { timeText, sizeText } =
+    await import('../application/static/recording-files.js');
   assert.equal(timeText(0), '00:00');
   assert.equal(timeText(999), '00:00');
   assert.equal(timeText(65000), '01:05');

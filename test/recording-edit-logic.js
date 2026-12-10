@@ -7,7 +7,6 @@ const {
   timelineOf,
   partsOf,
   segmentsOf,
-  segmentTimeOf,
   timeInputOf,
   timeFromInput,
   EditHistory,
@@ -28,10 +27,6 @@ test('keeps half-open intervals and seeks into the next kept range', () => {
     duration: 11000,
     changed: true,
   });
-  const segments = segmentsOf(partsOf([{ duration: 20000 }]), timeline.kept);
-  assert.equal(segmentTimeOf(segments, 3999).time, 5999);
-  assert.equal(segmentTimeOf(segments, 4000).time, 9000);
-  assert.equal(segmentTimeOf(segments, 11000).time, 18000);
 });
 
 test('clamps, sorts and merges cuts while retaining the original draft', () => {
@@ -86,6 +81,4 @@ test('a cut across folder parts skips both sides of the boundary', () => {
     { part: 0, start: 20, end: 80, output: 0 },
     { part: 1, start: 40, end: 100, output: 60 },
   ]);
-  assert.deepEqual(segmentTimeOf(spans, 60), { segment: spans[1], time: 40 });
-  assert.deepEqual(segmentTimeOf(spans, 120), { segment: spans[1], time: 100 });
 });

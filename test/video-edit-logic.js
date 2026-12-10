@@ -15,9 +15,6 @@ const {
 } = require('../application/static/video-edit-options.js');
 const {
   partsOf,
-  timelineOf,
-  segmentsOf,
-  segmentTimeOf,
   remapEdit,
 } = require('../application/static/recording-edit-logic.js');
 const {
@@ -426,7 +423,7 @@ test('a size limit budgets both streams and rejects impossible targets', () => {
   assert.ok(encodingOf(frame, 7200000, options, true).error);
 });
 
-test('reordering keeps cuts and seeking follows output speed', () => {
+test('reordering keeps cuts', () => {
   const clips = [
     { key: 'a', duration: 3000 },
     { key: 'b', duration: 3000 },
@@ -439,11 +436,6 @@ test('reordering keeps cuts and seeking follows output speed', () => {
     { start: 3000, end: 3100 },
     { start: 3400, end: 3600 },
   ]);
-  const { kept } = timelineOf(6000, remapped);
-  const segments = segmentsOf(reordered, kept, 2);
-  const { segment, time } = segmentTimeOf(segments, 1550);
-  assert.equal(segment.part.key, 'a');
-  assert.equal(time, 200);
 });
 
 test('malformed and truncated media is rejected', async () => {

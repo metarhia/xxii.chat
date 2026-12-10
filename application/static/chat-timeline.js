@@ -867,10 +867,6 @@ class ChatTimeline extends globalThis.HTMLElement {
     return [...this.querySelectorAll(selector)];
   }
 
-  showsImage(checksum) {
-    return this.images(checksum).length > 0;
-  }
-
   showPreview(checksum, url) {
     for (const node of this.images(checksum)) {
       node.classList.remove('waiting');
