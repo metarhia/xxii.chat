@@ -1,10 +1,7 @@
 ({
   access: 'public',
 
-  errors: {
-    'call/not-found': 'Call not found',
-    'call/admin-only': 'Admin only',
-  },
+  errors: domain.call.errors,
 
   method: async (args) => domain.call.link(context.client, args),
 });

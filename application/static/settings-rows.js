@@ -1,13 +1,6 @@
-import { optionOf } from './view.js';
+import { element as create, optionOf } from './view.js';
 
 let counter = 0;
-
-const create = (tag, className, text = '') => {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text) element.textContent = text;
-  return element;
-};
 
 const createCaption = (caption, note, id = '') => {
   const box = create('span', 'row-text');
