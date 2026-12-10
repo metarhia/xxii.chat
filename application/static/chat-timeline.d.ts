@@ -108,7 +108,6 @@ interface ChatTimeline extends HTMLElement {
   paintPicked(ids: Set<string> | null): void;
   readControl(id: string): HTMLButtonElement | null;
   images(checksum: string): HTMLElement[];
-  showsImage(checksum: string): boolean;
   showPreview(checksum: string, url: string): void;
   markWaiting(checksum: string): void;
   watchImages(node: HTMLElement, observer: IntersectionObserver): void;

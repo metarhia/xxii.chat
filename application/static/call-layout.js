@@ -1,4 +1,4 @@
-import { TILE_ASPECT, gridShape, gridRects } from './layout.js';
+import { TILE_ASPECT, gridRects } from './layout.js';
 import { cameraPictureOf, placeCameraPicture } from './layout.js';
 import { besideAspect, fitRect } from './layout.js';
 
@@ -11,11 +11,6 @@ const STRIP_ASPECT = 4 / 3;
 
 const gapOf = (count, width, height) =>
   Math.min(GAP, width / count, height / count);
-
-const bestGrid = (count, width, height) => {
-  const gap = gapOf(count, width, height);
-  return gridShape(count, { width, height }, TILE_ASPECT, gap);
-};
 
 const gridTiles = (tiles, bounds) => {
   if (!tiles.length) return [];
@@ -210,4 +205,4 @@ const callLayout = (people, options = {}) => {
   return { layout, tiles: placed };
 };
 
-export { CALL_LAYOUTS, STRIP_POSITIONS, bestGrid, tileId, callLayout };
+export { CALL_LAYOUTS, STRIP_POSITIONS, tileId, callLayout };

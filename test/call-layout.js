@@ -34,9 +34,7 @@ test('Auto selects grid or screen spotlight', async () => {
 });
 
 test('Grid fits landscape and portrait stages', async () => {
-  const { bestGrid, callLayout } = await load();
-  assert.equal(bestGrid(4, 1200, 700).columns, 2);
-  assert.equal(bestGrid(4, 400, 1000).columns, 1);
+  const { callLayout } = await load();
   for (const bounds of [options, { width: 350, height: 950 }]) {
     const result = callLayout(people, { ...bounds, layout: 'grid' });
     assertBounds(result, bounds);
