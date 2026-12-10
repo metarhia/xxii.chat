@@ -5,6 +5,26 @@ const assert = require('node:assert/strict');
 
 const load = () => import('../application/static/recordings.js');
 
+test('a recording is seeding from this tab or a published link', async () => {
+  const { seedingOf } = await load();
+  const shares = {
+    seeds: new Set(['local']),
+    published: new Set(['token']),
+    isSeeding(key) {
+      return this.seeds.has(key);
+    },
+    isPublished(url) {
+      return this.published.has(new URL(url).hash.slice(1));
+    },
+  };
+  const published = { url: 'https://xxii.chat/watch#token' };
+  assert.equal(seedingOf(shares, 'local', null), true);
+  assert.equal(seedingOf(shares, 'saved', published), true);
+  assert.equal(seedingOf(shares, 'saved', { url: 'https://x/#other' }), false);
+  assert.equal(seedingOf(shares, 'saved', null), false);
+  assert.equal(seedingOf(shares, 'saved', {}), false);
+});
+
 test('sorts newest first without changing the input', async () => {
   const { sortRecordings } = await load();
   const entries = [

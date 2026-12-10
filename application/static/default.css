@@ -447,40 +447,56 @@ svg {
   gap: 2px;
 }
 
-.nav-item {
+.nav-item,
+.sidebar-row {
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
   min-height: var(--item-height);
   padding: var(--item-pad) 6px;
   border-radius: 4px;
+  color: var(--light);
+  text-align: left;
+}
+
+.nav-item {
   cursor: pointer;
 }
 
+.sidebar-row > svg {
+  flex: none;
+}
+
+.sidebar-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .nav-item.active,
-.sidebar-collection[aria-current='page'],
-.settings-list button[aria-current='page'] {
+.sidebar-row[aria-current='page'],
+.sidebar-row.active {
   background: var(--sidebar-current);
 }
 
 @media (hover: hover) {
   .nav-item:where(:not(.active)):hover,
-  .sidebar-collection:where(:not([aria-current])):hover,
-  .settings-list button:where(:not([aria-current])):hover {
+  .sidebar-row:where(:not([aria-current], .active)):hover {
     background: var(--sidebar-selected);
   }
 }
 
 .app[data-view] .nav-item.active,
 .nav-item:has(:focus-visible, [aria-expanded='true']),
-.sidebar-collection:focus-visible,
-.settings-list button:focus-visible {
+.sidebar-row:focus-visible {
   background: var(--sidebar-selected);
 }
 
 .nav-item .name:focus-visible,
-.sidebar-collection:focus-visible,
-.settings-list button:focus-visible {
+.sidebar-row:focus-visible {
   outline: none;
 }
 
@@ -605,22 +621,6 @@ svg {
   font-style: italic;
 }
 
-.sidebar-collection {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: var(--item-height);
-  padding: var(--item-pad) 6px;
-  border-radius: 4px;
-  color: var(--light);
-  text-align: left;
-}
-
-.sidebar-collection > svg {
-  flex: none;
-}
-
 .sidebar-collection[data-collection='saved'] > svg {
   color: #f5c451;
 }
@@ -639,6 +639,14 @@ svg {
 
 .sidebar-collection[data-collection='continueWatching'] > svg {
   color: #34d399;
+}
+
+.sidebar-collection[data-collection='recordings'] > svg {
+  color: var(--offline);
+}
+
+.sidebar-collection.recording {
+  color: var(--offline);
 }
 
 .activity-item {
@@ -701,6 +709,11 @@ svg {
 }
 
 .sidebar-action {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--item-height);
+  padding: var(--item-pad) 6px;
   color: var(--placeholder);
   text-align: left;
 }
@@ -741,9 +754,9 @@ svg {
 .profile-row {
   display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 1fr) 32px minmax(36px, max-content);
+  grid-template-columns: minmax(0, 1fr) minmax(36px, max-content);
   grid-template-rows: 32px 18px;
-  grid-template-areas: 'profile recordings settings' 'profile . version';
+  grid-template-areas: 'profile settings' 'profile version';
   align-content: center;
   column-gap: 4px;
   height: calc(var(--bar-height) + var(--safe-bottom));
@@ -761,10 +774,6 @@ svg {
   padding: 0 6px;
   color: inherit;
   text-align: left;
-}
-
-.profile-row #recordings-btn {
-  grid-area: recordings;
 }
 
 .profile-row #settings-btn {
@@ -938,12 +947,6 @@ xxii-settings-nav {
   overflow: hidden;
 }
 
-.back-btn {
-  flex: none;
-  font-size: 16px;
-  line-height: 22px;
-}
-
 .chat-title,
 .panel-title {
   flex: none;
@@ -996,6 +999,20 @@ xxii-settings-nav {
 
 .chat-title.crumb:hover {
   background: var(--raised);
+}
+
+.topbar .chat-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 14px;
+}
+
+.topbar .chat-title.crumb:hover {
+  background: none;
 }
 
 .description {
@@ -2898,6 +2915,7 @@ xxii-chat-composer {
 }
 
 .recordings-list {
+  --thumb: #303030;
   display: grid;
   grid-template-columns: repeat(
     auto-fill,
@@ -2914,15 +2932,15 @@ xxii-chat-composer {
   gap: 8px;
   padding: 8px;
   border-radius: 6px;
-  background: var(--raised);
+  background: color-mix(in srgb, var(--thumb) 80%, black);
 }
 
 .recording-item.linked {
-  background: var(--sidebar-selected);
+  background: color-mix(in srgb, var(--thumb) 90%, white);
 }
 
 .recording-item:focus-within {
-  background: var(--sidebar-current);
+  background: color-mix(in srgb, var(--thumb) 70%, white);
 }
 
 .recording-item:focus {
@@ -3025,6 +3043,25 @@ xxii-chat-composer {
   right: 6px;
   bottom: 6px;
   font-variant-numeric: tabular-nums;
+}
+
+.recording-seed {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: var(--scrim);
+  color: #fff;
+  pointer-events: none;
+}
+
+.recording-seed svg {
+  width: 14px;
+  height: 14px;
 }
 
 .recording-info {
@@ -3832,7 +3869,8 @@ xxii-chat-composer {
   }
 
   .nav-item,
-  .sidebar-collection {
+  .sidebar-row,
+  .sidebar-action {
     min-height: 40px;
     -webkit-user-select: none;
     user-select: none;
@@ -5497,41 +5535,6 @@ xxii-call-status {
   grid-template-columns: 288px minmax(0, 1fr);
 }
 
-@media (min-width: 901px) {
-  .app.sidebar-hidden[data-view='settings'],
-  .app.sidebar-hidden[data-view='settings'][data-panel]:not([data-panel='']) {
-    grid-template-columns: 288px minmax(0, 1fr);
-  }
-
-  .app.sidebar-hidden[data-view='settings'] .sidebar {
-    display: flex;
-  }
-}
-
-.app[data-view='settings'] .sidebar-scroll > .section {
-  display: none;
-}
-
-.settings-head {
-  display: none;
-  align-items: center;
-  min-height: 44px;
-  padding: 4px 8px;
-}
-
-.settings-exit {
-  padding: 4px 6px;
-  border-radius: 4px;
-  color: var(--light);
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.settings-exit:hover {
-  background: var(--button-hover);
-  color: var(--text);
-}
-
 .settings-header {
   display: flex;
   align-items: center;
@@ -5577,26 +5580,48 @@ xxii-recordings-screen > .settings-header {
   background: var(--bar-center);
 }
 
-.settings-list {
-  display: none;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 0;
+.settings-list .update-dot {
+  flex: none;
 }
 
-.app[data-view='settings'] .settings-list {
-  display: flex;
+.settings-list [data-section='profile'] > svg {
+  color: #7aa2ff;
 }
 
-.settings-list button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 32px;
-  padding: 4px 12px;
-  border-radius: 0 4px 4px 0;
+.settings-list [data-section='appearance'] > svg {
+  color: #f5c451;
+}
+
+.settings-list [data-section='notifications'] > svg {
+  color: #fb923c;
+}
+
+.settings-list [data-section='media'] > svg {
+  color: #34d399;
+}
+
+.settings-list [data-section='network'] > svg {
+  color: #37d2f2;
+}
+
+.settings-list [data-section='recordings'] > svg {
+  color: var(--offline);
+}
+
+.settings-list [data-section='streaming'] > svg {
+  color: #c084fc;
+}
+
+.settings-list [data-section='storage'] > svg {
+  color: var(--light);
+}
+
+.settings-list [data-section='shortcuts'] > svg {
   color: var(--muted);
-  text-align: left;
+}
+
+.settings-list [data-section='about'] > svg {
+  color: var(--link);
 }
 
 .settings-list button[hidden] {
@@ -6207,11 +6232,6 @@ input[role='switch']:focus-visible {
   .app[data-view='settings']:has(.settings-view[data-pane='list']) .sidebar {
     width: 100vw;
     transform: none;
-  }
-
-  .settings-list button {
-    min-height: 44px;
-    border-radius: 0;
   }
 
   .settings-content {
@@ -7125,19 +7145,6 @@ select:not([multiple], [size]):dir(rtl) {
   justify-content: flex-start;
 }
 
-.collections-header .chat-title {
-  max-width: 100%;
-  font-size: inherit;
-}
-
-.collections-sidebar {
-  display: none;
-}
-
-.app.sidebar-hidden .collections-sidebar {
-  display: block;
-}
-
 .collections-body {
   display: flex;
   flex-direction: column;
@@ -7173,14 +7180,6 @@ select:not([multiple], [size]):dir(rtl) {
 .collections-layout [aria-pressed='true'] {
   background: var(--text);
   color: var(--bg);
-}
-
-.collections-filter {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin-inline: -12px;
-  padding-top: 6px;
 }
 
 .collections-footer:empty {
@@ -7318,10 +7317,6 @@ select:not([multiple], [size]):dir(rtl) {
 @media (max-width: 900px) {
   .collections-view {
     grid-column: 1 / -1;
-  }
-
-  .collections-sidebar {
-    display: block;
   }
 }
 

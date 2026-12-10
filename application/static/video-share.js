@@ -96,6 +96,10 @@ class VideoShares {
     }));
   }
 
+  isSeeding(key) {
+    return this.seeds.has(key);
+  }
+
   stop(key) {
     this.catalog.get(key)?.stop();
   }
@@ -154,13 +158,17 @@ class VideoShares {
     const ready = seed.start();
     const session = { seed, ready };
     this.published.set(token, session);
+    this.onChange?.();
     try {
       await ready;
       if (!isCurrent()) throw new Error('The sharing account changed.');
       this.#rememberPublished(token, options.name, result.url);
       return result;
     } catch (error) {
-      if (this.published.get(token) === session) this.published.delete(token);
+      if (this.published.get(token) === session) {
+        this.published.delete(token);
+        this.onChange?.();
+      }
       seed.close();
       throw error;
     }

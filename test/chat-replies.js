@@ -1224,7 +1224,7 @@ test('Thread colors and replies in Chrome', { timeout: 360000 }, async (t) => {
       bob,
       `app.openArticle('${post}');
       ${rowOf('R2')}.click();
-      document.querySelector('#back-btn').click();`,
+      document.querySelector('#chat-title').click();`,
     );
     await wait(
       bob,

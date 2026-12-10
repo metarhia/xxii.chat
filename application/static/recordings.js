@@ -56,6 +56,9 @@ const PUBLICATIONS = 'xxii:published-recordings:';
 
 const publicationOf = (id) => readJson(preferences, PUBLICATIONS + id);
 
+const seedingOf = (shares, key, saved) =>
+  shares.isSeeding(key) || Boolean(saved?.url && shares.isPublished(saved.url));
+
 const sharePoster = async (id, signal) => {
   try {
     const response = await fetch(recordingUrlOf(id, POSTER_FILE), { signal });
@@ -169,6 +172,7 @@ const modelOf = (card) => {
     showDuration: Number.isFinite(entry.duration),
     badge: labels.badge,
     badgeTitle: isInterrupted ? UNEXPECTED_END : '',
+    seeding: Boolean(card.seeding),
     playLabel: `Play ${labels.name}`,
     posterUrl: entry.posterUrl,
     canPlay: Boolean(card.canPlay),
@@ -211,6 +215,7 @@ class Recordings {
     this.editor = null;
     this.editorLayers = overlay.layers;
     this.shares = new VideoShares(overlay.layers);
+    this.shares.onChange = () => this.paintSeeds();
     this.menu = createCardMenu(overlay);
     const picker = root.querySelector('#recordings-files');
     const importer = root.querySelector('#recordings-import');
@@ -472,6 +477,7 @@ class Recordings {
   createRemoteRow(entry) {
     const labels = labelsOf(entry);
     const card = { entry, labels, exports: {}, canPlay: true };
+    this.markSeeding(card);
     const row = this.view.createItem(modelOf(card));
     card.row = row;
     card.more = row.querySelector('.recording-more');
@@ -499,6 +505,7 @@ class Recordings {
     if (card.canPlay) {
       card.exports = this.fileExports(card);
     }
+    this.markSeeding(card);
     const row = this.view.createItem(modelOf(card));
     card.row = row;
     card.more = row.querySelector('.recording-more');
@@ -744,9 +751,16 @@ class Recordings {
   stopVideo(card) {
     const { key } = this.videoSource(card);
     const saved = publicationOf(key);
-    if (!saved) return;
-    this.shares.stopPublished(saved.url);
-    this.setStatus('Stopped seeding the published video from this tab.');
+    let stopped = false;
+    if (this.shares.isSeeding(key)) {
+      this.shares.stop(key);
+      stopped = true;
+    }
+    if (saved && this.shares.isPublished(saved.url)) {
+      this.shares.stopPublished(saved.url);
+      stopped = true;
+    }
+    if (stopped) this.setStatus('Stopped seeding from this tab.');
   }
 
   async showProperties(entry) {
@@ -888,16 +902,13 @@ class Recordings {
       if (this.publish) {
         items.push({ action: 'publish', label: 'Publish to chat or feed…' });
       }
-      const { key } = this.videoSource(card);
-      const saved = publicationOf(key);
-      if (saved && this.shares.isPublished(saved.url)) {
-        items.push({
-          action: 'stop-seed',
-          label: 'Stop seeding published video',
-        });
-      } else if (saved) {
-        items.push({ action: 'seed', label: 'Resume seeding published video' });
-      }
+    }
+    const { key } = this.videoSource(card);
+    const saved = publicationOf(key);
+    if (seedingOf(this.shares, key, saved)) {
+      items.push({ action: 'stop-seed', label: 'Stop seeding' });
+    } else if (saved && card.canEdit) {
+      items.push({ action: 'seed', label: 'Resume seeding published video' });
     }
     if (card.canPlay) {
       items.push({ action: 'properties', label: 'Properties' });
@@ -999,6 +1010,7 @@ class Recordings {
     entry.title = title;
     card.labels = labelsOf(entry);
     card.exports = this.fileExports(card);
+    this.markSeeding(card);
     this.view.paint(row, modelOf(card));
     if (this.selected === entry.id) {
       this.player.setAttribute('aria-label', card.labels.name);
@@ -1069,7 +1081,23 @@ class Recordings {
       this.isChanging = false;
     }
   }
+
+  markSeeding(card) {
+    const { entry } = card;
+    card.seeding = entry.remote
+      ? false
+      : seedingOf(this.shares, entry.id, publicationOf(entry.id));
+  }
+
+  paintSeeds() {
+    for (const row of this.list.children) {
+      const card = this.cards.get(row);
+      if (!card) continue;
+      this.markSeeding(card);
+      this.view.paint(row, modelOf(card));
+    }
+  }
 }
 
-export { Recordings, sortRecordings, labelsOf, storageText };
+export { Recordings, sortRecordings, labelsOf, storageText, seedingOf };
 export { measureRecordings };

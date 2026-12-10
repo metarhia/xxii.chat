@@ -1,5 +1,5 @@
 import './recordings-library.js';
-import { createIcon } from './icons.js';
+import { createIcon, menuButton } from './icons.js';
 
 const IN_CALL_TITLE = 'Use the record control in your call';
 const OPEN = '.app[data-view="recordings"]';
@@ -7,15 +7,6 @@ const OPEN = '.app[data-view="recordings"]';
 const template = document.createElement('template');
 template.innerHTML = `
   <header class="settings-header">
-    <button
-      id="recordings-back"
-      class="link-btn settings-back"
-      type="button"
-      title="Close recordings"
-      aria-label="Close recordings"
-    >
-      ‹
-    </button>
     <h2 class="settings-title">Recordings</h2>
     <div
       class="recordings-selection"
@@ -67,17 +58,20 @@ template.innerHTML = `
 
 class RecordingsScreen extends globalThis.HTMLElement {
   #capture = null;
-  #back = null;
+  #menu = null;
   #close = null;
   #captureBusy = false;
 
   connectedCallback() {
     if (!this.#capture) {
       this.append(template.content.cloneNode(true));
-      this.#capture = this.querySelector('#recordings-capture');
-      this.#back = this.querySelector('#recordings-back');
-      this.#close = this.querySelector('#recordings-close');
       const doc = this.ownerDocument;
+      const menu = menuButton(doc);
+      menu.id = 'recordings-menu';
+      this.querySelector('header').prepend(menu);
+      this.#capture = this.querySelector('#recordings-capture');
+      this.#menu = menu;
+      this.#close = this.querySelector('#recordings-close');
       this.#capture.append(createIcon('record', doc));
       this.querySelector('#recordings-import').append(
         createIcon('import', doc),
@@ -87,13 +81,13 @@ class RecordingsScreen extends globalThis.HTMLElement {
       this.#paintCapture();
     }
     this.#capture.addEventListener('click', this.#act);
-    this.#back.addEventListener('click', this.#act);
+    this.#menu.addEventListener('click', this.#act);
     this.#close.addEventListener('click', this.#act);
   }
 
   disconnectedCallback() {
     this.#capture?.removeEventListener('click', this.#act);
-    this.#back?.removeEventListener('click', this.#act);
+    this.#menu?.removeEventListener('click', this.#act);
     this.#close?.removeEventListener('click', this.#act);
   }
 
@@ -113,10 +107,9 @@ class RecordingsScreen extends globalThis.HTMLElement {
   }
 
   #act = ({ currentTarget }) => {
-    const type =
-      currentTarget === this.#capture
-        ? 'xxii-recordings-capture'
-        : 'xxii-recordings-close';
+    let type = 'xxii-recordings-close';
+    if (currentTarget === this.#capture) type = 'xxii-recordings-capture';
+    if (currentTarget === this.#menu) type = 'xxii-recordings-sidebar';
     this.dispatchEvent(
       new globalThis.CustomEvent(type, { bubbles: true, composed: true }),
     );

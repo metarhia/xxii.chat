@@ -1,10 +1,10 @@
-import { createIcon } from './icons.js';
+import { createIcon, menuButton } from './icons.js';
+import { findButton, findField, ScreenFind } from './screen-find.js';
 import { emit } from './view.js';
 
 const TOOLS = [
   ['call', 'phone', 'Call'],
   ['direct-capture', 'record', 'Capture'],
-  ['search', 'search', 'Search'],
   ['pins', 'pin-list', 'Pin list'],
   ['members', 'people', 'Members'],
   ['pin-chat', 'pin', 'Pin'],
@@ -19,24 +19,7 @@ const toolButton = ([id, , label]) => `
 
 const markup = `
 <header class="topbar">
-  <button
-    id="menu-btn"
-    class="link-btn menu-btn"
-    title="Chats (Esc)"
-    aria-label="Chats"
-  >
-    ≡
-  </button>
   <div class="context">
-    <button
-      id="back-btn"
-      class="link-btn back-btn hidden"
-      type="button"
-      title="Back to chat (Esc)"
-      aria-label="Back to chat"
-    >
-      ‹
-    </button>
     <span id="chat-title" class="chat-title">!general</span>
     <button
       id="mine-btn"
@@ -59,18 +42,10 @@ const markup = `
     ${TOOLS.map(toolButton).join('')}
   </nav>
 </header>
-<div id="search-bar" class="search hidden">
-  <input
-    id="search-input"
-    type="search"
-    placeholder="filter messages in this chat"
-  />
-</div>
 `;
 
 const ACTIONS = {
   'menu-btn': 'sidebar',
-  'back-btn': 'back',
   'chat-title': 'back',
   'mine-btn': 'mine',
   'chat-info': 'edit-topic',
@@ -81,28 +56,52 @@ const SEARCH_KEEP =
 
 class ChatHeader extends globalThis.HTMLElement {
   #parts = null;
+  #find = null;
   #connection = null;
-  #searchPointer = false;
 
   connectedCallback() {
     if (this.#connection) return;
     if (!this.#parts) {
       this.innerHTML = markup;
+      const doc = this.ownerDocument;
+      const menu = menuButton(doc);
+      menu.id = 'menu-btn';
+      menu.title = 'Chats (Esc)';
+      this.querySelector('header').prepend(menu);
+      const search = findButton(doc, 'Search', 'search-btn');
+      search.dataset.action = 'search';
+      this.querySelector('#pins-btn').before(search);
+      const field = findField(
+        doc,
+        'filter messages in this chat',
+        'search-input',
+      );
+      field.bar.id = 'search-bar';
+      this.append(field.bar);
+      this.#find = new ScreenFind(
+        doc,
+        search,
+        field.bar,
+        field.input,
+        SEARCH_KEEP,
+      );
+      this.#find.onInput = (value) => this.#act('filter', value);
+      this.#find.onClose = () => this.#act('close-search');
       this.#parts = Object.fromEntries(
         Array.from(this.querySelectorAll('[id]'), (part) => [part.id, part]),
       );
       for (const [id, icon] of TOOLS) {
-        this.#parts[`${id}-btn`].append(createIcon(icon, this.ownerDocument));
+        this.#parts[`${id}-btn`].append(createIcon(icon, doc));
       }
       this.#parts['direct-capture-btn'].classList.add('hidden');
-      const count = this.ownerDocument.createElement('span');
+      const count = doc.createElement('span');
       count.className = 'call-count';
       count.setAttribute('aria-hidden', 'true');
       this.#parts['call-btn'].append(count);
-      this.#parts['search-btn'].setAttribute('aria-pressed', 'false');
     }
     this.#connection = new AbortController();
     const { signal } = this.#connection;
+    this.#find.connect(signal);
     const parts = this.#parts;
     this.addEventListener(
       'click',
@@ -128,78 +127,31 @@ class ChatHeader extends globalThis.HTMLElement {
       },
       { signal },
     );
-    parts['search-input'].addEventListener(
-      'input',
-      ({ target }) => {
-        this.#act('filter', target.value.trim().toLowerCase());
-      },
-      { signal },
-    );
-    parts['search-bar'].addEventListener('focusout', this.#searchBlur, {
-      signal,
-    });
-    this.ownerDocument.addEventListener(
-      'pointerdown',
-      ({ target }) => {
-        this.#searchPointer = target.closest(SEARCH_KEEP) !== null;
-      },
-      { signal, capture: true },
-    );
-    this.ownerDocument.addEventListener(
-      'keydown',
-      (event) => {
-        if (!event.isComposing && !event.target.closest?.('dialog')) {
-          this.#searchPointer = false;
-        }
-      },
-      { signal },
-    );
   }
 
   disconnectedCallback() {
     this.#connection?.abort();
     this.#connection = null;
-    this.#searchPointer = false;
   }
 
   #act(action, value) {
     emit(this, 'xxii-chat-header-action', { action, value });
   }
 
-  #searchBlur = ({ relatedTarget }) => {
-    const isPointer = this.#searchPointer;
-    this.#searchPointer = false;
-    if (relatedTarget) {
-      if (!relatedTarget.closest(SEARCH_KEEP)) this.#act('close-search');
-    } else if (!isPointer) {
-      queueMicrotask(() => {
-        if (this.isConnected && !this.searchFocused) this.#act('close-search');
-      });
-    }
-  };
-
   get searchFocused() {
-    return this.ownerDocument.activeElement === this.#parts['search-input'];
+    return this.#find.focused;
   }
 
   get searching() {
-    return !this.#parts['search-bar'].classList.contains('hidden');
+    return this.#find.open;
   }
 
   set searching(open) {
-    const {
-      'search-bar': bar,
-      'search-btn': button,
-      'search-input': input,
-    } = this.#parts;
-    bar.classList.toggle('hidden', !open);
-    button.classList.toggle('active', open);
-    button.setAttribute('aria-pressed', String(open));
-    if (!open) input.value = '';
+    this.#find.open = open;
   }
 
   focusSearch() {
-    this.#parts['search-input'].focus();
+    this.#find.focus();
   }
 
   get editingTopic() {
@@ -232,7 +184,6 @@ class ChatHeader extends globalThis.HTMLElement {
     const parts = this.#parts;
     parts['chat-title'].textContent = title;
     parts['chat-title'].classList.toggle('crumb', article);
-    parts['back-btn'].classList.toggle('hidden', !article);
     parts['chat-info'].textContent = info;
     parts['chat-info'].classList.toggle('editable', editable);
     const mine = parts['mine-btn'];

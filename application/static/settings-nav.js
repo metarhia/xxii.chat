@@ -1,37 +1,18 @@
+import { sidebarButton } from './sidebar-row.js';
 import { emit } from './view.js';
 
-const markup = `
-<header class="settings-head">
-  <button
-    id="settings-exit"
-    class="settings-exit"
-    type="button"
-    title="Close settings (Esc)"
-  >
-    ‹ Settings
-  </button>
-</header>
-
-<nav class="settings-list" aria-label="Settings sections">
-  <button type="button" data-section="profile">Profile</button>
-  <button type="button" data-section="appearance">Appearance</button>
-  <button type="button" data-section="notifications">
-    Notifications
-  </button>
-  <button type="button" data-section="media">Audio &amp; video</button>
-  <button type="button" data-section="network">Network</button>
-  <button type="button" data-section="recordings">Recordings</button>
-  <button type="button" data-section="streaming">Streaming</button>
-  <button type="button" data-section="storage">Storage</button>
-  <button type="button" data-section="shortcuts">
-    Keyboard shortcuts
-  </button>
-  <button type="button" data-section="about">
-    About
-    <span id="about-dot" class="update-dot" hidden>•</span>
-  </button>
-</nav>
-`;
+const SECTIONS = [
+  ['profile', 'profile', 'Profile'],
+  ['appearance', 'appearance', 'Appearance'],
+  ['notifications', 'bell', 'Notifications'],
+  ['media', 'av', 'Audio & video'],
+  ['network', 'network', 'Network'],
+  ['recordings', 'recordings', 'Recordings'],
+  ['streaming', 'studio', 'Streaming'],
+  ['storage', 'storage', 'Storage'],
+  ['shortcuts', 'keyboard', 'Keyboard shortcuts'],
+  ['about', 'info', 'About'],
+];
 
 class SettingsNav extends globalThis.HTMLElement {
   #buttons = null;
@@ -39,9 +20,25 @@ class SettingsNav extends globalThis.HTMLElement {
 
   connectedCallback() {
     if (!this.#buttons) {
-      this.innerHTML = markup;
-      this.#buttons = this.querySelectorAll('button[data-section]');
-      this.#update = this.querySelector('#about-dot');
+      const doc = this.ownerDocument;
+      const nav = doc.createElement('nav');
+      nav.className = 'settings-list list';
+      nav.setAttribute('aria-label', 'Settings sections');
+      this.#buttons = SECTIONS.map(([section, icon, label]) => {
+        const button = sidebarButton(doc, { icon, label });
+        button.dataset.section = section;
+        if (section !== 'about') return button;
+        const dot = doc.createElement('span');
+        dot.id = 'about-dot';
+        dot.className = 'update-dot';
+        dot.hidden = true;
+        dot.textContent = '•';
+        button.append(dot);
+        this.#update = dot;
+        return button;
+      });
+      nav.append(...this.#buttons);
+      this.append(nav);
     }
     this.addEventListener('click', this.#click);
   }
@@ -53,18 +50,14 @@ class SettingsNav extends globalThis.HTMLElement {
   #click = ({ target }) => {
     const button = target.closest('button');
     if (!button) return;
-    if (button.id === 'settings-exit') {
-      emit(this, 'xxii-settings-action', 'close');
-    } else {
-      emit(this, 'xxii-settings-choose', button.dataset.section);
-    }
+    emit(this, 'xxii-settings-choose', button.dataset.section);
   };
 
   label(section) {
-    const current = Array.from(this.#buttons).find(
+    const current = this.#buttons.find(
       (button) => button.dataset.section === section,
     );
-    return current?.firstChild.textContent.trim();
+    return current?.querySelector('.sidebar-row-label')?.textContent;
   }
 
   set selected(id) {

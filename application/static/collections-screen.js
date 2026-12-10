@@ -1,31 +1,65 @@
+import { menuButton } from './icons.js';
+import { findButton, findField, ScreenFind } from './screen-find.js';
 import { button, element, emit } from './view.js';
+
+const FIND_LABEL = 'Find in collection';
+const FIND_KEEP = [
+  '#collections-find',
+  '#collections-find-bar',
+  '.collection-list',
+  '.collection-toolbar',
+].join(', ');
 
 class CollectionsScreen extends globalThis.HTMLElement {
   #body = null;
   #footer = null;
   #title = null;
+  #find = null;
+  #apply = null;
   #dispose = null;
+  #connection = null;
 
   connectedCallback() {
-    if (this.#body) return;
-    const header = element('header', 'topbar collections-header');
-    this.#title = element('h1', 'chat-title');
-    this.#title.id = 'collections-title';
-    this.#title.tabIndex = -1;
-    const sidebar = button('≡', () => emit(this, 'xxii-collections-sidebar'));
-    sidebar.classList.add('collections-sidebar');
-    sidebar.title = 'Chats';
-    sidebar.setAttribute('aria-label', sidebar.title);
-    const back = button('‹', () => emit(this, 'xxii-collections-close'));
-    back.classList.add('back-btn');
-    back.title = 'Back to chat';
-    back.setAttribute('aria-label', back.title);
-    const context = element('div', 'context');
-    context.append(back, this.#title);
-    header.append(sidebar, context);
-    this.#body = element('div', 'messages collections-body');
-    this.#footer = element('footer', 'collections-footer');
-    this.append(header, this.#body, this.#footer);
+    if (!this.#body) {
+      const doc = this.ownerDocument;
+      const header = element('header', 'topbar collections-header');
+      const sidebar = menuButton(doc);
+      sidebar.addEventListener('click', () => {
+        emit(this, 'xxii-collections-sidebar');
+      });
+      this.#title = element('h2', 'settings-title');
+      this.#title.id = 'collections-title';
+      this.#title.tabIndex = -1;
+      const search = findButton(doc, FIND_LABEL, 'collections-find');
+      search.classList.add('hidden');
+      const field = findField(doc, FIND_LABEL);
+      field.bar.id = 'collections-find-bar';
+      this.#find = new ScreenFind(
+        doc,
+        search,
+        field.bar,
+        field.input,
+        FIND_KEEP,
+      );
+      this.#find.onInput = (value) => this.#apply?.(value);
+      this.#find.onClose = () => this.closeFind();
+      header.append(sidebar, this.#title, search);
+      this.#body = element('div', 'messages collections-body');
+      this.#footer = element('footer', 'collections-footer');
+      this.append(header, field.bar, this.#body, this.#footer);
+    }
+    this.#connection?.abort();
+    this.#connection = new AbortController();
+    const { signal } = this.#connection;
+    this.#find.connect(signal);
+    this.#find.button.addEventListener('click', () => this.toggleFind(), {
+      signal,
+    });
+  }
+
+  disconnectedCallback() {
+    this.#connection?.abort();
+    this.#connection = null;
   }
 
   show(title, build) {
@@ -39,19 +73,40 @@ class CollectionsScreen extends globalThis.HTMLElement {
   clear() {
     this.#dispose?.();
     this.#dispose = null;
+    this.#apply = null;
+    if (this.#find?.open) this.#find.open = false;
+    this.#find?.button.classList.add('hidden');
     this.#body.replaceChildren();
     this.#footer.replaceChildren();
+  }
+
+  armFind(apply) {
+    this.#apply = apply;
+    this.#find.button.classList.remove('hidden');
+  }
+
+  toggleFind() {
+    if (this.#find.button.classList.contains('hidden')) return;
+    if (this.#find.open) {
+      this.closeFind();
+    } else {
+      this.#find.open = true;
+      this.#find.focus();
+    }
+  }
+
+  closeFind() {
+    if (!this.#find?.open) return false;
+    this.#find.open = false;
+    this.#apply?.('');
+    return true;
   }
 }
 
 globalThis.customElements.define('xxii-collections-screen', CollectionsScreen);
 
 const filteredCollection = (body, groups, empty, hasGrid = false) => {
-  const bar = element('div', 'search collections-filter');
-  const search = element('input');
-  search.type = 'search';
-  search.placeholder = 'Find in collection';
-  search.setAttribute('aria-label', search.placeholder);
+  const screen = body.closest('xxii-collections-screen');
   const select = element('select');
   select.setAttribute('aria-label', 'Category');
   for (const name of Object.keys(groups)) {
@@ -61,8 +116,8 @@ const filteredCollection = (body, groups, empty, hasGrid = false) => {
   const list = element('ul', 'collection-list');
   const status = element('p', 'empty-chat');
   status.setAttribute('role', 'status');
+  let query = '';
   const render = () => {
-    const query = search.value.trim().toLowerCase();
     const rows = groups[select.value]();
     const matches = rows.filter(({ text }) =>
       text.toLowerCase().includes(query),
@@ -71,7 +126,6 @@ const filteredCollection = (body, groups, empty, hasGrid = false) => {
     status.hidden = matches.length > 0;
     status.textContent = query && rows.length ? 'No matching items.' : empty;
   };
-  bar.append(search);
   const tools = element('div', 'collection-toolbar');
   if (!select.hidden) tools.append(select);
   if (hasGrid) {
@@ -91,36 +145,15 @@ const filteredCollection = (body, groups, empty, hasGrid = false) => {
     tools.append(views);
     choose('grid');
   }
-  body.prepend(bar);
   if (tools.childElementCount) body.append(tools);
   body.append(list, status);
-  select.onchange = search.oninput = render;
+  select.onchange = render;
+  screen?.armFind((value) => {
+    query = value;
+    render();
+  });
   render();
   return render;
 };
 
-const renderSeeding = (body, shares) => {
-  const list = element('ul', 'collection-list seeding-list');
-  const empty = element('p', 'empty-chat', 'Nothing is seeding.');
-  empty.setAttribute('role', 'status');
-  const render = () => {
-    const items = shares.list();
-    empty.hidden = items.length > 0;
-    const rows = items.map((item) => {
-      const row = element('li', 'collection-row');
-      const name = element('span', 'seeding-name', item.name);
-      const stop = button('Stop seeding', () => shares.stop(item.key));
-      row.append(name, stop);
-      return row;
-    });
-    list.replaceChildren(...rows);
-  };
-  body.append(empty, list);
-  render();
-  shares.onChange = render;
-  return () => {
-    if (shares.onChange === render) shares.onChange = null;
-  };
-};
-
-export { filteredCollection, renderSeeding };
+export { filteredCollection };

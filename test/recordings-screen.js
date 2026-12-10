@@ -178,7 +178,7 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     });
   });
 
-  await t.test('the profile row button opens the screen', async () => {
+  await t.test('the collections entry opens the screen', async () => {
     assert.equal(await run(first, visible('#recordings-view')), false);
     await click(first, '#recordings-btn');
     await wait(
@@ -628,7 +628,7 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     await wait(first, isClosed);
   });
 
-  await t.test('a solo capture colors the profile row button', async () => {
+  await t.test('a solo capture colors the collections entry', async () => {
     const button = `document.getElementById('recordings-btn')
       .classList.contains('recording')`;
     const color = `return ${button};`;
