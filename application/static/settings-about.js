@@ -1,5 +1,6 @@
 import { timeOf, plural } from './view.js';
 
+const MAX_LINES = 500;
 const STANDALONE = '(display-mode: standalone)';
 
 const template = document.createElement('template');
@@ -140,8 +141,10 @@ class AboutPage extends globalThis.HTMLElement {
   log(...args) {
     const lines = args.map(serialize);
     const timestamp = new Date().toISOString();
-    this.#output.append(`[${timestamp}] ${lines.join(' ')}\n`);
-    this.#output.scrollTop = this.#output.scrollHeight;
+    const output = this.#output;
+    output.append(`[${timestamp}] ${lines.join(' ')}\n`);
+    while (output.childNodes.length > MAX_LINES) output.firstChild.remove();
+    output.scrollTop = output.scrollHeight;
   }
 
   clear() {
