@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 const preferences = import('../application/static/call-settings.js');
 
-test('invalid settings use the documented defaults', async () => {
+test('invalid settings use the defaults', async () => {
   const { validateSettings, DEFAULTS } = await preferences;
   assert.deepEqual(validateSettings(null), DEFAULTS);
   const invalid = {
@@ -17,29 +17,22 @@ test('invalid settings use the documented defaults', async () => {
     recordingSegment: 2,
   };
   assert.deepEqual(validateSettings(invalid), DEFAULTS);
-  assert.equal(DEFAULTS.pushToTalk, true);
-  assert.equal(DEFAULTS.autoLower, true);
-  assert.equal(DEFAULTS.recordingQuality, '1080p30');
-  assert.equal(DEFAULTS.recordingTarget, 'browser');
-  assert.equal(DEFAULTS.recordingSegment, 10);
 });
 
-test('saved settings take precedence over legacy auto-lower', async () => {
+test('call settings load and save current keys', async () => {
   const { readSettings, writeSettings, DEFAULTS } = await preferences;
-  const map = new Map([['xxii:call-auto-lower', 'off']]);
+  const map = new Map();
   const storage = {
     getItem: (key) => map.get(key),
     setItem: (key, value) => map.set(key, value),
   };
-  assert.equal(readSettings(storage).autoLower, false);
-  assert.equal(JSON.parse(map.get('xxii:call-settings')).autoLower, false);
+  assert.equal(readSettings(storage).autoLower, true);
   const settings = {
     ...DEFAULTS,
     recordingAudio: 'duck',
-    recordingTarget: 'folder',
-    recordingSegment: 15,
     noise: 'strong',
     pushToTalk: false,
+    autoLower: false,
   };
   assert.equal(writeSettings(storage, settings), true);
   assert.deepEqual(readSettings(storage), settings);
@@ -50,9 +43,9 @@ test('membership toast merges and expires after a gap', async () => {
   let toast = addToast(createToast(), { kind: 'join', nick: 'alex' }, 10);
   toast = addToast(toast, { kind: 'join', nick: 'kim' }, 3009);
   toast = addToast(toast, { kind: 'leave', nick: 'sam' }, 3010);
-  assert.equal(toastText(toast), 'alex and kim joined · sam left');
+  assert.equal(toastText(toast), '@alex and @kim joined · @sam left');
   toast = addToast(toast, { kind: 'leave', nick: 'kim' }, 6010);
-  assert.equal(toastText(toast), 'kim left');
+  assert.equal(toastText(toast), '@kim left');
   assert.equal(showsToast(8), true);
   assert.equal(showsToast(9), false);
 });

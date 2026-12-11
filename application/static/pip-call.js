@@ -10,7 +10,30 @@ const TAG = 'xxii-pip-call';
 const icon = (doc, action, glyph, name, hint) =>
   createIconButton(action, glyph, name, hint, doc);
 
-const pipClass = (Base) =>
+const pipControls = (doc) => {
+  const name = doc.createElement('span');
+  name.className = 'pip-name';
+  const controls = doc.createElement('div');
+  controls.className = 'pip-controls';
+  const back = 'Back to the call';
+  const react = icon(doc, 'reactions', 'react', 'Reactions', REACT_HINT);
+  react.setAttribute('aria-haspopup', 'menu');
+  react.setAttribute('aria-expanded', 'false');
+  const mic = icon(doc, 'mic', 'mic', 'Microphone', MIC_HINT);
+  const camera = icon(doc, 'camera', 'camera', 'Camera', CAMERA_HINT);
+  const sound = textButton(doc, 'enable-sound', 'enable sound');
+  controls.append(
+    icon(doc, 'pip-back', 'back', back, back),
+    mic,
+    camera,
+    react,
+    icon(doc, 'leave', 'leave', 'Leave call', 'Leave'),
+    sound,
+  );
+  return { nodes: [name, controls], name, mic, camera, react, sound };
+};
+
+const pipClass = (Base, controlsOf = pipControls) =>
   class extends Base {
     #video = null;
     #shown = null;
@@ -32,6 +55,10 @@ const pipClass = (Base) =>
         showTrack(this.#video, null);
         clearReactions(this, this.#reactions);
       });
+    }
+
+    prepare() {
+      this.#mount();
     }
 
     get endpoint() {
@@ -65,49 +92,34 @@ const pipClass = (Base) =>
       floatReaction(this, this.#reactions, text);
     }
 
+    conceal(hidden) {
+      this.classList.toggle('hidden', hidden);
+    }
+
     #mount() {
       if (this.#video) return;
       const doc = this.ownerDocument;
-      const name = doc.createElement('span');
-      name.className = 'pip-name';
-      const controls = doc.createElement('div');
-      controls.className = 'pip-controls';
-      const back = 'Back to the call';
-      const react = icon(doc, 'reactions', 'react', 'Reactions', REACT_HINT);
-      react.setAttribute('aria-haspopup', 'menu');
-      react.setAttribute('aria-expanded', 'false');
-      const mic = icon(doc, 'mic', 'mic', 'Microphone', MIC_HINT);
-      const camera = icon(doc, 'camera', 'camera', 'Camera', CAMERA_HINT);
-      controls.append(
-        icon(doc, 'pip-back', 'back', back, back),
-        mic,
-        camera,
-        react,
-        icon(doc, 'leave', 'leave', 'Leave call', 'Leave'),
-        textButton(doc, 'enable-sound', 'enable sound'),
-      );
+      const parts = controlsOf(doc);
       const video = createVideo(doc);
-      this.append(video, createAvatar(doc), name, controls);
+      this.append(video, createAvatar(doc), ...parts.nodes);
       this.#video = video;
-      this.#name = name;
-      this.#mic = mic;
-      this.#camera = camera;
-      this.#react = react;
-      this.#sound = controls.querySelector('[data-action="enable-sound"]');
+      this.#name = parts.name ?? null;
+      this.#mic = parts.mic;
+      this.#camera = parts.camera;
+      this.#react = parts.react ?? null;
+      this.#sound = parts.sound;
     }
   };
 
-const definePip = (view = globalThis) => {
-  const registry = view.customElements;
-  if (!registry || registry.get(TAG)) return;
-  registry.define(TAG, pipClass(view.HTMLElement));
-};
-
 const createPip = (doc = document) => {
-  definePip(doc.defaultView);
+  const view = doc.defaultView;
+  const registry = view.customElements;
+  if (registry && !registry.get(TAG)) {
+    registry.define(TAG, pipClass(view.HTMLElement));
+  }
   const root = doc.createElement(TAG);
   root.id = 'pip-call';
   return root;
 };
 
-export { createPip, definePip };
+export { createPip, pipClass };

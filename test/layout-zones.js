@@ -142,7 +142,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       { enabled: viewport.mobile },
       sessionId,
     );
-    const source = `localStorage.setItem('xxii:nick', 'alex');`;
+    const source = `globalThis.__xxiiTestNick = 'alex';`;
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',
       { source },
@@ -155,6 +155,32 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
 
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body, ms) => harness.wait(browser, session, body, ms);
+  const join = async (session) => {
+    await wait(
+      session,
+      `return Boolean(document.querySelector(
+      '#prejoin [data-action=join]:enabled'));`,
+    );
+    await run(
+      session,
+      `for (const device of ['camera', 'mic']) {
+      const button = document.querySelector(
+        '#prejoin [data-action=' + device + ']');
+      if (button?.ariaPressed === 'true') button.click();
+    }`,
+    );
+    await wait(
+      session,
+      `const pane = document.querySelector('#prejoin');
+      return ['camera', 'mic'].every((device) => pane.querySelector(
+        '[data-action=' + device + ']').ariaPressed === 'false');`,
+    );
+    await run(
+      session,
+      `document.querySelector('#prejoin [data-action=join]')
+      .click();`,
+    );
+  };
   const measure = (session) =>
     run(
       session,
@@ -175,7 +201,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       return true;`,
     );
   const backgrounds = (state) => state.bars.map((bar) => bar.background);
-  const installed = (session, isOn) =>
+  const displayMode = (session, mode) =>
     run(
       session,
       `const own = (sheet) => sheet.href?.startsWith(location.origin);
@@ -185,15 +211,13 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         .find((item) => item.media?.mediaText.includes('display-mode'));
       const { media } = window.installedRule;
       window.installedQuery ??= media.mediaText;
-      media.mediaText = ${isOn}
-        ? 'all and (min-width: 901px)' : window.installedQuery;
-      return window.installedQuery;`,
+      media.mediaText = window.installedQuery.replaceAll(
+        'display-mode: ${mode}', 'display-mode: browser');`,
     );
   const brandShown = (session) =>
     run(
       session,
-      `await new Promise((r) => setTimeout(r, 100));
-      return getComputedStyle(
+      `return getComputedStyle(
         document.querySelector('.sidebar > .brand')).display !== 'none';`,
     );
 
@@ -242,7 +266,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         lines: nick.bottom <= state.top + 1,
         avatarSpans: avatar.top <= nick.bottom && avatar.bottom >= state.top,
         inside: nick.top >= bar.top && state.bottom <= bar.bottom,
-        buttons: ['#recordings-btn', '#settings-btn'].every((id) =>
+        buttons: ['#settings-btn'].every((id) =>
           Math.abs(mid(rect(id)) - mid(nick)) <= 2 &&
           rect(id).left > nick.right - 1),
         text: document.getElementById('profile-state').textContent,
@@ -291,24 +315,30 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       first,
       `app.profileRow.countPeers(4);
       const online = document.getElementById('profile-state').textContent;
-      const dot = document.getElementById('profile-dot').dataset.status;
+      const marker = document.getElementById('profile-dot');
+      const dot = marker.dataset.status;
+      const glyph = marker.textContent;
+      const connected = getComputedStyle(marker).color;
+      marker.dataset.status = 'offline';
+      const disconnected = getComputedStyle(marker).color;
+      marker.dataset.status = dot;
       app.updateInterface();
       app.renderContacts();
-      return { online, dot, now: document.getElementById('profile-state')
-        .textContent };`,
+      return { online, dot, glyph, connected, disconnected,
+        now: document.getElementById('profile-state').textContent };`,
     );
     assert.match(paint.online, / · 4 peers$/);
     assert.equal(paint.dot, 'online');
+    assert.equal(paint.glyph, '⏺');
+    assert.notEqual(paint.connected, paint.disconnected);
     assert.notEqual(paint.now, paint.online);
   });
 
   await t.test(
-    'the installed desktop app hides the sidebar brand',
+    'the installed desktop window shows its sidebar brand in fullscreen',
     async () => {
       assert.equal(await brandShown(first), true);
-      const query = await installed(first, true);
-      assert.match(query, /\(display-mode: standalone\) and \(min-width/);
-      assert.match(query, /\(display-mode: window-controls-overlay\)/);
+      await displayMode(first, 'standalone');
       assert.equal(await brandShown(first), false);
       const top = await run(
         first,
@@ -316,7 +346,32 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         .getBoundingClientRect().top < 40;`,
       );
       assert.equal(top, true);
-      await installed(first, false);
+      await run(first, 'app.openSettings("profile");');
+      assert.equal(await brandShown(first), false);
+      await browser.request(
+        'Emulation.setDeviceMetricsOverride',
+        { ...DESKTOP, width: 760, deviceScaleFactor: 1 },
+        first,
+      );
+      assert.equal(await brandShown(first), false);
+      await displayMode(first, 'window-controls-overlay');
+      assert.equal(await brandShown(first), false);
+      await displayMode(first, 'standalone');
+      await harness.gesture(
+        browser,
+        first,
+        'await document.documentElement.requestFullscreen();',
+      );
+      assert.equal(await brandShown(first), true);
+      await run(first, 'await document.exitFullscreen();');
+      assert.equal(await brandShown(first), false);
+      await browser.request(
+        'Emulation.setDeviceMetricsOverride',
+        { ...DESKTOP, deviceScaleFactor: 1 },
+        first,
+      );
+      await run(first, 'app.closeSettings();');
+      await displayMode(first, 'browser');
       assert.equal(await brandShown(first), true);
     },
   );
@@ -533,7 +588,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   });
 
   await t.test('call: every right tab keeps the bars aligned', async () => {
-    await click(first, '#prejoin [data-action=join]');
+    await join(first);
     await wait(first, `return app.callStage?.mode === 'call';`);
     const tabs = ['chat', 'people', 'record', 'studio'];
     for (const tab of tabs) {
@@ -698,7 +753,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       return true;`,
     );
     await wait(phone, `return app.callStage?.mode === 'prejoin';`);
-    await click(phone, '#prejoin [data-action=join]');
+    await join(phone);
     await wait(phone, `return app.callStage?.mode === 'call';`);
     await delay(300);
     await run(phone, `app.callStage.selectTab('people'); return true;`);
@@ -727,9 +782,9 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     const chat = await measure(phone);
     const composer2 = chat.bars.find((bar) => bar.name.startsWith('composer'));
     near(composer2.height, chat.barHeight, 'sheet composer');
-    await installed(phone, true);
+    await displayMode(phone, 'standalone');
     assert.equal(await brandShown(phone), true);
-    await installed(phone, false);
+    await displayMode(phone, 'browser');
   });
 
   assert.deepEqual(browser.errors, []);

@@ -4,7 +4,6 @@
   maxScreens: 2,
   maxLobby: 20,
   maxCallsPerPeer: 3,
-  heartbeatMs: 10000,
   timeoutMs: (() => {
     const raw = Number(process.env.XXII_CALL_TIMEOUT_MS);
     if (Number.isFinite(raw) && raw > 0) return raw;

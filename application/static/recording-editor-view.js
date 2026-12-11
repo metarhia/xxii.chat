@@ -131,16 +131,15 @@ const markup = `
               <div class="recording-edit-cut-columns" aria-hidden="true">
                 <span>Start</span>
                 <span>End</span>
+                <span>Length</span>
               </div>
               <ul
                 class="recording-edit-cuts"
                 data-edit="cuts"
                 aria-label="Cut ranges"
               ></ul>
-              <div class="recording-edit-pause">
-                <label for="recording-pause-minimum">
-                  Minimum pause
-                </label>
+              <div class="recording-edit-pause" data-edit="pause-controls">
+                <label for="recording-pause-minimum">Minimum pause</label>
                 <select id="recording-pause-minimum" data-edit="pause-minimum">
                   <option value="500">0.5 s</option>
                   <option value="1000" selected>1 s</option>
@@ -161,23 +160,20 @@ const markup = `
             >
               <ol data-edit="clips" class="recording-edit-clips"></ol>
               <div class="recording-edit-row">
-                <label class="recording-edit-library call-field">
-                  Recording
-                  <select data-edit="library-source"></select>
-                </label>
                 <button
                   class="link-btn"
                   type="button"
                   data-edit="add-recording"
+                  aria-haspopup="dialog"
                 >
-                  add recording
+                  insert
                 </button>
                 <button
                   class="link-btn"
                   type="button"
                   data-edit="add-videos"
                 >
-                  add video files
+                  upload
                 </button>
                 <input
                   type="file"
@@ -314,6 +310,14 @@ const markup = `
                     <option value="1080">1080 px</option>
                     <option value="1440">1440 px</option>
                     <option value="2160">2160 px</option>
+                  </select>
+                </label>
+                <label data-edit="cut-mode-label">
+                  Cut mode
+                  <select data-edit="cut-mode">
+                    <option value="smart">Exact · re-encode cut edges</option>
+                    <option value="copy">Lossless · whole GOPs</option>
+                    <option value="encode">Frame-accurate · re-encode</option>
                   </select>
                 </label>
                 <label>
@@ -461,17 +465,25 @@ const markup = `
         <p data-edit="validation" role="status" hidden></p>
         <div class="recording-edit-row recording-edit-save">
           <label>
-            Copy title
+            File name:
             <input type="text" data-edit="copy-title" />
           </label>
           <button class="link-btn" type="button" data-edit="discard">
-            discard changes
+            Discard
           </button>
           <button class="link-btn" type="button" data-edit="save">
-            save edited copy
+            Save
+          </button>
+          <button
+            class="link-btn"
+            type="button"
+            data-edit="save-spans"
+            title="Save each marked range as a separate recording"
+          >
+            Save spans
           </button>
           <button class="link-btn" type="button" data-edit="save-as">
-            save as…
+            Download
           </button>
         </div>
       </fieldset>
@@ -482,11 +494,24 @@ const markup = `
             aria-label="Saving edited copy"
           ></progress>
           <button class="link-btn" type="button" data-edit="cancel-save">
-            cancel save
+            cancel
           </button>
         </div>
       </div>
     </div>
+    <dialog
+      class="confirm recording-edit-insert"
+      data-edit="insert-dialog"
+      aria-labelledby="recording-insert-title"
+    >
+      <h2 class="confirm-title" id="recording-insert-title">
+        Insert recording
+      </h2>
+      <ul data-edit="insert-list"></ul>
+      <form class="confirm-actions" method="dialog">
+        <button class="link-btn confirm-cancel" type="submit">Cancel</button>
+      </form>
+    </dialog>
   </dialog>
 `;
 
@@ -538,6 +563,7 @@ const editorViewType = () => {
     }
 
     close() {
+      this.#dialog?.querySelector('[data-edit="insert-dialog"]').close();
       this.#dialog?.close();
       this.remove();
     }
@@ -564,6 +590,7 @@ const cutRowOf = () => {
     <button class="link-btn" type="button" data-cut="select"></button>
     <input type="text" data-time="cut-start" />
     <input type="text" data-time="cut-end" />
+    <span class="recording-edit-cut-length" tabindex="0"></span>
     <button class="link-btn" type="button" data-cut="remove">×</button>
   `;
   const marker = document.createElement('button');
@@ -576,6 +603,7 @@ const cutRowOf = () => {
     remove: element.querySelector('[data-cut="remove"]'),
     start: element.querySelector('[data-time="cut-start"]'),
     end: element.querySelector('[data-time="cut-end"]'),
+    length: element.querySelector('.recording-edit-cut-length'),
     invalid: false,
   };
 };

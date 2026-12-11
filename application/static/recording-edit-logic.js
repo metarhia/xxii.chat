@@ -66,21 +66,6 @@ const segmentsOf = (parts, kept, speed = 1) => {
   return segments;
 };
 
-const segmentDuration = ({ start, end, speed = 1 }) => (end - start) / speed;
-
-const segmentTimeOf = (segments, time) => {
-  const segment =
-    segments.find((span) => time < span.output + segmentDuration(span)) ??
-    segments.at(-1);
-  return {
-    segment,
-    time: Math.min(
-      segment.end,
-      segment.start + (time - segment.output) * (segment.speed ?? 1),
-    ),
-  };
-};
-
 const remapEdit = (draft, before, after) => {
   const removed = [
     { start: 0, end: draft.start },
@@ -106,13 +91,14 @@ const remapEdit = (draft, before, after) => {
   return { ...draft, start: 0, end: after.at(-1).end, cuts };
 };
 
-const timeInputOf = (time) => {
+const timeInputOf = (time, showHours = true) => {
   const seconds = Math.floor(time / 1000);
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
   const pad = (value) => String(value).padStart(2, '0');
   const fraction = String(time % 1000).padStart(3, '0');
-  return `${pad(hours)}:${pad(minutes % 60)}:${pad(seconds % 60)}.${fraction}`;
+  const clock = `${pad(minutes % 60)}:${pad(seconds % 60)}.${fraction}`;
+  return showHours || hours > 0 ? `${pad(hours)}:${clock}` : clock;
 };
 
 const timeFromInput = (text) => {
@@ -164,6 +150,17 @@ class EditHistory {
   }
 }
 
-export { initialEdit, timelineOf, partsOf, segmentsOf, segmentTimeOf };
-export { remapEdit };
+const lowerBound = (list, test) => {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (test(list[middle])) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+};
+
+export { initialEdit, timelineOf, partsOf, segmentsOf };
+export { remapEdit, lowerBound };
 export { timeInputOf, timeFromInput, EditHistory };

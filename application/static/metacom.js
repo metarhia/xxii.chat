@@ -2,6 +2,11 @@ import { split, Emitter, generateUUID, delay, jsonParse } from './metautil.js';
 
 // utils.js
 
+const CALL_TIMEOUT_MS = 7 * 1000;
+const RECONNECT_TIMEOUT_MS = 2 * 1000;
+const SERVICE_UNAVAILABLE = { message: 'Service Unavailable', code: 503 };
+const TEXT_ENCODER = new TextEncoder();
+
 // Frozen data does not change: its event packet is serialized once
 // and reused for every client the event goes to
 const FROZEN_EVENTS = new WeakMap();
@@ -35,6 +40,69 @@ const encodeEvent = (name, data) => {
 const emitError = (emitter, error) => {
   if (emitter.listenerCount('error') > 0) emitter.emit('error', error);
 };
+
+const isId = (value) => typeof value === 'string' && value !== '';
+
+// Units map: unit name to Map of method handlers, later methods win
+const registerUnit = (units, unit, methods) => {
+  const handlers = units.get(unit) ?? new Map();
+  const names = Object.keys(methods);
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    handlers.set(name, methods[name]);
+  }
+  units.set(unit, handlers);
+};
+
+// Kept apart from the caller so the pending timer does not retain args
+const expectCall = (calls, id, timeoutMs) =>
+  new Promise((resolve, reject) => {
+    const onTimeout = () => {
+      calls.delete(id);
+      reject(new Error('Request timeout'));
+    };
+    const timer = setTimeout(onTimeout, timeoutMs);
+    calls.set(id, { resolve, reject, timer });
+  });
+
+const takeCall = (calls, id) => {
+  const pending = calls.get(id);
+  if (!pending) return null;
+  calls.delete(id);
+  clearTimeout(pending.timer);
+  return pending;
+};
+
+// Tab side of a Service Worker link, returns a function to stop watching
+const watchWorker = (container, handlers) => {
+  const { onMessage, onControllerChange, onPageHide } = handlers;
+  const page = globalThis.window;
+  container?.addEventListener('message', onMessage);
+  container?.addEventListener('controllerchange', onControllerChange);
+  page?.addEventListener('pagehide', onPageHide);
+  return () => {
+    container?.removeEventListener('message', onMessage);
+    container?.removeEventListener('controllerchange', onControllerChange);
+    page?.removeEventListener('pagehide', onPageHide);
+  };
+};
+
+// Writers waiting for a send queue to flush
+class Waiters {
+  #list = [];
+
+  wait() {
+    return new Promise((resolve) => {
+      this.#list.push(resolve);
+    });
+  }
+
+  release() {
+    const list = this.#list;
+    this.#list = [];
+    for (let i = 0; i < list.length; i++) list[i]();
+  }
+}
 
 // rtc.js
 
@@ -347,11 +415,9 @@ class RtcConnection extends Emitter {
     if (protocol !== RTC_PROTOCOL || source !== peerId || target !== localId) {
       return;
     }
-    if (
-      version !== RTC_VERSION ||
-      typeof generation !== 'string' ||
-      !generation
-    ) {
+    const badVersion = version !== RTC_VERSION;
+    const badGeneration = !isId(generation);
+    if (badVersion || badGeneration) {
       throw new Error('Invalid RTC signaling envelope');
     }
     if (this.#retired.has(generation)) return;
@@ -374,8 +440,9 @@ class RtcConnection extends Emitter {
       await attempt.pc.setRemoteDescription(description);
       if (this.#attempt !== attempt) return;
       attempt.remote = true;
-      for (const item of attempt.candidates) {
-        await attempt.pc.addIceCandidate(item);
+      const candidates = attempt.candidates;
+      for (let i = 0; i < candidates.length; i++) {
+        await attempt.pc.addIceCandidate(candidates[i]);
       }
       attempt.candidates = [];
       if (role === 'answerer') {
@@ -401,10 +468,10 @@ class RtcConnection extends Emitter {
   }
 
   #channel(attempt, channel) {
-    const unreliable =
-      channel.maxRetransmits !== null ||
-      channel.maxPacketLifeTime !== null ||
-      !channel.ordered;
+    const retransmits = channel.maxRetransmits !== null;
+    const packetLife = channel.maxPacketLifeTime !== null;
+    const unordered = !channel.ordered;
+    const unreliable = retransmits || packetLife || unordered;
     if (unreliable || channel.label !== 'metacom') {
       channel.close();
       return void this.#finish(
@@ -434,7 +501,8 @@ class RtcConnection extends Emitter {
     if (this.#attempt !== attempt) return;
     this.#attempt = null;
     clearTimeout(attempt.timer);
-    for (const remove of attempt.listeners) remove();
+    const listeners = attempt.listeners;
+    for (let i = 0; i < listeners.length; i++) listeners[i]();
     if (typeof attempt.unsubscribe === 'function') attempt.unsubscribe();
     if (attempt.generation) {
       retireRtcGeneration(this.#retired, attempt.generation);
@@ -455,13 +523,18 @@ class RtcConnection extends Emitter {
 
 // rtc-channel.js
 
+// Header: magic 'MC', version, kind (0 text, 1 binary), then uint32
+// message id, message length, and fragment offset, big-endian
 const RTC_HEADER_BYTES = 16;
+const RTC_FRAME_MAGIC_M = 0x4d;
+const RTC_FRAME_MAGIC_C = 0x43;
+const RTC_FRAME_VERSION = 1;
 const RTC_FRAME_BYTES = 16384;
 const RTC_MESSAGE_BYTES = 16 * 1024 * 1024;
 const RTC_QUEUE_BYTES = 32 * 1024 * 1024;
 const RTC_HIGH_WATER_BYTES = 256 * 1024;
 const RTC_FRAGMENT_LIMIT = 4096;
-const RTC_ENCODER = new TextEncoder();
+const RTC_ASSEMBLY_TIMEOUT_MS = 10 * 1000;
 const RTC_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 const rtcBytes = (data) => {
@@ -473,10 +546,53 @@ const rtcBytes = (data) => {
 };
 
 const rtcPositive = (value, name) => {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new RangeError(`Invalid RTC ${name}`);
+  if (Number.isSafeInteger(value) && value > 0) return;
+  throw new RangeError(`Invalid RTC ${name}`);
+};
+
+// Typed array stores keep the low byte of each shifted value
+const writeUint32 = (bytes, offset, value) => {
+  bytes[offset] = value >>> 24;
+  bytes[offset + 1] = value >>> 16;
+  bytes[offset + 2] = value >>> 8;
+  bytes[offset + 3] = value;
+};
+
+const readUint32 = (bytes, offset) => {
+  const first = bytes[offset] * 0x1000000;
+  const second = bytes[offset + 1] << 16;
+  const third = bytes[offset + 2] << 8;
+  return first + (second | third | bytes[offset + 3]);
+};
+
+const writeHeader = (frame, kind, id, length, offset) => {
+  frame[0] = RTC_FRAME_MAGIC_M;
+  frame[1] = RTC_FRAME_MAGIC_C;
+  frame[2] = RTC_FRAME_VERSION;
+  frame[3] = kind;
+  writeUint32(frame, 4, id);
+  writeUint32(frame, 8, length);
+  writeUint32(frame, 12, offset);
+};
+
+// Text that surely fits one fragment is encoded right after the header
+const textFrame = (text) => {
+  const frame = new Uint8Array(RTC_HEADER_BYTES + text.length * 3);
+  const body = frame.subarray(RTC_HEADER_BYTES);
+  const { written } = TEXT_ENCODER.encodeInto(text, body);
+  return frame.subarray(0, RTC_HEADER_BYTES + written);
+};
+
+const splitFrames = (payload, capacity, count) => {
+  const frames = new Array(count);
+  for (let index = 0; index < count; index++) {
+    const offset = index * capacity;
+    const part = payload.subarray(offset, offset + capacity);
+    const frame = new Uint8Array(RTC_HEADER_BYTES + part.length);
+    frame.set(part, RTC_HEADER_BYTES);
+    frames[index] = frame;
   }
-  return value;
+  return frames;
 };
 
 // Binary envelopes preserve message boundaries across fragmentation.
@@ -488,7 +604,7 @@ class RtcChannelEndpoint extends Emitter {
   #sequence = 0;
   #received = 0;
   #assembly = null;
-  #waiters = [];
+  #waiters = new Waiters();
   #listeners = [];
   closed = false;
 
@@ -498,7 +614,7 @@ class RtcChannelEndpoint extends Emitter {
     const queueBytes = options.maxQueueBytes ?? RTC_QUEUE_BYTES;
     const highWater = options.highWaterBytes ?? RTC_HIGH_WATER_BYTES;
     const fragments = options.maxFragments ?? RTC_FRAGMENT_LIMIT;
-    const timeout = options.assemblyTimeout ?? 10000;
+    const timeout = options.assemblyTimeout ?? RTC_ASSEMBLY_TIMEOUT_MS;
     const negotiated = options.maxMessageSize || RTC_FRAME_BYTES;
     const frameBytes = Math.min(negotiated, RTC_FRAME_BYTES);
     const limits = {
@@ -543,30 +659,42 @@ class RtcChannelEndpoint extends Emitter {
     if (this.closed || this.#channel.readyState !== 'open') {
       throw new Error('RTC channel is not connected');
     }
+    const capacity = this.#options.frameBytes - RTC_HEADER_BYTES;
     const isText = typeof data === 'string';
-    const payload = isText ? RTC_ENCODER.encode(data) : rtcBytes(data);
-    const { messageBytes, fragments, frameBytes, queueBytes } = this.#options;
-    const capacity = frameBytes - RTC_HEADER_BYTES;
-    const count = Math.max(1, Math.ceil(payload.length / capacity));
-    const size = payload.length + count * RTC_HEADER_BYTES;
-    if (payload.length > messageBytes || count > fragments) {
-      throw new RangeError('RTC message limit exceeded');
+    const isShortText = isText && data.length * 3 <= capacity;
+    if (isShortText) {
+      const frame = textFrame(data);
+      this.#checkMessage(frame.length - RTC_HEADER_BYTES, 1);
+      return this.#enqueue([frame], 0);
     }
-    if (this.#bytes + size > queueBytes) {
+    const payload = isText ? TEXT_ENCODER.encode(data) : rtcBytes(data);
+    const count = Math.max(1, Math.ceil(payload.length / capacity));
+    this.#checkMessage(payload.length, count);
+    const frames = splitFrames(payload, capacity, count);
+    return this.#enqueue(frames, isText ? 0 : 1);
+  }
+
+  #checkMessage(length, count) {
+    const { messageBytes, fragments } = this.#options;
+    if (length <= messageBytes && count <= fragments) return;
+    throw new RangeError('RTC message limit exceeded');
+  }
+
+  // Headers are written once the message gets its id
+  #enqueue(frames, kind) {
+    let size = 0;
+    for (let i = 0; i < frames.length; i++) size += frames[i].length;
+    if (this.#bytes + size > this.#options.queueBytes) {
       throw new RangeError('RTC send queue overflow');
     }
     this.#sequence = (this.#sequence % 0xffffffff) + 1;
     const id = this.#sequence;
-    for (let index = 0; index < count; index++) {
-      const offset = index * capacity;
-      const part = payload.subarray(offset, offset + capacity);
-      const frame = new Uint8Array(RTC_HEADER_BYTES + part.length);
-      const header = new DataView(frame.buffer);
-      frame.set([0x4d, 0x43, 1, isText ? 0 : 1]);
-      header.setUint32(4, id);
-      header.setUint32(8, payload.length);
-      header.setUint32(12, offset);
-      frame.set(part, RTC_HEADER_BYTES);
+    const length = size - frames.length * RTC_HEADER_BYTES;
+    let offset = 0;
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i];
+      writeHeader(frame, kind, id, length, offset);
+      offset += frame.length - RTC_HEADER_BYTES;
       this.#queue.push(frame);
     }
     this.#bytes += size;
@@ -576,10 +704,9 @@ class RtcChannelEndpoint extends Emitter {
   }
 
   #writable() {
-    return (
-      this.#queue.length === 0 &&
-      this.#channel.bufferedAmount < this.#options.highWater
-    );
+    const idle = this.#queue.length === 0;
+    const below = this.#channel.bufferedAmount < this.#options.highWater;
+    return idle && below;
   }
 
   #flush() {
@@ -596,50 +723,36 @@ class RtcChannelEndpoint extends Emitter {
     } catch (error) {
       return void this.close(error);
     }
-    if (this.#writable()) this.#settle();
+    if (this.#writable()) this.#waiters.release();
   }
 
   drain() {
     if (this.closed || this.#writable()) return Promise.resolve();
-    return new Promise((resolve) => {
-      this.#waiters.push(resolve);
-    });
-  }
-
-  #settle() {
-    for (const resolve of this.#waiters) resolve();
-    this.#waiters = [];
+    return this.#waiters.wait();
   }
 
   #receive(data) {
     if (this.closed) return;
     const frame = rtcBytes(data);
     const { messageBytes, fragments, frameBytes, timeout } = this.#options;
-    if (
-      frame.length < RTC_HEADER_BYTES ||
-      frame.length > frameBytes ||
-      frame[0] !== 0x4d ||
-      frame[1] !== 0x43 ||
-      frame[2] !== 1 ||
-      frame[3] > 1
-    ) {
+    const tooShort = frame.length < RTC_HEADER_BYTES;
+    const tooLong = frame.length > frameBytes;
+    const magicM = frame[0] === RTC_FRAME_MAGIC_M;
+    const magicC = frame[1] === RTC_FRAME_MAGIC_C;
+    const version = frame[2] === RTC_FRAME_VERSION;
+    const kind = frame[3];
+    if (tooShort || tooLong || !magicM || !magicC || !version || kind > 1) {
       throw new Error('Invalid RTC frame');
     }
-    const header = new DataView(
-      frame.buffer,
-      frame.byteOffset,
-      RTC_HEADER_BYTES,
-    );
-    const id = header.getUint32(4);
-    const length = header.getUint32(8);
-    const offset = header.getUint32(12);
+    const id = readUint32(frame, 4);
+    const length = readUint32(frame, 8);
+    const offset = readUint32(frame, 12);
     const payload = frame.subarray(RTC_HEADER_BYTES);
-    if (
-      !id ||
-      length > messageBytes ||
-      payload.length + offset > length ||
-      (length > 0 && payload.length === 0)
-    ) {
+    const missingId = id === 0;
+    const overMessage = length > messageBytes;
+    const pastEnd = payload.length + offset > length;
+    const emptyPayload = length > 0 && payload.length === 0;
+    if (missingId || overMessage || pastEnd || emptyPayload) {
       throw new Error('Invalid RTC fragment size');
     }
     let assembly = this.#assembly;
@@ -648,51 +761,50 @@ class RtcChannelEndpoint extends Emitter {
       if (offset !== 0 || id !== expected) {
         throw new Error('Invalid RTC message order');
       }
-      const timer = setTimeout(
-        () => this.close(new Error('RTC assembly timeout')),
-        timeout,
-      );
-      assembly = {
-        id,
-        length,
-        type: frame[3],
-        data: new Uint8Array(length),
-        offset: 0,
-        count: 0,
-        timer,
-      };
+      const isWhole = payload.length === length;
+      if (isWhole) return void this.#deliver(id, kind, payload);
+      const onTimeout = () => this.close(new Error('RTC assembly timeout'));
+      const timer = setTimeout(onTimeout, timeout);
+      const buffer = new Uint8Array(length);
+      assembly = { id, length, kind, buffer, offset: 0, count: 0, timer };
       this.#assembly = assembly;
     }
-    if (
-      assembly.id !== id ||
-      assembly.length !== length ||
-      assembly.type !== frame[3] ||
-      assembly.offset !== offset ||
-      ++assembly.count > fragments
-    ) {
+    const idMismatch = assembly.id !== id;
+    const lengthMismatch = assembly.length !== length;
+    const kindMismatch = assembly.kind !== kind;
+    const offsetMismatch = assembly.offset !== offset;
+    const mismatch =
+      idMismatch || lengthMismatch || kindMismatch || offsetMismatch;
+    if (mismatch) throw new Error('Invalid RTC fragment order');
+    assembly.count += 1;
+    if (assembly.count > fragments) {
       throw new Error('Invalid RTC fragment order');
     }
-    assembly.data.set(payload, offset);
+    assembly.buffer.set(payload, offset);
     assembly.offset += payload.length;
     if (assembly.offset !== length) return;
     clearTimeout(assembly.timer);
     this.#assembly = null;
+    this.#deliver(id, kind, assembly.buffer);
+  }
+
+  #deliver(id, kind, payload) {
     this.#received = id;
-    const result =
-      assembly.type === 0 ? RTC_DECODER.decode(assembly.data) : assembly.data;
-    this.emit('message', result);
+    const message = kind === 0 ? RTC_DECODER.decode(payload) : payload;
+    this.emit('message', message);
   }
 
   close(error = null) {
     if (this.closed) return;
     this.closed = true;
-    for (const remove of this.#listeners) remove();
+    const listeners = this.#listeners;
+    for (let i = 0; i < listeners.length; i++) listeners[i]();
     this.#listeners = [];
     if (this.#assembly) clearTimeout(this.#assembly.timer);
     this.#assembly = null;
     this.#queue = [];
     this.#bytes = 0;
-    this.#settle();
+    this.#waiters.release();
     this.#channel.close();
     this.emit('close', error);
   }
@@ -720,8 +832,8 @@ class ClientTransport extends Emitter {
     return new this(url);
   }
 
-  send(obj) {
-    this.write(JSON.stringify(obj));
+  send(packet) {
+    this.write(JSON.stringify(packet));
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -741,7 +853,7 @@ class ClientWsTransport extends ClientTransport {
   #socket = null;
   #opening = null;
 
-  async open() {
+  open() {
     if (this.active) return Promise.resolve();
     if (this.#opening) return this.#opening;
     const opening = new Promise((resolve, reject) => {
@@ -791,20 +903,20 @@ class ClientWsTransport extends ClientTransport {
   }
 
   write(data) {
-    if (!this.active) throw new Error('Not connected');
-    this.#socket.send(data);
-    return this.#socket.bufferedAmount < BUFFER_HIGH_WATER_BYTES;
+    const socket = this.#socket;
+    if (socket?.readyState !== WebSocket.OPEN) throw new Error('Not connected');
+    socket.send(data);
+    return socket.bufferedAmount < BUFFER_HIGH_WATER_BYTES;
   }
 
   // Browser WebSocket has no drain event, bufferedAmount is polled
   async drain() {
-    while (this.#isBuffered()) await delay(DRAIN_INTERVAL_MS);
-  }
-
-  #isBuffered() {
     const socket = this.#socket;
-    if (!socket) return false;
-    return socket.bufferedAmount >= BUFFER_HIGH_WATER_BYTES;
+    while (socket?.readyState === WebSocket.OPEN) {
+      if (socket.bufferedAmount < BUFFER_HIGH_WATER_BYTES) return;
+      await delay(DRAIN_INTERVAL_MS);
+    }
+    throw new Error('Connection closed');
   }
 }
 
@@ -825,7 +937,6 @@ class ClientHttpTransport extends ClientTransport {
     this.#post(data);
   }
 
-  // Failed request is answered with callback error to reject the call
   async #post(data) {
     const headers = { 'Content-Type': 'application/json' };
     const options = { method: 'POST', headers, body: data };
@@ -867,33 +978,34 @@ class ClientRtcTransport extends ClientTransport {
     if (this.active) return Promise.resolve();
     if (this.#opening) return this.#opening;
     const cycle = ++this.#cycle;
-    this.#opening = this.#connection
-      .open(options.rtc)
-      .then((channel) => {
-        if (cycle !== this.#cycle) throw new Error('RTC connection closed');
-        const maxMessageSize =
-          this.#connection.peerConnection.sctp?.maxMessageSize;
-        const endpoint = new RtcChannelEndpoint(channel, {
-          ...options.rtc,
-          maxMessageSize,
-        });
-        this.#endpoint = endpoint;
-        endpoint.on('message', (data) => this.emit('message', data));
-        endpoint.on('close', (error) => {
-          this.#release(error);
-          this.#connection.close();
-        });
-        this.active = true;
-        this.emit('open');
-      })
-      .catch((error) => {
-        this.#connection.close();
-        throw error;
-      })
-      .finally(() => {
-        if (cycle === this.#cycle) this.#opening = null;
-      });
+    const connecting = this.#connection.open(options.rtc);
+    this.#opening = this.#connect(connecting, options.rtc, cycle);
     return this.#opening;
+  }
+
+  // Release during the handshake starts a new cycle and drops this one
+  async #connect(connecting, rtc, cycle) {
+    try {
+      const channel = await connecting;
+      if (cycle !== this.#cycle) throw new Error('RTC connection closed');
+      const { sctp } = this.#connection.peerConnection;
+      const maxMessageSize = sctp?.maxMessageSize;
+      const endpointOptions = { ...rtc, maxMessageSize };
+      const endpoint = new RtcChannelEndpoint(channel, endpointOptions);
+      this.#endpoint = endpoint;
+      endpoint.on('message', (data) => this.emit('message', data));
+      endpoint.on('close', (error) => {
+        this.#release(error);
+        this.#connection.close();
+      });
+      this.active = true;
+      this.emit('open');
+    } catch (error) {
+      this.#connection.close();
+      throw error;
+    } finally {
+      if (cycle === this.#cycle) this.#opening = null;
+    }
   }
 
   #release(error) {
@@ -917,8 +1029,11 @@ class ClientRtcTransport extends ClientTransport {
     return this.#endpoint.write(data);
   }
 
-  drain() {
-    return this.#endpoint?.drain() ?? Promise.resolve();
+  async drain() {
+    const endpoint = this.#endpoint;
+    if (!endpoint) throw new Error('RTC transport is not connected');
+    await endpoint.drain();
+    if (endpoint.closed) throw new Error('RTC channel closed');
   }
 
   announce(id) {
@@ -941,9 +1056,8 @@ class ClientEventTransport extends ClientTransport {
   #pingInterval = PING_INTERVAL_MS;
   #pongTimeout = PONG_TIMEOUT_MS;
   #handshakeTimeout = HANDSHAKE_TIMEOUT_MS;
-  #onContainerMessage = null;
-  #onControllerChange = null;
-  #onPageHide = null;
+  #handlers = null;
+  #unwatch = null;
 
   static getInstance(url) {
     if (ClientEventTransport.instance) {
@@ -954,27 +1068,27 @@ class ClientEventTransport extends ClientTransport {
     return transport;
   }
 
-  // Tab has one connection to the worker
   static create(url) {
     return ClientEventTransport.getInstance(url);
   }
 
   constructor(url) {
     super(url);
-    this.#onContainerMessage = ({ data }) => {
+    const onMessage = ({ data }) => {
       if (data?.type === 'metacom:reset') this.#drop();
     };
     // First claim reports the worker this tab is already connected to
-    this.#onControllerChange = () => {
+    const onControllerChange = () => {
       const { controller } = this.#container;
       if (!controller || controller === this.#worker) return;
       this.#worker = controller;
       this.#drop();
     };
-    this.#onPageHide = () => {
+    const onPageHide = () => {
       this.#disconnect();
       this.#drop();
     };
+    this.#handlers = { onMessage, onControllerChange, onPageHide };
   }
 
   async open(options = {}) {
@@ -1042,7 +1156,7 @@ class ClientEventTransport extends ClientTransport {
     clearTimeout(handshake.timer);
     this.#instance = instance;
     this.active = true;
-    this.#bind();
+    this.#unwatch = watchWorker(this.#container, this.#handlers);
     this.#pingTimer = startInterval(() => this.#ping(), this.#pingInterval);
     this.emit('open');
     handshake.resolve();
@@ -1074,34 +1188,14 @@ class ClientEventTransport extends ClientTransport {
     if (instance !== this.#instance) this.#drop();
   }
 
-  #bind() {
-    const container = this.#container;
-    if (container) {
-      container.addEventListener('message', this.#onContainerMessage);
-      container.addEventListener('controllerchange', this.#onControllerChange);
-    }
-    if (typeof window === 'undefined') return;
-    window.addEventListener('pagehide', this.#onPageHide);
-  }
-
-  #unbind() {
-    const container = this.#container;
-    if (container) {
-      container.removeEventListener('message', this.#onContainerMessage);
-      const onChange = this.#onControllerChange;
-      container.removeEventListener('controllerchange', onChange);
-    }
-    if (typeof window === 'undefined') return;
-    window.removeEventListener('pagehide', this.#onPageHide);
-  }
-
   #release() {
     clearInterval(this.#pingTimer);
     clearTimeout(this.#pongTimer);
     this.#pingTimer = null;
     this.#pongTimer = null;
     if (this.#handshake) this.#reject(new Error('Connection closed'));
-    this.#unbind();
+    this.#unwatch?.();
+    this.#unwatch = null;
     if (this.#port) this.#port.close();
     this.#port = null;
     this.active = false;
@@ -1128,8 +1222,7 @@ class ClientEventTransport extends ClientTransport {
   }
 
   announce(id) {
-    if (!this.#port) throw new Error('Not connected');
-    this.#port.postMessage({ type: 'metacom:stream', id });
+    this.send({ type: 'metacom:stream', id });
   }
 
   online() {
@@ -1162,12 +1255,18 @@ const RTC_BRIDGE_PING_MS = 1000;
 const RTC_BRIDGE_PONG_MS = 5000;
 const RTC_BRIDGE_MAX_BYTES = 16 * 1024 * 1024;
 const RTC_BRIDGE_QUEUE_BYTES = 32 * 1024 * 1024;
-const RTC_BRIDGE_ENCODER = new TextEncoder();
+const RTC_BRIDGE_QUEUE_LIMIT = 1024;
 
 const rtcBridgeSize = (data) => {
-  if (typeof data === 'string') return RTC_BRIDGE_ENCODER.encode(data).length;
+  if (typeof data === 'string') return TEXT_ENCODER.encode(data).length;
   if (ArrayBuffer.isView(data)) return data.byteLength;
   throw new TypeError('Invalid RTC bridge packet');
+};
+
+// Sender may reuse its buffer after write returns
+const copyBytes = (view) => {
+  const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  return bytes.slice();
 };
 
 const rtcBridgeMessage = (generation, kind, body = {}) => ({
@@ -1178,8 +1277,11 @@ const rtcBridgeMessage = (generation, kind, body = {}) => ({
   ...body,
 });
 
-const isRtcBridgeMessage = (data, generation) =>
-  data?.protocol === RTC_BRIDGE_PROTOCOL && data.generation === generation;
+const isRtcBridgeMessage = (data, generation) => {
+  const protocol = data?.protocol === RTC_BRIDGE_PROTOCOL;
+  const sameGeneration = data?.generation === generation;
+  return protocol && sameGeneration;
+};
 
 // One credit per direction: ACK follows delivery and downstream drain.
 class RtcBridgeLink extends Emitter {
@@ -1193,7 +1295,7 @@ class RtcBridgeLink extends Emitter {
   #received = 0;
   #inflight = null;
   #receiving = false;
-  #waiters = [];
+  #waiters = new Waiters();
   closed = false;
 
   constructor(port, generation, deliver) {
@@ -1217,21 +1319,14 @@ class RtcBridgeLink extends Emitter {
   write(packet) {
     if (this.closed) throw new Error('RTC bridge closed');
     const bytes = rtcBridgeSize(packet);
-    if (
-      bytes > RTC_BRIDGE_MAX_BYTES ||
-      this.#bytes + bytes > RTC_BRIDGE_QUEUE_BYTES ||
-      this.#queue.length >= 1024
-    ) {
+    const oversized = bytes > RTC_BRIDGE_MAX_BYTES;
+    const queued = this.#bytes + bytes > RTC_BRIDGE_QUEUE_BYTES;
+    const full = this.#queue.length >= RTC_BRIDGE_QUEUE_LIMIT;
+    if (oversized || queued || full) {
       throw new RangeError('RTC bridge queue limit exceeded');
     }
-    const copy =
-      typeof packet === 'string'
-        ? packet
-        : new Uint8Array(
-            packet.buffer,
-            packet.byteOffset,
-            packet.byteLength,
-          ).slice();
+    const isText = typeof packet === 'string';
+    const copy = isText ? packet : copyBytes(packet);
     this.#queue.push({ packet: copy, bytes });
     this.#bytes += bytes;
     this.#flush();
@@ -1241,13 +1336,12 @@ class RtcBridgeLink extends Emitter {
   #flush() {
     if (this.closed || this.#inflight) return;
     const next = this.#queue.shift();
-    if (!next) {
-      for (const resolve of this.#waiters) resolve();
-      this.#waiters = [];
-      return;
-    }
-    this.#inflight = { ...next, sequence: ++this.#sequence };
-    this.post('data', { packet: next.packet, sequence: this.#sequence });
+    if (!next) return void this.#waiters.release();
+    const packet = next.packet;
+    const bytes = next.bytes;
+    const sequence = ++this.#sequence;
+    this.#inflight = { packet, bytes, sequence };
+    this.post('data', { packet, sequence });
   }
 
   async #receive(data) {
@@ -1269,11 +1363,11 @@ class RtcBridgeLink extends Emitter {
       this.#inflight = null;
       this.#flush();
     } else if (data.kind === 'data') {
-      if (
-        this.#receiving ||
-        data.sequence !== this.#received + 1 ||
-        rtcBridgeSize(data.packet) > RTC_BRIDGE_MAX_BYTES
-      ) {
+      const busy = this.#receiving;
+      const outOfOrder = data.sequence !== this.#received + 1;
+      const blocked = busy || outOfOrder;
+      const size = blocked ? 0 : rtcBridgeSize(data.packet);
+      if (blocked || size > RTC_BRIDGE_MAX_BYTES) {
         throw new Error('Invalid RTC bridge credit or packet');
       }
       this.#receiving = true;
@@ -1285,12 +1379,9 @@ class RtcBridgeLink extends Emitter {
   }
 
   drain() {
-    if (this.closed || (!this.#inflight && !this.#queue.length)) {
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.#waiters.push(resolve);
-    });
+    const isIdle = !this.#inflight && this.#queue.length === 0;
+    if (this.closed || isIdle) return Promise.resolve();
+    return this.#waiters.wait();
   }
 
   close(error = null, notify = true) {
@@ -1302,8 +1393,7 @@ class RtcBridgeLink extends Emitter {
     this.#queue = [];
     this.#inflight = null;
     this.#bytes = 0;
-    for (const resolve of this.#waiters) resolve();
-    this.#waiters = [];
+    this.#waiters.release();
     this.emit('close', error);
   }
 }
@@ -1327,11 +1417,10 @@ class ClientRtcBridgeTransport extends ClientTransport {
     if (this.active) return Promise.resolve();
     if (this.#opening) return this.#opening;
     const scope = globalThis.self;
-    if (
-      !scope?.clients ||
-      !scope.location ||
-      typeof options.bridge?.authorize !== 'function'
-    ) {
+    const hasClients = Boolean(scope?.clients);
+    const hasLocation = Boolean(scope?.location);
+    const authorize = typeof options.bridge?.authorize === 'function';
+    if (!hasClients || !hasLocation || !authorize) {
       return Promise.reject(
         new Error(
           'RTC bridge requires a worker and explicit client authorization',
@@ -1390,16 +1479,15 @@ class ClientRtcBridgeTransport extends ClientTransport {
     });
     const controlled = clients.some((client) => client.id === source?.id);
     const wrongOrigin = event.origin && event.origin !== expectedOrigin;
-    if (
-      data.version !== RTC_BRIDGE_VERSION ||
-      typeof generation !== 'string' ||
-      !generation ||
-      this.#retired.has(generation) ||
-      data.peerId !== this.#options.peerId ||
-      !controlled ||
-      new URL(source.url).origin !== expectedOrigin ||
-      wrongOrigin
-    ) {
+    const badVersion = data.version !== RTC_BRIDGE_VERSION;
+    const missingGeneration = !isId(generation);
+    const retired = this.#retired.has(generation);
+    const badPeer = data.peerId !== this.#options.peerId;
+    const rejected =
+      badVersion || missingGeneration || retired || badPeer || !controlled;
+    const origin = rejected ? '' : new URL(source.url).origin;
+    const badSource = !rejected && origin !== expectedOrigin;
+    if (rejected || badSource || wrongOrigin) {
       throw new Error('RTC bridge attachment rejected');
     }
     const authorized = await this.#options.authorize(source, data);
@@ -1416,11 +1504,10 @@ class ClientRtcBridgeTransport extends ClientTransport {
       const isReady = isRtcBridgeMessage(message, generation);
       if (!isReady || message.kind !== 'ready') return;
       port.removeEventListener('message', handshake);
-      if (
-        message.version !== RTC_BRIDGE_VERSION ||
-        message.instance !== this.#instance ||
-        message.peerId !== this.#options.peerId
-      ) {
+      const badVersion = message.version !== RTC_BRIDGE_VERSION;
+      const badInstance = message.instance !== this.#instance;
+      const badPeer = message.peerId !== this.#options.peerId;
+      if (badVersion || badInstance || badPeer) {
         return void this.#release(
           new Error('Invalid RTC bridge ready message'),
         );
@@ -1505,10 +1592,7 @@ class MetacomRtcBridge {
   #timer;
   #heartbeat = null;
   #lastPong = Date.now();
-  #container;
-  #onReset;
-  #onController;
-  #onPageHide;
+  #unwatch;
   #onPort;
   closed = false;
 
@@ -1528,29 +1612,26 @@ class MetacomRtcBridge {
     };
     port1.addEventListener('message', this.#onPort);
     port1.start();
-    this.#container = globalThis.navigator?.serviceWorker;
-    this.#onReset = ({ data }) => {
-      if (
-        data?.type === 'metacom:rtc-bridge:reset' &&
-        data.generation === this.#generation
-      ) {
-        this.close(new Error('RTC bridge worker restarted'));
-      }
+    const container = globalThis.navigator?.serviceWorker;
+    const onMessage = ({ data }) => {
+      const reset = data?.type === 'metacom:rtc-bridge:reset';
+      const current = reset && data.generation === this.#generation;
+      if (current) this.close(new Error('RTC bridge worker restarted'));
     };
-    this.#onController = () => {
-      const controller = this.#container.controller;
+    const onControllerChange = () => {
+      const { controller } = container;
       if (controller && controller !== worker) {
         this.close(new Error('RTC bridge controller replaced'));
       }
     };
-    this.#onPageHide = () => this.close();
-    this.#container?.addEventListener('message', this.#onReset);
-    this.#container?.addEventListener('controllerchange', this.#onController);
-    globalThis.window?.addEventListener('pagehide', this.#onPageHide);
-    this.#timer = setTimeout(
-      () => this.close(new Error('RTC bridge handshake timeout')),
-      rtcOptions.handshakeTimeout ?? RTC_BRIDGE_HANDSHAKE_MS,
-    );
+    const onPageHide = () => this.close();
+    const handlers = { onMessage, onControllerChange, onPageHide };
+    this.#unwatch = watchWorker(container, handlers);
+    const timeout = rtcOptions.handshakeTimeout ?? RTC_BRIDGE_HANDSHAKE_MS;
+    const onTimeout = () => {
+      this.close(new Error('RTC bridge handshake timeout'));
+    };
+    this.#timer = setTimeout(onTimeout, timeout);
     try {
       const { peerId, localId } = rtcOptions;
       const body = { peerId, localId };
@@ -1566,57 +1647,66 @@ class MetacomRtcBridge {
     if (data.version !== RTC_BRIDGE_VERSION) {
       throw new Error('RTC bridge version mismatch');
     }
-    if (data.kind === 'error') throw new Error(data.message);
-    if (data.kind === 'accepted') {
-      if (
-        this.#link ||
-        data.peerId !== this.#rtc.peerId ||
-        typeof data.instance !== 'string'
-      ) {
-        throw new Error('Invalid RTC bridge acceptance');
-      }
-      this.#instance = data.instance;
-      this.#link = new RtcBridgeLink(
-        this.#port,
-        this.#generation,
-        async (packet) => {
-          if (!this.#transport.write(packet)) await this.#transport.drain();
-        },
-      );
-      this.#link.on('close', (error) => this.close(error));
-      this.#transport.on('message', (packet) => this.#link.write(packet));
-      this.#transport.on('close', () =>
-        this.close(new Error('RTC bridge peer disconnected')),
-      );
-      await this.#transport.open({ rtc: this.#rtc });
-      if (this.closed) return;
-      this.#link.post('ready', {
-        instance: this.#instance,
-        peerId: this.#rtc.peerId,
-      });
-    } else if (data.kind === 'ready-ack') {
-      if (data.instance !== this.#instance) {
-        throw new Error('RTC bridge worker changed');
-      }
-      clearTimeout(this.#timer);
-      this.#lastPong = Date.now();
-      this.#resolve();
-      const pongTimeout = this.#rtc.pongTimeout ?? RTC_BRIDGE_PONG_MS;
-      const pingInterval = this.#rtc.pingInterval ?? RTC_BRIDGE_PING_MS;
-      const ping = rtcBridgeMessage(this.#generation, 'ping');
-      this.#heartbeat = startInterval(() => {
-        if (Date.now() - this.#lastPong > pongTimeout) {
-          const error = new Error('RTC bridge worker heartbeat timeout');
-          return void this.close(error);
-        }
-        this.#worker.postMessage(ping);
-      }, pingInterval);
-    } else if (data.kind === 'pong') {
-      if (data.instance !== this.#instance) {
-        throw new Error('RTC bridge worker changed');
-      }
-      this.#lastPong = Date.now();
+    const { kind } = data;
+    if (kind === 'error') throw new Error(data.message);
+    if (kind === 'accepted') await this.#accepted(data);
+    else if (kind === 'ready-ack') this.#readyAck(data);
+    else if (kind === 'pong') this.#pong(data);
+  }
+
+  // Worker took the port: connect the peer, then report ready
+  async #accepted(data) {
+    const linked = Boolean(this.#link);
+    const badPeer = data.peerId !== this.#rtc.peerId;
+    const badInstance = typeof data.instance !== 'string';
+    if (linked || badPeer || badInstance) {
+      throw new Error('Invalid RTC bridge acceptance');
     }
+    this.#instance = data.instance;
+    const transport = this.#transport;
+    const deliver = async (packet) => {
+      if (!transport.write(packet)) await transport.drain();
+    };
+    const link = new RtcBridgeLink(this.#port, this.#generation, deliver);
+    this.#link = link;
+    const onDisconnect = () => {
+      this.close(new Error('RTC bridge peer disconnected'));
+    };
+    link.on('close', (error) => this.close(error));
+    transport.on('message', (packet) => link.write(packet));
+    transport.on('close', onDisconnect);
+    await transport.open({ rtc: this.#rtc });
+    if (this.closed) return;
+    const { peerId } = this.#rtc;
+    link.post('ready', { instance: this.#instance, peerId });
+  }
+
+  #readyAck(data) {
+    this.#checkInstance(data);
+    clearTimeout(this.#timer);
+    this.#lastPong = Date.now();
+    this.#resolve();
+    const pongTimeout = this.#rtc.pongTimeout ?? RTC_BRIDGE_PONG_MS;
+    const pingInterval = this.#rtc.pingInterval ?? RTC_BRIDGE_PING_MS;
+    const ping = rtcBridgeMessage(this.#generation, 'ping');
+    const beat = () => {
+      if (Date.now() - this.#lastPong > pongTimeout) {
+        const error = new Error('RTC bridge worker heartbeat timeout');
+        return void this.close(error);
+      }
+      this.#worker.postMessage(ping);
+    };
+    this.#heartbeat = startInterval(beat, pingInterval);
+  }
+
+  #pong(data) {
+    this.#checkInstance(data);
+    this.#lastPong = Date.now();
+  }
+
+  #checkInstance(data) {
+    if (data.instance === this.#instance) return;
+    throw new Error('RTC bridge worker changed');
   }
 
   close(error = new Error('RTC bridge owner closed')) {
@@ -1624,12 +1714,7 @@ class MetacomRtcBridge {
     this.closed = true;
     clearTimeout(this.#timer);
     clearInterval(this.#heartbeat);
-    this.#container?.removeEventListener('message', this.#onReset);
-    this.#container?.removeEventListener(
-      'controllerchange',
-      this.#onController,
-    );
-    globalThis.window?.removeEventListener('pagehide', this.#onPageHide);
+    this.#unwatch();
     this.#port.removeEventListener('message', this.#onPort);
     this.#link?.close(error);
     this.#transport.close();
@@ -1644,7 +1729,6 @@ TRANSPORTS['rtc-bridge'] = ClientRtcBridgeTransport;
 
 const ID_LENGTH_BYTES = 1;
 const MAX_ID_LENGTH = 255;
-const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 
 const chunkEncode = (id, payload) => {
@@ -1673,18 +1757,14 @@ const chunkDecode = (chunk) => {
 
 const PUSH_EVENT = Symbol();
 const PULL_EVENT = Symbol();
+const ABORT_EVENT = Symbol();
 const DEFAULT_HIGH_WATER_MARK = 32;
 const MAX_PENDING_PUSHES = 1000;
+const MAX_BUFFERED_STREAM_BYTES = 64 * 1024 * 1024;
 
 const isStreamMeta = (name, size) => {
   const isSize = Number.isSafeInteger(size) && size >= 0;
   return typeof name === 'string' && isSize;
-};
-
-// Works for both node:stream Writable and metautil Emitter
-const waitEvent = (emitter, eventName) => {
-  const executor = (resolve) => emitter.once(eventName, resolve);
-  return new Promise(executor);
 };
 
 class MetaReadable extends Emitter {
@@ -1694,22 +1774,40 @@ class MetaReadable extends Emitter {
   bytesRead = 0;
   highWaterMark = DEFAULT_HIGH_WATER_MARK;
   #pending = [];
+  #received = 0;
+  #buffered = 0;
+  #ending = false;
+  #failure = null;
+  #cancel = null;
 
   constructor(id, name, size, options = {}) {
     super();
     this.id = id;
     this.name = name;
     this.size = size;
-    const { highWaterMark } = options;
+    const { highWaterMark, cancel } = options;
     if (highWaterMark) this.highWaterMark = highWaterMark;
+    this.#cancel = cancel;
   }
 
   // Chunks over highWaterMark wait in arrival order, pull moves them to queue
   async push(data) {
-    if (this.queue.length <= this.highWaterMark) return this.#enqueue(data);
-    if (this.#pending.length >= MAX_PENDING_PUSHES) {
+    if (!this.streaming || this.#ending) {
+      throw new Error('Stream has ended');
+    }
+    if (data.byteLength > this.size - this.#received) {
+      const error = new Error('Stream exceeded its declared size');
+      await this.terminate(error);
+      throw error;
+    }
+    const buffered = this.#buffered + data.byteLength;
+    const isFull = this.#pending.length >= MAX_PENDING_PUSHES;
+    if (isFull || buffered > MAX_BUFFERED_STREAM_BYTES) {
       throw new Error('Stream overflow occurred');
     }
+    this.#buffered = buffered;
+    this.#received += data.byteLength;
+    if (this.queue.length <= this.highWaterMark) return this.#enqueue(data);
     return new Promise((resolve) => {
       this.#pending.push({ data, resolve });
     });
@@ -1722,20 +1820,58 @@ class MetaReadable extends Emitter {
   }
 
   async finalize(writable) {
-    const onError = () => this.terminate();
-    writable.once('error', onError);
-    for await (const chunk of this) {
-      const needDrain = !writable.write(chunk);
-      if (needDrain) await waitEvent(writable, 'drain');
+    if (writable.destroyed) {
+      await this.terminate();
+      throw new Error('Destination closed before stream completion');
     }
-    this.emit('end');
-    writable.end();
-    await waitEvent(writable, 'close');
-    writable.off('error', onError);
+    let failure = null;
+    let waiting = null;
+    const onError = (error) => {
+      failure ??= error;
+      waiting?.(failure);
+      this.terminate().catch((error) => emitError(this, error));
+    };
+    const onClose = () => {
+      if (!writable.writableFinished) {
+        onError(new Error('Destination closed before stream completion'));
+      }
+    };
+    const wait = async (event, action) => {
+      let listener = null;
+      try {
+        await new Promise((resolve, reject) => {
+          if (failure) return void reject(failure);
+          waiting = reject;
+          listener = resolve;
+          writable.once(event, listener);
+          action?.();
+        });
+      } finally {
+        waiting = null;
+        if (listener) writable.off(event, listener);
+      }
+    };
+    writable.once('error', onError);
+    writable.once('close', onClose);
+    this.once(ABORT_EVENT, onError);
+    try {
+      for await (const chunk of this) {
+        if (!writable.write(chunk)) await wait('drain');
+      }
+      await wait('finish', () => writable.end());
+      await this.emit('end');
+    } catch (error) {
+      writable.destroy();
+      throw failure ?? error;
+    } finally {
+      this.off(ABORT_EVENT, onError);
+      writable.off('error', onError);
+      writable.off('close', onClose);
+    }
   }
 
   pipe(writable) {
-    this.finalize(writable).catch((error) => this.emit('error', error));
+    this.finalize(writable).catch((error) => emitError(this, error));
     return writable;
   }
 
@@ -1748,48 +1884,75 @@ class MetaReadable extends Emitter {
   }
 
   async close() {
-    await this.stop(false);
-    const { bytesRead, size } = this;
-    const isComplete = bytesRead === size;
-    this.status = isComplete ? 'closed' : 'terminated';
-    if (isComplete) return;
-    throw new Error(`Stream size mismatch: ${bytesRead} of ${size} bytes`);
+    if (this.streaming) {
+      this.#ending = true;
+      const { size } = this;
+      if (this.#received !== size) {
+        this.abort(
+          new Error(`Stream size mismatch: ${this.#received} of ${size} bytes`),
+        );
+      }
+      await this.#waitForReads();
+      if (this.streaming) this.#finish();
+    }
+    if (this.#failure) throw this.#failure;
   }
 
-  async terminate() {
-    await this.stop(true);
-    this.status = 'terminated';
+  async terminate(error) {
+    if (!this.streaming) return;
+    const cancel = this.#cancel;
+    this.abort(error);
+    await cancel?.(this);
+  }
+
+  abort(error = new Error('Stream terminated')) {
+    if (this.streaming) this.#finish(error);
   }
 
   async stop(force = false) {
-    if (!force) {
-      while (this.streaming && this.queue.length > 0) {
-        await this.toPromise(PULL_EVENT);
-      }
+    this.#ending = true;
+    if (!force) await this.#waitForReads();
+    if (this.streaming) this.#finish();
+  }
+
+  async #waitForReads() {
+    while (this.streaming && this.queue.length > 0) {
+      await this.toPromise(PULL_EVENT);
     }
+  }
+
+  #finish(error = null) {
+    this.#failure = error;
+    this.status = error ? 'terminated' : 'closed';
     this.streaming = false;
     this.queue.length = 0;
+    this.#buffered = 0;
+    this.#cancel = null;
     const pending = this.#pending;
     this.#pending = [];
     for (let i = 0; i < pending.length; i++) {
       const entry = pending[i];
       entry.resolve(entry.data);
     }
+    if (error) this.emit(ABORT_EVENT, error);
     this.emit(PUSH_EVENT, null);
     this.emit(PULL_EVENT);
   }
 
   async read() {
-    if (this.queue.length > 0) return this.pull();
-    const finisher = await this.toPromise(PUSH_EVENT);
-    if (finisher === null) return null;
-    return this.pull();
+    while (this.streaming) {
+      if (this.queue.length > 0) return this.pull();
+      await this.toPromise(PUSH_EVENT);
+    }
+    if (this.#failure) throw this.#failure;
+    return null;
   }
 
   pull() {
     const data = this.queue.shift();
     if (!data) return data;
-    this.bytesRead += data.length;
+    this.bytesRead += data.byteLength;
+    this.#buffered -= data.byteLength;
     const next = this.#pending.shift();
     if (next) next.resolve(this.#enqueue(next.data));
     this.emit(PULL_EVENT);
@@ -1797,23 +1960,32 @@ class MetaReadable extends Emitter {
   }
 
   async *[Symbol.asyncIterator]() {
-    while (this.streaming) {
-      const chunk = await this.read();
-      if (!chunk) return;
-      yield chunk;
+    try {
+      while (true) {
+        const chunk = await this.read();
+        if (chunk === null) return;
+        yield chunk;
+      }
+    } finally {
+      if (this.streaming) await this.terminate();
     }
   }
 }
 
 class MetaWritable extends Emitter {
-  #draining = false;
+  #draining = null;
+  #rejectDrain = null;
+  #failure = null;
+  #closed = false;
+  #onClose = null;
 
-  constructor(id, name, size, transport) {
+  constructor(id, name, size, transport, onClose) {
     super();
     this.id = id;
     this.name = name;
     this.size = size;
     this.transport = transport;
+    this.#onClose = onClose;
     this.init();
   }
 
@@ -1825,40 +1997,108 @@ class MetaWritable extends Emitter {
 
   // Transport returns false when its buffer is full, undefined is writable
   write(data) {
-    const chunk = chunkEncode(this.id, data);
-    const isWritable = this.transport.write(chunk) !== false;
-    if (!isWritable) this.#waitDrain();
-    return isWritable;
+    if (this.#failure) throw this.#failure;
+    if (this.#closed) throw new Error('Stream has ended');
+    try {
+      if (data.byteLength > MAX_BUFFERED_STREAM_BYTES) {
+        throw new RangeError('Stream chunk exceeds the size limit');
+      }
+      const bytes = new Uint8Array(
+        data.buffer,
+        data.byteOffset,
+        data.byteLength,
+      );
+      const chunk = chunkEncode(this.id, bytes);
+      const isWritable = this.transport.write(chunk) !== false;
+      if (!isWritable) this.#waitDrain();
+      return isWritable;
+    } catch (error) {
+      this.abort(error);
+      throw error;
+    }
   }
 
-  async #waitDrain() {
+  #waitDrain() {
     if (this.#draining) return;
-    this.#draining = true;
-    await this.transport.drain();
-    this.#draining = false;
-    this.emit('drain');
+    this.#draining = new Promise((resolve, reject) => {
+      this.#rejectDrain = reject;
+      const wait = this.transport.drain?.() ?? Promise.resolve();
+      wait.then(resolve, reject);
+    });
+    this.#draining.then(
+      () => {
+        this.#clearDrain();
+        if (!this.#closed) this.emit('drain');
+      },
+      (error) => {
+        this.#clearDrain();
+        this.abort(error);
+      },
+    );
+  }
+
+  #clearDrain() {
+    this.#draining = null;
+    this.#rejectDrain = null;
+  }
+
+  async drain() {
+    if (this.#failure) throw this.#failure;
+    await this.#draining;
+    if (this.#failure) throw this.#failure;
+  }
+
+  toPromise(event) {
+    if (event === 'drain') return this.drain();
+    return super.toPromise(event);
+  }
+
+  removeListener(event, listener) {
+    this.off(event, listener);
+    return this;
   }
 
   end() {
-    const packet = { type: 'stream', id: this.id, status: 'end' };
-    this.transport.send(packet);
+    if (this.#closed) return;
+    try {
+      this.transport.send({ type: 'stream', id: this.id, status: 'end' });
+    } catch (error) {
+      this.abort(error);
+      throw error;
+    }
+    this.#finish();
   }
 
   terminate() {
-    const packet = { type: 'stream', id: this.id, status: 'terminate' };
-    this.transport.send(packet);
+    if (this.#closed) return;
+    this.abort();
+    this.transport.send({ type: 'stream', id: this.id, status: 'terminate' });
+  }
+
+  abort(error = new Error('Stream terminated')) {
+    if (this.#closed) return;
+    this.#failure = error;
+    this.#rejectDrain?.(error);
+    this.#finish();
+    emitError(this, error);
+  }
+
+  #finish() {
+    this.#closed = true;
+    this.#onClose?.(this);
+    this.#onClose = null;
+    this.emit('close').catch((error) => emitError(this, error));
   }
 }
 
 // metacom.js
 
-const CALL_TIMEOUT_MS = 7 * 1000;
-const RECONNECT_TIMEOUT_MS = 2 * 1000;
-const QUEUE_OVERFLOW = { message: 'Service Unavailable', code: 503 };
-
 // Blob is the only input that can not be viewed synchronously
 const toByteView = (input) => {
   if (input instanceof Uint8Array) return input;
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  }
   if (typeof input.arrayBuffer === 'function') return null;
   return new Uint8Array(input);
 };
@@ -1922,9 +2162,9 @@ class Metacom extends Emitter {
   #queueSize = 0;
   #restore = null;
   #restoring = false;
-  #generateId = generateUUID;
-  #callTimeout = CALL_TIMEOUT_MS;
-  #reconnectTimeout = RECONNECT_TIMEOUT_MS;
+  #generateId = null;
+  #callTimeout = 0;
+  #reconnectTimeout = 0;
   #reconnectTimer = null;
   #proxy = null;
   #options = {};
@@ -1935,16 +2175,11 @@ class Metacom extends Emitter {
 
   constructor(url, transport, options = {}) {
     super();
-    const callTimeout = options.callTimeout;
-    const reconnectTimeout = options.reconnectTimeout;
-    const queueSize = options.queueSize;
-    const restore = options.restore;
-    const generateId = options.generateId;
-    if (callTimeout) this.#callTimeout = callTimeout;
-    if (reconnectTimeout) this.#reconnectTimeout = reconnectTimeout;
-    if (queueSize) this.#queueSize = queueSize;
-    if (restore) this.#restore = restore;
-    if (generateId) this.#generateId = generateId;
+    this.#callTimeout = options.callTimeout || CALL_TIMEOUT_MS;
+    this.#reconnectTimeout = options.reconnectTimeout || RECONNECT_TIMEOUT_MS;
+    this.#queueSize = options.queueSize || 0;
+    this.#restore = options.restore || null;
+    this.#generateId = options.generateId || generateUUID;
     this.url = url;
     this.#transport = transport;
     this.#options = options;
@@ -1999,8 +2234,14 @@ class Metacom extends Emitter {
     });
 
     this.#transport.on('message', (data) => {
-      if (typeof data === 'string') this.#handlePacket(data).catch(report);
-      else this.#handleBinary(data).catch(report);
+      if (typeof data !== 'string') {
+        return void this.#handleBinary(data).catch(report);
+      }
+      try {
+        this.#handlePacket(data);
+      } catch (error) {
+        report(error);
+      }
     });
   }
 
@@ -2010,7 +2251,7 @@ class Metacom extends Emitter {
       const id = entry[0];
       if (this.#expected.has(id)) continue;
       this.#streams.delete(id);
-      entry[1].terminate().catch((error) => this.#report(error));
+      entry[1].abort(new Error('Connection closed'));
     }
   }
 
@@ -2043,6 +2284,8 @@ class Metacom extends Emitter {
     this.#reconnectTimer = null;
     this.#outbox = [];
     Metacom.connections.delete(this);
+    this.#expected.clear();
+    this.#terminateStreams();
     this.#transport.close();
   }
 
@@ -2110,22 +2353,51 @@ class Metacom extends Emitter {
 
   getStream(id) {
     const stream = this.#streams.get(id);
-    if (stream) return stream;
+    if (stream instanceof MetaReadable) return stream;
     throw new Error(`Stream ${id} is not initialized`);
   }
 
   createStream(name, size) {
+    if (!isStreamMeta(name, size)) {
+      throw new TypeError('Invalid stream metadata');
+    }
     const id = this.#generateId();
-    return new MetaWritable(id, name, size, this);
+    if (this.#streams.has(id)) throw new Error('Stream id already in use');
+    const onClose = (stream) => this.#removeStream(id, stream);
+    const writable = new MetaWritable(id, name, size, this, onClose);
+    this.#streams.set(id, writable);
+    return writable;
   }
 
   // Stream id is created by the receiver and passed to the server in args
   createReadable() {
     const id = this.#generateId();
-    const readable = new MetaReadable(id, '', 0);
-    this.#streams.set(id, readable);
+    if (this.#streams.has(id)) throw new Error('Stream id already in use');
+    const readable = this.#openReadable(id, '', 0);
     this.#expected.add(id);
-    this.#transport.announce(id);
+    try {
+      this.#transport.announce(id);
+    } catch (error) {
+      this.#removeStream(id, readable);
+      readable.abort(error);
+      throw error;
+    }
+    return readable;
+  }
+
+  #removeStream(id, stream) {
+    if (this.#streams.get(id) !== stream) return;
+    this.#expected.delete(id);
+    this.#streams.delete(id);
+  }
+
+  #openReadable(id, name, size) {
+    const cancel = (readable) => {
+      this.#removeStream(id, readable);
+      if (this.active) this.send({ type: 'stream', id, status: 'terminate' });
+    };
+    const readable = new MetaReadable(id, name, size, { cancel });
+    this.#streams.set(id, readable);
     return readable;
   }
 
@@ -2134,16 +2406,22 @@ class Metacom extends Emitter {
     const consumer = this.createStream(name, size);
     const { id } = consumer;
     const upload = async () => {
-      for await (const chunk of blob.stream()) {
-        const isWritable = consumer.write(chunk);
-        if (!isWritable) await consumer.toPromise('drain');
+      try {
+        for await (const chunk of blob.stream()) {
+          const isWritable = consumer.write(chunk);
+          if (!isWritable) await consumer.drain();
+        }
+        consumer.end();
+      } catch (error) {
+        consumer.terminate();
+        throw error;
       }
-      consumer.end();
     };
     return { id, upload };
   }
 
-  async #handlePacket(data) {
+  // Synchronous for events and callbacks, only stream packets await
+  #handlePacket(data) {
     const packet = jsonParse(data);
     if (!packet) throw new Error('Invalid JSON packet');
     const { type, id } = packet;
@@ -2155,14 +2433,19 @@ class Metacom extends Emitter {
     }
     if (!id) throw new Error('Packet structure error');
     if (type === 'callback') {
-      const isForeign = proxy !== null && !this.#calls.has(id);
-      if (isForeign) return void proxy.packet(packet, data);
-      return void this.#handleCallback(packet);
+      if (this.#calls.has(id)) return void this.#handleCallback(packet);
+      const stream = this.#streams.get(id);
+      if (stream && packet.error) {
+        this.#removeStream(id, stream);
+        return void stream.abort(new MetacomError(packet.error));
+      }
+      if (proxy) return void proxy.packet(packet, data);
+      throw new Error(`Callback ${id} not found`);
     }
     if (type !== 'stream') return;
     const isForeign = proxy !== null && !this.#streams.has(id);
     if (isForeign) return void proxy.packet(packet, data);
-    await this.#handleStream(packet);
+    this.#handleStream(packet).catch((error) => this.#report(error));
   }
 
   #handleEvent(packet) {
@@ -2175,19 +2458,20 @@ class Metacom extends Emitter {
 
   #handleCallback(packet) {
     const { id } = packet;
-    const pending = this.#calls.get(id);
+    const pending = takeCall(this.#calls, id);
     if (!pending) throw new Error(`Callback ${id} not found`);
-    const { resolve, reject, timeout } = pending;
-    this.#calls.delete(id);
-    clearTimeout(timeout);
-    if (packet.error) return void reject(new MetacomError(packet.error));
-    resolve(packet.result);
+    const { error, result } = packet;
+    if (error) return void pending.reject(new MetacomError(error));
+    pending.resolve(result);
   }
 
   async #handleStream(packet) {
     const { id, name, size, status } = packet;
     const stream = this.#streams.get(id);
     if (status === undefined) {
+      if (!isStreamMeta(name, size)) {
+        throw new TypeError('Invalid stream metadata');
+      }
       if (this.#expected.delete(id)) {
         stream.name = name;
         stream.size = size;
@@ -2196,18 +2480,17 @@ class Metacom extends Emitter {
       if (stream) {
         throw new Error(`Stream ${name} is already initialized`);
       }
-      const readable = new MetaReadable(id, name, size);
-      this.#streams.set(id, readable);
+      this.#openReadable(id, name, size);
       return;
     }
     if (!stream) throw new Error(`Stream ${id} is not initialized`);
     const isEnd = status === 'end';
     if (!isEnd && status !== 'terminate') return;
     try {
-      if (isEnd) await stream.close();
-      else await stream.terminate();
+      if (isEnd && stream instanceof MetaReadable) await stream.close();
+      else stream.abort();
     } finally {
-      this.#streams.delete(id);
+      this.#removeStream(id, stream);
     }
   }
 
@@ -2220,7 +2503,15 @@ class Metacom extends Emitter {
       if (!this.#proxy) throw new Error(`Stream ${id} is not initialized`);
       return void this.#proxy.binary(id, byteView);
     }
-    await stream.push(payload);
+    if (!(stream instanceof MetaReadable)) {
+      throw new Error(`Stream ${id} is not readable`);
+    }
+    try {
+      await stream.push(payload);
+    } catch (error) {
+      await stream.terminate(error);
+      throw error;
+    }
   }
 
   async load(...units) {
@@ -2263,33 +2554,18 @@ class Metacom extends Emitter {
     const id = this.#generateId();
     const packet = { type: 'call', id, method, args };
     const data = JSON.stringify(packet);
-    const promise = this.#expect(id);
+    const promise = expectCall(this.#calls, id, this.#callTimeout);
     try {
       const isAccepted = this.#post(data);
-      if (!isAccepted) this.#fail(id, new MetacomError(QUEUE_OVERFLOW));
+      if (!isAccepted) this.#fail(id, new MetacomError(SERVICE_UNAVAILABLE));
     } catch (error) {
       this.#fail(id, error);
     }
     return promise;
   }
 
-  // Kept apart from #request so the pending timer does not retain data
-  #expect(id) {
-    return new Promise((resolve, reject) => {
-      const onTimeout = () => {
-        this.#calls.delete(id);
-        reject(new Error('Request timeout'));
-      };
-      const timeout = setTimeout(onTimeout, this.#callTimeout);
-      this.#calls.set(id, { resolve, reject, timeout });
-    });
-  }
-
   #fail(id, error) {
-    const { reject, timeout } = this.#calls.get(id);
-    this.#calls.delete(id);
-    clearTimeout(timeout);
-    reject(error);
+    takeCall(this.#calls, id).reject(error);
   }
 
   // Own calls skip the queue while the session is being restored
@@ -2304,11 +2580,25 @@ Metacom.initialize();
 
 // router.js
 
-const ROUTE_TIMEOUT_MS = 7 * 1000;
 const SWEEP_INTERVAL_MS = 10 * 1000;
 const PROXY_QUEUE_SIZE = 1000;
 const BAD_REQUEST = { message: 'Bad Request', code: 400 };
-const UNAVAILABLE = { message: 'Service Unavailable', code: 503 };
+const DUPLICATE_CALL = { message: 'Duplicate call id', code: 409 };
+const UPSTREAM_REPLACED = {
+  message: 'Upstream connection replaced',
+  code: 503,
+};
+const FINAL_STATUSES = ['end', 'terminate'];
+
+// Router without upstream delivers nothing and keeps uploads local
+const NO_UPSTREAM = {
+  active: false,
+  open: async () => {},
+  close: () => {},
+  send: () => {},
+  write: () => {},
+  deliver: () => false,
+};
 
 const sendError = (port, id, error) => {
   const packet = { type: 'callback', id, error };
@@ -2325,17 +2615,24 @@ const encodeCallback = (id, result) => {
   return JSON.stringify(packet);
 };
 
-// Stream route: port that owns it, direction, and local upload state
-const createRoute = (port, upload, expires) => ({
+const createRoute = (port, upload, expires, upstream = null) => ({
   port,
   upload,
   expires,
+  upstream,
   packet: null,
   init: null,
   readable: null,
+  writable: null,
   local: false,
   forwarded: false,
 });
+
+const createUpstream = (options) => {
+  const { url, upstream, queueSize = PROXY_QUEUE_SIZE } = options;
+  if (!url && !upstream) return NO_UPSTREAM;
+  return upstream ?? Metacom.create(url, { ...options, queueSize });
+};
 
 // Attached port seen by handlers, like server Client: events to this port,
 // its streams, and `close` when the port is detached
@@ -2403,17 +2700,19 @@ class MetacomRouter extends Emitter {
   #instance = generateUUID();
   #getClients = null;
   #localStreams = false;
+  #localIntrospection = false;
   #ports = new Map();
   #peers = new Map();
   #calls = new Map();
   #streams = new Map();
   #units = new Map();
   #interfaces = new Map();
-  #server = null;
+  #upstream = NO_UPSTREAM;
+  #unlisten = null;
+  #retired = new WeakSet();
   #connecting = false;
   #attempted = false;
-  #connected = false;
-  #callTimeout = ROUTE_TIMEOUT_MS;
+  #callTimeout = CALL_TIMEOUT_MS;
   #sweepInterval = SWEEP_INTERVAL_MS;
   #sweepTimer = null;
 
@@ -2422,11 +2721,11 @@ class MetacomRouter extends Emitter {
   }
 
   get server() {
-    return this.#server;
+    return this.#hasUpstream() ? this.#upstream : null;
   }
 
   get active() {
-    return this.#server?.active ?? false;
+    return this.#upstream.active;
   }
 
   constructor(options = {}) {
@@ -2435,60 +2734,141 @@ class MetacomRouter extends Emitter {
     if (callTimeout) this.#callTimeout = callTimeout;
     if (sweepInterval) this.#sweepInterval = sweepInterval;
     this.#localStreams = options.localStreams ?? false;
+    this.#localIntrospection = options.localIntrospection ?? false;
     this.#getClients = options.getClients ?? null;
-    this.#server = this.#createServer(options);
+    this.#upstream = createUpstream(options);
+    if (this.#hasUpstream()) this.#unlisten = this.#listen(this.#upstream);
   }
 
-  #createServer(options) {
-    const url = options.url;
-    if (!url && !options.upstream) return null;
-    const queueSize = options.queueSize ?? PROXY_QUEUE_SIZE;
-    const upstreamOptions = { ...options, queueSize };
+  #listen(server) {
+    const current = () => this.#upstream === server;
     const proxy = {
-      packet: (packet, data) => this.#route(packet, data),
-      binary: (id, data) => this.#routeBinary(id, data),
+      packet: (packet, data) => {
+        if (current()) this.#route(packet, data);
+      },
+      binary: (id, data) => {
+        if (current()) this.#routeBinary(id, data);
+      },
     };
-    const server = options.upstream ?? Metacom.create(url, upstreamOptions);
-    server.setProxy(proxy);
-    server.on('open', () => this.#notify(true));
-    server.on('close', () => {
+    const open = () => {
+      if (current()) this.#publishUpstream(true, false);
+    };
+    const close = () => {
+      if (!current()) return;
       this.#abortStreams();
-      this.#notify(false);
-    });
-    server.on('error', (error) => this.#escalate(error));
-    return server;
+      this.#publishUpstream(false, false);
+    };
+    const error = (reason) => {
+      if (current()) this.#escalate(reason);
+    };
+    const unlisten = () => {
+      server.off('open', open);
+      server.off('close', close);
+      server.off('error', error);
+      server.setProxy(null);
+    };
+    server.setProxy(proxy);
+    try {
+      server.on('open', open);
+      server.on('close', close);
+      server.on('error', error);
+    } catch (reason) {
+      unlisten();
+      throw reason;
+    }
+    return unlisten;
+  }
+
+  #publishUpstream(connected, replaced) {
+    const server = this.#upstream;
+    const status = { server, connected, replaced };
+    this.emit('upstream', status).catch((error) => this.#escalate(error));
+  }
+
+  replaceUpstream(server) {
+    if (!(server instanceof Metacom) || !server.active) {
+      throw new TypeError('An active Metacom connection is required');
+    }
+    const previous = this.#upstream;
+    if (server === previous) return;
+    if (this.#retired.has(server)) throw new Error('Upstream is retired');
+    const unlisten = this.#listen(server);
+    this.#unlisten?.();
+    this.#upstream = server;
+    this.#unlisten = unlisten;
+    this.#connecting = false;
+    this.#attempted = true;
+    this.#interfaces.clear();
+    this.#retireForwarding();
+    if (previous !== NO_UPSTREAM) {
+      this.#retired.add(previous);
+      this.#closeRetired(previous);
+    }
+    if (this.#upstream === server) this.#publishUpstream(server.active, true);
+  }
+
+  #closeRetired(server) {
+    const close = () => {
+      try {
+        server.close();
+      } catch (error) {
+        this.#escalate(error);
+      }
+    };
+    // A connection attempt may still reach open after close on a transport.
+    if (!server.active) server.once('open', close);
+    close();
+  }
+
+  #retireForwarding() {
+    for (const [id, { port, units }] of this.#calls) {
+      this.#calls.delete(id);
+      if (units) this.#sendInterface(port, id, units);
+      else sendError(port, id, UPSTREAM_REPLACED);
+    }
+    for (const [id, stream] of this.#streams) {
+      const { port, upload, expires, local, forwarded } = stream;
+      if (local || (!forwarded && this.#localStreams)) continue;
+      this.#streams.delete(id);
+      if (!upload) sendTerminate(port, id);
+      else if (expires === 0) sendError(port, id, UPSTREAM_REPLACED);
+    }
+  }
+
+  #hasUpstream() {
+    return this.#upstream !== NO_UPSTREAM;
   }
 
   async open() {
-    if (!this.#server || this.#server.active) return;
+    if (!this.#hasUpstream() || this.#upstream.active) return;
+    const upstream = this.#upstream;
     this.#connecting = !this.#attempted;
     try {
-      await this.#server.open();
+      await upstream.open();
+    } catch (error) {
+      if (this.#upstream === upstream) throw error;
     } finally {
-      this.#connecting = false;
-      this.#attempted = true;
-      if (!this.#server.active) this.#describePending();
+      if (this.#upstream === upstream) {
+        this.#connecting = false;
+        this.#attempted = true;
+        if (!upstream.active) this.#describePending();
+      }
     }
   }
 
   close() {
-    for (const id of [...this.#peers.keys()]) this.detach(id);
+    const ids = Array.from(this.#peers.keys());
+    for (let i = 0; i < ids.length; i++) this.detach(ids[i]);
     clearInterval(this.#sweepTimer);
     this.#sweepTimer = null;
     this.#calls.clear();
     this.#streams.clear();
-    this.#server?.close();
+    this.#upstream.close();
   }
 
   // Local method shadows server method with the same name
   register(unit, methods) {
-    const handlers = this.#units.get(unit) ?? new Map();
-    const names = Object.keys(methods);
-    for (let i = 0; i < names.length; i++) {
-      const name = names[i];
-      handlers.set(name, methods[name]);
-    }
-    this.#units.set(unit, handlers);
+    registerUnit(this.#units, unit, methods);
   }
 
   broadcast(name, data) {
@@ -2505,26 +2885,33 @@ class MetacomRouter extends Emitter {
 
   attach(port, options = {}) {
     if (!port) return;
-    const {
-      id = generateUUID(),
-      clientId = '',
-      callTimeout = this.#callTimeout,
-    } = options;
+    const id = options.id ?? generateUUID();
+    const clientId = options.clientId ?? '';
+    const callTimeout = options.callTimeout ?? this.#callTimeout;
     this.detach(id);
     const client = new RouterClient(id, port, this);
     const units = new Set();
-    this.#ports.set(port, { id, clientId, callTimeout, client, units });
-    if (id) this.#peers.set(id, port);
-    port.addEventListener('message', ({ data }) => {
+    const onMessage = ({ data }) => {
       this.receive(port, data);
+    };
+    const onClose = () => this.#removePort(port);
+    const listeners = { onMessage, onClose };
+    this.#ports.set(port, {
+      id,
+      clientId,
+      callTimeout,
+      client,
+      units,
+      listeners,
     });
+    if (id) this.#peers.set(id, port);
+    port.addEventListener('message', onMessage);
+    port.addEventListener('close', onClose);
     port.start();
-    const instance = this.#instance;
-    const connected = this.#server?.active;
-    port.postMessage({ type: 'metacom:ready', instance, connected });
     this.#startSweep();
     this.emit('connect', id);
-    if (!connected) this.open().catch((error) => this.#escalate(error));
+    if (this.#upstream.active) return;
+    this.open().catch((error) => this.#escalate(error));
   }
 
   detach(id) {
@@ -2534,9 +2921,11 @@ class MetacomRouter extends Emitter {
 
   #removePort(port) {
     if (!this.#ports.has(port)) return;
-    const { id, client } = this.#ports.get(port);
+    const { id, client, listeners } = this.#ports.get(port);
     this.#ports.delete(port);
     this.#peers.delete(id);
+    port.removeEventListener?.('message', listeners.onMessage);
+    port.removeEventListener?.('close', listeners.onClose);
     for (const entry of this.#calls) {
       if (entry[1].port === port) this.#calls.delete(entry[0]);
     }
@@ -2545,20 +2934,25 @@ class MetacomRouter extends Emitter {
       const stream = entry[1];
       if (stream.port !== port) continue;
       this.#streams.delete(streamId);
-      if (stream.readable) {
-        stream.readable.terminate().catch((error) => this.#escalate(error));
+      const error = new Error('Peer disconnected');
+      stream.readable?.abort(error);
+      stream.writable?.abort(error);
+      if (stream.forwarded && stream.expires === 0) {
+        this.#terminateUpstream(streamId);
       }
-      const isUploading = stream.upload && stream.expires === 0;
-      if (isUploading) this.#terminateUpload(streamId);
     }
     port.close();
     client.emit('close').catch((error) => this.#escalate(error));
     this.emit('disconnect', id);
   }
 
-  #terminateUpload(id) {
-    if (!this.#server?.active) return;
-    this.#server.send({ type: 'stream', id, status: 'terminate' });
+  #terminateUpstream(id) {
+    if (!this.#upstream.active) return;
+    try {
+      this.#upstream.send({ type: 'stream', id, status: 'terminate' });
+    } catch (error) {
+      this.#escalate(error);
+    }
   }
 
   #startSweep() {
@@ -2573,9 +2967,13 @@ class MetacomRouter extends Emitter {
       if (entry[1].expires <= now) this.#calls.delete(entry[0]);
     }
     for (const entry of this.#streams) {
-      const { expires } = entry[1];
+      const [id, stream] = entry;
+      const { expires, port, upload } = stream;
       const isExpired = expires !== 0 && expires <= now;
-      if (isExpired) this.#streams.delete(entry[0]);
+      if (!isExpired) continue;
+      this.#streams.delete(id);
+      stream.readable?.abort(new Error('Stream expired'));
+      if (!upload) sendTerminate(port, id);
     }
     this.#sweepClients().catch((error) => this.#escalate(error));
   }
@@ -2594,19 +2992,10 @@ class MetacomRouter extends Emitter {
     }
   }
 
-  // Failed reconnect attempts close the transport again and again
-  #notify(connected) {
-    if (this.#connected === connected) return;
-    this.#connected = connected;
-    const message = { type: 'metacom:status', connected };
-    for (const port of this.#ports.keys()) port.postMessage(message);
-  }
-
   #post(data) {
     for (const port of this.#ports.keys()) port.postMessage(data);
   }
 
-  // Upstream event goes to ports that loaded its unit
   #publish(name, data) {
     if (typeof name !== 'string') return;
     const { unit } = parseMethod(name);
@@ -2616,21 +3005,16 @@ class MetacomRouter extends Emitter {
   }
 
   receive(port, data) {
-    const peer = this.#ports.get(port);
-    if (!peer) return;
+    if (!this.#ports.has(port)) return;
     if (typeof data === 'string') return void this.#receivePacket(port, data);
-    if (ArrayBuffer.isView(data)) return void this.#forwardChunk(port, data);
-    const isAnnounce = data?.type === 'metacom:stream';
-    if (isAnnounce) this.#expectStream(port, data.id);
+    if (ArrayBuffer.isView(data)) this.#forwardChunk(port, data);
   }
 
   #receivePacket(port, data) {
     const packet = jsonParse(data);
     if (!packet) return void sendError(port, '', BAD_REQUEST);
     const { type, id } = packet;
-    if (typeof id !== 'string' || id === '') {
-      return void sendError(port, '', BAD_REQUEST);
-    }
+    if (!isId(id)) return void sendError(port, '', BAD_REQUEST);
     if (type === 'call') return void this.#dispatchCall(port, packet, data);
     if (type === 'stream') return void this.#forwardStream(port, packet, data);
     if (type === 'metacom:stream') return void this.#expectStream(port, id);
@@ -2645,15 +3029,14 @@ class MetacomRouter extends Emitter {
     const { unit, name } = parseMethod(method);
     const isIntrospect = unit === 'system' && name === 'introspect';
     if (isIntrospect) return void this.#introspect(port, packet, data);
-    const handlers = this.#units.get(unit);
-    const handler = handlers ? handlers.get(name) : undefined;
+    const handler = this.#units.get(unit)?.get(name);
     if (handler) return void this.#invoke(port, packet, handler);
     this.#forwardCall(port, id, data, null);
   }
 
   async #invoke(port, packet, handler) {
     const { id, args } = packet;
-    const context = new ProxyContext(this.#server, port, this.#ports);
+    const context = new ProxyContext(this.server, port, this.#ports);
     try {
       const result = await handler(args, context);
       if (this.#ports.has(port)) port.postMessage(encodeCallback(id, result));
@@ -2673,7 +3056,10 @@ class MetacomRouter extends Emitter {
     const units = Array.isArray(args) ? args : [];
     const loaded = this.#ports.get(port).units;
     for (let i = 0; i < units.length; i++) loaded.add(units[i]);
-    const isReachable = this.#server?.active || this.#connecting;
+    const allLocal =
+      this.#localIntrospection && units.every((unit) => this.#units.has(unit));
+    const isReachable = this.#upstream.active || this.#connecting;
+    if (allLocal) return void this.#sendInterface(port, id, units);
     if (isReachable) return void this.#forwardCall(port, id, data, units);
     this.#sendInterface(port, id, units);
   }
@@ -2720,23 +3106,19 @@ class MetacomRouter extends Emitter {
   }
 
   #forwardCall(port, id, data, units) {
-    if (this.#calls.has(id)) {
-      return void sendError(port, id, {
-        message: 'Duplicate call id',
-        code: 409,
-      });
-    }
+    if (this.#calls.has(id)) return void sendError(port, id, DUPLICATE_CALL);
     const { callTimeout } = this.#ports.get(port);
     const expires = Date.now() + callTimeout;
     this.#calls.set(id, { port, expires, units });
     if (this.#deliver(data, callTimeout)) return;
     this.#calls.delete(id);
-    sendError(port, id, UNAVAILABLE);
+    sendError(port, id, SERVICE_UNAVAILABLE);
   }
 
+  // Upstream without a queue throws while disconnected
   #deliver(data, timeout) {
     try {
-      return this.#server.deliver(data, timeout);
+      return this.#upstream.deliver(data, timeout);
     } catch {
       return false;
     }
@@ -2745,50 +3127,72 @@ class MetacomRouter extends Emitter {
   // Finished upload keeps its route for a while to pass server errors
   #forwardStream(port, packet, data) {
     const { id, status } = packet;
-    if (this.#localStreams) return void this.#localStream(port, packet, data);
     const existing = this.#streams.get(id);
     if (existing && existing.port !== port) {
       return void sendError(port, id, BAD_REQUEST);
     }
-    if (!this.#server?.active) {
+    if (status === 'terminate' && existing && !existing.upload) {
       this.#streams.delete(id);
-      return void sendError(port, id, UNAVAILABLE);
+      if (existing.writable) existing.writable.abort();
+      if (existing.forwarded) this.#terminateUpstream(id);
+      return;
     }
+    if (this.#localStreams) return void this.#localStream(port, packet, data);
+    if (!this.#upstream.active) {
+      this.#streams.delete(id);
+      return void sendError(port, id, SERVICE_UNAVAILABLE);
+    }
+    const isInit = status === undefined;
+    const invalidInit =
+      isInit && (existing || !isStreamMeta(packet.name, packet.size));
+    const invalidEnd =
+      !isInit && (!existing?.upload || !FINAL_STATUSES.includes(status));
+    if (invalidInit || invalidEnd) return void sendError(port, id, BAD_REQUEST);
     const { callTimeout } = this.#ports.get(port);
     const expires = status === undefined ? 0 : Date.now() + callTimeout;
-    this.#streams.set(id, createRoute(port, true, expires));
-    this.#server.write(data);
+    const stream = createRoute(port, true, expires, this.#upstream);
+    stream.forwarded = true;
+    this.#streams.set(id, stream);
+    this.#upstream.write(data);
   }
 
   getStream(port, id) {
     const stream = this.#streams.get(id);
-    if (!stream || stream.port !== port || !stream.upload || stream.forwarded) {
+    const isOwned = stream?.port === port && stream.upload && stream.packet;
+    if (!isOwned || stream.forwarded) {
       throw new Error('Local stream is not available');
     }
     stream.local = true;
-    stream.readable ??= new MetaReadable(
-      id,
-      stream.packet.name,
-      stream.packet.size,
-    );
+    if (stream.readable) return stream.readable;
+    const { name, size } = stream.packet;
+    const cancel = () => {
+      if (this.#streams.get(id) !== stream) return;
+      this.#streams.delete(id);
+      sendTerminate(port, id);
+    };
+    stream.readable = new MetaReadable(id, name, size, { cancel });
     return stream.readable;
   }
 
   createStream(port, name, size, id = generateUUID()) {
     if (!this.#ports.has(port)) throw new Error('Peer disconnected');
     const existing = this.#streams.get(id);
-    if (existing && (existing.port !== port || existing.upload)) {
+    if (
+      existing &&
+      (existing.port !== port || existing.upload || existing.writable)
+    ) {
       throw new Error('Stream id already in use');
     }
     if (!isStreamMeta(name, size)) {
       throw new TypeError('Invalid stream metadata');
     }
-    this.#streams.set(id, createRoute(port, false, 0));
+    const stream = createRoute(port, false, 0);
+    stream.local = true;
+    this.#streams.set(id, stream);
     const transport = {
       send: (packet) => {
         if (!this.#ports.has(port)) return;
         port.postMessage(JSON.stringify(packet));
-        if (packet.status) this.#streams.delete(id);
       },
       write: (data) => {
         if (!this.#ports.has(port)) throw new Error('Peer disconnected');
@@ -2796,7 +3200,16 @@ class MetacomRouter extends Emitter {
       },
       drain: () => port.drain?.() ?? Promise.resolve(),
     };
-    return new MetaWritable(id, name, size, transport);
+    const onClose = () => {
+      if (this.#streams.get(id) === stream) this.#streams.delete(id);
+    };
+    try {
+      stream.writable = new MetaWritable(id, name, size, transport, onClose);
+      return stream.writable;
+    } catch (error) {
+      onClose();
+      throw error;
+    }
   }
 
   #localStream(port, packet, data) {
@@ -2809,23 +3222,30 @@ class MetacomRouter extends Emitter {
       if (stream || !isStreamMeta(name, size)) {
         return void sendError(port, id, BAD_REQUEST);
       }
-      stream = createRoute(port, true, Date.now() + this.#callTimeout);
+      const expires = Date.now() + this.#callTimeout;
+      stream = createRoute(port, true, expires, this.#upstream);
       stream.packet = packet;
       stream.init = data;
       this.#streams.set(id, stream);
       return;
     }
-    if (!stream?.upload || !['end', 'terminate'].includes(status)) {
+    if (!stream?.upload || !FINAL_STATUSES.includes(status)) {
       return void sendError(port, id, BAD_REQUEST);
     }
-    if (stream.local || !this.#server) {
+    if (stream.local || !this.#hasUpstream()) {
       const readable = this.getStream(port, id);
-      const finishing =
-        status === 'end' ? readable.close() : readable.terminate();
-      finishing.catch((error) => {
-        this.#replyError(port, id, error.message, 400);
-      });
-      this.#streams.delete(id);
+      const isEnd = status === 'end';
+      if (!isEnd) {
+        this.#streams.delete(id);
+        readable.abort();
+        return;
+      }
+      readable
+        .close()
+        .catch((error) => this.#replyError(port, id, error.message, 400))
+        .finally(() => {
+          if (this.#streams.get(id) === stream) this.#streams.delete(id);
+        });
       return;
     }
     if (!this.#forwardUpload(port, id, stream, data)) return;
@@ -2834,13 +3254,18 @@ class MetacomRouter extends Emitter {
 
   // Upload not claimed by a local handler goes upstream, its init first
   #forwardUpload(port, id, stream, data) {
-    if (!this.#server.active) {
-      sendError(port, id, UNAVAILABLE);
+    if (stream.upstream !== this.#upstream) {
+      this.#streams.delete(id);
+      sendError(port, id, UPSTREAM_REPLACED);
       return false;
     }
-    if (!stream.forwarded) this.#server.write(stream.init);
+    if (!this.#upstream.active) {
+      sendError(port, id, SERVICE_UNAVAILABLE);
+      return false;
+    }
+    if (!stream.forwarded) this.#upstream.write(stream.init);
     stream.forwarded = true;
-    this.#server.write(data);
+    this.#upstream.write(data);
     return true;
   }
 
@@ -2851,9 +3276,12 @@ class MetacomRouter extends Emitter {
       return void sendError(port, id, BAD_REQUEST);
     }
     stream.expires = 0;
-    if (stream.local || !this.#server) {
+    if (stream.local || !this.#hasUpstream()) {
       const readable = this.getStream(port, id);
       readable.push(payload).catch((error) => {
+        if (this.#streams.get(id) !== stream) return;
+        this.#streams.delete(id);
+        readable.abort(error);
         this.#replyError(port, id, error.message, 400);
       });
       return;
@@ -2863,23 +3291,22 @@ class MetacomRouter extends Emitter {
 
   #forwardChunk(port, data) {
     if (this.#localStreams) return void this.#localChunk(port, data);
-    if (!this.#server?.active) return;
+    if (!this.#upstream.active) return;
     const { id } = chunkDecode(data);
     const stream = this.#streams.get(id);
     if (stream?.port !== port || !stream.upload) {
       return void sendError(port, id, BAD_REQUEST);
     }
-    this.#server.write(data);
+    this.#upstream.write(data);
   }
 
   // Tab creates download stream id before the call that fills the stream
   #expectStream(port, id) {
-    if (typeof id !== 'string' || id === '') return;
-    const existing = this.#streams.get(id);
-    if (existing && existing.port !== port) return;
+    if (!isId(id)) return;
+    if (this.#streams.has(id)) return;
     const { callTimeout } = this.#ports.get(port);
     const expires = Date.now() + 2 * callTimeout;
-    this.#streams.set(id, createRoute(port, false, expires));
+    this.#streams.set(id, createRoute(port, false, expires, this.#upstream));
   }
 
   #route(packet, data) {
@@ -2887,9 +3314,16 @@ class MetacomRouter extends Emitter {
     if (type === 'event') return void this.#publish(packet.name, data);
     if (type === 'callback') return void this.#routeCallback(packet, data);
     const stream = this.#streams.get(id);
-    if (!stream) return;
-    if (packet.status === undefined) stream.expires = 0;
-    else this.#streams.delete(id);
+    if (!stream || stream.local || stream.upstream !== this.#upstream) {
+      if (packet.status === undefined) this.#terminateUpstream(id);
+      return;
+    }
+    if (packet.status === undefined) {
+      stream.expires = 0;
+      stream.forwarded = true;
+    } else {
+      this.#streams.delete(id);
+    }
     stream.port.postMessage(data);
   }
 
@@ -2904,21 +3338,24 @@ class MetacomRouter extends Emitter {
       return void port.postMessage(reply);
     }
     const stream = this.#streams.get(id);
-    if (stream) stream.port.postMessage(data);
+    if (stream && !stream.local && stream.upstream === this.#upstream) {
+      if (packet.error) this.#streams.delete(id);
+      stream.port.postMessage(data);
+    }
   }
 
   #routeBinary(id, data) {
     const stream = this.#streams.get(id);
-    if (stream) stream.port.postMessage(data);
+    if (stream?.forwarded && !stream.upload) stream.port.postMessage(data);
   }
 
   // Server forgets streams on reconnect, expected downloads stay routed
   #abortStreams() {
     for (const entry of this.#streams) {
       const id = entry[0];
-      const { port, expires, upload } = entry[1];
-      if (expires !== 0) continue;
-      if (upload) sendError(port, id, UNAVAILABLE);
+      const { port, expires, upload, forwarded } = entry[1];
+      if (expires !== 0 || !forwarded) continue;
+      if (upload) sendError(port, id, SERVICE_UNAVAILABLE);
       else sendTerminate(port, id);
       this.#streams.delete(id);
     }
@@ -2927,7 +3364,6 @@ class MetacomRouter extends Emitter {
 
 // peer.js
 
-const PORT_CALL_TIMEOUT_MS = 7 * 1000;
 const PORT_NOT_FOUND = { message: 'Not Found', code: 404 };
 
 const encodeFailure = (error) => {
@@ -2937,9 +3373,34 @@ const encodeFailure = (error) => {
   return { message, code: isCode ? code : 500 };
 };
 
+const failurePacket = (id, error) => {
+  const failure = encodeFailure(error);
+  return { type: 'callback', id, error: failure };
+};
+
+// Peer modes share one surface, each overrides what it supports
+class PeerMode {
+  // eslint-disable-next-line class-methods-use-this
+  call() {
+    return Promise.reject(new Error('Port mode only'));
+  }
+
+  // eslint-disable-next-line class-methods-use-this
+  send() {}
+
+  // eslint-disable-next-line class-methods-use-this
+  subscribe() {}
+
+  // eslint-disable-next-line class-methods-use-this
+  unsubscribe() {}
+
+  // eslint-disable-next-line class-methods-use-this
+  broadcast() {}
+}
+
 // Symmetric link on one MessagePort: packets are posted as objects,
 // so structured clone keeps Date, Map, Set, undefined, and typed arrays
-class PortLink {
+class PortLink extends PeerMode {
   #peer;
   #port;
   #callTimeout;
@@ -2952,9 +3413,10 @@ class PortLink {
   #onClose = null;
 
   constructor(peer, options) {
+    super();
     this.#peer = peer;
     this.#port = options.port;
-    this.#callTimeout = options.callTimeout || PORT_CALL_TIMEOUT_MS;
+    this.#callTimeout = options.callTimeout || CALL_TIMEOUT_MS;
     this.#onMessage = (event) => this.#receive(event.data);
     this.#onClose = () => this.#lost();
   }
@@ -2964,15 +3426,10 @@ class PortLink {
   }
 
   register(unit, methods) {
-    const handlers = this.#units.get(unit) ?? new Map();
-    const names = Object.keys(methods);
-    for (let i = 0; i < names.length; i++) {
-      handlers.set(names[i], methods[names[i]]);
-    }
-    this.#units.set(unit, handlers);
+    registerUnit(this.#units, unit, methods);
   }
 
-  open() {
+  async open() {
     if (!this.#closed) return;
     this.#closed = false;
     this.#port.addEventListener('message', this.#onMessage);
@@ -2982,36 +3439,16 @@ class PortLink {
 
   call(unit, name, args, options = {}) {
     if (this.#closed) return Promise.reject(new Error('Link closed'));
-    const id = String(++this.#sequence);
+    const id = `${++this.#sequence}`;
     const method = `${unit}/${name}`;
     const timeout = options.timeout || this.#callTimeout;
-    const promise = this.#expect(id, timeout);
+    const promise = expectCall(this.#calls, id, timeout);
     try {
       this.#port.postMessage({ type: 'call', id, method, args });
     } catch (error) {
-      this.#settle(id)?.reject(error);
+      takeCall(this.#calls, id)?.reject(error);
     }
     return promise;
-  }
-
-  // Kept apart from call so the pending timer does not retain args
-  #expect(id, timeout) {
-    return new Promise((resolve, reject) => {
-      const onTimeout = () => {
-        this.#calls.delete(id);
-        reject(new Error('Request timeout'));
-      };
-      const timer = setTimeout(onTimeout, timeout);
-      this.#calls.set(id, { resolve, reject, timer });
-    });
-  }
-
-  #settle(id) {
-    const pending = this.#calls.get(id);
-    if (!pending) return null;
-    this.#calls.delete(id);
-    clearTimeout(pending.timer);
-    return pending;
   }
 
   send(unit, event, data) {
@@ -3022,17 +3459,21 @@ class PortLink {
 
   subscribe(unit, event, handler) {
     const name = `${unit}/${event}`;
-    const handlers = this.#subscribers.get(name) ?? new Set();
-    handlers.add(handler);
-    this.#subscribers.set(name, handlers);
+    const found = this.#subscribers.get(name);
+    const handlers = found ?? [];
+    if (handlers.includes(handler)) return;
+    handlers.push(handler);
+    if (!found) this.#subscribers.set(name, handlers);
   }
 
   unsubscribe(unit, event, handler) {
     const name = `${unit}/${event}`;
     const handlers = this.#subscribers.get(name);
     if (!handlers) return;
-    handlers.delete(handler);
-    if (handlers.size === 0) this.#subscribers.delete(name);
+    const index = handlers.indexOf(handler);
+    if (index === -1) return;
+    handlers.splice(index, 1);
+    if (handlers.length === 0) this.#subscribers.delete(name);
   }
 
   close() {
@@ -3045,10 +3486,11 @@ class PortLink {
     this.#closed = true;
     this.#port.removeEventListener('message', this.#onMessage);
     this.#port.removeEventListener('close', this.#onClose);
-    const pending = [...this.#calls.keys()];
-    for (let i = 0; i < pending.length; i++) {
-      this.#settle(pending[i]).reject(new Error('Link closed'));
+    for (const pending of this.#calls.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('Link closed'));
     }
+    this.#calls.clear();
     this.#subscribers.clear();
     this.#peer.emit('close');
   }
@@ -3066,7 +3508,7 @@ class PortLink {
   }
 
   #settleCall(packet) {
-    const pending = this.#settle(packet.id);
+    const pending = takeCall(this.#calls, packet.id);
     if (!pending) return;
     if (packet.error) pending.reject(new MetacomError(packet.error));
     else pending.resolve(packet.result);
@@ -3075,7 +3517,9 @@ class PortLink {
   #publish(packet) {
     const handlers = this.#subscribers.get(packet.name);
     if (!handlers) return;
-    for (const handler of [...handlers]) {
+    const snapshot = handlers.slice();
+    for (let i = 0; i < snapshot.length; i++) {
+      const handler = snapshot[i];
       try {
         handler(packet.data);
       } catch (error) {
@@ -3087,56 +3531,52 @@ class PortLink {
   async #serve(packet) {
     const { id, method, args } = packet;
     const route = typeof method === 'string' ? parseMethod(method) : {};
-    const handlers = this.#units.get(route.unit);
-    const handler = handlers ? handlers.get(route.name) : undefined;
-    if (!handler) return void this.#reply({ id, error: PORT_NOT_FOUND });
+    const handler = this.#units.get(route.unit)?.get(route.name);
+    if (!handler) {
+      const notFound = { type: 'callback', id, error: PORT_NOT_FOUND };
+      return void this.#reply(notFound);
+    }
     try {
       const context = { peer: this.#peer };
       const result = await handler(args, context);
-      if (result instanceof Error) {
-        return void this.#reply({ id, error: encodeFailure(result) });
-      }
-      this.#reply({ id, result });
+      const isFailure = result instanceof Error;
+      if (isFailure) return void this.#reply(failurePacket(id, result));
+      this.#reply({ type: 'callback', id, result });
     } catch (error) {
-      this.#reply({ id, error: encodeFailure(error) });
+      this.#reply(failurePacket(id, error));
     }
   }
 
-  #reply(fields) {
+  // Result structured clone can not copy is reported as a failure
+  #reply(packet) {
     if (this.#closed) return;
     try {
-      this.#port.postMessage({ type: 'callback', ...fields });
+      this.#port.postMessage(packet);
     } catch (error) {
-      const failure = encodeFailure(error);
-      this.#port.postMessage({
-        type: 'callback',
-        id: fields.id,
-        error: failure,
-      });
+      this.#port.postMessage(failurePacket(packet.id, error));
     }
   }
 }
 
-class MetacomPeer extends Emitter {
-  #router;
+// Answering RTC peers attached to one router, like tabs to a proxy
+class RtcHost extends PeerMode {
+  #peer;
   #options;
+  #router;
+  #reconnectTimeout;
   #sessions = new Map();
   #closed = true;
-  #link = null;
 
-  constructor(options) {
+  constructor(peer, options) {
     super();
+    this.#peer = peer;
     this.#options = options;
-    if (options.port) {
-      this.#link = new PortLink(this, options);
-      return;
-    }
+    this.#reconnectTimeout = options.reconnectTimeout ?? RECONNECT_TIMEOUT_MS;
     this.#router = new MetacomRouter({ ...options, localStreams: true });
     this.#router.on('error', (error) => this.#report(error));
   }
 
   get active() {
-    if (this.#link) return this.#link.active;
     for (const session of this.#sessions.values()) {
       if (session.transport.active) return true;
     }
@@ -3144,53 +3584,29 @@ class MetacomPeer extends Emitter {
   }
 
   register(unit, methods) {
-    if (this.#link) return void this.#link.register(unit, methods);
     this.#router.register(unit, methods);
   }
 
-  call(unit, name, args, options) {
-    if (!this.#link) return Promise.reject(new Error('Port mode only'));
-    return this.#link.call(unit, name, args, options);
-  }
-
-  send(unit, event, data) {
-    this.#link?.send(unit, event, data);
-  }
-
-  subscribe(unit, event, handler) {
-    this.#link?.subscribe(unit, event, handler);
-  }
-
-  unsubscribe(unit, event, handler) {
-    this.#link?.unsubscribe(unit, event, handler);
-  }
-
   broadcast(name, data) {
-    if (this.#link) return;
     this.#router.broadcast(name, data);
   }
 
-  open() {
-    if (this.#link) {
-      this.#link.open();
-      return Promise.resolve();
-    }
-    if (!this.#closed) return Promise.resolve();
-    const peers = Array.isArray(this.#options.rtc)
-      ? this.#options.rtc
-      : [this.#options.rtc];
+  async open() {
+    if (!this.#closed) return;
+    const { rtc } = this.#options;
+    const peers = Array.isArray(rtc) ? rtc : [rtc];
     const ids = new Set();
-    for (const rtc of peers) {
-      if (!rtc || ids.has(rtc.peerId)) {
-        return Promise.reject(new Error('Unique RTC peers required'));
+    for (let i = 0; i < peers.length; i++) {
+      const target = peers[i];
+      if (!target || ids.has(target.peerId)) {
+        throw new Error('Unique RTC peers required');
       }
-      ids.add(rtc.peerId);
+      ids.add(target.peerId);
     }
     this.#closed = false;
-    for (const rtc of peers) {
-      this.#connect(rtc).catch((error) => this.#report(error));
+    for (let i = 0; i < peers.length; i++) {
+      this.#connect(peers[i]).catch((error) => this.#report(error));
     }
-    return Promise.resolve();
   }
 
   async #connect(rtc) {
@@ -3199,10 +3615,7 @@ class MetacomPeer extends Emitter {
     const messageListeners = new Set();
     this.#sessions.set(rtc.peerId, session);
     const port = {
-      postMessage: (data) => {
-        if (typeof data === 'object' && !ArrayBuffer.isView(data)) return true;
-        return transport.write(data);
-      },
+      postMessage: (data) => transport.write(data),
       drain: () => transport.drain(),
       addEventListener: (name, listener) => {
         if (name !== 'message') return;
@@ -3219,28 +3632,28 @@ class MetacomPeer extends Emitter {
         transport.close();
       },
     };
+    const reconnect = () => {
+      session.timer = null;
+      transport.open({ rtc }).catch((error) => this.#report(error));
+    };
     transport.on('open', () => {
       this.#router.attach(port, { id: rtc.peerId });
-      this.emit('connect', rtc.peerId);
+      this.#peer.emit('connect', rtc.peerId);
     });
     transport.on('close', () => {
       this.#router.detach(rtc.peerId);
       if (this.#closed || session.timer) return;
-      session.timer = setTimeout(() => {
-        session.timer = null;
-        transport.open({ rtc }).catch((error) => this.#report(error));
-      }, this.#options.reconnectTimeout ?? 2000);
-      this.emit('disconnect', rtc.peerId);
+      session.timer = setTimeout(reconnect, this.#reconnectTimeout);
+      this.#peer.emit('disconnect', rtc.peerId);
     });
     await transport.open({ rtc });
   }
 
   #report(error) {
-    emitError(this, error);
+    emitError(this.#peer, error);
   }
 
   close() {
-    if (this.#link) return void this.#link.close();
     if (this.#closed) return;
     this.#closed = true;
     for (const { transport, timer } of this.#sessions.values()) {
@@ -3252,7 +3665,75 @@ class MetacomPeer extends Emitter {
   }
 }
 
+class MetacomPeer extends Emitter {
+  #mode = null;
+
+  constructor(options) {
+    super();
+    const Mode = options.port ? PortLink : RtcHost;
+    this.#mode = new Mode(this, options);
+  }
+
+  get active() {
+    return this.#mode.active;
+  }
+
+  register(unit, methods) {
+    this.#mode.register(unit, methods);
+  }
+
+  call(unit, name, args, options) {
+    return this.#mode.call(unit, name, args, options);
+  }
+
+  send(unit, event, data) {
+    this.#mode.send(unit, event, data);
+  }
+
+  subscribe(unit, event, handler) {
+    this.#mode.subscribe(unit, event, handler);
+  }
+
+  unsubscribe(unit, event, handler) {
+    this.#mode.unsubscribe(unit, event, handler);
+  }
+
+  broadcast(name, data) {
+    this.#mode.broadcast(name, data);
+  }
+
+  open() {
+    return this.#mode.open();
+  }
+
+  close() {
+    this.#mode.close();
+  }
+}
+
 // proxy.js
+
+// Service Worker control messages, the tab port carries metacom packets
+const CONTROL = {
+  'metacom:connect': (proxy, event) => {
+    const clientId = event.source?.id ?? '';
+    proxy.attach(event.ports[0], { ...event.data, clientId });
+  },
+  'metacom:ping': (proxy, event) => {
+    const port = proxy.port(event.data.id);
+    if (!port) return void event.source?.postMessage({ type: 'metacom:reset' });
+    port.postMessage({ type: 'metacom:pong', instance: proxy.instance });
+  },
+  'metacom:disconnect': (proxy, event) => {
+    proxy.detach(event.data.id);
+  },
+  'metacom:online': () => {
+    Metacom.online();
+  },
+  'metacom:offline': () => {
+    Metacom.offline();
+  },
+};
 
 const getWorkerUrl = () => {
   const { protocol, host } = self.location;
@@ -3262,7 +3743,10 @@ const getWorkerUrl = () => {
 
 class MetacomProxy extends MetacomRouter {
   #scope;
+  #ready;
   #listener;
+  #tabs = new Set();
+  #connected = false;
 
   constructor(options = {}) {
     const scope = globalThis.self;
@@ -3274,35 +3758,56 @@ class MetacomProxy extends MetacomRouter {
       return scope.clients.matchAll({ includeUncontrolled: true, type: 'all' });
     };
     super({ ...options, url: options.url ?? getWorkerUrl(), getClients });
+    this.#connected = this.active;
     this.#scope = scope;
+    this.#ready = options.ready;
     this.#listener = (event) => this.#control(event);
     scope.addEventListener('message', this.#listener);
+    this.on('connect', (id) => this.#tabs.add(id));
+    this.on('disconnect', (id) => this.#tabs.delete(id));
+    this.on('upstream', ({ server, connected, replaced }) => {
+      if (server === this.server) this.#notify(connected, replaced);
+    });
   }
 
   #control(event) {
-    if (!event.data) return;
-    const { type, id } = event.data;
-    if (type === 'metacom:connect') {
-      this.attach(event.ports[0], {
-        ...event.data,
-        clientId: event.source?.id ?? '',
-      });
-    } else if (type === 'metacom:ping') {
-      const port = this.port(id);
-      if (port) {
-        port.postMessage({ type: 'metacom:pong', instance: this.instance });
-      } else {
-        event.source?.postMessage({ type: 'metacom:reset' });
-      }
-    } else if (type === 'metacom:disconnect') {
-      this.detach(id);
-    } else if (type === 'metacom:online') {
-      Metacom.online();
-    } else if (type === 'metacom:offline') {
-      Metacom.offline();
+    const type = event.data?.type;
+    const handler = Object.hasOwn(CONTROL, type) ? CONTROL[type] : null;
+    if (!handler) return;
+    if (type !== 'metacom:connect' || !this.#ready) {
+      handler(this, event);
+      return;
     }
+    const connect = async () => {
+      try {
+        await this.#ready();
+        handler(this, event);
+      } catch (error) {
+        event.ports[0]?.close();
+        event.source?.postMessage({ type: 'metacom:reset' });
+        throw error;
+      }
+    };
+    event.waitUntil(connect());
   }
 
+  // Tab waits for ready before it treats the port as connected
+  attach(port, options = {}) {
+    if (!port) return;
+    const { instance, active: connected } = this;
+    port.postMessage({ type: 'metacom:ready', instance, connected });
+    super.attach(port, options);
+  }
+
+  // Failed reconnect attempts close the transport again and again
+  #notify(connected, refresh = false) {
+    if (!refresh && this.#connected === connected) return;
+    this.#connected = connected;
+    const message = { type: 'metacom:status', connected };
+    for (const id of this.#tabs) this.port(id)?.postMessage(message);
+  }
+
+  // Disconnect goes through the port to follow packets sent before it
   receive(port, data) {
     if (data?.type !== 'metacom:disconnect') {
       return void super.receive(port, data);
@@ -3317,10 +3822,20 @@ class MetacomProxy extends MetacomRouter {
 }
 
 export {
+  CALL_TIMEOUT_MS,
+  RECONNECT_TIMEOUT_MS,
+  SERVICE_UNAVAILABLE,
+  TEXT_ENCODER,
   startInterval,
   parseMethod,
   encodeEvent,
   emitError,
+  isId,
+  registerUnit,
+  expectCall,
+  takeCall,
+  watchWorker,
+  Waiters,
   RtcConnection,
   retireRtcGeneration,
   RtcChannelEndpoint,

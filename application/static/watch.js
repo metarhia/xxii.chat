@@ -1,6 +1,9 @@
 import { sizeText } from './recording-files.js';
 import { plural, emit } from './view.js';
+import { createIcon } from './icons.js';
 import { VideoSwarm } from './video-swarm.js';
+import { Metacom } from './metacom.js';
+import { createPersonalHub } from './personal-hub.js';
 import { readShare, shareUrlOf } from './video-pieces.js';
 import { renderTracks } from './video-metadata.js';
 import {
@@ -13,10 +16,11 @@ import {
   addToPlaylist,
 } from './watch-library.js';
 import { videoPath } from './video-range.js';
-import { canTranscribe, rememberSpeechLanguage } from './speech.js';
+import { canTranscribe } from './speech.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
-import { read as readSettings } from './app-settings.js';
-import { write as writeSettings } from './app-settings.js';
+import { Appearance } from './appearance.js';
+import { bindLocalPreferences, PREFERENCES_RESET } from './preferences.js';
+import { onCleared } from './site-data.js';
 
 const markup = `
 <header>
@@ -28,7 +32,7 @@ const markup = `
 <div class="watch-actions">
   <button
     id="watch-keep"
-    class="link-btn"
+    class="link-btn watch-icon-action"
     type="button"
     data-watch-action="keep"
     hidden
@@ -58,9 +62,10 @@ const markup = `
   <a id="watch-discuss" class="link-btn" hidden>Reply at current time</a>
   <button
     id="watch-later"
-    class="link-btn"
+    class="link-btn watch-icon-action"
     type="button"
     data-watch-action="later"
+    disabled
   >
     Watch Later
   </button>
@@ -69,6 +74,7 @@ const markup = `
     class="link-btn"
     type="button"
     data-watch-action="playlist"
+    disabled
   >
     Add to playlist
   </button>
@@ -88,12 +94,7 @@ const markup = `
   <a id="watch-lists" class="link-btn" href="/?collection=playlists">
     Playlists
   </a>
-  <a
-    id="watch-continue"
-    class="link-btn"
-    href="/?collection=continueWatching"
-    data-watch-action="continue"
-  >
+  <a id="watch-continue" class="link-btn" href="/?collection=continueWatching">
     Continue Watching
   </a>
 </div>
@@ -111,6 +112,7 @@ const WATCH_CONTROLS = [
   'discuss',
   'time',
   'later',
+  'playlist',
   'transcribe',
   'transcript',
   'details',
@@ -155,8 +157,14 @@ class WatchView extends globalThis.HTMLElement {
 
   set watchLater(saved) {
     const { later } = this.#controls;
-    later.textContent = saved ? 'Remove from Watch Later' : 'Watch Later';
+    const label = saved ? 'Remove from Watch Later' : 'Watch Later';
+    later.replaceChildren(createIcon('bookmark'), label);
     later.setAttribute('aria-pressed', String(saved));
+  }
+
+  set libraryReady(ready) {
+    this.#controls.later.disabled = !ready;
+    this.#controls.playlist.disabled = !ready;
   }
 
   renderProgress({ name, status, complete, saving }) {
@@ -165,7 +173,8 @@ class WatchView extends globalThis.HTMLElement {
     this.status = status;
     keep.hidden = false;
     keep.disabled = saving || complete;
-    keep.textContent = complete ? 'copy saved' : 'keep a copy';
+    const label = complete ? 'copy saved' : 'keep a copy';
+    keep.replaceChildren(createIcon('download'), label);
     tools.hidden = false;
   }
 
@@ -177,7 +186,6 @@ class WatchView extends globalThis.HTMLElement {
   }
 
   renderDetails(details) {
-    if (details.poster) this.player.poster = details.poster;
     return renderTracks(this.player, this.#controls.details, details);
   }
 
@@ -208,6 +216,8 @@ const chat = params.get('chat');
 const message = params.get('message');
 let tracksId = '';
 let releaseTracks = null;
+let posterUrl = '';
+let pendingPoster = null;
 let lastSaved = 0;
 let watched = false;
 const fromUrl = params.get('t');
@@ -220,9 +230,30 @@ let controlled = false;
 let saving = false;
 let notice = '';
 let workerReady = null;
+let personalReady = null;
+const personal = createPersonalHub({ report: console.error });
+const appearance = new Appearance(window, personal);
+
+const releasePoster = () => {
+  pendingPoster = null;
+  if (!posterUrl) return;
+  video.removeAttribute('poster');
+  URL.revokeObjectURL(posterUrl);
+  posterUrl = '';
+};
+
+const showPoster = async (session) => {
+  releasePoster();
+  pendingPoster = session;
+  const bytes = await session.getPoster();
+  if (!bytes || pendingPoster !== session || session.closed) return;
+  posterUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+  video.poster = posterUrl;
+};
 
 const paintLater = () => {
-  view.watchLater = inList(LATER, share.id);
+  view.libraryReady = personal.mode() === 'replica';
+  view.watchLater = inList(personal, LATER, share.id);
 };
 
 const paint = (session) => {
@@ -259,19 +290,15 @@ const paint = (session) => {
   if (manifest.details && tracksId !== pieces.id) {
     tracksId = pieces.id;
     releaseTracks = view.renderDetails(manifest.details);
+    if (manifest.details.poster) showPoster(session).catch(() => {});
   }
   view.showPlayer(videoPath(pieces.id), canTranscribe());
 };
 
 view.bindTranscription({
   load: () => video.src,
-  language: () => readSettings(localStorage).dictationLanguage,
-  setLanguage: (dictationLanguage) => {
-    const settings = readSettings(localStorage);
-    if (writeSettings(localStorage, { ...settings, dictationLanguage })) {
-      rememberSpeechLanguage(dictationLanguage);
-    }
-  },
+  language: () => appearance.settings.dictationLanguage,
+  setLanguage: (language) => appearance.set('dictationLanguage', language),
 });
 
 const serve = (port, session) => {
@@ -312,8 +339,13 @@ const worker = async () => {
   sessionStorage.removeItem('xxii:starting');
   const service = navigator.serviceWorker;
   service.addEventListener('message', (event) => {
-    const { type, id } = event.data ?? {};
-    if (type === 'xxii:video-range' && id === share.id && swarm) {
+    const { type, id, room } = event.data ?? {};
+    if (
+      type === 'xxii:video-range' &&
+      id === share.id &&
+      room === share.room &&
+      swarm
+    ) {
       serve(event.ports[0], swarm);
     }
   });
@@ -330,6 +362,19 @@ const worker = async () => {
       service.addEventListener('controllerchange', resolve, { once: true });
     });
   }
+  const connectPersonal = async () => {
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const client = Metacom.create(`${protocol}//${location.host}`, {
+      worker: service.controller,
+    });
+    await client.open();
+    await client.load('localprefs', 'personal');
+    await bindLocalPreferences(client, { watch: true });
+    await personal.bind(client.api.personal);
+    await personal.refresh('video-history');
+    if (share) paintLater();
+  };
+  personalReady = connectPersonal().catch(console.error);
   controlled = true;
   if (swarm) paint(swarm);
 };
@@ -422,23 +467,49 @@ const paintDiscuss = () => {
   view.discussionLink = `/?${reply}`;
 };
 
-const savePosition = () => {
+const savePosition = async () => {
   if (!watched || !swarm?.pieces.manifest) return;
   const { name } = swarm.pieces.manifest;
   try {
-    rememberPosition(share, name, video.currentTime, video.duration);
+    await rememberPosition(
+      personal,
+      share,
+      name,
+      video.currentTime,
+      video.duration,
+    );
   } catch {
     return;
   }
 };
 
+view
+  .querySelector('#watch-continue')
+  .addEventListener('click', async (event) => {
+    const { altKey, ctrlKey, shiftKey, metaKey, currentTarget } = event;
+    if (altKey || ctrlKey || shiftKey || metaKey) return;
+    const { href } = currentTarget;
+    event.preventDefault();
+    await personalReady;
+    await savePosition();
+    location.assign(href);
+  });
+
 video.addEventListener('loadedmetadata', () => {
-  const target = initialTime ?? historyOf(share)?.time ?? 0;
+  const target = initialTime;
   initialTime = null;
-  if (target > 0) {
+  const seek = (at) => {
+    if (!(at > 0)) return;
     video.currentTime = Number.isFinite(video.duration)
-      ? Math.min(target, video.duration)
-      : target;
+      ? Math.min(at, video.duration)
+      : at;
+  };
+  if (target !== null) {
+    seek(target);
+  } else {
+    personalReady?.then(() => {
+      if (video.currentTime < 0.5) seek(historyOf(personal, share)?.time);
+    });
   }
   view.enableTimeLink();
   paintDiscuss();
@@ -464,10 +535,10 @@ const copyTime = async () => {
   }
   paint(swarm);
 };
-const toggleLater = () => {
+const toggleLater = async () => {
   try {
     const { name } = swarm.pieces.manifest;
-    toggleVideo(LATER, videoOf(share, name));
+    await toggleVideo(personal, LATER, videoOf(share, name));
     paintLater();
   } catch (error) {
     notice = error.message;
@@ -475,7 +546,7 @@ const toggleLater = () => {
   }
 };
 const showPlaylists = () => {
-  addToPlaylist(share, swarm.pieces.manifest.name, (label) => {
+  addToPlaylist(personal, share, swarm.pieces.manifest.name, (label) => {
     notice = `Saved to ${label}`;
     paint(swarm);
   });
@@ -486,16 +557,21 @@ const actions = {
   copyTime,
   later: toggleLater,
   playlist: showPlaylists,
-  continue: savePosition,
 };
 view.addEventListener('xxii-watch-action', ({ detail }) => actions[detail]?.());
-window.addEventListener('storage', () => {
+personal.subscribe('video-playlists', () => {
   if (share) paintLater();
 });
 window.addEventListener('pagehide', () => {
   stopTranscription();
   savePosition();
   releaseTracks?.();
+  releasePoster();
   swarm?.close();
+});
+onCleared(() => location.reload());
+window.addEventListener(PREFERENCES_RESET, () => {
+  stopTranscription();
+  releasePoster();
 });
 start().catch(failed);

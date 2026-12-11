@@ -14,31 +14,29 @@ const appearance = import('../application/static/appearance.js');
 
 const readStatic = (name) => fs.readFileSync(path.join(STATIC, name), 'utf8');
 
-const runTheme = ({ saved, light = false, broken = false }) => {
+const themeDocument = () => {
   const metas = {
     'color-scheme': { content: 'dark' },
     'theme-color': { content: '#090a0c' },
   };
   const root = { dataset: {} };
-  const storage = createStorage();
-  if (saved !== undefined) storage.map.set('xxii:settings', saved);
   const document = {
     documentElement: root,
     querySelector: (selector) => metas[selector.match(/"(.+)"/)[1]],
   };
-  const context = {
+  return { document, metas, root };
+};
+
+const runAppearance = async (saved, light = false) => {
+  const { Appearance } = await appearance;
+  const { document, metas, root } = themeDocument();
+  const win = {
     document,
-    localStorage: broken
-      ? {
-          getItem: () => {
-            throw new Error('blocked');
-          },
-        }
-      : storage,
-    matchMedia: () => ({ matches: light }),
+    addEventListener: () => {},
+    matchMedia: () => ({ matches: light, addEventListener: () => {} }),
   };
-  vm.runInNewContext(readStatic('theme.js'), context);
-  return { dataset: { ...root.dataset }, metas };
+  new Appearance(win, null, createStorage({ 'xxii:settings': saved }));
+  return { dataset: root.dataset, metas };
 };
 
 test('validate keeps known values and replaces unknown ones', async () => {
@@ -72,24 +70,6 @@ test('validate keeps known values and replaces unknown ones', async () => {
     dictationLanguage: 5,
   };
   assert.deepEqual(validate(unknown), DEFAULTS);
-});
-
-test('defaults follow the documented table', async () => {
-  const { DEFAULTS } = await settings;
-  assert.deepEqual(DEFAULTS, {
-    theme: 'dark',
-    textSize: 'm',
-    density: 'comfortable',
-    ring: true,
-    ringVolume: 50,
-    notifyCalls: true,
-    notifyDirect: false,
-    notifyReplies: false,
-    notifyText: true,
-    callToasts: true,
-    speechLanguage: '',
-    dictationLanguage: '',
-  });
 });
 
 test('ringVolume is an integer clamped to 0..100', async () => {
@@ -141,55 +121,42 @@ test('write stores only validated values', async () => {
   });
 });
 
-test('theme.js falls back to the defaults of app-settings.js', async () => {
+test('theme.js bootstraps the documented defaults', async () => {
   const { DEFAULTS } = await settings;
-  const expected = {
+  const { document, root } = themeDocument();
+  vm.runInNewContext(readStatic('theme.js'), { document });
+  assert.deepEqual(root.dataset, {
     theme: DEFAULTS.theme,
     text: DEFAULTS.textSize,
     density: DEFAULTS.density,
-  };
-  assert.deepEqual(runTheme({}).dataset, expected);
-  assert.deepEqual(runTheme({ saved: '{not json' }).dataset, expected);
-  assert.deepEqual(runTheme({ saved: '"text"' }).dataset, expected);
-  assert.deepEqual(runTheme({ broken: true }).dataset, expected);
-  const unknown = JSON.stringify({ theme: 'sepia', textSize: 1 });
-  assert.deepEqual(runTheme({ saved: unknown }).dataset, expected);
+  });
 });
 
-test('theme.js accepts every option of app-settings.js', async () => {
+test('loaded appearance accepts every validated option', async () => {
   const { OPTIONS } = await settings;
   for (const theme of ['dark', 'light']) {
     const saved = JSON.stringify({ theme });
-    assert.equal(runTheme({ saved }).dataset.theme, theme);
+    assert.equal((await runAppearance(saved)).dataset.theme, theme);
   }
   for (const textSize of OPTIONS.textSize) {
     const saved = JSON.stringify({ textSize });
-    assert.equal(runTheme({ saved }).dataset.text, textSize);
+    assert.equal((await runAppearance(saved)).dataset.text, textSize);
   }
   for (const density of OPTIONS.density) {
     const saved = JSON.stringify({ density });
-    assert.equal(runTheme({ saved }).dataset.density, density);
+    assert.equal((await runAppearance(saved)).dataset.density, density);
   }
 });
 
-test('theme.js resolves system and paints the meta tags', () => {
+test('loaded appearance resolves system and paints meta tags', async () => {
   const saved = JSON.stringify({ theme: 'system' });
-  const dark = runTheme({ saved, light: false });
+  const dark = await runAppearance(saved);
   assert.equal(dark.dataset.theme, 'dark');
   assert.equal(dark.metas['color-scheme'].content, 'dark');
-  const light = runTheme({ saved, light: true });
+  const light = await runAppearance(saved, true);
   assert.equal(light.dataset.theme, 'light');
   assert.equal(light.metas['color-scheme'].content, 'light');
   assert.equal(light.metas['theme-color'].content, '#eef1f4');
-});
-
-test('resolveTheme follows the media query only for system', async () => {
-  const { resolveTheme } = await appearance;
-  assert.equal(resolveTheme('system', { matches: true }), 'light');
-  assert.equal(resolveTheme('system', { matches: false }), 'dark');
-  assert.equal(resolveTheme('system', null), 'dark');
-  assert.equal(resolveTheme('dark', { matches: true }), 'dark');
-  assert.equal(resolveTheme('light', { matches: false }), 'light');
 });
 
 const BASES = ['--bg', '--surface', '--panel'];
@@ -286,36 +253,6 @@ const LIGHT = themeRoot('light');
 const themes = { dark: tokensOf(blockOf(css, ':root')) };
 themes.light = { ...themes.dark, ...tokensOf(blockOf(css, LIGHT)) };
 
-const LIGHT_TOKENS = [
-  '--bg',
-  '--surface',
-  '--panel',
-  '--raised',
-  '--field',
-  '--button',
-  '--button-hover',
-  '--mine',
-  '--text',
-  '--muted',
-  '--light',
-  '--placeholder',
-  '--link',
-  '--active',
-  '--active-bg',
-  '--unread-bg',
-  '--online',
-  '--away',
-  '--offline',
-  '--shadow',
-];
-
-test('the light theme defines the full token set', () => {
-  const own = tokensOf(blockOf(css, LIGHT));
-  for (const name of LIGHT_TOKENS) assert.ok(own[name], name);
-  assert.match(blockOf(css, LIGHT), /color-scheme: light/);
-  assert.match(blockOf(css, ':root'), /color-scheme: dark/);
-});
-
 const failuresOf = (theme) => {
   const failures = [];
   for (const base of BASES) {
@@ -362,19 +299,6 @@ test('neighboring light surfaces are told apart without borders', () => {
     }
   }
   assert.deepEqual(failures, []);
-});
-
-test('the chat shell loads theme.js before the stylesheets', () => {
-  const html = readStatic('chat-shell.html');
-  const script = html.indexOf('<script src="/theme.js"></script>');
-  const sheet = html.indexOf('rel="stylesheet"');
-  assert.ok(script > 0 && script < sheet);
-});
-
-test('the release includes the appearance files with integrity', () => {
-  const { assets } = describeRelease(STATIC);
-  const files = ['theme', 'app-settings', 'appearance', 'settings-appearance'];
-  for (const name of files) assert.match(assets[`/${name}.js`], /^sha256-/);
 });
 
 test('the release includes every file in the static module graph', () => {

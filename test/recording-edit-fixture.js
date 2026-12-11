@@ -14,8 +14,9 @@ const openTab = async (browser) => {
   await browser.request('Page.bringToFront', {}, sessionId);
   const run = (body) => harness.run(browser, sessionId, body);
   const wait = (body) => harness.wait(browser, sessionId, body);
-  await wait('return app.recordings && navigator.serviceWorker.controller;');
-  return { sessionId, run, wait };
+  await wait(`return app.recordings && app.userId &&
+    app.api?.recordingstore && navigator.serviceWorker.controller;`);
+  return { targetId, sessionId, run, wait };
 };
 
 const open = async (t) => {
@@ -25,7 +26,7 @@ const open = async (t) => {
   return run;
 };
 
-const fixture = async (mime, silent = false, pause = false) => {
+const fixture = async (mime, silent = false, pause = false, keys = 2000) => {
   const colors = ['#f00000', '#00f000', '#0000f0', '#f0f000', '#f000f0'];
   const pitches = [375, 562.5, 750, 937.5, 1125];
   const times = [0, 1.26, 1.76, 2.61, 3.11];
@@ -53,7 +54,7 @@ const fixture = async (mime, silent = false, pause = false) => {
   };
   const recorder = new globalThis.MediaRecorder(stream, {
     mimeType: mime,
-    videoKeyFrameIntervalDuration: 2000,
+    videoKeyFrameIntervalDuration: keys,
   });
   const chunks = [];
   recorder.ondataavailable = ({ data }) => chunks.push(data);
@@ -88,6 +89,20 @@ const fixture = async (mime, silent = false, pause = false) => {
   for (const track of stream.getTracks()) track.stop();
   await audio?.close();
   return new Blob(chunks, { type: mime });
+};
+
+const loadRecording = async (recording) => {
+  const { recordingApi } = await import('/recording-client.js');
+  const meta = await recordingApi().meta({ recording });
+  if (!meta) throw new Error('Recording metadata is unavailable');
+  const name = 'program.' + meta.extension;
+  const response = await fetch('/recordings/' + recording + '/' + name);
+  if (!response.ok) throw new Error('Recording HTTP download failed');
+  const file = new File([await response.blob()], name, {
+    type: meta.mime,
+    lastModified: meta.stopped,
+  });
+  return { file, meta };
 };
 
 const toneDetector = (audio, video) => {
@@ -253,4 +268,12 @@ const assertMedia = (t, result, duration, seams, silent = false) => {
   t.diagnostic(JSON.stringify({ duration: result.duration, errors }));
 };
 
-module.exports = { open, openTab, fixture, inspect, toneDetector, assertMedia };
+module.exports = {
+  open,
+  openTab,
+  fixture,
+  loadRecording,
+  inspect,
+  toneDetector,
+  assertMedia,
+};

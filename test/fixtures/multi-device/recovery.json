@@ -1,0 +1,40 @@
+{
+  "note": "Test keys only. Secrets are SHA-256 of the labels.",
+  "seedLabel": "xxii-md-v1/test-seed/recovery-secret-<n>",
+  "packageCurrent": "XXII-RC1-AG4J3-MKUZ5-6ZQV2-YKQ4S-QY3WO-JRUOV-XWOBA-2VQ6P-YFVCA-XA4YR-GPLA6-XYSXA",
+  "packageFirst": "XXII-RC1-AHJXB-UHNQF-KOBCE-PS2SG-NSTJK-RWV2R-MZYI6-GMPLZ-PGCYZ-GD6R3-W5ZZI-MWQLQ",
+  "secretCurrent": "b89db154cf7d985758543928637672634756f67041aac3cfc16a205c1cc44cf5",
+  "recoverBasedOnHead": "{\"action\":\"recover\",\"gen\":1,\"issuer\":\"recovery\",\"payload\":{\"based\":\"3e2a8c5b52b5a2d168d880ed34da424523f94153bdef3545838399f0996b17b1\",\"device\":{\"deviceId\":\"b16dbae9c4b8e9c708c36d95e2ace70ce669a7e0132d653ecfd1fe503707d67b\",\"enc\":\"yNJ42ySzTLJjJd7vFeI3VooCSWVtGF8i9b9-Lfo5IkY\",\"kind\":\"desktop\",\"name\":\"Replacement\",\"sig\":\"K5tCWuK1dT01qBmJ6bB536_061xtupuIg3y4kl0ZPk_obkQfDkDgElLT4Bee1RICAVQii5Yr1QQSl2u3exoeBA\",\"sign\":\"CWmdJGO4qX0W7Q48Ktc7IB86q2O2Bmc5RFKXvsVpG7Y\",\"v\":1},\"epoch\":3,\"keep\":[],\"perms\":[\"read-direct\",\"read-personal\",\"receive-call\",\"relay\",\"send-message\",\"store-ciphertext\",\"write-personal\"],\"pop\":\"Ntx0kwdgPMa8b5M4ejIOolXlaPloJioh3ok6Yz0C4RGBA8l4R1k7A1eZ3TMvDi2ULYTWZdTS0qTXWThh5XKpBA\",\"recovery\":{\"enc\":\"SDJ7YUk7RLzZ5FSunURg4hjEonZ2eJxqlfmM5gykDkQ\",\"sign\":\"iznAoPiWt9yzogH6DvfFd-gvkpy1X6xuMlJnKcoh0h4\"},\"serial\":1},\"prev\":\"3e2a8c5b52b5a2d168d880ed34da424523f94153bdef3545838399f0996b17b1\",\"seq\":9,\"sig\":\"3_TB5wG5fz2D0iRQ_hxJWHljusUf3Aya0oBPgF_SnZiyKvsZ78ZlvKfC9j9X8uZVlFilNycx8HCjfry91Z6xDg\",\"time\":1700000000020,\"userId\":\"649c82ea95607ce191aca3874a87d18ba817338388ce2a0bf19022d0f60c43e3\",\"v\":1}",
+  "recoverEventId": "4a948f3f296c4eb9ad21fdd540e534727ad4f4f2619ccecc93d944525b90efe6",
+  "recoverState": {
+    "userId": "649c82ea95607ce191aca3874a87d18ba817338388ce2a0bf19022d0f60c43e3",
+    "gen": 1,
+    "seq": 9,
+    "head": "4a948f3f296c4eb9ad21fdd540e534727ad4f4f2619ccecc93d944525b90efe6",
+    "admin": "b16dbae9c4b8e9c708c36d95e2ace70ce669a7e0132d653ecfd1fe503707d67b",
+    "epoch": 3,
+    "recoverySerial": 2,
+    "devices": [
+      "b16dbae9c4b8e9c708c36d95e2ace70ce669a7e0132d653ecfd1fe503707d67b"
+    ],
+    "revoked": [
+      "47877cfa02c76870f319b1b6e55e3a08026be184c8512cb1bd4253dfd0015a7c",
+      "8b9cde912dfae9a58c2e6454e3aaf2c24d7f3a424bd8fcff6b362e7a2073a68d",
+      "bf04177d11e71eba92e37978a9a57078caca44459061e8d2aa92b12857e77128"
+    ]
+  },
+  "archive": "{\"ct\":\"rd9AmW88e2yMj6M_pBkbpZGd72vUOlZH8wivZ-R040sdfDFY4Z3MCnxfMqTPU3BtkMN-zDbf7-NFHn5vQ2m4bzrK5nfNlmV3iPqg7_vthDhMVx7Rz-61kiDZI3Vf6DN2JLk30FPaYVaFciXLSqwIzQyiy5VHvO8JT-82jwcrfNqhDlsX0kkbxc1AuzRBl53fxl6y42KEmCD9i6XN0yJcOpVY2BqcdQOqWzV5l0BAAoDM-9CP1V7y69iU3QYpv6uW\",\"device\":\"8b9cde912dfae9a58c2e6454e3aaf2c24d7f3a424bd8fcff6b362e7a2073a68d\",\"enc\":\"BsNyUkENs5kU9vtzZIIK2gTR1GxB2yL8SzIFL3jUwzo\",\"epoch\":2,\"sig\":\"I_vUZ0YYkMLEFPOUkv6E7EjQAjL5_HGwogzjecoZCrD0whXcBiiwzYmAo_caNiEa34OtM78eWJcfLjoLWXKqCA\",\"userId\":\"649c82ea95607ce191aca3874a87d18ba817338388ce2a0bf19022d0f60c43e3\",\"v\":1}",
+  "archiveKeys": [
+    {
+      "scope": "personal",
+      "epoch": 0,
+      "key": "aa775068e321ae0cf9b7dbe80021d1cba7fc05a77a56852f5d5044702047d436"
+    },
+    {
+      "scope": "personal",
+      "epoch": 2,
+      "key": "7e94d6524033fb802efb6042a530933d1322d014f45cf31fd7caa9bbb7183849"
+    }
+  ],
+  "eventCount": 8
+}

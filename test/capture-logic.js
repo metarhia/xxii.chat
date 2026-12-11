@@ -39,20 +39,12 @@ test('solo camera bubble sits inside the screen', async () => {
   assert.equal(screen.label, '');
 });
 
-test('solo camera only shows the camera without its name', async () => {
+test('solo camera and screen show one picture without a name', async () => {
   const tiles = await load();
-  const picture = tiles('camera');
-  assert.deepEqual(
-    picture.map(({ id, label }) => [id, label]),
-    [['local/camera', '']],
-  );
-});
-
-test('solo screen only shows the screen without its name', async () => {
-  const tiles = await load();
-  const picture = tiles('screen');
-  assert.deepEqual(
-    picture.map(({ id, label }) => [id, label]),
-    [['local/screen', '']],
-  );
+  for (const name of ['camera', 'screen']) {
+    assert.deepEqual(
+      tiles(name).map(({ id, label }) => [id, label]),
+      [[`local/${name}`, '']],
+    );
+  }
 });

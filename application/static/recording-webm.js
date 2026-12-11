@@ -1,3 +1,5 @@
+import { concat } from './canonical.js';
+
 const EBML_HEADER = 0x1a45dfa3;
 const SEGMENT = 0x18538067;
 const INFO = 0x1549a966;
@@ -117,14 +119,14 @@ const spliced = (head, info, content) => {
   const sizeBytes = encodeSize(content.length + DURATION_ELEMENT.length);
   const before = head.subarray(0, info.at);
   const after = head.subarray(info.end);
-  const parts = [before, idBytes, sizeBytes, content, DURATION_ELEMENT, after];
-  const total = parts.reduce((sum, part) => sum + part.length, 0);
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const part of parts) {
-    bytes.set(part, at);
-    at += part.length;
-  }
+  const bytes = concat(
+    before,
+    idBytes,
+    sizeBytes,
+    content,
+    DURATION_ELEMENT,
+    after,
+  );
   const lead = info.at + idBytes.length + sizeBytes.length;
   const offset = lead + content.length + DURATION_ELEMENT.length - FLOAT_BYTES;
   return { bytes, offset };
@@ -178,79 +180,7 @@ const storedElementAt = (read, at, limit) => {
   return { id, start, end };
 };
 
-const storedUnsignedOf = (read, start, end) => {
-  const size = end - start;
-  if (size < 1 || size > MAX_VINT) return null;
-  const bytes = read(start, size);
-  if (bytes.length !== size) return null;
-  const value = unsignedOf(bytes, { start: 0, end: size });
-  return Number.isSafeInteger(value) ? value : null;
-};
-
-const scanMaster = (read, master, limit, visit) => {
-  const isUnknown = master.end < 0;
-  const end = isUnknown ? limit : Math.min(master.end, limit);
-  let at = master.start;
-  while (at < end) {
-    const child = storedElementAt(read, at, end);
-    if (!child) break;
-    if (isUnknown && SEGMENT_CHILDREN.has(child.id)) return at;
-    if (child.end < 0 || child.end > end) break;
-    if (visit(child) && !isUnknown) break;
-    at = child.end;
-  }
-  return end;
-};
-
-const webmDurationOf = (read, size) => {
-  const header = storedElementAt(read, 0, size);
-  if (header?.id !== EBML_HEADER || header.end < 0 || header.end >= size) {
-    return null;
-  }
-  const segment = storedElementAt(read, header.end, size);
-  if (segment?.id !== SEGMENT) return null;
-  const end = segment.end < 0 ? size : Math.min(segment.end, size);
-  let scale = DEFAULT_SCALE;
-  let offset = undefined;
-  let timecode = undefined;
-  let at = segment.start;
-  const readInfo = ({ id, start, end }) => {
-    if (id === TIMECODE_SCALE) {
-      const value = storedUnsignedOf(read, start, end);
-      if (value > 0) scale = value;
-    }
-    if (id === DURATION && end - start === FLOAT_BYTES) offset = start;
-  };
-  const readTimecode = ({ id, start, end }) => {
-    if (id !== TIMECODE) return false;
-    const value = storedUnsignedOf(read, start, end);
-    if (value === null) return false;
-    timecode = value;
-    return true;
-  };
-  while (at < end) {
-    const element = storedElementAt(read, at, end);
-    if (!element) break;
-    if (element.id === INFO) {
-      at = scanMaster(read, element, end, readInfo);
-    } else if (element.id === CLUSTER) {
-      at = scanMaster(read, element, end, readTimecode);
-    } else if (element.end >= 0) {
-      at = element.end;
-    } else {
-      break;
-    }
-  }
-  const duration =
-    timecode === undefined
-      ? undefined
-      : (timecode * scale) / NANOSECONDS_PER_MS;
-  const slot = offset === undefined ? null : { offset, scale };
-  return { duration, slot };
-};
-
 export { encodeSize, durationSlotOf, durationBytesOf };
-export { webmDurationOf };
 export { EBML_HEADER, SEGMENT, INFO, CLUSTER, TRACKS, TIMECODE };
 export { SEGMENT_CHILDREN, storedElementAt, childrenOf, unsignedOf };
 export { scaleOf, readSize };

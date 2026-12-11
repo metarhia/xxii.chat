@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { createButton } from './record-panel.js';
 import { emit } from './view.js';
 
@@ -34,7 +35,7 @@ const register = () => {
         for (const node of this.children) {
           if (node.dataset.endpoint === item.endpoint) toast = node;
         }
-        const nick = item.nick || 'someone';
+        const nick = userName(item.nick) || 'someone';
         const text = `${nick} wants to join`;
         if (!toast) {
           this.append(this.#toast(item, text));

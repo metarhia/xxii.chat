@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
+const { fixture: capture } = require('./recording-edit-fixture.js');
 
 const {
   ORIGIN,
@@ -19,16 +20,12 @@ const MENU = '.call-bar-menu';
 const PANEL = '[data-panel="capture"].panel-body';
 
 const fixture = `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings', {
-    create: true,
-  });
-  const write = async (dir, name, contents) => {
-    const handle = await dir.getFileHandle(name, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(contents);
-    await writable.close();
-  };
+  const { RecordingWriter } = await import('/recorder.js');
+  const { titleOf } = await import('/recording-files.js');
+  const capture = ${capture.toString()};
+  const mime = 'video/webm;codecs=vp8';
+  const program = await capture(mime, true);
+  const writer = new RecordingWriter();
   const canvas = document.createElement('canvas');
   canvas.width = 320;
   canvas.height = 180;
@@ -39,34 +36,30 @@ const fixture = `
     canvas.toBlob(resolve, 'image/jpeg');
   });
   const variants = [
-    ['first', 'done', 'Team sync', '!general', 754000, 48200000],
+    ['first', 'done', 'Team sync', '!general', 754000],
     ['second', 'done', 'Interview with a long recording title', '@sam',
-      3725000, 910000000],
-    ['third', 'interrupted', '', '!design', 61000, 3100000],
-    ['fourth', 'done', null, '!design', 5400000, 1500000000],
+      3725000],
+    ['third', 'interrupted', '', '!design', 61000],
+    ['fourth', 'done', null, '!design', 5400000],
   ];
   let day = 20;
-  const { titleOf } = await import('/recording-files.js');
-  for (const [id, state, name, chat, duration, size] of variants) {
-    const dir = await recordings.getDirectoryHandle(id, { create: true });
+  const entries = [];
+  for (const [id, state, name, chat, duration] of variants) {
     const year = new Date().getFullYear() - 1;
     const started = new Date(year, 10, day--, 14, 5).getTime();
     const title = name ?? titleOf(chat, started);
-    const meta = {
-      state, title, chatName: chat, started, duration, size,
-      extension: 'webm',
-    };
-    if (id === 'fourth') {
-      meta.folder = 'picked';
-      meta.segments = [1, 2, 3].map((n) => ({
-        name: 'part 0' + n + '.webm', size: 1000, duration: 1000,
-      }));
-    }
-    await write(dir, 'meta.json', JSON.stringify(meta));
-    await write(dir, 'program.webm', Uint8Array.of(1, 2, 3));
-    if (id !== 'third') await write(dir, 'poster.jpg', poster);
+    await writer.open(id, {
+      title, chatName: chat, started, extension: 'webm', mime, imported: true,
+    });
+    await writer.write(id, program, duration);
+    if (id !== 'third') await writer.poster(id, poster);
+    const entry = state === 'interrupted'
+      ? await writer.abort(id, duration)
+      : await writer.close(id, duration);
+    entries.push([entry.id, entry.state, entry.size]);
   }
-  return true;
+  writer.stop();
+  return { entries, size: program.size };
 `;
 
 const YEAR = new Date().getFullYear() - 1;
@@ -94,6 +87,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       'Target.attachToTarget',
       attach,
     );
+    await browser.request('Runtime.enable', {}, sessionId);
+    await browser.request('Page.enable', {}, sessionId);
     await browser.request('Page.bringToFront', {}, sessionId);
     const size = phone
       ? { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
@@ -103,13 +98,15 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       size,
       sessionId,
     );
-    const init = { source: 'localStorage.setItem("xxii:nick", "alex");' };
+    const init = { source: 'globalThis.__xxiiTestNick = "alex";' };
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',
       init,
       sessionId,
     );
     await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
+    await harness.waitHref(browser, sessionId, ORIGIN);
+    await harness.untilLoaded(browser, sessionId);
     await harness.wait(browser, sessionId, READY, 30000);
     return sessionId;
   };
@@ -135,7 +132,15 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
 
   const first = await open();
   await run(first, `app.selectChat('general'); return true;`);
-  await run(first, fixture);
+  const { entries, size } = await run(first, fixture);
+  assert.ok(size > 1024 && size < 1024 ** 2);
+  assert.deepEqual(entries, [
+    ['first', 'done', size],
+    ['second', 'done', size],
+    ['third', 'interrupted', size],
+    ['fourth', 'done', size],
+  ]);
+  const sizeLabel = `${Math.round(size / 1024)} KB`;
 
   await t.test('the screen reconnects with stable controls', async () => {
     const result = await run(
@@ -173,14 +178,15 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     });
   });
 
-  await t.test('the profile row button opens the screen', async () => {
+  await t.test('the collections entry opens the screen', async () => {
     assert.equal(await run(first, visible('#recordings-view')), false);
     await click(first, '#recordings-btn');
     await wait(
       first,
       `return app.recordingsView.isOpen &&
       app.app.dataset.view === 'recordings' &&
-      document.querySelectorAll('${ROW}').length >= 4;`,
+      document.querySelectorAll('${ROW}').length >= 4 &&
+      document.querySelector('${ROW} img')?.naturalWidth > 0;`,
     );
     assert.equal(await run(first, visible('#recordings-view')), true);
     assert.equal(await run(first, visible('#chat-view')), false);
@@ -239,7 +245,6 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
           topLeft: state.hidden || (box.left - poster.left < 12 &&
             box.top - poster.top < 12),
           tip: state.title,
-          folder: !row.querySelector('.recording-folder').hidden,
           note: row.querySelector('.recording-note'),
           select: row.querySelector('select'),
           text: row.textContent,
@@ -248,16 +253,21 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       );
       const byId = Object.fromEntries(cards.map((card) => [card.id, card]));
       assert.equal(byId.first.title, 'Team sync');
-      assert.equal(byId.first.meta, `!general · Nov 20 ${YEAR} · 46.0 MB`);
+      assert.equal(byId.first.meta, `!general · Nov 20 ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.first.duration, '12:34');
       assert.equal(byId.second.title, 'Interview with a long recording title');
-      assert.equal(byId.second.meta, `@sam · Nov 19 ${YEAR} · 867.8 MB`);
+      assert.equal(byId.second.meta, `@sam · Nov 19 ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.second.duration, '1:02:05');
       assert.equal(byId.third.title, '!design');
-      assert.equal(byId.third.meta, `Nov 18 ${YEAR} · 3.0 MB`);
+      assert.equal(byId.third.meta, `Nov 18 ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.fourth.title, '!design');
-      assert.equal(byId.fourth.meta, `Nov 17 ${YEAR} · 1.4 GB`);
-      assert.equal(byId.fourth.folder, true);
+      assert.equal(byId.fourth.meta, `Nov 17 ${YEAR} · ${sizeLabel}`);
+      const largeSize = await run(
+        first,
+        `const { sizeText } = await import('/recording-files.js');
+        return [sizeText(48200000), sizeText(1500000000)];`,
+      );
+      assert.deepEqual(largeSize, ['46.0 MB', '1.4 GB']);
       for (const card of cards) {
         assert.equal(card.bottomRight, true, card.id);
         assert.equal(card.topLeft, true, card.id);
@@ -334,66 +344,6 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     },
   );
 
-  await t.test(
-    'the menu lists parts and a radio switches the part',
-    async () => {
-      const row = `${ROW}[data-id=fourth]`;
-      await click(first, `${row} .recording-more`);
-      await wait(
-        first,
-        `return !!document.querySelector('.recording-menu .menu-item');`,
-      );
-      assert.deepEqual(await run(first, MENU_LABELS), [
-        'Play',
-        'Edit',
-        'Share video',
-        'Publish to chat or feed…',
-        'Properties',
-        'Attach to chat',
-        'Download',
-        'Save as…',
-        'Rename',
-        'Delete',
-        'Part 1',
-        'Part 2',
-        'Part 3',
-      ]);
-      const radios = `Array.from(document.querySelectorAll(
-      '.recording-menu [role=menuitemradio]'))`;
-      assert.deepEqual(
-        await run(
-          first,
-          `return ${radios}.map((item) => item.getAttribute('aria-checked'));`,
-        ),
-        ['true', 'false', 'false'],
-      );
-      await run(first, `${radios}[2].click(); return true;`);
-      await wait(first, `return app.recordings.parts.get('fourth') === 2;`);
-      assert.equal(
-        await run(
-          first,
-          `const cards = app.recordings.cards;
-        const entry = cards.get(document.querySelector('${row}')).entry;
-        return app.recordings.partOf(entry).name;`,
-        ),
-        'part 03.webm',
-      );
-      await click(first, `${row} .recording-more`);
-      await wait(
-        first,
-        `return !!document.querySelector('.recording-menu .menu-item');`,
-      );
-      assert.deepEqual(
-        await run(
-          first,
-          `return ${radios}.map((item) => item.getAttribute('aria-checked'));`,
-        ),
-        ['false', 'false', 'true'],
-      );
-      await press(first, 'Escape');
-    },
-  );
-
   await t.test('a poster click or Enter plays the recording', async () => {
     const real = async (selector, type) => {
       const point = await run(
@@ -430,7 +380,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       first,
       `return app.recordings.selected === 'first' &&
       new URL(app.recordings.player.src).pathname ===
-      '/recordings/first/program.webm';`,
+      '/recordings/first/program.webm' &&
+      app.recordings.player.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;`,
     );
     await run(
       first,
@@ -451,6 +402,77 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     }
     await wait(first, `return app.recordings.selected === 'second';`);
     await run(first, `app.recordings.stopPlayback(); return true;`);
+  });
+
+  await t.test('arrows and modifiers select videos in the grid', async () => {
+    const selected = await run(
+      first,
+      `const rows = [...document.querySelectorAll('${ROW}')];
+      const pick = (index, options = {}, target = '.recording-title') =>
+        rows[index].querySelector(target).dispatchEvent(new MouseEvent(
+          'click', { bubbles: true, cancelable: true, ...options },
+        ));
+      const key = (key, options = {}) => document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true,
+          cancelable: true, ...options }),
+      );
+      const marked = () => rows
+        .filter((row) => row.classList.contains('linked'))
+        .map((row) => row.dataset.id);
+      pick(0);
+      key('ArrowDown');
+      const down = marked();
+      key('ArrowUp');
+      const up = marked();
+      key('ArrowRight');
+      const right = marked();
+      key('ArrowLeft');
+      key('ArrowRight', { shiftKey: true });
+      const extended = marked();
+      key('ArrowLeft', { shiftKey: true });
+      const shrunk = marked();
+      key('ArrowRight', { ctrlKey: true });
+      const focused = document.activeElement.dataset.id;
+      const beforeToggle = marked();
+      key(' ', { ctrlKey: true });
+      const keyboardToggle = marked();
+      const [selected, current, ordinary] = rows.slice(0, 3)
+        .map((row) => getComputedStyle(row));
+      const backgrounds = [selected, current, ordinary]
+        .map((style) => style.backgroundColor);
+      const separateBackgrounds = new Set(backgrounds).size === 3;
+      const noOutline = current.outlineStyle === 'none' &&
+        current.boxShadow === 'none' && current.borderWidth === '0px';
+      pick(3, { ctrlKey: true }, '.recording-poster-play');
+      const toggled = marked();
+      pick(2, { shiftKey: true });
+      const ranged = marked();
+      const playerHidden = !app.recordings.player.checkVisibility();
+      key('a', { ctrlKey: true });
+      const all = marked();
+      key('Escape');
+      return { down, up, right, extended, shrunk, focused, beforeToggle,
+        keyboardToggle, toggled, ranged, all, playerHidden, cleared: marked(),
+        separateBackgrounds, noOutline };
+      `,
+    );
+    assert.deepEqual(selected, {
+      down: ['fourth'],
+      up: ['first'],
+      right: ['second'],
+      extended: ['first', 'second'],
+      shrunk: ['first'],
+      focused: 'second',
+      beforeToggle: ['first'],
+      keyboardToggle: ['first', 'second'],
+      toggled: ['first', 'second', 'fourth'],
+      ranged: ['third', 'fourth'],
+      all: ['first', 'second', 'third', 'fourth'],
+      playerHidden: true,
+      cleared: [],
+      separateBackgrounds: true,
+      noOutline: true,
+    });
   });
 
   await t.test(
@@ -606,13 +628,12 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     await wait(first, isClosed);
   });
 
-  await t.test('a solo capture colors the profile row button', async () => {
+  await t.test('a solo capture colors the collections entry', async () => {
     const button = `document.getElementById('recordings-btn')
       .classList.contains('recording')`;
     const color = `return ${button};`;
     assert.equal(await run(first, color), false);
     await run(first, `app.openCapture(''); return true;`);
-    await click(first, `${PANEL} [data-source="mic"]`);
     await wait(
       first,
       `return app.capture.media.micTrack?.readyState === 'live';`,
@@ -656,7 +677,6 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
 
   await t.test('on a phone Back closes the screen', async () => {
     const phone = await open(true);
-    await run(phone, fixture);
     await click(phone, '#menu-btn');
     await wait(phone, `return app.layers.includes('sidebar');`);
     await click(phone, '#recordings-btn');
@@ -717,6 +737,80 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       phone,
       `return !app.recordingsView.isOpen &&
       app.layers.length === 0;`,
+    );
+  });
+
+  await t.test('the selected group can be attached or deleted', async () => {
+    await browser.request('Page.bringToFront', {}, first);
+    const openLibrary = async () => {
+      await click(first, '#recordings-btn');
+      await wait(
+        first,
+        `return !!document.querySelector(
+        '${ROW}[data-id=second]');`,
+      );
+    };
+    const selectGroup = () =>
+      run(
+        first,
+        `
+      const title = (id) => document.querySelector(
+        '${ROW}[data-id=' + id + '] .recording-title');
+      title('first').click();
+      title('second').dispatchEvent(new MouseEvent('click', {
+        ctrlKey: true, bubbles: true, cancelable: true,
+      }));
+      return app.recordings.view.selection;
+    `,
+      );
+    await openLibrary();
+    assert.deepEqual(await selectGroup(), ['first', 'second']);
+    await run(first, 'await app.recordings.refresh();');
+    assert.equal(
+      await run(
+        first,
+        `return document.querySelector(
+        '.recordings-selection-summary').textContent;`,
+      ),
+      `2 selected · ${Math.round((size * 2) / 1024)} KB`,
+    );
+    await click(first, '.settings-header [data-selection="attach"]');
+    await wait(
+      first,
+      `
+      return !app.recordingsView.isOpen && app.pendingOf(app.chat).length === 2;
+    `,
+    );
+    assert.deepEqual(
+      await run(
+        first,
+        'return app.pendingOf(app.chat).map(({ name }) => name);',
+      ),
+      ['Team sync.webm', 'Interview with a long recording title.webm'],
+    );
+    await openLibrary();
+    await selectGroup();
+    await click(first, '.settings-header [data-selection="delete"]');
+    await wait(
+      first,
+      `return document.querySelector('.confirm-title')
+      ?.textContent.includes('2 selected recordings');`,
+    );
+    await click(first, '.confirm-cancel');
+    await wait(first, 'return !app.recordings.isChanging;');
+    assert.deepEqual(
+      await run(first, 'return app.recordings.view.selection;'),
+      ['first', 'second'],
+    );
+    await click(first, '.settings-header [data-selection="delete"]');
+    await wait(first, visible('.confirm-action'));
+    await click(first, '.confirm-action');
+    await wait(
+      first,
+      `return !app.recordings.isChanging &&
+      !document.querySelector('${ROW}[data-id=first]') &&
+      !document.querySelector('${ROW}[data-id=second]') &&
+      !!document.querySelector('${ROW}[data-id=third]');`,
     );
   });
 

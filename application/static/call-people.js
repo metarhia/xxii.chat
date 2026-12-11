@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { createButton } from './record-panel.js';
 import { createSideBar, createSideBody } from './call-side.js';
 import { rosterOf } from './call-hands.js';
@@ -102,7 +103,7 @@ const register = () => {
         row.className = 'lobby-row';
         row.dataset.endpoint = item.endpoint;
         const name = this.ownerDocument.createElement('span');
-        name.textContent = item.nick || 'someone';
+        name.textContent = userName(item.nick) || 'someone';
         row.append(
           name,
           createButton('admit', 'admit'),
@@ -145,7 +146,7 @@ const register = () => {
       const item = doc.createElement('li');
       item.dataset.endpoint = person.endpoint;
       const name = doc.createElement('span');
-      name.textContent = person.nick || person.endpoint;
+      name.textContent = userName(person.nick) || person.endpoint;
       item.append(name);
       const order = view.hands.get(person.endpoint);
       if (order) {

@@ -1,30 +1,28 @@
 import { EDIT_PREFIX, createMeta, spaceOf } from './recording-files.js';
-import { META_FILE, readMeta, recordingsOf } from './recording-files.js';
-import { programFileOf } from './recording-files.js';
+import { recordingApi } from './recording-client.js';
+import { programFileOf, recordingUrlOf } from './recording-files.js';
 import { RecordingWriter } from './recorder.js';
-import { renderEdit } from './recording-edit-render.js';
+import { renderEdit, posterOf } from './recording-edit-render.js';
+import { codecEdit, canRetry } from './recording-edit-codec.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { segmentsOf } from './recording-edit-logic.js';
+import { prepareWaveform } from './video-edit-silence.js';
 
-const isPublished = async (id) => {
+const publishedEdit = async (id) => {
   try {
-    const recordings = await recordingsOf(navigator.storage);
-    const directory = await recordings.getDirectoryHandle(id);
-    const file = await directory.getFileHandle(META_FILE);
-    return (await readMeta(file)).state === 'done';
+    const entry = await recordingApi().meta({ recording: id });
+    return entry?.state === 'done' ? entry : null;
   } catch {
-    return false;
+    return null;
   }
 };
 
 const verifyEdit = async (id, config) => {
   const { format, parts, timeline, signal, options } = config;
-  const recordings = await recordingsOf(navigator.storage);
-  const directory = await recordings.getDirectoryHandle(id);
   const name = programFileOf(format.extension);
-  const handle = await directory.getFileHandle(name);
+  const url = `${recordingUrlOf(id, name)}?preview=1`;
   const video = document.createElement('video');
-  const player = new PartPlayer(video, () => handle.getFile());
+  const player = new PartPlayer(video, () => url);
   try {
     const audioOnly = options?.output === 'audio';
     const output = await readPart(player, { index: 0 }, signal, audioOnly);
@@ -36,17 +34,46 @@ const verifyEdit = async (id, config) => {
     ) {
       throw new Error('The encoder did not preserve the audio in this edit.');
     }
-    return output.duration;
+    return output;
   } finally {
     player.clear();
   }
 };
 
-const saveEdit = async (options) => {
+const copyEdit = async (options, write) => {
+  const { parts, source, signal, remux, timeline, format, progress } = options;
+  const player = new PartPlayer(document.createElement('video'), source);
+  let poster;
+  try {
+    await player.seek(parts[0], timeline.kept[0].start, signal);
+    const canvas = document.createElement('canvas');
+    const factor = Math.min(1, 480 / Math.max(parts[0].width, parts[0].height));
+    canvas.width = Math.max(1, Math.round(parts[0].width * factor));
+    canvas.height = Math.max(1, Math.round(parts[0].height * factor));
+    canvas
+      .getContext('2d')
+      .drawImage(player.video, 0, 0, canvas.width, canvas.height);
+    poster = await posterOf(canvas);
+  } finally {
+    player.clear();
+  }
+  await remux.copy(write, progress);
+  return { poster, mime: format.mime };
+};
+
+const encodeEdit = async (options) => {
+  const encoded = options.codec === false ? null : await codecEdit(options);
+  return encoded ?? renderEdit(options);
+};
+
+const saveWith = async (options) => {
   const { title, entry, format, timeline, signal } = options;
   signal.throwIfAborted();
   const estimate = await navigator.storage.estimate?.();
-  if (spaceOf(estimate) === 'full') {
+  if (
+    spaceOf(estimate) === 'full' ||
+    options.remux?.size > estimate?.quota - estimate?.usage
+  ) {
     throw new Error('There is too little browser storage for an edited copy.');
   }
   signal.throwIfAborted();
@@ -66,24 +93,37 @@ const saveEdit = async (options) => {
   try {
     await writer.open(id, meta);
     const write = (chunk, duration) => writer.write(id, chunk, duration);
-    const { poster, mime } = await renderEdit({ ...options, write });
+    const { poster, mime } = options.remux
+      ? await copyEdit(options, write)
+      : await encodeEdit({ ...options, write });
     signal.throwIfAborted();
     if (poster) await writer.poster(id, await poster.arrayBuffer());
     await writer.finishEdit(id, timeline.duration);
-    const duration = await verifyEdit(id, options);
+    const { duration, audio } = await verifyEdit(id, options);
     signal.throwIfAborted();
     options.finalizing?.();
+    let finished;
     try {
-      await writer.close(id, duration, [], mime);
+      finished = await writer.close(id, duration, [], mime);
     } catch (error) {
-      const published = await isPublished(id);
-      if (!published) throw error;
+      finished = await publishedEdit(id);
+      if (!finished) throw error;
     }
     saved = true;
+    prepareWaveform(finished, audio && options.options?.output !== 'mute');
     return id;
   } finally {
     if (!saved) await writer.discardEdit(id).catch(() => {});
     writer.stop();
+  }
+};
+
+const saveEdit = async (options) => {
+  try {
+    return await saveWith(options);
+  } catch (error) {
+    if (options.signal.aborted || !canRetry(error)) throw error;
+    return saveWith({ ...options, codec: false });
   }
 };
 

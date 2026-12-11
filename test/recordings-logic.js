@@ -5,6 +5,26 @@ const assert = require('node:assert/strict');
 
 const load = () => import('../application/static/recordings.js');
 
+test('a recording is seeding from this tab or a published link', async () => {
+  const { seedingOf } = await load();
+  const shares = {
+    seeds: new Set(['local']),
+    published: new Set(['token']),
+    isSeeding(key) {
+      return this.seeds.has(key);
+    },
+    isPublished(url) {
+      return this.published.has(new URL(url).hash.slice(1));
+    },
+  };
+  const published = { url: 'https://xxii.chat/watch#token' };
+  assert.equal(seedingOf(shares, 'local', null), true);
+  assert.equal(seedingOf(shares, 'saved', published), true);
+  assert.equal(seedingOf(shares, 'saved', { url: 'https://x/#other' }), false);
+  assert.equal(seedingOf(shares, 'saved', null), false);
+  assert.equal(seedingOf(shares, 'saved', {}), false);
+});
+
 test('sorts newest first without changing the input', async () => {
   const { sortRecordings } = await load();
   const entries = [
@@ -35,7 +55,6 @@ test('lists recording details and labels', async () => {
     duration: 3661000,
     size: 1536 * 1024,
     state: 'done',
-    folder: '',
   };
   assert.deepEqual(labelsOf(meta, now), {
     title: 'Team notes',
@@ -47,9 +66,7 @@ test('lists recording details and labels', async () => {
     size: '1.5 MB',
     meta: '!team · Nov 19 · 1.5 MB',
     badge: '',
-    folder: '',
   });
-  assert.equal(labelsOf({ ...meta, folder: 'Movies' }, now).folder, 'Movies');
   const badges = [
     ['recording', 'recording'],
     ['paused', 'paused'],
@@ -110,7 +127,6 @@ test('formats partial metadata and storage estimates', async () => {
     size: 'Unknown size',
     meta: 'Unknown date · Unknown size',
     badge: '',
-    folder: '',
   });
   assert.equal(labelsOf({ title: 'Mine' }).meta.startsWith('No chat'), true);
   assert.equal(labelsOf({ duration: 0 }).duration, '00:00');
@@ -127,7 +143,7 @@ test('formats partial metadata and storage estimates', async () => {
     'Browser storage · 1 KB used',
   );
   assert.equal(
-    storageText({ usage: 2048, quota: 1024 }, 4096),
-    'Browser storage · 2 KB used · 0 B available of 1 KB · 4 KB on disk',
+    storageText({ usage: 2048, quota: 1024 }),
+    'Browser storage · 2 KB used · 0 B available of 1 KB',
   );
 });

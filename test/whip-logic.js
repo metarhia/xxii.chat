@@ -114,7 +114,6 @@ test('destinations: writing reports a blocked store', async () => {
   const saved = new Map();
   const storage = { setItem: (key, value) => saved.set(key, value) };
   assert.equal(writeDestinations([valid], storage), true);
-  assert.equal(STORAGE_KEY, 'xxii:destinations');
   assert.deepEqual(JSON.parse(saved.get(STORAGE_KEY)), [valid]);
   const full = {
     setItem: () => {
@@ -363,17 +362,15 @@ test('retries: a final relay error stops at once', async () => {
 const fakes = { connection: null };
 
 class FakeConnection {
-  constructor() {
+  constructor(iceGatheringState) {
     const getParameters = () => ({ encodings: [{}] });
     const sender = { getParameters, setParameters: async () => undefined };
-    const connection = {
-      iceGatheringState: 'complete',
+    const connection = Object.assign(new EventTarget(), {
+      iceGatheringState,
       connectionState: 'new',
       localDescription: null,
       remoteDescription: null,
       isClosed: false,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
       addTransceiver: () => ({ sender }),
       createOffer: async () => ({ type: 'offer', sdp: 'v=0 offer' }),
       setLocalDescription: async (description) => {
@@ -385,16 +382,20 @@ class FakeConnection {
       close: () => {
         connection.isClosed = true;
       },
-    };
+    });
     fakes.connection = connection;
     return connection;
   }
 }
 
-const withFakes = async (fetchFake, body) => {
+const withFakes = async (fetchFake, body, gathering = 'complete') => {
   const saved = { fetch: globalThis.fetch, rtc: globalThis.RTCPeerConnection };
   globalThis.fetch = fetchFake;
-  globalThis.RTCPeerConnection = FakeConnection;
+  globalThis.RTCPeerConnection = class extends FakeConnection {
+    constructor() {
+      super(gathering);
+    }
+  };
   try {
     await body();
   } finally {
@@ -452,6 +453,48 @@ test('relay: a rejected fetch moves the stream to the relay', async () => {
     assert.equal(fetches.length, 1);
     assert.equal(fakes.connection.isClosed, true);
   });
+});
+
+test('WHIP waits for ICE and retries stalled answers', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests = [];
+  const fetchFake = async (url, { method }) => {
+    requests.push(method);
+    if (method === 'DELETE') return new Response(null, { status: 200 });
+    const fields = { status: 201, headers: { Location: '/whip/run' } };
+    return new Response('v=0 answer', fields);
+  };
+  await withFakes(
+    fetchFake,
+    async () => {
+      const stream = await makeStream();
+      const starting = stream.start();
+      await new Promise((resolve) => setImmediate(resolve));
+      const { connection } = fakes;
+      const gathering = (state) => {
+        connection.iceGatheringState = state;
+        connection.dispatchEvent(new Event('icegatheringstatechange'));
+      };
+      t.mock.timers.tick(5000);
+      assert.deepEqual(requests, []);
+      gathering('gathering');
+      t.mock.timers.tick(3000);
+      assert.deepEqual(requests, []);
+      gathering('complete');
+      await starting;
+      assert.deepEqual(requests, ['POST']);
+      assert.deepEqual(connection.remoteDescription, {
+        type: 'answer',
+        sdp: 'v=0 answer',
+      });
+      assert.equal(stream.state, 'connecting');
+      t.mock.timers.tick(15000);
+      assert.equal(stream.state, 'retrying');
+      assert.deepEqual(requests, ['POST', 'DELETE']);
+      await stream.stop();
+    },
+    'new',
+  );
 });
 
 test('relay: a refusal fails the destination without retrying', async () => {

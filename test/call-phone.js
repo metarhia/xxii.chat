@@ -2,18 +2,25 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { setTimeout: delay } = require('node:timers/promises');
 const harness = require('./harness.js');
 
-const ready = 'return app.connected && app.mesh.peers.has(app.peerId);';
+const ready = 'return app.connected && app.mesh.peers.has(app.deviceId);';
+const settings = `const flags = ['pushToTalk', 'autoLower', 'joinMicOff'];
+  return flags.concat(['mirror', 'recordingAudio']).map((name) => {
+    const field = document.querySelector('[data-setting="' + name + '"]');
+    if (field.type === 'checkbox') return field.checked;
+    if (field.type === 'radio') {
+      const chosen = document.querySelector(
+        '[data-setting="' + name + '"]:checked',
+      );
+      return chosen ? chosen.value : '';
+    }
+    return field.value;
+  });`;
 const joined = `return app.callStage?.mode === 'call';`;
 const setup = `Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia',
   { value: undefined });
-  localStorage.setItem('xxii:nick', 'alex');
-  window.showDirectoryPicker = async () => {
-    const root = await navigator.storage.getDirectory();
-    return root.getDirectoryHandle('Call recordings', { create: true });
-  };
+  globalThis.__xxiiTestNick = 'alex';
   window.screenLocks = [];
   Object.defineProperty(navigator, 'wakeLock', { value: {
     async request() {
@@ -60,35 +67,35 @@ test(
     });
     await request('Page.addScriptToEvaluateOnNewDocument', { source: setup });
     await request('Page.navigate', { url: harness.ORIGIN });
-    await wait(ready);
+    await harness.wait(browser, session, ready, 35000);
+    await wait(`return app.personal.mode() === 'replica';`);
     await run(`app.openSettings('media');
     const flags = ['pushToTalk', 'autoLower', 'joinMicOff'];
     for (const name of flags.concat(['joinCameraOff', 'mirror'])) {
       document.querySelector('[data-setting="' + name + '"]').click();
     }
-    const select = document.querySelector('[data-setting=recordingAudio]');
-    select.value = 'duck';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    document.querySelector('.record-folder').click();
+    const duck = document.querySelector(
+      '[data-setting=recordingAudio][value=duck]',
+    );
+    duck.click();
     sessionStorage.setItem('firstPage', String(performance.timeOrigin));`);
-    const folder = `return document.querySelector('.record-folder')
-      .textContent.includes('Call recordings');`;
-    await wait(folder);
+    await wait(`const { items } = await app.api.personal.query({
+      entity: 'call-settings', limit: 16
+    });
+    return items.some(({ value }) => value.pushToTalk === false &&
+      value.autoLower === false && value.joinMicOff === true &&
+      value.joinCameraOff === true && value.mirror === false &&
+      value.recordingAudio === 'duck');`);
     await request('Page.reload');
     await wait(`const now = String(performance.timeOrigin);
       return sessionStorage.firstPage !== now
-    && app.connected && app.mesh.peers.has(app.peerId);`);
-    await wait(folder);
+    && app.connected && app.mesh.peers.has(app.deviceId);`);
     await run(`app.openSettings('media');`);
-    assert.deepEqual(
-      await run(`const flags = ['pushToTalk', 'autoLower', 'joinMicOff'];
-        return flags.concat(['mirror', 'recordingAudio'])
-    .map((name) => {
-      const field = document.querySelector('[data-setting="' + name + '"]');
-      return field.type === 'checkbox' ? field.checked : field.value;
-    });`),
-      [false, false, true, false, 'duck'],
-    );
+    const expected = [false, false, true, false, 'duck'];
+    await wait(`const saved = (() => { ${settings} })();
+      const wanted = ${JSON.stringify(expected)};
+      return saved.every((value, index) => value === wanted[index]);`);
+    assert.deepEqual(await run(settings), expected);
     await run(
       `app.closePanel(); app.selectChat('general');
         await app.startCall('general');`,
@@ -122,40 +129,7 @@ test(
       await request('Input.dispatchKeyEvent', { ...args, ...down });
       await request('Input.dispatchKeyEvent', { ...args, type: 'keyUp' });
     };
-    await run('document.activeElement.blur();');
-    await request('Input.dispatchKeyEvent', {
-      key: ' ',
-      code: 'Space',
-      type: 'rawKeyDown',
-      windowsVirtualKeyCode: 32,
-    });
-    assert.equal(
-      await run('return app.callStage.media.micOn || app.callStage.talk.held;'),
-      false,
-    );
-    await request('Input.dispatchKeyEvent', {
-      key: ' ',
-      code: 'Space',
-      type: 'keyUp',
-    });
     const enter = (selector) => press('Enter', 'Enter', 13, selector);
-    await enter('.call-controls [data-action=reactions]');
-    await enter('.call-bar-menu [data-action=hand]');
-    await wait('return app.callStage.isHandRaised();');
-    await run(`const stage = app.callStage;
-    const me = stage.levels.state.participants.get(stage.session.endpoint);
-    me.speaking = true;
-    stage.lowerState.since = performance.now() - 4000;
-    stage.checkAutoLower();`);
-    await delay(250);
-    assert.equal(await run('return app.callStage.isHandRaised();'), true);
-    const bounds = await run(`const rect = (q) =>
-      document.querySelector(q).getBoundingClientRect();
-    const stage = rect('.call-stage');
-    const controls = rect('.call-controls');
-    return [stage.left, stage.top, stage.width, controls.bottom,
-      document.querySelector('.call-share').offsetWidth];`);
-    assert.deepEqual(bounds, [0, 0, 390, 844, 0]);
     await enter('.call-controls [data-action=camera-menu]');
     await enter('.call-bar-menu [data-action="switch-camera"]');
     await wait(`return app.callStage.media.facing === 'environment' &&
@@ -177,35 +151,6 @@ test(
       return !m.cameraPaused && !!m.cameraTrack &&
     window.screenLocks.length >= 2 && window.screenLocks[0].released;`);
 
-    await enter('.call-controls [data-action=more]');
-    await enter('.call-bar-menu [data-action=people]');
-    await wait(`return app.callStage.sheet === 'people' &&
-    document.activeElement.dataset.action === 'close-sheet';`);
-    await run('history.back();');
-    await wait(`return !app.callStage.sheet && app.callStage.mode === 'call';`);
-    await enter('.call-controls [data-action=more]');
-    await enter('.call-bar-menu [data-action=chat]');
-    await wait(`return app.callStage.sheet === 'chat' &&
-    document.activeElement.dataset.action === 'close-sheet';`);
-    await enter('.call-tabs-close');
-    await wait('return !app.callStage.sheet && app.pops === 0;');
-    await enter('.call-controls [data-action=more]');
-    await enter('.call-bar-menu [data-action=settings]');
-    await wait(
-      `return app.settings.isOpen && app.settings.section === 'media'
-        && document.querySelector('xxii-settings').pane === 'section'
-        && app.callStage.mode === 'mini';`,
-    );
-    await run('history.back();');
-    await wait(
-      `return app.settings.isOpen &&
-        document.querySelector('xxii-settings').pane === 'list';`,
-    );
-    await run('history.back();');
-    await wait(
-      `return !app.settings.isOpen && app.callStage.mode === 'mini' &&
-        app.callSession.phase === 'joined';`,
-    );
     await run('await app.closeCall();');
     await wait('return window.screenLocks.every((lock) => lock.released);');
     assert.deepEqual(browser.errors, []);

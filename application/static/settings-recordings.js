@@ -1,4 +1,3 @@
-import { canPickFolder } from './recording-folder.js';
 import {
   mountCallFields,
   callFieldChange,
@@ -28,21 +27,13 @@ const markup = `
 `;
 
 class SettingsRecordings extends globalThis.HTMLElement {
-  #folder = null;
-  #target = null;
-  #segment = null;
+  #isMounted = false;
 
   connectedCallback() {
-    if (!this.#folder) {
+    if (!this.#isMounted) {
       this.innerHTML = markup;
       mountCallFields(this, ['recording']);
-      this.#folder = this.querySelector('.record-folder');
-      this.#target = this.querySelector('[data-setting="recordingTarget"]');
-      this.#segment = this.querySelector('[data-setting="recordingSegment"]');
-      const unavailable = !canPickFolder();
-      this.#folder.hidden = unavailable;
-      this.#folder.closest('.row').hidden = unavailable;
-      this.#target.closest('.row').hidden = unavailable;
+      this.#isMounted = true;
     }
     this.addEventListener('change', this.#change);
     this.addEventListener('click', this.#click);
@@ -56,29 +47,13 @@ class SettingsRecordings extends globalThis.HTMLElement {
   #change = ({ target }) => callFieldChange(this, target);
 
   #click = ({ target }) => {
-    if (target.closest('.record-folder')) {
-      emit(this, 'xxii-recording-folder');
-    } else if (target.closest('#open-recordings')) {
+    if (target.closest('#open-recordings')) {
       emit(this, 'xxii-recordings-open');
     }
   };
 
-  get canPickFolder() {
-    return !this.#folder.hidden;
-  }
-
   set callSettings(settings) {
     syncFields(this, settings);
-    this.#segment.closest('.row, label').hidden =
-      this.#folder.hidden || settings.recordingTarget !== 'folder';
-  }
-
-  set folderBusy(value) {
-    this.#target.disabled = this.#folder.disabled = value;
-  }
-
-  set folderName(name) {
-    this.#folder.textContent = name ? `folder: ${name}` : 'choose folder';
   }
 }
 

@@ -28,11 +28,7 @@ const { startServer, stopServer } = harness;
 const LOOPBACK = '--allow-loopback-in-peer-connection';
 const FLAGS = MEDIA_FLAGS.concat([LOOPBACK]);
 const BLOCKED_PORTS = [0, 3478, 8000, 8001];
-const SPKI_LIST = 'BW+uQlcILU9mGlYBk2EcugKe9YmtEG0FvzJMJXedofc=';
-const SPKI_FLAG = '--ignore-certificate-errors-spki-list=' + SPKI_LIST;
-const METAICE = path.resolve(__dirname, '../../metaice/test/fixtures');
-const CERT_DIR = path.join(__dirname, '../application/cert/localhost');
-const ALPN_LOG = '/tmp/xxii-calls/a3-alpn.txt';
+const CERT_ROOT = path.join(__dirname, '../application/cert');
 const TRUST_MARKS = [
   'CERT_AUTHORITY_INVALID',
   'ERR_CERT_AUTHORITY_INVALID',
@@ -350,8 +346,8 @@ test(
     const right = await openPerson(t, browser);
     await waitFor(browser, left.sessionId, READY);
     await waitFor(browser, right.sessionId, READY);
-    const leftPeer = await run(left.sessionId, 'return app.peerId;');
-    const rightPeer = await run(right.sessionId, 'return app.peerId;');
+    const leftPeer = await run(left.sessionId, 'return app.deviceId;');
+    const rightPeer = await run(right.sessionId, 'return app.deviceId;');
     assert.notEqual(leftPeer, rightPeer);
     await prepare(browser, left.sessionId, port);
     await prepare(browser, right.sessionId, port);
@@ -402,19 +398,45 @@ const reserveFree = async (taken) => {
   throw new Error('No free TLS port');
 };
 
-const installFixture = async () => {
-  await fs.rm(CERT_DIR, REMOVE);
-  await fs.mkdir(CERT_DIR, { recursive: true });
-  const cert = path.join(METAICE, 'turn-cert.pem');
-  const key = path.join(METAICE, 'turn-key.pem');
-  await fs.copyFile(cert, path.join(CERT_DIR, 'cert.pem'));
-  await fs.copyFile(key, path.join(CERT_DIR, 'key.pem'));
-};
-
 const spkiOf = (raw) => {
   const x509 = new crypto.X509Certificate(raw);
   const der = x509.publicKey.export({ type: 'spki', format: 'der' });
   return crypto.createHash('sha256').update(der).digest('base64');
+};
+
+const installFixture = async (t) => {
+  const directory = await fs.mkdtemp(path.join(CERT_ROOT, 'zz-xxii-turn-'));
+  t.after(() => fs.rm(directory, REMOVE));
+  const args = [
+    'req',
+    '-x509',
+    '-newkey',
+    'rsa:2048',
+    '-sha256',
+    '-noenc',
+    '-days',
+    '1',
+    '-subj',
+    '/CN=localhost',
+    '-addext',
+    'subjectAltName=DNS:localhost,IP:127.0.0.1',
+    '-addext',
+    'basicConstraints=critical,CA:TRUE',
+    '-out',
+    'cert.pem',
+    '-keyout',
+    'key.pem',
+  ];
+  const options = { cwd: directory, encoding: 'utf8', timeout: 10000 };
+  const result = spawnSync('openssl', args, options);
+  if (result.status !== 0) {
+    if (result.error) throw result.error;
+    throw new Error(
+      result.stderr.trim() || 'OpenSSL certificate generation failed',
+    );
+  }
+  const cert = path.join(directory, 'cert.pem');
+  return { cert, spki: spkiOf(await fs.readFile(cert)) };
 };
 
 const presentedSpki = (port, servername) =>
@@ -452,22 +474,17 @@ const presentedSpki = (port, servername) =>
     socket.once('error', (error) => finish(error));
   });
 
-const assertFixture = async (port) => {
+const assertFixture = async (port, spki) => {
   const local = await presentedSpki(port, 'localhost');
   const loopback = await presentedSpki(port, '127.0.0.1');
-  assert.equal(local, SPKI_LIST);
-  assert.equal(loopback, SPKI_LIST);
+  assert.equal(local, spki);
+  assert.equal(loopback, spki);
 };
 
-const writeAlpn = async (server) => {
-  const text = server && server.xxiiLog ? server.xxiiLog() : '';
-  const lines = [];
-  for (const line of text.split('\n')) {
-    if (line.includes('alpn')) lines.push(line);
-  }
-  await fs.mkdir('/tmp/xxii-calls', { recursive: true });
-  const body = lines.length === 0 ? '' : `${lines.join('\n')}\n`;
-  await fs.writeFile(ALPN_LOG, body);
+const reportAlpn = (t, server) => {
+  const lines = server?.xxiiLog()?.split('\n') ?? [];
+  const alpn = lines.filter((line) => line.includes('alpn'));
+  if (alpn.length) t.diagnostic(alpn.join('\n'));
 };
 
 const runCertutil = (args) => {
@@ -477,14 +494,13 @@ const runCertutil = (args) => {
   throw new Error(detail || 'certutil failed');
 };
 
-const trustHome = async (t) => {
+const trustHome = async (t, cert) => {
   const home = await fs.mkdtemp(path.join('/tmp', 'xxii-nss-'));
   t.after(() => fs.rm(home, REMOVE));
   const db = path.join(home, '.pki', 'nssdb');
   await fs.mkdir(db, { recursive: true });
   const dir = `sql:${db}`;
   runCertutil(['-N', '--empty-password', '-d', dir]);
-  const cert = path.join(CERT_DIR, 'cert.pem');
   const add = ['-A', '-d', dir, '-n', 'turn', '-t', 'C,,', '-i', cert];
   runCertutil(add);
   return home;
@@ -505,8 +521,8 @@ const driveCall = async (t, browser, port, origin) => {
   const right = await openPerson(t, browser, origin);
   await waitFor(browser, left.sessionId, READY);
   await waitFor(browser, right.sessionId, READY);
-  const leftPeer = await run(left.sessionId, 'return app.peerId;');
-  const rightPeer = await run(right.sessionId, 'return app.peerId;');
+  const leftPeer = await run(left.sessionId, 'return app.deviceId;');
+  const rightPeer = await run(right.sessionId, 'return app.deviceId;');
   assert.notEqual(leftPeer, rightPeer);
   await prepare(browser, left.sessionId, port, true);
   await prepare(browser, right.sessionId, port, true);
@@ -526,8 +542,7 @@ test(
     const held = rememberEnv();
     t.after(() => assertEnv(held));
     let server = null;
-    t.after(() => writeAlpn(server));
-    t.after(() => fs.rm(CERT_DIR, REMOVE));
+    t.after(() => reportAlpn(t, server));
     const ice = await reservePort();
     assert.equal(BLOCKED_PORTS.includes(ice), false);
     const api = originPort();
@@ -536,16 +551,22 @@ test(
     requireFree(listing, api);
     requireFree(listing, ice);
     requireFree(listing, tlsPort);
-    await installFixture();
     const environment = environmentFor(ice);
     environment.XXII_TURN_TLS_PORT = `${tlsPort}`;
     const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-    t.after(() => fs.rm(dataPath, REMOVE));
+    t.after(async () => {
+      try {
+        if (server) await stopServer(server);
+      } finally {
+        await fs.rm(dataPath, REMOVE);
+      }
+    });
+    const { cert, spki } = await installFixture(t);
     server = await startServer(dataPath, environment);
-    t.after(() => stopServer(server));
     await waitForIce(ice);
-    await assertFixture(tlsPort);
-    const flags = FLAGS.concat([SPKI_FLAG, '--disable-ipv6']);
+    await assertFixture(tlsPort, spki);
+    const trust = '--ignore-certificate-errors-spki-list=' + spki;
+    const flags = FLAGS.concat([trust, '--disable-ipv6']);
     const origin = `http://localhost:${api}`;
     const browser = await launch(t, flags);
     try {
@@ -557,7 +578,7 @@ test(
         throw new Error(`${error.message}\n${stderr}`);
       }
       await browser.stopChrome();
-      const home = await trustHome(t);
+      const home = await trustHome(t, cert);
       const retry = await launch(t, flags, { HOME: home });
       try {
         await driveCall(t, retry, tlsPort, origin);

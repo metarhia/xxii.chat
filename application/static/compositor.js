@@ -1,5 +1,6 @@
+import { userName } from './names.js';
 import { REFERENCE_HEIGHT, flagOf, qualityOf, programOf } from './layout.js';
-import { drawArgsOf, selectSpeakers } from './layout.js';
+import { drawArgsOf, selectSpeakers, videoAspect } from './layout.js';
 import { onScreenOf, layoutProgram } from './layout.js';
 import { colorOf, initialsOf } from './avatar.js';
 import { idOf } from './members.js';
@@ -48,14 +49,14 @@ const nextSpeech = (previous, members, now) => {
   return next;
 };
 
-const cameraSource = (member, speech, includeMe) => {
+const cameraSource = (member, label, speech, includeMe) => {
   const heard = speech.get(member.endpoint);
   const isStaged = member.stage !== false && (!member.local || includeMe);
   return {
     id: idOf(member.endpoint, 'camera'),
     endpoint: member.endpoint,
     kind: 'camera',
-    nick: member.nick,
+    nick: label,
     hasVideo: member.camera !== null,
     level: member.level,
     spokeAt: heard?.spokeAt ?? 0,
@@ -66,11 +67,11 @@ const cameraSource = (member, speech, includeMe) => {
   };
 };
 
-const screenSource = (member) => ({
+const screenSource = (member, label) => ({
   id: idOf(member.endpoint, 'screen'),
   endpoint: member.endpoint,
   kind: 'screen',
-  nick: `${member.nick} · screen`,
+  nick: `${label} · screen`,
   hasVideo: true,
   level: 0,
   spokeAt: 0,
@@ -80,12 +81,20 @@ const screenSource = (member) => ({
   track: member.optOut ? null : member.screen,
 });
 
-const sourcesOf = (members, speech, options) => {
+const sourcesOf = (members, speech, options, videos) => {
   const includeMe = flagOf(options?.includeMe, true);
   const sources = [];
   for (const member of members) {
-    sources.push(cameraSource(member, speech, includeMe));
-    if (member.screen) sources.push(screenSource(member));
+    const label = member.label ?? userName(member.nick);
+    sources.push(cameraSource(member, label, speech, includeMe));
+    if (!member.screen) continue;
+    const screen = screenSource(member, label);
+    const entry = videos?.get(screen.id);
+    if (entry?.track === screen.track) {
+      screen.screenAspect = videoAspect(entry.video);
+      if (member.windowShare) screen.windowAspect = screen.screenAspect;
+    }
+    sources.push(screen);
   }
   return sources;
 };
@@ -99,6 +108,9 @@ const rectOf = (tile) => ({
 
 const isSameRect = (a, b) =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+const isCircle = (tile) =>
+  tile.width === tile.height && tile.radius === tile.width / 2;
 
 const easeOut = (progress) => 1 - (1 - progress) ** 3;
 
@@ -128,7 +140,9 @@ const moveTiles = (motion, tiles, now, isMoving) => {
     const tile = tiles[i];
     const entry = stepOf(motion.get(tile.id), tile, now, isMoving);
     next.set(tile.id, entry);
-    drawn[i] = { ...tile, ...rectAt(entry, now) };
+    const box = { ...tile, ...rectAt(entry, now) };
+    if (isCircle(tile)) box.radius = Math.min(box.width, box.height) / 2;
+    drawn[i] = box;
   }
   return { motion: next, drawn };
 };
@@ -172,6 +186,10 @@ const fontOf = (size, weight = 500) => `${weight} ${size}px ${FONT}`;
 
 const pathOf = (context, box, radius) => {
   context.beginPath();
+  if (radius > 0 && box.width === box.height && radius === box.width / 2) {
+    context.arc(box.x + radius, box.y + radius, radius, 0, Math.PI * 2);
+    return;
+  }
   if (typeof context.roundRect !== 'function') {
     context.rect(box.x, box.y, box.width, box.height);
     return;
@@ -192,6 +210,7 @@ const createVideo = (track) => {
 };
 
 const releaseVideo = (video) => {
+  video.onresize = null;
   video.pause();
   video.srcObject = null;
 };
@@ -255,13 +274,14 @@ const paintChip = (context, tile, scale, frame = null, nameOnly = false) => {
   }
   const brand = frame?.brand;
   context.font = brand ? brandFont(frame.font, size) : fontOf(size);
-  const text = fitText(context, tile.label, tile.width - 4 * pad);
+  const inset = isCircle(tile) ? tile.width * 0.16 : pad;
+  const text = fitText(context, tile.label, tile.width - 2 * (inset + pad));
   if (text === '') return;
   const box = {
-    x: tile.x + pad,
+    x: tile.x + inset,
     y: nameOnly
       ? tile.y + (tile.height - size - pad) / 2
-      : tile.y + tile.height - pad - (size + pad),
+      : tile.y + tile.height - inset - (size + pad),
     width: context.measureText(text).width + 2 * pad,
     height: size + pad,
   };
@@ -334,9 +354,9 @@ const paintTile = (context, tile, source, video, scale, frame) => {
   context.fillStyle = PANEL;
   context.fillRect(tile.x, tile.y, tile.width, tile.height);
   paintContent(context, tile, source, video, scale, frame);
-  context.restore();
   const hasChip = tile.label !== '' && tile.placeholder !== 'name';
   if (hasChip) paintChip(context, tile, scale, frame);
+  context.restore();
   if (tile.speaking) paintRing(context, tile, scale);
 };
 
@@ -588,11 +608,11 @@ class Compositor {
   #layout(members, raw, scene, clip, now, held) {
     const options = scene?.program ?? raw;
     const live = !scene || scene.type === 'live';
-    const sources = sourcesOf(members, this.#speech, options);
+    const sources = sourcesOf(members, this.#speech, options, this.#videos);
     const source = clipSource(clip);
     if (source) sources.unshift(source);
     const { width, height } = this;
-    const program = programOf({ ...options, width, height });
+    const program = { ...options, width, height };
     const staged = live
       ? sources
       : sources.filter(({ id }) => id === source?.id);
@@ -682,6 +702,7 @@ class Compositor {
       if (entry?.track === source.track) continue;
       if (entry) releaseVideo(entry.video);
       const video = createVideo(source.track);
+      if (source.kind === 'screen') video.onresize = () => this.#motion.clear();
       this.#videos.set(source.id, { track: source.track, video });
     }
     for (const id of this.#videos.keys()) {

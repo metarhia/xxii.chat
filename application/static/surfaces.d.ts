@@ -74,8 +74,11 @@ interface CallView extends HTMLElement {
   showReaction(endpoint: string, text: string): void;
   paintSpeaking(levelOf: (endpoint: string) => Speaking): void;
   paintStats(describe: (tile: CallTile) => StatsPaint | null): void;
-  place(result: { tiles: { id: string }[]; layout: string }, pin: string): void;
-  box(): { width: number; height: number };
+  place(
+    result: { tiles: { id: string }[]; layout: string; inset?: number },
+    pin: string,
+  ): void;
+  box(inset?: number): { width: number; height: number };
   watchSize(callback: () => void): boolean;
   unwatchSize(): void;
   enterFullscreen(
@@ -108,6 +111,7 @@ interface CameraPaint {
 }
 
 interface CallTile extends HTMLElement {
+  readonly videoAspect: number;
   readonly endpoint: string;
   readonly slot: string;
   initialize(endpoint: string, local: boolean, slot?: string): void;

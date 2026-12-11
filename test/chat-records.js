@@ -27,6 +27,62 @@ const replica = () => {
   return { assign, keys, get };
 };
 
+test('display names have one prefix flush against the name', async () => {
+  const { userName, channelName } =
+    await import('../application/static/names.js');
+  assert.equal(userName('  @ @Марія Лу  '), '@Марія Лу');
+  assert.equal(userName(''), '');
+  assert.equal(channelName({ entity: 'feed', name: '# News' }), '#News');
+  assert.equal(channelName({ entity: 'chat', name: '!! Design' }), '!Design');
+});
+
+test('hosted reloads keep chats and feeds visible', async () => {
+  const { ChatProjection } =
+    await import('../application/static/chat-projection.js');
+  const projection = new ChatProjection(assert.fail);
+  const rows = new Map();
+  const started = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
+  let onView;
+  let reloading = false;
+  const chat = {
+    flush: async () => true,
+    on: (name, listener) => {
+      onView = listener;
+    },
+    async query({ entity }) {
+      if (reloading && entity === 'chat') {
+        started.resolve();
+        await proceed.promise;
+      }
+      const items = [...rows.values()].filter((item) => item.entity === entity);
+      return { items, next: null };
+    },
+    async assign({ entity, target, fields }) {
+      const item = { id: target, entity, revision: target, value: fields };
+      rows.set(target, item);
+      return item;
+    },
+  };
+  await projection.bind({ load: async () => {}, api: { chat } });
+  await projection.assign('chat', 'new-chat', { name: 'New chat' });
+  await projection.assign('feed', 'new-feed', { name: 'New feed' });
+
+  reloading = true;
+  rows.delete('new-chat');
+  onView({ reload: true });
+  await started.promise;
+  try {
+    assert.equal(projection.get('new-chat')?.name, 'New chat');
+    assert.equal(projection.get('new-feed')?.name, 'New feed');
+  } finally {
+    proceed.resolve();
+    await projection.flush();
+  }
+  assert.equal(projection.get('new-chat'), null);
+  assert.equal(projection.get('new-feed')?.name, 'New feed');
+});
+
 test('validate accepts a call delta and rejects a bad peak', async () => {
   const { validate } = await load();
   const data = {

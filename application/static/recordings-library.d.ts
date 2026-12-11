@@ -5,8 +5,9 @@ interface RecordingDownload {
 interface RecordingItemModel {
   id: string;
   title: string;
+  size?: number;
   meta: string;
-  folder: string;
+  source: string;
   duration: string;
   showDuration: boolean;
   badge: string;
@@ -16,13 +17,13 @@ interface RecordingItemModel {
   canPlay: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  canAttach: boolean;
   download?: RecordingDownload;
 }
 
 interface RecordingAction {
   id: string;
-  action: 'play' | 'edit' | 'poster' | 'delete' | 'more' | 'download';
-  event: Event;
+  action: 'play' | 'edit' | 'poster' | 'delete' | 'more';
 }
 
 interface RecordingPoint {
@@ -42,7 +43,10 @@ interface RecordingsLibrary extends HTMLElement {
   readonly status: HTMLElement;
   readonly repairStatus: HTMLElement;
   readonly player: HTMLVideoElement;
+  readonly selection: string[];
   row(id: string): HTMLElement | null;
+  replaceItems(rows: HTMLElement[]): void;
+  select(ids: string[]): HTMLElement | null;
   createItem(model: RecordingItemModel): HTMLElement;
   paint(row: HTMLElement, model: RecordingItemModel): void;
   setDownload(row: HTMLElement, download?: RecordingDownload): void;
@@ -62,6 +66,7 @@ declare global {
     'xxii-recording-rename': CustomEvent<RecordingRename>;
     'xxii-recording-menu': CustomEvent<RecordingPoint>;
     'xxii-recording-hold': CustomEvent<RecordingPoint>;
+    'xxii-recordings-selection-action': CustomEvent<'attach' | 'delete'>;
   }
 }
 

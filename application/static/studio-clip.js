@@ -9,13 +9,13 @@ class StudioClip {
   #ended = null;
   #failed = null;
 
-  constructor(asset, mode, blob, ended, failed) {
+  constructor(asset, mode, ended, failed) {
     this.id = `clip/${asset.checksum}`;
     this.checksum = asset.checksum;
     this.name = asset.name;
     this.mode = mode;
     this.media = null;
-    this.#url = URL.createObjectURL(blob);
+    this.#url = asset.url;
     this.#ended = ended;
     this.#failed = failed;
   }
@@ -37,7 +37,6 @@ class StudioClip {
     const media = this.media;
     this.media = null;
     if (media) release(media);
-    URL.revokeObjectURL(this.#url);
     this.#url = '';
   }
 

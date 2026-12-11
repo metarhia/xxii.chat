@@ -118,7 +118,6 @@ const renderEdit = async (options) => {
   let recorder = null;
   let audio = null;
   let gain = null;
-  let stopped = null;
   let time = 0;
   let pending = 0;
   let written = 0;
@@ -129,7 +128,7 @@ const renderEdit = async (options) => {
   const queue = new ChunkQueue(
     async (chunk, duration) => {
       active.throwIfAborted();
-      const length = chunk.byteLength;
+      const length = chunk.size;
       written += length;
       if (encoding.maxBytes && written > encoding.maxBytes) {
         throw new Error(
@@ -194,7 +193,7 @@ const renderEdit = async (options) => {
       await recordSegment(segment, media, onTime, active);
     }
     onTime(timeline.duration);
-    stopped = new Promise((resolve) => {
+    const stopped = new Promise((resolve) => {
       recorder.addEventListener('stop', resolve, { once: true });
     });
     recorder.stop();

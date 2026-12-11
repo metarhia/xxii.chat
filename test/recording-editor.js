@@ -6,6 +6,7 @@ const harness = require('./harness.js');
 const {
   openTab,
   fixture,
+  loadRecording,
   inspect,
   toneDetector,
   assertMedia,
@@ -17,17 +18,8 @@ const control = (name) => `${dialog} [data-edit="${name}"]`;
 const q = JSON.stringify;
 
 const library = `
-  const root = await navigator.storage.getDirectory();
-  const options = { create: true };
-  const recordings = await root.getDirectoryHandle('recordings', options);
-  const write = async (directory, name, value) => {
-    const handle = await directory.getFileHandle(name, options);
-    const writable = await handle.createWritable();
-    await writable.write(value);
-    await writable.close();
-  };
-  const read = async (directory, name) =>
-    (await directory.getFileHandle(name)).getFile();
+  const { listRecordings } = await import('/recording-client.js');
+  const media = (${loadRecording});
   const digest = async (file) =>
     Array.from(new Uint8Array(
       await crypto.subtle.digest('SHA-256', await file.arrayBuffer()),
@@ -35,38 +27,35 @@ const library = `
 `;
 
 const keys = `
-  const names = [];
-  for await (const key of recordings.keys()) names.push(key);
-  return names.sort();
+  return (await listRecordings()).map(({ id }) => id).sort();
 `;
 
 const seed = `
   ${library}
-  const { formatOf } = await import('/recorder.js');
+  const { RecordingWriter, formatOf } = await import('/recorder.js');
   const format = formatOf((type) => MediaRecorder.isTypeSupported(type));
   const source = await (${fixture})(format.mime);
-  const directory = await recordings.getDirectoryHandle('original', options);
-  const name = 'program.' + format.extension;
+  const id = 'original';
   const metadata = {
-    state: 'done', id: 'original', title: 'Original', call: 'example',
+    title: 'Original', call: 'example', imported: true,
     chat: 'general', chatName: '!general', started: Date.now(),
-    duration: 4210, size: source.size, mime: format.mime,
-    extension: format.extension,
+    mime: format.mime, extension: format.extension,
   };
-  await write(directory, name, source);
-  await write(directory, 'meta.json', JSON.stringify(metadata));
-  window.original = metadata;
+  const writer = new RecordingWriter();
+  try {
+    await writer.open(id, metadata);
+    await writer.write(id, source, 4210);
+    window.original = await writer.close(id, 4210);
+  } finally {
+    writer.stop();
+  }
   return digest(source);
 `;
 
 const readOriginal = `
   ${library}
-  const directory = await recordings.getDirectoryHandle('original');
-  const name = 'program.' + original.extension;
-  return {
-    hash: await digest(await read(directory, name)),
-    meta: JSON.parse(await (await read(directory, 'meta.json')).text()),
-  };
+  const { file, meta } = await media('original');
+  return { hash: await digest(file), meta };
 `;
 
 const editItem = `
@@ -122,8 +111,10 @@ const input = (tab, selector, value, type) =>
   input.dispatchEvent(new Event(${q(type)}, { bubbles: true }));
 `);
 
-const cutField = (name) =>
-  `${dialog} .recording-edit-cuts li.selected [data-time="cut-${name}"]`;
+const cutField = (name) => {
+  const selected = '[data-cut="select"][aria-pressed="true"]';
+  return `${control('cuts')} li:has(${selected}) [data-time="cut-${name}"]`;
+};
 
 const time = (tab, name, value) => input(tab, cutField(name), value, 'change');
 
@@ -154,50 +145,25 @@ const waitStatus = (tab, text) =>
 `);
 
 const waitForCopy = async (tab) => {
-  await tab.wait(`return app.recordings.selected.startsWith('edited-') &&
-    !!document.querySelector('.recording-item.linked');`);
-  return tab.run('return app.recordings.selected;');
+  await tab.wait(`return !app.recordings.editor &&
+    app.recordings.view.selection[0]?.startsWith('edited-');`);
+  assert.equal(await tab.run('return app.recordings.selected;'), '');
+  return tab.run('return app.recordings.view.selection[0];');
 };
 
 const savedMedia = (id, silent = false) => `
   ${library}
-  const directory = await recordings.getDirectoryHandle(${q(id)});
-  const meta = JSON.parse(await (await read(directory, 'meta.json')).text());
-  const name = 'program.' + meta.extension;
-  const file = await read(directory, name);
-  const poster = await read(directory, 'poster.jpg');
-  const response = await fetch('/recordings/' + meta.id + '/' + name, {
+  const { meta, file } = await media(${q(id)});
+  const poster = await fetch(meta.posterUrl);
+  if (!poster.ok || poster.headers.get('Content-Type') !== 'image/jpeg') {
+    throw new Error('Recording poster is unavailable');
+  }
+  const response = await fetch('/recordings/' + meta.id + '/' + file.name, {
     headers: { Range: 'bytes=0-15' },
   });
   const result = await (${inspect})(file, ${silent}, ${toneDetector});
-  return { meta, result, size: file.size, poster: poster.size,
+  return { meta, result, size: file.size, poster: (await poster.blob()).size,
     range: response.status };
-`;
-
-const folderSeed = `
-  ${library}
-  const { folderHandle } = await import('/recording-folder.js');
-  const folder = await root.getDirectoryHandle('editor-parts', options);
-  const mime = 'video/webm;codecs=vp9';
-  const source = await (${fixture})(mime, true);
-  const segments = ['first.webm', 'second.webm'].map((name) => ({
-    name, size: source.size, duration: 1000,
-  }));
-  await write(folder, segments[0].name, source);
-  await folderHandle(folder, 'folder-editor');
-  const id = 'folder-editor';
-  const directory = await recordings.getDirectoryHandle(id, options);
-  const meta = {
-    state: 'interrupted', title: 'Two parts', chatName: '!general',
-    started: Date.now(), duration: 2000, size: source.size * 2,
-    extension: 'webm', mime, folder: folder.name, segments,
-  };
-  await write(directory, 'meta.json', JSON.stringify(meta));
-  FileSystemDirectoryHandle.prototype.queryPermission = async () => 'prompt';
-  FileSystemDirectoryHandle.prototype.requestPermission = async () =>
-    window.allowFolder ? 'granted' : 'denied';
-  window.folderSource = source;
-  return { hash: await digest(source), meta };
 `;
 
 const holdWaveform = `
@@ -354,6 +320,12 @@ test(
           return !editor.tool && editor.waveforms.has(editor.parts[0].key);
         `);
         await waitStatus(tab, 'No additional silent pauses');
+        assert.equal(
+          await tab.run(`
+            return app.recordings.editor.nodes['pause-controls'].hidden;
+          `),
+          true,
+        );
       },
     );
     await t.test(
@@ -363,12 +335,16 @@ test(
         try {
           const state = await tab.run(`
           const editor = app.recordings.editor;
-          const signal = editor.lifetime.signal;
-          const file = await editor.hooks.source(editor.parts[0], signal, true);
-          editor.addParts([{ file, key: crypto.randomUUID(), name: 'Copy' }]);
-          return [heldWaveform.controller.signal.aborted, editor.parts.length];
+          editor.nodes['add-recording'].click();
+          const picker = editor.nodes['insert-dialog'];
+          const width = picker.getBoundingClientRect().width;
+          const wide = picker.open && width >= Math.min(720, innerWidth - 32);
+          editor.nodes['insert-list'].querySelector('[data-id="original"]')
+            .click();
+          return [heldWaveform.controller.signal.aborted, editor.parts.length,
+            wide];
         `);
-          assert.deepEqual(state, [true, 1]);
+          assert.deepEqual(state, [true, 1, true]);
         } finally {
           await tab.run('waveformGate.resolve();');
         }
@@ -565,39 +541,93 @@ test(
             index: 1,
           },
         );
+        assert.deepEqual(
+          await tab.run(`
+            const editor = app.recordings.editor;
+            const { cutRows } = editor;
+            const first = [...cutRows[0].element.children];
+            const second = [...cutRows[1].element.children];
+            const press = (key) => document.activeElement.dispatchEvent(
+              new KeyboardEvent('keydown', { key, bubbles: true }),
+            );
+            first[1].focus();
+            press('ArrowRight');
+            const right = document.activeElement === first[2];
+            press('ArrowDown');
+            const down = document.activeElement === second[2];
+            press('ArrowRight');
+            const length = document.activeElement === second[3];
+            press('ArrowLeft');
+            press('ArrowUp');
+            const up = document.activeElement === first[2];
+            const selected = getComputedStyle(first[2]).backgroundColor;
+            const other = getComputedStyle(first[1]).backgroundColor;
+            const bounds = (cell) => cell.getBoundingClientRect();
+            const gaps = [
+              bounds(first[1]).left - bounds(first[0]).right,
+              bounds(second[0]).top - bounds(first[0]).bottom,
+            ];
+            return {
+              right, down, length, up,
+              highlighted: selected !== other,
+              heights: [...new Set(first.map((cell) => cell.offsetHeight))],
+              gaps,
+              label: first[0].textContent,
+              duration: first[3].textContent,
+            };
+          `),
+          {
+            right: true,
+            down: true,
+            length: true,
+            up: true,
+            highlighted: true,
+            heights: [28],
+            gaps: [2, 2],
+            label: '#1',
+            duration: '00:00.700',
+          },
+        );
         const cutCount = 32;
         await tab.run(`
           const add = document.querySelector(${q(control('new-cut'))});
           for (let i = 2; i < ${cutCount}; i++) add.click();
         `);
-        assert.equal(
+        assert.deepEqual(
           await tab.run(`
             const list = document.querySelector(${q(control('cuts'))});
             const start = list.querySelector('[data-time="cut-start"]');
             const end = list.querySelector('[data-time="cut-end"]');
             const remove = list.querySelector('[data-cut="remove"]');
-            const pause = document.querySelector('[data-edit="pause-minimum"]');
-            const silence = document.querySelector(${q(control('silence'))});
-            const [startHeading, endHeading] = list.previousElementSibling
-              .children;
-            return list.scrollHeight > list.clientHeight &&
-              list.clientHeight > 240 &&
-              list.scrollWidth === list.clientWidth &&
-              !list.querySelector('label') &&
-              start.getAttribute('aria-label') === 'Cut 1 start' &&
-              end.getAttribute('aria-label') === 'Cut 1 end' &&
-              start.getBoundingClientRect().left ===
-                startHeading.getBoundingClientRect().left &&
-              end.getBoundingClientRect().left ===
-                endHeading.getBoundingClientRect().left &&
-              start.getBoundingClientRect().bottom ===
-                end.getBoundingClientRect().bottom &&
-              end.getBoundingClientRect().right <=
-                remove.getBoundingClientRect().left &&
-              remove.offsetWidth === remove.offsetHeight &&
-              pause.offsetHeight === silence.offsetHeight;
+            const [startHeading, endHeading, lengthHeading] =
+              list.previousElementSibling.children;
+            const bounds = (cell) => cell.getBoundingClientRect();
+            return {
+              scrolls: list.scrollHeight > list.clientHeight,
+              roomForRows: list.clientHeight > 240,
+              fits: list.scrollWidth === list.clientWidth,
+              labels: [start, end].map((cell) =>
+                cell.getAttribute('aria-label')),
+              startAligned: bounds(start).left === bounds(startHeading).left,
+              endAligned: bounds(end).left === bounds(endHeading).left,
+              sameHeight: bounds(start).bottom === bounds(end).bottom,
+              removeFits: bounds(end).right <= bounds(remove).left,
+              squareRemove: remove.offsetWidth === remove.offsetHeight,
+              lengthHeading: lengthHeading.textContent,
+            };
           `),
-          true,
+          {
+            scrolls: true,
+            roomForRows: true,
+            fits: true,
+            labels: ['Cut 1 start', 'Cut 1 end'],
+            startAligned: true,
+            endAligned: true,
+            sameHeight: true,
+            removeFits: true,
+            squareRemove: true,
+            lengthHeading: 'Length',
+          },
         );
         await click(
           tab,
@@ -684,6 +714,29 @@ test(
     await t.test(
       'another tab cannot repair or publish an active save',
       async () => {
+        await tab.run(`
+          const { RecordingWriter } = await import('/recorder.js');
+          const prototype = RecordingWriter.prototype;
+          const nativeOpen = prototype.open;
+          const nativeWrite = prototype.write;
+          window.writeGate = Promise.withResolvers();
+          prototype.open = async function (id, meta) {
+            prototype.open = nativeOpen;
+            const result = await nativeOpen.call(this, id, meta);
+            window.pendingEdit = { id, extension: meta.extension };
+            return result;
+          };
+          prototype.write = async function (...args) {
+            prototype.write = nativeWrite;
+            await writeGate.promise;
+            return nativeWrite.apply(this, args);
+          };
+        `);
+        await tab.run(`
+          const mode = app.recordings.editor.nodes['cut-mode'];
+          mode.value = 'encode';
+          mode.dispatchEvent(new Event('change'));
+        `);
         await tab.run(holdWaveform);
         try {
           await clickEdit(tab, 'save');
@@ -692,6 +745,17 @@ test(
             true,
           );
           assert.deepEqual(await tab.run(library + keys), ['original']);
+          assert.deepEqual(
+            await tab.run(`
+              const sidebar = document.querySelector('#activity-list');
+              return {
+                progress: sidebar.querySelector('.activity-detail').textContent,
+                cancel: app.recordings.editor.nodes['cancel-save']
+                  .textContent.trim(),
+              };
+            `),
+            { progress: 'Saving · 0%', cancel: 'cancel' },
+          );
         } finally {
           await tab.run('waveformGate.resolve();');
         }
@@ -704,14 +768,15 @@ test(
           `),
           true,
         );
-        await tab.wait(`
-      const root = await navigator.storage.getDirectory();
-      const recordings = await root.getDirectoryHandle('recordings');
-      for await (const key of recordings.keys()) {
-        if (key.startsWith('edited-')) return true;
-      }
-      return false;
-    `);
+        await tab.wait('return Boolean(window.pendingEdit);');
+        const { id, extension } = await tab.run('return pendingEdit;');
+        const url = `/recordings/${id}/program.${extension}`;
+        assert.equal(
+          await peer.run(`return (await fetch(${q(url)}, {
+            method: 'HEAD',
+          })).status;`),
+          404,
+        );
         assert.equal(
           await peer.run(`
       const { RecordingWriter } = await import('/recorder.js');
@@ -729,6 +794,7 @@ test(
           false,
         );
         await clickEdit(tab, 'cancel-save');
+        await tab.run('writeGate.resolve();');
         await waitStatus(tab, 'Saving canceled');
         assert.deepEqual(await tab.run(library + keys), ['original']);
       },
@@ -757,19 +823,11 @@ test(
       'an undecodable export never reaches the library',
       async () => {
         await tab.run(`
-      ${library}
       const { RecordingWriter } = await import('/recorder.js');
       const prototype = RecordingWriter.prototype;
-      const finish = prototype.finishEdit;
-      window.nativeFinish = finish;
-      prototype.finishEdit = async function (id, duration) {
-        await finish.call(this, id, duration);
-        const directory = await recordings.getDirectoryHandle(id);
-        for await (const name of directory.keys()) {
-          if (name.startsWith('program.')) {
-            await write(directory, name, new Uint8Array([1, 2, 3]));
-          }
-        }
+      window.nativeWrite = prototype.write;
+      prototype.write = function (id, chunk, duration) {
+        return nativeWrite.call(this, id, Uint8Array.of(1, 2, 3), duration);
       };
     `);
         await clickEdit(tab, 'save');
@@ -778,7 +836,7 @@ test(
         assert.deepEqual(await tab.run(readOriginal), { hash, meta });
         await tab.run(`
       const { RecordingWriter } = await import('/recorder.js');
-      RecordingWriter.prototype.finishEdit = nativeFinish;
+      RecordingWriter.prototype.write = nativeWrite;
     `);
       },
     );
@@ -799,8 +857,10 @@ test(
         assert.equal(saved.range, 206);
         assertMedia(t, saved.result, 2.12, [0.81, 1.36]);
         assert.deepEqual(await tab.run(readOriginal), { hash, meta });
-        await tab.run('window.confirm = () => true;');
         await click(tab, `${row('original')} .recording-delete`);
+        await tab.run(
+          `document.querySelector('xxii-confirm .confirm-action').click();`,
+        );
         await tab.wait(
           `return !document.querySelector(${q(row('original'))});`,
         );
@@ -822,115 +882,89 @@ test(
       },
     );
     await t.test(
+      'saves each selected span locally with its own thumbnail',
+      async () => {
+        const [source] = await tab.run(library + keys);
+        await edit(tab, source);
+        assert.equal(
+          await tab.run(`
+            return app.recordings.editor.nodes['save-spans'].disabled;
+          `),
+          true,
+        );
+        await cut(tab, '00:00:00.100', '00:00:00.600');
+        await cut(tab, '00:00:00.900', '00:00:01.700');
+        await input(tab, control('copy-title'), 'Excerpt', 'input');
+        await tab.run(`
+          window.spanDownloads = 0;
+          app.recordings.editor.hooks.exportCopy = () => spanDownloads++;
+        `);
+        await clickEdit(tab, 'save-spans');
+        await tab.wait(`
+          const recordings = app.recordings;
+          const ids = recordings.view.selection;
+          return !recordings.editor && ids.length === 2 &&
+            ids.every((id) => recordings.view.row(id)
+              .querySelector('img')?.naturalWidth > 0);
+        `);
+        const result = await tab.run(`
+          ${library}
+          const items = (await listRecordings())
+            .filter(({ title }) => title.startsWith('Excerpt (span '))
+            .sort((a, b) => a.title.localeCompare(b.title));
+          return {
+            titles: items.map(({ title }) => title),
+            durations: items.map(({ duration }) => duration),
+            player: app.recordings.selected,
+            downloads: spanDownloads,
+          };
+        `);
+        assert.deepEqual(result.titles, [
+          'Excerpt (span 1)',
+          'Excerpt (span 2)',
+        ]);
+        assert.ok(Math.abs(result.durations[0] - 500) <= 100, result.durations);
+        assert.ok(Math.abs(result.durations[1] - 800) <= 100, result.durations);
+        assert.equal(result.player, '');
+        assert.equal(result.downloads, 0);
+      },
+    );
+    await t.test(
       'startup repair deletes an abandoned editor write',
       async () => {
         const existing = await tab.run(library + keys);
-        await tab.run(`
-      ${library}
-      const { RecordingWriter } = await import('/recorder.js');
-      const writer = new RecordingWriter();
-      const meta = { ...original, id: 'edited-abandoned', state: 'recording' };
-      await writer.open(meta.id, meta);
-      await writer.write(meta.id, Uint8Array.of(1, 2, 3).buffer, 100);
-      writer.stop();
-      const directory = await recordings.getDirectoryHandle('edited-ended',
-        options);
-      await write(directory, 'meta.json', JSON.stringify({
-        ...meta, id: 'edited-ended', state: 'interrupted',
-      }));
-    `);
+        const draft = await openTab(browser);
+        const preview = '/recordings/edited-ended/program.mp4?preview=1';
+        const check = `return (await fetch(${q(preview)}, {
+          method: 'HEAD',
+        })).status;`;
+        await draft.run(`
+          const { RecordingWriter } = await import('/recorder.js');
+          const writer = new RecordingWriter();
+          const meta = {
+            title: 'Abandoned edit', started: Date.now(),
+            extension: 'mp4', mime: 'video/mp4',
+          };
+          for (const id of ['edited-abandoned', 'edited-ended']) {
+            await writer.open(id, meta);
+            await writer.write(id, Uint8Array.of(1, 2, 3), 100);
+          }
+          await writer.finishEdit('edited-ended', 100);
+          writer.stop();
+        `);
+        assert.equal(await peer.run(check), 200);
+        await browser.request('Target.closeTarget', {
+          targetId: draft.targetId,
+        });
         await peer.wait(`
-      const { RecordingWriter } = await import('/recorder.js');
-      const writer = new RecordingWriter();
-      try {
-        await writer.repair();
-        ${library}
-        for await (const name of recordings.keys()) {
-          if (['edited-abandoned', 'edited-ended'].includes(name)) return false;
-        }
-        return true;
-      }
-      finally { writer.stop(); }
-    `);
+          const { repaired } = await app.api.recordingstore.repair({});
+          window.abandonedRecovered = (window.abandonedRecovered ?? 0) +
+            repaired;
+          return abandonedRecovered === 2;
+        `);
+        assert.equal(await peer.run(check), 404);
         assert.deepEqual(await tab.run(library + keys), existing);
       },
     );
-  },
-);
-
-test(
-  'scenario 24: a playable interrupted folder recording has one timeline',
-  {
-    timeout: 90000,
-  },
-  async (t) => {
-    await harness.startCallServer(t);
-    const browser = await harness.launch(t, harness.MEDIA_FLAGS);
-    const tab = await openTab(browser);
-    const { hash, meta } = await tab.run(folderSeed);
-    await click(tab, '#recordings-btn');
-    await tab.wait(`
-    return Boolean(document.querySelector(${q(row('folder-editor'))}));
-  `);
-    await edit(tab, 'folder-editor', false);
-    await waitStatus(tab, 'Allow access');
-    await tab.run('window.allowFolder = true;');
-    await clickEdit(tab, 'retry');
-    await waitStatus(tab, 'Part 2 (second.webm)');
-    await tab.run(`
-    ${library}
-    const folder = await root.getDirectoryHandle('editor-parts');
-    await write(folder, 'second.webm', folderSource);
-  `);
-    await clickEdit(tab, 'retry');
-    await tab.wait(`
-    return document.querySelector(${q(control('body'))})?.checkVisibility();
-  `);
-    assert.equal(
-      await tab.run(`
-    return document.querySelector(${q(control('boundaries'))}).textContent;
-  `),
-      'Part 2',
-    );
-    const boundary = await tab.run(
-      'return app.recordings.editor.parts[1].start;',
-    );
-    assert.ok(boundary > 4000, boundary);
-    const editor =
-      await import('../application/static/recording-edit-logic.js');
-    const text = editor.timeInputOf;
-    const duration = await tab.run('return app.recordings.editor.duration;');
-    await cut(tab, text(0), text(boundary - 700));
-    await cut(tab, text(boundary + 700), text(duration));
-    await cut(tab, text(boundary - 200), text(boundary + 200));
-    await input(tab, control('scrub'), boundary - 300, 'input');
-    await clickEdit(tab, 'play');
-    await tab.wait(`
-    const editor = app.recordings.editor;
-    return editor.player.part?.index === 1 && !editor.video.seeking &&
-      editor.video.currentTime >= .199 && editor.video.currentTime <= .7;
-  `);
-    await clickEdit(tab, 'save');
-    const id = await waitForCopy(tab);
-    const saved = await tab.run(savedMedia(id, true));
-    assert.ok(Math.abs(saved.meta.duration - 1000) <= 100);
-    assert.equal(saved.result.hasAudio, false);
-    assert.ok(
-      Math.abs(saved.result.duration - 1) <= 0.1,
-      saved.result.duration,
-    );
-    assert.equal(saved.range, 206);
-    const original = await tab.run(`
-    ${library}
-    const folder = await root.getDirectoryHandle('editor-parts');
-    const directory = await recordings.getDirectoryHandle('folder-editor');
-    const file = await read(directory, 'meta.json');
-    const metadata = JSON.parse(await file.text());
-    const hashes = await Promise.all(metadata.segments.map(async ({ name }) =>
-      digest(await read(folder, name)),
-    ));
-    return { hashes, metadata };
-  `);
-    assert.deepEqual(original, { hashes: [hash, hash], metadata: meta });
   },
 );

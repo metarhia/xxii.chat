@@ -94,6 +94,7 @@ test('screen capture options, focus, quality, and browser stop', async (t) => {
   assert.equal(media.screenTrack, stream.video);
   assert.equal(media.screenAudioTrack, stream.audio);
   assert.equal(media.screenShared, true);
+  assert.equal(media.windowShare, false);
   assert.equal(stream.video.contentHint, 'detail');
   await media.toggleScreenMotion();
   assert.equal(stream.video.contentHint, 'motion');
@@ -113,6 +114,7 @@ test('focus is only controlled for tabs and windows', async (t) => {
   const { media, focuses } = await environment(t, async () => stream);
   await media.openScreen();
   assert.deepEqual(focuses, []);
+  assert.equal(media.windowShare, false);
 });
 
 test('local capture keeps the source and clears both send slots', async (t) => {
@@ -137,19 +139,64 @@ test('local capture keeps the source and clears both send slots', async (t) => {
   assert.equal(tracks.get('screen'), null);
   assert.equal(tracks.get('screenAudio'), null);
   assert.equal(flags.at(-1).screen, false);
+  assert.equal(flags.at(-1).windowShare, false);
+  assert.equal(media.windowShare, true);
   await media.openScreen(true);
   stage.pushTracks();
   await stage.updateServer();
   assert.equal(tracks.get('screen'), stream.video);
   assert.equal(tracks.get('screenAudio'), stream.audio);
   assert.equal(flags.at(-1).screen, true);
+  assert.equal(flags.at(-1).windowShare, true);
   media.stopScreen();
   stage.pushTracks();
   await stage.updateServer();
   assert.equal(tracks.get('screen'), null);
   assert.equal(tracks.get('screenAudio'), null);
   assert.equal(flags.at(-1).screen, false);
+  assert.equal(flags.at(-1).windowShare, false);
   assert.equal(stream.audio.readyState, 'ended');
+});
+
+test('leaving before preview devices load skips capture', async (t) => {
+  const { media } = await environment(t);
+  const devices = Promise.withResolvers();
+  media.start = () => devices.promise;
+  let captures = 0;
+  navigator.mediaDevices.getUserMedia = async () => {
+    captures++;
+    return source();
+  };
+  const opening = media.openPreview();
+  media.stop();
+  devices.resolve();
+  await opening;
+  assert.equal(captures, 0);
+});
+
+test('a switched microphone discards late capture', async (t) => {
+  const { media } = await environment(t);
+  const late = Promise.withResolvers();
+  const previous = source();
+  const current = source();
+  navigator.mediaDevices.getUserMedia = (options) =>
+    options.audio.deviceId ? Promise.resolve(current) : late.promise;
+  const opening = media.openMic();
+  await media.setMic('other-device');
+  late.resolve(previous);
+  await opening;
+  assert.equal(media.micTrack, current.audio);
+  assert.equal(previous.audio.stops, 1);
+});
+
+test('denied microphone permission leaves no sending track', async (t) => {
+  const { media } = await environment(t);
+  navigator.mediaDevices.getUserMedia = async () => {
+    throw new DOMException('denied', 'NotAllowedError');
+  };
+  await media.openMic();
+  assert.equal(media.micTrack, null);
+  assert.equal(media.micOn, false);
 });
 
 test('leaving during the picker stops every late track', async (t) => {

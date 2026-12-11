@@ -1,4 +1,5 @@
 import './recordings-library.js';
+import { createIcon, menuButton } from './icons.js';
 
 const IN_CALL_TITLE = 'Use the record control in your call';
 const OPEN = '.app[data-view="recordings"]';
@@ -7,25 +8,43 @@ const template = document.createElement('template');
 template.innerHTML = `
   <header class="settings-header">
     <h2 class="settings-title">Recordings</h2>
-    <button id="recordings-capture" class="link-btn" type="button">
-      new capture
-    </button>
-    <button id="recordings-import" class="link-btn" type="button">
-      import videos
-    </button>
-    <button id="recordings-link" class="link-btn" type="button" hidden>
-      link videos from disk
-    </button>
+    <div
+      class="recordings-selection"
+      role="group"
+      aria-label="Selected recordings"
+      hidden
+    >
+      <button class="link-btn" type="button" data-selection="attach">
+        Attach to chat
+      </button>
+      <button class="link-btn" type="button" data-selection="delete">
+        Delete selected
+      </button>
+    </div>
+    <button
+      id="recordings-capture"
+      class="icon-btn"
+      type="button"
+      title="New capture"
+      aria-label="New capture"
+    ></button>
+    <button
+      id="recordings-import"
+      class="icon-btn"
+      type="button"
+      title="Import recordings"
+      aria-label="Import recordings"
+    ></button>
     <input
       id="recordings-files"
       type="file"
-      accept="video/*,.m4v"
+      accept="video/*,audio/mp4,.m4a,.m4v"
       multiple
       hidden
     />
     <button
       id="recordings-close"
-      class="link-btn"
+      class="link-btn recordings-close"
       type="button"
       title="Close recordings (Esc)"
       aria-label="Close recordings"
@@ -34,28 +53,41 @@ template.innerHTML = `
     </button>
   </header>
   <xxii-recordings-library class="recordings-body"></xxii-recordings-library>
+  <p class="recordings-selection-summary muted" role="status" hidden></p>
 `;
 
 class RecordingsScreen extends globalThis.HTMLElement {
   #capture = null;
+  #menu = null;
   #close = null;
   #captureBusy = false;
 
   connectedCallback() {
     if (!this.#capture) {
       this.append(template.content.cloneNode(true));
+      const doc = this.ownerDocument;
+      const menu = menuButton(doc);
+      menu.id = 'recordings-menu';
+      this.querySelector('header').prepend(menu);
       this.#capture = this.querySelector('#recordings-capture');
+      this.#menu = menu;
       this.#close = this.querySelector('#recordings-close');
+      this.#capture.append(createIcon('record', doc));
+      this.querySelector('#recordings-import').append(
+        createIcon('import', doc),
+      );
       const canRecord = typeof globalThis.MediaRecorder === 'function';
       this.#capture.classList.toggle('hidden', !canRecord);
       this.#paintCapture();
     }
     this.#capture.addEventListener('click', this.#act);
+    this.#menu.addEventListener('click', this.#act);
     this.#close.addEventListener('click', this.#act);
   }
 
   disconnectedCallback() {
     this.#capture?.removeEventListener('click', this.#act);
+    this.#menu?.removeEventListener('click', this.#act);
     this.#close?.removeEventListener('click', this.#act);
   }
 
@@ -75,10 +107,9 @@ class RecordingsScreen extends globalThis.HTMLElement {
   }
 
   #act = ({ currentTarget }) => {
-    const type =
-      currentTarget === this.#capture
-        ? 'xxii-recordings-capture'
-        : 'xxii-recordings-close';
+    let type = 'xxii-recordings-close';
+    if (currentTarget === this.#capture) type = 'xxii-recordings-capture';
+    if (currentTarget === this.#menu) type = 'xxii-recordings-sidebar';
     this.dispatchEvent(
       new globalThis.CustomEvent(type, { bubbles: true, composed: true }),
     );

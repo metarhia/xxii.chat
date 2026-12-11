@@ -1,15 +1,10 @@
 import { pad, timeOf } from './view.js';
 
-const RECORDINGS = 'recordings';
-const META_FILE = 'meta.json';
 const POSTER_FILE = 'poster.jpg';
 const PROGRAM = 'program';
 const EDIT_PREFIX = 'edited-';
-const STATES = ['recording', 'paused', 'done', 'interrupted'];
 const OPEN_STATES = ['recording', 'paused'];
 
-const FLUSH_MS = 5000;
-const META_MS = 10000;
 const POSTER_MS = 3000;
 const MEGABYTE = 1024 * 1024;
 const GIGABYTE = 1024 * MEGABYTE;
@@ -159,27 +154,23 @@ const rangeOf = (header, size) => {
   return { status: 206, start, end };
 };
 
-const createMeta = (input) => {
-  const meta = {
-    id: input.id,
-    title: input.title,
-    chat: input.chat,
-    chatName: input.chatName,
-    call: input.call,
-    started: input.started,
-    stopped: 0,
-    duration: 0,
-    size: 0,
-    mime: input.mime,
-    extension: input.extension,
-    state: 'recording',
-    options: input.options,
-    people: input.people,
-    videoDetails: input.videoDetails,
-    folder: input.folder || '',
-  };
-  return meta.folder ? { ...meta, segments: [] } : meta;
-};
+const createMeta = (input) => ({
+  id: input.id,
+  title: input.title,
+  chat: input.chat,
+  chatName: input.chatName,
+  call: input.call,
+  started: input.started,
+  stopped: 0,
+  duration: 0,
+  size: 0,
+  mime: input.mime,
+  extension: input.extension,
+  state: 'recording',
+  options: input.options,
+  people: input.people,
+  videoDetails: input.videoDetails,
+});
 
 const isOpen = (meta) => OPEN_STATES.includes(meta?.state);
 
@@ -188,10 +179,11 @@ const recordingLockOf = (id) => `xxii-recording-${id}`;
 const isPendingEdit = (id, meta) =>
   id.startsWith(EDIT_PREFIX) && meta?.state !== 'done';
 
-const isFolderRecording = (meta) => Array.isArray(meta.segments);
+const isExternalRecording = (meta) =>
+  Boolean(meta?.external) || Array.isArray(meta?.segments);
 
 const progressOf = (meta, event) => {
-  if (!isOpen(meta) || isFolderRecording(meta)) return meta;
+  if (!isOpen(meta)) return meta;
   return { ...meta, size: event.size, duration: event.duration };
 };
 
@@ -200,7 +192,7 @@ const peopleOf = (meta, event) =>
 
 const closeOf = (meta, event) => {
   if (!isOpen(meta)) return meta;
-  const { size, duration } = isFolderRecording(meta) ? meta : event;
+  const { size, duration } = event;
   const people = peopleOf(meta, event);
   return {
     ...meta,
@@ -214,19 +206,8 @@ const closeOf = (meta, event) => {
 
 const interruptOf = (meta, event) => {
   if (!isOpen(meta)) return meta;
-  const { size, duration } = isFolderRecording(meta) ? meta : event;
+  const { size, duration } = event;
   return { ...meta, state: 'interrupted', size, duration };
-};
-
-const segmentOf = (meta, { segment }) => {
-  if (!isOpen(meta) || !isFolderRecording(meta)) return meta;
-  const { size, duration } = segment;
-  return {
-    ...meta,
-    segments: meta.segments.concat(segment),
-    size: meta.size + size,
-    duration: meta.duration + duration,
-  };
 };
 
 const pauseOf = (meta) =>
@@ -241,24 +222,12 @@ const TRANSITIONS = {
   interrupt: interruptOf,
   pause: pauseOf,
   resume: resumeOf,
-  segment: segmentOf,
 };
 
 const nextMeta = (meta, event) => {
   const step = TRANSITIONS[event.type];
   return step ? step(meta, event) : meta;
 };
-
-const scheduleOf = (marks, now) => {
-  const meta = now - marks.metaAt >= META_MS;
-  const flush = meta || now - marks.flushedAt >= FLUSH_MS;
-  return { flush, meta };
-};
-
-const markedOf = (marks, due, now) => ({
-  flushedAt: due.flush ? now : marks.flushedAt,
-  metaAt: due.meta ? now : marks.metaAt,
-});
 
 const spaceOf = (estimate) => {
   const quota = Number.isFinite(estimate?.quota) ? estimate.quota : Infinity;
@@ -269,23 +238,7 @@ const spaceOf = (estimate) => {
   return 'ok';
 };
 
-const readMeta = async (handle) => {
-  const file = await handle.getFile();
-  return JSON.parse(await file.text());
-};
-
-const recordingsOf = async (storage) => {
-  const root = await storage.getDirectory();
-  try {
-    return await root.getDirectoryHandle(RECORDINGS);
-  } catch (error) {
-    if (error.name === 'NotFoundError') return null;
-    throw error;
-  }
-};
-
-export { RECORDINGS, META_FILE, POSTER_FILE, STATES, TYPES };
-export { FLUSH_MS, META_MS, POSTER_MS, LOW_BYTES, STOP_BYTES };
+export { POSTER_FILE, TYPES, POSTER_MS, LOW_BYTES, STOP_BYTES };
 export {
   stampOf,
   isDated,
@@ -297,7 +250,7 @@ export {
 };
 export { recordingUrlOf, timeText, sizeText };
 export { typeOf, extensionOf, routeOf, rangeOf };
-export { createMeta, nextMeta, isOpen, scheduleOf, markedOf, spaceOf };
-export { isFolderRecording, readMeta, recordingsOf };
+export { createMeta, nextMeta, isOpen, spaceOf };
+export { isExternalRecording };
 export { EDIT_PREFIX, isPendingEdit, recordingLockOf };
 export { safeChar };

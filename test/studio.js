@@ -2,8 +2,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const fs = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join: joinPath } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const { promisify } = require('node:util');
 
 const harness = require('./harness.js');
 
@@ -17,14 +22,28 @@ const STUDIO_ACTION = '[data-studio-action]';
 const COMMENT_MENU = 'button[data-action="screen-comment"]';
 const FIRST = '#cc2020';
 const SECOND = '#2020cc';
+const OTHER = 'studio-other';
+const STARTUP_MS = 35000;
+const CLIP_DURATION_MS = 60000;
 const IMAGE =
   '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24">' +
   '<rect width="48" height="24" fill="#00ff00"/></svg>';
-const READY = 'app.connected && app.mesh.peers.has(app.peerId)';
+const READY = `app.connected && app.mesh.peers.has(app.deviceId) &&
+  Boolean(globalThis.__xxiiHostedSetup)`;
 const quote = JSON.stringify;
 
+const withContext = (body, operation) =>
+  operation.catch((error) => {
+    if (!error.message.startsWith('Browser ')) throw error;
+    const expression = body.trim().split('\n', 1)[0];
+    throw new Error(`${error.message}\nEvaluating: ${expression}`, {
+      cause: error,
+    });
+  });
+
 const setup = async (t, settings = {}) => {
-  await harness.startCallServer(t);
+  const hosted = `hosted:chat:general,hosted:chat:${OTHER}`;
+  await harness.startCallServer(t, { XXII_HOSTED: hosted });
   const browser = await harness.launch(t, CALL_FLAGS);
   const createContext = async () => {
     const { browserContextId } = await browser.request(
@@ -50,48 +69,72 @@ const setup = async (t, settings = {}) => {
       browser.request(method, params, sessionId);
     await request('Page.enable');
     await request('Runtime.enable');
-    const run = (body) => harness.run(browser, sessionId, body);
+    const run = (body) =>
+      withContext(body, harness.run(browser, sessionId, body));
     const evaluate = (body) =>
-      browser.evaluate(sessionId, `(async () => { ${body} })()`);
+      withContext(
+        body,
+        browser.evaluate(sessionId, `(async () => { ${body} })()`),
+      );
+    const inspect = (body) =>
+      withContext(body, browser.evaluate(sessionId, `(() => { ${body} })()`));
     const close = () => browser.request('Target.closeTarget', target);
-    const wait = async (body, execute = run) => {
-      const deadline = Date.now() + 15000;
+    const wait = async (body, execute = run, timeoutMs = 15000) => {
+      const deadline = Date.now() + timeoutMs;
+      let detail = 'condition returned false';
       while (Date.now() < deadline) {
-        if (await execute(body).catch(() => false)) return;
+        try {
+          if (await execute(body)) return;
+        } catch (error) {
+          detail = error.message;
+          if (detail.startsWith('Browser command timed out:')) break;
+        }
         await delay(100);
       }
-      const result = await execute(body);
-      const detail = JSON.stringify(result);
-      throw new Error(`Browser condition failed: ${detail} ${body}`);
+      throw new Error(`Browser condition failed: ${quote(detail)} ${body}`);
     };
-    return { request, run, evaluate, wait, close };
+    return { sessionId, request, run, evaluate, inspect, wait, close };
   };
   const openPerson = async (nick, defaults = {}) => {
     const context = await createContext();
     const page = await open(context);
-    const { request, wait } = page;
-    const saved = quote(quote(defaults));
+    const { request, run, wait } = page;
     await request('Page.addScriptToEvaluateOnNewDocument', {
-      source: `localStorage.setItem('xxii:nick', ${quote(nick)});
-        if (!localStorage.getItem('xxii:call-settings')) {
-          localStorage.setItem('xxii:call-settings', ${saved});
-        }`,
+      source: `globalThis.__xxiiTestNick = ${quote(nick)};`,
     });
     await request('Page.navigate', { url: harness.ORIGIN });
     await request('Page.bringToFront');
-    await wait(`return ${READY};`);
+    await harness.wait(browser, page.sessionId, `return ${READY};`, STARTUP_MS);
+    if (Object.keys(defaults).length > 0) {
+      await wait(`return app.personal.mode() === 'replica';`);
+      await run(`await app.personal.act('call-settings', {
+        type: 'set', fields: ${quote(defaults)},
+      });`);
+      await wait(`const { items } = await app.api.personal.query({
+        entity: 'call-settings', limit: 16
+      });
+      const expected = Object.entries(${quote(defaults)});
+      return items.some(({ value }) =>
+        expected.every(([key, item]) => value[key] === item));
+      `);
+    }
     return { ...page, open: () => open(context) };
   };
   const page = await openPerson('alex', settings);
   return { ...page, openPerson };
 };
 
-const click = (page, selector) =>
-  page.run(`${selector === RECORD ? 'window.confirm = () => true;' : ''}
-    document.querySelector(${quote(selector)}).click();`);
+const ACCEPT_CONFIRM =
+  `document.querySelector('xxii-confirm .confirm-action')?.click();`;
+
+const click = (page, selector) => {
+  const accept = selector === RECORD ? ACCEPT_CONFIRM : '';
+  return page.inspect(`document.querySelector(${quote(selector)}).click();
+    ${accept}`);
+};
 
 const change = (page, selector, value) =>
-  page.run(`const control = document.querySelector(${quote(selector)});
+  page.inspect(`const control = document.querySelector(${quote(selector)});
     if (control.type === 'checkbox') control.checked = ${quote(value)};
     else control.value = ${quote(value)};
     control.dispatchEvent(new Event('change', { bubbles: true }));`);
@@ -106,6 +149,8 @@ const chosen = (id) =>
 const join = async (page, token = '') => {
   await page.run(`app.selectChat('general');
     await app.startCall('general', { token: ${quote(token)} });`);
+  await page.wait(`return Boolean(document.querySelector(
+    '#prejoin [data-action=join]:enabled'));`);
   await click(page, '#prejoin [data-action=join]');
   await page.wait('return app.callStage?.mode === "call";');
 };
@@ -135,12 +180,11 @@ const edit = async (page, id, values) => {
 };
 
 const recordingURL = (id) => `
-  const root = await navigator.storage.getDirectory();
-  const library = await root.getDirectoryHandle('recordings');
-  const dir = await library.getDirectoryHandle(${quote(id)});
-  const file = await (await dir.getFileHandle('meta.json')).getFile();
-  const meta = JSON.parse(await file.text());
-  if (meta.state !== 'done') throw new Error(meta.state);
+  const unit = app.api.recordingstore;
+  const meta = await unit.meta({ recording: ${quote(id)} });
+  if (meta?.state !== 'done') {
+    throw new Error(meta?.state ?? 'Missing recording');
+  }
   return '/recordings/' + meta.id + '/program.' + meta.extension;
 `;
 
@@ -232,10 +276,16 @@ const playRecording = async (page, url) => {
   }
 };
 
-const position = `
-  const { compositor, recorder } = app.callStage.recording;
-  return { drawn: compositor.frames, activeMs: recorder.activeMs };
+const clock = `
+  const { recording, studio } = app.callStage;
+  const { compositor, recorder } = recording;
+  const mark = () => ({
+    drawn: compositor.frames, activeMs: recorder.activeMs,
+    scene: studio.activeScene?.id,
+  });
 `;
+
+const position = `${clock} return mark();`;
 
 const hiddenSamples = `
   const { compositor } = app.callStage.recording;
@@ -314,12 +364,11 @@ const privacyFade = `
 `;
 
 const getRecords = `
-  const root = await navigator.storage.getDirectory();
-  const dir = await root.getDirectoryHandle('studio');
-  const read = async (name) => JSON.parse(await (
-    await (await dir.getFileHandle(name)).getFile()).text());
-  return { scenes: await read('scenes.json'), brand: await read('brand.json'),
-    assets: await read('assets.json') };
+  const { readStudio } = await import('/studio-storage.js');
+  const { values, assets } = await readStudio();
+  const items = [...assets.values()].map(({ checksum, name, type, size }) =>
+    ({ checksum, name, type, size }));
+  return { scenes: values.scenes, brand: values.brand, assets: items };
 `;
 
 const assetFile = `
@@ -392,6 +441,25 @@ const mediaProbe = `
   };
 `;
 
+const clipState = `
+  const { recording, studio } = app.callStage;
+  const active = studio.clip?.media;
+  const stateOf = (media) => media ? {
+    isActive: media === active, time: media.currentTime,
+    duration: media.duration, ready: media.readyState, paused: media.paused,
+    muted: media.muted, ended: media.ended, error: media.error?.message,
+  } : null;
+  return {
+    recording: recording.recorder?.state, notice: recording.notice,
+    studio: document.querySelector('.studio-status')?.textContent,
+    restartedAt: window.clipRestartedAt,
+    mixer: recording.mixer?.context.state,
+    mixerError: recording.mixer?.error?.message,
+    level: recording.mixer ? window.musicLevel() : null,
+    clip: stateOf(active), sources: window.studioAudio.map(stateOf),
+  };
+`;
+
 const isFirst = ({ rgb }) => rgb[0] > 150 && rgb[2] < 75;
 const isSecond = ({ rgb }) => rgb[2] > 150 && rgb[0] < 75;
 
@@ -401,7 +469,10 @@ test(
     timeout: 240000,
   },
   async (t) => {
-    const page = await setup(t);
+    const page = await setup(t, {
+      joinMicOff: true,
+      joinCameraOff: true,
+    });
     const { run, wait, request, open } = page;
     await join(page);
     await click(page, MORE);
@@ -446,11 +517,9 @@ test(
       await run(`
       const panel = document.querySelector('.call-record[data-open]');
       const quality = panel.querySelector('[data-record=quality]');
-      const shared = ['quality', 'recordingTarget', 'recordingSegment'];
       return quality.value === '720p30' && !quality.disabled &&
-        !panel.querySelector('[data-record=recordingTarget]')?.disabled &&
         [...panel.querySelectorAll('[data-record]')]
-          .filter((control) => !shared.includes(control.dataset.record))
+          .filter((control) => control !== quality)
           .every((control) => control.disabled) &&
         panel.querySelector('.record-follows').textContent ===
           'Program follows the Studio scene Warm';
@@ -467,21 +536,35 @@ test(
     await wait('return app.callStage.recording.recorder?.meta?.id;');
     const id = await run('return app.callStage.recording.recorder.meta.id;');
     const startAt = await run(position);
-    await wait('return app.callStage.recording.recorder.activeMs >= 2900;');
-    const cutAt = await run(position);
-    await click(page, action('switch-scene', 'ending'));
-    await wait(chosen('ending'));
+    const ending = quote(action('switch-scene', 'ending'));
+    await wait(`${clock}
+      if (recorder.activeMs < 2900) return false;
+      window.studioCut = { dispatched: mark() };
+      document.querySelector(${ending}).click();
+      return true;`);
+    await wait(`${clock}
+      const button = document.querySelector(${ending});
+      if (button?.getAttribute('aria-pressed') !== 'true') return false;
+      window.studioCut.applied = mark();
+      return true;`);
     await wait('return app.callStage.recording.recorder.activeMs >= 6000;');
-    const stopAt = await run(position);
+    const stopAt = await run(`${clock}
+      const context = compositor.canvas.getContext('2d');
+      const rgb = [...context.getImageData(8, 8, 1, 1).data.slice(0, 3)];
+      return { ...mark(), rgb };`);
+    const cutAt = await run('return window.studioCut;');
+    t.diagnostic(`capture clock ${quote({ startAt, cutAt, stopAt })}`);
     await click(page, RECORD);
     await wait('return !app.callStage.recording.isActive;');
     await click(page, '.call-tabs-close');
     const url = await run(recordingURL(id));
     assert.match(url, /^\/recordings\/[^/]+\/program\.mp4$/);
     const { frames, ...playbackInfo } = await playRecording(page, url);
-    t.diagnostic(`capture clock ${quote({ startAt, cutAt, stopAt })}`);
+    const cut = frames.find(isSecond);
+    const lastWarm = frames.findLast(isFirst);
     t.diagnostic(
-      `playback ${quote(playbackInfo)} ${quote(frames.slice(0, 4))}`,
+      `playback ${quote({ ...playbackInfo, cut, lastWarm })} ` +
+        quote(frames.slice(0, 4)),
     );
     assert.equal(playbackInfo.sampleError, null);
     assert.ok(frames.length >= 90, `only ${frames.length} frames`);
@@ -499,7 +582,6 @@ test(
         after.find((frame) => !isSecond(frame)),
       )}`,
     );
-    const cut = frames.find(isSecond);
     assert.ok(cut.time >= 2 && cut.time <= 4, `cut at ${cut.time}s`);
     assert.ok(frames.every((frame) => isFirst(frame) || isSecond(frame)));
     t.diagnostic(
@@ -567,7 +649,8 @@ test(
     await wait(`return [...document.querySelectorAll(${quote(STUDIO_ACTION)})]
     .some((button) => button.textContent === 'New scene');`);
     const saved = await run(getRecords);
-    assert.equal(image, createHash('sha256').update(IMAGE).digest('hex'));
+    const checksum = createHash('sha256').update(IMAGE);
+    assert.equal(image, checksum.digest('hex'));
     assert.deepEqual(saved.assets[0], {
       checksum: image,
       name: 'Green.svg',
@@ -577,11 +660,11 @@ test(
     await run('window.studioBeforeReload = true;');
     await request('Page.reload');
     await wait(`return !window.studioBeforeReload && ${READY};`);
+    assert.deepEqual(await run(getRecords), saved);
     await join(page);
     await openStudio(page);
     await wait(`return document.querySelector('[data-studio=logoAsset]')
     .value === ${quote(image)};`);
-    assert.deepEqual(await run(getRecords), saved);
     assert.equal(await run('return app.callStage.studio.enabled;'), false);
     await wait(chosen('break'));
     await click(page, MORE);
@@ -656,12 +739,29 @@ test(
       `const music = window.studioAudio[1];
       return music?.currentTime > 1.1 && window.musicLevel() > 0.02;`,
     );
-    await run('window.musicFadeAt = performance.now();');
-    await click(page, action('switch-scene', 'starting-soon'));
-    await wait('return window.studioAudio[1].paused;');
-    const musicFade = await run(
-      'return performance.now() - window.musicFadeAt;',
+    await page.inspect(`
+      const music = window.studioAudio[1];
+      const starting = ${quote(action('switch-scene', 'starting-soon'))};
+      const started = performance.now();
+      const pause = music.pause;
+      music.pause = function () {
+        const wasPlaying = !this.paused;
+        pause.call(this);
+        if (wasPlaying && this.paused) {
+          delete this.pause;
+          window.musicFade = performance.now() - started;
+        }
+      };
+      document.querySelector(starting).click();
+    `);
+    await wait(
+      `
+      const music = window.studioAudio[1];
+      return music.paused && Number.isFinite(window.musicFade);
+    `,
+      page.inspect,
     );
+    const musicFade = await run('return window.musicFade;');
     assert.ok(musicFade >= 850 && musicFade < 1600, `fade ${musicFade}ms`);
     await wait('return window.musicLevel() < 0.003;');
 
@@ -691,7 +791,61 @@ test(
   },
 );
 
-const videoFile = `
+const encodeClip = async () => {
+  const directory = await fs.mkdtemp(joinPath(tmpdir(), 'xxii-studio-clip-'));
+  try {
+    const output = joinPath(directory, 'Clip.webm');
+    const box = 'drawbox=x=0:y=0:w=4:h=4';
+    const filter =
+      `${box}:color=0x101010:t=fill,` +
+      `${box}:color=0xeeeeee:t=fill:enable='mod(n,2)'`;
+    await promisify(execFile)(
+      'ffmpeg',
+      [
+        '-nostdin',
+        '-loglevel',
+        'error',
+        '-filter_threads',
+        '1',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=0x00bddd:s=320x180:r=20',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=1000:sample_rate=48000',
+        '-t',
+        String(CLIP_DURATION_MS / 1000),
+        '-vf',
+        filter,
+        '-af',
+        'volume=1.6',
+        '-c:v',
+        'libvpx',
+        '-deadline',
+        'realtime',
+        '-threads',
+        '1',
+        '-c:a',
+        'libopus',
+        '-b:a',
+        '24k',
+        output,
+      ],
+      { timeout: 30000 },
+    );
+    return await fs.readFile(output);
+  } catch {
+    return null;
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+};
+
+const captureClip = `
+  const { durationSlotOf, durationBytesOf } =
+    await import('/recording-webm.js');
   const canvas = document.createElement('canvas');
   canvas.width = 320;
   canvas.height = 180;
@@ -720,20 +874,55 @@ const videoFile = `
   recorder.ondataavailable = ({ data }) => chunks.push(data);
   const complete = new Promise((resolve) => { recorder.onstop = resolve; });
   recorder.start();
+  const started = performance.now();
   let index = 0;
   const timer = setInterval(() => frame(index++), 50);
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 5500));
-    recorder.stop();
-    await complete;
-  } finally {
+  setTimeout(async () => {
     clearInterval(timer);
-    oscillator.stop();
-    tracks.forEach((track) => track.stop());
-    await context.close();
-  }
-  const file = new File(chunks, 'Clip.webm', { type: 'video/webm' });
+    try {
+      const duration = performance.now() - started;
+      recorder.stop();
+      await complete;
+      const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+      const slot = durationSlotOf(bytes);
+      if (!slot) throw new Error('Clip duration metadata is unavailable');
+      slot.bytes.set(durationBytesOf(duration, slot.scale), slot.offset);
+      window.studioClipFixture = new File([slot.bytes], 'Clip.webm',
+        { type: 'video/webm' });
+    } catch (error) {
+      window.studioClipError = error.message;
+    } finally {
+      oscillator.stop();
+      tracks.forEach((track) => track.stop());
+      await context.close();
+    }
+  }, ${CLIP_DURATION_MS});
 `;
+
+const uploadClip = async (page, bytes) => {
+  if (bytes) {
+    const data = quote(bytes.toString('base64'));
+    return upload(
+      page,
+      `const type = 'video/webm';
+      const bytes = Uint8Array.fromBase64(${data});
+      const file = new File([bytes], 'Clip.webm', { type });`,
+    );
+  }
+  await page.wait(
+    'return Boolean(window.studioClipFixture || window.studioClipError);',
+    page.run,
+    CLIP_DURATION_MS + 30000,
+  );
+  return upload(
+    page,
+    `
+    if (window.studioClipError) throw new Error(window.studioClipError);
+    const file = window.studioClipFixture;
+    delete window.studioClipFixture;
+  `,
+  );
+};
 
 const overlayProbe = `
   const copy = document.createElement('canvas');
@@ -832,6 +1021,8 @@ test(
       `return app.writeMessage('general', '', '', []);`,
     );
     await host.request('Page.bringToFront');
+    const clipBytes = await encodeClip();
+    if (!clipBytes) await host.run(captureClip);
     await host.wait(`app.render(); return document.querySelector(
     '.message[data-id="' + ${quote(id)} + '"]');`);
     assert.equal(await host.run(menuOf(id)), '');
@@ -909,9 +1100,9 @@ test(
     const cards = await host.run('return window.studioCards();');
     assert.equal(cards.banner.text, 'Studio banner');
     assert.equal(cards.ticker.text, 'This ticker keeps rolling');
-    assert.equal(cards.lowerThird.nick, 'river');
+    assert.equal(cards.lowerThird.nick, '@river');
     assert.equal(cards.lowerThird.text, 'Producer');
-    assert.equal(cards.comment.nick, 'river');
+    assert.equal(cards.comment.nick, '@river');
     assert.equal(cards.comment.text.length, 280);
     const start = '<b>A plain comment</b> with bold\nSecond line';
     assert.ok(cards.comment.text.startsWith(start));
@@ -974,7 +1165,7 @@ test(
     );
     await click(host, action('show-banner', bannerId));
 
-    await upload(host, videoFile);
+    await uploadClip(host, clipBytes);
     await host.wait(`return document.querySelector('${action('play-tile')}');`);
     const asset = await host.run(`return document.querySelector(
     '${action('play-tile')}').dataset.id;`);
@@ -999,17 +1190,45 @@ test(
     window.firstRouted = app.callStage.studio.clip.media;
     return window.firstRouted.currentTime;
   `);
-    await click(host, RECORD);
-    await host.wait(`const { recording, studio } = app.callStage;
+    const diagnoseRestart = async (error) => {
+      const state = await host
+        .run(clipState)
+        .catch((cause) => ({ observation: cause.message }));
+      t.diagnostic(`clip restart ${quote(state)}`);
+      throw error;
+    };
+    await host.wait(`const button = document.querySelector(${quote(RECORD)});
+      if (!app.callStage.recording.isActive || !button || button.disabled) {
+        return false;
+      }
+      button.click();
+      return true;`);
+    await host
+      .wait(
+        `const { recording, studio } = app.callStage;
     const media = studio.clip?.media;
-    return !recording.isActive && media?.muted &&
+    const button = document.querySelector(${quote(RECORD)});
+    const ready = !recording.isActive && media?.muted &&
       media.currentTime >= ${before} && window.firstRouted.paused &&
-      !window.firstRouted.hasAttribute('src');`);
-    await click(host, RECORD);
-    await host.wait(`const { recording, studio } = app.callStage;
-    const media = window.studioAudio[1];
-    return recording.isActive && media === studio.clip?.media &&
-      media?.currentTime >= ${before} && window.musicLevel() > 0.025;`);
+      !window.firstRouted.hasAttribute('src');
+    if (!ready || !button || button.disabled) return false;
+    window.clipRestartedAt = {
+      time: media.currentTime, duration: media.duration,
+      sources: window.studioAudio.length,
+    };
+    button.click();
+    document.querySelector('xxii-confirm .confirm-action')?.click();
+    return true;`,
+      )
+      .catch(diagnoseRestart);
+    await host
+      .wait(
+        `const { recording, studio } = app.callStage;
+      const media = window.studioAudio[1];
+      return recording.isActive && media === studio.clip?.media &&
+        media?.currentTime >= ${before} && window.musicLevel() > 0.025;`,
+      )
+      .catch(diagnoseRestart);
     const rms = await host.run('return window.musicLevel();');
     t.diagnostic(`clip mix RMS ${rms.toFixed(3)} after mixer recreation`);
 
@@ -1034,23 +1253,41 @@ test(
       !recording.mixer.gains.has(${quote(clipId)}) &&
       window.musicLevel() < 0.003;
   `);
-    await click(host, RECORD);
-    await host.wait('return !app.callStage.recording.isActive;');
+    await host.wait(`const button = document.querySelector(${quote(RECORD)});
+      if (!app.callStage.recording.isActive || !button || button.disabled) {
+        return false;
+      }
+      button.click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
+      return true;`);
+    await host
+      .wait('return !app.callStage.recording.isActive;')
+      .catch(diagnoseRestart);
     await change(host, field('enabled'), true);
     await click(host, action('play-tile', asset));
+    await host.wait(`
+      const media = app.callStage.studio.clip?.media;
+      if (!media || media.currentTime <= 0.3 ||
+          !Number.isFinite(media.duration)) return false;
+      window.studioClipEnded = false;
+      media.addEventListener('ended', (event) => {
+        window.studioClipEnded = event.isTrusted && media.ended;
+      }, { capture: true, once: true });
+      media.currentTime = media.duration - 1.25;
+      return true;
+    `);
     await host.wait(
-      'return app.callStage.studio.clip?.media.currentTime > 0.3;',
+      `return window.studioClipEnded && !app.callStage.studio.clip &&
+      !app.callStage.recording.compositor.tiles.some(
+        ({ id }) => id === ${quote(clipId)}
+      );`,
+      host.run,
+      45000,
     );
-    await host.wait(`return !app.callStage.studio.clip &&
-    !app.callStage.recording.compositor.tiles.some(
-      ({ id }) => id === ${quote(clipId)}
-    );`);
 
     const saved = await host.run(`
-    const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle('studio');
-    const file = await (await dir.getFileHandle('texts.json')).getFile();
-    return JSON.parse(await file.text());
+    const { values } = await app.api.studiostore.settings();
+    return values.texts;
   `);
     assert.deepEqual(saved, {
       banners: [{ id: bannerId, text: 'Studio banner' }],
@@ -1061,10 +1298,23 @@ test(
       return !document.querySelector('${action('show-banner')}') &&
         !window.studioCards().banner;
     `);
+    await host.run(`
+      const target = ${quote(OTHER)};
+      const fields = { owner: app.userId, name: 'another chat',
+        created: Date.now() };
+      await app.replica.assign('chat', target, fields);
+    `);
+    await host.wait(`
+      const { resources } = await app.api.hosted.state();
+      const scope = ${quote(`hosted:chat:${OTHER}`)};
+      return app.replicaOf(${quote(OTHER)}) === app.replica &&
+        resources.some((room) =>
+          room.scope === scope && room.state === 'selected' && room.writable);
+    `);
     const other = await host.run(`
-      document.getElementById("chat-name-input").value = 'another chat';
-      document.getElementById("chat-form").requestSubmit();
-      return app.writeMessage(app.chat, 'Other call chat', '', []);
+      const target = ${quote(OTHER)};
+      app.selectChat(target);
+      return app.writeMessage(target, 'Other call chat', '', []);
     `);
     assert.equal(await host.run(menuOf(other)), '');
   },

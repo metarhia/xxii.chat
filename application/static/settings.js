@@ -3,6 +3,7 @@ import './settings-streaming.js';
 import './settings-appearance.js';
 import './settings-notifications.js';
 import './settings-storage.js';
+import './settings-devices.js';
 import './settings-profile.js';
 import './settings-media.js';
 import './settings-network.js';
@@ -32,8 +33,10 @@ class SettingsView {
     this.about = about;
     this.notifications = notifications;
     this.storage = storage;
+    this.profile = profile;
+    this.devices = profile.querySelector('xxii-settings-devices');
     this.storage.hooks = hooks;
-    this.appearance = new Appearance(window);
+    this.appearance = new Appearance(window, hooks.personal ?? null);
     const paintSettings = (settings) => {
       appearance.settings = settings;
       notifications.settings = settings;
@@ -52,19 +55,24 @@ class SettingsView {
     about.addEventListener('xxii-about-copy-log', ({ detail }) => {
       hooks.copy(detail, 'Log copied');
     });
-    profile.addEventListener('xxii-settings-copy-peer', () => {
-      hooks.copy(hooks.peer());
+    profile.addEventListener('xxii-settings-copy-person', () => {
+      hooks.copy(hooks.personId(), 'Person ID copied');
+    });
+    profile.addEventListener('xxii-settings-copy-device', () => {
+      const device = hooks.device();
+      if (device) hooks.copy(device, 'Device ID copied');
     });
     recordings.addEventListener('xxii-recordings-open', () => hooks.library());
     nav.addEventListener('xxii-settings-choose', ({ detail }) => {
-      this.choose(detail);
+      if (this.isOpen) this.choose(detail);
+      else hooks.open(detail);
     });
-    nav.addEventListener('xxii-settings-action', () => hooks.close());
     root.addEventListener('xxii-settings-action', ({ detail }) => {
-      if (detail === 'back') hooks.closeLayer('settings-section');
+      if (detail === 'sidebar') hooks.sidebar();
       else hooks.close();
     });
     this.select(DEFAULT_SECTION);
+    this.nav.selected = '';
   }
 
   get isOpen() {
@@ -76,20 +84,23 @@ class SettingsView {
   }
 
   idOf(section) {
-    const known = this.nav.label(section) !== undefined;
-    return known ? section : DEFAULT_SECTION;
+    return this.nav.label(section) !== undefined ? section : DEFAULT_SECTION;
+  }
+
+  paintGate() {
+    const linked = this.hooks.linked;
+    this.devices.hidden = !linked;
+    if (linked && this.section === 'profile') {
+      linked.show(this.devices, this.profile);
+    }
   }
 
   open(section = '') {
+    this.paintGate();
     const isNew = !this.isOpen;
     if (isNew) {
       this.app.setView('settings');
       this.hooks.pushLayer('settings');
-    }
-    if (section === '' && isNew && this.hooks.isNarrow()) {
-      this.root.pane = 'list';
-      this.select(this.section);
-      return;
     }
     this.choose(section === '' ? this.section : section);
   }
@@ -97,6 +108,7 @@ class SettingsView {
   hide() {
     this.app.setView('');
     this.showList();
+    this.nav.selected = '';
   }
 
   syncStorage() {
@@ -105,15 +117,13 @@ class SettingsView {
   }
 
   choose(section) {
-    this.select(section);
-    if (!this.hooks.isNarrow()) return;
     this.root.pane = 'section';
-    this.hooks.pushLayer('settings-section');
-    this.hooks.preview(this.section === 'media');
-    this.syncStorage();
+    this.select(section);
+    if (this.hooks.isNarrow()) this.hooks.closeSidebar();
   }
 
   showList() {
+    this.devices.querySelector('xxii-pairing').close();
     this.root.pane = 'list';
     this.hooks.preview(false);
     this.syncStorage();
@@ -121,6 +131,7 @@ class SettingsView {
 
   select(section) {
     const id = this.idOf(section);
+    if (id !== 'profile') this.devices.querySelector('xxii-pairing').close();
     this.section = id;
     this.root.select(id, this.nav.label(id));
     this.nav.selected = id;
@@ -137,6 +148,9 @@ class SettingsView {
       this.notifications.refreshPermission();
     }
     if (this.section === 'storage') this.storage.paint();
+    if (this.section === 'profile' && !this.devices.hidden) {
+      this.hooks.linked?.show(this.devices, this.profile);
+    }
   }
 
   sync(key) {

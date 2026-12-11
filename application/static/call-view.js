@@ -43,8 +43,12 @@ const register = () => {
       this.#mount();
     }
 
-    prepare(title, sharing, bar) {
-      this.#mount(title, sharing, bar);
+    prepare(title, sharing, bar, mode = 'call') {
+      this.#mount(title, sharing, bar, mode);
+    }
+
+    get preview() {
+      return this.querySelector('.record-preview');
     }
 
     set title(text) {
@@ -150,11 +154,11 @@ const register = () => {
       this.#grid.place(result, pin);
     }
 
-    box() {
+    box(inset = 8) {
       const grid = this.#grid;
       return {
-        width: Math.max(0, grid.clientWidth - 16),
-        height: Math.max(0, grid.clientHeight - 16),
+        width: Math.max(0, grid.clientWidth - inset * 2),
+        height: Math.max(0, grid.clientHeight - inset * 2),
       };
     }
 
@@ -190,7 +194,7 @@ const register = () => {
       }
     }
 
-    #mount(title = '', sharing = null, bar = null) {
+    #mount(title = '', sharing = null, bar = null, mode = 'call') {
       if (this.#title) return;
       const doc = this.ownerDocument;
       const template = doc.createElement('template');
@@ -199,6 +203,11 @@ const register = () => {
       const topbar = fragment.querySelector('.call-topbar');
       if (sharing) topbar.append(sharing);
       const grid = createCallGrid();
+      if (mode === 'capture') {
+        const preview = doc.createElement('div');
+        preview.className = 'record-preview';
+        grid.append(preview);
+      }
       fragment.append(grid);
       if (bar) fragment.append(bar);
       this.#title = fragment.querySelector('.chat-title');
@@ -219,11 +228,12 @@ const register = () => {
   registry.define(TAG, CallView);
 };
 
-const createCallScreen = (title, sharing, bar) => {
+const createCallScreen = (title, sharing, bar, mode = 'call') => {
   register();
   const view = document.createElement(TAG);
-  view.id = 'call-view';
-  view.prepare(title, sharing, bar);
+  if (mode === 'call') view.id = 'call-view';
+  view.dataset.mode = mode;
+  view.prepare(title, sharing, bar, mode);
   return view;
 };
 

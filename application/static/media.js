@@ -3,6 +3,7 @@ import { createMirror, pathOf, capabilitiesOf } from './mirror.js';
 import { Emitter } from './metautil.js';
 import { createClock } from './clock.js';
 import { readJson, writeJson } from './view.js';
+import { captureLocalPreferences } from './preferences.js';
 
 const CAMERA = {
   width: { ideal: 1280 },
@@ -539,6 +540,7 @@ class MediaCapture {
   #frame = 0;
   #listening = false;
   #refreshing = false;
+  #previewGen = 0;
   #cameraGen = 0;
   #micGen = 0;
   #tick = null;
@@ -551,7 +553,7 @@ class MediaCapture {
   #mirrorGen = 0;
   #clock = null;
 
-  constructor(storage = globalThis.localStorage) {
+  constructor(storage = captureLocalPreferences().storage) {
     this.storage = storage;
     this.facing = isMobile() ? 'user' : '';
     this.cameraPaused = false;
@@ -591,17 +593,26 @@ class MediaCapture {
     };
   }
 
+  get windowShare() {
+    return this.screenTrack?.getSettings?.().displaySurface === 'window';
+  }
+
   get note() {
     return this.message || this.notice;
   }
 
   async openPreview() {
+    const generation = ++this.#previewGen;
     try {
       await this.start();
+      if (generation !== this.#previewGen) return;
       if (this.micOn) await this.openMic();
+      if (generation !== this.#previewGen) return;
       if (this.cameraOn) await this.openCamera();
+      if (generation !== this.#previewGen) return;
       await this.refresh();
     } catch (error) {
+      if (generation !== this.#previewGen) return;
       this.message = messageOf(error);
       this.#notify();
     }
@@ -625,6 +636,7 @@ class MediaCapture {
     this.#clearMute();
     this.onChange = null;
     this.onLevel = null;
+    this.#previewGen += 1;
     this.#cameraGen += 1;
     this.#micGen += 1;
     this.stopScreen();

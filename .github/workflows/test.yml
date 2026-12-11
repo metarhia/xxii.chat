@@ -6,8 +6,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch main
-        run: git fetch --no-tags --depth=1 origin main:main
       - name: Use Node.js 24
         uses: actions/setup-node@v4
         with:
@@ -45,6 +43,9 @@ jobs:
           key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-node-
+      - name: Update npm for root Git dependencies on Node.js 25
+        if: matrix.node == 25
+        run: npm install --global npm@11.21.3
       - run: npm ci
       - run: npm t
         env:
@@ -70,6 +71,9 @@ jobs:
           key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-node-
+      - name: Update npm for root Git dependencies on Node.js 25
+        if: matrix.node == 25
+        run: npm install --global npm@11.21.3
       - run: npm ci
       - run: npm run test:backend
         env:

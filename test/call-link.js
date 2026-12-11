@@ -18,7 +18,13 @@ const {
 } = harness;
 
 const HOLD_SYNC = 'globalThis.__xxiiSyncGate = new Promise(() => {});';
-const NICK = `localStorage.setItem('xxii:nick', 'kim');`;
+
+const navigate = async (browser, sessionId, url) => {
+  await browser.request('Page.navigate', { url }, sessionId);
+  const part = url.includes('call=') ? 'call=' : ORIGIN;
+  await waitHref(browser, sessionId, part);
+  await untilLoaded(browser, sessionId);
+};
 
 const openAt = async (browser, url, source = '') => {
   const created = await browser.request('Target.createBrowserContext');
@@ -38,10 +44,7 @@ const openAt = async (browser, url, source = '') => {
       sessionId,
     );
   }
-  await browser.request('Page.navigate', { url }, sessionId);
-  const part = url.includes('call=') ? 'call=' : ORIGIN;
-  await waitHref(browser, sessionId, part);
-  await untilLoaded(browser, sessionId);
+  await navigate(browser, sessionId, url);
   return { browserContextId, targetId, sessionId };
 };
 
@@ -89,7 +92,7 @@ const TYPE = `const input = document.querySelector('#prejoin-nick');
 const WAITING = `const node = document.getElementById('lobby');
   const text = node ? node.textContent : '';
   const phase = app.callSession ? app.callSession.phase : '';
-  const nick = localStorage.getItem('xxii:nick');
+  const nick = app.username;
   if (phase !== 'lobby' || !text.includes('waiting for an admin')) {
     throw new Error(phase + ' ' + text);
   }
@@ -191,7 +194,17 @@ test(
     await run(host.sessionId, ADMIT);
     await waitFront(browser, guest.sessionId, JOINED, 20000);
 
-    const named = keep(t, browser, await openAt(browser, url, NICK));
+    const named = keep(t, browser, await openAt(browser, `${ORIGIN}/`));
+    await waitFront(browser, named.sessionId, READY);
+    await run(
+      named.sessionId,
+      `await app.personalReady;
+      await app.personal.act('profile', {
+        type: 'set', fields: { nick: 'kim' },
+      });
+      return true;`,
+    );
+    await navigate(browser, named.sessionId, url);
     await waitFront(browser, named.sessionId, NAMED, 25000);
     await front(browser, named.sessionId);
     await run(

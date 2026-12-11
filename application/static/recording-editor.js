@@ -15,6 +15,7 @@ import {
 } from './recording-edit-logic.js';
 import { PartPlayer, readPart, playUntil } from './recording-edit-media.js';
 import { editFormatOf } from './recording-edit-render.js';
+import { openRemux } from './recording-remux-client.js';
 import { saveEdit } from './recording-edit-save.js';
 import {
   editOptionsOf,
@@ -28,19 +29,30 @@ import {
 } from './video-edit-options.js';
 import { findSilentCuts, levelsOf } from './video-edit-silence.js';
 import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
+import { beginActivity } from './activity.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
-import { sizeText } from './recording-files.js';
-import { optionOf } from './view.js';
+import { timeText } from './recording-files.js';
+import { paintRange } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
 
 const TIME_KEYS = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
+const CUT_MOVES = {
+  ArrowUp: [-1, 0],
+  ArrowDown: [1, 0],
+  ArrowLeft: [0, -1],
+  ArrowRight: [0, 1],
+};
 const EDGES = ['start', 'end'];
 const DEFAULT_CUT_MS = 1000;
 const KEY_STEP_MS = 100;
 const WAVEFORM_REFRESH_MS = 500;
+const SAVE_SHARE = 0.9;
+const SEAL_PROGRESS = 0.96;
 const RANGE_ERROR = 'Enter a time within the recording, with start before end.';
+const spanSaveStatus = (saved, total) =>
+  saved < total ? `Saved ${saved} of ${total} spans.` : '';
 const PICTURE_OPTIONS = [
   'aspect',
   'rotation',
@@ -63,20 +75,12 @@ const positioned = (node, start, end, duration) => {
   if (end !== null) node.style.width = `${(100 * (end - start)) / duration}%`;
 };
 
-const descriptorsOf = (entry) =>
-  (entry.segments ?? [{ name: entry.title }]).map(({ name }, index) => ({
-    index,
-    localIndex: index,
-    entry,
-    key: crypto.randomUUID(),
-    name,
-  }));
-
-const fileDescriptor = (file) => ({
+const descriptorOf = (entry) => ({
   index: 0,
+  localIndex: 0,
+  entry,
   key: crypto.randomUUID(),
-  name: file.name,
-  file,
+  name: entry.title,
 });
 
 const optionValue = (input) => {
@@ -116,6 +120,7 @@ class RecordingEditor {
     this.time = 0;
     this.cutIndex = -1;
     this.saving = null;
+    this.closed = false;
     this.finalizing = false;
     this.asking = false;
     this.timelineView = new RecordingTimeline(
@@ -142,7 +147,7 @@ class RecordingEditor {
     this.setStatus('Loading recording…');
     try {
       const parts = partsOf(
-        await this.measure(descriptorsOf(this.entry), signal),
+        await this.measure([descriptorOf(this.entry)], signal),
       );
       signal.throwIfAborted();
       this.original = parts;
@@ -169,10 +174,7 @@ class RecordingEditor {
       const measured = [];
       try {
         for (const part of descriptors) {
-          const source = part.entry?.segments
-            ? { ...part, file: await this.hooks.source(part, signal) }
-            : part;
-          measured.push(await readPart(probe, source, signal));
+          measured.push(await readPart(probe, part, signal));
         }
         return measured;
       } finally {
@@ -281,9 +283,10 @@ class RecordingEditor {
       redo: () => this.restore('redo'),
       discard: () => this.discard(),
       save: () => this.save(),
-      publish: () => this.save(false, true),
+      'save-spans': () => this.save({ spans: true }),
+      publish: () => this.save({ publish: true }),
       chapters: () => this.openChapters(),
-      'save-as': () => this.save(true),
+      'save-as': () => this.save({ toFile: true }),
       'add-videos': () => nodes['video-files'].click(),
       'add-recording': () => this.addRecording(),
       silence: () => this.cutSilence(),
@@ -301,23 +304,20 @@ class RecordingEditor {
       this.seek(time);
       this.timelineView.reveal(time);
     };
+    nodes['cut-mode'].onchange = () => this.paintSave();
     nodes['copy-title'].oninput = () => this.paintSave();
     nodes.speed.oninput = () => this.paintSpeed();
     nodes['video-files'].onchange = () => {
       const files = Array.from(nodes['video-files'].files);
       nodes['video-files'].value = '';
       if (files.length > 0) {
-        this.addParts(files.filter(isVideoFile).map(fileDescriptor));
+        this.importClips(files.filter(isVideoFile));
       }
     };
     for (const input of this.optionInputs) {
       input.onchange = () => this.updateOption(input);
     }
-    const sources = this.hooks.library();
-    nodes['library-source'].replaceChildren(
-      ...sources.map(({ id, name }) => optionOf(id, name)),
-    );
-    nodes['add-recording'].disabled = !sources.length;
+    nodes['add-recording'].disabled = !this.hooks.library().length;
     for (const edge of EDGES) this.bindHandle(edge);
     this.bindTabs();
     view.addEventListener(CLOSE, () => this.requestClose(), {
@@ -386,18 +386,34 @@ class RecordingEditor {
   paintSpeed() {
     const { speed } = this.nodes;
     const value = Number(speed.value);
-    const min = Number(speed.min);
-    const max = Number(speed.max);
-    const percent = (100 * (value - min)) / (max - min);
-    speed.style.setProperty('--played', `${percent}%`);
+    paintRange(speed);
     speed.setAttribute('aria-valuetext', `${value} times normal speed`);
     this.nodes['speed-value'].value = `${value}×`;
   }
 
   addRecording() {
-    const id = this.nodes['library-source'].value;
-    const recording = this.hooks.library().find((item) => item.id === id);
-    if (recording) this.addParts(descriptorsOf(recording.entry));
+    const recordings = this.hooks.library();
+    if (!recordings.length) return;
+    const dialog = this.nodes['insert-dialog'];
+    this.nodes['insert-list'].replaceChildren(
+      ...recordings.map(({ id, name, entry }) => {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'link-btn';
+        button.dataset.id = id;
+        button.textContent = name;
+        button.onclick = () => {
+          dialog.close();
+          this.runTool('Reading video clip…', (signal) =>
+            this.addParts([descriptorOf(entry)], signal),
+          );
+        };
+        item.append(button);
+        return item;
+      }),
+    );
+    dialog.showModal();
   }
 
   async runTool(title, run, useWaveforms = false) {
@@ -420,8 +436,13 @@ class RecordingEditor {
     this.nodes.body.disabled = true;
     this.nodes['save-status'].hidden = false;
     this.nodes['cancel-save'].disabled = false;
-    this.nodes['cancel-save'].textContent = 'cancel';
-    this.nodes.progress.removeAttribute('value');
+    const bar = this.nodes.progress;
+    if (useWaveforms) {
+      bar.removeAttribute('value');
+    } else {
+      bar.max = 1;
+      bar.value = 0;
+    }
     this.setStatus(title);
     try {
       await Promise.all([waveform, this.work]);
@@ -446,16 +467,42 @@ class RecordingEditor {
     this.nodes.progress.value = time;
   }
 
-  addParts(descriptors) {
-    if (!descriptors.length) {
+  showUpload(ratio) {
+    const bar = this.nodes.progress;
+    bar.max = 1;
+    bar.value = ratio;
+  }
+
+  importClips(files) {
+    if (!files.length) {
       this.setStatus('Choose a video file.');
       return;
     }
-    this.runTool('Reading video clips…', async (signal) => {
-      const parts = await this.measure(descriptors, signal);
-      signal.throwIfAborted();
-      this.replaceParts([...this.parts, ...parts]);
+    this.runTool('Importing video…', async (signal) => {
+      const descriptors = [];
+      const opened = [];
+      try {
+        for (const file of files) {
+          this.showUpload(0);
+          const imported = await this.hooks.importClip(file, signal, (ratio) =>
+            this.showUpload(ratio),
+          );
+          opened.push(imported.finish);
+          const entry = imported.entry;
+          descriptors.push({ ...descriptorOf(entry), name: file.name });
+        }
+        await this.addParts(descriptors, signal);
+        await this.work;
+      } finally {
+        for (const finish of opened) finish();
+      }
     });
+  }
+
+  async addParts(descriptors, signal) {
+    const parts = await this.measure(descriptors, signal);
+    signal.throwIfAborted();
+    this.replaceParts([...this.parts, ...parts]);
   }
 
   replaceParts(items) {
@@ -469,6 +516,8 @@ class RecordingEditor {
   }
 
   cutSilence() {
+    const controls = this.nodes['pause-controls'];
+    if (controls.hidden) return;
     const minimum = Number(this.nodes['pause-minimum'].value);
     this.runTool(
       'Detecting silent pauses…',
@@ -484,6 +533,7 @@ class RecordingEditor {
           ),
         );
         signal.throwIfAborted();
+        controls.hidden = true;
         const combined = [...this.draft.cuts, ...cuts];
         const draft = { ...this.draft, cuts: combined };
         const next = timelineOf(this.duration, draft);
@@ -605,7 +655,7 @@ class RecordingEditor {
     else this.paintRanges();
   }
 
-  openCut(index) {
+  openCut(index, cell = 'start') {
     this.commitFocusedCut();
     const cut = this.draft.cuts[index];
     this.cutIndex = index;
@@ -615,7 +665,7 @@ class RecordingEditor {
     this.timelineView.reveal(cut.start);
     const row = this.cutRows[index];
     row.element.scrollIntoView({ block: 'nearest' });
-    row.start.focus({ preventScroll: true });
+    row[cell].focus({ preventScroll: true });
   }
 
   removeCut(row) {
@@ -751,8 +801,7 @@ class RecordingEditor {
     const duration = this.duration;
     this.time = Math.min(duration, Math.max(0, Math.round(value)));
     this.nodes.scrub.value = this.time;
-    const percent = (100 * this.time) / Math.max(1, duration);
-    this.nodes.scrub.style.setProperty('--played', `${percent}%`);
+    paintRange(this.nodes.scrub);
     const time = timeInputOf(this.time);
     this.nodes.time.textContent = `${time} / ${timeInputOf(duration)}`;
     this.nodes.scrub.setAttribute('aria-valuetext', time);
@@ -762,7 +811,7 @@ class RecordingEditor {
   paintRanges() {
     const { cutRows, cutIndex, drag, drawnCut, duration, nodes } = this;
     for (const [index, cut] of this.draft.cuts.entries()) {
-      const { marker, select, element } = cutRows[index];
+      const { marker, select } = cutRows[index];
       const selected = index === cutIndex;
       const start = selected && drag?.edge === 'start' ? drag.time : cut.start;
       const end = selected && drag?.edge === 'end' ? drag.time : cut.end;
@@ -770,7 +819,6 @@ class RecordingEditor {
       marker.title = `${marker.textContent} · ${range}`;
       marker.setAttribute('aria-pressed', String(selected));
       select.setAttribute('aria-pressed', String(selected));
-      element.classList.toggle('selected', selected);
       positioned(marker, start, end, duration);
     }
     if (drawnCut) {
@@ -804,21 +852,41 @@ class RecordingEditor {
 
   bindCutRow() {
     const row = cutRowOf();
-    const activate = () => this.openCut(this.cutRows.indexOf(row));
-    row.select.onclick = activate;
-    row.marker.onclick = activate;
+    row.select.onclick = () =>
+      this.openCut(this.cutRows.indexOf(row), 'select');
+    row.marker.onclick = () => this.openCut(this.cutRows.indexOf(row));
     row.remove.onclick = () => this.removeCut(row);
+    row.element.addEventListener('focusin', () => {
+      this.cutIndex = this.cutRows.indexOf(row);
+      this.paintRanges();
+    });
+    row.element.onkeydown = (event) => {
+      const move = CUT_MOVES[event.key];
+      if (
+        !move ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      const [vertical, horizontal] = move;
+      const index = this.cutRows.indexOf(row);
+      const column = Array.from(row.element.children).indexOf(event.target);
+      this.cutRows[index + vertical]?.element.children[
+        column + horizontal
+      ]?.focus();
+    };
     for (const edge of EDGES) {
       const input = row[edge];
-      input.onfocus = () => {
-        this.cutIndex = this.cutRows.indexOf(row);
-        this.paintRanges();
-      };
       input.onchange = () => this.applyCutInput(row, edge);
       input.onkeydown = (event) => {
         if (event.key !== 'Enter') return;
         event.preventDefault();
         input.blur();
+        input.focus({ preventScroll: true });
       };
     }
     this.nodes.cuts.append(row.element);
@@ -834,10 +902,11 @@ class RecordingEditor {
       row.marker.remove();
     }
     draft.cuts.forEach((cut, index) => {
-      const row = cutRows[index] ?? (cutRows[index] = this.bindCutRow());
-      const label = `Cut ${index + 1}`;
-      row.select.textContent = label;
-      row.marker.textContent = label;
+      cutRows[index] ??= this.bindCutRow();
+      const row = cutRows[index];
+      row.select.textContent = `#${index + 1}`;
+      row.select.setAttribute('aria-label', `Go to cut ${index + 1}`);
+      row.marker.textContent = `Cut ${index + 1}`;
       row.remove.setAttribute('aria-label', `Remove cut ${index + 1}`);
       for (const edge of EDGES) {
         const input = row[edge];
@@ -952,56 +1021,98 @@ class RecordingEditor {
     if (context) drawVideoFrame(context, this.video, this.options);
   }
 
-  paintSave() {
-    const timeline = this.timeline;
-    const { nodes } = this;
+  outputOf(timeline) {
     const segments = timeline.kept ? segmentsOf(this.parts, timeline.kept) : [];
     const { output } = this.options;
     const audio = output !== 'mute' && segments.some(({ part }) => part.audio);
     const audioOnly = output === 'audio';
-    this.format = editFormatOf(audio, undefined, output);
+    const entry = this.parts[0]?.entry;
+    const cutOnly =
+      this.parts.length === 1 &&
+      !changedOptions(this.options) &&
+      ['mp4', 'webm', 'mov'].includes(entry?.extension);
+    const mode = this.nodes['cut-mode'].value;
+    const lossless = cutOnly && mode !== 'encode';
+    const smart = lossless && mode === 'smart';
+    const encodeFormat = editFormatOf(audio, undefined, output);
+    const format = lossless
+      ? {
+          extension: entry.extension === 'webm' ? 'webm' : 'mp4',
+          mime: entry.extension === 'webm' ? 'video/webm' : 'video/mp4',
+        }
+      : encodeFormat;
     const validation = optionsError(this.options);
-    this.frame =
+    const frame =
       !validation && segments.length
         ? outputFrameOf(segments[0].part, this.options)
         : null;
     const encoding =
-      this.frame &&
-      encodingOf(this.frame, timeline.duration, this.options, audio);
+      frame && encodingOf(frame, timeline.duration, this.options, audio);
     const picture =
       this.video.requestVideoFrameCallback &&
       globalThis.HTMLCanvasElement?.prototype.captureStream;
-    const canRender = Boolean(
+    const canEncode = Boolean(
       (audioOnly || picture) &&
       (!audio || globalThis.AudioContext) &&
-      this.format,
+      encodeFormat,
     );
+    const canRender = lossless || canEncode;
     const error =
       timeline.error ||
       validation ||
       encoding?.error ||
       (audioOnly && !audio && 'There is no audio in the kept clips.') ||
       (!canRender && 'This browser cannot render an edited recording.');
+    return {
+      cutOnly,
+      smart,
+      lossless,
+      encodeFormat,
+      format,
+      frame,
+      canRender,
+      canEncode,
+      error,
+    };
+  }
+
+  paintSave() {
+    const { nodes, timeline } = this;
+    const output = this.outputOf(timeline);
+    const { cutOnly, smart, lossless, format, frame, canRender, error } =
+      output;
+    this.frame = frame;
+    nodes['cut-mode-label'].hidden = !cutOnly;
+    const audioOnly = this.options.output === 'audio';
     const invalidCut = this.cutRows.some(({ invalid }) => invalid);
+    for (const [index, { start, end }] of this.draft.cuts.entries()) {
+      const row = this.cutRows[index];
+      row.length.textContent = row.invalid
+        ? '—'
+        : timeInputOf(end - start, false);
+    }
     nodes.play.disabled = Boolean(timeline.error || invalidCut);
     nodes.validation.textContent = error || '';
     nodes.validation.hidden = !error;
-    const properties = canRender ? [this.format.extension.toUpperCase()] : [];
-    if (this.frame && !audioOnly) {
-      properties.push(`${this.frame.width} × ${this.frame.height}`);
+    const properties = canRender ? [format.extension.toUpperCase()] : [];
+    if (frame && !audioOnly) {
+      properties.push(`${frame.width} × ${frame.height}`);
     }
-    if (encoding && !encoding.error) {
-      properties.push(`about ${sizeText(encoding.bytes)}`);
+    if (smart) {
+      properties.push('Original tracks, re-encoded cut edges');
+    } else if (lossless) {
+      properties.push('Original encoded tracks');
     }
     nodes.format.textContent = properties.join(' · ');
-    nodes.save.disabled = Boolean(
-      error ||
+    const blocked = Boolean(
       invalidCut ||
-      !(timeline.changed || this.chapterMarks) ||
       !nodes['copy-title'].value.trim() ||
       this.saving ||
       this.tool,
     );
+    nodes.save.disabled =
+      blocked || Boolean(error) || !(timeline.changed || this.chapterMarks);
+    nodes['save-spans'].disabled = blocked || !this.draft.cuts.length;
     nodes['save-as'].disabled = nodes.save.disabled;
     nodes.publish.disabled =
       nodes.save.disabled || audioOnly || !this.hooks.publish;
@@ -1059,38 +1170,64 @@ class RecordingEditor {
     );
   }
 
-  async save(toFile = false, publish = false) {
-    this.commitFocusedCut();
-    const { nodes, timeline, format } = this;
-    if (this.saving || this.tool || nodes.save.disabled) return;
-    const waveform = this.stopWaveforms();
-    const title = nodes['copy-title'].value.trim();
-    const name = mediaNameOf(title, format.extension);
-    this.playback?.abort();
-    this.setPlaying(false);
-    const control = new AbortController();
-    this.saving = control;
-    nodes.body.disabled = true;
-    nodes.retry.hidden = true;
-    nodes['save-status'].hidden = false;
-    nodes['cancel-save'].disabled = false;
-    nodes['cancel-save'].textContent = 'cancel save';
-    nodes.progress.value = 0;
-    nodes.progress.max = timeline.duration;
-    this.setStatus('Saving edited copy…');
+  async saveCopy({ title, timeline, output, span }, signal, events) {
+    let { format } = output;
+    const { lossless, smart, encodeFormat, canEncode } = output;
+    const exactSpan = span && smart && canEncode;
+    let remux;
     try {
-      const pick =
-        toFile && typeof globalThis.showSaveFilePicker === 'function';
-      const target = pick
-        ? await pickExportFile(name, format.extension, format.mime)
-        : null;
-      if (pick && !target) {
-        this.setStatus('');
-        return;
+      if (lossless) {
+        const part = this.parts[0];
+        this.setStatus(smart ? 'Re-encoding cut edges…' : 'Finding keyframes…');
+        try {
+          remux = await this.hooks.withSource([part], async () =>
+            openRemux(
+              await this.hooks.source(part, signal, true),
+              {
+                extension: format.extension,
+                timeline,
+                duration: part.duration,
+                smart,
+              },
+              signal,
+            ),
+          );
+        } catch (error) {
+          signal.throwIfAborted();
+          if (
+            !smart ||
+            (!exactSpan && encodeFormat?.extension !== format.extension)
+          ) {
+            throw error;
+          }
+          format = encodeFormat;
+        }
       }
-      await Promise.all([waveform, this.work]);
-      const signal = AbortSignal.any([control.signal, this.lifetime.signal]);
-      signal.throwIfAborted();
+      if (exactSpan && remux && remux.timeline.duration !== timeline.duration) {
+        remux.close();
+        remux = null;
+        format = encodeFormat;
+      }
+      if (remux) {
+        if (remux.timeline.duration !== timeline.duration) {
+          const length = timeText(remux.timeline.duration);
+          const lines = [`The saved video will be ${length}.`];
+          if (smart) {
+            lines.unshift(
+              'Exact cuts are unavailable for this video, so cuts move to ' +
+                'keyframes.',
+            );
+          }
+          const confirmed = await askConfirm({
+            title: 'Save the edited video?',
+            lines,
+            action: 'Save',
+          });
+          if (!confirmed) return null;
+        }
+        timeline = remux.timeline;
+        this.setStatus('Copying encoded tracks…');
+      }
       const tracks = remapTracks(
         this.sourceTracks(),
         timeline.kept,
@@ -1103,8 +1240,9 @@ class RecordingEditor {
       if (!videoDetails) {
         throw new Error('The edited video details exceed the 64 KB limit.');
       }
-      const id = await this.hooks.withSource(this.parts, () =>
+      return await this.hooks.withSource(this.parts, () =>
         saveEdit({
+          remux,
           signal,
           title,
           entry: this.entry,
@@ -1114,40 +1252,151 @@ class RecordingEditor {
           format,
           videoDetails,
           source: this.hooks.source,
-          progress: (time) => {
-            nodes.progress.value = time;
+          progress: (time) => events.progress(time / timeline.duration),
+          finalizing: events.finalizing,
+        }),
+      );
+    } finally {
+      remux?.close();
+    }
+  }
+
+  async save({ toFile = false, publish = false, spans = false } = {}) {
+    this.commitFocusedCut();
+    const { nodes } = this;
+    const button = spans ? nodes['save-spans'] : nodes.save;
+    if (this.saving || this.tool || button.disabled) return;
+    const title = nodes['copy-title'].value.trim();
+    const timelines = spans
+      ? this.draft.cuts.map(({ start, end }) => ({
+          kept: [{ start, end, output: 0 }],
+          duration: Math.max(1, Math.round((end - start) / this.options.speed)),
+        }))
+      : [this.timeline];
+    const copies = timelines.map((timeline, index) => ({
+      title: spans ? `${title} (span ${index + 1})` : title,
+      timeline,
+      output: this.outputOf(timeline),
+      span: spans,
+    }));
+    const invalid = copies.find(({ output }) => output.error);
+    if (invalid) {
+      this.setStatus(`${invalid.title}. ${invalid.output.error}`);
+      return;
+    }
+    const waveform = this.stopWaveforms();
+    const { format } = copies[0].output;
+    const name = mediaNameOf(title, format.extension);
+    this.playback?.abort();
+    this.setPlaying(false);
+    const control = new AbortController();
+    this.saving = control;
+    const task = beginActivity({
+      title: spans ? title : name || 'Edited video',
+      detail: 'Saving',
+      progress: 0,
+      cancel: () => {
+        if (this.finalizing) return;
+        control.abort();
+      },
+    });
+    nodes.body.disabled = true;
+    nodes.retry.hidden = true;
+    nodes['save-status'].hidden = false;
+    nodes['cancel-save'].disabled = false;
+    nodes.progress.value = 0;
+    nodes.progress.max = 1;
+    this.setStatus(spans ? 'Saving spans…' : 'Saving edited copy…');
+    const ids = [];
+    try {
+      const pick =
+        toFile && typeof globalThis.showSaveFilePicker === 'function';
+      const target = pick
+        ? await pickExportFile(name, format.extension, format.mime)
+        : null;
+      if (pick && !target) {
+        this.setStatus('');
+        return;
+      }
+      await Promise.all([waveform, this.work]);
+      const signal = AbortSignal.any([control.signal, this.lifetime.signal]);
+      for (const [index, copy] of copies.entries()) {
+        signal.throwIfAborted();
+        if (spans) {
+          this.setStatus(`Saving span ${index + 1} of ${copies.length}…`);
+        }
+        let shown = -1;
+        const progress = (ratio) =>
+          ((index + Math.min(1, ratio)) / copies.length) * SAVE_SHARE;
+        const id = await this.saveCopy(copy, signal, {
+          progress: (ratio) => {
+            const scaled = progress(ratio);
+            nodes.progress.value = scaled;
+            const percent = Math.floor(scaled * 100);
+            if (percent === shown) return;
+            shown = percent;
+            task.update({ detail: 'Saving', progress: scaled });
           },
           finalizing: () => {
             this.finalizing = true;
             nodes['cancel-save'].disabled = true;
+            nodes.progress.value = progress(1);
+            const detail = 'Finalizing copy';
+            this.setStatus(`${detail}…`);
+            task.update({
+              detail,
+              progress: progress(1),
+              canCancel: false,
+            });
           },
-        }),
-      );
-      let status = '';
-      if (toFile) {
-        try {
-          await this.hooks.exportCopy(id, format.extension, name, target);
-        } catch {
-          status =
-            'The copy is in Recordings. Save as could not write the file.';
+        });
+        if (!id) break;
+        ids.push(id);
+        if (index + 1 < copies.length) {
+          this.finalizing = false;
+          nodes['cancel-save'].disabled = false;
+          task.update({ canCancel: true });
         }
       }
-      await this.hooks.saved(id, status);
-      if (publish) this.hooks.publish(id);
+      if (!ids.length) {
+        this.setStatus('');
+        return;
+      }
+      nodes.progress.value = SEAL_PROGRESS;
+      task.update({ progress: SEAL_PROGRESS });
+      let status = spanSaveStatus(ids.length, copies.length);
+      if (toFile) {
+        try {
+          await this.hooks.exportCopy(ids[0], format.extension, name, target);
+        } catch {
+          status = 'The copy is in Recordings. The download failed.';
+        }
+      }
+      await this.hooks.saved(ids, status);
+      if (publish) this.hooks.publish(ids[0]);
     } catch (error) {
-      if (this.lifetime.signal.aborted) return;
-      this.setStatus(
-        control.signal.aborted
-          ? 'Saving canceled.'
-          : error.message || 'Could not save the edited copy.',
-      );
+      const message = control.signal.aborted
+        ? 'Saving canceled.'
+        : error.message || 'Could not save the edited copy.';
+      if (ids.length && ids.length < copies.length) {
+        const status = spanSaveStatus(ids.length, copies.length);
+        await this.hooks.saved(ids, `${status} ${message}`);
+      } else if (this.view.isConnected && !this.lifetime.signal.aborted) {
+        this.setStatus(message);
+      }
     } finally {
+      const closed = !this.view.isConnected;
       this.saving = null;
       this.finalizing = false;
-      nodes.body.disabled = false;
-      nodes['save-status'].hidden = true;
-      this.paintSave();
-      this.loadWaveforms();
+      task.finish();
+      if (closed) {
+        this.release();
+      } else {
+        nodes.body.disabled = false;
+        nodes['save-status'].hidden = true;
+        this.paintSave();
+        this.loadWaveforms();
+      }
     }
   }
 
@@ -1167,7 +1416,7 @@ class RecordingEditor {
             ? 'Your edits will be lost. The original recording stays.'
             : 'Restore the original timeline and clear its edit history.',
         ],
-        action: 'discard changes',
+        action: 'Discard',
       });
     } finally {
       this.asking = false;
@@ -1175,15 +1424,31 @@ class RecordingEditor {
   }
 
   async requestClose() {
+    const picker = this.nodes['insert-dialog'];
+    if (picker.open) {
+      picker.close();
+      return;
+    }
+    if (this.saving) {
+      this.hooks.close();
+      return;
+    }
     if (await this.confirmDiscard(true)) this.hooks.close();
   }
 
-  close() {
-    this.stopWaveforms();
+  release() {
     this.lifetime.abort();
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.stopWaveforms();
     this.waveforms.clear();
     this.player.clear();
     this.view.close();
+    if (this.saving) return;
+    this.release();
   }
 }
 

@@ -23,6 +23,10 @@ const FIELDS = [
   'maxSpeakers',
   'screen',
   'placement',
+  'cameraSize',
+  'cameraShape',
+  'cameraVertical',
+  'cameraHorizontal',
   'others',
   'othersPosition',
   'audio',
@@ -60,7 +64,7 @@ const openPerson = async (t, browser, nick) => {
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
   await untilLoaded(browser, sessionId);
   const ready =
-    'return app.connected === true && app.mesh.peers.has(app.peerId);';
+    'return app.connected === true && app.mesh.peers.has(app.deviceId);';
   await harness.wait(browser, sessionId, ready);
   return { sessionId, browserContextId };
 };
@@ -87,43 +91,43 @@ const startCall = async (t, browser) => {
     await app.startCall('general', { token: ${JSON.stringify(token)} });
     return true;`,
   );
-  const join = `document.querySelector('#prejoin [data-action=join]')
-    .click(); return true;`;
-  await run(left, join);
-  await run(right, join);
+  const join = `const button = document.querySelector(
+    '#prejoin [data-action=join]');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;`;
+  await waitFor(browser, left, join);
+  await waitFor(browser, right, join);
   const linked = 'return app.callSession?.linkCount === 1;';
   await waitFor(browser, left, linked);
   await waitFor(browser, right, linked);
   return { left, right, first, second };
 };
 
-const opfsScript = (wanted = '') => `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings');
-  const ids = [];
-  for await (const name of recordings.keys()) ids.push(name);
+const storedScript = (wanted = '') => `
+  const { items } = await app.api.recordingstore.list();
+  const ids = items.map(({ id }) => id);
   const id = ${JSON.stringify(wanted)} || ids[0];
-  const directory = await recordings.getDirectoryHandle(id);
-  const names = [];
-  for await (const name of directory.keys()) names.push(name);
-  const metaFile = await (await directory.getFileHandle('meta.json')).getFile();
-  const meta = JSON.parse(await metaFile.text());
-  const program = 'program.' + meta.extension;
-  const file = await (await directory.getFileHandle(program)).getFile();
-  const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
-  const poster = await (await directory.getFileHandle('poster.jpg')).getFile();
-  const jpeg = new Uint8Array(await poster.slice(0, 2).arrayBuffer());
+  const meta = await app.api.recordingstore.meta({ recording: id });
+  const base = '/recordings/' + id + '/';
+  const program = await fetch(base + 'program.' + meta.extension, {
+    headers: { Range: 'bytes=0-15' },
+  });
+  const size = Number(program.headers.get('content-range')?.split('/').at(-1));
+  const head = new Uint8Array(await program.arrayBuffer());
+  const response = await fetch(base + 'poster.jpg');
+  const poster = new Uint8Array(await response.arrayBuffer());
   return {
     ids,
-    names: names.toSorted(),
     meta,
-    size: file.size,
+    size,
+    statuses: [program.status, response.status],
     head: Array.from(head),
-    poster: poster.size,
-    jpeg: Array.from(jpeg),
+    poster: poster.length,
+    jpeg: Array.from(poster.subarray(0, 2)),
   };`;
 
-const playScript = (url) => `
+const playScript = (url, sample = null) => `
   const video = document.createElement('video');
   video.muted = true;
   video.preload = 'auto';
@@ -142,8 +146,20 @@ const playScript = (url) => `
     video.onseeked = () => resolve(true);
     setTimeout(() => resolve(false), 8000);
   });
+  const sample = ${JSON.stringify(sample)};
+  const pixels = [];
+  if (sample) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    context.drawImage(video, 0, 0);
+    for (const [x, y] of sample) {
+      pixels.push([...context.getImageData(x, y, 1, 1).data].slice(0, 3));
+    }
+  }
   video.remove();
-  return { duration, width, height, seeked };`;
+  return { duration, width, height, seeked, pixels };`;
 
 const fetchScript = (url) => `
   const full = await fetch(${JSON.stringify(url)});
@@ -164,11 +180,10 @@ const fetchScript = (url) => `
   };`;
 
 const clustersScript = (id, extension) => `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings');
-  const directory = await recordings.getDirectoryHandle(${JSON.stringify(id)});
-  const handle = await directory.getFileHandle('program.${extension}');
-  const bytes = new Uint8Array(await (await handle.getFile()).arrayBuffer());
+  const url = ${JSON.stringify(`/recordings/${id}/program.${extension}`)};
+  const reply = await fetch(url);
+  if (!reply.ok) throw new Error('Recording is unavailable');
+  const bytes = new Uint8Array(await reply.arrayBuffer());
   const times = [];
   for (let i = 0; i < bytes.length - 16; i++) {
     const isCluster = bytes[i] === 0x1f && bytes[i + 1] === 0x43 &&
@@ -186,11 +201,10 @@ const clustersScript = (id, extension) => `
   return times;`;
 
 const audioScript = (id, extension) => `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings');
-  const directory = await recordings.getDirectoryHandle(${JSON.stringify(id)});
-  const handle = await directory.getFileHandle('program.${extension}');
-  const bytes = await (await handle.getFile()).arrayBuffer();
+  const url = ${JSON.stringify(`/recordings/${id}/program.${extension}`)};
+  const reply = await fetch(url);
+  if (!reply.ok) throw new Error('Recording is unavailable');
+  const bytes = await reply.arrayBuffer();
   const context = new AudioContext();
   const buffer = await context.decodeAudioData(bytes);
   const data = buffer.getChannelData(0);
@@ -236,21 +250,36 @@ test(
     );
     assert.deepEqual(names, FIELDS);
     await run(
-      `const select = document.querySelector('[data-record=quality]');
-      select.value = '720p30';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-      const people = document.querySelector('[data-record=people]');
-      people.value = 'grid';
-      people.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;`,
+      `const fields = { quality: '720p30', people: 'grid',
+        screen: 'screenSpeaker', placement: 'strip', cameraShape: 'circle',
+        cameraSize: 'l', cameraHorizontal: 'left', cameraVertical: 'top',
+        background: '#00ff80' };
+      for (const [name, value] of Object.entries(fields)) {
+        const select = document.querySelector('.call-record [data-record=' +
+          name + ']');
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }`,
+    );
+    await harness.gesture(
+      browser,
+      left,
+      `document.querySelector('.call-record [data-action=capture-local]')
+        .click();`,
     );
     await harness.wait(
       browser,
       left,
       `const canvas = document.querySelector('.record-preview canvas');
+      const [screen, camera] = app.callStage.recording.compositor.tiles;
       return canvas?.width === 1280 && canvas.height === 720 &&
-        app.callStage.recording.compositor?.frames > 10;`,
+        camera?.width > 0 && camera.radius === camera.width / 2 &&
+        camera.x + camera.width < screen.x && camera.y === screen.y;`,
     );
+    const sample = await run(`const camera = app.callStage.recording
+      .compositor.tiles[1];
+      return [[camera.x + 3, camera.y + 3],
+        [camera.x + camera.width / 2, camera.y + camera.height / 2]];`);
     const stateText = await run(
       `return document.querySelector('.record-state').textContent;`,
     );
@@ -267,7 +296,7 @@ test(
     );
     const noticed = `const note = document.querySelector('.call-recording');
       return !note.classList.contains('hidden') &&
-        note.textContent === '● alex recording';`;
+        note.textContent === '● @alex recording';`;
     const own = `const note = document.querySelector('.call-recording');
       return !note.classList.contains('hidden') &&
         /^● \\d\\d:\\d\\d · [\\d.]+ (B|KB|MB)$/.test(note.textContent);`;
@@ -298,9 +327,10 @@ test(
     assert.match(control.state, /^recording · \d\d:\d\d · /);
     assert.ok(control.active >= RECORD_MS, `active ${control.active}`);
     await run(
-      `window.confirm = () => true;
-      document.querySelector('.call-controls [data-action=record]')
-        .click(); return true;`,
+      `document.querySelector('.call-controls [data-action=record]')
+        .click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
+      return true;`,
     );
     await harness.wait(
       browser,
@@ -319,11 +349,10 @@ test(
     await waitFor(browser, left, alive);
     await waitFor(browser, right, alive);
 
-    const stored = await run(opfsScript());
+    const stored = await run(storedScript());
     const chosen = await run(CHOSEN);
     assert.equal(stored.ids.length, 1);
-    const program = `program.${stored.meta.extension}`;
-    assert.deepEqual(stored.names, ['meta.json', 'poster.jpg', program]);
+    assert.deepEqual(stored.statuses, [206, 200]);
     assert.equal(stored.meta.state, 'done');
     assert.ok(stored.meta.size > 0);
     assert.equal(stored.meta.size, stored.size);
@@ -339,7 +368,7 @@ test(
     assert.deepEqual(stored.meta.people.toSorted(), ['alex', 'bob']);
     assert.equal(stored.meta.options.quality, '720p30');
     assert.equal(stored.meta.options.people, 'grid');
-    assert.equal(stored.meta.folder, '');
+    assert.equal(stored.meta.folder, undefined);
     assert.ok(stored.meta.title.startsWith('!general 20'));
     assert.deepEqual(stored.jpeg, [0xff, 0xd8]);
     assert.ok(stored.poster > 0);
@@ -363,7 +392,13 @@ test(
     assert.ok(sound.peak > 0.02, `peak ${sound.peak}`);
     const file = `program.${stored.meta.extension}`;
     const url = `/recordings/${stored.meta.id}/${file}`;
-    const played = await run(playScript(url));
+    const played = await run(playScript(url, sample));
+    const [corner, center] = played.pixels;
+    assert.ok(
+      corner[0] < 20 && corner[1] > 235 && Math.abs(corner[2] - 128) < 20,
+      `circle corner ${corner}`,
+    );
+    assert.ok(center.some((value, i) => Math.abs(value - corner[i]) > 20));
     assert.ok(
       played.duration >= 4 && played.duration <= 6,
       `${played.duration}`,
@@ -372,8 +407,12 @@ test(
     assert.equal(played.height, 720);
     t.diagnostic(`player: ${played.duration} s, seeked ${played.seeked}`);
     const fetched = await run(fetchScript(url));
-    const type = stored.meta.mime.split(';')[0];
-    assert.deepEqual(fetched.full, [200, type, stored.size, 'bytes']);
+    assert.deepEqual(fetched.full, [
+      200,
+      stored.meta.mime,
+      stored.size,
+      'bytes',
+    ]);
     assert.deepEqual(fetched.part, [206, `bytes 0-9/${stored.size}`, 10]);
     assert.equal(fetched.missing, 404);
     assert.ok(fetched.disposition.startsWith('attachment; filename="a.mp4"'));
@@ -381,7 +420,7 @@ test(
     const record = await run(
       `const ids = Array.from(app.replica.keys('recording'));
       const record = app.replica.get(ids[0]);
-      return { count: ids.length, ...record, peer: app.peerId };`,
+      return { count: ids.length, ...record, peer: app.userId };`,
     );
     assert.equal(record.count, 1);
     assert.equal(record.chat, 'general');
@@ -394,7 +433,7 @@ test(
       left,
       `return Array.from(document.querySelectorAll('.recording-card'))
         .some((card) =>
-          /^● alex recorded \\d+ min▶ watch$/.test(card.textContent));`,
+          /^● @alex recorded \\d+ min▶ watch$/.test(card.textContent));`,
     );
     await waitFor(
       browser,
@@ -473,7 +512,12 @@ for (const extension of ['mp4', 'webm']) {
       const browser = await launch(t, MEDIA_FLAGS);
       const session = await openPage(browser);
       const run = (body) => harness.run(browser, session, body);
-      await harness.wait(browser, session, 'return true;');
+      await harness.wait(
+        browser,
+        session,
+        `return Boolean(navigator.serviceWorker.controller &&
+          app.deviceId && app.api?.recordingstore?.open);`,
+      );
       await run(SETUP);
       const id = `${extension}-test`;
       const result = await run(
@@ -483,12 +527,8 @@ for (const extension of ['mp4', 'webm']) {
       assert.equal(result.state, 'stopped');
       assert.equal(result.error, 'null');
       assert.equal(result.meta.state, 'done');
-      const stored = await run(opfsScript(id));
-      assert.deepEqual(stored.names, [
-        'meta.json',
-        'poster.jpg',
-        `program.${extension}`,
-      ]);
+      const stored = await run(storedScript(id));
+      assert.deepEqual(stored.statuses, [206, 200]);
       assert.equal(stored.meta.extension, extension);
       assert.equal(stored.meta.size, stored.size);
       assert.deepEqual(stored.meta.people, ['ada', 'late']);
@@ -596,9 +636,10 @@ test(
 
     await run(
       left,
-      `window.confirm = () => true;
-      document.querySelector('.call-controls [data-action=record]')
-        .click(); return true;`,
+      `document.querySelector('.call-controls [data-action=record]')
+        .click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
+      return true;`,
     );
     await harness.wait(
       browser,

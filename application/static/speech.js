@@ -1,3 +1,9 @@
+import {
+  captureLocalPreferences,
+  preferenceEntries,
+  preferences,
+} from './preferences.js';
+
 const recognitionOf = () =>
   globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
 
@@ -62,12 +68,12 @@ const defaultLanguage = () =>
   validLanguage(document.documentElement.lang) ||
   'en';
 
-const rememberSpeechLanguage = (tag, win = globalThis) => {
+const rememberSpeechLanguage = (tag, storage = preferences) => {
   const language = validLanguage(tag);
   if (!language) return;
   try {
     const key = SPEECH_LANGUAGE_PREFIX + language;
-    win.localStorage.setItem(key, String(Date.now()));
+    storage.setItem(key, String(Date.now()));
   } catch {
     return;
   }
@@ -76,11 +82,12 @@ const rememberSpeechLanguage = (tag, win = globalThis) => {
 const speechLanguageHistory = () => {
   const entries = [];
   try {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index);
-      if (!key?.startsWith(SPEECH_LANGUAGE_PREFIX)) continue;
-      const language = validLanguage(key.slice(SPEECH_LANGUAGE_PREFIX.length));
-      const used = Number(localStorage.getItem(key));
+    for (const [key, value] of preferenceEntries(
+      preferences,
+      SPEECH_LANGUAGE_PREFIX,
+    )) {
+      const language = validLanguage(key);
+      const used = Number(value);
       if (language && used > 0 && Number.isFinite(used)) {
         entries.push({ language, used });
       }
@@ -137,6 +144,7 @@ const transcriptFailure = (error) => ({
 const joinText = (left, right) => [left, right].filter(Boolean).join(' ');
 
 const recognize = ({ language, url, track, signal }) => {
+  const { storage } = captureLocalPreferences();
   const Recognition = recognitionOf();
   const recognition = new Recognition();
   recognition.lang = language;
@@ -188,7 +196,7 @@ const recognize = ({ language, url, track, signal }) => {
         return;
       }
       const text = joinText(saved, current);
-      if (text) rememberSpeechLanguage(language);
+      if (text) rememberSpeechLanguage(language, storage);
       resolve(text);
     };
     const start = () => {

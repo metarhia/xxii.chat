@@ -7,8 +7,9 @@ const { flush } = require('./fakes.js');
 
 const load = () => import('../application/static/recorder.js');
 const loadLayout = () => import('../application/static/layout.js');
+const loadClient = () => import('../application/static/recording-client.js');
 
-const createRecording = (supported, extra) => {
+const createRecording = (supported) => {
   const created = [];
   class FakeRecording {
     constructor(stream, options) {
@@ -17,7 +18,6 @@ const createRecording = (supported, extra) => {
       this.state = 'inactive';
       this.listeners = new Map();
       this.slice = 0;
-      this.number = created.length + 1;
       created.push(this);
     }
 
@@ -47,7 +47,6 @@ const createRecording = (supported, extra) => {
     start(slice) {
       this.slice = slice;
       this.state = 'recording';
-      extra.transitions?.push(`start ${this.number}`);
     }
 
     pause() {
@@ -60,24 +59,27 @@ const createRecording = (supported, extra) => {
 
     stop() {
       this.state = 'inactive';
-      extra.transitions?.push(`stop ${this.number}`);
-      setImmediate(() => {
-        const data = extra.finalChunk?.(this.number);
-        if (data) this.emit('dataavailable', { data });
-        this.emit('stop', {});
-      });
+      setImmediate(() => this.emit('stop', {}));
     }
   }
   return { FakeRecording, created };
 };
 
-const slowBlob = (text, ms) => ({
-  size: text.length,
-  arrayBuffer: async () => {
+const slowBlob = (text, ms) => {
+  const blob = new Blob([text]);
+  const arrayBuffer = blob.arrayBuffer.bind(blob);
+  blob.arrayBuffer = async () => {
     await delay(ms);
-    return new TextEncoder().encode(text).buffer;
-  },
-});
+    return arrayBuffer();
+  };
+  return blob;
+};
+
+const textOf = async (blob) => {
+  assert.ok(blob instanceof Blob);
+  const bytes = await blob.arrayBuffer();
+  return new TextDecoder().decode(bytes);
+};
 
 const createWriter = (extra = {}) => {
   const calls = [];
@@ -88,7 +90,7 @@ const createWriter = (extra = {}) => {
       return { meta };
     },
     async write(recording, chunk, duration) {
-      const text = new TextDecoder().decode(chunk);
+      const text = await textOf(chunk);
       calls.push(['write', text, duration]);
       if (extra.failOn === text) throw new Error('disk full');
       return calls.filter((call) => call[0] === 'write').length * 10;
@@ -101,10 +103,6 @@ const createWriter = (extra = {}) => {
     },
     async poster(recording, bytes) {
       calls.push(['poster', recording, bytes.byteLength]);
-    },
-    async segment(recording, duration) {
-      calls.push(['segment', recording, duration]);
-      return { id: recording, state: 'recording' };
     },
     async close(recording, duration, people) {
       calls.push(['close', recording, duration, people]);
@@ -123,7 +121,7 @@ const posterBlob = { arrayBuffer: async () => new ArrayBuffer(8) };
 const createSetup = async (supported, extra = {}) => {
   const { Recorder } = await load();
   const { QUALITIES } = await loadLayout();
-  const { FakeRecording, created } = createRecording(supported, extra);
+  const { FakeRecording, created } = createRecording(supported);
   const writer = createWriter(extra);
   const time = { now: 1000 };
   const canvas = {
@@ -137,8 +135,6 @@ const createSetup = async (supported, extra = {}) => {
     Recording: FakeRecording,
     streamOf: (tracks) => ({ tracks }),
     now: () => time.now,
-    folder: extra.folder,
-    segmentMs: extra.segmentMs,
   });
   return { recorder, writer, time, created };
 };
@@ -205,7 +201,7 @@ test('chunks reach the writer in order when they resolve late', async () => {
   const sent = [];
   const queue = new ChunkQueue(
     async (chunk, duration) => {
-      sent.push([new TextDecoder().decode(chunk), duration]);
+      sent.push([await textOf(chunk), duration]);
     },
     () => assert.fail('no error expected'),
   );
@@ -226,7 +222,7 @@ test('a failed chunk stops the queue and reports once', async () => {
   const errors = [];
   const queue = new ChunkQueue(
     async (chunk) => {
-      const text = new TextDecoder().decode(chunk);
+      const text = await textOf(chunk);
       if (text === 'b') throw new Error('quota');
       sent.push(text);
     },
@@ -321,78 +317,6 @@ test('a paused recording can stop and counts only recorded time', async () => {
   assert.equal(close[2], 1500);
 });
 
-test('rollover counts active time and drains the old part first', async () => {
-  const transitions = [];
-  const extra = {
-    transitions,
-    folder: { name: 'videos' },
-    segmentMs: 3000,
-    finalChunk: (number) => slowBlob(`end ${number}`, 1),
-  };
-  const { recorder, writer, time, created } = await createSetup(
-    ['video/webm;codecs=vp8,opus'],
-    extra,
-  );
-  await recorder.start(info);
-  time.now = 3000;
-  recorder.pause();
-  time.now = 10000;
-  created[0].emit('dataavailable', { data: slowBlob('first', 10) });
-  assert.equal(created.length, 1);
-  recorder.resume();
-  time.now = 10999;
-  created[0].emit('dataavailable', { data: slowBlob('old', 10) });
-  assert.equal(created.length, 1);
-  time.now = 11000;
-  created[0].emit('dataavailable', { data: slowBlob('boundary', 10) });
-  assert.deepEqual(transitions, ['start 1', 'start 2', 'stop 1']);
-  assert.equal(created[0].stream, created[1].stream);
-  time.now = 12000;
-  created[1].emit('dataavailable', { data: slowBlob('next', 1) });
-  await recorder.stop();
-  const writes = writer.calls.filter((call) =>
-    ['segment', 'write', 'close'].includes(call[0]),
-  );
-  assert.deepEqual(writes, [
-    ['write', 'first', 2000],
-    ['write', 'old', 2999],
-    ['write', 'boundary', 3000],
-    ['write', 'end 1', 3000],
-    ['segment', info.id, 3000],
-    ['write', 'next', 4000],
-    ['write', 'end 2', 4000],
-    ['close', info.id, 4000, undefined],
-  ]);
-});
-
-test('a folder write failure keeps an earlier closed part', async () => {
-  const extra = {
-    folder: { name: 'videos' },
-    segmentMs: 3000,
-    failOn: 'bad',
-  };
-  const { recorder, writer, created, time } = await createSetup(
-    ['video/webm;codecs=vp8,opus'],
-    extra,
-  );
-  await recorder.start(info);
-  time.now = 4000;
-  created[0].emit('dataavailable', { data: slowBlob('closed', 1) });
-  time.now = 5000;
-  created[1].emit('dataavailable', { data: slowBlob('bad', 1) });
-  await recorder.stop();
-  const stages = writer.calls.map((call) => call[0]);
-  assert.deepEqual(stages, [
-    'open',
-    'write',
-    'segment',
-    'write',
-    'poster',
-    'abort',
-  ]);
-  assert.equal(recorder.meta.state, 'interrupted');
-});
-
 test('a writer failure aborts the recording and reports it', async () => {
   const { recorder, writer, created } = await createSetup(
     ['video/webm;codecs=vp9,opus'],
@@ -442,4 +366,40 @@ test('recorder ignores pause before start and a second start', async () => {
   assert.equal(created.length, 1);
   assert.equal(writer.calls.filter((call) => call[0] === 'open').length, 1);
   await recorder.stop();
+});
+
+test('recording writer awaits bounded Blob uploads', async (t) => {
+  const { RecordingWriter, TRANSFER_BYTES: block } = await load();
+  const { bindRecordingStore } = await loadClient();
+  const partSizes = [];
+  const received = new Map();
+  let size = 0;
+  const recordingstore = {
+    async write({ id, recording, duration }) {
+      assert.equal(recording, 'r-1');
+      assert.equal(duration, 735);
+      const bytes = await received.get(id);
+      received.delete(id);
+      size += bytes.byteLength;
+      return { size };
+    },
+  };
+  const client = {
+    api: { recordingstore },
+    createBlobUploader(part) {
+      assert.equal(received.size, 0);
+      partSizes.push(part.size);
+      const id = String(partSizes.length);
+      const { promise, resolve } = Promise.withResolvers();
+      received.set(id, promise);
+      return { id, upload: async () => resolve(await part.arrayBuffer()) };
+    },
+  };
+  bindRecordingStore(client);
+  t.after(() => bindRecordingStore(null));
+  const writer = new RecordingWriter();
+  const blob = new Blob([new Uint8Array(block), Uint8Array.of(3, 6, 9)]);
+  assert.equal(await writer.write('r-1', blob, 735), block + 3);
+  assert.deepEqual(partSizes, [block, 3]);
+  assert.equal(received.size, 0);
 });

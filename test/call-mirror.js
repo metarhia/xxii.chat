@@ -62,7 +62,7 @@ const openPerson = async (t, browser) => {
     await delay(50);
   }
   const ready =
-    'return app.connected === true && app.mesh.peers.has(app.peerId);';
+    'return app.connected === true && app.mesh.peers.has(app.deviceId);';
   await harness.wait(browser, sessionId, ready);
   return sessionId;
 };

@@ -12,6 +12,11 @@ const { setTimeout: delay } = require('node:timers/promises');
 const harness = require('./harness.js');
 
 const { CALL_FLAGS } = harness;
+const STREAM_FLAGS = CALL_FLAGS.concat([
+  '--allow-loopback-in-peer-connection',
+  '--disable-accelerated-video-encode',
+  '--disable-accelerated-video-decode',
+]);
 
 const STUDIO = '.call-bar-menu [data-action=studio]';
 const MORE = '.call-controls [data-action=more]';
@@ -23,8 +28,24 @@ const STUDIO_DESTINATIONS = '.call-studio [data-studio-section=destinations]';
 const TOKEN = 'test-token';
 const NAME = 'Local WHIP';
 const FRAMES = 30;
+const STARTUP_MS = 35000;
 
 const quote = JSON.stringify;
+
+const withContext = (body, operation) =>
+  operation.catch((error) => {
+    if (!error.message.startsWith('Browser ')) throw error;
+    const expression = body.trim().split('\n', 1)[0];
+    throw new Error(`${error.message}\nEvaluating: ${expression}`, {
+      cause: error,
+    });
+  });
+
+const storedDestination = `const unit = app.api.localprefs;
+  const { binding } = await unit.state();
+  const { items } = await unit.privatePage({ binding });
+  const text = items.find(([key]) => key === 'xxii:destinations')?.[1];
+  const saved = text ? JSON.parse(text)[0] : null;`;
 
 const openPage = async (t, browser, url, nick = '') => {
   const { browserContextId } = await browser.request(
@@ -49,32 +70,63 @@ const openPage = async (t, browser, url, nick = '') => {
   await request('Page.enable');
   if (nick) {
     await request('Page.addScriptToEvaluateOnNewDocument', {
-      source: `localStorage.setItem('xxii:nick', ${quote(nick)});`,
+      source: `globalThis.__xxiiTestNick = ${quote(nick)};`,
     });
   }
   await request('Page.navigate', { url });
   await request('Page.bringToFront');
   const front = () => request('Page.bringToFront');
   const evaluate = (body) =>
-    browser.evaluate(sessionId, `(async () => { ${body} })()`);
-  const run = (body) => harness.run(browser, sessionId, body);
-  const wait = async (body, execute = run, timeoutMs = 25000) => {
+    withContext(
+      body,
+      browser.evaluate(sessionId, `(async () => { ${body} })()`),
+    );
+  const app = 'const app = globalThis.__xxiiStreamApp;';
+  const inspect = (body) =>
+    withContext(
+      body,
+      browser.evaluate(sessionId, `(() => { ${app} ${body} })()`),
+    );
+  const run = (body) =>
+    withContext(
+      body,
+      browser.evaluate(sessionId, `(async () => { ${app} ${body} })()`),
+    );
+  const wait = async (body, execute = inspect, timeoutMs = 25000) => {
     const deadline = Date.now() + timeoutMs;
+    let detail = 'condition returned false';
     while (Date.now() < deadline) {
-      if (await execute(body).catch(() => false)) return;
+      try {
+        if (await execute(body)) return;
+      } catch (error) {
+        detail = error.message;
+        if (detail.startsWith('Browser command timed out:')) break;
+      }
       await delay(100);
     }
-    const result = await execute(body).catch((error) => error.message);
-    throw new Error(`Browser condition failed: ${quote(result)} ${body}`);
+    throw new Error(`Browser condition failed: ${quote(detail)} ${body}`);
   };
   const click = (selector) =>
-    run(`document.querySelector(${quote(selector)}).click();`);
-  return { front, evaluate, run, wait, click };
+    inspect(`document.querySelector(${quote(selector)}).click();`);
+  return { sessionId, front, evaluate, inspect, run, wait, click };
 };
 
 const openPerson = async (t, browser, nick) => {
   const page = await openPage(t, browser, harness.ORIGIN, nick);
-  await page.wait('return app.connected && app.mesh.peers.has(app.peerId);');
+  const ready = `return app.connected && app.mesh.peers.has(app.deviceId) &&
+    Boolean(globalThis.__xxiiHostedSetup);`;
+  await harness.wait(browser, page.sessionId, ready, STARTUP_MS);
+  await harness.run(
+    browser,
+    page.sessionId,
+    `await app.personalReady;
+    globalThis.__xxiiStreamApp = app;
+    app.preferences.set('recordingQuality', '720p30');
+    if (app.preferences.settings.recordingQuality !== '720p30') {
+      throw new Error('Could not set the fixture program size');
+    }
+    return true;`,
+  );
   return page;
 };
 
@@ -129,6 +181,102 @@ const readBody = async (request) => {
   return Buffer.concat(chunks).toString();
 };
 
+const addressType = (address = '') => {
+  if (!address) return '';
+  if (address.startsWith('127.') || address === '::1') return 'loopback';
+  if (address.endsWith('.local')) return 'mDNS';
+  return address.includes(':') ? 'IPv6' : 'IPv4';
+};
+
+const fragmentsOf = (sdp = '') =>
+  [...sdp.matchAll(/^a=ice-ufrag:(\S+)/gm)].map(([, fragment]) => fragment);
+
+const describeSdp = (sdp) => {
+  const summary = [];
+  for (const line of sdp.split(/\r?\n/)) {
+    if (!line.startsWith('a=candidate:')) continue;
+    const [, component, protocol, , address, port, , type] = line.split(' ');
+    summary.push({
+      component,
+      protocol,
+      address: addressType(address),
+      port,
+      type,
+    });
+  }
+  return summary;
+};
+
+const iceSnapshot = async (connection, local, remote) => {
+  if (!connection) return null;
+  const report = await connection.getStats();
+  const candidate = (id) => {
+    const row = report.get(id);
+    if (!row) return null;
+    const { address, candidateType, port, protocol } = row;
+    return { address: addressType(address), candidateType, port, protocol };
+  };
+  const transports = [];
+  const pairs = [];
+  for (const row of report.values()) {
+    if (row.type === 'transport') {
+      const { iceRole, dtlsState, selectedCandidatePairId } = row;
+      transports.push({ iceRole, dtlsState, selectedCandidatePairId });
+    } else if (row.type === 'candidate-pair') {
+      const { id, state, nominated, requestsSent, responsesReceived } = row;
+      const local = candidate(row.localCandidateId);
+      const remote = candidate(row.remoteCandidateId);
+      pairs.push({
+        id,
+        state,
+        nominated,
+        requestsSent,
+        responsesReceived,
+        local,
+        remote,
+      });
+    }
+  }
+  const matches = (description, sent) => {
+    const fragments = fragmentsOf(description?.sdp);
+    if (!description || !sent) return null;
+    return JSON.stringify(fragments) === JSON.stringify(sent);
+  };
+  const { connectionState, iceConnectionState, iceGatheringState } = connection;
+  return {
+    connectionState,
+    iceConnectionState,
+    iceGatheringState,
+    localCandidates: describeSdp(connection.localDescription?.sdp ?? ''),
+    remoteCandidates: describeSdp(connection.remoteDescription?.sdp ?? ''),
+    localGenerationMatches: matches(connection.localDescription, local),
+    remoteGenerationMatches: matches(connection.remoteDescription, remote),
+    transports,
+    pairs,
+  };
+};
+
+const iceProbe = (connection, local, remote) => `
+  const addressType = ${addressType};
+  const fragmentsOf = ${fragmentsOf};
+  const describeSdp = ${describeSdp};
+  const iceSnapshot = ${iceSnapshot};
+  return iceSnapshot(${connection}, ${quote(local)}, ${quote(remote)});
+`;
+
+const watchPublisher = (host) =>
+  host.inspect(`
+  const Connection = globalThis.RTCPeerConnection;
+  window.whipPublishers = [];
+  globalThis.RTCPeerConnection = new Proxy(Connection, {
+    construct(target, args, newTarget) {
+      const connection = Reflect.construct(target, args, newTarget);
+      window.whipPublishers.push(connection);
+      return connection;
+    },
+  });
+`);
+
 const startEndpoint = async (t, receiver, isCors = true) => {
   const requests = [];
   const plan = [];
@@ -148,29 +296,43 @@ const startEndpoint = async (t, receiver, isCors = true) => {
           'POST, DELETE, OPTIONS',
         );
       }
-      requests.push({ method: 'OPTIONS', headers: request.headers });
+      requests.push({
+        method: 'OPTIONS',
+        headers: request.headers,
+        status: 204,
+      });
       response.writeHead(204).end();
       return;
     }
     const body = await readBody(request);
     const at = Date.now();
     const { method, url, headers } = request;
-    requests.push({ method, url, headers, body, at });
+    const exchange = { method, url, headers, body, at };
+    requests.push(exchange);
     if (method === 'DELETE') {
+      exchange.status = 200;
       response.writeHead(200).end();
       return;
     }
     const status = plan.length > 0 ? plan.shift() : 201;
     if (status !== 201) {
+      exchange.status = status;
       response.writeHead(status).end();
       return;
     }
     try {
       const answer = await receiver.evaluate(receiverCode(body));
+      exchange.offer = describeSdp(body);
+      exchange.answer = describeSdp(answer);
+      exchange.offerFragments = fragmentsOf(body);
+      exchange.answerFragments = fragmentsOf(answer);
+      exchange.status = 201;
       response.setHeader('Content-Type', 'application/sdp');
       response.setHeader('Location', '/whip/1');
       response.writeHead(201).end(answer);
     } catch (error) {
+      exchange.status = 500;
+      exchange.error = error.message.split('\n')[0];
       response.writeHead(500).end(error.message);
     }
   });
@@ -182,21 +344,25 @@ const startEndpoint = async (t, receiver, isCors = true) => {
   });
   const { port } = server.address();
   const of = (method) => requests.filter((item) => item.method === method);
-  return { url: `http://127.0.0.1:${port}/whip`, requests, plan, of };
+  return { url: `http://127.0.0.1:${port}/whip`, requests, plan, of, receiver };
 };
 
 const addDestination = async (page, url) => {
   const control = (selector) => `${STUDIO_DESTINATIONS} ${selector}`;
   await page.click(MORE);
   await page.click(STUDIO);
-  await page.wait(`return document.querySelector('.call-studio[data-open]')
-    ?.checkVisibility();`);
+  await page.wait(
+    `return document.querySelector('.call-studio[data-open]')
+      ?.checkVisibility();`,
+    page.inspect,
+  );
   await page.click(control('[data-stream-action=add-destination]'));
   await page.wait(
-    `return !document.querySelector(
-      ${quote(control('[data-stream-editor]'))}).hidden;`,
+    `return document.querySelector(
+      ${quote(control('[data-stream-editor]'))})?.hidden === false;`,
+    page.inspect,
   );
-  await page.run(`const section = document.querySelector(
+  await page.inspect(`const section = document.querySelector(
     ${quote(STUDIO_DESTINATIONS)});
     const set = (name, value) => {
       const control = section.querySelector('[data-stream=' + name + ']');
@@ -208,9 +374,12 @@ const addDestination = async (page, url) => {
     set('token', ${quote(TOKEN)});
     set('bitrate', '4');`);
   await page.click(control('[data-stream-action=save-destination]'));
-  await page.wait(`const label = document.querySelector(
-    '#settings-streaming .call-roster .check');
-    return label?.textContent === ${quote(NAME)};`);
+  await page.wait(
+    `const label = document.querySelector(
+      '#settings-streaming .call-roster .check');
+      return label?.textContent === ${quote(NAME)};`,
+    page.inspect,
+  );
   await page.click(control('[data-stream=enabled]'));
   await page.wait(`return app.callStage.streaming.destinations[0]?.enabled &&
     !document.querySelector(${quote(GO_LIVE)}).disabled &&
@@ -241,6 +410,41 @@ const watchAnnouncements = (page) =>
 const announced = (text) =>
   `return window.announced.some((line) => line.includes(${quote(text)}));`;
 
+const waitLive = async (host, endpoint) => {
+  try {
+    await host.wait(
+      'return app.callStage.people.some((person) => person.live);',
+    );
+  } catch (cause) {
+    const status = await host.inspect(
+      `return document.querySelector(${quote(STATUS)})?.textContent;`,
+    );
+    const exchanges = endpoint.requests.map((entry) => {
+      const { method, status, offer, answer, error } = entry;
+      return { method, status, offer, answer, error };
+    });
+    const accepted = endpoint.requests.findLast(({ status }) => status === 201);
+    const { offerFragments, answerFragments } = accepted ?? {};
+    const publisher = `window.whipPublishers.findLast((connection) =>
+      connection.getTransceivers().some(({ direction }) => direction ===
+        'sendonly'))`;
+    const receiver = 'window.receivers?.at(-1)?.connection';
+    const results = await Promise.allSettled([
+      host.run(iceProbe(publisher, offerFragments, answerFragments)),
+      endpoint.receiver.evaluate(
+        iceProbe(receiver, answerFragments, offerFragments),
+      ),
+    ]);
+    const peers = results.map((result) =>
+      result.status === 'fulfilled'
+        ? result.value
+        : { error: result.reason.message },
+    );
+    const detail = JSON.stringify({ status, exchanges, peers });
+    throw new Error(`WHIP did not reach live state ${detail}`, { cause });
+  }
+};
+
 const startRelayServer = async (t) => {
   const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
   const environment = {
@@ -261,14 +465,14 @@ test(
   { timeout: 240000 },
   async (t) => {
     await harness.startCallServer(t);
-    const browser = await harness.launch(t, CALL_FLAGS);
+    const browser = await harness.launch(t, STREAM_FLAGS);
     const receiver = await openPage(
       t,
       browser,
       `${harness.ORIGIN}/manifest.json`,
     );
-    const endpoint = await startEndpoint(t, receiver);
     const host = await openPerson(t, browser, 'alex');
+    const endpoint = await startEndpoint(t, receiver);
     const { token } = await join(host);
     const guest = await openPerson(t, browser, 'kim');
     await join(guest, token);
@@ -284,19 +488,19 @@ test(
 
     await addDestination(host, endpoint.url);
     assert.equal(
-      await host.run(`const text = localStorage.getItem('xxii:destinations');
+      await host.run(`const { destinations } = app.callStage.streaming;
+      const [destination] = destinations;
       const section = document.querySelector(${quote(STUDIO_DESTINATIONS)});
-      return text.includes(${quote(TOKEN)}) &&
-        JSON.parse(text)[0].bitrate === 4000000 &&
+      return destination.token === ${quote(TOKEN)} &&
+        destination.bitrate === 4000000 &&
         section.querySelector('[data-stream=token]').type === 'password';`),
       true,
     );
+    await watchPublisher(host);
     await host.click(GO_LIVE);
     await host.wait(`return app.callStage.streaming.isActive;`);
     assert.equal(await host.run('return app.canRestart();'), false);
-    await host.wait(
-      'return app.callStage.people.some((person) => person.live);',
-    );
+    await waitLive(host, endpoint);
     await host.wait(`return document.querySelector(${quote(STATUS)}).textContent
     .startsWith('LIVE');`);
     await host.wait(
@@ -338,10 +542,10 @@ test(
     assert.ok(received.kinds.video > 0, 'video packets');
 
     await guest.front();
-    await guest.wait(hasChip(true, 'alex is live'));
+    await guest.wait(hasChip(true, '@alex is live'));
     await guest.wait(announced('alex went live'));
     await host.front();
-    await host.wait(hasChip(true, 'alex is live'));
+    await host.wait(hasChip(true, '@alex is live'));
     assert.equal(
       await host.run(`return document.querySelector('.call-opt-out')
       .checkVisibility() === false;`),
@@ -360,6 +564,12 @@ test(
     .checkVisibility();`);
     await host.click(STOP_LIVE);
     await host.wait(`return !app.callStage.streaming.isActive;`);
+    await host.wait(
+      `${storedDestination}
+      return saved?.enabled && saved.token === ${quote(TOKEN)} &&
+        saved.bitrate === 4000000;`,
+      host.run,
+    );
     await delay(300);
     const deletes = endpoint.of('DELETE');
     assert.equal(deletes.length, 1);
@@ -378,14 +588,30 @@ test(
     );
 
     endpoint.plan.push(503);
+    await host.run(`const progress = { retry: 0, resumed: 0, notice: '' };
+      window.whipRetry = progress;
+      const observer = new MutationObserver(() => {
+        const status = document.querySelector(${quote(STATUS)})?.textContent;
+        if (status?.startsWith('retrying') && progress.retry === 0) {
+          progress.retry = performance.now();
+          progress.notice = status;
+        } else if (status === 'connecting' && progress.retry > 0) {
+          progress.resumed = performance.now();
+          observer.disconnect();
+        }
+      });
+      observer.observe(document.querySelector('.call-studio'), {
+        childList: true, subtree: true, characterData: true,
+      });`);
     await host.click(GO_LIVE);
-    await host.wait(`return document.querySelector(${quote(STATUS)}).textContent
-    === 'retrying in 2 s (attempt 1 of 5)';`);
+    await host.wait(`return window.whipRetry.notice ===
+      'retrying in 2 s (attempt 1 of 5)';`);
     await host.wait(`return document.querySelector(${quote(STATUS)}).textContent
     .startsWith('LIVE');`);
     const attempts = endpoint.of('POST');
     assert.equal(attempts.length, 3);
-    const gap = attempts[2].at - attempts[1].at;
+    const gap = await host.run(`const { retry, resumed } = window.whipRetry;
+      return resumed - retry;`);
     assert.ok(gap >= 1800 && gap <= 8000, `retry after ${gap} ms`);
     await receiver.front();
     await receiver.wait(
@@ -407,14 +633,14 @@ test(
   { timeout: 240000 },
   async (t) => {
     await startRelayServer(t);
-    const browser = await harness.launch(t, CALL_FLAGS);
+    const browser = await harness.launch(t, STREAM_FLAGS);
     const receiver = await openPage(
       t,
       browser,
       `${harness.ORIGIN}/manifest.json`,
     );
-    const endpoint = await startEndpoint(t, receiver, false);
     const host = await openPerson(t, browser, 'alex');
+    const endpoint = await startEndpoint(t, receiver, false);
     const { token } = await join(host);
     const guest = await openPerson(t, browser, 'kim');
     await join(guest, token);
@@ -422,8 +648,10 @@ test(
     await host.wait('return app.callStage.people.length === 2;');
 
     await addDestination(host, endpoint.url);
+    await watchPublisher(host);
     await host.click(GO_LIVE);
     await host.wait(`return app.callStage.streaming.isActive;`);
+    await waitLive(host, endpoint);
     await host.wait(
       `const match = /^LIVE · (\\d+\\.\\d) Mbps/.exec(
       document.querySelector(${quote(STATUS)}).textContent);
@@ -445,7 +673,7 @@ test(
       receiver.evaluate,
     );
     await guest.front();
-    await guest.wait(hasChip(true, 'alex is live'));
+    await guest.wait(hasChip(true, '@alex is live'));
 
     await host.front();
     await host.click(MORE);

@@ -2,6 +2,9 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { BinaryStore, createMemoryFiles } = require('globalstorage');
+const { productStorage } = require('./fixtures/storage.js');
 
 const loadFiles = () => import('../application/static/recording-files.js');
 const loadWebm = () => import('../application/static/recording-webm.js');
@@ -18,6 +21,147 @@ const input = {
   options: { quality: '720p30' },
   people: ['alex'],
 };
+
+test('recording repair keeps the last acknowledged duration', async (t) => {
+  const { createRecordingStore } =
+    await import('../application/static/recording-store.js');
+  const recording = input.id;
+  const first = Uint8Array.of(1, 2, 3);
+  const tail = Uint8Array.of(4, 5, 6);
+  const userId = '11'.repeat(32);
+  const deviceId = '22'.repeat(32);
+  const account = () => ({ userId, deviceId });
+  const proxy = { register() {}, port: () => true };
+  for (const confirmed of [true, false]) {
+    const name = confirmed ? 'acknowledged tail' : 'unconfirmed tail';
+    await t.test(name, async (t) => {
+      const files = createMemoryFiles();
+      const write = files.binary.write;
+      let interrupted = false;
+      files.binary.write = async (...args) => {
+        await write(...args);
+        if (interrupted && !confirmed) throw new Error('Interrupted append');
+      };
+      const native = await productStorage({ files });
+      t.after(() => native.close());
+      const storage = {
+        binary: native.binary,
+        readRecord: native.readRecord.bind(native),
+        query: native.query.bind(native),
+        set(id, data, options) {
+          if (interrupted && confirmed && data.writing === null) {
+            throw new Error('Interrupted progress update');
+          }
+          return native.set(id, data, options);
+        },
+      };
+      const { api, source } = createRecordingStore({
+        storage,
+        account,
+        proxy,
+        report: assert.fail,
+      });
+      const client = new EventEmitter();
+      const context = { client, peerId: 'recorder' };
+      const append = (bytes, duration) =>
+        api.write(
+          { recording, duration, id: 'bytes' },
+          {
+            ...context,
+            getStream: () => ({
+              size: bytes.length,
+              terminate() {},
+              async *[Symbol.asyncIterator]() {
+                yield bytes;
+              },
+            }),
+          },
+        );
+      await api.open({ recording, meta: input }, context);
+      assert.equal((await append(first, 1000)).size, first.length);
+      interrupted = true;
+      await assert.rejects(append(tail, 3000), /Interrupted /);
+      interrupted = false;
+      client.emit('close');
+      assert.deepEqual(await api.repair(), { repaired: 1, failed: 0 });
+      const view = await api.meta({ recording });
+      assert.equal(view.state, 'interrupted');
+      assert.equal(view.duration, confirmed ? 3000 : 1000);
+      const bytes = confirmed ? Uint8Array.of(...first, ...tail) : first;
+      assert.equal(view.size, bytes.length);
+      const saved = await source(recording, 'program.mp4');
+      const response = await saved.serve(new Request('http://localhost'));
+      assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+    });
+  }
+});
+
+test('staged tab writes fold into the next stage', async (t) => {
+  const { createRecordingStore } =
+    await import('../application/static/recording-store.js');
+  const recording = input.id;
+  const first = Uint8Array.of(1, 2, 3);
+  const tail = Uint8Array.of(4, 5, 6);
+  const userId = '11'.repeat(32);
+  const deviceId = '22'.repeat(32);
+  const account = () => ({ userId, deviceId });
+  const proxy = { register() {}, port: () => true };
+  for (const written of [true, false]) {
+    const name = written ? 'written tail' : 'missing tail';
+    await t.test(name, async (t) => {
+      const files = createMemoryFiles();
+      const storage = await productStorage({ files });
+      t.after(() => storage.close());
+      const tab = new BinaryStore(files);
+      t.after(() => tab.close());
+      const { api, source } = createRecordingStore({
+        storage,
+        account,
+        proxy,
+        report: assert.fail,
+      });
+      const client = new EventEmitter();
+      const context = { client, peerId: 'recorder' };
+      const { draft } = await api.open({ recording, meta: input }, context);
+      const place = async (offset, bytes) => {
+        const file = await tab.open({ ...draft, existing: true });
+        try {
+          await file.write(bytes, offset);
+        } finally {
+          await file.close();
+        }
+      };
+      const stage = (bytes, duration, slot) =>
+        api.stage({ recording, size: bytes.length, duration, slot }, context);
+      await assert.rejects(
+        stage(first, 1000, { offset: 4, scale: 1000000 }),
+        /duration slot/,
+      );
+      assert.deepEqual(await stage(first, 1000), { offset: 0 });
+      await place(0, first);
+      assert.deepEqual(await stage(tail, 3000), { offset: first.length });
+      const [item] = (await api.list()).items;
+      assert.equal(item.size, first.length);
+      assert.equal(item.duration, 1000);
+      if (written) await place(first.length, tail);
+      client.emit('close');
+      assert.deepEqual(await api.repair(), { repaired: 1, failed: 0 });
+      const view = await api.meta({ recording });
+      const bytes = written ? Uint8Array.of(...first, ...tail) : first;
+      assert.equal(view.state, 'interrupted');
+      assert.equal(view.duration, written ? 3000 : 1000);
+      assert.equal(view.size, bytes.length);
+      const reference = await api.reference({ recording });
+      assert.equal(reference.size, bytes.length);
+      const reader = await tab.openSealed(reference);
+      assert.deepEqual(await reader.read(0, bytes.length), bytes);
+      await reader.close();
+      const saved = await source(recording, 'program.mp4');
+      const response = await saved.serve(new Request('http://localhost'));
+      assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+    });
+  }
+});
 
 test('names replace unsafe characters and keep the date', async () => {
   const { fileNameOf, stampOf, titleOf, programFileOf } = await loadFiles();
@@ -101,7 +245,7 @@ test('byte ranges follow the verified rules', async () => {
 });
 
 test('meta starts recording and follows the state machine', async () => {
-  const { createMeta, nextMeta, STATES } = await loadFiles();
+  const { createMeta, nextMeta } = await loadFiles();
   const meta = createMeta(input);
   assert.deepEqual(meta, {
     ...input,
@@ -110,9 +254,7 @@ test('meta starts recording and follows the state machine', async () => {
     size: 0,
     state: 'recording',
     videoDetails: undefined,
-    folder: '',
   });
-  assert.deepEqual(STATES, ['recording', 'paused', 'done', 'interrupted']);
   const paused = nextMeta(meta, { type: 'pause' });
   assert.equal(paused.state, 'paused');
   assert.equal(meta.state, 'recording');
@@ -161,60 +303,21 @@ test('closing and interrupting end the recording once', async () => {
   assert.equal(nextMeta(meta, { type: 'unknown' }), meta);
 });
 
-test('folder metadata totals include only closed parts', async () => {
-  const { createMeta, nextMeta } = await loadFiles();
-  const meta = createMeta({ ...input, folder: 'Videos' });
-  assert.equal(meta.folder, 'Videos');
-  assert.deepEqual(meta.segments, []);
-  const progress = { type: 'progress', size: 9, duration: 10 };
-  assert.equal(nextMeta(meta, progress), meta);
-  const first = { name: 'part 01.webm', size: 400, duration: 3000 };
-  const second = { name: 'part 02.webm', size: 333, duration: 2500 };
-  const paused = nextMeta(meta, { type: 'pause' });
-  const closed = nextMeta(paused, { type: 'segment', segment: first });
-  assert.equal(closed.state, 'paused');
-  const both = nextMeta(closed, { type: 'segment', segment: second });
-  assert.deepEqual(both.segments, [first, second]);
-  assert.deepEqual(meta.segments, []);
-  assert.equal(both.size, 733);
-  assert.equal(both.duration, 5500);
-  const interrupted = nextMeta(both, { ...progress, type: 'interrupt' });
-  const done = nextMeta(both, { ...progress, type: 'close', time: 9 });
-  assert.deepEqual(interrupted, { ...both, state: 'interrupted' });
-  assert.deepEqual(done, { ...both, state: 'done', stopped: 9 });
-  assert.equal(nextMeta(done, { type: 'segment', segment: first }), done);
-});
-
-test('writes flush every 5 s and save meta every 10 s', async () => {
-  const { scheduleOf, markedOf, FLUSH_MS, META_MS } = await loadFiles();
-  assert.equal(FLUSH_MS, 5000);
-  assert.equal(META_MS, 10000);
-  let marks = { flushedAt: 0, metaAt: 0 };
-  const first = 1000;
-  const last = 21000;
-  const stepMs = 1000;
-  const count = (last - first) / stepMs + 1;
-  const steps = new Array(count).fill(null);
-  for (let i = 0; i < count; i++) {
-    const now = first + i * stepMs;
-    const due = scheduleOf(marks, now);
-    marks = markedOf(marks, due, now);
-    steps[i] = [now, due.flush, due.meta];
-  }
-  const flushes = steps.filter((step) => step[1]).map((step) => step[0]);
-  const saves = steps.filter((step) => step[2]).map((step) => step[0]);
-  assert.deepEqual(flushes, [5000, 10000, 15000, 20000]);
-  assert.deepEqual(saves, [10000, 20000]);
+test('leaves legacy external recording metadata intact', async () => {
+  const { createMeta, isExternalRecording } = await loadFiles();
+  assert.equal(isExternalRecording(createMeta(input)), false);
+  assert.equal(isExternalRecording({ external: true }), true);
+  assert.equal(isExternalRecording({ folder: 'Videos', segments: [] }), true);
 });
 
 test('free space decides between ok, low, and full', async () => {
   const { spaceOf, LOW_BYTES, STOP_BYTES } = await loadFiles();
-  const GB = 1024 ** 3;
-  assert.equal(LOW_BYTES, 2 * GB);
-  assert.equal(STOP_BYTES, 500 * 1024 * 1024);
-  assert.equal(spaceOf({ quota: 10 * GB, usage: 1 * GB }), 'ok');
-  assert.equal(spaceOf({ quota: 3 * GB, usage: 2 * GB }), 'low');
-  assert.equal(spaceOf({ quota: 3 * GB, usage: 2.8 * GB }), 'full');
+  const quota = 4 * LOW_BYTES;
+  const free = (bytes) => spaceOf({ quota, usage: quota - bytes });
+  assert.equal(free(LOW_BYTES), 'ok');
+  assert.equal(free(LOW_BYTES - 1), 'low');
+  assert.equal(free(STOP_BYTES), 'low');
+  assert.equal(free(STOP_BYTES - 1), 'full');
   assert.equal(spaceOf({}), 'ok');
   assert.equal(spaceOf(undefined), 'ok');
 });

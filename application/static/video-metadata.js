@@ -4,6 +4,8 @@ import { openCollection } from './collection-dialog.js';
 import { button, element, isText } from './view.js';
 
 const MAX_DETAILS = 64 * 1024;
+const MAX_POSTER = 24 * 1024;
+const CHECKSUM = /^[0-9a-f]{64}$/;
 const MAX_CHAPTERS = 100;
 const MAX_CUES = 10000;
 const MAX_TIME = 1000 * 60 * 60 * 48;
@@ -51,20 +53,29 @@ const cleanTracks = ({ chapters = [], cues = [] }) => {
   };
 };
 
-const detailsOf = (value) => {
-  if (!value || typeof value !== 'object') return null;
-  const { duration = 0, description = '', poster = '' } = value;
+const posterDescriptor = (value) => {
+  const { size, checksum } = value ?? {};
   if (
-    !isTime(duration) ||
-    !isText(description, MAX_DESCRIPTION) ||
-    !isText(poster, 24000) ||
-    (poster && !/^data:image\/jpeg;base64,[a-z0-9+/]+={0,2}$/i.test(poster))
+    !Number.isSafeInteger(size) ||
+    size < 3 ||
+    size > MAX_POSTER ||
+    typeof checksum !== 'string' ||
+    !CHECKSUM.test(checksum)
   ) {
     return null;
   }
+  return { size, checksum };
+};
+
+const detailsOf = (value) => {
+  if (!value || typeof value !== 'object') return null;
+  const { duration = 0, description = '', poster = null } = value;
+  if (!isTime(duration) || !isText(description, MAX_DESCRIPTION)) return null;
+  const image = poster === null ? null : posterDescriptor(poster);
+  if (poster !== null && !image) return null;
   const tracks = cleanTracks(value);
   if (!tracks) return null;
-  const details = { duration, description, poster, ...tracks };
+  const details = { duration, description, poster: image, ...tracks };
   return encoder.encode(JSON.stringify(details)).length <= MAX_DETAILS
     ? details
     : null;
@@ -359,6 +370,7 @@ const renderTracks = (video, body, details) => {
 
 export {
   MAX_DETAILS,
+  MAX_POSTER,
   detailsOf,
   captionCues,
   vttOf,

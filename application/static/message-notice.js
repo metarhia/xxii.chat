@@ -1,5 +1,6 @@
+import { userName } from './names.js';
 import { plainOf } from './markdown.js';
-import { read } from './app-settings.js';
+import { DEFAULTS } from './app-settings.js';
 import { containerOf, isDeleted, isPair } from './chat.js';
 
 const TEXT_LIMIT = 100;
@@ -47,7 +48,7 @@ const noticeOf = ({
     settings,
   });
   if (kind === '') return null;
-  const nick = record.nick || names.nick(record.author);
+  const nick = userName(record.nick || names.nick(record.author));
   const place = kind === 'reply' ? ` replied in ${names.chat(chat)}` : '';
   const title =
     kind === 'mention'
@@ -79,8 +80,14 @@ class MessageNotices {
   }
 
   watch(replica) {
-    replica.on('log', (event) => this.receive(replica, event));
-    replica.on('clear', () => this.reset());
+    const log = (event) => this.receive(replica, event);
+    const clear = () => this.reset();
+    replica.on('log', log);
+    replica.on('clear', clear);
+    return () => {
+      replica.off('log', log);
+      replica.off('clear', clear);
+    };
   }
 
   reset() {
@@ -101,7 +108,7 @@ class MessageNotices {
   notify(replica, id, record) {
     if (!canNotify()) return;
     const { hooks } = this;
-    const settings = read(globalThis.localStorage);
+    const settings = hooks.preferences?.() ?? DEFAULTS;
     const parent = record.replyTo ? replica.get(record.replyTo) : null;
     const names = hooks.names;
     const notice = noticeOf({

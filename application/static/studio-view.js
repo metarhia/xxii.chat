@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { createButton, paintSceneFields } from './record-panel.js';
 import { createSideBar, createSideBody } from './call-side.js';
 import { createDestinationControls } from './stream-panel.js';
@@ -51,7 +52,7 @@ const createRow = (person, isAdmin) => {
   const row = document.createElement('li');
   row.dataset.endpoint = person.endpoint;
   const name = document.createElement('span');
-  name.textContent = person.nick || person.endpoint;
+  name.textContent = userName(person.nick) || person.endpoint;
   row.append(name);
   if (isAdmin) {
     const { action, label } = stageMove(person);

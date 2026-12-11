@@ -1,97 +1,108 @@
-import { RECORDINGS, sizeText } from './recording-files.js';
+import { sizeText } from './recording-files.js';
 
-const MESSAGE_DIRECTORIES = ['chat', 'dm'];
-const FILES_DIRECTORY = 'files';
-const DIRECTORIES = [...MESSAGE_DIRECTORIES, FILES_DIRECTORY, RECORDINGS];
-const PARTS = [
-  ['messages', 'Messages'],
-  ['files', 'Files'],
-  ['recordings', 'Recordings'],
-  ['app', 'App'],
-];
-const PERCENT = 100;
-const MIN_SHARE = 0.5;
+const STORAGE_NAME = 'xxii-storage-v2';
+const STORAGE_ROOT = 'globalstorage-' + STORAGE_NAME;
 
 const bytesOf = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
 
-const add = (left, right) => left + right;
-
-const estimate = async (storage = globalThis.navigator?.storage) => {
-  if (typeof storage?.estimate !== 'function') return null;
+const FILE_GROUPS = {
+  blobs: 'Saved files and media',
+  pending: 'Temporary files',
+  replica: 'Local messages and records',
+  account: 'Account and device data',
+  other: 'Other local files',
+};
+const readEstimate = async (storage) => {
   try {
-    const { usage, quota } = await storage.estimate();
-    return { usage: bytesOf(usage), quota: bytesOf(quota) };
+    const reported = await storage?.estimate?.();
+    return reported ?? null;
   } catch {
     return null;
   }
 };
 
-const fileSize = async (handle) => {
-  try {
-    return (await handle.getFile()).size;
-  } catch {
-    return 0;
-  }
+const estimateOf = (found) => {
+  if (found === null) return null;
+  return { usage: bytesOf(found.usage), quota: bytesOf(found.quota) };
 };
 
-const directorySize = async (directory, signal) => {
+const estimate = async (storage = globalThis.navigator?.storage) =>
+  estimateOf(await readEstimate(storage));
+
+const fileBytes = async (entry, signal) => {
+  signal?.throwIfAborted();
+  if (entry.kind === 'file') {
+    try {
+      return (await entry.getFile()).size;
+    } catch (error) {
+      if (error.name === 'NotFoundError') return 0;
+      throw error;
+    }
+  }
   let total = 0;
-  for await (const entry of directory.values()) {
-    if (signal?.aborted) return total;
-    const isFile = entry.kind === 'file';
-    const size = isFile ? fileSize : directorySize;
-    total += await size(entry, signal);
+  try {
+    for await (const child of entry.values()) {
+      total += await fileBytes(child, signal);
+    }
+  } catch (error) {
+    if (error.name !== 'NotFoundError') throw error;
   }
   return total;
 };
 
-const sizeOfName = async (root, name, signal) => {
-  try {
-    const directory = await root.getDirectoryHandle(name);
-    return await directorySize(directory, signal);
-  } catch {
-    return 0;
-  }
-};
-
-const measure = async (storage, signal) => {
-  if (typeof storage?.getDirectory !== 'function') return null;
-  try {
-    const root = await storage.getDirectory();
-    const sizes = {};
-    for (const name of DIRECTORIES) {
-      if (signal?.aborted) return null;
-      sizes[name] = await sizeOfName(root, name, signal);
+const fileSizes = async (storage, signal) => {
+  const sizes = new Map();
+  const add = async (group, entry) => {
+    const size = await fileBytes(entry, signal);
+    if (size > 0) sizes.set(group, (sizes.get(group) ?? 0) + size);
+  };
+  const binaries = async (directory) => {
+    for await (const space of directory.values()) {
+      if (space.kind !== 'directory') continue;
+      const folders = new Map();
+      for await (const child of space.values()) folders.set(child.name, child);
+      const pending = new Set();
+      if (folders.has('pending')) {
+        for await (const receipt of folders.get('pending').values()) {
+          if (receipt.name.endsWith('.json')) {
+            pending.add(receipt.name.slice(0, -5));
+          }
+          await add('pending', receipt);
+        }
+      }
+      if (folders.has('bodies')) {
+        for await (const body of folders.get('bodies').values()) {
+          await add(pending.has(body.name) ? 'pending' : 'blobs', body);
+        }
+      }
+      for (const [name, folder] of folders) {
+        if (name !== 'bodies' && name !== 'pending') await add('blobs', folder);
+      }
     }
-    return signal?.aborted ? null : sizes;
-  } catch {
-    return null;
+  };
+  const root = await storage.getDirectory();
+  for await (const entry of root.values()) {
+    signal?.throwIfAborted();
+    if (entry.name !== STORAGE_ROOT || entry.kind !== 'directory') {
+      await add('other', entry);
+      continue;
+    }
+    for await (const child of entry.values()) {
+      if (child.name === 'binaries') await binaries(child);
+      else await add(child.name === 'keys' ? 'account' : 'replica', child);
+    }
   }
+  return Array.from(sizes, ([key, bytes]) => ({
+    key,
+    label: FILE_GROUPS[key],
+    bytes,
+  }));
 };
 
-const breakdownOf = ({ usage, quota, sizes } = {}) => {
-  const size = (name) => bytesOf(sizes?.[name]);
-  const messages = MESSAGE_DIRECTORIES.map(size).reduce(add, 0);
-  const files = size(FILES_DIRECTORY);
-  const recordings = size(RECORDINGS);
-  const known = messages + files + recordings;
-  const app = Math.max(0, bytesOf(usage) - known);
-  const total = known + app;
-  return { messages, files, recordings, app, total, quota: bytesOf(quota) };
-};
-
-const sharesOf = ({ messages, files, recordings, app, total, quota }) => {
-  const scale = Math.max(quota, total);
-  const shareOf = (bytes) => {
-    if (scale === 0 || bytes === 0) return 0;
-    return Math.max(MIN_SHARE, (bytes / scale) * PERCENT);
-  };
-  return {
-    messages: shareOf(messages),
-    files: shareOf(files),
-    recordings: shareOf(recordings),
-    app: shareOf(app),
-  };
+const storageDetails = async (storage, signal) => {
+  const rows = await fileSizes(storage, signal).catch(() => null);
+  signal?.throwIfAborted();
+  return rows?.sort((a, b) => b.bytes - a.bytes) ?? null;
 };
 
 const usageText = ({ total, quota }) => {
@@ -100,16 +111,4 @@ const usageText = ({ total, quota }) => {
   return `${used} · ${sizeText(quota - total)} available of ${sizeText(quota)}`;
 };
 
-const partTexts = (breakdown) =>
-  PARTS.map(([name, label]) => ({
-    name,
-    text: `${label} ${sizeText(breakdown[name])}`,
-  }));
-
-const partsText = (breakdown) =>
-  partTexts(breakdown)
-    .map(({ text }) => text)
-    .join(' · ');
-
-export { PARTS, estimate, measure, breakdownOf, sharesOf };
-export { usageText, partTexts, partsText };
+export { STORAGE_NAME, STORAGE_ROOT, estimate, usageText, storageDetails };

@@ -37,7 +37,7 @@ const openPerson = async (t, browser, nick) => {
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
   await untilLoaded(browser, sessionId);
   const ready =
-    'return app.connected === true && app.mesh.peers.has(app.peerId);';
+    'return app.connected === true && app.mesh.peers.has(app.deviceId);';
   await harness.wait(browser, sessionId, ready);
   return { sessionId, browserContextId };
 };
@@ -163,12 +163,10 @@ const framesScript = (url) => `
   video.remove();
   return { hashes, duration: video.duration, rect };`;
 
-const audioScript = (id, extension) => `
-  const root = await navigator.storage.getDirectory();
-  const recordings = await root.getDirectoryHandle('recordings');
-  const directory = await recordings.getDirectoryHandle(${JSON.stringify(id)});
-  const handle = await directory.getFileHandle('program.${extension}');
-  const bytes = await (await handle.getFile()).arrayBuffer();
+const audioScript = (url) => `
+  const response = await fetch(${JSON.stringify(url)});
+  if (!response.ok) throw new Error('Recorded audio is unavailable');
+  const bytes = await response.arrayBuffer();
   const context = new AudioContext();
   const buffer = await context.decodeAudioData(bytes);
   const data = buffer.getChannelData(0);
@@ -228,9 +226,10 @@ test(
 
     await browser.request('Page.bringToFront', {}, left);
     await run(
-      `window.confirm = () => true;
-      document.querySelector('.call-controls [data-action=record]')
-        .click(); return true;`,
+      `document.querySelector('.call-controls [data-action=record]')
+        .click();
+      document.querySelector('xxii-confirm .confirm-action')?.click();
+      return true;`,
     );
     await harness.wait(
       browser,
@@ -238,15 +237,11 @@ test(
       `return app.callStage.recording.isActive === false;`,
       20000,
     );
-    const stored = await run(
-      `const root = await navigator.storage.getDirectory();
-      const recordings = await root.getDirectoryHandle('recordings');
-      const ids = [];
-      for await (const name of recordings.keys()) ids.push(name);
-      const directory = await recordings.getDirectoryHandle(ids[0]);
-      const file = await (await directory.getFileHandle('meta.json')).getFile();
-      return JSON.parse(await file.text());`,
-    );
+    const stored = await run(`
+      const { items } = await app.api.recordingstore.list();
+      if (items.length !== 1) throw new Error('Expected one recording');
+      return items[0];
+    `);
     assert.equal(stored.state, 'done');
     assert.ok(stored.duration >= 7000, `recorded ${stored.duration} ms`);
     await harness.wait(
@@ -258,7 +253,7 @@ test(
     const played = await run(framesScript(url));
     t.diagnostic(`recorded frames: ${played.hashes.join(', ')}`);
     assert.ok(distinct(played.hashes) >= 4, `${played.hashes}`);
-    const sound = await run(audioScript(stored.id, stored.extension));
+    const sound = await run(audioScript(url));
     t.diagnostic(`audio: ${sound.duration} s, peak ${sound.peak}`);
     assert.ok(sound.duration >= 7);
     assert.ok(sound.peak > 0.02, `peak ${sound.peak}`);

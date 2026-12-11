@@ -1,15 +1,21 @@
-import { audioCacheOf, readAudioCache } from './recording-audio-cache.js';
-import { writeAudioCache } from './recording-audio-cache.js';
+import {
+  MAX_AUDIO_CACHE_BYTES,
+  audioCacheOf,
+  readAudioCache,
+  writeAudioCache,
+} from './recording-audio-cache.js';
+import { recordingFile } from './recording-client.js';
 
 const AUDIO_WINDOW_MS = 50;
 const QUIET_LEVEL = 0.0126;
 const EDGE_MS = 125;
-const MAX_DECODE_MS = 120000;
-const MAX_DECODE_BYTES = 128 * 1024 * 1024;
+const MAX_DECODE_MS = 2 * 60 * 60 * 1000;
+const MAX_DECODE_BYTES = 512 * 1024 * 1024;
 const WAVEFORM_WORKER = new URL(
   './recording-waveform-worker.js',
   import.meta.url,
 );
+let background = Promise.resolve();
 
 const emptyLevels = (count) => {
   const values = new Float32Array(count * 2);
@@ -109,7 +115,11 @@ const workerLevels = (file, part, values, signal, progress, sampled) => {
       if (data.done) finish();
     };
     try {
-      worker.postMessage({ file, duration: part.duration });
+      const source =
+        file.recording && !file.blob
+          ? { recording: file.recording }
+          : { file: file.blob ?? file };
+      worker.postMessage({ ...source, duration: part.duration });
     } catch (error) {
       finish(error);
     }
@@ -138,7 +148,9 @@ const decode = async (file, part, values, signal, progress, sampled) => {
   }
   signal.throwIfAborted();
   const audio = new globalThis.OfflineAudioContext(1, 1, 16000);
-  const bytes = await file.arrayBuffer();
+  const bytes = file.recording
+    ? await file.slice().arrayBuffer(signal)
+    : await file.arrayBuffer();
   signal.throwIfAborted();
   audioLevels(await audio.decodeAudioData(bytes), values, signal);
   return values;
@@ -149,19 +161,41 @@ const levelsOf = async (part, source, signal, progress, sampled) => {
   const count = Math.ceil(part.duration / AUDIO_WINDOW_MS);
   const values = emptyLevels(count);
   if (!part.audio) return values;
-  const file = await source(part, signal, true);
-  signal.throwIfAborted();
-  const cache = await audioCacheOf(part, file).catch(() => null);
-  let hit = false;
-  if (cache) hit = await readAudioCache(cache, values).catch(() => false);
-  signal.throwIfAborted();
-  if (!hit) {
+  const cacheOf = (file) => audioCacheOf(part, file).catch(() => null);
+  const cached = (cache) =>
+    cache && readAudioCache(cache, values).catch(() => false);
+  const cache = await cacheOf(part.entry);
+  const analyze = async () => {
+    if (await cached(cache)) return;
+    signal.throwIfAborted();
+    const file = await source(part, signal, true);
+    const target = file.size === part.entry?.size ? cache : await cacheOf(file);
+    const hit = target !== cache && cached(target);
+    if (await hit) return;
     await decode(file, part, values, signal, progress, sampled);
-    if (cache) await writeAudioCache(cache, values, signal).catch(() => {});
-  }
+    if (target) await writeAudioCache(target, values, signal).catch(() => {});
+  };
+  const locks = globalThis.navigator?.locks;
+  if (cache && locks) await locks.request(cache.url, { signal }, analyze);
+  else await analyze();
   signal.throwIfAborted();
   progress(part.start + part.duration);
   return values;
+};
+
+const prepareWaveform = (entry, audio) => {
+  if (!audio || !globalThis.caches || entry?.state !== 'done') return;
+  const { duration } = entry;
+  const count = Math.ceil(duration / AUDIO_WINDOW_MS);
+  const bytes = count * 2 * Float32Array.BYTES_PER_ELEMENT;
+  if (!(bytes > 0 && bytes <= MAX_AUDIO_CACHE_BYTES)) return;
+  const part = { entry, localIndex: 0, audio, start: 0, duration };
+  const source = () => recordingFile(entry);
+  background = background
+    .then(async () => {
+      await levelsOf(part, source, new AbortController().signal, () => {});
+    })
+    .catch(() => {});
 };
 
 const findSilentCuts = async (
@@ -197,4 +231,5 @@ export {
   silenceCuts,
   findSilentCuts,
   levelsOf,
+  prepareWaveform,
 };

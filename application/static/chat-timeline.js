@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import {
   dateOf,
   timeOf,
@@ -12,17 +13,19 @@ import {
   resizeInput,
   button,
 } from './view.js';
-import { isAvatar, isDeleted, isPost, REACTIONS } from './chat.js';
+import { isDeleted, isPost, REACTIONS } from './chat.js';
 import { isNote } from './chat-media.js';
 import { isImage } from './files.js';
 import { isVideoFile } from './video-library.js';
 import { bindSendKey } from './chat-composer.js';
 import { withTranscript } from './speech-controls.js';
 import { colorOf } from './replies.js';
+import { colorOf as avatarColor, initialsOf, showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
 import { canSpeak } from './speech.js';
 import { mentions, markMentions } from './chat-contacts.js';
 import { videoUrlOf } from './video-pieces.js';
+import './video-preview.js';
 import { timeText } from './recording-files.js';
 import { parseMarkdown, plainOf, plainInline } from './markdown.js';
 import { formatKey, renderMarkdown, renderBlock } from './markdown-view.js';
@@ -48,12 +51,17 @@ messageTemplate.innerHTML = `
       </svg>
       <span class="origin"></span>
     </button>
-    <div class="line">
-      <span class="author"></span><div class="content"></div
-      ><span class="note"></span>
+    <div class="message-row">
+      <div class="message-who">
+        <span class="message-avatar" aria-hidden="true"></span>
+        <span class="author"></span>
+      </div>
+      <div class="line">
+        <div class="content"></div><span class="note"></span>
+      </div>
+      <div class="attachments"></div>
+      <div class="reactions"></div>
     </div>
-    <div class="attachments"></div>
-    <div class="reactions"></div>
     <button class="replies hidden" data-action="counter">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M3 2v5a4 4 0 0 0 4 4h7M10 7l4 4-4 4" />
@@ -290,19 +298,6 @@ imageTemplate.innerHTML = `
   <button class="image-open" type="button" data-action="view">
     <img alt="" decoding="async" />
   </button>
-  <button
-    class="image-download"
-    type="button"
-    data-action="download"
-    title="Download"
-    aria-label="Download"
-  >
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-      <path d="m7 11 5 5 5-5" />
-      <path d="M12 4v12" />
-    </svg>
-  </button>
 </figure>
 `;
 
@@ -317,20 +312,20 @@ fileTemplate.innerHTML = `
   </svg>
   <span class="file-name"></span>
   <span class="file-size"></span>
-  <button
-    class="download-btn"
-    data-action="download"
-    title="Download"
-    aria-label="Download"
-  >
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-      <path d="m7 11 5 5 5-5" />
-      <path d="M12 4v12" />
-    </svg>
-  </button>
 </div>
 `;
+
+const attachmentMenu = () => {
+  const menu = button('');
+  menu.classList.add('attachment-menu');
+  menu.dataset.action = 'attachment-menu';
+  menu.title = 'Attachment actions';
+  menu.setAttribute('aria-label', menu.title);
+  menu.setAttribute('aria-haspopup', 'menu');
+  menu.setAttribute('aria-expanded', 'false');
+  menu.append(createIcon('more'));
+  return menu;
+};
 
 const ITEMS = '.message, .post, .post-article';
 
@@ -350,37 +345,54 @@ const addVideoCard = (container, record) => {
   card.href = url;
   card.target = '_blank';
   card.rel = 'noreferrer';
-  if (record.videoPoster && isAvatar(record.videoPoster)) {
-    const image = element('img');
-    image.src = record.videoPoster;
-    image.alt = '';
-    image.loading = 'lazy';
-    card.append(image);
+  if (record.videoPoster === true) {
+    const preview = element('xxii-video-preview');
+    preview.dataset.share = record.video;
+    card.append(preview);
   }
   const title = record.videoTitle || record.title || 'Shared video';
-  card.append(element('strong', '', title));
+  const heading = element('strong', 'video-post-title', title);
+  heading.title = title;
+  card.append(heading);
   const parts = ['▶ Watch'];
   if (record.videoDuration > 0) parts.push(timeText(record.videoDuration));
   card.append(element('span', 'muted', parts.join(' · ')));
   container.append(card);
 };
 
-const fillPostHeader = (element, post) => {
+const paintTrust = (element, trust) => {
+  const isUnverified = trust === 'unverified';
+  element.classList.toggle('unverified', isUnverified);
+  element.title = isUnverified ? 'Author not verified' : '';
+};
+
+const fillAuthor = (element, nick, trust) => {
+  element.textContent = userName(nick);
+  paintTrust(element, trust);
+};
+
+const paintFace = (node, id, name, url) => {
+  node.style.background = avatarColor(id || name);
+  if (!showPhoto(node, url)) node.textContent = initialsOf(name);
+};
+
+const fillPostHeader = (element, post, trust) => {
   element.dataset.id = post.id;
   element.classList.toggle('pinned', post.pinned === true);
   element.querySelector('.title').textContent = post.title;
-  element.querySelector('.nick').textContent = post.nick;
+  fillAuthor(element.querySelector('.nick'), post.nick, trust);
   element.querySelector('.date').textContent = dateOf(post.timestamp);
 };
 
-const noteOf = (message) => {
+const noteOf = (message, delivery = '') => {
   if (isDeleted(message)) return 'message deleted';
-  return typeof message.edited === 'number' ? 'edited' : '';
+  const edited = typeof message.edited === 'number' ? 'edited' : '';
+  return [edited, delivery].filter(Boolean).join(' · ');
 };
 
 const originOf = (message) => {
   if (!message.forwarded) return '';
-  return message.origin ? `from ${message.origin}` : 'forwarded';
+  return message.origin ? `from ${userName(message.origin)}` : 'forwarded';
 };
 
 const fillTime = (element, message) => {
@@ -406,7 +418,7 @@ const fillQuote = (button, quote) => {
   button.classList.toggle('hidden', !quote);
   if (!quote) return;
   button.dataset.target = quote.id;
-  button.querySelector('.quote-author').textContent = quote.nick;
+  button.querySelector('.quote-author').textContent = userName(quote.nick);
   button.querySelector('.quote-text').textContent = quote.text;
 };
 
@@ -429,10 +441,8 @@ const createReaction = ({ reaction, count, mine, names }) => {
   button.dataset.reaction = reaction;
   button.dataset.count = count;
   button.classList.toggle('mine', mine);
-  button.classList.toggle('none', count === 0);
   button.setAttribute('aria-pressed', `${mine}`);
-  const who = `${names.join(', ')} reacted with ${emoji}`;
-  button.title = count === 0 ? `React with ${emoji}` : who;
+  button.title = `${names.join(', ')} reacted with ${emoji}`;
   button.querySelector('.emoji').textContent = emoji;
   button.querySelector('.count').textContent = count;
   return button;
@@ -535,6 +545,12 @@ class ChatTimeline extends globalThis.HTMLElement {
     return this.#postCard(record, details);
   }
 
+  paintTrust(row, trust) {
+    const marker = this.kind(row) === 'message' ? '.author' : '.nick';
+    const author = row.querySelector(marker);
+    if (author) paintTrust(author, trust);
+  }
+
   createCallCard(view) {
     const element = this.ownerDocument.createElement('xxii-call-card');
     element.paint(view);
@@ -611,28 +627,26 @@ class ChatTimeline extends globalThis.HTMLElement {
 
   #createFile(file) {
     const load = (signal) => this.#renderers.loadFile(file, signal);
-    const transcript = this.#renderers.transcriptOf(file, async () => {
-      const blob = await load();
+    const transcript = this.#renderers.transcriptOf(file, async (signal) => {
+      const blob = await load(signal);
       return blob && new Blob([blob], { type: file.mime });
     });
     const video = isVideoFile(file);
     if (video || isNote(file)) {
-      let save;
-      if (video && file.presentation !== 'circle') {
-        save = button('');
-        save.append(createIcon('save'));
-        save.title = 'Save video to Recordings';
-        save.setAttribute('aria-label', save.title);
-        save.dataset.action = 'save-video';
-        save.dataset.file = file.id;
-      }
-      return this.#renderers.createNote(file, load, { save, transcript });
+      const view = this.#renderers.createNote(file, load, {
+        save: video ? () => this.#renderers.saveVideo(file.id) : undefined,
+        transcript,
+        menu: video ? null : attachmentMenu(),
+      });
+      view.dataset.attachment = file.id;
+      return view;
     }
     const element = cloneTemplate(fileTemplate, '.file');
     element.title = file.name;
     element.querySelector('.file-name').textContent = file.name;
     element.querySelector('.file-size').textContent = formatSize(file.size);
-    element.querySelector('.download-btn').dataset.file = file.id;
+    element.dataset.attachment = file.id;
+    element.append(attachmentMenu());
     if (!transcript) return element;
     element.append(transcript.toggle);
     return withTranscript(element, transcript.output);
@@ -648,9 +662,9 @@ class ChatTimeline extends globalThis.HTMLElement {
     element.title = `${file.name} ${formatSize(file.size)}`;
     element.dataset.checksum = file.checksum;
     element.dataset.file = file.id;
-    for (const button of element.querySelectorAll('button')) {
-      button.dataset.file = file.id;
-    }
+    element.dataset.attachment = file.id;
+    element.querySelector('.image-open').dataset.file = file.id;
+    element.append(attachmentMenu());
     const url = this.#renderers.imageSource(file, element);
     if (url) image.src = url;
     return element;
@@ -671,7 +685,13 @@ class ChatTimeline extends globalThis.HTMLElement {
     }
     element.classList.toggle('thread-continued', isThreadContinued);
     fillTime(element, message);
-    element.querySelector('.author').textContent = message.nick;
+    const face = this.#renderers.authorFace?.(message.author);
+    const avatar = element.querySelector('.message-avatar');
+    const url = face?.url ?? '';
+    paintFace(avatar, face?.id || message.author, message.nick, url);
+    if (face?.checksum) avatar.dataset.photoChecksum = face.checksum;
+    else delete avatar.dataset.photoChecksum;
+    fillAuthor(element.querySelector('.author'), message.nick, details.trust);
     const content = element.querySelector('.content');
     let previous = details.votes;
     renderMarkdown(content, videoContent(message), (blocks) => {
@@ -687,7 +707,10 @@ class ChatTimeline extends globalThis.HTMLElement {
       !canSpeak() || isDeleted(message) || !videoContent(message)?.trim();
     this.#renderers.paintReading(message.id, read);
     element.classList.toggle('mentioned', mentions(message).has(peer));
-    element.querySelector('.note').textContent = noteOf(message);
+    element.querySelector('.note').textContent = noteOf(
+      message,
+      details.delivery,
+    );
     const origin = originOf(message);
     const forwarded = element.querySelector('.forwarded');
     forwarded.classList.toggle('hidden', origin === '');
@@ -706,7 +729,7 @@ class ChatTimeline extends globalThis.HTMLElement {
 
   #postCard(post, details) {
     const element = cloneTemplate(postTemplate, '.post');
-    fillPostHeader(element, post);
+    fillPostHeader(element, post, details.trust);
     const excerpt = element.querySelector('.excerpt');
     excerpt.textContent = plainOf(videoContent(post));
     const attachments = element.querySelector('.attachments');
@@ -720,7 +743,7 @@ class ChatTimeline extends globalThis.HTMLElement {
 
   #article(post, details) {
     const element = cloneTemplate(articleTemplate, '.post-article');
-    fillPostHeader(element, post);
+    fillPostHeader(element, post, details.trust);
     const blocks = parseMarkdown(videoContent(post));
     markMentions(blocks, post.mentions);
     const { tasks, previous } = this.#renderers.votingFor(
@@ -842,10 +865,6 @@ class ChatTimeline extends globalThis.HTMLElement {
   images(checksum) {
     const selector = `.image[data-checksum="${CSS.escape(checksum)}"]`;
     return [...this.querySelectorAll(selector)];
-  }
-
-  showsImage(checksum) {
-    return this.images(checksum).length > 0;
   }
 
   showPreview(checksum, url) {

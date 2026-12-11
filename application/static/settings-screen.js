@@ -1,19 +1,10 @@
+import { menuButton } from './icons.js';
 import { emit } from './view.js';
 
 const markup = `
 <header class="settings-header">
-  <button
-    id="settings-back"
-    class="link-btn settings-back"
-    type="button"
-  >
-    ‹ Settings
-  </button>
   <h2 class="settings-title">
-    <span
-      id="settings-section-name"
-      class="settings-section-name"
-    ></span>
+    Settings / <span id="settings-section-name"></span>
   </h2>
   <button
     id="settings-close"
@@ -78,6 +69,9 @@ class SettingsScreen extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#pages) {
       this.innerHTML = markup;
+      const menu = menuButton(this.ownerDocument);
+      menu.id = 'settings-menu';
+      this.querySelector('header').prepend(menu);
       this.#title = this.querySelector('#settings-section-name');
       this.#pages = Object.fromEntries(
         Array.from(this.querySelectorAll('[data-page]'), (page) => [
@@ -94,9 +88,15 @@ class SettingsScreen extends globalThis.HTMLElement {
   }
 
   #click = ({ target }) => {
-    const action = { 'settings-back': 'back', 'settings-close': 'close' };
-    const name = action[target.closest('button')?.id];
-    if (name) emit(this, 'xxii-settings-action', name);
+    const button = target.closest('button');
+    if (!button) return;
+    if (button.id === 'settings-menu') {
+      emit(this, 'xxii-settings-action', 'sidebar');
+      return;
+    }
+    if (button.id === 'settings-close') {
+      emit(this, 'xxii-settings-action', 'close');
+    }
   };
 
   get pages() {

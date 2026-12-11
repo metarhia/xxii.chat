@@ -56,6 +56,11 @@ test('invalid scene files use defaults', async () => {
     program: {
       screen: 'screen',
       people: 'bad',
+      placement: 'bubble',
+      cameraSize: 'xl',
+      cameraShape: 'circle',
+      cameraHorizontal: 'center',
+      cameraVertical: 'top',
       quality: '720p30',
       pinned: ['a', 3, 'a', 'b'],
       volumes: { a: 3, b: -1, c: '0' },
@@ -69,6 +74,11 @@ test('invalid scene files use defaults', async () => {
   assert.deepEqual(scene.overlays, ['logo']);
   assert.equal(scene.program.screen, 'screen');
   assert.equal(scene.program.people, 'speakers');
+  assert.equal(scene.program.placement, 'bubble');
+  assert.equal(scene.program.cameraSize, 'xl');
+  assert.equal(scene.program.cameraShape, 'circle');
+  assert.equal(scene.program.cameraHorizontal, 'center');
+  assert.equal(scene.program.cameraVertical, 'top');
   assert.deepEqual(scene.program.pinned, ['a', 'b']);
   assert.deepEqual(scene.program.volumes, { a: 2, b: 0 });
   for (const field of ['unknown', 'until']) {

@@ -1,48 +1,112 @@
+import { menuButton } from './icons.js';
+import { findButton, findField, ScreenFind } from './screen-find.js';
 import { button, element, emit } from './view.js';
+
+const FIND_LABEL = 'Find in collection';
+const FIND_KEEP = [
+  '#collections-find',
+  '#collections-find-bar',
+  '.collection-list',
+  '.collection-toolbar',
+].join(', ');
 
 class CollectionsScreen extends globalThis.HTMLElement {
   #body = null;
+  #footer = null;
   #title = null;
+  #find = null;
+  #apply = null;
+  #dispose = null;
+  #connection = null;
 
   connectedCallback() {
-    if (this.#body) return;
-    const header = element('header', 'collections-header');
-    this.#title = element('h1');
-    this.#title.id = 'collections-title';
-    this.#title.tabIndex = -1;
-    const sidebar = button('Sidebar', () =>
-      emit(this, 'xxii-collections-sidebar'),
-    );
-    sidebar.classList.add('collections-sidebar');
-    const back = button('Back to chat', () =>
-      emit(this, 'xxii-collections-close'),
-    );
-    header.append(sidebar, this.#title, back);
-    this.#body = element('div', 'collections-body');
-    this.append(header, this.#body);
+    if (!this.#body) {
+      const doc = this.ownerDocument;
+      const header = element('header', 'topbar collections-header');
+      const sidebar = menuButton(doc);
+      sidebar.addEventListener('click', () => {
+        emit(this, 'xxii-collections-sidebar');
+      });
+      this.#title = element('h2', 'settings-title');
+      this.#title.id = 'collections-title';
+      this.#title.tabIndex = -1;
+      const search = findButton(doc, FIND_LABEL, 'collections-find');
+      search.classList.add('hidden');
+      const field = findField(doc, FIND_LABEL);
+      field.bar.id = 'collections-find-bar';
+      this.#find = new ScreenFind(
+        doc,
+        search,
+        field.bar,
+        field.input,
+        FIND_KEEP,
+      );
+      this.#find.onInput = (value) => this.#apply?.(value);
+      this.#find.onClose = () => this.closeFind();
+      header.append(sidebar, this.#title, search);
+      this.#body = element('div', 'messages collections-body');
+      this.#footer = element('footer', 'collections-footer');
+      this.append(header, field.bar, this.#body, this.#footer);
+    }
+    this.#connection?.abort();
+    this.#connection = new AbortController();
+    const { signal } = this.#connection;
+    this.#find.connect(signal);
+    this.#find.button.addEventListener('click', () => this.toggleFind(), {
+      signal,
+    });
+  }
+
+  disconnectedCallback() {
+    this.#connection?.abort();
+    this.#connection = null;
   }
 
   show(title, build) {
+    this.clear();
     this.#title.textContent = title;
-    this.#body.replaceChildren();
-    build(this.#body);
+    this.#dispose = build(this.#body, this.#footer) ?? null;
     this.#body.scrollTop = 0;
     this.#title.focus({ preventScroll: true });
   }
 
   clear() {
+    this.#dispose?.();
+    this.#dispose = null;
+    this.#apply = null;
+    if (this.#find?.open) this.#find.open = false;
+    this.#find?.button.classList.add('hidden');
     this.#body.replaceChildren();
+    this.#footer.replaceChildren();
+  }
+
+  armFind(apply) {
+    this.#apply = apply;
+    this.#find.button.classList.remove('hidden');
+  }
+
+  toggleFind() {
+    if (this.#find.button.classList.contains('hidden')) return;
+    if (this.#find.open) {
+      this.closeFind();
+    } else {
+      this.#find.open = true;
+      this.#find.focus();
+    }
+  }
+
+  closeFind() {
+    if (!this.#find?.open) return false;
+    this.#find.open = false;
+    this.#apply?.('');
+    return true;
   }
 }
 
 globalThis.customElements.define('xxii-collections-screen', CollectionsScreen);
 
 const filteredCollection = (body, groups, empty, hasGrid = false) => {
-  const bar = element('div', 'collection-toolbar collections-filter');
-  const search = element('input');
-  search.type = 'search';
-  search.placeholder = 'Filter';
-  search.setAttribute('aria-label', 'Filter collection');
+  const screen = body.closest('xxii-collections-screen');
   const select = element('select');
   select.setAttribute('aria-label', 'Category');
   for (const name of Object.keys(groups)) {
@@ -50,10 +114,10 @@ const filteredCollection = (body, groups, empty, hasGrid = false) => {
   }
   select.hidden = select.options.length < 2;
   const list = element('ul', 'collection-list');
-  const status = element('p', 'collection-empty');
+  const status = element('p', 'empty-chat');
   status.setAttribute('role', 'status');
+  let query = '';
   const render = () => {
-    const query = search.value.trim().toLowerCase();
     const rows = groups[select.value]();
     const matches = rows.filter(({ text }) =>
       text.toLowerCase().includes(query),
@@ -62,7 +126,8 @@ const filteredCollection = (body, groups, empty, hasGrid = false) => {
     status.hidden = matches.length > 0;
     status.textContent = query && rows.length ? 'No matching items.' : empty;
   };
-  bar.append(select, search);
+  const tools = element('div', 'collection-toolbar');
+  if (!select.hidden) tools.append(select);
   if (hasGrid) {
     const views = element('div', 'collections-layout');
     views.setAttribute('role', 'group');
@@ -77,11 +142,16 @@ const filteredCollection = (body, groups, empty, hasGrid = false) => {
     grid.onclick = () => choose('grid');
     rows.onclick = () => choose('list');
     views.append(grid, rows);
-    bar.append(views);
+    tools.append(views);
     choose('grid');
   }
-  body.append(bar, list, status);
-  select.onchange = search.oninput = render;
+  if (tools.childElementCount) body.append(tools);
+  body.append(list, status);
+  select.onchange = render;
+  screen?.armFind((value) => {
+    query = value;
+    render();
+  });
   render();
   return render;
 };

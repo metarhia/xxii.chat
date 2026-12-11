@@ -1,5 +1,4 @@
 import { membersOf } from './members.js';
-import { timeText, sizeText } from './recording-files.js';
 import { RecordingSession } from './recording-session.js';
 
 const HINT_OWNER = 'recorder';
@@ -247,4 +246,4 @@ class CallRecording extends RecordingSession {
   }
 }
 
-export { timeText, sizeText, hintOf, demandsOf, CallRecording };
+export { hintOf, demandsOf, CallRecording };

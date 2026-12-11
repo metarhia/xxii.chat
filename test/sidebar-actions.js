@@ -5,6 +5,11 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
+const {
+  hostedEnvironment,
+  createHostedChannel,
+  selectHostedChannel,
+} = require('./fixtures/hosted-channel.js');
 
 const {
   ORIGIN,
@@ -15,6 +20,8 @@ const {
 } = harness;
 
 const DESKTOP = { width: 1280, height: 800, mobile: false };
+const DESIGN = { entity: 'chat', id: 'design', name: 'design', icon: '' };
+const NEWS = { entity: 'feed', id: 'news', name: 'news', icon: '📢' };
 
 const KEYS = {
   Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
@@ -22,7 +29,7 @@ const KEYS = {
 };
 
 test('sidebar actions', { timeout: 290000 }, async (t) => {
-  await startCallServer(t);
+  await startCallServer(t, hostedEnvironment(DESIGN, NEWS));
   const browser = await launch(t, MEDIA_FLAGS);
 
   const createContext = async () => {
@@ -55,7 +62,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       { ...DESKTOP, deviceScaleFactor: 1 },
       sessionId,
     );
-    const source = `localStorage.setItem('xxii:nick', '${nick}');`;
+    const source = `globalThis.__xxiiTestNick = '${nick}';`;
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',
       { source },
@@ -71,27 +78,18 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
   const front = (session) => browser.request('Page.bringToFront', {}, session);
 
   const key = async (session, name) => {
+    await front(session);
     const params = { ...KEYS[name], type: 'keyDown' };
     await browser.request('Input.dispatchKeyEvent', params, session);
     const up = { ...KEYS[name], type: 'keyUp' };
     await browser.request('Input.dispatchKeyEvent', up, session);
   };
 
-  const click = async (session, selector) => {
-    const point = await run(
+  const click = (session, selector) =>
+    run(
       session,
-      `const box = document.querySelector(${JSON.stringify(selector)})
-        .getBoundingClientRect();
-      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };`,
+      `document.querySelector(${JSON.stringify(selector)}).click();`,
     );
-    const base = { ...point, button: 'left', clickCount: 1 };
-    const moved = { ...base, type: 'mouseMoved' };
-    await browser.request('Input.dispatchMouseEvent', moved, session);
-    const down = { ...base, type: 'mousePressed' };
-    await browser.request('Input.dispatchMouseEvent', down, session);
-    const up = { ...base, type: 'mouseReleased' };
-    await browser.request('Input.dispatchMouseEvent', up, session);
-  };
 
   const chatRow = (id) =>
     `document.querySelector('#chat-list [data-id="${id}"]')`;
@@ -128,7 +126,14 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
   const hiddenOf = (session) =>
     run(
       session,
-      `return JSON.parse(localStorage.getItem('xxii:hidden') ?? '{}');`,
+      `const { hidden } = app;
+      return {
+        chats: hidden.ids('chats'),
+        feeds: hidden.ids('feeds'),
+        contacts: hidden.ids('contacts').map((id) => ({
+          id, at: hidden.hiddenAt('contacts', id)
+        })),
+      };`,
     );
 
   const toast = (session) =>
@@ -150,36 +155,87 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
   const bobContext = await createContext();
   const ada = await open(adaContext, 'ada');
   const bob = await open(bobContext, 'bob');
-  const adaId = await run(ada, 'return app.peerId;');
-  const bobId = await run(bob, 'return app.peerId;');
+  const adaId = await run(ada, 'return app.userId;');
+  const bobId = await run(bob, 'return app.userId;');
+  const bobDeviceId = await run(bob, 'return app.deviceId;');
   const pair = [adaId, bobId].sort().join('_');
 
-  await run(
-    ada,
-    `document.getElementById("chat-name-input").value = 'design';
-    document.getElementById("chat-form").requestSubmit();
-    document.getElementById("feed-name-input").value = '📢 news';
-    document.getElementById("feed-form").requestSubmit();
-    return true;`,
-  );
-  const designId = await run(
-    ada,
-    `return [...app.replica.keys('chat')]
-      .find((id) => app.replica.get(id).name === 'design');`,
-  );
-  const newsId = await run(
-    ada,
-    `return [...app.replica.keys('feed')]
-      .find((id) => app.replica.get(id).name === 'news');`,
-  );
-  await wait(
-    bob,
-    `app.render();
-    return app.replica.get('${designId}')?.name === 'design' &&
-      app.replica.get('${newsId}')?.name === 'news';`,
-    30000,
-  );
-  await wait(ada, `return app.mesh.peers.has('${bobId}');`, 30000);
+  await createHostedChannel(browser, ada, DESIGN);
+  await createHostedChannel(browser, ada, NEWS);
+  await selectHostedChannel(browser, bob, DESIGN);
+  await selectHostedChannel(browser, bob, NEWS);
+  const designId = DESIGN.id;
+  const newsId = NEWS.id;
+  await wait(ada, `return app.mesh.peers.has('${bobDeviceId}');`, 30000);
+
+  await t.test('handles and sidebar selection backgrounds', async () => {
+    await run(ada, `app.selectChat('general'); app.render();`);
+    const state = await run(
+      ada,
+      `
+      const contact = ${contactRow(bobId)};
+      const name = contact.querySelector('.name');
+      const at = name.querySelector('.dot').getBoundingClientRect();
+      const text = name.querySelector('.handle-text').getBoundingClientRect();
+      const current = ${chatRow('general')};
+      const other = ${chatRow(designId)};
+      const paint = (row) => getComputedStyle(row).backgroundColor;
+      const idle = paint(other);
+      const open = paint(current);
+      other.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+      const selected = paint(other);
+      const marked = other.querySelector('.row-more').ariaExpanded;
+      const noLine = [other, current].every((row) =>
+        getComputedStyle(row).boxShadow === 'none');
+      const kept = paint(current) === open && app.chat === 'general';
+      app.navMenu.close();
+      return { handle: name.textContent, gap: text.left - at.right,
+        chat: other.querySelector('.name').textContent,
+        feed: ${feedRow(newsId)}.querySelector('.name').textContent,
+        distinct: new Set([idle, open, selected]).size,
+        marked, noLine, kept, restored: paint(other) === idle };
+    `,
+    );
+    assert.deepEqual(state, {
+      handle: '@bob',
+      gap: 0,
+      chat: '!design',
+      feed: '#news',
+      distinct: 3,
+      marked: 'true',
+      noLine: true,
+      kept: true,
+      restored: true,
+    });
+  });
+
+  await t.test('arrow keys select a row before Enter opens it', async () => {
+    await front(ada);
+    await run(ada, `${contactRow(bobId)}.querySelector('.name').focus();`);
+    const down = {
+      key: 'ArrowDown',
+      code: 'ArrowDown',
+      windowsVirtualKeyCode: 40,
+    };
+    const press = (type) =>
+      browser.request('Input.dispatchKeyEvent', { ...down, type }, ada);
+    await press('keyDown');
+    await press('keyUp');
+    const selected = await run(
+      ada,
+      `
+      const row = document.activeElement.closest('.nav-item');
+      return { id: row.dataset.id, current: app.chat,
+        background: getComputedStyle(row).backgroundColor };
+    `,
+    );
+    assert.equal(selected.current, 'general');
+    assert.equal(selected.id, newsId);
+    assert.notEqual(selected.background, 'rgba(0, 0, 0, 0)');
+    await key(ada, 'Enter');
+    assert.equal(await run(ada, 'return app.chat;'), selected.id);
+    await run(ada, `app.selectChat('general');`);
+  });
 
   await t.test('sidebar reuses rows by ID across updates', async () => {
     const result = await run(
@@ -305,7 +361,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     });
   });
 
-  await t.test('leaving a chat hides it and its unread count', async () => {
+  await t.test('hiding a chat removes it and its unread count', async () => {
     await front(ada);
     await run(ada, `app.selectChat('general'); return true;`);
     await say(bob, designId, 'one');
@@ -319,10 +375,10 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     );
     await openRowMenu(ada, chatRow(designId));
     const items = await labels(ada);
-    assert.deepEqual(items, ['Pin', 'Leave chat']);
+    assert.deepEqual(items, ['Pin', 'Sync settings', 'Hide chat']);
     await choose(ada, 'leave');
     await wait(ada, `app.render(); return ${chatRow(designId)} === null;`);
-    assert.equal(await toast(ada), 'Left !design');
+    assert.equal(await toast(ada), 'Hidden !design');
     assert.deepEqual((await hiddenOf(ada)).chats, [designId]);
     await say(bob, designId, 'three');
     await wait(
@@ -391,7 +447,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       `app.hideTarget({ kind: 'chat', id: '${designId}' });
       return true;`,
     );
-    assert.equal(await toast(ada), 'Left !design');
+    assert.equal(await toast(ada), 'Hidden !design');
     await wait(
       ada,
       `return document.querySelector('#undo-toast').matches('.hidden');`,
@@ -400,38 +456,88 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     await run(ada, `app.revealChat('${designId}'); app.render(); return true;`);
   });
 
-  await t.test('unsubscribe hides a feed', async () => {
+  await t.test('the sidebar hides a selected feed', async () => {
     await openRowMenu(ada, feedRow(newsId));
-    assert.deepEqual(await labels(ada), ['Pin', 'Unsubscribe']);
+    assert.deepEqual(await labels(ada), ['Pin', 'Sync settings', 'Hide feed']);
     await choose(ada, 'leave');
     await wait(ada, `app.render(); return ${feedRow(newsId)} === null;`);
-    assert.equal(await toast(ada), 'Unsubscribed from #news');
+    assert.equal(await toast(ada), 'Hidden #news');
     assert.deepEqual((await hiddenOf(ada)).feeds, [newsId]);
     await click(ada, '#undo-btn');
     await wait(ada, `app.render(); return ${feedRow(newsId)} !== null;`);
   });
 
-  await t.test('general cannot be left', async () => {
-    await run(
-      ada,
-      `app.selectChat('general');
-      app.toggleNavMenu(document.querySelector('#chat-menu-btn'));
-      return true;`,
-    );
-    assert.deepEqual(await labels(ada), ['Pin', 'Shared media']);
-    await run(ada, `app.navMenu.close(); return true;`);
+  await t.test('General cannot be hidden', async () => {
+    await openRowMenu(ada, chatRow('general'));
+    assert.deepEqual(await labels(ada), ['Pin', 'Sync settings']);
+    await run(ada, 'app.navMenu.close();');
   });
 
-  await t.test('the topbar menu leaves the open chat', async () => {
-    await run(ada, `app.selectChat('${designId}'); return true;`);
-    await click(ada, '#chat-menu-btn');
-    await wait(ada, `return app.navMenu.isOpen;`);
-    assert.deepEqual(await labels(ada), ['Pin', 'Shared media', 'Leave chat']);
-    await choose(ada, 'leave');
-    await wait(ada, `app.render(); return app.chat === 'general';`);
-    await click(ada, '#undo-btn');
-    await wait(ada, `app.render(); return ${chatRow(designId)} !== null;`);
-  });
+  await t.test(
+    'the header exposes conversation actions as glyphs',
+    async () => {
+      await run(ada, `app.selectChat('${designId}'); app.render();`);
+      const glyphs = await run(
+        ada,
+        `
+      const bar = document.querySelector('xxii-chat-header nav');
+      return [...bar.querySelectorAll('button')].filter((b) => b.offsetWidth)
+        .map((b) => [b.ariaLabel, b.querySelector('svg')?.dataset.icon,
+          b.textContent.trim()]);
+    `,
+      );
+      assert.deepEqual(glyphs, [
+        ['Call', 'phone', ''],
+        ['Search', 'search', ''],
+        ['Pin list', 'pin-list', ''],
+        ['Members', 'people', ''],
+        ['Pin', 'pin', ''],
+        ['Shared media', 'media', ''],
+        ['Sync settings', 'sync', ''],
+      ]);
+      await click(ada, '#pins-btn');
+      await wait(ada, `return app.panel === 'pins';`);
+      await click(ada, '#pins-btn');
+      await click(ada, '#pin-chat-btn');
+      await wait(
+        ada,
+        `const mark = ${chatRow(designId)}.querySelector('.sidebar-pin');
+        const pin = document.querySelector('#pin-chat-btn');
+        return !mark.hidden && pin.ariaLabel === 'Unpin';`,
+      );
+      await click(ada, '#pin-chat-btn');
+      await wait(
+        ada,
+        `return ${chatRow(designId)}.querySelector('.sidebar-pin')
+      .hidden;`,
+      );
+      await click(ada, '#shared-media-btn');
+      await wait(
+        ada,
+        `const title = document.querySelector('#collections-title');
+        return app.app.viewName === 'collections' &&
+          title.textContent === 'Shared media';`,
+      );
+      await run(ada, 'app.closeCollections();');
+      await wait(ada, 'return app.pops === 0;');
+      await click(ada, '#sync-settings-btn');
+      await wait(
+        ada,
+        `return Boolean(document.querySelector('[data-hosted-catalogue]'));`,
+      );
+      await run(ada, 'app.closeCollections();');
+      await wait(ada, 'return app.pops === 0;');
+      await run(ada, `app.selectDirect('${bobId}'); app.render();`);
+      assert.equal(
+        await run(
+          ada,
+          `return document.querySelector('#sync-settings-btn').hidden;`,
+        ),
+        true,
+      );
+      await run(ada, `app.selectChat('general');`);
+    },
+  );
 
   await t.test('a removed contact returns on a newer message', async () => {
     await wait(
@@ -439,6 +545,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       `app.render(); return ${contactRow(bobId)} !== null;`,
       20000,
     );
+    await harness.establishDirect(browser, bob, ada);
     await run(bob, `app.selectDirect('${adaId}'); return true;`);
     await say(bob, pair, 'old hello');
     await wait(
@@ -510,8 +617,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
   await t.test('a returning contact still sends a notice', async () => {
     await run(
       ada,
-      `localStorage.setItem('xxii:settings',
-        JSON.stringify({ notifyDirect: true }));
+      `app.settings.appearance.set('notifyDirect', true);
       window.notices = [];
       Object.defineProperty(Notification, 'permission', {
         get: () => 'granted',
@@ -547,7 +653,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     assert.deepEqual(state, { listed: true, hidden: false, chat: pair });
     await run(
       ada,
-      `localStorage.removeItem('xxii:settings');
+      `app.settings.appearance.set('notifyDirect', false);
       delete document.hidden;
       return true;`,
     );
@@ -555,6 +661,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
 
   await t.test('collections open directly from the sidebar', async () => {
     const commands = {
+      recordings: ['Recordings', 'recordings'],
       saved: ['Saved Messages', 'bookmark'],
       followed: ['Followed threads', 'threads'],
       playlists: ['Playlists', 'playlist'],
@@ -572,6 +679,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     );
     assert.deepEqual(rows, Object.entries(commands));
     for (const [id, [title]] of Object.entries(commands)) {
+      if (id === 'recordings') continue;
       const result = await run(
         ada,
         `const item = document.querySelector('[data-collection="${id}"]');
@@ -618,7 +726,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
         `return app.app.viewName === 'collections' && !app.app.menuOpen &&
         document.querySelector('#sidebar').getBoundingClientRect().right <= 0;`,
       );
-      await click(ada, '.collections-sidebar');
+      await click(ada, '.collections-header .menu-btn');
       await wait(
         ada,
         `return app.app.menuOpen &&
@@ -632,7 +740,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
           'Followed threads' &&
         document.querySelector('#sidebar').getBoundingClientRect().right <= 0;`,
       );
-      await click(ada, '.collections-sidebar');
+      await click(ada, '.collections-header .menu-btn');
       await wait(ada, `return app.app.menuOpen;`);
       await run(ada, `app.selectChat('general');`);
       await wait(
@@ -712,7 +820,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       followsList: true,
       collapsed: [10, 10, 10],
       pinned: 12,
-      active: 'chat',
+      active: '!chat',
     });
   });
 
@@ -777,43 +885,39 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       return !app.hidden.has('feeds', '${newsId}') &&
         ${feedRow(newsId)} !== null;`,
     );
-    await run(
-      ada,
-      `
-      window.pinGate = Promise.withResolvers();
-      navigator.locks.request('xxii:sidebar-pins', () => pinGate.promise);
-    `,
-    );
-    await wait(
-      ada,
-      `const { held } = await navigator.locks.query();
-      return held.some(({ name }) => name === 'xxii:sidebar-pins');`,
-    );
-    const pin = (kind, id) => `await app.setSidebarPin({ kind: '${kind}',
-      id: '${id}' }, true);`;
-    const writes = Promise.all([
-      run(ada, pin('chat', 'general')),
-      run(tab, pin('feed', newsId)),
-      run(tab, pin('chat', 'general')),
-    ]);
-    try {
-      await wait(
+    const general = 'chat:general';
+    const news = `feed:${newsId}`;
+    const design = `chat:${designId}`;
+    const checkPins = async (expected) => {
+      for (const session of [ada, tab]) {
+        await wait(
+          session,
+          `const expected = Object.entries(${JSON.stringify(expected)});
+          const targets = expected.map(([key]) => 'sidebar-pins:' + key);
+          const { items } = await app.api.personal.query({ targets });
+          const saved = new Map(items.map(({ id, value }) => [id, value.on]));
+          return expected.every(([key, on]) =>
+            app.sidebarPins.has(key) === on &&
+            saved.get('sidebar-pins:' + key) === on);`,
+        );
+      }
+    };
+    const pin = (key, pinned) => `app.personal.act('sidebar-pins', {
+      type: 'pin', key: ${JSON.stringify(key)}, pinned: ${pinned},
+    })`;
+    await checkPins({ [design]: true });
+    const writes = await Promise.all([
+      run(ada, `return ${pin(general, true)};`),
+      run(
         tab,
-        `const { pending } = await navigator.locks.query();
-        return pending.filter(({ name }) => name === 'xxii:sidebar-pins')
-          .length === 3;`,
-      );
-    } finally {
-      await run(ada, 'pinGate.resolve();');
-      await writes;
-    }
-    for (const session of [ada, tab]) {
-      await wait(
-        session,
-        `return app.sidebarPins.has('chat:general') &&
-        app.sidebarPins.has('feed:${newsId}');`,
-      );
-    }
+        `return Promise.all([${pin(news, true)}, ${pin(design, false)}]);`,
+      ),
+    ]);
+    assert.deepEqual(
+      writes.flat().map(({ mode }) => mode),
+      ['replica', 'replica', 'replica'],
+    );
+    await checkPins({ [general]: true, [news]: true, [design]: false });
     await front(ada);
     const focused = await run(
       ada,
@@ -826,6 +930,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     `,
     );
     assert.equal(focused, true);
+    await checkPins({ [general]: false, [news]: true, [design]: false });
     await key(ada, 'Enter');
     await wait(ada, `return app.chat === 'general';`);
   });

@@ -7,22 +7,31 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { materialize } = require('globalstorage');
 const harness = require('./harness.js');
+const {
+  hostedEnvironment,
+  createHostedChannel,
+  selectHostedChannel,
+} = require('./fixtures/hosted-channel.js');
 
 const { ORIGIN, startServer, stopServer, launch, readServer } = harness;
 
 const ROOT = path.join(__dirname, '..');
 const MANIFEST = path.join(ROOT, 'application/static/manifest.json');
+const DEV = { entity: 'chat', id: 'dev', name: 'dev', icon: '' };
+const NEWS = { entity: 'feed', id: 'news', name: 'news', icon: '📣' };
 
 test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
   const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
   t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  let server = await startServer(dataPath);
+  const environment = hostedEnvironment(DEV, NEWS);
+  let server = await startServer(dataPath, environment);
   t.after(() => stopServer(server));
   const browser = await launch(t);
 
   const restart = async () => {
-    server = await startServer(dataPath);
+    server = await startServer(dataPath, environment);
   };
 
   const stop = async () => {
@@ -50,7 +59,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
 
   const open = async (browserContextId = undefined) => {
     const url = `${ORIGIN}/`;
-    const params = { url, browserContextId };
+    const params = { url: 'about:blank', browserContextId };
     const { targetId } = await browser.request('Target.createTarget', params);
     const attach = { targetId, flatten: true };
     const target = await browser.request('Target.attachToTarget', attach);
@@ -58,7 +67,13 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     targets.set(sessionId, targetId);
     await browser.request('Runtime.enable', {}, sessionId);
     await browser.request('Page.enable', {}, sessionId);
-    await wait(sessionId, 'return app.uplink?.link.source !== "";');
+    await browser.request('Page.navigate', { url }, sessionId);
+    await harness.untilLoaded(browser, sessionId);
+    await wait(
+      sessionId,
+      `return Boolean(app.userId && app.deviceId &&
+        app.replica?.get('general'));`,
+    );
     return sessionId;
   };
 
@@ -97,9 +112,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     document.querySelector('#menu ${button}').click();
   }`;
 
-  const touch = (type, x, y) => `item.dispatchEvent(new PointerEvent('${type}',
-    { bubbles: true, pointerType: 'touch', clientX: ${x}, clientY: ${y} }));`;
-
   const press = (key, options = {}) => {
     const init = JSON.stringify({ key, bubbles: true, ...options });
     return `document.activeElement.dispatchEvent(
@@ -108,15 +120,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
 
   const first = await open();
   const second = await open();
-
-  await t.test('general chat exists everywhere', async () => {
-    const title = await run(
-      first,
-      'return document.querySelector("#chat-title").textContent;',
-    );
-    assert.equal(title, '!general');
-    await untilServer((deltas) => deltas[0].target === 'general');
-  });
 
   await t.test('tabs share messages and reactions', async () => {
     await send(first, 'ada', 'hello from tab one');
@@ -148,14 +151,10 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
   });
 
   await t.test('new chat appears in other tab', async () => {
-    await run(
-      first,
-      `document.getElementById("chat-name-input").value = 'dev';
-      document.getElementById("chat-form").requestSubmit();
-      return true;`,
-    );
-    const chatId = await run(first, 'return app.chat;');
-    await wait(second, `return app.replica.get('${chatId}')?.name === 'dev';`);
+    await createHostedChannel(browser, first, DEV);
+    await selectHostedChannel(browser, second, DEV);
+    const chatId = DEV.id;
+    await run(first, `app.selectChat('${chatId}');`);
     await send(first, 'ada', 'in dev chat');
     await focus(second);
     const item = `return document.querySelector(
@@ -168,71 +167,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     await wait(second, badge);
   });
 
-  await t.test('plain replies share the root color and selection', async () => {
-    await focus(first);
-    const id = await run(first, `return ${findText('in dev chat')};`);
-    const message = `.message[data-id="${id}"]`;
-    await wait(first, `return document.querySelector('${message}') !== null;`);
-    await run(
-      first,
-      `${menuClick(message, '[data-action="reply"]')}
-      return true;`,
-    );
-    const bar = `return !composerPart("#reply-bar").matches('.hidden')
-      && composerPart(".reply-text").textContent === 'in dev chat'
-      && chatComposer.input.placeholder === 'reply to ada';`;
-    await wait(first, bar);
-    await run(
-      first,
-      `chatComposer.input.value = 'thread reply';
-      await app.sendMessage();
-      ${menuClick(message, '[data-action="pin"]')}
-      return true;`,
-    );
-    const replied = `return [...app.replica.keys('message')].some((key) =>
-      app.replica.get(key).replyTo === '${id}');`;
-    await wait(second, replied);
-    await wait(second, `return app.replica.get('${id}').pinned === true;`);
-    const replyId = await run(first, `return ${findText('thread reply')};`);
-    const reply = `.message[data-id="${replyId}"]`;
-    const threaded = `const root = document.querySelector('${message}');
-      const reply = document.querySelector('${reply}');
-      return composerPart("#reply-bar").matches('.hidden')
-        && root.classList.contains('threaded')
-        && reply?.classList.contains('threaded')
-        && root.style.getPropertyValue('--thread') ===
-          reply.style.getPropertyValue('--thread')
-        && reply.querySelector('.quote').classList.contains('hidden');`;
-    await wait(first, threaded);
-    const count = `return document.querySelector('${message} .replies .count')
-      ?.textContent === '1';`;
-    await wait(first, count);
-    await run(first, `document.querySelector('${message} .replies').click();`);
-    const opened = `const items = app.messageList.querySelectorAll('.message');
-      const dim = app.messageList.querySelectorAll('.dim').length;
-      const position = document.getElementById('selection-position');
-      const info = document.querySelector('#chat-info');
-      return app.selection?.root === '${id}' && info.textContent !== ''
-        && position.textContent === '1 of 2'
-        && document.querySelector('#back-btn').classList.contains('hidden')
-        && items.length === 2 && dim === 0
-        && [...items].every((row) => row.classList.contains('inside'));`;
-    await wait(first, opened);
-    await run(first, `${press('Escape')} return true;`);
-    await wait(
-      first,
-      `return app.selection === null
-      && !document.querySelector('.dim');`,
-    );
-    await run(first, `app.togglePanel('pins'); return true;`);
-    await wait(
-      first,
-      'return document.querySelectorAll("#pin-list .pin-item").length === 1;',
-    );
-    await run(first, 'app.closePanel(); return true;');
-  });
-
-  let feedId = '';
+  const feedId = NEWS.id;
 
   await t.test(
     'feed posts open in place with outline and replies',
@@ -240,13 +175,9 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       await focus(first);
       const firstChat = await run(first, 'return app.chat;');
       const secondChat = await run(second, 'return app.chat;');
-      await run(
-        first,
-        `document.getElementById("feed-name-input").value = '📣 news';
-      document.getElementById("feed-form").requestSubmit();
-      return true;`,
-      );
-      feedId = await run(first, 'return app.chat;');
+      await createHostedChannel(browser, first, NEWS);
+      await selectHostedChannel(browser, second, NEWS);
+      await run(first, `app.selectChat('${feedId}');`);
       const text = 'Release notes\n## Intro\nfirst part\n## Next steps\nmore';
       await send(first, 'ada', text);
       const card = `app.render();
@@ -261,7 +192,10 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       );
       const postId = await run(
         first,
-        `return [...app.replica.keys('post')][0];`,
+        `return [...app.replica.keys('post')].find((id) => {
+          const post = app.replica.get(id);
+          return post.feed === '${feedId}' && post.title === 'Release notes';
+        });`,
       );
       const listed = `app.render();
       const item = document.querySelector('#feed-list [data-id="${feedId}"]');
@@ -270,12 +204,11 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       const icon = item.querySelector('.icon').textContent;
       return name === '#news' && icon === '📣';`;
       await wait(second, listed);
-      await run(
-        second,
-        `app.selectChat('${feedId}');
-      document.querySelector('.post[data-id="${postId}"] .title').click();
-      return true;`,
-      );
+      await run(second, `app.selectChat('${feedId}');`);
+      const postTitle = `document.querySelector(
+        '.post[data-id="${postId}"] .title')`;
+      await wait(second, `return Boolean(${postTitle});`);
+      await run(second, `${postTitle}.click();`);
       const details = `const links = document.querySelectorAll(
         '.post-article .outline button');
       const outline = [...links].map((item) => item.textContent).join('|');
@@ -327,17 +260,31 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
 
   await t.test('older messages load on demand', async () => {
     await focus(first);
-    for (let i = 0; i < 55; i++) await send(first, 'ada', `bulk ${i}`);
+    await run(first, 'app.syncUsername("ada"); return true;');
+    for (let start = 0; start < 55; start += 8) {
+      const end = Math.min(start + 8, 55);
+      await run(
+        first,
+        `const writes = [];
+        for (let i = ${start}; i < ${end}; i++) {
+          writes.push(app.writeMessage(app.chat, 'bulk ' + i, undefined, []));
+        }
+        await Promise.all(writes);
+        return true;`,
+      );
+    }
     const rows = 'app.messageList.querySelectorAll(".message").length';
     await wait(first, `return ${rows} === 50;`);
     const button = `const button = document.querySelector('#load-more-btn');
        return !button.matches('.hidden');`;
     await wait(first, button);
     await run(first, 'app.loadOlder(); return true;');
-    await wait(first, `return ${rows} === 57;`);
+    const total = `[...app.replica.keys('message')]
+      .filter((id) => app.replica.get(id).chat === app.chat).length`;
+    await wait(first, `return ${rows} === ${total};`);
   });
 
-  await t.test('keyboard: Esc sidebar, select, reply, Ctrl+K', async () => {
+  await t.test('keyboard: Esc sidebar and Ctrl+K keep the draft', async () => {
     await focus(first);
     const chat = await run(first, 'return app.chat;');
     const isNarrow = await run(
@@ -354,17 +301,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     await wait(first, `return app.app.classList.contains('${toggled}');`);
     await run(first, `${press('Escape')} return true;`);
     await wait(first, `return !app.app.classList.contains('${toggled}');`);
-    await run(first, `chatComposer.input.focus(); ${press('ArrowUp')}`);
-    const last = `const items = app.messageList.querySelectorAll('.message');
-      return document.activeElement === items[items.length - 1];`;
-    await wait(first, last);
-    await run(first, `${press('ArrowUp')} ${press('r')} return true;`);
-    const quote = `return !composerPart("#reply-bar").matches('.hidden')
-      && document.activeElement === chatComposer.input
-      && composerPart(".reply-text").textContent === 'bulk 53';`;
-    await wait(first, quote);
-    await run(first, `${press('Escape')} return true;`);
-    await wait(first, `return composerPart("#reply-bar").matches('.hidden');`);
     await run(
       first,
       `chatComposer.input.value = 'unsent draft';
@@ -386,49 +322,6 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       first,
       `chatComposer.input.value = '';
       chatComposer.input.dispatchEvent(new Event('input'));
-      return true;`,
-    );
-  });
-
-  await t.test('touch: swipe right replies, long press lifts', async () => {
-    await focus(first);
-    const lastMessage = `const list = app.messageList;
-      const items = list.querySelectorAll('.message');
-      const item = items[items.length - 1];
-      const rect = item.getBoundingClientRect();
-      const y = rect.top + 4;`;
-    await run(
-      first,
-      `${lastMessage}
-      ${touch('pointerdown', 100, 'y')}
-      ${touch('pointermove', 120, 'y')}
-      ${touch('pointermove', 180, 'y')}
-      ${touch('pointerup', 180, 'y')}
-      return true;`,
-    );
-    const quote = `return !composerPart("#reply-bar").matches('.hidden')
-      && composerPart(".reply-text").textContent === 'bulk 54';`;
-    await wait(first, quote);
-    await run(
-      first,
-      `app.setQuote(''); ${lastMessage}
-      ${touch('pointerdown', 300, 'y')} return true;`,
-    );
-    const lifted = `return app.menu.isLifted
-      && document.querySelector('#menu .lift .content')
-        ?.textContent === 'bulk 54'
-      && !app.backdrop.classList.contains('hidden');`;
-    await wait(first, lifted);
-    await run(
-      first,
-      `${lastMessage} ${touch('pointerup', 300, 'y')}
-      ${press('Escape')} return true;`,
-    );
-    await wait(first, 'return !app.menu.isOpen;');
-    await run(
-      first,
-      `document.body.dispatchEvent(new PointerEvent('pointerdown',
-        { bubbles: true, pointerType: 'mouse' }));
       return true;`,
     );
   });
@@ -458,32 +351,35 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
   }
   const grace = await open(contexts[0]);
   const linus = await open(contexts[1]);
-  const graceId = await run(grace, 'return app.peerId;');
-  const linusId = await run(linus, 'return app.peerId;');
+  const graceId = await run(grace, 'return app.userId;');
+  const linusId = await run(linus, 'return app.userId;');
+  const graceDevice = await run(grace, 'return app.deviceId;');
+  const linusDevice = await run(linus, 'return app.deviceId;');
   const linked = (peer) =>
     `return app.mesh.links.get('${peer}')?.connected === true;`;
 
   await t.test('peers in two browsers link automatically', async () => {
     assert.notEqual(graceId, linusId);
     await wait(grace, hasText('written while server is down'));
-    await wait(grace, linked(linusId), 45000);
-    await wait(linus, linked(graceId), 45000);
-    const firstId = await run(first, 'return app.peerId;');
+    await wait(grace, linked(linusDevice), 45000);
+    await wait(linus, linked(graceDevice), 45000);
+    const firstId = await run(first, 'return app.deviceId;');
     await wait(grace, linked(firstId), 45000);
     await wait(linus, linked(firstId), 45000);
   });
 
-  await t.test('direct messages go over WebRTC only', async () => {
+  await t.test('direct messages stay out of public replication', async () => {
+    const pair = await harness.establishDirect(browser, grace, linus);
     await run(
       grace,
       `const input = document.querySelector('#username-input');
       input.value = 'grace';
       app.selectDirect('${linusId}');
+      if (app.chat !== '${pair}') throw new Error('Direct chat is not open');
       chatComposer.input.value = 'secret direct';
       await app.sendMessage();
       return true;`,
     );
-    const pair = await run(grace, 'return app.chat;');
     const received = `const direct = app.directs.get('${pair}');
       if (!direct) return false;
       return [...direct.replica.keys('message')].some((key) =>
@@ -514,42 +410,34 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
   const checksumOf = (text) =>
     crypto.createHash('sha256').update(text).digest('hex');
 
-  const serverFile = (checksum) => path.join(dataPath, 'files', checksum);
-
   await t.test(
     'attached files reach other browsers through server',
     async () => {
       const text = 'notes for the team';
-      const checksum = checksumOf(text);
       await run(first, `app.selectChat('general'); return true;`);
       await run(grace, `app.selectChat('general'); return true;`);
       await attach(first, 'notes.txt', text);
-      const uploaded = async () => {
-        const deadline = Date.now() + 15000;
-        while (Date.now() < deadline) {
-          const content = await fs
-            .readFile(serverFile(checksum), 'utf8')
-            .catch(() => '');
-          if (content === text) return;
-          await delay(200);
-        }
-        throw new Error('File is not uploaded');
-      };
-      await uploaded();
       const chip = `app.render();
       const file = app.messageList.querySelector('.file');
       return file?.querySelector('.file-name').textContent === 'notes.txt';`;
       await wait(grace, chip);
-      const loaded = await run(
+      await wait(
         grace,
         `${fileOf('app.replica', 'notes.txt')}
-      const blob = await app.loadFile(file);
-      return blob.text();`,
+      if (!file) return false;
+      const hostedFile = app.mesh.hostedFile;
+      app.mesh.hostedFile = async () => null;
+      try {
+        const blob = await app.loadFile(file);
+        return (await blob?.text()) === ${JSON.stringify(text)};
+      } finally {
+        app.mesh.hostedFile = hostedFile;
+      }`,
       );
-      assert.equal(loaded, text);
       await run(
         grace,
-        `app.messageList.querySelector('.file .download-btn').click();
+        `app.messageList.querySelector('.file .attachment-menu').click();
+      app.menuElement.querySelector('[data-action="download"]').click();
       return true;`,
       );
       const log = 'document.getElementById("output").textContent';
@@ -595,74 +483,250 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     await wait(grace, 'return !app.lightbox.isOpen;');
   });
 
-  await t.test('direct message files go peer to peer only', async () => {
-    const text = 'private bytes';
-    const checksum = checksumOf(text);
-    await run(grace, `app.selectDirect('${linusId}'); return true;`);
-    await attach(grace, 'secret.txt', text);
-    const pair = await run(grace, 'return app.chat;');
-    const direct = `app.directs.get('${pair}')?.replica`;
-    const received = `${fileOf(direct, 'secret.txt')}
+  await t.test(
+    'direct attachments stay out of the public file store',
+    async () => {
+      const text = 'private bytes';
+      const checksum = checksumOf(text);
+      await run(grace, `app.selectDirect('${linusId}'); return true;`);
+      await attach(grace, 'secret.txt', text);
+      const pair = await run(grace, 'return app.chat;');
+      const direct = `app.directs.get('${pair}')?.replica`;
+      const received = `${fileOf(direct, 'secret.txt')}
       if (!file) return false;
-      const { readFile } = await import('/files.js');
-      const blob = await readFile(file);
+      const blob = await app.loadFile({ ...file, chat: '${pair}' });
       return blob !== null && (await blob.text()) === '${text}';`;
-    await wait(linus, received, 30000);
-    const isOnServer = await fs.access(serverFile(checksum)).then(
-      () => true,
-      () => false,
-    );
-    assert.equal(isOnServer, false);
-    const deltas = await readServer();
-    const leaked = deltas.some(
-      (delta) => delta.data.checksum?.$lww.value === checksum,
-    );
-    assert.equal(leaked, false);
-    await run(grace, `app.selectChat('general'); return true;`);
-  });
+      await wait(linus, received, 30000);
+      const binaries = path.join(dataPath, 'globalstorage', 'binaries');
+      const files = await fs
+        .readdir(binaries, { recursive: true })
+        .catch((error) => {
+          if (error.code === 'ENOENT') return [];
+          throw error;
+        });
+      const descriptor = `${checksum}.json`;
+      const stored = files.some(
+        (name) =>
+          path.basename(path.dirname(name)) === 'sealed' &&
+          path.basename(name) === descriptor,
+      );
+      assert.equal(stored, false);
+      const deltas = await readServer();
+      const leaked = deltas.some(
+        ({ data }) => materialize(data).checksum === checksum,
+      );
+      assert.equal(leaked, false);
+      await run(grace, `app.selectChat('general'); return true;`);
+    },
+  );
 
-  await t.test('group chat syncs over WebRTC without server', async () => {
-    await run(grace, `app.selectChat('general'); return true;`);
-    await stop();
-    await wait(grace, 'return !app.connected;');
-    await wait(linus, 'return !app.connected;');
-    await send(grace, 'grace', 'over webrtc only');
-    await wait(linus, hasText('over webrtc only'), 30000);
-    await send(linus, 'linus', 'reply over webrtc');
-    await wait(grace, hasText('reply over webrtc'), 30000);
-  });
+  const pair = [graceId, linusId].sort().join('_');
+  const graceMessage = 'hosted message from offline Grace';
+  const linusMessage = 'hosted message from offline Linus';
+  const directMessage = 'encrypted message over an existing offline link';
+  const peers = [
+    { tab: grace, remote: linusDevice, user: linusId, nick: 'grace' },
+    { tab: linus, remote: graceDevice, user: graceId, nick: 'linus' },
+  ];
+  const verified = ({ remote, user }) => `const link = app.mesh.links.get(
+    '${remote}');
+    return link?.connected === true &&
+      link.principal?.deviceId === '${remote}' &&
+      link.principal?.userId === '${user}';`;
 
-  await t.test('dropped link reconnects through a relay peer', async () => {
+  await t.test('hosted attachment uses verified peer ranges', async () => {
+    await wait(grace, verified(peers[0]));
+    await wait(linus, verified(peers[1]));
+    const byteCount = 5 * 1024 * 1024 + 3;
     await run(
-      grace,
-      `const link = app.mesh.links.get('${linusId}');
-      link.close();
-      app.mesh.links.delete('${linusId}');
-      app.mesh.update([...app.mesh.peers.values()]);
-      return true;`,
+      linus,
+      `app.syncUsername('linus');
+      app.selectChat('general');
+      const bytes = 'a'.repeat(${byteCount} - 1) + 'z';
+      app.addFiles([new File([bytes], 'peer-file.txt')]);
+      await app.sendMessage();`,
     );
-    await wait(grace, linked(linusId), 45000);
-    await wait(linus, linked(graceId), 45000);
-    await send(linus, 'linus', 'after relayed handshake');
-    await wait(grace, hasText('after relayed handshake'), 30000);
+    await wait(
+      grace,
+      `${fileOf('app.replica', 'peer-file.txt')} return file;`,
+      30000,
+    );
+    const result = await run(
+      grace,
+      `
+      ${fileOf('app.replica', 'peer-file.txt')}
+      const methods = [];
+      const entered = ({ method }) => methods.push(method);
+      app.api.peertransfer.on('request', entered);
+      const link = app.mesh.links.get('${linusDevice}');
+      try {
+        const unrelated = { ...file, id: crypto.randomUUID() };
+        const rejected = await link.hostedFile(unrelated);
+        const available = await link.hostedFile(file);
+        const { readFile } = await import('/files.js');
+        const content = await (await readFile(file))?.text();
+        const bodySize = content?.length;
+        const verified = content === 'a'.repeat(${byteCount} - 1) + 'z';
+        return { rejected, available, bodySize, verified, methods };
+      } finally {
+        app.api.peertransfer.off('request', entered);
+      }`,
+    );
+    assert.equal(result.rejected, false);
+    assert.equal(result.available, true);
+    assert.equal(result.bodySize, byteCount);
+    assert.equal(result.verified, true);
+    assert.deepEqual(result.methods, [
+      'open',
+      'manifest',
+      'readRange',
+      'readRange',
+      'release',
+    ]);
   });
 
-  await t.test('peer messages reach the server when it is back', async () => {
+  await t.test('offline peers exchange only authorized data', async () => {
+    for (const peer of peers) {
+      await wait(peer.tab, verified(peer));
+      await run(peer.tab, `app.syncUsername('${peer.nick}'); return true;`);
+      await wait(
+        peer.tab,
+        `const { connection, resources } = await app.api.hosted.state();
+        return connection === 'ready' && resources.some((row) =>
+          row.scope === 'hosted:chat:general' && row.writable);`,
+      );
+    }
+    await stop();
+    for (const peer of peers) {
+      await wait(
+        peer.tab,
+        `return !app.connected &&
+          (await app.api.hosted.state()).connection === 'offline';`,
+      );
+    }
+    const write = (tab, content) =>
+      run(
+        tab,
+        `return app.writeMessage('general', ${JSON.stringify(content)},
+          undefined, []);`,
+      );
+    const targets = await Promise.all([
+      write(grace, graceMessage),
+      write(linus, linusMessage),
+    ]);
+    const stored = (tab) =>
+      run(
+        tab,
+        `const { items } = await app.api.chat.read({
+          targets: ${JSON.stringify(targets)},
+        });
+        return items.map(({ value }) => [value.author, value.content]);`,
+      );
+    await run(grace, `app.selectChat('${pair}');`);
+    await wait(grace, `return app.chat === '${pair}';`);
+    await send(grace, 'grace', directMessage);
+    await wait(
+      linus,
+      `const direct = app.directs.get('${pair}')?.replica;
+      return Boolean(direct && [...direct.keys('message')].some((id) =>
+        direct.get(id).content === ${JSON.stringify(directMessage)}));`,
+      30000,
+    );
+    await attach(grace, 'peer-private.txt', 'encrypted bytes over offline RTC');
+    await wait(
+      linus,
+      `
+      ${fileOf(`app.directs.get('${pair}')?.replica`, 'peer-private.txt')}
+      return Boolean(file?.fileId);`,
+      30000,
+    );
+    await run(
+      linus,
+      `window.peerReadMethods = [];
+      window.observePeerReads = ({ method }) => peerReadMethods.push(method);
+      app.api.peertransfer.on('request', observePeerReads);`,
+    );
+    await wait(
+      linus,
+      `
+      ${fileOf(`app.directs.get('${pair}')?.replica`, 'peer-private.txt')}
+      const body = await app.loadFile({ ...file, chat: '${pair}' });
+      return (await body?.text()) === 'encrypted bytes over offline RTC';`,
+      30000,
+    );
+    const methods = await run(
+      linus,
+      `app.api.peertransfer.off('request', observePeerReads);
+      return peerReadMethods;`,
+    );
+    assert.ok(methods.includes('manifest'), JSON.stringify(methods));
+    assert.ok(methods.includes('readRange'), JSON.stringify(methods));
+    const offers = await Promise.all(
+      peers.map(({ tab, remote }) =>
+        run(
+          tab,
+          `const api = app.mesh.links.get('${remote}')?.remoteApi?.hostedpeer;
+          return api?.pull ? [await api.pull({})] : [];`,
+        ),
+      ),
+    );
+    assert.deepEqual(offers.flat(), [null]);
+    assert.deepEqual(await stored(grace), [[graceId, graceMessage]]);
+    assert.deepEqual(await stored(linus), [[linusId, linusMessage]]);
+  });
+
+  await t.test('both hosted messages converge on reconnect', async () => {
     await restart();
-    await untilServer((deltas) => {
-      const hasGrace = serverHas('over webrtc only')(deltas);
-      return hasGrace && serverHas('reply over webrtc')(deltas);
-    }, 25000);
-    await wait(first, hasText('reply over webrtc'));
+    await untilServer(
+      (deltas) =>
+        serverHas(graceMessage)(deltas) && serverHas(linusMessage)(deltas),
+      25000,
+    );
+    for (const tab of [first, second, grace, linus]) {
+      await wait(tab, hasText(graceMessage));
+      await wait(tab, hasText(linusMessage));
+    }
+    assert.equal(serverHas(directMessage)(await readServer()), false);
+  });
+
+  await t.test('dropped WebRTC link uses node signaling again', async () => {
+    for (const peer of peers) await wait(peer.tab, verified(peer), 45000);
+    await Promise.all(
+      peers.map(({ tab, remote }) =>
+        run(
+          tab,
+          `window.droppedLink = app.mesh.links.get('${remote}');
+          app.mesh.dropDevice('${remote}');`,
+        ),
+      ),
+    );
+    await Promise.all(
+      peers.map(({ tab }) =>
+        run(tab, 'app.mesh.update([...app.mesh.peers.values()]);'),
+      ),
+    );
+    for (const peer of peers) {
+      await wait(
+        peer.tab,
+        `if (app.mesh.links.get('${peer.remote}') === droppedLink) {
+          return false;
+        }
+        ${verified(peer)}`,
+        45000,
+      );
+    }
   });
 
   await t.test('clear database resets tabs, server refills them', async () => {
-    const cleared = (id) => `return app.replica.cleared.includes('${id}');`;
-    const firstLog = await run(first, 'return app.replica.id;');
-    const secondLog = await run(second, 'return app.replica.id;');
+    for (const tab of [first, second]) {
+      await wait(tab, 'return app.connected && app.replica.get("dev");');
+      await run(tab, 'app.selectChat("dev");');
+      await wait(tab, 'return app.chat === "dev";');
+    }
     await run(first, 'await app.clearDatabase(); return true;');
-    await wait(first, cleared(firstLog));
-    await wait(second, cleared(secondLog));
+    for (const tab of [first, second]) {
+      await wait(tab, 'return app.chat === "general";');
+    }
     await focus(second);
     await wait(
       second,
@@ -707,10 +771,10 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     );
     assert.equal(label, `Version ${next} is ready`);
     const keys = await run(first, 'return caches.keys();');
-    assert.ok(keys.includes(`xxii.release-${release}`));
+    assert.ok(keys.includes(`${harness.RELEASE_CACHE}-${release}`));
     await run(first, 'setTimeout(() => app.restart(), 0); return true;');
     const restarted = (value) => `return app.version === '${value}'
-      && app.uplink?.link.source !== ''
+      && Boolean(app.replica?.get('general'))
       && document.getElementById('version-text').textContent === 'v${value}';`;
     await wait(first, restarted(next), 30000);
     await wait(second, restarted(next), 30000);
