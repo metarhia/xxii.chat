@@ -71,8 +71,9 @@ const tile = (page, slot = CAMERA) => {
 };
 
 const chip = (other, relay) => `
-  const chip = document.querySelector(${quote(tile(other) + ' .call-name')});
-  return chip?.textContent.includes(${quote('via ' + relay.nick)});
+  const chip = document.querySelector(${quote(`${tile(other)} .call-name`)});
+  const text = ${quote(`via @${relay.nick}, who can see and hear it`)};
+  return chip?.textContent.includes(text);
 `;
 
 const clickTrusted = async (page, selector) => {

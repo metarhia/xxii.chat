@@ -62,12 +62,13 @@ test('the tab-facing surface has no key bytes or generic crypto', async () => {
   const shared = await setup();
   const service = await serviceOf(shared);
   assert.deepEqual(Object.keys(service.api).sort(), [
-    'authenticate',
     'capabilities',
+    'credential',
     'identity',
     'membership',
     'ready',
     'reset',
+    'sign',
     'state',
   ]);
   const results = [

@@ -33,6 +33,10 @@ template.innerHTML = `
     >
   </div>
   <div class="row">
+    <span class="row-label">Protection</span>
+    <span id="protection-status" class="row-value"></span>
+  </div>
+  <div class="row">
     <span class="row-label">Mesh</span>
     <span id="mesh-status" class="row-value"></span>
   </div>
@@ -132,6 +136,7 @@ class AboutPage extends globalThis.HTMLElement {
     this.install = this.querySelector('#install-btn');
     this.installState = this.querySelector('#install-state');
     this.server = this.querySelector('#connection-status');
+    this.protection = this.querySelector('#protection-status');
     this.mesh = this.querySelector('#mesh-status');
     this.tab = this.querySelector('#tab-role');
     this.peers = this.querySelector('#peers-linked');
@@ -159,6 +164,7 @@ class AboutPage extends globalThis.HTMLElement {
     const link = linkOf(info);
     this.server.textContent = WORDS[link];
     this.server.className = `status ${link}`;
+    this.protection.textContent = info.protection;
     this.mesh.textContent = meshTextOf(info);
     this.tab.textContent = info.leader ? 'mesh tab' : 'follower tab';
     this.peers.textContent = plural(info.linked, 'peer', 'peers');

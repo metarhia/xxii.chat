@@ -45,6 +45,11 @@ const setup = async () => {
     { deviceId: 'x1', userId: 'u2', name: 'Contact' },
   ];
   mesh.reachable = () => mesh.devices;
+  mesh.board = new EventEmitter();
+  mesh.listed = [{ device: 'd1', state: 'linked' }];
+  mesh.notes = () => mesh.listed;
+  mesh.retried = [];
+  mesh.retry = async (device) => mesh.retried.push(device);
   mesh.sent = [];
   mesh.dropped = [];
   mesh.paired = [];
@@ -73,6 +78,44 @@ test('pairing and sync report distinct link payloads', async (t) => {
   mesh.emit('links');
   assert.equal(link.reported.length, 2);
   assert.equal(peersync.reported.length, 2);
+});
+
+test('the notes of the mesh go to the worker with the devices', async (t) => {
+  const { mesh, link, bind } = await setup();
+  t.after(bind());
+  assert.deepEqual(link.reported[0].notes, mesh.listed);
+  mesh.listed = [{ device: 'd1', state: 'failed' }];
+  mesh.emit('links');
+  assert.deepEqual(link.reported[1].notes, mesh.listed);
+});
+
+test('a change of a link entry is reported once, soon', async (t) => {
+  const { mesh, link, bind } = await setup();
+  t.after(bind());
+  const before = link.reported.length;
+  mesh.board.emit('update', 'swarm:a');
+  mesh.board.emit('update', 'connecting:d1');
+  mesh.board.emit('update', 'failed:d1');
+  mesh.board.emit('update', 'mesh:d1');
+  await Promise.resolve();
+  assert.equal(link.reported.length, before + 1);
+  await Promise.resolve();
+  assert.equal(link.reported.length, before + 1);
+});
+
+test('a retry asked through the worker is run by the mesh', async (t) => {
+  const { mesh, link, bind } = await setup();
+  const stop = bind();
+  t.after(stop);
+  link.emit('retry', { device: 'd1' });
+  link.emit('retry', null);
+  link.emit('retry', { device: 7 });
+  assert.deepEqual(mesh.retried, ['d1']);
+  stop();
+  link.emit('retry', { device: 'd1' });
+  assert.deepEqual(mesh.retried, ['d1']);
+  assert.equal(link.listenerCount('retry'), 0);
+  assert.equal(mesh.board.listenerCount('update'), 0);
 });
 
 test('stopping a leader removes registrations before rebinding', async (t) => {

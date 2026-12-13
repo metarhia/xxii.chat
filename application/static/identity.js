@@ -1,5 +1,5 @@
-import { coded } from './canonical.js';
-import { SUITE, checkSuite } from './suite.js';
+import { coded, b64u, unb64u, isB64u } from './canonical.js';
+import { SUITE, checkSuite, signBytes } from './suite.js';
 import { PROTOCOL_VERSION } from './protocol.js';
 import { openIdentity, resetIdentity } from './identity-storage.js';
 import { saveEnrollment } from './identity-storage.js';
@@ -10,14 +10,15 @@ import { initStore, openStore } from './membership-store.js';
 import { createMembershipSource } from './membership-storage.js';
 import { viewOf } from './membership-view.js';
 import { answerChallenge } from './auth.js';
+import { createCredential, isHandshakeInput } from './peer-session.js';
 import { queueLock } from './queue-lock.js';
 
 const DEFAULT_NAME = 'This device';
 const DEFAULT_KIND = 'desktop';
 const RESET_CONFIRM = 'reset-identity';
-const AUTH_WINDOW_MS = 10000;
-const AUTH_BURST = 16;
-const PEER_EXPECT = ['audience', 'binding'];
+const SIGN_WINDOW_MS = 10000;
+const SIGN_BURST = 32;
+const SIGN_INPUT_MAX = 72;
 
 const FAILURES = new Map([
   ['identity/unavailable', 'unavailable'],
@@ -230,15 +231,24 @@ const createIdentityService = (options = {}) => {
     }
   };
 
-  let authWindow = { start: 0, count: 0 };
+  let signWindow = { start: 0, count: 0 };
 
-  const allowAuth = () => {
+  const allowSign = () => {
     const now = Date.now();
-    if (now - authWindow.start > AUTH_WINDOW_MS) {
-      authWindow = { start: now, count: 0 };
+    if (now - signWindow.start > SIGN_WINDOW_MS) {
+      signWindow = { start: now, count: 0 };
     }
-    authWindow.count++;
-    return authWindow.count <= AUTH_BURST;
+    signWindow.count++;
+    return signWindow.count <= SIGN_BURST;
+  };
+
+  const isLocked = () => activeEnv?.storage?.keys?.state === 'locked';
+
+  const ready = async () => {
+    await start();
+    const { state, code } = status;
+    if (state !== 'ready') throw coded(code || 'identity/off');
+    if (isLocked()) throw coded('identity/locked');
   };
 
   const respond = async (challenge, expect, withProof = true) => {
@@ -260,16 +270,50 @@ const createIdentityService = (options = {}) => {
     });
   };
 
-  const authenticate = async (args) => {
-    const { challenge, purpose, expect = {} } = args ?? {};
-    if (purpose !== 'peer') throw new Error('auth/purpose');
-    if (typeof challenge !== 'string') throw new Error('auth/challenge-shape');
-    const extra = Object.keys(expect).filter((k) => !PEER_EXPECT.includes(k));
-    if (extra.length > 0) throw new Error('auth/expect');
-    if (!allowAuth()) throw new Error('auth/rate');
-    const bound = { ...expect, role: 'peer' };
-    const { text } = await respond(challenge, bound, true);
-    return { response: text };
+  const signingKey = () => {
+    try {
+      return secret.keys.signPrivate;
+    } catch (error) {
+      if (error?.code === 'ELOCKED') throw coded('identity/locked');
+      throw error;
+    }
+  };
+
+  const sign = async (args) => {
+    const { data } = args ?? {};
+    const isText = typeof data === 'string' && data.length <= SIGN_INPUT_MAX;
+    const bytes = isText && isB64u(data) ? unb64u(data) : null;
+    if (!isHandshakeInput(bytes)) throw coded('identity/sign-input');
+    await ready();
+    const key = signingKey();
+    if (!allowSign()) throw coded('identity/rate');
+    const signature = await signBytes(key, bytes);
+    return { signature: b64u(signature) };
+  };
+
+  let credentialCache = null;
+
+  const credential = async () => {
+    await ready();
+    if (members === null) throw coded(health.code || 'membership/off');
+    const store = members;
+    const source = published;
+    const { deviceId } = secret.keys;
+    const { head, state } = await store.status();
+    const position = `${head}:${state.gen}:${state.seq}`;
+    const cached = credentialCache;
+    const isSame =
+      cached?.store === store &&
+      cached.source === source &&
+      cached.position === position;
+    if (isSame) return cached.task;
+    const { descriptor, genesis } = source;
+    const task = createCredential({ store, deviceId, descriptor, genesis });
+    credentialCache = { store, source, position, task };
+    task.catch(() => {
+      if (credentialCache?.task === task) credentialCache = null;
+    });
+    return task;
   };
 
   const api = {
@@ -294,7 +338,8 @@ const createIdentityService = (options = {}) => {
       };
     },
     membership,
-    authenticate,
+    credential,
+    sign,
     reset,
   };
 
@@ -310,4 +355,4 @@ const createIdentityService = (options = {}) => {
   };
 };
 
-export { RESET_CONFIRM, createIdentityService };
+export { RESET_CONFIRM, SIGN_BURST, createIdentityService };

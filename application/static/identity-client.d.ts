@@ -13,7 +13,8 @@ interface IdentityClient {
   ready(): Promise<IdentitySnapshot>;
   capabilities(): ReturnType<IdentityApi['capabilities']>;
   membership(): ReturnType<IdentityApi['membership']>;
-  authenticate: IdentityApi['authenticate'];
+  credential: IdentityApi['credential'];
+  sign: IdentityApi['sign'];
   identity(): Promise<PublicIdentity | null>;
   sync(): Promise<{
     hint: HintStatus | 'none';

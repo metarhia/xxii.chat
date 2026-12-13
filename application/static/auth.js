@@ -29,11 +29,8 @@ const CHALLENGE_MAX_BYTES = 1024;
 const RESPONSE_MAX_BYTES = 65536;
 const MAX_TTL_MS = 30000;
 const ORIGIN_MAX = 256;
-const ROLES = ['server', 'peer'];
-const REPLY_ROLES = new Map([
-  ['server', 'client'],
-  ['peer', 'peer'],
-]);
+const ROLES = ['server'];
+const REPLY_ROLES = new Map([['server', 'client']]);
 const FINGERPRINT = /^[A-Za-z0-9:+/= -]{1,200}$/;
 
 const CHALLENGE_KEYS = [
@@ -248,35 +245,45 @@ const checkExpected = (challenge, expect) => {
   }
 };
 
+const proofOf = async (genesis, events, anchored) => {
+  if (events.length <= MAX_PROOF_EVENTS) return { genesis, events };
+  const found = anchored ? await proveAnchored({ genesis, events }) : null;
+  if (found === null) fail('auth/proof-size');
+  return { genesis, anchored: canonicalText(found) };
+};
+
+const proveMembership = async (options) => {
+  const { store, deviceId, genesis } = options;
+  const { withProof = true, anchored = false } = options;
+  const status = await store.status();
+  if (!status.state.devices.has(deviceId)) fail('auth/not-member');
+  const { userId, head, state } = status;
+  const { gen, seq } = state;
+  if (!withProof) return { userId, head, gen, seq };
+  const events = await store.historyTo(head);
+  const proof = await proofOf(genesis, events, anchored);
+  return { userId, head, gen, seq, proof };
+};
+
 const answerChallenge = async (options) => {
   const { challenge, keys, descriptor, genesis, store, expect = {} } = options;
   const { withProof = true, anchored = false } = options;
   const read = await readChallenge(challenge);
   checkExpected(read.challenge, expect);
-  const status = await store.status();
-  const entry = status.state.devices.get(keys.deviceId);
-  if (entry === undefined) fail('auth/not-member');
-  const { head, state } = status;
-  let proof;
-  if (withProof) {
-    const events = await store.historyTo(head);
-    proof = { genesis, events };
-    if (events.length > MAX_PROOF_EVENTS) {
-      const found = anchored ? await proveAnchored({ genesis, events }) : null;
-      if (found === null) fail('auth/proof-size');
-      proof = { genesis, anchored: canonicalText(found) };
-    }
-  }
+  const { deviceId } = keys;
+  const proved = await proveMembership({
+    store,
+    deviceId,
+    genesis,
+    withProof,
+    anchored,
+  });
   return createResponse({
     challenge: read.challenge,
-    userId: status.userId,
-    deviceId: keys.deviceId,
+    ...proved,
+    deviceId,
     descriptor,
-    head,
-    gen: state.gen,
-    seq: state.seq,
     signPrivate: keys.signPrivate,
-    proof,
   });
 };
 
@@ -351,7 +358,7 @@ const checkActive = (inspection, record, descriptor) => {
   return entry;
 };
 
-const principalOf = (record, challenge, inspection, entry) => ({
+const principalOf = (record, sessionId, inspection, entry) => ({
   userId: record.userId,
   deviceId: record.deviceId,
   perms: entry.perms.slice(),
@@ -362,7 +369,7 @@ const principalOf = (record, challenge, inspection, entry) => ({
   stale: inspection.relation === 'behind',
   conflict: inspection.conflict === null ? null : inspection.conflict.kind,
   role: record.role,
-  sessionId: challenge.id,
+  sessionId,
   name: entry.descriptor.name,
   kind: entry.descriptor.kind,
   admin: inspection.state.admin === record.deviceId,
@@ -385,7 +392,7 @@ const verifyResponse = async (options) => {
   const inspection = await store.inspect(record.head);
   checkPosition(inspection, record);
   const entry = checkActive(inspection, record, descriptor);
-  const principal = principalOf(record, challenge, inspection, entry);
+  const principal = principalOf(record, challenge.id, inspection, entry);
   return { principal, learned };
 };
 
@@ -460,6 +467,12 @@ export {
   createResponse,
   readResponse,
   answerChallenge,
+  proveMembership,
+  checkProof,
+  learnProof,
+  checkPosition,
+  checkActive,
+  principalOf,
   verifyResponse,
   createChallengeTable,
 };

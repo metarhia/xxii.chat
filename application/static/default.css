@@ -7856,3 +7856,46 @@ body[data-locked] > :not(.lock-screen, xxii-confirm) {
   margin: 0;
   padding: 8px 0 8px 18px;
 }
+
+xxii-protection {
+  display: block;
+}
+
+xxii-protection[hidden],
+xxii-protection [hidden] {
+  display: none;
+}
+
+.protection-label {
+  color: var(--muted);
+}
+
+.protection-warning {
+  padding: 4px 12px;
+  background: color-mix(in srgb, var(--active) 32%, var(--panel));
+  color: var(--light);
+  overflow-wrap: anywhere;
+}
+
+xxii-protection[data-view='notice'] {
+  order: -1;
+  flex: none;
+  padding-top: var(--safe-top);
+  background: color-mix(in srgb, var(--active) 32%, var(--panel));
+}
+
+body:has(xxii-protection[data-view='notice']:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+}
+
+body:has(xxii-protection[data-view='notice']:not([hidden])) .app {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  --safe-top: 0px;
+}
+
+xxii-protection[data-view='notice'] .protection-warning {
+  background: none;
+}

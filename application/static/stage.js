@@ -4,6 +4,7 @@ import { TileMenu } from './call-tile-menu.js';
 import { dismissMenu, isInMenu } from './overlays.js';
 import { peerOf, colorOf } from './avatar.js';
 import { statsText } from './call-stats.js';
+import { describeRelayedMedia } from './transport-protection.js';
 import { liveOf, shownOf, trackOf } from './members.js';
 import { MediaCapture, CallLevels, isMobile } from './media.js';
 import { pausesCameraInBackground } from './media.js';
@@ -2426,7 +2427,7 @@ relaying for ${from} and ${to}`;
 
   relaySuffix(endpoint) {
     const relay = this.session?.relayFor?.(endpoint);
-    return relay ? ` · via ${this.nameOf(relay)}` : '';
+    return relay ? ` · ${describeRelayedMedia(this.nameOf(relay))}` : '';
   }
 
   attachScreenAudio(endpoint) {

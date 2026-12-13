@@ -274,12 +274,13 @@ test(
       `return Object.keys(app.api.identity).sort();`,
     );
     assert.deepEqual(methods, [
-      'authenticate',
       'capabilities',
+      'credential',
       'identity',
       'membership',
       'ready',
       'reset',
+      'sign',
       'state',
       'upstream',
     ]);

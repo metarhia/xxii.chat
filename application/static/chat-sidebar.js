@@ -1,6 +1,7 @@
 import { channelName, userName } from './names.js';
 import { colorOf, initialsOf, showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
+import { protectionBoard } from './protection-board.js';
 import { sidebarButton } from './sidebar-row.js';
 import {
   cloneTemplate,
@@ -11,6 +12,9 @@ import {
 } from './view.js';
 
 const VISIBLE_ITEMS = 10;
+
+const statusNote = ({ id, statusLabel }) =>
+  protectionBoard.annotate(statusLabel, id);
 const SECTIONS = ['contact', 'feed', 'chat'];
 const NAV_BUTTONS = '.nav-item .name, .sidebar-row';
 
@@ -224,12 +228,14 @@ const item = (view, existing) => {
     node.dataset.peer = view.id;
     const dot = node.querySelector('.dot');
     dot.dataset.status = view.status;
-    dot.title = view.statusLabel;
+    const note = statusNote(view);
+    node.dataset.note = view.statusLabel;
+    dot.title = note;
     const label = userName(view.name);
     const handle = name.querySelector('.handle-text');
     handle.textContent = label.slice(1);
     name.setAttribute('aria-label', label);
-    name.setAttribute('aria-description', view.statusLabel);
+    name.setAttribute('aria-description', note);
     const icon = node.querySelector('.icon');
     paintMark(icon, view.id, view.name, view.avatar, true);
   } else {
@@ -290,13 +296,27 @@ class ChatSidebar extends globalThis.HTMLElement {
     this.addEventListener('submit', this.#submit);
     this.addEventListener('click', this.#click);
     this.addEventListener('keydown', this.#keydown);
+    protectionBoard.on('update', this.#linkChanged);
   }
 
   disconnectedCallback() {
     this.removeEventListener('submit', this.#submit);
     this.removeEventListener('click', this.#click);
     this.removeEventListener('keydown', this.#keydown);
+    protectionBoard.off('update', this.#linkChanged);
   }
+
+  #linkChanged = (name) => {
+    if (!name.startsWith('mesh:')) return;
+    for (const node of this.querySelectorAll('.nav-item[data-note]')) {
+      const text = protectionBoard.annotate(
+        node.dataset.note,
+        node.dataset.peer,
+      );
+      node.querySelector('.dot').title = text;
+      node.querySelector('.name').setAttribute('aria-description', text);
+    }
+  };
 
   get profile() {
     return this.querySelector('xxii-profile-row');

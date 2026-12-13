@@ -2,6 +2,7 @@ import { createHash } from './globalstorage.js';
 import { detailsOf } from './video-metadata.js';
 import { hexOf, sha256Hex } from './hash.js';
 import { Metacom } from './metacom.js';
+import { protectionBoard } from './protection-board.js';
 import { sendBlob } from './files.js';
 
 const VERSION = 3;
@@ -182,6 +183,8 @@ const videoClient = async () => {
   const url = location.origin.replace(/^http/, 'ws');
   const worker = service.controller ?? active;
   const client = Metacom.create(url, { worker, callTimeout: CALL_TIMEOUT });
+  const options = { kind: 'ordinary', proxied: true };
+  protectionBoard.watch('pieces', client, options);
   await client.open();
   if (!client.api.videostore?.restore) await client.load('videostore');
   if (!client.api.videostore?.restore) {

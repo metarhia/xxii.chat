@@ -80,6 +80,7 @@ const OVERLAYS = `
 ></xxii-lightbox>
 <xxii-emoji-palette id="palette" class="palette hidden"></xxii-emoji-palette>
 <xxii-call-status></xxii-call-status>
+<xxii-protection data-view="notice"></xxii-protection>
 <xxii-toast></xxii-toast>
 `;
 
@@ -106,6 +107,7 @@ const register = () => {
     #palette = null;
     #toast = null;
     #status = null;
+    #protection = null;
 
     connectedCallback() {
       this.classList.add('app');
@@ -137,6 +139,7 @@ const register = () => {
       this.#palette = layers.querySelector('#palette');
       this.#toast = layers.querySelector('xxii-toast');
       this.#status = layers.querySelector('xxii-call-status');
+      this.#protection = layers.querySelector('xxii-protection');
     }
 
     #watchMessages() {
@@ -236,6 +239,10 @@ const register = () => {
 
     get callStatus() {
       return this.#status;
+    }
+
+    get protection() {
+      return this.#protection;
     }
 
     get backdrop() {

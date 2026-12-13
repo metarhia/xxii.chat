@@ -1,6 +1,8 @@
 import { element as create, emit, dateOf } from './view.js';
 import { CHANGEABLE, HELD_NOTE } from './devices-view.js';
 import { presetLabel } from './devices-view.js';
+import { protectionBoard } from './protection-board.js';
+import { describeRetry } from './transport-protection.js';
 
 const FILE_TYPES = [
   ['file', 'Files'],
@@ -78,6 +80,22 @@ const deviceStatus = (device) => {
   return 'No recent sync';
 };
 
+const linkNotes = (device) => {
+  const failed = protectionBoard.state(`failed:${device.deviceId}`);
+  if (failed) {
+    const { description, until } = failed;
+    const text = `${description.label}. ${description.detail}`;
+    return [text, describeRetry(until)].filter(Boolean);
+  }
+  const connecting = protectionBoard.state(`connecting:${device.deviceId}`);
+  if (connecting) return [connecting.description.label];
+  if (!device.isLinked) return [];
+  const link = protectionBoard.state(`mesh:${device.deviceId}`);
+  return link && link.description.level !== 'idle'
+    ? [link.description.label]
+    : [];
+};
+
 const switchOf = (id, name, checked) => {
   const input = create('input');
   input.type = 'checkbox';
@@ -114,6 +132,7 @@ class SettingsDevices extends globalThis.HTMLElement {
     this.addEventListener('input', this.#input);
     this.addEventListener('keydown', this.#keydown);
     this.addEventListener('xxii-pairing-toggle', this.#pairingToggle);
+    protectionBoard.on('update', this.#linkChanged);
     this.paint();
   }
 
@@ -123,7 +142,15 @@ class SettingsDevices extends globalThis.HTMLElement {
     this.removeEventListener('input', this.#input);
     this.removeEventListener('keydown', this.#keydown);
     this.removeEventListener('xxii-pairing-toggle', this.#pairingToggle);
+    protectionBoard.off('update', this.#linkChanged);
   }
+
+  #linkChanged = (name) => {
+    const isLink = ['mesh:', 'failed:', 'connecting:'].some((prefix) =>
+      name.startsWith(prefix),
+    );
+    if (isLink) this.paint();
+  };
 
   #pairingToggle = ({ detail: { open, mode } }) => {
     for (const action of this.#pairActions) {
@@ -319,6 +346,7 @@ class SettingsDevices extends globalThis.HTMLElement {
   #device(device, model) {
     const role = device.isAdmin ? 'Manager' : device.presetLabel;
     const notes = [`${role} · ${deviceStatus(device)}`];
+    notes.push(...linkNotes(device));
     if (device.isLeaving) notes.push('Asked to leave');
     const node = row(device.label, notes, this.#actions(device, model));
     node.dataset.device = device.deviceId;
@@ -329,6 +357,10 @@ class SettingsDevices extends globalThis.HTMLElement {
     const id = device.deviceId;
     if (this.#editing === id) return this.#renameFields(device);
     const list = [];
+    const failed = protectionBoard.state(`failed:${id}`);
+    if (failed?.canRetry) {
+      list.push(button('Retry', 'link-retry', { device: id }));
+    }
     const extra = { device: id, key: `rename-${id}` };
     if (device.actions.rename) list.push(button('Rename', 'rename', extra));
     if (device.actions.permissions) list.push(this.#roles(device));
@@ -705,6 +737,9 @@ class SettingsDevices extends globalThis.HTMLElement {
     if (act === 'held-hide') {
       this.heldDetail = null;
       return;
+    }
+    if (act === 'link-retry') {
+      return void protectionBoard.retry(`failed:${device}`);
     }
     if (act === 'rename') return void this.#startRename(device);
     if (act === 'rename-cancel') return void this.#stopRename();

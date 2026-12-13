@@ -15,6 +15,7 @@ import {
   advance,
 } from './pairing-session.js';
 import { createRequest, openRequest } from './pairing-forward.js';
+import { readNotes } from './mesh-notes.js';
 import { POLICIES, isTerminal } from './pairing.js';
 import { isStale } from './pairing-journal.js';
 import {
@@ -30,6 +31,9 @@ import { queueLock } from './queue-lock.js';
 const METHODS = ['qr', 'link', 'code'];
 const ASK_MS = 20000;
 const TICK_MS = 1000;
+const NOTES_MS = 30000;
+const RETRY_GAP_MS = 1000;
+const RETRY_KEEP = 64;
 const MESH = 'mesh';
 const SERVER = 'server';
 
@@ -42,13 +46,21 @@ const createPairingService = (options) => {
   const { ttl = DEFAULT_TTL_MS, askMs = ASK_MS } = options;
   let flow = null;
   let incoming = null;
-  let reported = { at: 0, devices: [] };
+  let reported = { at: 0, devices: [], notes: [], noted: 0 };
+  let reporter = null;
+  let lapse = null;
+  const retried = new Map();
   let timer = null;
   let inviting = false;
 
   const peerList = (t) => {
     const isFresh = t - reported.at < 60000;
     return isFresh ? reported.devices : [];
+  };
+
+  const noteList = (t) => {
+    const isFresh = t - reported.noted < NOTES_MS;
+    return isFresh ? reported.notes : [];
   };
 
   const view = () => ({
@@ -58,6 +70,7 @@ const createPairingService = (options) => {
       ...peer,
       fingerprint: fingerprintRows(peer.deviceId),
     })),
+    notes: noteList(now()),
   });
 
   const publish = () => broadcast('link/state', view());
@@ -65,6 +78,8 @@ const createPairingService = (options) => {
   const stopTimer = () => {
     clearInterval(timer);
     timer = null;
+    clearTimeout(lapse);
+    lapse = null;
   };
 
   const markerOf = (target, extra) => ({
@@ -963,7 +978,30 @@ const createPairingService = (options) => {
     throw coded('pairing/inbound');
   };
 
-  const peers = async (args = {}) => {
+  const forgetNotes = () => {
+    clearTimeout(lapse);
+    lapse = null;
+    if (reported.notes.length === 0) return;
+    reported = { ...reported, notes: [] };
+    publish();
+  };
+
+  const follow = (client) => {
+    if (reporter?.client === client) return;
+    if (reporter) reporter.client.off?.('close', reporter.gone);
+    reporter = null;
+    if (client === null) return;
+    const gone = () => {
+      client.off?.('close', gone);
+      if (reporter?.client !== client) return;
+      reporter = null;
+      forgetNotes();
+    };
+    reporter = { client, gone };
+    client.on('close', gone);
+  };
+
+  const peers = async (args = {}, context = null) => {
     const list = Array.isArray(args.devices) ? args.devices : [];
     const devices = list
       .filter((peer) => isDeviceId(peer?.deviceId))
@@ -973,9 +1011,29 @@ const createPairingService = (options) => {
         name: String(peer.name ?? '').slice(0, 64),
         userId: typeof peer.userId === 'string' ? peer.userId : '',
       }));
-    reported = { at: now(), devices };
+    const notes = readNotes(args.notes);
+    const client = context?.client;
+    reported = { at: now(), devices, notes, noted: now() };
+    follow(typeof client?.on === 'function' ? client : null);
+    clearTimeout(lapse);
+    lapse = notes.length > 0 ? setTimeout(forgetNotes, NOTES_MS) : null;
     publish();
     return { count: devices.length };
+  };
+
+  const retryLink = async (args) => {
+    const device = args?.device;
+    if (!isDeviceId(device)) return { sent: false };
+    const t = now();
+    for (const [known, at] of retried) {
+      if (t - at >= RETRY_GAP_MS) retried.delete(known);
+    }
+    if (retried.has(device) || retried.size >= RETRY_KEEP) {
+      return { sent: false };
+    }
+    retried.set(device, t);
+    broadcast('link/retry', { device });
+    return { sent: true };
   };
 
   const finalizeAdmin = async (store, record) => {
@@ -1033,6 +1091,7 @@ const createPairingService = (options) => {
     resume,
     resumeJoin,
     peers,
+    retryLink,
     inbound,
   };
 
