@@ -140,7 +140,7 @@ const isLive = (client, state) =>
 
   async authenticate(client, args) {
     const source = sourceOf(client);
-    let userId = '';
+    let userId;
     try {
       const text = args?.response;
       const isText = typeof text === 'string';
@@ -365,7 +365,7 @@ const isLive = (client, state) =>
     try {
       client.emit('auth/closed', { reason });
     } catch {
-      return;
+      return undefined;
     }
   },
 

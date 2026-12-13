@@ -23,7 +23,7 @@ const item = (name, fields) => ({
 
 test('settings are validated and merged field by field', async () => {
   const { DEFAULTS, normalizeSettings } = await import(
-    STATIC + 'file-settings.js'
+    `${STATIC}file-settings.js`
   );
   assert.equal(DEFAULTS.mode, 'on-demand');
   assert.equal(DEFAULTS.retention.minRetention, 30 * 24 * 3600 * 1000);
@@ -57,7 +57,7 @@ test('settings are validated and merged field by field', async () => {
 });
 
 test('the plan follows the mode, the limits and the age', async () => {
-  const lib = await import(STATIC + 'file-settings.js');
+  const lib = await import(`${STATIC}file-settings.js`);
   const { planWanted, normalizeSettings } = lib;
   const items = [
     item('a', { at: 5, kind: 'video', length: 600 }),
@@ -171,7 +171,9 @@ test('concurrency settings bound the transfer window', async () => {
   server.tamper = async (id, data) => {
     flying++;
     peak = Math.max(peak, flying);
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     flying--;
     return data;
   };

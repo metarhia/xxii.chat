@@ -8,10 +8,10 @@ const path = require('node:path');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, launch, startServer, stopServer, untilLoaded } = harness;
+const { launch, startServer, stopServer, untilLoaded } = harness;
 
 const openPage = async (browser) => {
-  const url = `${ORIGIN}/`;
+  const url = 'about:blank';
   const created = await browser.request('Target.createTarget', { url });
   const targetId = created.targetId;
   const attach = { targetId, flatten: true };
@@ -19,6 +19,7 @@ const openPage = async (browser) => {
   const sessionId = target.sessionId;
   await browser.request('Runtime.enable', {}, sessionId);
   await browser.request('Page.enable', {}, sessionId);
+  await harness.loadAs(browser, sessionId, 'alex');
   await untilLoaded(browser, sessionId);
   return sessionId;
 };
@@ -386,6 +387,11 @@ test(
       session,
       `const panel = document.createElement('xxii-capture-panel');
     document.body.append(panel);
+    const screen = document.createElement('div');
+    const record = document.createElement('button');
+    record.dataset.action = 'record';
+    screen.append(record);
+    panel.mount(screen);
     let clicks = 0;
     const handlers = {
       click() { clicks += 1; },

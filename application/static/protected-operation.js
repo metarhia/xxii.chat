@@ -118,7 +118,7 @@ const headerOf = (record) => {
 const readOperation = (text) => {
   const isText = typeof text === 'string' && text.length <= OPERATION_MAX_BYTES;
   if (!isText) throw refuse('op/size');
-  let record = null;
+  let record;
   try {
     record = parseCanonical(text, OPERATION_MAX_BYTES);
   } catch (error) {
@@ -256,7 +256,7 @@ const run = async (options, trace) => {
   const { text, resolve, keyring, validate, local, certified } = options;
   const parsed = readOperation(text);
   const { header } = parsed;
-  let scope = null;
+  let scope;
   try {
     scope = parseScope(header.scope);
   } catch {

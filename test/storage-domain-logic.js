@@ -10,7 +10,7 @@ const userId = 'a'.repeat(64);
 const deviceId = 'b'.repeat(64);
 
 const setup = async (t, options = {}) => {
-  const schema = await import(STATIC + 'storage-schema.js');
+  const schema = await import(`${STATIC}storage-schema.js`);
   const storage = await open({
     memory: true,
     schema: schema.productSchema,
@@ -22,7 +22,7 @@ const setup = async (t, options = {}) => {
 
 test('hosted projections keep external IDs and honor scopes', async (t) => {
   const { storage, productId, productData, findProductRecord } = await setup(t);
-  const { createHostedRecords } = await import(STATIC + 'hosted-records.js');
+  const { createHostedRecords } = await import(`${STATIC}hosted-records.js`);
   const scope = 'hosted:chat:general';
   const hidden = 'hosted:chat:hidden';
   for (const room of [scope, hidden]) {
@@ -70,7 +70,7 @@ test('private preferences are encrypted per account', async (t) => {
   const files = createMemoryFiles();
   const { storage, productId } = await setup(t, { files });
   const { createLocalPreferences } = await import(
-    STATIC + 'local-preferences.js'
+    `${STATIC}local-preferences.js`
   );
   let current = { userId, deviceId };
   let api;
@@ -115,10 +115,10 @@ test('private preferences are encrypted per account', async (t) => {
 test('protected manifests use sealed bytes and local metadata', async (t) => {
   const { storage } = await setup(t);
   const { createProtectedFileManifests } = await import(
-    STATIC + 'protected-file-manifests.js'
+    `${STATIC}protected-file-manifests.js`
   );
-  const { blobIdOf } = await import(STATIC + 'file-manifest.js');
-  const { personalScope } = await import(STATIC + 'scopes.js');
+  const { blobIdOf } = await import(`${STATIC}file-manifest.js`);
+  const { personalScope } = await import(`${STATIC}scopes.js`);
   const scope = personalScope(userId);
   const input = new TextEncoder().encode('opaque product manifest');
   const id = await blobIdOf(input);

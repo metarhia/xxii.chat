@@ -43,7 +43,7 @@ const remote = async (t, location, keys, mode) => {
       throw new Error('Recovery host exited');
     }),
   ]);
-  const connection = await Metacom.connect('ws://127.0.0.1:' + port + '/');
+  const connection = await Metacom.connect(`ws://127.0.0.1:${port}/`);
   let closing;
   const stop = () => {
     if (!closing) {

@@ -45,7 +45,7 @@ const isName = (value) =>
   typeof value === 'string' && value.length > 0 && value.length <= MAX_NAME;
 
 const parseDelta = (plaintext) => {
-  let delta = null;
+  let delta;
   try {
     delta = JSON.parse(decoder.decode(plaintext));
   } catch {

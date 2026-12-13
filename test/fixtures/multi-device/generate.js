@@ -8,7 +8,7 @@ const created = 1700000000000;
 
 const write = (name, data) => {
   const file = path.join(__dirname, name);
-  fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+  fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
 };
 
 const canonicalCases = {
@@ -69,9 +69,9 @@ const canonicalCases = {
 };
 
 const main = async () => {
-  const canonical = await import(STATIC + 'canonical.js');
-  const suite = await import(STATIC + 'suite.js');
-  const records = await import(STATIC + 'identity-records.js');
+  const canonical = await import(`${STATIC}canonical.js`);
+  const suite = await import(`${STATIC}suite.js`);
+  const records = await import(`${STATIC}identity-records.js`);
   const { b64u, hex, utf8, concat, canonicalText } = canonical;
 
   const flip = (text) => {
@@ -81,11 +81,11 @@ const main = async () => {
   };
 
   const seedOf = async (label) =>
-    suite.sha256(utf8('xxii-md-v1/test-seed/' + label));
+    suite.sha256(utf8(`xxii-md-v1/test-seed/${label}`));
 
   const keysOf = async (label) => {
-    const signSeed = await seedOf(label + '-sign');
-    const encSeed = await seedOf(label + '-enc');
+    const signSeed = await seedOf(`${label}-sign`);
+    const encSeed = await seedOf(`${label}-enc`);
     const signPkcs8 = suite.seedToPkcs8('ed25519', signSeed);
     const encPkcs8 = suite.seedToPkcs8('x25519', encSeed);
     return {
@@ -222,7 +222,7 @@ const main = async () => {
     'genesis/signature',
   );
   g('malleated S', text(set(G, 'sig', b64u(malleated))), 'genesis/signature');
-  g('padded signature', text(set(G, 'sig', G.sig + '==')), 'genesis/signature');
+  g('padded signature', text(set(G, 'sig', `${G.sig}==`)), 'genesis/signature');
   g(
     'signed by another key',
     text(await resign(G, b, 'genesis', 1024)),
@@ -298,7 +298,7 @@ const main = async () => {
     text(inDevice('name', 'x'.repeat(2000))),
     'canonical/oversize',
   );
-  g('byte order mark', '\ufeff' + text(G), 'canonical/syntax');
+  g('byte order mark', `\ufeff${text(G)}`, 'canonical/syntax');
   g('not an object', '[]', 'genesis/shape');
 
   const d = (name, input, error) => add(name, 'descriptor', input, error);

@@ -10,7 +10,7 @@ const STATIC = '../application/static/';
 
 const setup = async () => {
   const lib = await build.addStore(await build.load());
-  lib.operation = await import(STATIC + 'operation-auth.js');
+  lib.operation = await import(`${STATIC}operation-auth.js`);
   const chain = await build.chain(lib);
   const backend = lib.store.createMemoryBackend();
   await lib.store.initStore({ backend, genesis: chain.w.genesis.text });
@@ -27,7 +27,7 @@ const operationOf = (ctx, device, head, extra = {}) => {
   const { userId } = ctx.w.genesis;
   const body = {
     v: 1,
-    scope: 'personal/' + userId,
+    scope: `personal/${userId}`,
     userId,
     deviceId: device.deviceId,
     membershipHead: head,
@@ -184,7 +184,7 @@ test('permissions are taken from the membership at the head', async () => {
   const userId = ctx.w.genesis.userId;
   const scope = {
     class: 'direct',
-    conversation: userId + '_' + 'f'.repeat(64),
+    conversation: `${userId}_${'f'.repeat(64)}`,
   };
   const early = operationOf(ctx, b, ctx.ids[0]);
   const proof = await signed(ctx, b, early);

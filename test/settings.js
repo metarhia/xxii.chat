@@ -82,7 +82,7 @@ test('profile photo waits for the local identity', async (t) => {
     'primaryPointerType=4',
     'availablePointerTypes=4',
   ].join(',');
-  const browser = await launch(t, ['--blink-settings=' + pointerSettings]);
+  const browser = await launch(t, [`--blink-settings=${pointerSettings}`]);
   const pauseIdentity = `
     const send = MessagePort.prototype.postMessage;
     const pending = [];
@@ -491,7 +491,14 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     assert.equal(await run(first, visible('#sidebar .settings-list')), true);
     const lists = ['contact-list', 'feed-list', 'chat-list', 'collection-list'];
     for (const id of lists) {
-      assert.equal(await run(first, visible(`#${id}`)), true, id);
+      const shown = await run(
+        first,
+        `const list = document.getElementById('${id}');
+        const section = list.closest('.section');
+        return list.checkVisibility() && section.offsetHeight > 0 &&
+          section.offsetWidth > 0;`,
+      );
+      assert.equal(shown, true, id);
     }
     assert.equal(await run(first, visible('#sidebar .brand')), true);
     assert.equal(
@@ -1302,7 +1309,9 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       'dark';`,
     );
     await emulate(first, 'light');
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 200);
+    });
     assert.equal(await attribute(first, 'theme'), 'dark');
     await emulate(first, '');
   });

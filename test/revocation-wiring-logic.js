@@ -163,7 +163,9 @@ test('leaf lists that arrive late release held records', async () => {
   assert.equal(await visible(c, 'early'), false);
   assert.equal(c.running.active().store.held().length, 1);
   await deliver(a, c);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 50);
+  });
   await c.running.membershipChanged();
   assert.equal(await visible(c, 'early'), true);
   assert.equal(c.running.active().store.held().length, 0);

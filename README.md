@@ -6,6 +6,7 @@ server, [metacom](https://github.com/metarhia/metacom) transport, and
 synchronization. Terminal-like UI follows the
 [chat terminal theme](https://www.figma.com/design/eMClRRHH4GKf3G58RhfK8d).
 
+- Use Node.js 24 or later.
 - Run `npm ci` to install the revisions in `package-lock.json`.
 - Start server: `node server`
 - The `api` group serves the app on `XXII_PORT` (default `8000`):
@@ -816,6 +817,9 @@ resource admission and grants no authority over these node trust decisions.
 
 ## Testing
 
+- The tests need Node.js 24 too. Node.js 22 ends
+  `test/worker-session-logic.js` early, because its test runner does not wait
+  for a pending `AbortSignal.timeout()`; the application is not affected.
 - `npm test`: lint and types
 - `npm run test:app`: application tests in impress test mode
 - `npm run test:calls`: headless Chrome with fake camera, microphone, and

@@ -33,7 +33,7 @@ const storedValue = (value, limit) => {
 };
 
 const createKeyringStorage = (storage, userId) => {
-  const scope = KEY_SCOPE + ':' + userId;
+  const scope = `${KEY_SCOPE}:${userId}`;
   const entity = 'scope-key';
   return {
     async load() {
@@ -120,7 +120,7 @@ const createWriter = (task) => {
 
 const createScopeState = (storage, userId, area = 'personal') => {
   if (!isUserId(userId)) fail('protected/user');
-  const scope = 'local:scope-state:' + userId + ':' + area;
+  const scope = `local:scope-state:${userId}:${area}`;
   const entity = 'scope-state';
   const idOf = (name) => {
     if (!STATE_FILES.includes(name) && !JOURNAL_FILE.test(name)) {

@@ -39,7 +39,7 @@ const createHub = (lib, users) => {
   };
 
   const authorize = async (device, text, perm) => {
-    let parsed = null;
+    let parsed;
     try {
       parsed = lib.scopes.parseScope(text);
     } catch {

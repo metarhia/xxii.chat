@@ -5,13 +5,13 @@ const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/protected-build.js');
 
-const SCOPE = 'personal:' + 'a'.repeat(64);
+const SCOPE = `personal:${'a'.repeat(64)}`;
 const ids = [];
 
 const setup = async (options = {}) => {
   const lib = await build.load();
   for (let i = ids.length; i < 6; i++) {
-    ids.push(await build.idOf(lib, 'outbox-' + i));
+    ids.push(await build.idOf(lib, `outbox-${i}`));
   }
   const clock = { time: 1000 };
   const outbox = lib.outbox.createOutbox({ now: () => clock.time, ...options });

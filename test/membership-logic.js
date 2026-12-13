@@ -277,7 +277,7 @@ test('admission needs possession proofs and cannot be replayed', async () => {
 test('a removed device cannot be re-admitted with its old grant', async () => {
   const { lib, w, state, events } = await setup();
   const { b, c } = w.devices;
-  const admission = await build.idOf(lib, 'admission-' + c.label);
+  const admission = await build.idOf(lib, `admission-${c.label}`);
   assert.ok(state.usedAdmissions.has(admission));
   assert.ok(state.revoked.has(c.deviceId));
   const text = events[1];

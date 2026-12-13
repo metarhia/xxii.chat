@@ -9,16 +9,16 @@ const { INTERACTIVE } = build;
 
 const load = async () => {
   const lib = await build.load();
-  lib.checkpoint = await import(STATIC + 'checkpoint.js');
-  lib.revocation = await import(STATIC + 'revocation.js');
-  lib.quarantine = await import(STATIC + 'quarantine.js');
-  lib.recovery = await import(STATIC + 'recovery-apply.js');
-  lib.gc = await import(STATIC + 'device-gc.js');
-  lib.anchor = await import(STATIC + 'membership-anchor.js');
-  lib.auth = await import(STATIC + 'auth.js');
-  lib.cache = await import(STATIC + 'membership-cache.js');
-  lib.cadence = await import(STATIC + 'anchor-cadence.js');
-  lib.gs = await import(STATIC + 'globalstorage.js');
+  lib.checkpoint = await import(`${STATIC}checkpoint.js`);
+  lib.revocation = await import(`${STATIC}revocation.js`);
+  lib.quarantine = await import(`${STATIC}quarantine.js`);
+  lib.recovery = await import(`${STATIC}recovery-apply.js`);
+  lib.gc = await import(`${STATIC}device-gc.js`);
+  lib.anchor = await import(`${STATIC}membership-anchor.js`);
+  lib.auth = await import(`${STATIC}auth.js`);
+  lib.cache = await import(`${STATIC}membership-cache.js`);
+  lib.cadence = await import(`${STATIC}anchor-cadence.js`);
+  lib.gs = await import(`${STATIC}globalstorage.js`);
   return lib;
 };
 
@@ -53,8 +53,8 @@ const world = async (lib, labels = ['b', 'c']) => {
 
 const addKey = async (ctx, label, epoch) => {
   const { lib, alice, scope, rings } = ctx;
-  const key = await build.seedOf(lib, 'rev-content-key-' + epoch);
-  const keyId = await build.idOf(lib, 'rev-key-id-' + epoch);
+  const key = await build.seedOf(lib, `rev-content-key-${epoch}`);
+  const keyId = await build.idOf(lib, `rev-key-id-${epoch}`);
   const ref = { scope, owner: alice.userId, epoch, keyId, key, basis: epoch };
   await rings.get(label).add(ref);
 };
@@ -70,9 +70,9 @@ const seal = async (ctx, label, target, value, extra = {}) => {
   const { lib, alice, scope, rings, counters } = ctx;
   const device = alice.devices[label];
   const n = ctx.n++;
-  const made = await build.idOf(lib, 'rev-op-' + n);
+  const made = await build.idOf(lib, `rev-op-${n}`);
   const opId = extra.opId ?? made;
-  const seed = await build.seedOf(lib, 'rev-salt-' + n);
+  const seed = await build.seedOf(lib, `rev-salt-${n}`);
   const salt = seed.slice(0, 16);
   const ctr = extra.ctr ?? (counters.get(label) ?? 0) + 1;
   counters.set(label, Math.max(ctr, counters.get(label) ?? 0));

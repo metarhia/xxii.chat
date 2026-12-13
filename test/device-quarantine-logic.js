@@ -100,7 +100,7 @@ test('quarantine keeps sealed candidates apart from replicas', async () => {
   assert.equal(replica.size, 0);
   assert.equal(quarantine.take(meta.id).includes('made while'), false);
   const forged = JSON.parse(early.text);
-  forged.ct = forged.ct.slice(0, -4) + 'AAAA';
+  forged.ct = `${forged.ct.slice(0, -4)}AAAA`;
   const clash = await quarantine.addText({
     text: lib.canonical.canonicalText(forged),
     code: 'op/revoked',
@@ -397,8 +397,8 @@ const directWorld = async () => {
   const resolve = kit.resolverOf(alice, bob);
   const chains = new Map();
   for (const user of [alice, bob]) {
-    const key = await kit.seedOf(lib, 'direct-key-' + user.tag);
-    const keyId = await kit.idOf(lib, 'direct-id-' + user.tag);
+    const key = await kit.seedOf(lib, `direct-key-${user.tag}`);
+    const keyId = await kit.idOf(lib, `direct-id-${user.tag}`);
     chains.set(user.userId, { owner: user.userId, key, keyId });
   }
   const rings = new Map();
@@ -426,10 +426,10 @@ const directSeal = async (world, user, label, text, ctr, state) => {
   const delta = {
     id: 'p-x',
     entity: 'notes',
-    target: 'notes:d' + ctr,
+    target: `notes:d${ctr}`,
     data: { text: { $lww: { value: text, time: 1, replica: label } } },
   };
-  const opId = await kit.idOf(lib, 'direct-op-' + user.tag + ctr);
+  const opId = await kit.idOf(lib, `direct-op-${user.tag}${ctr}`);
   delta.id = `p-${opId}`;
   return lib.operations.sealOperation({
     keyring: rings.get(user.tag + label),
@@ -482,8 +482,8 @@ test('direct recovery never fabricates the other participant', async () => {
     [bob, 'x', peerKey],
   ]) {
     const ref = { scope: world.scope, epoch: 1, basis: 1, ...chain };
-    const key = await kit.seedOf(lib, 'direct-next-' + user.tag);
-    const keyId = await kit.idOf(lib, 'direct-next-id-' + user.tag);
+    const key = await kit.seedOf(lib, `direct-next-${user.tag}`);
+    const keyId = await kit.idOf(lib, `direct-next-id-${user.tag}`);
     await world.rings.get(user.tag + label).add({ ...ref, key, keyId });
   }
   const stores = new Map();

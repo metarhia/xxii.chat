@@ -6,11 +6,11 @@ const { createHash } = require('node:crypto');
 const { openProductStorage } = require('./fixtures/multi-device/storage.js');
 
 const STATIC = '../application/static/';
-const SCOPE = 'personal:' + 'a'.repeat(64);
+const SCOPE = `personal:${'a'.repeat(64)}`;
 
 const setup = async (t, overrides = {}) => {
-  const { createBlobRelay } = await import(STATIC + 'file-relay.js');
-  const { blobIdOf } = await import(STATIC + 'file-manifest.js');
+  const { createBlobRelay } = await import(`${STATIC}file-relay.js`);
+  const { blobIdOf } = await import(`${STATIC}file-manifest.js`);
   const native = await openProductStorage();
   t.after(() => native.close());
   const calls = [];
@@ -116,7 +116,7 @@ test('failures become coded errors and missing blobs are null', async (t) => {
 });
 
 test('remote recordings become library entries', async () => {
-  const client = await import(STATIC + 'file-client.js');
+  const client = await import(`${STATIC}file-client.js`);
   const item = {
     fileId: 'A'.repeat(22),
     name: 'Standup',

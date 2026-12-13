@@ -136,7 +136,7 @@ const attachmentOf = async (item, scope, clients) => {
       try {
         client.emit('hosting/peerRevoked', { device });
       } catch {
-        return;
+        return undefined;
       }
     };
     const timer = setTimeout(revoke, LEASE_MS);

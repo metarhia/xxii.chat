@@ -14,7 +14,7 @@ const audioCacheOf = async (part, file) => {
   }
   const identity = [entry.id, entry.stopped, localIndex, duration, file.size];
   const key = await sha256Hex(encoder.encode(JSON.stringify(identity)));
-  const url = new URL('/recordings/waveform/' + key, location.origin);
+  const url = new URL(`/recordings/waveform/${key}`, location.origin);
   return { cache: await caches.open(CACHE), url: url.href };
 };
 

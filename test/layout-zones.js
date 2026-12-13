@@ -60,11 +60,23 @@ const HELPERS = `
       index > 0 && box.left < boxes[index - 1].right - 1);
     return { count: leaves.length, overlap };
   };
+  const clippedOf = (element) => {
+    const box = rectOf(element);
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      if (getComputedStyle(node).overflow === 'visible') continue;
+      const clip = rectOf(node);
+      box.left = Math.max(box.left, clip.left);
+      box.right = Math.min(box.right, clip.right);
+      box.top = Math.max(box.top, clip.top);
+      box.bottom = Math.min(box.bottom, clip.bottom);
+    }
+    return box;
+  };
   const overlaps = () => {
     const found = [];
     const barBoxes = bars().map((bar) => [bar, rectOf(bar)]);
     for (const panel of all(PANELS)) {
-      const box = rectOf(panel);
+      const box = clippedOf(panel);
       for (const [bar, other] of barBoxes) {
         if (panel.contains(bar) || bar.contains(panel)) continue;
         const width = Math.min(box.right, other.right) -
@@ -513,6 +525,10 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     assert.equal(state.zones.count, 3);
     assert.equal(
       state.bars.some((bar) => bar.name.startsWith('panel-bar')),
+      false,
+    );
+    assert.equal(
+      state.bars.some((bar) => bar.name.startsWith('call-controls')),
       true,
     );
     await click(first, '#panel-close-btn');

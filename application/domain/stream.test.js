@@ -73,12 +73,16 @@
           handler(request, response, entry);
         });
       });
-      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      await new Promise((resolve) => {
+        server.listen(0, '127.0.0.1', resolve);
+      });
       const { port } = server.address();
       const base = `http://127.0.0.1:${port}`;
       const close = async () => {
         server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
+        await new Promise((resolve) => {
+          server.close(resolve);
+        });
       };
       return { seen, base, port, close };
     };

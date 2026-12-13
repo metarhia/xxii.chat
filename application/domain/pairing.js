@@ -91,16 +91,12 @@ const roleOf = (session, client) => {
   },
 
   touch(client) {
-    const { sources } = domain.pairing;
-    const source = sourceOf(client);
-    const now = domain.pairing.now();
-    let entry = sources.get(source);
-    if (!entry || now - entry.start >= config.pairing.window) {
-      entry = { start: now, count: 0 };
-      sources.set(source, entry);
-    }
-    entry.count++;
-    if (entry.count > config.pairing.perSource) throw fail('pairing/limit');
+    lib.limiter.touch(domain.pairing.sources, sourceOf(client), {
+      now: domain.pairing.now(),
+      window: config.pairing.window,
+      rate: config.pairing.perSource,
+      code: 'pairing/limit',
+    });
   },
 
   miss(client) {

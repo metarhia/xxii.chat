@@ -34,7 +34,7 @@ const recording = (id, fields, bytes) => ({
 });
 
 const setup = async () => {
-  const lib = await import(STATIC + 'file-recordings.js');
+  const lib = await import(`${STATIC}file-recordings.js`);
   const world = await createWorld();
   const bytes = bytesOf(1500000, 11);
   const edit = bytesOf(70000, 12);
@@ -65,7 +65,7 @@ const setup = async () => {
   const publications = async () => {
     const { items } = await a.storage.query({
       entity: 'recording-publication',
-      scope: 'local:recording-publication:' + own.userId,
+      scope: `local:recording-publication:${own.userId}`,
       limit: 10,
     });
     return items.map(({ data }) => data);
@@ -136,7 +136,7 @@ test('an installation shows remote items it does not hold itself', async () => {
   assert.equal(remote[0].kind, 'recording');
   await sync.publish();
   assert.equal((await publications()).length, 2);
-  const lib = await import(STATIC + 'file-recordings.js');
+  const lib = await import(`${STATIC}file-recordings.js`);
   assert.equal(lib.kindOf('edited-x'), 'video');
   assert.equal(lib.kindOf('abc'), 'recording');
 });

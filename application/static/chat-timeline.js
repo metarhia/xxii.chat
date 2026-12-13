@@ -703,19 +703,22 @@ class ChatTimeline extends globalThis.HTMLElement {
     fillAuthor(element.querySelector('.author'), message.nick, details.trust);
     const content = element.querySelector('.content');
     let previous = details.votes;
-    renderMarkdown(content, videoContent(message), (blocks) => {
+    const decorateTasks = (blocks) => {
       markMentions(blocks, message.mentions);
       const voting = this.#renderers.votingFor(message, blocks, details.votes);
       previous = voting.previous;
       return voting.tasks;
-    });
+    };
+    const peers = mentions(message);
+    const source = videoContent(message);
+    renderMarkdown(content, source, decorateTasks, peers.size > 0);
     showPreviousVotes(content, previous);
     addVideoCard(content, message);
     const read = element.querySelector('.read-aloud');
     read.hidden =
       !canSpeak() || isDeleted(message) || !videoContent(message)?.trim();
     this.#renderers.paintReading(message.id, read);
-    element.classList.toggle('mentioned', mentions(message).has(peer));
+    element.classList.toggle('mentioned', peers.has(peer));
     element.querySelector('.note').textContent = noteOf(
       message,
       details.delivery,

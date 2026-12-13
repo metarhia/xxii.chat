@@ -36,6 +36,31 @@ test('display names have one prefix flush against the name', async () => {
   assert.equal(channelName({ entity: 'chat', name: '!! Design' }), '!Design');
 });
 
+test('a first load cut short by a reconnect runs again', async () => {
+  const { ChatProjection } =
+    await import('../application/static/chat-projection.js');
+  const item = { id: 'one', entity: 'chat', revision: 'r', value: {} };
+  const connect = async (failures, report) => {
+    let left = failures;
+    const chat = {
+      on: () => {},
+      async query({ entity }) {
+        if (entity === 'feed' && left-- > 0) throw new Error('aborted');
+        return { items: entity === 'chat' ? [item] : [], next: null };
+      },
+    };
+    const projection = new ChatProjection(report);
+    await projection.bind({ load: async () => {}, api: { chat } });
+    return projection;
+  };
+  const projection = await connect(2, assert.fail);
+  assert.deepEqual(projection.get('one'), {});
+  const reports = [];
+  const report = (error) => void reports.push(error.message);
+  await assert.rejects(connect(Infinity, report), { message: 'aborted' });
+  assert.deepEqual(reports, ['aborted']);
+});
+
 test('hosted reloads keep chats and feeds visible', async () => {
   const { ChatProjection } =
     await import('../application/static/chat-projection.js');

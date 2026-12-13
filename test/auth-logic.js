@@ -12,8 +12,8 @@ const ORIGIN = 'https://chat.example';
 
 const load = async () => {
   const lib = await build.addStore(await build.load());
-  lib.auth = await import(STATIC + 'auth.js');
-  lib.cache = await import(STATIC + 'membership-cache.js');
+  lib.auth = await import(`${STATIC}auth.js`);
+  lib.cache = await import(`${STATIC}membership-cache.js`);
   return lib;
 };
 
@@ -614,7 +614,7 @@ test('the membership cache is bounded and keeps pinned users', async () => {
   await cache.learn({ genesis: ctx.w.genesis.text, events: ctx.events });
   const makers = [];
   for (const label of ['one', 'two', 'three']) {
-    const device = await build.deviceOf(lib, 'solo-' + label, label);
+    const device = await build.deviceOf(lib, `solo-${label}`, label);
     const genesis = await lib.records.createGenesis({
       device: device.body,
       signPrivate: device.keys.signPrivate,

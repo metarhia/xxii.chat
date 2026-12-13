@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const STATIC = '../application/static/';
 const BOB = 'b'.repeat(64);
 
-const load = () => import(STATIC + 'contact-identity.js');
+const load = () => import(`${STATIC}contact-identity.js`);
 
 const see = (lib, book, deviceId, continuity, head = 'h1') =>
   lib.observe(book, { userId: BOB, deviceId, head, continuity, nick: 'Bob' });

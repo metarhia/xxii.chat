@@ -14,7 +14,7 @@ const EVIDENCE_SCOPE = 'local:opaque-evidence:';
 const HEX = /^[a-f0-9]{64}$/;
 
 const mailboxId = (entity, scope, seq) =>
-  entity + '-' + scope.slice(EVIDENCE_SCOPE.length) + '-' + seq;
+  `${entity}-${scope.slice(EVIDENCE_SCOPE.length)}-${seq}`;
 const CAPABILITIES = {
   personal: {
     write: ['write-personal'],
@@ -71,7 +71,7 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
   async authorize(client, text, kind, table = CAPABILITIES) {
     const principal = domain.auth.principal(client);
     if (principal === null) return fail('auth/required');
-    let scope = null;
+    let scope;
     try {
       scope = domain.protected.library().scopes.parseScope(text);
     } catch {
@@ -101,17 +101,15 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
   },
 
   touch(client, count) {
-    const { states } = domain.protected;
     const { window, rate } = config.protected;
-    const now = domain.protected.now();
-    let state = states.get(client);
-    if (state === undefined || now - state.start >= window) {
-      state = { start: now, count: 0, scopes: state?.scopes ?? new Set() };
-      states.set(client, state);
-    }
-    state.count += count;
-    if (state.count > rate) throw fail('protected/rate');
-    return state;
+    return lib.limiter.touch(domain.protected.states, client, {
+      now: domain.protected.now(),
+      window,
+      rate,
+      count,
+      code: 'protected/rate',
+      extend: (previous) => ({ scopes: previous?.scopes ?? new Set() }),
+    });
   },
 
   async open(scope) {
@@ -151,7 +149,7 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
     const reserve = async () => {
       if (!config.protected.persist) return fail('protected/storage-disabled');
       const { products } = db.globalstorage;
-      const id = 'opaque-scope-' + digestOf(scope.text);
+      const id = `opaque-scope-${digestOf(scope.text)}`;
       const entity = 'opaque-scope';
       const namespace = 'local:opaque-scopes';
       if (await products.read(id, { entity, scope: namespace })) return true;
@@ -263,7 +261,7 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
   indexOp(entry, { seq, device, operation, digest, text }) {
     const length = Buffer.byteLength(text);
     entry.lengths[seq - 1] = length;
-    entry.keys.set(device + '/' + operation, { seq, digest });
+    entry.keys.set(`${device}/${operation}`, { seq, digest });
     entry.size += length;
   },
 
@@ -295,7 +293,7 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
     if (!isText || text.length > config.protected.record) {
       return { code: 'protected/size' };
     }
-    let header = null;
+    let header;
     try {
       header = operation.readOperation(text).header;
     } catch {
@@ -315,7 +313,7 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
     if (!isText || text.length > config.protected.envelope) {
       return { code: 'protected/size' };
     }
-    let body = null;
+    let body;
     try {
       body = canonical.parseCanonical(text, config.protected.envelope);
     } catch {

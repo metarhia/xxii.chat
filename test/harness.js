@@ -18,6 +18,9 @@ const {
 
 const CHROME = process.env.CHROME_BIN ?? '/usr/bin/google-chrome';
 const CHROME_START_MS = 30000;
+const COMMAND_MS = 60000;
+const SERVER_START_MS = 60000;
+const LOCK_WAIT_MS = 60000;
 const ROOT = path.join(__dirname, '..');
 const RESERVE_FLAG = '--reserve-ports';
 const APP_FLAG = '--app-tests';
@@ -118,7 +121,7 @@ class BrowserProtocol {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
         reject(new Error(`Browser command timed out: ${method}`));
-      }, 25000);
+      }, COMMAND_MS);
       this.#pending.set(id, { resolve, reject, timer });
       this.#socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
@@ -247,7 +250,7 @@ const reservePort = async () => {
 
 const reservePair = async (excluded = []) => {
   const first = await takePort(excluded);
-  let second = null;
+  let second;
   try {
     second = await takePort(excluded.concat(first.port));
   } catch (error) {
@@ -297,7 +300,8 @@ const lockStale = () => {
 };
 
 const acquireLock = () => {
-  for (let attempt = 0; attempt < 200; attempt++) {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  while (Date.now() < deadline) {
     try {
       fsSync.mkdirSync(LOCK);
       fsSync.writeFileSync(path.join(LOCK, 'pid'), `${process.pid}`);
@@ -458,7 +462,7 @@ const spawnServer = async (dataPath, environment, root) => {
     server.stdout.on('data', collect);
     server.stderr.on('data', collect);
     server.once('exit', () => resolve(false));
-    timer = setTimeout(() => resolve(false), 15000);
+    timer = setTimeout(() => resolve(false), SERVER_START_MS);
   });
   clearTimeout(timer);
   if (isStarted) return server;
@@ -757,6 +761,15 @@ const waitHref = async (browser, sessionId, part) => {
   throw new Error(`Did not open ${part}`);
 };
 
+const loadAs = async (browser, sessionId, nick, url = `${ORIGIN}/`) => {
+  const source = nickScript(nick);
+  const params = { source };
+  const add = 'Page.addScriptToEvaluateOnNewDocument';
+  await browser.request(add, params, sessionId);
+  await browser.request('Page.navigate', { url }, sessionId);
+  await waitHref(browser, sessionId, ORIGIN);
+};
+
 const openPage = async (browser) => {
   const target = { url: 'about:blank' };
   const { targetId } = await browser.request('Target.createTarget', target);
@@ -981,7 +994,7 @@ if (process.argv.includes(SERVE_FLAG)) {
     try {
       releaseClaim();
     } catch {
-      return;
+      return undefined;
     }
   });
 }
@@ -1099,6 +1112,7 @@ module.exports = {
   run,
   wait,
   nickScript,
+  loadAs,
   untilLoaded,
   waitHref,
   openPage,

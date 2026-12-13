@@ -87,7 +87,7 @@ const serveProtectedFile = async (
 ) => {
   const route = routeOf(url.pathname);
   if (route === null || service === null) return text(404, 'Not found');
-  let view = null;
+  let view;
   try {
     ({ view } = await service.describe(route.fileId));
   } catch {

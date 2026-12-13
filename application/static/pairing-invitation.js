@@ -30,7 +30,7 @@ const isSecretMethod = (method) => SECRET_METHODS.includes(method);
 const isOrigin = (text) => {
   const isText = typeof text === 'string';
   if (!isText || text.length === 0 || text.length > ORIGIN_MAX) return false;
-  let url = null;
+  let url;
   try {
     url = new URL(text);
   } catch {
@@ -169,7 +169,7 @@ const parseInvitationLink = (text, options = {}) => {
   const { origin, now } = options;
   const isText = typeof text === 'string';
   if (!isText || text.length > 640) fail('invite/size');
-  let url = null;
+  let url;
   try {
     url = new URL(text);
   } catch {

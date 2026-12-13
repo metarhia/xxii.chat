@@ -106,6 +106,90 @@ const switchOf = (id, name, checked) => {
   return input;
 };
 
+const revokedBox = () => {
+  const box = create('div', 'danger-zone devices-revoked');
+  box.dataset.part = 'revoked';
+  box.setAttribute('role', 'alert');
+  box.append(
+    create('strong', '', 'This device is no longer a member'),
+    create('p', '', REVOKED_TEXT),
+    button('Start over with a new identity', 'unlink'),
+  );
+  return box;
+};
+
+const conflictBox = ({ title, text }) => {
+  const box = create('div', 'danger-zone devices-conflict');
+  box.setAttribute('role', 'alert');
+  box.append(create('strong', '', title), create('p', '', text));
+  return box;
+};
+
+const accountGroup = (model) => {
+  const rows = [
+    row(
+      'Account fingerprint',
+      [model.fingerprint.join(' ')],
+      [button('Copy', 'copy', { text: model.userId })],
+    ),
+  ];
+  if (model.head?.length > 0) {
+    const text = model.head.join('').replaceAll(' ', '');
+    rows.push(
+      row(
+        'Membership fingerprint',
+        [model.head.join(' ')],
+        [button('Copy', 'copy', { text })],
+      ),
+    );
+  }
+  return group('Verify account', ...rows);
+};
+
+const incomingRow = (model) => {
+  const from = model.admin?.label ?? 'The managing device';
+  const text = `${from} offered to make this device the manager.`;
+  const box = row(
+    text,
+    [],
+    [
+      button('Accept', 'transfer-accept', {
+        transfer: model.transfer.incoming.transfer,
+      }),
+    ],
+  );
+  return box;
+};
+
+const leavesGroup = (model) => {
+  const rows = model.leaves.map((item) =>
+    row(
+      `${item.label || item.deviceId.slice(0, 8)} asked to leave`,
+      [`Signed request, ${stamp(item.time, 'time unknown')}`],
+      [
+        button('Revoke', 'revoke', { device: item.deviceId }),
+        button('Dismiss', 'leave-dismiss', { device: item.deviceId }),
+      ],
+    ),
+  );
+  return group('REQUESTS TO LEAVE', ...rows);
+};
+
+const unlinkNoteGroup = (model) =>
+  group('THIS DEVICE', row('Unlink this device', [model.unlinkNote]));
+
+const unlinkGroup = () => {
+  const unlink = button('Unlink this device', 'unlink');
+  return group(
+    'THIS DEVICE',
+    row(
+      'Unlink this device',
+      ['Stops using this account here; nothing is deleted anywhere'],
+      [unlink],
+    ),
+  );
+};
+
 class SettingsDevices extends globalThis.HTMLElement {
   #model = null;
   #events = [];
@@ -206,7 +290,7 @@ class SettingsDevices extends globalThis.HTMLElement {
     const nodes = [];
     if (this.#notice) nodes.push(this.#noticeBox());
     if (model?.status === 'revoked') {
-      nodes.push(this.#revoked());
+      nodes.push(revokedBox());
     } else if (model === null || model.status !== 'ready') {
       const code = model?.status ?? 'off';
       nodes.push(create('p', 'muted', unavailable[code] ?? unavailable.off));
@@ -222,18 +306,6 @@ class SettingsDevices extends globalThis.HTMLElement {
     }
   }
 
-  #revoked() {
-    const box = create('div', 'danger-zone devices-revoked');
-    box.dataset.part = 'revoked';
-    box.setAttribute('role', 'alert');
-    box.append(
-      create('strong', '', 'This device is no longer a member'),
-      create('p', '', REVOKED_TEXT),
-      button('Start over with a new identity', 'unlink'),
-    );
-    return box;
-  }
-
   #noticeBox() {
     const { text, kind } = this.#notice;
     const box = create('p', `devices-notice ${kind}`, text);
@@ -243,24 +315,17 @@ class SettingsDevices extends globalThis.HTMLElement {
 
   #sections(model) {
     const list = [];
-    if (model.conflict) list.push(this.#conflict(model.conflict));
+    if (model.conflict) list.push(conflictBox(model.conflict));
     list.push(this.#devices(model));
     if (this.#drafts.length > 0) list.push(this.#conflicts(model));
     list.push(this.#recovery(model));
-    list.push(this.#sync(model), this.#account(model));
+    list.push(this.#sync(model), accountGroup(model));
     if (this.#events.length > 0) list.push(this.#changes());
-    if (model.leaves.length > 0) list.push(this.#leaves(model));
+    if (model.leaves.length > 0) list.push(leavesGroup(model));
     if (model.quarantine.items.length > 0) list.push(this.#held(model));
-    if (model.can.unlink) list.push(this.#unlink());
-    if (model.unlinkNote !== '') list.push(this.#unlinkNote(model));
+    if (model.can.unlink) list.push(unlinkGroup());
+    if (model.unlinkNote !== '') list.push(unlinkNoteGroup(model));
     return list;
-  }
-
-  #conflict({ title, text }) {
-    const box = create('div', 'danger-zone devices-conflict');
-    box.setAttribute('role', 'alert');
-    box.append(create('strong', '', title), create('p', '', text));
-    return box;
   }
 
   #conflicts(model) {
@@ -292,32 +357,11 @@ class SettingsDevices extends globalThis.HTMLElement {
     return box;
   }
 
-  #account(model) {
-    const rows = [
-      row(
-        'Account fingerprint',
-        [model.fingerprint.join(' ')],
-        [button('Copy', 'copy', { text: model.userId })],
-      ),
-    ];
-    if (model.head?.length > 0) {
-      const text = model.head.join('').replaceAll(' ', '');
-      rows.push(
-        row(
-          'Membership fingerprint',
-          [model.head.join(' ')],
-          [button('Copy', 'copy', { text })],
-        ),
-      );
-    }
-    return group('Verify account', ...rows);
-  }
-
   #devices(model) {
     const rows = model.devices
       .filter((device) => !device.isThis)
       .map((device) => this.#device(device, model));
-    if (model.transfer?.incoming) rows.push(this.#incoming(model));
+    if (model.transfer?.incoming) rows.push(incomingRow(model));
     const box = create('div', 'settings-rows');
     if (rows.length === 0) {
       rows.push(
@@ -325,21 +369,6 @@ class SettingsDevices extends globalThis.HTMLElement {
       );
     }
     box.append(...rows);
-    return box;
-  }
-
-  #incoming(model) {
-    const from = model.admin?.label ?? 'The managing device';
-    const text = `${from} offered to make this device the manager.`;
-    const box = row(
-      text,
-      [],
-      [
-        button('Accept', 'transfer-accept', {
-          transfer: model.transfer.incoming.transfer,
-        }),
-      ],
-    );
     return box;
   }
 
@@ -680,36 +709,6 @@ class SettingsDevices extends globalThis.HTMLElement {
       ];
     });
     return group('HELD RECORDS', note, ...rows);
-  }
-
-  #leaves(model) {
-    const rows = model.leaves.map((item) =>
-      row(
-        `${item.label || item.deviceId.slice(0, 8)} asked to leave`,
-        [`Signed request, ${stamp(item.time, 'time unknown')}`],
-        [
-          button('Revoke', 'revoke', { device: item.deviceId }),
-          button('Dismiss', 'leave-dismiss', { device: item.deviceId }),
-        ],
-      ),
-    );
-    return group('REQUESTS TO LEAVE', ...rows);
-  }
-
-  #unlinkNote(model) {
-    return group('THIS DEVICE', row('Unlink this device', [model.unlinkNote]));
-  }
-
-  #unlink() {
-    const unlink = button('Unlink this device', 'unlink');
-    return group(
-      'THIS DEVICE',
-      row(
-        'Unlink this device',
-        ['Stops using this account here; nothing is deleted anywhere'],
-        [unlink],
-      ),
-    );
   }
 
   #click = ({ target }) => {

@@ -81,7 +81,7 @@ test('damaged recovery packages are rejected', async () => {
   for (const [code, input] of Object.entries(cases)) {
     assert.equal(await errorOf(recovery.importPackage(input)), code, code);
   }
-  const padding = text.slice(0, -1) + 'B';
+  const padding = `${text.slice(0, -1)}B`;
   const code = await errorOf(recovery.importPackage(padding));
   assert.ok(['package/padding', 'package/checksum'].includes(code));
   assert.equal(await errorOf(recovery.importPackage(7)), 'package/text');
@@ -540,7 +540,7 @@ test('archives are signed, bound to the user and well formed', async () => {
     change(record);
     return lib.canonical.canonicalText(record);
   };
-  const flipped = edit((r) => (r.ct = r.ct.slice(0, -2) + 'AA'));
+  const flipped = edit((r) => (r.ct = `${r.ct.slice(0, -2)}AA`));
   assert.equal(await errorOf(open(flipped)), 'archive/signature');
   const moved = edit((r) => (r.epoch += 1));
   assert.equal(await errorOf(open(moved)), 'archive/signature');

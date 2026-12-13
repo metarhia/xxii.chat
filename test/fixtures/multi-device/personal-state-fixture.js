@@ -180,11 +180,18 @@ const converge = async (devices, seed = 1) => {
       for (const b of devices) if (a !== b) deliver(a, b, seed + round);
     }
   }
-  await new Promise((resolve) => setImmediate(resolve));
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 };
 
-const settle = () => new Promise((resolve) => setImmediate(resolve));
+const settle = () =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 
 module.exports = {
   load,

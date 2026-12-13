@@ -76,12 +76,14 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       await run(`${settingOf('recordingQuality', '720p30')}
         app.openCapture(''); return true;`);
       assert.equal(
-        await run(`const screen = document.querySelector('${PANEL} xxii-call-view');
+        await run(`const screen =
+        document.querySelector('${PANEL} xxii-call-view');
       return app.capture.media.cameraOn === true &&
       app.capture.media.micOn === true &&
       app.capture.options.screenAudio === false &&
       screen.dataset.mode === 'capture' &&
-      document.querySelector('${SHARE}').getAttribute('aria-pressed') === 'false';`),
+      document.querySelector('${SHARE}')
+        .getAttribute('aria-pressed') === 'false';`),
         true,
       );
       await wait(picture(['camera']));
@@ -259,7 +261,8 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       const title = document.getElementById('panel-title');
       const record = root.querySelector('[data-action="record"]');
       const pause = root.querySelector('[data-action="record-pause"]');
-      const control = (name) => !!root.querySelector('[data-action="' + name + '"]');
+      const control = (name) =>
+        !!root.querySelector('[data-action="' + name + '"]');
       return {
         title: title.textContent,
         caption: title.classList.contains('caption'),

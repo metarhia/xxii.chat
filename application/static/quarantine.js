@@ -127,7 +127,7 @@ const createQuarantine = (options = {}) => {
   };
 
   const addText = async (item) => {
-    let parsed = null;
+    let parsed;
     try {
       parsed = readOperation(item.text);
     } catch {

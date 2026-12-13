@@ -6,21 +6,21 @@ const STATIC = build.STATIC;
 
 const load = async () => {
   const lib = await build.addStore(await build.load());
-  lib.keyring = await import(STATIC + 'keyring.js');
-  lib.envelopes = await import(STATIC + 'key-envelopes.js');
-  lib.scopes = await import(STATIC + 'scopes.js');
-  lib.ids = await import(STATIC + 'ids.js');
-  lib.operation = await import(STATIC + 'operation-auth.js');
-  lib.operations = await import(STATIC + 'protected-operation.js');
-  lib.log = await import(STATIC + 'protected-log.js');
-  lib.direct = await import(STATIC + 'direct-keys.js');
-  lib.outbox = await import(STATIC + 'outbox.js');
+  lib.keyring = await import(`${STATIC}keyring.js`);
+  lib.envelopes = await import(`${STATIC}key-envelopes.js`);
+  lib.scopes = await import(`${STATIC}scopes.js`);
+  lib.ids = await import(`${STATIC}ids.js`);
+  lib.operation = await import(`${STATIC}operation-auth.js`);
+  lib.operations = await import(`${STATIC}protected-operation.js`);
+  lib.log = await import(`${STATIC}protected-log.js`);
+  lib.direct = await import(`${STATIC}direct-keys.js`);
+  lib.outbox = await import(`${STATIC}outbox.js`);
   return lib;
 };
 
 const createUser = async (lib, tag) => {
-  const first = await build.deviceOf(lib, tag + '-a', tag + ' laptop');
-  const nonce = (await build.seedOf(lib, tag + '-nonce')).slice(0, 16);
+  const first = await build.deviceOf(lib, `${tag}-a`, `${tag} laptop`);
+  const nonce = (await build.seedOf(lib, `${tag}-nonce`)).slice(0, 16);
   const genesis = await lib.records.createGenesis({
     device: first.body,
     signPrivate: first.keys.signPrivate,
@@ -39,7 +39,7 @@ const createUser = async (lib, tag) => {
     return { state, admin: devices.get(state.admin) };
   };
   const admit = async (label, perms, history = 'full', kind = 'desktop') => {
-    const target = await build.deviceOf(lib, tag + '-' + label, label, kind);
+    const target = await build.deviceOf(lib, `${tag}-${label}`, label, kind);
     devices.set(target.deviceId, target);
     named[label] = target;
     const { state, admin } = await adminOf();

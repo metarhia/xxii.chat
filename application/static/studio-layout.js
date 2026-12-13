@@ -224,17 +224,17 @@ const tickerOffset = (elapsed, width, textWidth) => {
 };
 
 const shorten = (characters, fits) => {
-  while (characters.length && !fits(characters.join('') + '…')) {
+  while (characters.length && !fits(`${characters.join('')}…`)) {
     characters.pop();
   }
-  return fits('…') ? characters.join('') + '…' : '';
+  return fits('…') ? `${characters.join('')}…` : '';
 };
 
 const commentText = (value) => {
   const plain = trimmedOf(value).replace(/\r\n?/g, '\n');
   const characters = Array.from(plain);
   if (characters.length <= COMMENT_LIMIT) return plain;
-  return characters.slice(0, COMMENT_LIMIT - 1).join('') + '…';
+  return `${characters.slice(0, COMMENT_LIMIT - 1).join('')}…`;
 };
 
 const commentLines = (text, measure, width) => {
@@ -243,7 +243,7 @@ const commentLines = (text, measure, width) => {
   for (const paragraph of commentText(text).split('\n')) {
     let line = '';
     for (const word of paragraph.trim().split(/\s+/)) {
-      const combined = line ? line + ' ' + word : word;
+      const combined = line ? `${line} ${word}` : word;
       if (fits(combined)) {
         line = combined;
         continue;

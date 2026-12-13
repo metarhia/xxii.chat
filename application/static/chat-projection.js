@@ -1,8 +1,10 @@
-import { Emitter } from './metautil.js';
+import { Emitter, delay } from './metautil.js';
 import { EntityMap } from './entity-map.js';
 import { HOSTED_ENTITIES } from './hosted-service.js';
 const PAGE = 64;
 const QUEUE_LIMIT = 128;
+const LOAD_ATTEMPTS = 5;
+const LOAD_RETRY_MS = 200;
 
 const update = (items, rows, previous = rows) => {
   const deltas = [];
@@ -107,7 +109,7 @@ class ChatProjection extends Emitter {
     this.#api?.off('view', this.#view);
     this.#api = api;
     api.on('view', this.#view);
-    await this.#run(() => this.#load());
+    await this.#run(() => this.#loadFirst());
   }
 
   async *#pages() {
@@ -123,6 +125,18 @@ class ChatProjection extends Emitter {
         after = next ?? undefined;
       } while (after !== undefined);
     }
+  }
+
+  async #loadFirst() {
+    for (let attempt = 1; attempt < LOAD_ATTEMPTS; attempt++) {
+      try {
+        await this.#load();
+        return;
+      } catch {
+        await delay(LOAD_RETRY_MS * attempt);
+      }
+    }
+    await this.#load();
   }
 
   async #load() {

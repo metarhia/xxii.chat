@@ -39,7 +39,7 @@ const installation = async (t, browser, peer) => {
     await browser.request('Runtime.enable', {}, sessionId);
     await browser.request('Page.enable', {}, sessionId);
     const seed = `localStorage.setItem('xxii:peer', '${peer}');`;
-    const script = { source: seed + '\n' + source };
+    const script = { source: `${seed}\n${source}` };
     const add = 'Page.addScriptToEvaluateOnNewDocument';
     await browser.request(add, script, sessionId);
     await browser.request('Page.navigate', { url }, sessionId);

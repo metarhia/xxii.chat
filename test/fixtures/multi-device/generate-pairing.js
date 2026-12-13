@@ -16,7 +16,7 @@ const ephOf = async (lib, label) => {
 const runOf = async (lib, w, state, method) => {
   const { a, b } = w.devices;
   const { canonical } = lib;
-  const id = await build.idOf(lib, 'pair-invite-' + method);
+  const id = await build.idOf(lib, `pair-invite-${method}`);
   const secret = await build.seedOf(lib, 'pair-secret');
   const invite = lib.invite.createInvitation({
     method,
@@ -89,7 +89,7 @@ const vectors = async (lib) => {
 const main = async () => {
   const lib = await build.load();
   const file = path.join(__dirname, 'pairing.json');
-  fs.writeFileSync(file, JSON.stringify(await vectors(lib), null, 2) + '\n');
+  fs.writeFileSync(file, `${JSON.stringify(await vectors(lib), null, 2)}\n`);
 };
 
 if (require.main === module) {

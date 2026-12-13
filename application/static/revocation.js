@@ -28,7 +28,7 @@ const refusedBeforeParse = (error) => ({
 
 const classifyOperation = async (options) => {
   const { text } = options;
-  let parsed = null;
+  let parsed;
   try {
     parsed = readOperation(text);
   } catch (error) {

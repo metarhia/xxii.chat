@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const primitives = require('./fixtures/multi-device/primitives.json');
 const a1 = require('./fixtures/multi-device/hpke-rfc9180-a1.json');
 const dir = './fixtures/multi-device/';
-const suite256 = require(dir + 'hpke-x25519-sha256-aes256gcm.json');
+const suite256 = require(`${dir}hpke-x25519-sha256-aes256gcm.json`);
 
 const loadSuite = () => import('../application/static/suite.js');
 const loadHpke = () => import('../application/static/hpke.js');
@@ -59,9 +59,9 @@ test('X25519 matches RFC 7748 and rejects small-order points', async () => {
   const key = await suite.importPrivate('x25519', alice);
   const shared = await suite.deriveSecret(key, bytes(v.bobPublic));
   assert.equal(hex(shared), v.shared);
-  const small = [new Uint8Array(32), bytes('01' + '00'.repeat(31))];
-  small.push(bytes('ec' + 'ff'.repeat(30) + '7f'));
-  small.push(bytes('ed' + 'ff'.repeat(30) + 'ff'));
+  const small = [new Uint8Array(32), bytes(`01${'00'.repeat(31)}`)];
+  small.push(bytes(`ec${'ff'.repeat(30)}7f`));
+  small.push(bytes(`ed${'ff'.repeat(30)}ff`));
   for (const point of small) {
     assert.equal(suite.isSmallOrder(point), true);
     await assert.rejects(suite.deriveSecret(key, point), /small-order/);

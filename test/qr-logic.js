@@ -78,7 +78,7 @@ test('alignment pattern centers follow the standard table', async () => {
 
 test('the chosen mask has the lowest penalty and is reproducible', async () => {
   const { encodeQr, penaltyOf } = await load();
-  const text = 'xxii1:' + 'AbC-_09'.repeat(30);
+  const text = `xxii1:${'AbC-_09'.repeat(30)}`;
   const auto = encodeQr(text);
   assert.deepEqual(textOf(encodeQr(text)), textOf(auto));
   const best = penaltyOf(auto.rows);
@@ -184,7 +184,7 @@ test('SVG output has one path with quiet zone and no scripts', async () => {
 test('scan rotated images and correct damaged QR modules', async () => {
   const { encodeQr, decodeQr } = await load();
   const { scanQrImage } = await import('../application/static/qr-image.js');
-  const text = 'https://localhost/#pair=' + 'AbC-_123'.repeat(28);
+  const text = `https://localhost/#pair=${'AbC-_123'.repeat(28)}`;
   const { rows, size } = encodeQr(text);
   rows[size - 1][size - 1] ^= 1;
   rows[size - 6][size - 2] ^= 1;

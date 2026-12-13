@@ -8,7 +8,7 @@ const STATIC = '../application/static/';
 const OWNER = 'a'.repeat(64);
 const PEER = 'b'.repeat(64);
 const OTHER = 'c'.repeat(64);
-const SCOPE = 'personal:' + OWNER;
+const SCOPE = `personal:${OWNER}`;
 
 const setup = async (t, options = {}) => {
   const { scope = SCOPE, texts = ['one', 'two'], shared = 1 } = options;
@@ -110,7 +110,7 @@ test('peer inventory requires a verified link and scope', async (t) => {
   assert.deepEqual(await api.serveHave(own, { client }), { ids: [ids[0]] });
   for (const request of [
     { ...own, device: OTHER },
-    { ...own, scope: 'personal:' + OTHER },
+    { ...own, scope: `personal:${OTHER}` },
     { ...own, ids: [ids[0], ids[0]] },
   ]) {
     assert.deepEqual(await api.serveHave(request, { client }), { ids: [] });
@@ -128,7 +128,7 @@ test('inventory replies stay bound to their browser and peer', async (t) => {
   for (const [reply, context] of [
     [asked, { client: new EventEmitter() }],
     [{ ...asked, device: OTHER }, { client }],
-    [{ ...asked, scope: 'personal:' + OTHER }, { client }],
+    [{ ...asked, scope: `personal:${OTHER}` }, { client }],
     [{ ...asked, ids: ids.slice(1) }, { client }],
   ]) {
     assert.equal(await api.replyHave(reply, context), false);
@@ -186,7 +186,7 @@ test('closing the peer service refuses new calls and settles', async (t) => {
 
 test('one browser bridge cannot relay another link’s grant', async (t) => {
   const { createPeerTransferLink } = await import(
-    STATIC + 'peer-transfer-link.js'
+    `${STATIC}peer-transfer-link.js`
   );
   const released = [];
   const worker = {

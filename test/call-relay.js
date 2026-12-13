@@ -140,7 +140,7 @@ const openBlockedPair = async (relay, first, second, relayFirst) => {
 };
 
 const checkVideo = (other, slot) => `
-  const source = document.querySelector(${quote(tile(other, slot) + ' video')});
+  const source = document.querySelector(${quote(`${tile(other, slot)} video`)});
   return source?.videoWidth > 0 && source.videoHeight > 0 &&
     source.videoWidth <= 640 && source.videoHeight <= 360;
 `;
@@ -150,7 +150,7 @@ const checkFlow = async (page, other, relay) => {
   await page.wait(chip(other, relay));
   await page.wait(checkVideo(other, CAMERA));
   const result = await page.run(`
-    const video = document.querySelector(${quote(tile(other) + ' video')});
+    const video = document.querySelector(${quote(`${tile(other)} video`)});
     const picture = new Promise((resolve) => {
       const timer = setTimeout(() => resolve(0), 5000);
       let frames = 0;
@@ -218,7 +218,7 @@ const sendersClear = (a, b) => `
 
 const noChip = (page, other) =>
   page.wait(`
-  const chip = document.querySelector(${quote(tile(other) + ' .call-name')});
+  const chip = document.querySelector(${quote(`${tile(other)} .call-name`)});
   return chip && !chip.textContent.includes('via ');
 `);
 
@@ -345,8 +345,8 @@ test(
     );
     await c.run('app.callStage.toggleStats();');
     await c.wait(`return document.querySelector(
-      ${quote(tile(c) + ' .tile-stats')}).textContent.includes(
-        ${quote('relaying for ' + a.nick + ' and ' + b.nick)});`);
+      ${quote(`${tile(c)} .tile-stats`)}).textContent.includes(
+        ${quote(`relaying for @${a.nick} and @${b.nick}`)});`);
     await a.wait(`
       const sender = app.callSession.sender(${quote(c.endpoint)}, 'camera');
       return sender?.getParameters().encodings[0].active === true;
@@ -379,7 +379,7 @@ test(
       return sender?.getParameters().encodings[0].active === false;
     `);
     await c.wait(`
-      const stats = document.querySelector(${quote(tile(c) + ' .tile-stats')});
+      const stats = document.querySelector(${quote(`${tile(c)} .tile-stats`)});
       const released = !app.callSession.forwarding;
       return released && !stats.textContent.includes('relaying') &&
         [...window.relayElements].every((audio) =>

@@ -244,7 +244,7 @@ const createKnownSignaling = (options) => {
     if (method === 'start') {
       if (
         args?.chat !== chat ||
-        !args.endpoint?.startsWith(session.local + ':')
+        !args.endpoint?.startsWith(`${session.local}:`)
       ) {
         throw new Error('Invalid private call endpoint');
       }

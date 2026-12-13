@@ -235,7 +235,7 @@ const createDevicesController = (options) => {
       );
     },
     'held-reapply': async ({ id, scope }) => {
-      let found = null;
+      let found;
       try {
         found = await api.devices.heldInspect({ id, scope });
         if (found.ok === false) throw Object.assign(new Error(), found);

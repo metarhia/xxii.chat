@@ -44,8 +44,8 @@ test('inclusion proofs verify for every leaf and nothing else', async () => {
     for (let i = 0; i < size; i++) {
       entries.push({
         deviceId: ctx.alice.devices.b.deviceId,
-        opId: await kit.idOf(lib, 'leaf-' + i),
-        digest: lib.canonical.hex(await kit.seedOf(lib, 'digest-' + i)),
+        opId: await kit.idOf(lib, `leaf-${i}`),
+        digest: lib.canonical.hex(await kit.seedOf(lib, `digest-${i}`)),
       });
     }
     const shuffled = entries.toReversed();
@@ -171,7 +171,7 @@ test('the index keeps only verified checkpoints of the chain', async () => {
   assert.equal(index.get(first.event.eventId).count, 0);
   assert.equal(index.get(wide.event.eventId).count, 1);
   assert.equal(index.list(ctx.scope).length, 2);
-  assert.equal(index.list('personal:' + 'e'.repeat(64)).length, 0);
+  assert.equal(index.list(`personal:${'e'.repeat(64)}`).length, 0);
   const shortStore = await kit.storeAt(lib, alice, 2);
   const early = await kit.indexOf(lib, alice, shortStore);
   assert.equal(early.size(), 0);

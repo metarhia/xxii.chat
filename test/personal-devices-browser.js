@@ -95,7 +95,10 @@ const installation = async (t, browser) => {
   return { open: async (url) => make(await open(url)), probe };
 };
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const delay = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 const goOffline = async (browser, installed, side) => {
   await side.run(`const found =

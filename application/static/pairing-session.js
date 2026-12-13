@@ -211,7 +211,7 @@ const createAdminSession = async (options) => {
   const isResume = completion !== null;
   const mode = modeOf(invite.method, isResume);
   const known = new Set();
-  let place = { user: '', head: '', gen: 0, seq: 0 };
+  let place;
   if (isResume) {
     const { v, id, user, deviceId, head, gen, seq } = completion;
     const isSame = v === VERSION && id === invite.id && user === invite.user;

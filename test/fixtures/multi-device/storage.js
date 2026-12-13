@@ -3,7 +3,7 @@
 const STATIC = '../../../application/static/';
 
 const openProductStorage = async (extra = {}) => {
-  const { productSchema } = await import(STATIC + 'storage-schema.js');
+  const { productSchema } = await import(`${STATIC}storage-schema.js`);
   const { open } = await import(`${STATIC}globalstorage.js`);
   const entities = { ...productSchema.entities, ...extra };
   const storage = await open({ memory: true, schema: { entities } });
@@ -12,7 +12,7 @@ const openProductStorage = async (extra = {}) => {
 };
 
 const seedProduct = async (storage, entity, target, scope, value) => {
-  const { productId, productData } = await import(STATIC + 'storage-schema.js');
+  const { productId, productData } = await import(`${STATIC}storage-schema.js`);
   const id = productId(entity, scope, target);
   return storage.set(id, productData(entity, target, value), { entity, scope });
 };

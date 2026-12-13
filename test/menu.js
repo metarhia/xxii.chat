@@ -6,7 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer, READY } = harness;
+const { MEDIA_FLAGS, launch, startCallServer, READY } = harness;
 
 const DESKTOP = { width: 1000, height: 700, mobile: false };
 const PHONE = { width: 390, height: 844, mobile: true };
@@ -142,7 +142,7 @@ const letterKey = (character) => {
   return { key: character, code, vk: upper.charCodeAt(0), text: character };
 };
 
-const openPage = async (t, browser, viewport = DESKTOP) => {
+const openPage = async (t, browser, viewport = DESKTOP, nick = 'alex') => {
   const created = await browser.request('Target.createBrowserContext');
   const { browserContextId } = created;
   t.after(() =>
@@ -150,7 +150,7 @@ const openPage = async (t, browser, viewport = DESKTOP) => {
       .request('Target.disposeBrowserContext', { browserContextId })
       .catch(() => undefined),
   );
-  const target = { url: `${ORIGIN}/`, browserContextId };
+  const target = { url: 'about:blank', browserContextId };
   const { targetId } = await browser.request('Target.createTarget', target);
   const attach = { targetId, flatten: true };
   const { sessionId } = await browser.request('Target.attachToTarget', attach);
@@ -158,6 +158,7 @@ const openPage = async (t, browser, viewport = DESKTOP) => {
     browser.request(method, params, sessionId);
   await send('Runtime.enable');
   await send('Page.enable');
+  await harness.loadAs(browser, sessionId, nick);
   await send('Page.bringToFront');
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const run = (body) => harness.run(browser, sessionId, body);
@@ -902,12 +903,6 @@ test('The roster menu', { timeout: 180000 }, async (t) => {
   const browser = await launch(t, MEDIA_FLAGS);
   const page = await openPage(t, browser);
   const { run, wait } = page;
-  await run(
-    `const input = document.querySelector('#username-input');
-      input.value = 'alex';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;`,
-  );
   await run(
     `app.selectChat('general');
     await app.startCall('general');

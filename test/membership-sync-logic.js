@@ -58,8 +58,8 @@ test('a long history is fetched in pages', async () => {
   const lib = await load();
   const alice = await build.createUser(lib, 'ms-long');
   for (let i = 0; i < 36; i++) {
-    await alice.admit('d' + i, ['store-ciphertext'], 'none', 'server');
-    if (i % 3 === 2) await alice.revoke('d' + (i - 1));
+    await alice.admit(`d${i}`, ['store-ciphertext'], 'none', 'server');
+    if (i % 3 === 2) await alice.revoke(`d${i - 1}`);
   }
   const length = await lengthOf(alice);
   assert.ok(length > 40);

@@ -256,7 +256,7 @@ const createDirectSession = async (options) => {
     for (const authority of authorities.values()) {
       const refreshed = await authority.refresh();
       const added = await authority.addSets(sets);
-      changed = changed || refreshed || added > 0;
+      changed ||= refreshed || added > 0;
     }
     return changed;
   };

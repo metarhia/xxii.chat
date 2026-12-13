@@ -21,7 +21,7 @@ const isBlockedLiteral = (url) => {
 
 const targetOf = (text, options) => {
   if (!isText(text) || text.length > URL_LENGTH) return null;
-  let url = null;
+  let url;
   try {
     url = new URL(text);
   } catch {

@@ -124,13 +124,20 @@ const setup = async (t, settings = {}) => {
   return { ...page, openPerson };
 };
 
-const ACCEPT_CONFIRM =
-  `document.querySelector('xxii-confirm .confirm-action')?.click();`;
+const CONFIRM_ACTION = 'xxii-confirm .confirm-action';
 
-const click = (page, selector) => {
-  const accept = selector === RECORD ? ACCEPT_CONFIRM : '';
-  return page.inspect(`document.querySelector(${quote(selector)}).click();
-    ${accept}`);
+const CONFIRM_SHOWN = `const action =
+    document.querySelector('${CONFIRM_ACTION}');
+  if (!action) return false;
+  action.click();
+  return true;`;
+
+const click = async (page, selector) => {
+  const active = 'return app.callStage?.recording?.isActive === true;';
+  const recording = await page.run(active);
+  const stopping = selector === RECORD && recording;
+  await page.inspect(`document.querySelector(${quote(selector)}).click();`);
+  if (stopping) await page.wait(CONFIRM_SHOWN);
 };
 
 const change = (page, selector, value) =>
@@ -563,8 +570,9 @@ test(
     const cut = frames.find(isSecond);
     const lastWarm = frames.findLast(isFirst);
     t.diagnostic(
-      `playback ${quote({ ...playbackInfo, cut, lastWarm })} ` +
-        quote(frames.slice(0, 4)),
+      `playback ${quote({ ...playbackInfo, cut, lastWarm })} ${quote(
+        frames.slice(0, 4),
+      )}`,
     );
     assert.equal(playbackInfo.sampleError, null);
     assert.ok(frames.length >= 90, `only ${frames.length} frames`);
@@ -873,7 +881,7 @@ const captureClip = `
   const chunks = [];
   recorder.ondataavailable = ({ data }) => chunks.push(data);
   const complete = new Promise((resolve) => { recorder.onstop = resolve; });
-  recorder.start();
+  recorder.start(250);
   const started = performance.now();
   let index = 0;
   const timer = setInterval(() => frame(index++), 50);
@@ -1010,9 +1018,8 @@ test(
     const endpoint = await guest.run('return app.callStage.session.endpoint;');
     await host.wait(titleIs(endpoint, 'Producer'));
     const comment =
-      '<b>A plain comment</b> with **bold**\nSecond line\nThird line\n' +
-      'Fourth\n' +
-      'A sentence beyond the limit. '.repeat(14);
+      `<b>A plain comment</b> with **bold**\nSecond line\nThird line\n` +
+      `Fourth\n${'A sentence beyond the limit. '.repeat(14)}`;
     const id = await guest.run(`return app.writeMessage('general',
     ${quote(comment)}, '', []);`);
     assert.equal(await guest.run(menuOf(id)), '');
@@ -1169,7 +1176,7 @@ test(
     await host.wait(`return document.querySelector('${action('play-tile')}');`);
     const asset = await host.run(`return document.querySelector(
     '${action('play-tile')}').dataset.id;`);
-    const clipId = 'clip/' + asset;
+    const clipId = `clip/${asset}`;
     await host.run(mediaProbe);
     await click(host, action('play-tile', asset));
     await host.wait(`const clip = app.callStage.studio.clip;
@@ -1263,8 +1270,8 @@ test(
         return false;
       }
       button.click();
-      document.querySelector('xxii-confirm .confirm-action')?.click();
       return true;`);
+    await host.wait(CONFIRM_SHOWN);
     await host
       .wait('return !app.callStage.recording.isActive;')
       .catch(diagnoseRestart);

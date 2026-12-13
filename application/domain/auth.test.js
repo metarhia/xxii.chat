@@ -57,7 +57,10 @@
       };
     };
 
-    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const wait = (ms) =>
+      new Promise((resolve) => {
+        setTimeout(resolve, ms);
+      });
 
     const challenge = (client, extra = {}) =>
       domain.auth.challenge(client, {

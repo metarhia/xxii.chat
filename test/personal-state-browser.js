@@ -79,7 +79,7 @@ test(
       const sides = await Promise.allSettled(
         [admin, joiner].map((side) => side.run(meshState)),
       );
-      error.message += '\nLinked installations: ' + JSON.stringify(sides);
+      error.message += `\nLinked installations: ${JSON.stringify(sides)}`;
       throw error;
     }
     for (const side of [admin, joiner]) {
@@ -290,7 +290,7 @@ test(
         joiner.run(`return app.api.link.mergeStatus();`),
       ];
       const results = await Promise.allSettled(checks);
-      error.message += '\nMerge state: ' + JSON.stringify(results);
+      error.message += `\nMerge state: ${JSON.stringify(results)}`;
       throw error;
     }
     for (const side of [admin, joiner]) {

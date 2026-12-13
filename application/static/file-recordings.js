@@ -15,11 +15,11 @@ const CONSENT = 'recording-publisher';
 const MAX_NAME = 160;
 const SYNCED = ['recording', 'video'];
 
-const scopeOf = ({ userId }) => 'local:recording-publication:' + userId;
-const consentId = ({ userId }) => CONSENT + ':' + userId;
+const scopeOf = ({ userId }) => `local:recording-publication:${userId}`;
+const consentId = ({ userId }) => `${CONSENT}:${userId}`;
 const keyOf = async (own, recording) => {
   const digest = await sha256Hex(utf8(JSON.stringify([own.userId, recording])));
-  return ENTITY + ':' + digest;
+  return `${ENTITY}:${digest}`;
 };
 
 const kindOf = (id) => (id.startsWith(EDIT_PREFIX) ? 'video' : 'recording');

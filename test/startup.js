@@ -336,7 +336,7 @@ test(
           worker,
           first,
           (url, text) =>
-            url === '/default.css' ? text + '\n/* next deployment */' : text,
+            url === '/default.css' ? `${text}\n/* next deployment */` : text,
         );
         await assert.rejects(run(session, 'return app.checkUpdate(true);'));
         assert.deepEqual(await releaseOf(session), opening);
@@ -445,6 +445,7 @@ test(
           },
         );
         try {
+          await harness.wait(browser, updated, 'return Boolean(app.api);');
           await run(updated, 'app.checkUpdate(true).catch(() => {});');
           await started.promise;
           const names = await run(updated, 'return caches.keys();');
@@ -479,6 +480,52 @@ test(
         }
       },
     );
+  },
+);
+
+test(
+  'a check asked while another runs reads the release manifest anew',
+  { timeout: 120000 },
+  async (t) => {
+    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-check-'));
+    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
+    const server = await startServer(dataPath);
+    t.after(() => stopServer(server));
+    const browser = await launch(t);
+    const page = await openPage(browser);
+    await harness.wait(browser, page, harness.READY);
+    const run = (body) => harness.run(browser, page, body);
+    await run('app.callOpening = true; await app.api.cache.check();');
+    const worker = await attachWorker(browser);
+    const root = path.join(__dirname, '../application/static');
+    const published = await fs.readFile(path.join(root, RELEASE_URL), 'utf8');
+    const current = JSON.parse(published).id;
+    const paused = Promise.withResolvers();
+    const held = Promise.withResolvers();
+    let releases = 0;
+    const id = await harness.mockRelease(
+      browser,
+      worker,
+      '9.9.9',
+      async (url, source) => {
+        if (url === RELEASE_URL && ++releases === 1) {
+          paused.resolve();
+          await held.promise;
+          return published;
+        }
+        return source;
+      },
+    );
+    await run('globalThis.firstCheck = app.api.cache.check();');
+    await paused.promise;
+    await run(`globalThis.secondCheck = app.api.cache.check();
+      await app.api.cache.current();`);
+    held.resolve();
+    const ids = await run(`const checks = [firstCheck, secondCheck];
+      return (await Promise.all(checks)).map((release) => release.id);`);
+    assert.notEqual(current, id);
+    assert.deepEqual(ids, [current, id]);
+    assert.equal(releases, 2);
   },
 );
 
@@ -590,7 +637,9 @@ test(
           .evaluate(page.sessionId, expression)
           .catch(() => false);
         if (value) return value;
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await new Promise((resolve) => {
+          setTimeout(resolve, 100);
+        });
       }
       const pageText = await browser
         .evaluate(
@@ -648,13 +697,15 @@ test(
     const failedAt = Date.now() + 45000;
     let failed = null;
     while (Date.now() < failedAt) {
-      if (seen.includes('fail:' + RELEASE_URL)) {
+      if (seen.includes(`fail:${RELEASE_URL}`)) {
         failed = await page.evaluate(releaseState).catch(() => null);
         const kept = failed?.legacy && !failed.release && !failed.waiting;
         if (kept) break;
       }
       failed = null;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
     }
     assert.equal(failed?.legacy, true);
     assert.equal(failed?.release, false);

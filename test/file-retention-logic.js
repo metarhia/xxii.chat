@@ -8,11 +8,11 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = 400 * DAY;
 
 const load = async () => ({
-  retention: await import(STATIC + 'file-retention.js'),
-  manifests: await import(STATIC + 'file-manifest.js'),
-  keyring: await import(STATIC + 'keyring.js'),
-  scopes: await import(STATIC + 'scopes.js'),
-  chunks: await import(STATIC + 'file-chunks.js'),
+  retention: await import(`${STATIC}file-retention.js`),
+  manifests: await import(`${STATIC}file-manifest.js`),
+  keyring: await import(`${STATIC}keyring.js`),
+  scopes: await import(`${STATIC}scopes.js`),
+  chunks: await import(`${STATIC}file-chunks.js`),
 });
 
 const id = (name) => name.padEnd(64, '0');

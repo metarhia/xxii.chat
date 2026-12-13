@@ -194,13 +194,11 @@ const createPairingService = (options) => {
       completion,
     };
     await journal.put({ ...base, state: 'prepared' });
-    let added = null;
-    try {
-      added = await store.submit(admission.text, { local: true });
-    } catch (error) {
+    const submitted = store.submit(admission.text, { local: true });
+    const added = await submitted.catch(async (error) => {
       await journal.drop('admin', target.id);
       throw error;
-    }
+    });
     const isKept = ['accepted', 'duplicate'].includes(added.status);
     if (!isKept) {
       await journal.drop('admin', target.id);

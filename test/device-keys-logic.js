@@ -17,7 +17,7 @@ test('restricted keys import the device fixture', async () => {
   ]) {
     const raw = unb64u(saved[name].pub);
     const privateKey = unb64u(saved[name].pkcs8);
-    const pair = await db.keys.import('fixture-' + name, purpose, {
+    const pair = await db.keys.import(`fixture-${name}`, purpose, {
       publicKey: raw,
       privateKey,
     });

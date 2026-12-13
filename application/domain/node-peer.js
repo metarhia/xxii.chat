@@ -650,7 +650,7 @@ const sameScopes = (left, right) =>
         const requestedAt = Date.now();
         const grant = await api.admit({
           origin,
-          authorization: 'Bearer ' + token,
+          authorization: `Bearer ${token}`,
           scopes: [...requested].sort(),
         });
         signal.throwIfAborted();

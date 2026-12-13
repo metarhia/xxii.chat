@@ -8,13 +8,13 @@ const { openProductStorage } = require('./fixtures/multi-device/storage.js');
 const STATIC = '../application/static/';
 const USER = 'a'.repeat(64);
 const OTHER = 'b'.repeat(64);
-const SCOPE = 'personal:' + USER;
+const SCOPE = `personal:${USER}`;
 
 const setup = async (t) => {
   const { createProtectedFileManifests } = await import(
-    STATIC + 'protected-file-manifests.js'
+    `${STATIC}protected-file-manifests.js`
   );
-  const { blobIdOf } = await import(STATIC + 'file-manifest.js');
+  const { blobIdOf } = await import(`${STATIC}file-manifest.js`);
   const storage = await openProductStorage();
   t.after(() => storage.close());
   const open = async (userId = USER, scope = SCOPE) => {
@@ -41,7 +41,7 @@ test('manifests are verified within their account scope', async (t) => {
     code: 'file/blob-id',
   });
   assert.throws(() => store.put('nope', one.bytes), { code: 'file/blob-id' });
-  const foreign = await open(OTHER, 'personal:' + OTHER);
+  const foreign = await open(OTHER, `personal:${OTHER}`);
   assert.equal(foreign.has(one.id), false);
   assert.equal(await foreign.read(one.id), null);
   assert.equal(store.count(), 1);

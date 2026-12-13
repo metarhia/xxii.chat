@@ -168,7 +168,7 @@ test('tampered, replayed and cross-scope operations are refused', async () => {
   const { alice, lib } = ctx;
   const sealed = await seal(ctx, 'a', 'payload');
   const codeOf = async (input) => (await open(ctx, 'b', input)).code;
-  const flipped = edit(ctx, sealed, (r) => (r.ct = r.ct.slice(0, -2) + 'AA'));
+  const flipped = edit(ctx, sealed, (r) => (r.ct = `${r.ct.slice(0, -2)}AA`));
   assert.equal(await codeOf(flipped), 'op/signature');
   for (const change of [
     (r) => (r.opId = 'A'.repeat(22)),
@@ -188,7 +188,7 @@ test('tampered, replayed and cross-scope operations are refused', async () => {
   const other = edit(
     ctx,
     sealed,
-    (r) => (r.scope = 'personal:' + 'f'.repeat(64)),
+    (r) => (r.scope = `personal:${'f'.repeat(64)}`),
   );
   assert.equal(await codeOf(other), 'op/scope');
   const record = JSON.parse(sealed.text);

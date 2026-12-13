@@ -255,7 +255,7 @@ const openKeyArchive = async (text, encKeys, state) => {
     epoch: record.epoch,
   };
   const info = archiveInfo(record.userId);
-  let plain = null;
+  let plain;
   try {
     plain = await openBase(
       unb64u(record.enc, 32),

@@ -44,7 +44,10 @@ const file = (checksum) => ({ checksum });
 test('a stale load keeps the newer request', async () => {
   const resolvers = [];
   const cache = cacheOf({
-    load: () => new Promise((resolve) => resolvers.push(resolve)),
+    load: () =>
+      new Promise((resolve) => {
+        resolvers.push(resolve);
+      }),
   });
   const image = file('race');
   const first = cache.request(image);
@@ -64,7 +67,10 @@ test('a stale load keeps the newer request', async () => {
 test('reset while loading discards the late blob', async () => {
   let resolve;
   const cache = cacheOf({
-    load: () => new Promise((done) => (resolve = done)),
+    load: () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
   });
   const task = cache.request(file('stale'));
   cache.drop();
@@ -81,7 +87,9 @@ test('reuses an in-flight load and the cached url', async () => {
   const cache = cacheOf({
     load: () => {
       calls++;
-      return new Promise((done) => (resolve = done));
+      return new Promise((done) => {
+        resolve = done;
+      });
     },
   });
   const image = file('once');
@@ -114,13 +122,17 @@ test('retries a preview only while it is displayed', async (t) => {
   const image = file('light');
   assert.equal(await cache.request(image), '');
   mock.timers.tick(2000);
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
   assert.equal(calls, 1);
   shown.add('light');
   assert.equal(await cache.request(image), '');
   assert.equal(calls, 2);
   mock.timers.tick(2000);
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
   const url = cache.urls.get('light');
   assert.equal(calls, 3);
   assert.equal(typeof url, 'string');

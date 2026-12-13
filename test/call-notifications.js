@@ -75,7 +75,9 @@ for (const failure of ['throw', 'reject']) {
     const { requestCallNotifications } = await load();
     assert.doesNotThrow(requestCallNotifications);
     assert.doesNotThrow(requestCallNotifications);
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     assert.equal(count, 1);
   });
 }
@@ -190,7 +192,9 @@ for (const failPage of [false, true]) {
     ring.nick = 'Ada';
     ring.alert();
     for (let i = 0; i < 10 && shown.length < 2; i++) {
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
     }
     assert.equal(shown.length, 2);
     for (const note of shown) {

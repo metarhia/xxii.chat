@@ -12,12 +12,11 @@ const ORIGIN = 'https://chat.example';
 const supported = async () => ({ supported: true, suite: 'x', missing: [] });
 
 const load = async () => ({
-  service: await import(STATIC + 'identity.js'),
-  upstream: await import(STATIC + 'upstream-auth.js'),
-  auth: await import(STATIC + 'auth.js'),
-  cache: await import(STATIC + 'membership-cache.js'),
-  store: await import(STATIC + 'membership-store.js'),
-  ids: await import(STATIC + 'ids.js'),
+  service: await import(`${STATIC}identity.js`),
+  upstream: await import(`${STATIC}upstream-auth.js`),
+  auth: await import(`${STATIC}auth.js`),
+  cache: await import(`${STATIC}membership-cache.js`),
+  store: await import(`${STATIC}membership-store.js`),
 });
 
 const serviceOf = async (lib) => {
@@ -317,7 +316,7 @@ test('a worker whose identity is not ready cannot answer', async () => {
 
 test('node trust rejects replay and non-admin replacement', async (t) => {
   const { generateKeys, exportKey, sign } = require('globalstorage');
-  const { verifyNodeIdentity } = await import(STATIC + 'node-trust.js');
+  const { verifyNodeIdentity } = await import(`${STATIC}node-trust.js`);
   const { storage } = await identityEnvironment();
   t.after(() => storage.close());
   const principal = { userId: 'user', deviceId: 'phone', sessionId: 'first' };

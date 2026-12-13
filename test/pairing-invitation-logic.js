@@ -100,7 +100,7 @@ test('Only secure origins are accepted', async () => {
     'invite/origin',
   );
   assert.equal(
-    codeOf(() => make({ origin: ORIGIN + '/x' })),
+    codeOf(() => make({ origin: `${ORIGIN}/x` })),
     'invite/origin',
   );
   assert.equal(

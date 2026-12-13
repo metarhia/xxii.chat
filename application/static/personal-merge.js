@@ -320,7 +320,7 @@ const viewDrafts = (items = []) => {
 const draftOps = (action, value, ctx) => {
   const { type, key } = action;
   const { device, now } = ctx;
-  let fields = null;
+  let fields;
   if (type === 'edit') fields = editDraft(value, device, action.input, now);
   else if (type === 'clear') fields = clearDraft(value, device, now);
   else fields = resolveWith(value, device, action.input, now);

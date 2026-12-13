@@ -200,7 +200,7 @@ const coverageOf = async (snapshot, fetched) => {
   const bad = [];
   for (const text of fetched) {
     let key = 'unreadable';
-    let digest = null;
+    let digest;
     try {
       const { header } = readOperation(text);
       key = `${header.deviceId}/${header.opId}`;

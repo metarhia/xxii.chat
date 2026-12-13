@@ -72,7 +72,7 @@ const build = async () => {
 const write = async () => {
   const file = path.join(__dirname, 'checkpoint.json');
   const data = await build();
-  fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+  fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
 };
 
 if (require.main === module) write();
