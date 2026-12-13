@@ -493,7 +493,7 @@ const localApproval = (record) =>
     const hosting = domain.hosting;
     const { permissions, hostedSync } = db.globalstorage;
     const { hostedRules } = hostedSync;
-    const rules = hostedRules(scopes, ['read', 'sync']);
+    const rules = hostedRules(scopes, ['read']);
     const checkpoint = domain['node-peer'].current(client)?.checkpoint;
     if (checkpoint) {
       rules.push({
@@ -501,13 +501,10 @@ const localApproval = (record) =>
         scope: 'audit',
         read: true,
         write: true,
-        sync: true,
       });
     }
     if (writable.length) {
-      rules.push(
-        ...hostedRules(writable, ['write', 'delete', 'sync'], { userId }),
-      );
+      rules.push(...hostedRules(writable, ['write', 'delete'], { userId }));
     }
     const files = await domain.files.storageGrants(client, scopes, writable);
     rules.push(...files.rules);
@@ -524,7 +521,7 @@ const localApproval = (record) =>
       return { token: prior.token, policyId };
     }
     if (prior) permissions.revoke(prior.token);
-    if (!rules.length) rules.push({ sync: false });
+    if (!rules.length) rules.push({ read: false, write: false, delete: false });
     const filter = (meta, data) => hosting.validateRecord(meta, data);
     const validate = (meta, data, previous) =>
       hosting.validateWrite(meta, data, previous);
@@ -548,12 +545,10 @@ const localApproval = (record) =>
   },
 
   async validateRecord(meta, data) {
-    if (!data || typeof data.externalId !== 'string') return false;
-    const { productId, productRecord, chat, hostedSync } = db.globalstorage;
-    const { entity, scope } = meta;
-    const uuid = await productId(entity, scope, data.externalId);
-    if (uuid !== meta.id) return false;
+    const { productRecord, chat, hostedSync } = db.globalstorage;
     const record = productRecord({ ...meta, data });
+    if (!record || data.externalId !== record.id) return false;
+    const { entity, scope } = meta;
     const { id, data: material } = record;
     const target = parse(scope);
     if (!target) return false;

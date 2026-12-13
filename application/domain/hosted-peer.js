@@ -21,7 +21,10 @@ const currentAuth = (before, after) =>
   after.head === before.head;
 
 const validReference = (value) =>
-  typeof value === 'string' && value.length > 0 && value.length <= 128;
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= 128 &&
+  value.isWellFormed();
 
 const attachmentOf = async (item, scope, clients) => {
   const { id, revision, checksum, size, parent, parentRevision } = item ?? {};

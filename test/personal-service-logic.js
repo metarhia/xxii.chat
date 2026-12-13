@@ -134,7 +134,7 @@ test('the next commit retries a failed journal write', async () => {
     if (
       armed &&
       options.entity === 'scope-state' &&
-      data.externalId === 'journal'
+      id.endsWith(',"journal"]')
     ) {
       armed = false;
       throw new Error('crash');
@@ -174,7 +174,7 @@ test('pending local operations restore a lost projection', async () => {
     userId,
     scope,
   );
-  const id = await productId('note', namespace, 'n1');
+  const id = productId('note', namespace, 'n1');
   await storage.evict(id, { entity: 'note', scope: namespace });
   await createScopeState(storage, userId).drop('log');
   const second = await boot(ctx.a);
@@ -324,7 +324,7 @@ test('a query pages through a category with a cursor', async () => {
     after = page.next;
   }
   assert.equal(pages, 3);
-  assert.deepEqual(seen, ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6']);
+  assert.deepEqual(seen.sort(), ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6']);
   const bad = b.running.api.query({ entity: 'note', after: 1 });
   assert.equal(await codeOf(bad), 'personal/cursor');
   const all = await b.running.api.query({ entity: 'note', limit: 100 });

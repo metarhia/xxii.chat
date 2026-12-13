@@ -17,8 +17,8 @@ const deny = (code, reason, cause) => {
 };
 
 const saveInstallation = async (store, data, revision) => {
-  const id = await installationId();
-  const result = await store.set(id, productData(OWNER, data), {
+  const id = installationId();
+  const result = await store.set(id, productData(ENTITY, OWNER, data), {
     entity: ENTITY,
     scope: SCOPE,
     revision,
@@ -82,7 +82,7 @@ const deviceKeys = async (store, state) => {
 
 const openLocked = async (env, makeGenesis, reset) => {
   const { storage } = env;
-  const id = await installationId();
+  const id = installationId();
   const previous = await storage.readRecord(id);
   let state = previous?.data;
   let revision = previous?.revision ?? null;
@@ -195,7 +195,7 @@ const resetIdentity = (env, make) => withInstallation(env, make, true);
 
 const saveEnrollment = (env, fields) =>
   env.locks.request(IDENTITY_LOCK, async () => {
-    const found = await env.storage.readRecord(await installationId());
+    const found = await env.storage.readRecord(installationId());
     if (found?.data.phase !== 'ready') deny('identity/lost', 'installation');
     const { data, revision } = found;
     const current =

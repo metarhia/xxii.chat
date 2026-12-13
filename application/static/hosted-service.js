@@ -3,6 +3,7 @@ import { sha256Hex } from './hash.js';
 import { isDeviceId, isUserId } from './ids.js';
 import { findProductRecord, productData, productId } from './storage-schema.js';
 import { queueLock } from './queue-lock.js';
+import { forEachPage } from './query-pages.js';
 
 const ROOM_ID = /^[a-z0-9-]{1,64}$/;
 const MAX_SELECTED = 256;
@@ -58,6 +59,15 @@ const permitScope = (userId) => `local:${ACCESS}:${userId}`;
 
 const permitId = async (userId, scope) =>
   `${ACCESS}:${await sha256Hex(utf8(`${userId}\0${scope}`))}`;
+
+const allowedScopes = async (userId, scope, items, scopes) => {
+  for (const { id, data } of items) {
+    const target = resourceOf(data.scope);
+    if (!target) continue;
+    const expected = await permitId(userId, target.scope);
+    if (id === productId(ACCESS, scope, expected)) scopes.add(target.scope);
+  }
+};
 
 const savedScopes = async (storage, userId) => {
   const record = await findProductRecord(storage, idOf(userId), {
@@ -270,26 +280,11 @@ const createHosting = (options) => {
     if (!validOwner(owner) || owner.userId !== userId) fail('hosting/changed');
     const scope = permitScope(userId);
     const scopes = new Set();
-    let after = null;
-    for (;;) {
-      signal.throwIfAborted();
-      const where = { allowed: true };
-      if (after !== null) where.externalId = { gt: after };
-      const query = { entity: ACCESS, scope, where, sort: 'externalId' };
-      const { items, truncated } = await storage.query({
-        ...query,
-        limit: PAGE,
-      });
-      if (truncated) fail('hosting/query-incomplete');
-      for (const { data } of items) {
-        const target = resourceOf(data.scope);
-        if (!target) continue;
-        const expected = await permitId(userId, target.scope);
-        if (data.externalId === expected) scopes.add(target.scope);
-      }
-      if (items.length < PAGE) break;
-      after = items.at(-1).data.externalId;
-    }
+    const where = { allowed: true };
+    const query = { entity: ACCESS, scope, where, limit: PAGE };
+    await forEachPage(storage, query, { signal }, (items) =>
+      allowedScopes(userId, scope, items, scopes),
+    );
     if (!sameOwner(owner, await account())) fail('hosting/changed');
     signal.throwIfAborted();
     return { scopes, signal };
@@ -346,8 +341,10 @@ const createHosting = (options) => {
     const scope = controlScope(userId);
     const update = {
       op: 'set',
-      id: await productId(ENTITY, scope, externalId),
-      data: productData(externalId, { preferences: [...preferences].sort() }),
+      id: productId(ENTITY, scope, externalId),
+      data: productData(ENTITY, externalId, {
+        preferences: [...preferences].sort(),
+      }),
       options: { entity: ENTITY, scope, sync: 'local' },
     };
     const permits = await Promise.all(
@@ -356,8 +353,13 @@ const createHosting = (options) => {
         const ownScope = permitScope(userId);
         return {
           op: 'set',
-          id: await productId(ACCESS, ownScope, externalId),
-          data: productData(externalId, { scope, allowed, writable, node }),
+          id: productId(ACCESS, ownScope, externalId),
+          data: productData(ACCESS, externalId, {
+            scope,
+            allowed,
+            writable,
+            node,
+          }),
           options: { entity: ACCESS, scope: ownScope, sync: 'local' },
         };
       }),
@@ -614,10 +616,17 @@ const createHosting = (options) => {
     select: denied,
     create: denied,
   });
+  const close = () => {
+    active?.controller.abort();
+    active = null;
+    offlineWrites.abort();
+  };
+
   return {
     api,
     restore,
     invalidate,
+    close,
     lease,
     mayWrite,
     mayRead,

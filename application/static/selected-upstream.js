@@ -117,8 +117,8 @@ const createSelectedUpstream = (options) => {
       if (remember) {
         const existing = await selected(owner);
         const { id: target, scope } = selectionOf(owner);
-        const id = await productId(ENTITY, scope, target);
-        const data = productData(target, {
+        const id = productId(ENTITY, scope, target);
+        const data = productData(ENTITY, target, {
           endpoint,
           parent: candidate.parent,
         });

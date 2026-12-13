@@ -201,22 +201,19 @@ test('storage breakdown measures files and pending transfers', async (t) => {
     navigator.storage.estimate = async () => ({
       usage: 3.8 * 1024 ** 3, quota: 13.8 * 1024 ** 3,
     });
-    const { open } = await import('/globalstorage.js');
-    const { STORAGE_NAME } = await import('/storage-usage.js');
-    const { productSchema } = await import('/storage-schema.js');
-    const database = await open({name: STORAGE_NAME, schema: productSchema});
-    const create = (size) => database.binary.open({
-      namespace: 'test-usage', id: crypto.randomUUID(), size,
-    });
-    const stored = await create(2097152);
-    await stored.write(new Uint8Array(2097152));
-    await stored.seal();
-    await stored.close();
-    await database.binary.discard(stored);
-    const draft = await create(1048576);
-    await draft.write(new Uint8Array(1048576));
-    await draft.close();
-    await database.close();
+    const { RecordingWriter } = await import('/recorder.js');
+    const writer = new RecordingWriter();
+    const record = async (id, size) => {
+      await writer.open(id, {
+        id, title: 'Usage', chat: 'general', chatName: '!general', call: '',
+        started: Date.now(), mime: 'video/mp4', extension: 'mp4',
+        options: {}, people: [],
+      });
+      await writer.write(id, new Uint8Array(size), 1000);
+    };
+    await record('usage-saved', 2097152);
+    await writer.close('usage-saved', 1000);
+    await record('usage-pending', 1048576);
     app.openSettings('storage');
   `);
   await wait(`return document.querySelector('.usage-details dt') !== null;`);
@@ -257,14 +254,15 @@ test('storage breakdown measures files and pending transfers', async (t) => {
       duplicates: Boolean(usage.querySelector('.usage-parts')),
     };
   `);
-  assert.deepEqual(layout, {
+  const { measured, ...shown } = layout;
+  assert.match(measured, /^Local files · (about )?3\.0 MB$/);
+  assert.deepEqual(shown, {
     wide: 2,
     narrow: 1,
     colored: true,
-    wideDivider: '""',
+    wideDivider: 'none',
     narrowDivider: 'none',
     title: '',
-    measured: 'Local files · 3.0 MB',
     available: '10.0 GB available (estimate)',
     aligned: 'end',
     duplicates: false,

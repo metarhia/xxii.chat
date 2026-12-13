@@ -85,16 +85,12 @@ test('approval binds each merge to its original installations', async (t) => {
     }),
   ];
   for (const { entity, target, data } of deltas) {
-    const id = await productId(entity, namespace, target);
-    const tag = lib.gs.assign(
-      { externalId: target },
-      { time: 0, replica: 'xxii' },
-    );
-    await storage.joinDelta(
-      id,
-      { ...data, ...tag },
-      { entity, scope: namespace, sync: 'local' },
-    );
+    const id = productId(entity, namespace, target);
+    await storage.joinDelta(id, data, {
+      entity,
+      scope: namespace,
+      sync: 'local',
+    });
   }
   await seedProduct(storage, 'chat', 'general', 'hosted:chat:general', {
     name: 'General',

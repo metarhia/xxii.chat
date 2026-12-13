@@ -21,6 +21,7 @@ import { bindTranscript, stopTranscription } from './speech-controls.js';
 import { Appearance } from './appearance.js';
 import { bindLocalPreferences, PREFERENCES_RESET } from './preferences.js';
 import { onCleared } from './site-data.js';
+import { startStorageIo } from './storage-owner.js';
 
 const markup = `
 <header>
@@ -361,6 +362,11 @@ const worker = async () => {
     await new Promise((resolve) => {
       service.addEventListener('controllerchange', resolve, { once: true });
     });
+  }
+  try {
+    startStorageIo();
+  } catch (error) {
+    console.error(error);
   }
   const connectPersonal = async () => {
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';

@@ -78,10 +78,21 @@ const createDeviceSettings = (options) => {
     return { deviceId, store, state, keys };
   };
 
+  const everyItem = async (entity) => {
+    const found = [];
+    let after;
+    for (let page = 0; page < RETIRE_PAGES; page++) {
+      const read = await personal.api.query({ entity, limit: LIMIT, after });
+      found.push(...read.items);
+      if (!read.next) break;
+      after = read.next;
+    }
+    return found;
+  };
+
   const items = async (entity) => {
     if (personal.state().state !== 'ready') return [];
-    const read = await personal.api.query({ entity, limit: LIMIT });
-    return read.items;
+    return everyItem(entity);
   };
 
   const labels = async () => {
@@ -335,18 +346,6 @@ const createDeviceSettings = (options) => {
     if (!isDeviceId(deviceId)) throw coded('device/id');
     await send(removeOps(LEAVES, deviceId));
     return { deviceId };
-  };
-
-  const everyItem = async (entity) => {
-    const found = [];
-    let after;
-    for (let page = 0; page < RETIRE_PAGES; page++) {
-      const read = await personal.api.query({ entity, limit: LIMIT, after });
-      found.push(...read.items);
-      if (!read.next) break;
-      after = read.next;
-    }
-    return found;
   };
 
   const retire = async () => {

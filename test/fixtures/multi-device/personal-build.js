@@ -39,7 +39,7 @@ const createDevice = async (lib, user, label, extra = {}) => {
   const { known, ...options } = extra;
   const entry = user.devices[label];
   const store = await copyStore(lib, user, known);
-  const fixtureEntity = { fields: { externalId: 'string' }, sync: 'local' };
+  const fixtureEntity = { fields: {}, sync: 'local' };
   const storage = await openProductStorage({
     note: fixtureEntity,
     notes: fixtureEntity,

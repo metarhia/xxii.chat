@@ -65,7 +65,7 @@ const verifyNodeIdentity = async (options) => {
   }
   if (previous !== fingerprint) {
     const prior = record?.data.prior ?? [];
-    const data = productData(externalId, {
+    const data = productData(ENTITY, externalId, {
       fingerprint,
       prior: previous ? [...prior, previous] : prior,
     });

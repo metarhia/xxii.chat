@@ -207,7 +207,7 @@ test('a crash while queueing envelopes loses no grant', async () => {
   const { recordFaults } = require('./fixtures/multi-device/storage.js');
   const faults = recordFaults(
     a.storage,
-    (_, args) => args[1]?.externalId === 'envelopes',
+    (method, [id]) => method === 'set' && id.endsWith(',"envelopes"]'),
   );
   faults.arm(0);
   await boot(a);

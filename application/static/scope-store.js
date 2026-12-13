@@ -19,7 +19,11 @@ import { createCounter, createWriter } from './protected-storage.js';
 import { parseScope, participantsOf } from './scopes.js';
 import { FILE_TYPE, ENTITY, checkFileDelta } from './file-operation.js';
 import { protectedNamespace, protectedPage } from './protected-records.js';
-import { findProductRecord, productId } from './storage-schema.js';
+import {
+  findProductRecord,
+  keepsExternalId,
+  productId,
+} from './storage-schema.js';
 import { isHashObject } from './metautil.js';
 import { queueLock } from './queue-lock.js';
 
@@ -30,6 +34,7 @@ const MAX_NAME = 128;
 const MAX_LISTENERS = 64;
 const MAX_ITEMS = 100;
 const DELTA_NAMES = 'data,entity,id,target';
+const JOIN_STAMP = { time: 0, replica: 'xxii' };
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const encoder = new TextEncoder();
@@ -138,10 +143,11 @@ const createScopeStore = (options) => {
     for (const delta of deltas) {
       const { entity, target, data } = delta;
       if (Object.hasOwn(data, 'externalId')) fail('personal/shape');
-      const id = await productId(entity, namespace, target);
+      const id = productId(entity, namespace, target);
       const previous = await storage.readRecord(id);
-      const stamp = { time: 0, replica: 'xxii' };
-      const fields = { ...data, ...assign({ externalId: target }, stamp) };
+      const fields = keepsExternalId(entity)
+        ? { ...data, ...assign({ externalId: target }, JOIN_STAMP) }
+        : data;
       const options = { entity, scope: namespace, sync: 'local' };
       const revision = await storage.joinDelta(id, fields, options);
       track(delta);

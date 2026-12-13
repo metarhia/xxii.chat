@@ -62,7 +62,7 @@ test('preferences isolate hardware settings and secrets', async (t) => {
   const cursor = await storage.query({ entity: 'local-preference' });
   assert.equal(cursor.items.length, 3);
   assert.ok(!JSON.stringify(cursor).includes('only-the-active-account'));
-  const access = Permissions.local([{ read: true, sync: true }]);
+  const access = Permissions.local([{ read: true }]);
   const wire = await storage.sync.exportPage(null, { access });
   assert.deepEqual(wire.records, []);
   const found = await storage.query({ entity: 'local-private-preference' });

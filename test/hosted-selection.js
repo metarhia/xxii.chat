@@ -15,6 +15,7 @@ const {
   digest,
   materialize,
 } = require('globalstorage');
+const { recordSlot } = require('globalstorage/lib/records.js');
 const {
   productSchema,
   productId,
@@ -24,7 +25,7 @@ const {
 } = require('../application/static/storage-products.js');
 const accounts = require('./fixtures/multi-device/protected-build.js');
 
-const access = Permissions.local([{ read: true, write: true, sync: true }]);
+const access = Permissions.local([{ read: true, write: true }]);
 const {
   ORIGIN,
   launch,
@@ -92,7 +93,9 @@ const rpc = async (client, method, args = {}) => {
 };
 
 const importRecords = async (client, envelope) => {
-  const { epoch, seq } = await rpc(client, 'importPage', { envelope });
+  const { ack, progress } = await rpc(client, 'importPage', { envelope });
+  assert.equal(progress, null);
+  const { epoch, seq } = ack;
   assert.match(epoch, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
   assert.ok(Number.isSafeInteger(seq) && seq > 0);
 };
@@ -101,7 +104,7 @@ const transfer = async (t, client, ref, bytes) => {
   const storage = await nativeStore(t);
   const grant = await client.api.hosting.grant({});
   const access = Permissions.local([
-    { namespace: ref.namespace, read: true, write: true, sync: true },
+    { namespace: ref.namespace, read: true, write: true },
   ]);
   const options = { ...grant, access, selection: { ids: [] }, mode: 'manual' };
   const state = await storage.sync.attach(client, options);
@@ -581,7 +584,12 @@ test('a child node relays only the approved parent intersection', async (t) => {
     await importRecords(parent, [byEntity(entity)]);
   }
   const namespace = await digest('xxii:binary:namespace:1', general);
-  const ref = { namespace, size: payload.length, digest: checksum };
+  const ref = {
+    namespace,
+    hash: 'sha256',
+    size: payload.length,
+    digest: checksum,
+  };
   const upload = () => transfer(t, parent, ref, payload);
   await withNodeLog(parentServer, upload);
   await withNodeLog(parentServer, upload);
@@ -672,12 +680,12 @@ test('a child node relays only the approved parent intersection', async (t) => {
         return cursor.replica === replica && cursor.pull?.epoch;
       }, 'Authorized child did not reconcile its restored parent'),
     );
-    const uuid = await productId('message', general, id);
+    const slot = recordSlot(productId('message', general, id));
     const retained = path.join(
       childRoot,
       'records',
-      uuid.slice(-2),
-      uuid + '.json',
+      slot.slice(0, 2),
+      `${slot}.json`,
     );
     const record = JSON.parse(await fs.readFile(retained, 'utf8'));
     assert.equal(materialize(record.state.fields).content, fields.content);
@@ -720,13 +728,18 @@ test('hosted photos require an active selection', async (t) => {
   const storage = await nativeStore(t);
   const products = storageProducts(storage);
   const attachment = await profilePhotoId(general, author.userId);
-  const uuid = await productId(PROFILE_PHOTO, general, attachment);
+  const recordId = productId(PROFILE_PHOTO, general, attachment);
   const checksum = createHash('sha256').update(jpeg).digest('hex');
   const namespace = await digest(
     'xxii:binary:namespace:1',
     'profile-photo:' + general,
   );
-  const ref = { namespace, digest: checksum, size: jpeg.length };
+  const ref = {
+    namespace,
+    hash: 'sha256',
+    digest: checksum,
+    size: jpeg.length,
+  };
   const change = async (fields) => {
     const prior = await products.read(attachment, {
       scope: general,
@@ -751,7 +764,9 @@ test('hosted photos require an active selection', async (t) => {
   await importRecords(owner, records);
   assert.equal(await transfer(t, owner, ref, jpeg), true);
   const metadata = async () => {
-    const page = await rpc(peer, 'exportPage', { selection: { ids: [uuid] } });
+    const page = await rpc(peer, 'exportPage', {
+      selection: { ids: [recordId] },
+    });
     return page.records[0];
   };
   const denyBytes = () =>
@@ -814,8 +829,9 @@ test('nodes verify receipts and require approval for a fork', async (t) => {
       audit: true,
     });
     try {
-      if (name === 'parent') await storage.seal(Date.now() + 300000);
       const signer = 'audit-checkpoint';
+      await storage.keys.loadOrCreate(signer, 'sign');
+      if (name === 'parent') await storage.seal(Date.now() + 300000);
       return {
         chain: storage.chain.id,
         signer,
@@ -965,18 +981,15 @@ test('nodes verify receipts and require approval for a fork', async (t) => {
     candidate: await digest('xxii:parent-checkpoint:1', candidate),
   };
   const localState = async (externalId = endpoint) => {
-    const uuid = await productId(
-      'selected-uplink',
-      'local:node-parent',
-      externalId,
-    );
+    const id = productId('selected-uplink', 'local:node-parent', externalId);
+    const slot = recordSlot(id);
     const record = path.join(
       root,
       'child',
       'globalstorage',
       'records',
-      uuid.slice(-2),
-      uuid + '.json',
+      slot.slice(0, 2),
+      `${slot}.json`,
     );
     const row = JSON.parse(await fs.readFile(record, 'utf8'));
     return materialize(row.state.fields);

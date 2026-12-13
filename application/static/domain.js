@@ -1373,6 +1373,9 @@ class ChatApplication extends Application {
     });
     this.on('network', () => this.updateInterface());
     this.on('version', (versions) => this.showVersion(versions));
+    this.on('storage', ({ message }) =>
+      this.showNotification(message, 'error'),
+    );
     this.on('install', () => this.showInstallButton(true));
     this.on('installed', () => this.showInstallButton(false));
 

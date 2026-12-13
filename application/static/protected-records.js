@@ -1,3 +1,4 @@
+import { fail } from './canonical.js';
 import { sha256Hex } from './hash.js';
 import { findProductRecord, productRecord } from './storage-schema.js';
 
@@ -18,20 +19,19 @@ const readProtectedValue = async (storage, userId, scope, target, entity) => {
 };
 
 const protectedPage = async (storage, namespace, entity, after, limit) => {
-  const where = after === undefined ? {} : { externalId: { gt: after } };
-  const query = {
-    entity,
-    scope: namespace,
-    where,
-    sort: 'externalId',
-    limit: limit + 1,
-  };
-  const page = await storage.query(query);
-  if (page.truncated) throw new Error('Protected record query incomplete');
-  const records = page.items.slice(0, limit).map(productRecord);
+  const query = { entity, scope: namespace, cursor: after, limit };
+  const page = await storage.query(query).catch((error) => {
+    const isCursor =
+      error instanceof TypeError && error.message === 'Invalid query cursor';
+    if (after !== undefined && isCursor) {
+      fail('personal/cursor');
+    }
+    throw error;
+  });
+  const records = page.items.map(productRecord);
   return {
     items: records.map(({ id, data }) => ({ id, value: data })),
-    next: page.items.length <= limit ? null : records.at(-1).id,
+    next: page.cursor,
   };
 };
 

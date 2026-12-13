@@ -5,6 +5,7 @@ import { bindLocalPreferences } from './preferences.js';
 import { Metacom } from './metacom.js';
 import { createIdentityClient } from './identity-client.js';
 import { takePairFragment } from './pairing-link.js';
+import { startStorageIo } from './storage-owner.js';
 import { PROTOCOL_VERSION } from './protocol.js';
 import {
   UPDATE_CHANNEL,
@@ -20,6 +21,10 @@ const PROTECTED_CALL_MS = 120 * 1000;
 const STORAGE_START_MS = 30 * 1000;
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel'];
 const RESTART_KEY = 'xxii:restart-attempt';
+const STORAGE_UNSUPPORTED = [
+  'Local storage was created by an earlier version;',
+  'clear site data to continue',
+].join(' ');
 
 const CONFIG_DEFAULTS = {
   notificationTimeout: 3000,
@@ -52,6 +57,12 @@ const openStorage = async (metacom) => {
     clearTimeout(timer);
     metacom.off('open', ready);
   }
+};
+
+const listenStorage = (metacom, unsupported) => {
+  const unit = metacom.api.storage ?? new Emitter();
+  unit.on('unsupported', unsupported);
+  metacom.api.storage = unit;
 };
 
 const negotiate = async (metacom) => {
@@ -112,6 +123,7 @@ class Application extends Emitter {
     this.checkedAt = 0;
     this.activeAt = Date.now();
     this.isRestarting = false;
+    this.storageError = '';
     this.#init();
   }
 
@@ -141,6 +153,7 @@ class Application extends Emitter {
       });
     }
     const { active } = await serviceWorker.ready;
+    this.#startStorageIo();
     const worker = serviceWorker.controller ?? active;
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${protocol}//${location.host}`;
@@ -157,6 +170,7 @@ class Application extends Emitter {
     metacom.on('error', (error) => {
       this.logger.log('Metacom error:', error.message);
     });
+    listenStorage(metacom, () => this.storageUnsupported());
     await openStorage(metacom);
     await metacom.load('cache');
     const current = metacom.api.cache?.current;
@@ -175,6 +189,14 @@ class Application extends Emitter {
     this.#loadRemote(metacom);
   }
 
+  #startStorageIo() {
+    try {
+      startStorageIo();
+    } catch (error) {
+      this.logger.log('Storage I/O worker:', error.message);
+    }
+  }
+
   #loadRemote(metacom) {
     const { units } = this.config;
     if (units.length === 0) return;
@@ -188,6 +210,16 @@ class Application extends Emitter {
       if (connected) load();
     });
     load();
+  }
+
+  storageUnsupported() {
+    if (this.storageError === STORAGE_UNSUPPORTED) return;
+    this.storageError = STORAGE_UNSUPPORTED;
+    this.logger?.log(STORAGE_UNSUPPORTED);
+    this.emit('storage', {
+      state: 'unsupported',
+      message: STORAGE_UNSUPPORTED,
+    });
   }
 
   takePairText() {
@@ -355,4 +387,4 @@ class Application extends Emitter {
   }
 }
 
-export { Application };
+export { STORAGE_UNSUPPORTED, Application, listenStorage };
