@@ -1,6 +1,6 @@
 import { coded } from './canonical.js';
 import { checkRelay, createRelayUnit } from './relay-unit.js';
-import { binaryNamespace, readBytes } from './binary-io.js';
+import { binaryId, binaryNamespace, readBytes } from './binary-io.js';
 import { MAX_CHUNK, blobIdOf } from './file-manifest.js';
 import { Permissions } from './globalstorage.js';
 
@@ -75,9 +75,8 @@ const createBlobRelay = (options) => {
       const mode = request.mode === 'read' ? 'write' : 'read';
       const rule = {
         namespace: local.namespace,
-        ids: [reference.digest],
+        ids: [binaryId(reference)],
         [mode]: true,
-        sync: true,
       };
       const access = Permissions.local([rule], { signal });
       const options = { connection, token, access, signal };

@@ -1,5 +1,5 @@
 import { programFileOf, recordingUrlOf } from './recording-files.js';
-import { binaryWorker } from './binary-client.js';
+import { ownerRequest } from './storage-owner.js';
 
 let connection = null;
 
@@ -100,13 +100,13 @@ const recordingSource = (entry, blob = null) => {
 };
 
 const recordingFile = async (entry) => {
-  const io = await binaryWorker();
-  if (!io) return recordingSource(entry);
   try {
     const recording = entry.id;
     const reference = await recordingApi().reference({ recording });
     if (!reference) return recordingSource(entry);
-    return recordingSource(entry, await io.blob(reference, entry.mime));
+    const input = { reference, type: entry.mime };
+    const blob = await ownerRequest('binary/blob', input);
+    return recordingSource(entry, blob);
   } catch {
     return recordingSource(entry);
   }

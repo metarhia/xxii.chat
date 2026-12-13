@@ -8,6 +8,8 @@ let active = 0;
 
 const VERIFY_CODES = new Set(['file/blob-id', 'file/not-found']);
 
+const isBusy = (error) => error?.code === 'file/busy' || error?.status === 429;
+
 const isVerify = (error) =>
   typeof error?.code === 'string' &&
   (error.code.startsWith('file/chunk-') || VERIFY_CODES.has(error.code));
@@ -73,7 +75,7 @@ const createFetcher = (options) => {
       } catch (error) {
         signal?.throwIfAborted();
         if (error?.code === 'file/quota') throw error;
-        if (error?.code === 'file/busy') {
+        if (isBusy(error)) {
           busy = true;
           continue;
         }
@@ -105,7 +107,7 @@ const createFetcher = (options) => {
       } catch (error) {
         signal?.throwIfAborted();
         if (error?.code === 'file/quota') throw error;
-        if (error?.code !== 'file/busy') report(error);
+        if (!isBusy(error)) report(error);
       }
     }
     return null;

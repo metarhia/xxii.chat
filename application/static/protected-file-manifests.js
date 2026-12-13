@@ -1,6 +1,8 @@
 import {
   binaryNamespace,
+  collectCandidates,
   draftKey,
+  markCandidate,
   readBytes,
   readRange,
 } from './binary-io.js';
@@ -65,8 +67,8 @@ const createProtectedFileManifests = ({ storage, scope, userId, signal }) => {
         if (progress.confirmed !== ref.size) return;
         await draft.seal({
           signal,
-          authorize: ({ digest, size }) =>
-            digest === ref.digest && size === ref.size,
+          authorize: ({ hash, digest, size }) =>
+            hash === ref.hash && digest === ref.digest && size === ref.size,
         });
       },
       { existing: true, signal },
@@ -85,11 +87,7 @@ const createProtectedFileManifests = ({ storage, scope, userId, signal }) => {
     if (removed === false) fail('file/manifest-cache');
     cached.delete(id);
     await clearPending(id, ref);
-    if (candidates) {
-      const digests = candidates.get(ref.namespace) ?? new Set();
-      digests.add(ref.digest);
-      candidates.set(ref.namespace, digests);
-    }
+    if (candidates) markCandidate(candidates, ref);
   };
 
   const recover = async (record) => {
@@ -135,7 +133,7 @@ const createProtectedFileManifests = ({ storage, scope, userId, signal }) => {
       invalid = true;
       return null;
     } catch (error) {
-      if (error.code !== 'BINARY_MISSING') throw error;
+      if (error.code !== 'ENOTFOUND') throw error;
       invalid = true;
       return null;
     } finally {
@@ -180,8 +178,7 @@ const createProtectedFileManifests = ({ storage, scope, userId, signal }) => {
         );
         if (revision === false) fail('file/manifest-cache');
       } else {
-        const recordId = await productId(ENTITY, scope, id);
-        const expected = await sha256Hex(bytes);
+        const recordId = productId(ENTITY, scope, id);
         await withDraft(
           binary,
           scope,
@@ -193,10 +190,10 @@ const createProtectedFileManifests = ({ storage, scope, userId, signal }) => {
             }
             await draft.seal({
               signal,
-              authorize: ({ digest, size }) =>
-                digest === expected && size === bytes.length,
+              authorize: ({ hash, digest, size }) =>
+                hash === 'sha256' && digest === id && size === bytes.length,
               published: (ref) =>
-                storage.insert(productData(id, { at, binary: ref }), {
+                storage.insert(productData(ENTITY, id, { at, binary: ref }), {
                   ...options,
                   id: recordId,
                 }),
@@ -219,11 +216,7 @@ const createProtectedFileManifests = ({ storage, scope, userId, signal }) => {
       if (record) {
         const marked = candidates ?? new Map();
         await forget(record, marked);
-        if (!candidates) {
-          for (const [namespace, digests] of marked) {
-            await storage.collectBinary(namespace, { digests, signal });
-          }
-        }
+        if (!candidates) await collectCandidates(storage, marked, signal);
         return true;
       }
       return binary.discard(await draftKey(await storageScope(), id));

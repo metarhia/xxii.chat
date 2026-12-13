@@ -1,7 +1,9 @@
 import { fail, utf8, isCount } from './canonical.js';
 import {
   binaryNamespace,
+  collectCandidates,
   draftKey,
+  markCandidate,
   readBlocks,
   readRange,
   withDraft,
@@ -144,14 +146,18 @@ const createProtectedFileBodies = ({ storage, scope, userId, signal }) => {
 
   const set = async (id, fields, expected = null) => {
     const scope = await storageScope();
-    const recordId = await productId(ENTITY, scope, id);
-    const revision = await storage.set(recordId, productData(id, fields), {
-      entity: ENTITY,
-      scope,
-      revision: expected,
-      signal,
-      sync: 'local',
-    });
+    const recordId = productId(ENTITY, scope, id);
+    const revision = await storage.set(
+      recordId,
+      productData(ENTITY, id, fields),
+      {
+        entity: ENTITY,
+        scope,
+        revision: expected,
+        signal,
+        sync: 'local',
+      },
+    );
     if (!revision) fail('file/body-record');
     return { id, recordId, entity: ENTITY, scope, revision, data: fields };
   };
@@ -401,7 +407,9 @@ const createProtectedFileBodies = ({ storage, scope, userId, signal }) => {
     const authorize = async () => {
       const current = await storage.readRecord(record.recordId);
       if (current?.revision !== record.revision) return false;
-      return options.authorize?.();
+      if (!options.authorize) return true;
+      const allowed = await options.authorize();
+      return allowed === true;
     };
     try {
       return await serveMedia(binary, request, metadata.binary, {
@@ -428,17 +436,9 @@ const createProtectedFileBodies = ({ storage, scope, userId, signal }) => {
         if (!metadata.binary) {
           await discard(metadata.transfer);
         } else {
-          const { namespace, digest } = metadata.binary;
-          if (candidates) {
-            const digests = candidates.get(namespace) ?? new Set();
-            digests.add(digest);
-            candidates.set(namespace, digests);
-          } else {
-            await storage.collectBinary(namespace, {
-              digests: [digest],
-              signal,
-            });
-          }
+          const found = new Map();
+          markCandidate(candidates ?? found, metadata.binary);
+          if (!candidates) await collectCandidates(storage, found, signal);
         }
         return true;
       }

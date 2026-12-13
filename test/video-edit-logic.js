@@ -296,6 +296,37 @@ test('partial video grants cover one verified piece', async (t) => {
   assert.equal(await storage.binary.has(source.reference), false);
 });
 
+test('a closed video store ends its browser sessions', async (t) => {
+  const bytes = new Uint8Array(PIECE_BYTES + 37).fill(5);
+  const { id, manifest } = await describeVideo(
+    new Blob([bytes]),
+    'Closed',
+    'video/mp4',
+    () => {},
+    new AbortController().signal,
+  );
+  const storage = await openProductStorage();
+  t.after(() => storage.close());
+  let unit;
+  const context = { client: new EventEmitter() };
+  const key = { id, room: 'a'.repeat(64) };
+  const transfer = { offer: (client, reference) => ({ reference }) };
+  const store = createVideoStore({
+    storage,
+    transfer,
+    account: () => null,
+    proxy: { register: (name, api) => (unit = api) },
+  });
+  await unit.install({ ...key, manifest }, context);
+  assert.equal(context.client.listenerCount('close'), 1);
+  store.close();
+  assert.equal(context.client.listenerCount('close'), 0);
+  await assert.rejects(
+    unit.openTransfer({ ...key, index: 0 }, context),
+    /session is unavailable/,
+  );
+});
+
 test('native thumbnails are scoped to the exact video share', async (t) => {
   const image = Uint8Array.from([255, 216, 255, 224, 19, 24, 255, 217]);
   const poster = { size: image.length, checksum: await sha256Hex(image) };

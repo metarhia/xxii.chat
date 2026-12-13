@@ -6,16 +6,24 @@ import { delay } from './metautil.js';
 const DEFAULT_CONCURRENCY = 2;
 const RETRY_DELAY = 250;
 const RETRYABLE = new Set([
-  'BINARY_BUSY',
   'EAGAIN',
+  'EBUSY',
   'ECONNRESET',
   'ETIMEDOUT',
   408,
   423,
+  429,
   502,
   503,
   504,
 ]);
+
+const isLimit = (error) =>
+  error?.status === 413 || error?.code === 413 || error?.code === 'ELIMIT';
+
+const isPaced = (error) => error?.status === 429 || error?.code === 429;
+
+const isQuota = (error) => error?.code === 'protected/quota' || isLimit(error);
 
 const createUploader = (options) => {
   const { blobs, remote, concurrency = DEFAULT_CONCURRENCY } = options;
@@ -37,6 +45,7 @@ const createUploader = (options) => {
     const queue = await missingOn(scope, wanted);
     const result = { sent: 0, skipped: wanted.length - queue.length };
     result.failed = 0;
+    result.busy = 0;
     result.state = 'complete';
     let isStopped = false;
     const retry = [];
@@ -58,13 +67,18 @@ const createUploader = (options) => {
             allowRetry &&
             (RETRYABLE.has(error?.code) ||
               RETRYABLE.has(error?.status) ||
+              isLimit(error) ||
               error?.name === 'TimeoutError')
           ) {
             retry.push(id);
             continue;
           }
+          if (isPaced(error)) {
+            result.busy++;
+            continue;
+          }
           result.failed++;
-          if (error?.code === 'protected/quota') {
+          if (isQuota(error)) {
             result.state = 'quota';
             isStopped = true;
           }
@@ -87,6 +101,7 @@ const createUploader = (options) => {
     signal?.throwIfAborted();
     const hasMissing = result.failed > 0 || queue.length > 0;
     if (hasMissing && result.state === 'complete') result.state = 'failed';
+    if (result.busy > 0 && result.state === 'complete') result.state = 'busy';
     return result;
   };
 

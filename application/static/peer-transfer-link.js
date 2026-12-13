@@ -3,34 +3,48 @@ import { CONTROL, UNIT } from './peer-transfer.js';
 
 const MAX_PENDING = 16;
 const TRANSFER_MS = 20_000;
-const MAX_STREAM = 16 * 1024 * 1024 + 29;
-const METHODS = new Set(['open', 'manifest', 'readRange', 'release']);
+const METHODS = new Set(['open', 'manifest', 'readRanges', 'release']);
 
 const errorOf = (error) => ({ message: error.message, code: error.code });
 
-const streamLength = (result) => {
-  const size = result?.length;
-  if (!Number.isSafeInteger(size) || size < 1 || size > MAX_STREAM) {
-    throw new Error('Invalid peer range response length');
+const streamLength = (source) => {
+  const size = source?.size;
+  if (!Number.isSafeInteger(size) || size < 1) {
+    throw new Error('Invalid peer range stream length');
   }
   return size;
 };
 
 const withInput = async (connection, invoke, signal, use) => {
   const stream = connection.createReadable();
+  const call = invoke(stream.id);
+  call.catch(() => {});
   try {
-    const result = await waitForBinary(signal, invoke(stream.id));
-    streamLength(result);
-    return await use(result, stream);
+    const chunks = stream[Symbol.asyncIterator]();
+    const failed = call.then(() => new Promise(() => {}));
+    const first = await waitForBinary(
+      signal,
+      Promise.race([chunks.next(), failed]),
+    );
+    if (first.done) throw new Error('Peer range stream is empty');
+    const source = {
+      size: streamLength(stream),
+      async *[Symbol.asyncIterator]() {
+        yield first.value;
+        yield* { [Symbol.asyncIterator]: () => chunks };
+      },
+    };
+    await use(undefined, source);
+    return await waitForBinary(signal, call);
   } finally {
     await stopStream(stream);
   }
 };
 
-const send = async (target, source, result, signal, check) => {
+const send = async (target, source, signal, check) => {
   try {
     await sendBytes(target, source, {
-      length: streamLength(result),
+      length: streamLength(source),
       signal,
       check,
       finish: check,
@@ -133,7 +147,7 @@ const createPeerTransferLink = ({
       signal,
       async (result, source) => {
         await use(result, source, check);
-        onRead?.(result.length);
+        onRead?.(source.size);
       },
     );
   };
@@ -150,11 +164,11 @@ const createPeerTransferLink = ({
           const { stream } = frame;
           const target = context.createStream(
             UNIT,
-            streamLength(result),
+            streamLength(source),
             stream,
           );
           accepted.resolve(result);
-          await send(target, source, result, signal, check);
+          await send(target, source, signal, check);
         }).catch(accepted.reject);
         return accepted.promise;
       },
@@ -182,7 +196,7 @@ const createPeerTransferLink = ({
     const target = connection.createStream(UNIT, streamLength(result));
     return Promise.all([
       reply({ result, stream: target.id }),
-      send(target, source, result, signal, check),
+      send(target, source, signal, check),
     ]);
   };
 
@@ -217,7 +231,7 @@ const createPeerTransferLink = ({
     }
     if (!peer?.active) throw new Error('Peer transfer is offline');
     const call = peer.api[CONTROL].request;
-    if (frame.method !== 'readRange') {
+    if (frame.method !== 'readRanges') {
       return use(await waitForBinary(signal, call(frame)));
     }
     return withInput(peer, (stream) => call({ ...frame, stream }), signal, use);

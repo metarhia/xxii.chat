@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 
 const STATIC = '../application/static/';
 const fixture = require('./fixtures/multi-device/file.json');
@@ -284,6 +285,38 @@ test('a chunk with a wrong plaintext hash is rejected after AEAD', async () => {
   });
   const open = lib.chunks.openChunk({ keyring, manifest, index: 0, bytes });
   assert.equal(await codeOf(open), 'file/chunk-plain');
+});
+
+test('a blob id is the plain SHA-256 of the ciphertext', async () => {
+  const lib = await load();
+  const bytes = bytesOf(100, 9);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  assert.equal(await lib.manifests.blobIdOf(bytes), digest);
+  assert.notEqual(await lib.manifests.plainHashOf(bytes), digest);
+});
+
+test('a blob id never stands for a plaintext hash', async () => {
+  const lib = await load();
+  const scope = lib.scopes.personalScope(USER);
+  const keyring = await ringOf(lib, scope);
+  const plaintext = bytesOf(CHUNK - 3, 5);
+  const prefixed = lib.canonical.prefix('file-plain');
+  const bytes = lib.canonical.concat(prefixed, plaintext);
+  const plain = await lib.manifests.plainHashOf(plaintext);
+  const id = await lib.manifests.blobIdOf(bytes);
+  assert.equal(id, plain);
+  const manifest = await lib.manifests.createManifest({
+    scope,
+    key: { owner: USER, epoch: 0, keyId: KEY_ID },
+    fileId: 'AgICAgICAgICAgICAgICAg',
+    salt: new Uint8Array(16).fill(5),
+    length: CHUNK,
+    chunkSize: CHUNK,
+    media: MEDIA,
+    chunks: [{ id, plain }],
+  });
+  const open = lib.chunks.openChunk({ keyring, manifest, index: 0, bytes });
+  assert.equal(await codeOf(open), 'file/chunk-decrypt');
 });
 
 test('manifest tampering is rejected', async () => {

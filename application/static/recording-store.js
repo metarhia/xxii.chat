@@ -6,6 +6,7 @@ import {
   readRange,
   stopStream,
   withDraft,
+  writeBytes,
 } from './binary-io.js';
 import { serveMedia } from './globalstorage.js';
 import {
@@ -28,6 +29,7 @@ import {
   productRecord,
 } from './storage-schema.js';
 import { queueLock } from './queue-lock.js';
+import { forEachPage } from './query-pages.js';
 
 const ENTITY = 'local-recording';
 const POSTER = 'local-recording-poster';
@@ -139,6 +141,7 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     const check = async () => {
       const valid = await current();
       if (!valid) throw new Error('Recording account changed');
+      return true;
     };
     const scope = `local:recordings:${userId}`;
     return {
@@ -191,7 +194,7 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     const data = { ...record.data, ...fields };
     const revision = await storage.set(
       record.recordId,
-      productData(record.id, data),
+      productData(record.entity, record.id, data),
       {
         entity: record.entity,
         scope: lease.scope,
@@ -212,17 +215,28 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
   };
   const discardDraft = async (lease, id) =>
     binary.discard(await draftKey(lease.scope, transferOf(id)));
+  const dropDraft = async (lease, id) => {
+    const options = { existing: true, recover: false, signal: lease.signal };
+    const found = () => true;
+    const key = transferOf(id);
+    const isDraft = await withDraft(binary, lease.scope, key, found, options);
+    if (isDraft) await discardDraft(lease, id);
+  };
   const create = async (lease, entity, id, data) => {
-    const uuid = await productId(entity, lease.scope, id);
-    const revision = await storage.set(uuid, productData(id, data), {
-      entity,
-      scope: lease.scope,
-      sync: 'local',
-      revision: null,
-      signal: lease.signal,
-    });
+    const recordId = productId(entity, lease.scope, id);
+    const revision = await storage.set(
+      recordId,
+      productData(entity, id, data),
+      {
+        entity,
+        scope: lease.scope,
+        sync: 'local',
+        revision: null,
+        signal: lease.signal,
+      },
+    );
     if (!revision) throw new Error('Recording ID is unavailable');
-    return { id, recordId: uuid, entity, scope: lease.scope, revision, data };
+    return { id, recordId, entity, scope: lease.scope, revision, data };
   };
   const release = (id) => {
     const session = sessions.get(id);
@@ -306,10 +320,11 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     let offset = after ?? 0;
     const items = [];
     for (;;) {
+      const size = limit - items.length;
       const page = await storage.query({
         entity: ENTITY,
         scope: lease.scope,
-        limit: limit - items.length,
+        limit: size,
         sort: '-meta.started',
         where: {
           'meta.state': {
@@ -334,7 +349,9 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
           items.push(viewOf(meta, record.data.poster));
         }
       }
-      if (offset >= page.total || page.items.length === 0) {
+      const isLast =
+        page.total === null ? page.items.length < size : offset >= page.total;
+      if (isLast || page.items.length === 0) {
         offset = null;
         break;
       }
@@ -504,38 +521,42 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
       return result;
     });
 
+  const collectOf = async (lease, records) => {
+    const references = records
+      .map((item) => item.data.binary)
+      .filter((ref) => ref?.namespace === lease.namespace);
+    if (references.length === 0) return;
+    await storage.collectBinary(lease.namespace, {
+      references,
+      signal: lease.signal,
+    });
+  };
+
   const erase = (lease, record, collect = false) =>
     finishReaders(record.id, async () => {
       const poster = await posterOf(lease, record.data.recording);
       const { poster: posterId } = await keysOf(lease, record.data.recording);
-      const records = poster ? [record, poster] : [record];
       await lease.check();
-      for (const item of records) {
-        const { entity, scope, revision, recordId } = item;
-        const removed = await storage.delete(recordId, {
-          entity,
-          scope,
-          sync: 'local',
-          revision,
-          signal: lease.signal,
-        });
-        if (!removed) throw new Error('Recording changed');
-      }
-      release(record.id);
-      await discardDraft(lease, record.id);
-      await discardDraft(lease, posterId);
-      if (collect) {
-        const digests = records
-          .map((item) => item.data.binary)
-          .filter((ref) => ref?.namespace === lease.namespace)
-          .map((ref) => ref.digest);
-        if (digests.length > 0) {
-          await storage.collectBinary(lease.namespace, {
-            digests,
+      await dropDraft(lease, record.id);
+      await dropDraft(lease, posterId);
+      const removed = [];
+      try {
+        for (const item of poster ? [poster, record] : [record]) {
+          const { entity, scope, revision, recordId } = item;
+          const isRemoved = await storage.delete(recordId, {
+            entity,
+            scope,
+            sync: 'local',
+            revision,
             signal: lease.signal,
           });
+          if (!isRemoved) throw new Error('Recording changed');
+          removed.push(item);
         }
+      } finally {
+        if (collect) await collectOf(lease, removed);
       }
+      release(record.id);
       return true;
     });
 
@@ -592,6 +613,29 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         release(record.id);
         throw error;
       }
+    });
+
+  const place = ({ recording, offset, bytes, overwrite }, { signal }) =>
+    run(async () => {
+      const lease = await requireOwner();
+      const record = await recordOf(lease, recording);
+      if (!record || !isOpen(record.data.meta) || record.data.verifying) {
+        throw new Error('The recording is not open');
+      }
+      if (record.data.writing?.size !== offset + bytes.length) {
+        throw new Error('The recording write is not staged');
+      }
+      const result = await useDraft(lease, record.id, async (file) => {
+        if (file.manifest !== null) {
+          throw new Error('The recording is not writable');
+        }
+        const { length } = await file.progress();
+        if (offset > length) throw new RangeError('The recording has a gap');
+        const options = { signal, overwrite, check: lease.check };
+        return { length: await writeBytes(file, bytes, offset, options) };
+      });
+      if (!result) throw new Error('The recording is not writable');
+      return result;
     });
 
   const api = {
@@ -693,8 +737,8 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
       if (!record || !isFinished(record)) return null;
       if (reference?.namespace !== lease.namespace) return null;
       await lease.check();
-      const { namespace, digest, size } = reference;
-      return { namespace, digest, size };
+      const { namespace, hash, digest, size } = reference;
+      return { namespace, hash, digest, size };
     },
 
     write: fromStream(
@@ -821,18 +865,15 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         const lease = await requireOwner();
         let repaired = 0;
         let failed = 0;
-        let after = null;
-        do {
-          const where = { 'meta.state': { in: ['recording', 'paused'] } };
-          if (after !== null) where.externalId = { gt: after };
-          const page = await storage.query({
-            entity: ENTITY,
-            scope: lease.scope,
-            where,
-            sort: 'externalId',
-            limit: PAGE,
-          });
-          for (const item of page.items) {
+        const where = { 'meta.state': { in: ['recording', 'paused'] } };
+        const query = {
+          entity: ENTITY,
+          scope: lease.scope,
+          where,
+          limit: PAGE,
+        };
+        await forEachPage(storage, query, {}, async (items) => {
+          for (const item of items) {
             const record = productRecord(item);
             if (sessions.has(record.id)) continue;
             await lease.check();
@@ -848,9 +889,7 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
               failed++;
             }
           }
-          after =
-            page.items.length < PAGE ? null : page.items.at(-1).data.externalId;
-        } while (after !== null);
+        });
         return { repaired, failed };
       }),
 
@@ -878,7 +917,13 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
   };
 
   proxy.register('recordingstore', api);
-  return { api, list, source };
+  const close = async () => {
+    for (const id of [...sessions.keys()]) release(id);
+    const entries = Array.from(lent, ([key, entry]) => retire(key, entry));
+    await Promise.allSettled(entries);
+  };
+
+  return { api, list, source, place, close };
 };
 
 export { createRecordingStore };

@@ -1,13 +1,41 @@
 import { Permissions, registerStorage } from './globalstorage.js';
-import { stopStream, waitForBinary } from './binary-io.js';
+import { binaryId, stopStream, waitForBinary } from './binary-io.js';
 
 const UNIT = 'peerbinary';
 const CONTROL = 'peertransfer';
 const TRANSFER_MS = 20_000;
 const MAX_ACTIVE = 8;
+const METHODS = {
+  manifest: 'public',
+  readRanges: 'public',
+  release: 'public',
+};
 
 const peerError = (message, code) =>
   Object.assign(new Error(message), { code });
+
+const callSignal = (signal, { signal: call, timeout } = {}) => {
+  const signals = [signal];
+  if (call) signals.push(call);
+  if (timeout > 0) signals.push(AbortSignal.timeout(timeout));
+  return AbortSignal.any(signals);
+};
+
+const peerReader = (id) => {
+  const source = Promise.withResolvers();
+  source.promise.catch(() => {});
+  return {
+    id,
+    attach: source.resolve,
+    async *[Symbol.asyncIterator]() {
+      yield* await source.promise;
+    },
+    terminate() {
+      source.reject(peerError('Peer stream stopped', 'ECANCELED'));
+      return source.promise.then(stopStream, () => {});
+    },
+  };
+};
 
 const createPeerTransfer = (storage, proxy) => {
   const permissions = new Permissions();
@@ -15,18 +43,20 @@ const createPeerTransfer = (storage, proxy) => {
   let grants = 0;
   let transfers = 0;
 
-  registerStorage(proxy, storage, {
+  const service = registerStorage(proxy, storage, {
     permissions,
     unit: UNIT,
     binaryOnly: true,
+    methods: METHODS,
   });
 
   const offer = (client, reference, { signal, authorize, dispose } = {}) => {
     if (grants >= MAX_ACTIVE) return null;
     const timeout = AbortSignal.timeout(TRANSFER_MS);
     const lifetime = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const { namespace, digest } = reference;
-    const rules = [{ namespace, ids: [digest], read: true, sync: true }];
+    const { namespace } = reference;
+    const ids = [binaryId(reference)];
+    const rules = [{ namespace, ids, read: true }];
     const options = { client, signal: lifetime, resource: authorize };
     const token = permissions.grant(rules, options);
     const access = permissions.use(token, { client });
@@ -59,7 +89,8 @@ const createPeerTransfer = (storage, proxy) => {
     }
     try {
       if (entry.reader) {
-        entry.reader.source = context.getStream(stream);
+        if (!stream) throw new Error('Peer stream is missing');
+        entry.reader.attach(context.getStream(stream));
       } else if (stream) {
         await stopStream(context.getStream(stream));
         throw new Error('Unexpected peer stream');
@@ -116,24 +147,31 @@ const createPeerTransfer = (storage, proxy) => {
     transfers++;
     let opened;
     try {
-      const call = (method, args, reader) =>
-        invoke(client, device, method, args, signal, reader);
+      const call = (method, args, options, reader) =>
+        invoke(
+          client,
+          device,
+          method,
+          args,
+          callSignal(signal, options),
+          reader,
+        );
       opened = await call('open', resource);
       if (!opened) return null;
       const { token, reference } = opened;
       const local = await destination(reference);
-      const { namespace, digest } = local;
-      const rule = { namespace, ids: [digest], write: true, sync: true };
+      const ids = [binaryId(local)];
+      const rule = { namespace: local.namespace, ids, write: true };
       const access = Permissions.local([rule], { signal, resource: authorize });
       const readers = new Map();
       const api = {
         [UNIT]: {
-          manifest: (args) => call('manifest', args),
-          readRange: async (args) => {
+          manifest: (args, options) => call('manifest', args, options),
+          readRanges: async (args, options) => {
             const reader = readers.get(args.streamId);
             if (!reader) throw new Error('Peer reader is unavailable');
             try {
-              return await call('readRange', args, reader);
+              return await call('readRanges', args, options, reader);
             } finally {
               readers.delete(args.streamId);
             }
@@ -144,16 +182,8 @@ const createPeerTransfer = (storage, proxy) => {
         active: true,
         api,
         createReadable() {
-          const id = crypto.randomUUID();
-          const reader = {
-            id,
-            source: null,
-            async *[Symbol.asyncIterator]() {
-              yield* reader.source;
-            },
-            terminate: () => stopStream(reader.source),
-          };
-          readers.set(id, reader);
+          const reader = peerReader(crypto.randomUUID());
+          readers.set(reader.id, reader);
           return reader;
         },
       };
@@ -184,7 +214,9 @@ const createPeerTransfer = (storage, proxy) => {
     }
   };
 
-  return { offer, download };
+  const close = ({ grace } = {}) => service.close({ grace });
+
+  return { offer, download, close };
 };
 
 export { CONTROL, UNIT, createPeerTransfer };

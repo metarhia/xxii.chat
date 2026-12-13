@@ -35,7 +35,6 @@ const PURPOSES = new Set([
   'file-manifest-key',
   'file-chunk',
   'file-chunk-key',
-  'file-blob',
   'file-plain',
   'file-root',
   'leave-request',

@@ -19,6 +19,7 @@ import {
   isHash,
   pieceSize,
   pieceReference,
+  pieceDestination,
   validIndex,
   verifiedPoster,
 } from './video-pieces.js';
@@ -41,7 +42,7 @@ const accountKey = (identity) => {
 };
 
 const transferManifest = ({ size, pieceBytes, hashes, digest }) => ({
-  version: 1,
+  hash: 'sha256',
   size,
   chunkSize: pieceBytes,
   chunks: hashes,
@@ -67,6 +68,7 @@ const createVideoStore = ({
   const binary = storage.binary;
   const acquire = leasedBinarySources(binary, report);
   const sessions = new WeakMap();
+  const connections = new Set();
   const active = new Map();
   const readers = new Map();
   const run = queueLock({
@@ -96,6 +98,7 @@ const createVideoStore = ({
       ) {
         throw new Error('Video storage account changed.');
       }
+      return true;
     };
     const scope = `local:video:${hash}`;
     return {
@@ -116,14 +119,18 @@ const createVideoStore = ({
 
   const set = async (key, entity, id, data, expected) => {
     const { scope, signal } = key;
-    const recordId = await productId(entity, scope, id);
-    const revision = await storage.set(recordId, productData(id, data), {
-      entity,
-      scope,
-      revision: expected,
-      signal,
-      sync: 'local',
-    });
+    const recordId = productId(entity, scope, id);
+    const revision = await storage.set(
+      recordId,
+      productData(entity, id, data),
+      {
+        entity,
+        scope,
+        revision: expected,
+        signal,
+        sync: 'local',
+      },
+    );
     if (!revision) throw new Error('Stored video changed.');
     return { id, recordId, entity, scope, revision, data };
   };
@@ -140,12 +147,17 @@ const createVideoStore = ({
     const { client } = context;
     let connection = sessions.get(client);
     if (!connection) {
-      connection = { controller: new AbortController(), resources: new Map() };
-      sessions.set(client, connection);
-      client.on('close', () => {
-        connection.controller.abort();
+      const controller = new AbortController();
+      const closed = () => {
+        controller.abort();
         connection.resources.clear();
-      });
+        client.off('close', closed);
+        connections.delete(connection);
+      };
+      connection = { controller, resources: new Map(), closed };
+      sessions.set(client, connection);
+      connections.add(connection);
+      client.on('close', closed);
     }
     const { resources } = connection;
     resources.delete(key.recordId);
@@ -559,12 +571,7 @@ const createVideoStore = ({
     );
     const { index, device } = input;
     if (typeof device !== 'string' || device.length !== 36) return false;
-    const destination = (remote) => {
-      if (remote?.digest !== spec.digest || remote.size !== spec.size) {
-        throw new Error('Remote piece does not match the video manifest.');
-      }
-      return { namespace, ...spec };
-    };
+    const destination = pieceDestination(namespace, spec);
     const lease = await acquire(namespace, spec.digest, () =>
       transfer.download({
         client: context.client,
@@ -698,7 +705,11 @@ const createVideoStore = ({
     openTransfer,
     receiveTransfer,
   });
-  return { serve };
+  const close = () => {
+    for (const connection of [...connections]) connection.closed();
+  };
+
+  return { serve, close };
 };
 
 export { createVideoStore };

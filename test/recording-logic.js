@@ -3,8 +3,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { BinaryStore, createMemoryFiles } = require('globalstorage');
 const { productStorage } = require('./fixtures/storage.js');
+
+const library = import('../application/static/globalstorage.js');
 
 const loadFiles = () => import('../application/static/recording-files.js');
 const loadWebm = () => import('../application/static/recording-webm.js');
@@ -35,6 +36,7 @@ test('recording repair keeps the last acknowledged duration', async (t) => {
   for (const confirmed of [true, false]) {
     const name = confirmed ? 'acknowledged tail' : 'unconfirmed tail';
     await t.test(name, async (t) => {
+      const { createMemoryFiles } = await library;
       const files = createMemoryFiles();
       const write = files.binary.write;
       let interrupted = false;
@@ -109,6 +111,7 @@ test('staged tab writes fold into the next stage', async (t) => {
   for (const written of [true, false]) {
     const name = written ? 'written tail' : 'missing tail';
     await t.test(name, async (t) => {
+      const { BinaryStore, createMemoryFiles } = await library;
       const files = createMemoryFiles();
       const storage = await productStorage({ files });
       t.after(() => storage.close());
@@ -161,6 +164,147 @@ test('staged tab writes fold into the next stage', async (t) => {
       assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
     });
   }
+});
+
+test('recordings page on when a sorted query reports no total', async (t) => {
+  const { createRecordingStore } =
+    await import('../application/static/recording-store.js');
+  const userId = '11'.repeat(32);
+  const deviceId = '22'.repeat(32);
+  const native = await productStorage();
+  t.after(() => native.close());
+  const query = async (request, options) => {
+    const page = await native.query(request, options);
+    return request.sort ? { ...page, total: null } : page;
+  };
+  const storage = new Proxy(native, {
+    get(target, name) {
+      if (name === 'query') return query;
+      const value = target[name];
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const { api } = createRecordingStore({
+    storage,
+    account: () => ({ userId, deviceId }),
+    proxy: { register() {}, port: () => true },
+    report: assert.fail,
+  });
+  const client = new EventEmitter();
+  const context = { client, peerId: 'recorder' };
+  const ids = ['r-1', 'r-2', 'r-3'];
+  for (const [i, recording] of ids.entries()) {
+    const meta = { ...input, id: recording, started: input.started + i };
+    await api.open({ recording, meta }, context);
+  }
+  client.emit('close');
+  assert.deepEqual(await api.repair(), { repaired: 3, failed: 0 });
+  const seen = [];
+  let after = null;
+  do {
+    const page = await api.list({ after, limit: 1 });
+    seen.push(...page.items.map((item) => item.id));
+    after = page.next;
+  } while (after !== null);
+  assert.deepEqual(seen, ids.toReversed());
+});
+
+test('erasing a recording deletes it whole or not at all', async (t) => {
+  const { createRecordingStore } =
+    await import('../application/static/recording-store.js');
+  const { BinaryStore, createMemoryFiles } = await library;
+  const files = createMemoryFiles();
+  const storage = await productStorage({ files });
+  t.after(() => storage.close());
+  const tab = new BinaryStore(files);
+  t.after(() => tab.close());
+  const userId = '11'.repeat(32);
+  const deviceId = '22'.repeat(32);
+  const { api, source, close } = createRecordingStore({
+    storage,
+    account: () => ({ userId, deviceId }),
+    proxy: { register() {}, port: () => true },
+    report: assert.fail,
+  });
+  t.after(close);
+  const client = new EventEmitter();
+  const context = { client, peerId: 'recorder' };
+  const bytes = Uint8Array.of(1, 2, 3, 4);
+  const record = async (recording) => {
+    await api.open({ recording, meta: { ...input, id: recording } }, context);
+    await api.write(
+      { recording, duration: 1000, id: 'bytes' },
+      {
+        ...context,
+        getStream: () => ({
+          size: bytes.length,
+          terminate() {},
+          async *[Symbol.asyncIterator]() {
+            yield bytes;
+          },
+        }),
+      },
+    );
+    await api.close({ recording, duration: 1000 }, context);
+  };
+  const play = async (recording, range) => {
+    const saved = await source(recording, 'program.mp4');
+    const headers = range ? { Range: range } : {};
+    const request = new Request('http://localhost', { headers });
+    const response = await saved.serve(request);
+    return new Uint8Array(await response.arrayBuffer());
+  };
+  const records = async () => {
+    const page = await storage.query({ entity: 'local-recording' });
+    return page.items.length;
+  };
+
+  await t.test('a body shared with a playing copy', async () => {
+    await record('r-1');
+    await record('r-2');
+    assert.deepEqual(await play('r-1', 'bytes=0-1'), bytes.subarray(0, 2));
+    assert.equal(await api.remove({ recording: 'r-2' }), true);
+    assert.equal(await api.meta({ recording: 'r-2' }), null);
+    assert.deepEqual(await play('r-1'), bytes);
+  });
+
+  await t.test('a draft held open elsewhere', async () => {
+    const recording = 'edited-1';
+    const meta = { ...input, id: recording };
+    const { draft } = await api.open({ recording, meta }, context);
+    const before = await records();
+    const held = await tab.open({ ...draft, existing: true });
+    await assert.rejects(api.discardEdit({ recording }, context), /in use/);
+    assert.equal(await records(), before);
+    await held.close();
+    await api.discardEdit({ recording }, context);
+    assert.equal(await records(), before - 1);
+    const reopen = tab.open({ ...draft, existing: true });
+    await assert.rejects(reopen, { code: 'ENOTFOUND' });
+  });
+});
+
+test('a closed recording store releases its tabs', async (t) => {
+  const { createRecordingStore } =
+    await import('../application/static/recording-store.js');
+  const storage = await productStorage();
+  t.after(() => storage.close());
+  const userId = '11'.repeat(32);
+  const deviceId = '22'.repeat(32);
+  const { api, close } = createRecordingStore({
+    storage,
+    account: () => ({ userId, deviceId }),
+    proxy: { register() {}, port: () => true },
+    report: assert.fail,
+  });
+  const client = new EventEmitter();
+  const context = { client, peerId: 'recorder' };
+  await api.open({ recording: input.id, meta: input }, context);
+  assert.equal(client.listenerCount('close'), 1);
+  await close();
+  assert.equal(client.listenerCount('close'), 0);
+  const stage = { recording: input.id, size: 1, duration: 0 };
+  await assert.rejects(api.stage(stage, context), /not open in this tab/);
 });
 
 test('names replace unsafe characters and keep the date', async () => {

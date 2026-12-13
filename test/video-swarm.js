@@ -30,7 +30,9 @@ const openViewer = async (browser, url) => {
         const worker = await videoClient();
         await worker.load('peertransfer');
         worker.api.peertransfer.on('request', ({ method, args }) => {
-          window.videoPeerMethods.push([method, args.length ?? null]);
+          let length = 0;
+          for (const [start, end] of args.ranges ?? []) length += end - start;
+          window.videoPeerMethods.push([method, length]);
         });
       }, { once: true });`,
     },
@@ -147,7 +149,7 @@ test(
     assert.ok(methods.some(([method]) => method === 'manifest'));
     assert.ok(
       methods.some(
-        ([method, length]) => method === 'readRange' && length === 512 * 1024,
+        ([method, length]) => method === 'readRanges' && length === 512 * 1024,
       ),
     );
 

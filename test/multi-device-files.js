@@ -13,7 +13,6 @@ const kit = require('./fixtures/multi-device/pairing-kit.js');
 const { ORIGIN, launch, startCallServer } = harness;
 const { PEERS, READY, DIALOG, installation, click } = kit;
 const { approve, isUser, isUpstream, userOf } = kit;
-const { prefix } = require('../application/static/canonical.js');
 const { DEFAULT_CHUNK } = require('../application/static/file-manifest.js');
 
 const MARKER = 'PLAINTEXT-MARKER-of-a-private-clip';
@@ -54,8 +53,7 @@ const filesOf = async (directory) => {
 const scan = async (file) => {
   const needles = [Buffer.from(MARKER), Buffer.from('clip.mp4')];
   const overlap = Math.max(...needles.map(({ length }) => length)) - 1;
-  const hash = crypto.createHash('sha256').update(prefix('file-blob'));
-  const raw = crypto.createHash('sha256');
+  const hash = crypto.createHash('sha256');
   let tail = Buffer.alloc(0);
   let size = 0;
   try {
@@ -65,11 +63,10 @@ const scan = async (file) => {
         assert.equal(bytes.includes(needle), false, file);
       }
       hash.update(chunk);
-      raw.update(chunk);
       size += chunk.length;
       tail = bytes.subarray(Math.max(0, bytes.length - overlap));
     }
-    return { digest: hash.digest('hex'), raw: raw.digest('hex'), size };
+    return { digest: hash.digest('hex'), size };
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw error;
@@ -87,7 +84,7 @@ const checkServer = async (directory) => {
   for (const file of files) {
     if (
       !file.startsWith(records) ||
-      !/^[a-f0-9-]{36}\.json$/.test(path.basename(file))
+      !/^[a-f0-9]{64}\.json$/.test(path.basename(file))
     ) {
       continue;
     }
@@ -95,26 +92,19 @@ const checkServer = async (directory) => {
     if (meta.entity !== 'opaque-blob' || meta.deleted) {
       continue;
     }
-    const { opaqueId, binary } = state;
+    assert.deepEqual(Object.keys(state), ['binary']);
+    const { binary } = state;
     const { digest, namespace, size } = binary;
     assert.match(meta.scope, /^local:opaque-blobs:[a-f0-9]{64}$/);
     assert.equal(namespace, 'opaque-' + meta.scope.split(':').at(-1));
     assert.equal(meta.sync, 'local');
     const folder = path.join(root, 'binaries', namespace);
-    const sealed = path.join(folder, 'sealed', `${digest}.json`);
+    const sealed = path.join(folder, 'sealed', `sha256-${digest}.json`);
     const description = JSON.parse(await fs.readFile(sealed, 'utf8'));
     assert.equal(description.manifest.digest, digest);
     assert.equal(description.manifest.size, size);
     const stored = path.join(folder, 'bodies', `${description.body}.bin`);
-    assert.deepEqual(
-      scanned.get(stored),
-      {
-        size,
-        digest: opaqueId,
-        raw: digest,
-      },
-      stored,
-    );
+    assert.deepEqual(scanned.get(stored), { size, digest }, stored);
     if (blobs.has(stored)) continue;
     blobs.add(stored);
     total += size;

@@ -59,8 +59,8 @@ const createRecordingSync = (options) => {
     await check(own);
     const target = consentId(own);
     const scope = scopeOf(own);
-    const id = await productId(CONSENT, scope, target);
-    return storage.set(id, productData(target, { enabled: true }), {
+    const id = productId(CONSENT, scope, target);
+    return storage.set(id, productData(CONSENT, target, { enabled: true }), {
       entity: CONSENT,
       scope,
       sync: 'local',
@@ -84,14 +84,18 @@ const createRecordingSync = (options) => {
     const signal = identity.signal?.();
     const target = await keyOf(own, recording);
     const scope = scopeOf(own);
-    const id = await productId(ENTITY, scope, target);
+    const id = productId(ENTITY, scope, target);
     await check(own);
-    await storage.set(id, productData(target, { recording, fileId, length }), {
-      entity: ENTITY,
-      scope,
-      sync: 'local',
-      signal,
-    });
+    await storage.set(
+      id,
+      productData(ENTITY, target, { recording, fileId, length }),
+      {
+        entity: ENTITY,
+        scope,
+        sync: 'local',
+        signal,
+      },
+    );
   };
 
   const sourceOf = async (own, fileId) => {

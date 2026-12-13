@@ -148,6 +148,38 @@ test('verified ciphertext wins over a corrupted source', async () => {
   assert.equal(tampered, manifest.chunks.length);
 });
 
+test('manifest bytes that miss their id are banned per source', async () => {
+  const lib = await load();
+  const bytes = bytesOf(300);
+  const id = await lib.manifests.blobIdOf(bytes);
+  const kept = [];
+  let forged = 0;
+  const sources = [
+    source({
+      id: 'forged',
+      cost: 0,
+      get: async () => {
+        forged++;
+        return bytesOf(301);
+      },
+    }),
+    source({ id: 'honest', cost: 1, get: async () => bytes }),
+  ];
+  const blobs = {
+    read: async () => null,
+    put: async (key, value) => kept.push([key, value]),
+  };
+  const fetcher = lib.fetch.createFetcher({
+    blobs,
+    sources: () => sources,
+    limits,
+  });
+  assert.deepEqual(await fetcher.manifestBytes(id), bytes);
+  assert.deepEqual(kept, [[id, bytes]]);
+  assert.deepEqual(await fetcher.manifestBytes(id), bytes);
+  assert.equal(forged, 1);
+});
+
 test('a verified local copy avoids corrupted remote copies', async () => {
   const lib = await load();
   const { manifest, blobs } = await makeFile(lib, 3);
@@ -227,7 +259,13 @@ test('an upload skips verified remote inventory it already holds', async () => {
     manifest,
     manifestId,
   });
-  assert.deepEqual(done, { sent: 3, skipped: 2, failed: 0, state: 'complete' });
+  assert.deepEqual(done, {
+    sent: 3,
+    skipped: 2,
+    failed: 0,
+    busy: 0,
+    state: 'complete',
+  });
   assert.deepEqual(sent, new Set([manifestId, ...ids.slice(2)]));
 });
 
@@ -268,9 +306,190 @@ test('uploads check receipts before retrying transient failures', async () => {
     manifestId,
     signal,
   });
-  assert.deepEqual(done, { sent: 2, skipped: 1, failed: 2, state: 'failed' });
+  assert.deepEqual(done, {
+    sent: 2,
+    skipped: 1,
+    failed: 2,
+    busy: 0,
+    state: 'failed',
+  });
   assert.equal(attempts.get(acknowledged), 1);
   assert.equal(attempts.get(busy), 2);
   assert.equal(attempts.get(revoked), 1);
   assert.equal(attempts.has(missing), false);
+});
+
+test('uploads retry a busy library error once', async () => {
+  const lib = await load();
+  const { manifest, blobs, keyring } = await makeFile(lib, 1);
+  const sealed = await lib.manifests.sealManifest({ keyring, manifest });
+  blobs.set(sealed.id, new TextEncoder().encode(sealed.text));
+  const attempts = new Map();
+  const remote = {
+    have: async () => [],
+    async put(scope, id) {
+      const count = (attempts.get(id) ?? 0) + 1;
+      attempts.set(id, count);
+      if (count === 1) throw Object.assign(new Error(), { code: 'EBUSY' });
+    },
+  };
+  const store = { read: (id) => blobs.get(id) ?? null };
+  const uploader = lib.upload.createUploader({ blobs: store, remote });
+  const done = await uploader.push({
+    scope: manifest.scope,
+    manifest,
+    manifestId: sealed.id,
+  });
+  assert.equal(done.state, 'complete');
+  assert.equal(done.failed, 0);
+  for (const count of attempts.values()) assert.equal(count, 2);
+});
+
+test('a quota race at finish ends uploads in the quota state', async () => {
+  const lib = await load();
+  const { manifest, blobs, keyring } = await makeFile(lib, 1);
+  const sealed = await lib.manifests.sealManifest({ keyring, manifest });
+  blobs.set(sealed.id, new TextEncoder().encode(sealed.text));
+  const limited = () =>
+    Object.assign(new Error('Limit exceeded'), {
+      code: 'Limit exceeded',
+      status: 413,
+    });
+  const store = { read: (id) => blobs.get(id) ?? null };
+  const outcomes = [
+    () => limited(),
+    (count) =>
+      count === 1
+        ? limited()
+        : Object.assign(new Error(), {
+            code: 'protected/quota',
+          }),
+  ];
+  for (const failure of outcomes) {
+    const attempts = new Map();
+    const remote = {
+      have: async () => [],
+      async put(scope, id) {
+        const count = (attempts.get(id) ?? 0) + 1;
+        attempts.set(id, count);
+        throw failure(count);
+      },
+    };
+    const uploader = lib.upload.createUploader({ blobs: store, remote });
+    const done = await uploader.push({
+      scope: manifest.scope,
+      manifest,
+      manifestId: sealed.id,
+    });
+    assert.equal(done.state, 'quota');
+    assert.equal(done.sent, 0);
+  }
+});
+
+test('a refused range burst is busy, then retried', async (t) => {
+  const lib = await load();
+  const tooMany = () =>
+    Object.assign(new Error('Too many requests'), {
+      code: 'Too many requests',
+      status: 429,
+    });
+  const { manifest, blobs, keyring } = await makeFile(lib, 1);
+  const refused = source({
+    kind: 'server',
+    get: async () => {
+      throw tooMany();
+    },
+  });
+  const fetcher = lib.fetch.createFetcher({
+    blobs: empty,
+    sources: () => [refused],
+    limits,
+    report: assert.fail,
+  });
+  await assert.rejects(fetcher.chunk(manifest, 0), { code: 'file/busy' });
+  const sealed = await lib.manifests.sealManifest({ keyring, manifest });
+  blobs.set(sealed.id, new TextEncoder().encode(sealed.text));
+  const attempts = new Map();
+  const remote = {
+    have: async () => [],
+    async put(scope, id) {
+      const count = (attempts.get(id) ?? 0) + 1;
+      attempts.set(id, count);
+      if (count === 1) throw tooMany();
+    },
+  };
+  const store = { read: (id) => blobs.get(id) ?? null };
+  const uploader = lib.upload.createUploader({ blobs: store, remote });
+  const done = await uploader.push({
+    scope: manifest.scope,
+    manifest,
+    manifestId: sealed.id,
+  });
+  assert.equal(done.state, 'complete');
+  const { createLocalAttachments } = await import(
+    `${STATIC}local-attachments.js`
+  );
+  const storage = await productStorage();
+  t.after(() => storage.close());
+  const bytes = Uint8Array.of(4, 2);
+  const checksum = createHash('sha256').update(bytes).digest('hex');
+  const file = { id: 'a-busy-file', checksum, size: bytes.length };
+  let api;
+  const proxy = {
+    register(name, methods) {
+      api = methods;
+    },
+    broadcast() {},
+  };
+  let downloads = 0;
+  createLocalAttachments({
+    storage,
+    proxy,
+    account: () => ({ userId: USER, deviceId: 'ab'.repeat(32) }),
+    report: assert.fail,
+    async fetchRemote(input, { destination, published }) {
+      if (++downloads < 3) throw Object.assign(tooMany(), { code: 429 });
+      const draft = await storage.binary.open(destination);
+      try {
+        await draft.write(bytes);
+        return await draft.seal({ published });
+      } finally {
+        await draft.close();
+      }
+    },
+  });
+  assert.equal(await api.fetch(file), true);
+  assert.equal(downloads, 3);
+});
+
+test('a pace that outlasts the retry leaves the upload busy', async () => {
+  const lib = await load();
+  const { manifest, blobs, keyring } = await makeFile(lib, 2);
+  const sealed = await lib.manifests.sealManifest({ keyring, manifest });
+  blobs.set(sealed.id, new TextEncoder().encode(sealed.text));
+  const paced = new Set(manifest.chunks.map((entry) => entry.slice(0, 64)));
+  const attempts = new Map();
+  const remote = {
+    have: async () => [],
+    async put(scope, id) {
+      attempts.set(id, (attempts.get(id) ?? 0) + 1);
+      if (!paced.has(id)) return;
+      throw Object.assign(new Error('Too many requests'), {
+        code: 'Too many requests',
+        status: 429,
+      });
+    },
+  };
+  const store = { read: (id) => blobs.get(id) ?? null };
+  const uploader = lib.upload.createUploader({ blobs: store, remote });
+  const done = await uploader.push({
+    scope: manifest.scope,
+    manifest,
+    manifestId: sealed.id,
+  });
+  assert.equal(done.state, 'busy');
+  assert.equal(done.failed, 0);
+  assert.equal(done.busy, paced.size);
+  assert.equal(done.sent, 1);
+  for (const id of paced) assert.equal(attempts.get(id), 2);
 });

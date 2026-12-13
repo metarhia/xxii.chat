@@ -19,6 +19,7 @@ import {
 } from './canonical.js';
 import {
   randomBytes,
+  sha256,
   hash,
   hashBody,
   hkdf,
@@ -78,7 +79,7 @@ const BLOB_NAMES = [
 const MEDIA_REQUIRED = ['name', 'mime'];
 const MEDIA_OPTIONAL = ['kind', 'width', 'height', 'duration'];
 
-const blobIdOf = async (bytes) => hex(await hash('file-blob', bytes));
+const blobIdOf = async (bytes) => hex(await sha256(bytes));
 
 const plainHashOf = async (bytes) => hex(await hash('file-plain', bytes));
 
