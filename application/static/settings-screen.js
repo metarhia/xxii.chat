@@ -50,6 +50,11 @@ const markup = `
       data-page="storage"
     ></xxii-settings-storage>
 
+    <xxii-settings-conflicts
+      class="settings-page"
+      data-page="conflicts"
+    ></xxii-settings-conflicts>
+
     <xxii-settings-security
       class="settings-page"
       data-page="security"

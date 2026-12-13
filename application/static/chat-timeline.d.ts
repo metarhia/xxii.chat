@@ -94,6 +94,7 @@ interface ChatTimeline extends HTMLElement {
   openEditor(row: HTMLElement, value: string, limit: number): boolean;
   placeEditor(row: HTMLElement | null): boolean;
   closeEditor(): void;
+  set editNote(lines: string[]);
   focusEditor(): void;
   item(id: string): HTMLElement | null;
   kind(node: HTMLElement): '' | 'message' | 'post' | 'article';

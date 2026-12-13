@@ -12,11 +12,20 @@ const markup = `
   <span aria-hidden="true">·</span>
   <button id="undo-btn" class="link-btn" type="button">undo</button>
 </div>
+<div
+  id="pinned-toast"
+  class="notification warning undo-toast stale-notice hidden"
+  role="status"
+>
+  <span id="pinned-text"></span>
+  <button id="pinned-btn" class="link-btn" type="button">dismiss</button>
+</div>
 `;
 
 class Toast extends globalThis.HTMLElement {
   #notice = null;
   #undo = null;
+  #pinned = null;
   #timer = null;
 
   connectedCallback() {
@@ -24,6 +33,7 @@ class Toast extends globalThis.HTMLElement {
       this.innerHTML = markup;
       this.#notice = this.querySelector('#notification');
       this.#undo = this.querySelector('#undo-toast');
+      this.#pinned = this.querySelector('#pinned-toast');
     }
     this.addEventListener('click', this.#click);
   }
@@ -40,6 +50,7 @@ class Toast extends globalThis.HTMLElement {
 
   #click = ({ target }) => {
     if (target.closest('#undo-btn')) emit(this, 'xxii-toast-undo');
+    if (target.closest('#pinned-btn')) emit(this, 'xxii-toast-dismiss');
   };
 
   show(message, type, timeout, region = null) {
@@ -51,6 +62,15 @@ class Toast extends globalThis.HTMLElement {
     this.#timer = setTimeout(() => {
       this.#notice.classList.add('hidden');
     }, timeout);
+  }
+
+  pin(text) {
+    this.#pinned.firstElementChild.textContent = text;
+    this.#pinned.classList.remove('hidden');
+  }
+
+  unpin() {
+    this.#pinned.classList.add('hidden');
   }
 
   set undo(text) {

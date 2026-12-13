@@ -77,5 +77,68 @@
         node.assert.strictEqual(result, expected);
       }
     });
+
+    await t.test('A grant attests the replica that holds it', async () => {
+      const { permissions } = db.globalstorage;
+      const { hosting } = domain;
+      const control = new AbortController();
+      const attested = async (client) => {
+        const { token } = await hosting.grant(client);
+        const access = permissions.use(token, { client });
+        permissions.revoke(token);
+        hosting.grants.delete(client);
+        return access.replica;
+      };
+      const principal = {
+        sessionId: 's1',
+        userId: 'u'.repeat(64),
+        deviceId: 'd'.repeat(64),
+        head: 'head',
+        perms: ['send-message'],
+      };
+      const stubs = {
+        principal: async () => principal,
+      };
+      const previous = {
+        principal: hosting.principal,
+        permissionSignal: domain.auth.permissionSignal,
+      };
+      hosting.principal = stubs.principal;
+      domain.auth.permissionSignal = () => control.signal;
+      try {
+        const replica = await attested({ emit() {}, on() {} });
+        node.assert.strictEqual(replica, principal.deviceId);
+      } finally {
+        hosting.principal = previous.principal;
+        domain.auth.permissionSignal = previous.permissionSignal;
+      }
+    });
+
+    await t.test('Node peers attest a digest of their origin', async () => {
+      const { permissions } = db.globalstorage;
+      const { hosting } = domain;
+      const origin = `https://${'n'.repeat(200)}.example`;
+      const peer = domain['node-peer'];
+      const previous = { current: peer.current, principal: hosting.principal };
+      const controller = new AbortController();
+      peer.current = () => ({
+        origin,
+        controller,
+        selected: new Set(),
+      });
+      hosting.principal = async () => null;
+      const client = { emit() {}, on() {} };
+      try {
+        const { token } = await hosting.grant(client);
+        const { replica } = permissions.use(token, { client });
+        permissions.revoke(token);
+        hosting.grants.delete(client);
+        node.assert.match(replica, /^node:[0-9a-f]{64}$/);
+        node.assert.ok(!replica.includes('nnnn'));
+      } finally {
+        peer.current = previous.current;
+        hosting.principal = previous.principal;
+      }
+    });
   },
 });

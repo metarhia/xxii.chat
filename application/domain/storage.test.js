@@ -7,6 +7,7 @@
       'anchor',
       'boundary',
       'confirmed',
+      'editing',
       'exportPage',
       'finish',
       'importPage',

@@ -19,6 +19,7 @@ const PRIVATE = new Map([
 const PREFIXES = [
   ['xxii:call-volume:', 'account', 32, 128],
   ['xxii:speech-language:', 'account', 32, 35],
+  ['xxii:conflicts:', 'account', 256, 128],
   ['xxii:drafts:', 'account', 128 * KB, 384],
   ['xxii:mention-drafts:', 'account', 64 * KB, 384],
   ['xxii:contact-trust:', 'private', 16 * KB, 64],

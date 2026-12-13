@@ -5,6 +5,7 @@ async () => {
   const { productSchema, productId, productRecord } =
     lib.shared.load('storage-schema.js');
   const { storageProducts } = lib.shared.load('storage-products.js');
+  const { createRetention } = lib.shared.load('storage-retention.js');
   const chat = lib.shared.load('chat.js');
   const hostedSync = lib.shared.load('hosted-sync.js');
   const binaryIO = lib.shared.load('binary-io.js');
@@ -42,10 +43,15 @@ async () => {
   const database = db.globalstorage;
   const permissions = new Permissions();
   const products = storageProducts(storage);
+  const retention = createRetention({
+    storage,
+    report: (error) => console.error(error),
+  });
   let service;
   try {
     Object.assign(database, {
       storage,
+      retention,
       permissions,
       products,
       productId,
@@ -70,6 +76,7 @@ async () => {
       exportPage: 'public',
       importPage: 'public',
       anchor: 'public',
+      editing: 'public',
     };
     service = registerStorage(application, storage, {
       permissions,
@@ -102,7 +109,9 @@ async () => {
     database.parent = domain['node-peer'].connect(storage, (error) =>
       console.error(error),
     );
+    retention.start();
   } catch (error) {
+    await retention.stop();
     await service?.close();
     await storage.close();
     throw error;

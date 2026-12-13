@@ -3,6 +3,7 @@ import { originOf } from './known-signaling.js';
 import { createUpstreamAuth } from './upstream-auth.js';
 import { verifyNodeIdentity } from './node-trust.js';
 import { findProductRecord, productData, productId } from './storage-schema.js';
+import { sameStale } from './stale-notice.js';
 
 const ENTITY = 'selected-uplink';
 const ROOT = self.location.origin;
@@ -21,6 +22,7 @@ const createSelectedUpstream = (options) => {
   let state = { endpoint: ROOT, parent: null, status: 'local' };
   let pending = null;
   let review = null;
+  let stale = null;
   const snapshot = () => ({ ...state, review });
   const publish = () => proxy.broadcast('uplink/changed', snapshot());
   const verifyNode = async (client, endpoint, principal, signal, approval) => {
@@ -194,6 +196,11 @@ const createSelectedUpstream = (options) => {
       state = { ...state, status: 'ready', reason: '' };
       publish();
     }
+  };
+  const markStale = (next) => {
+    if (sameStale(stale, next)) return;
+    stale = next;
+    publish();
   };
   proxy.register('uplink', { state: async () => snapshot(), switch: change });
   return { restore, state: snapshot, verifyNode, syncState };

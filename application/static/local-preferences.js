@@ -88,6 +88,22 @@ const createLocalPreferences = (options) => {
     }
   };
 
+  const accountValue = async (key) => {
+    if (preferenceKey(key)?.group !== 'account') {
+      throw new TypeError('Not an account preference');
+    }
+    const lease = await leaseOf();
+    if (lease.user === null) return null;
+    const record = await findProductRecord(storage, key, {
+      entity: ENTITY,
+      scope: lease.scope,
+    });
+    await lease.check();
+    if (record?.scope !== lease.scope || record.entity !== ENTITY) return null;
+    const { value, key: stored } = record.data;
+    return stored === key && typeof value === 'string' ? value : null;
+  };
+
   const recordPage = async ({
     binding,
     group,
@@ -278,7 +294,7 @@ const createLocalPreferences = (options) => {
     write: (input) => save(input, false),
     writePrivate: (input) => save(input, true),
   });
-  return { invalidate, appSettings };
+  return { invalidate, appSettings, accountValue };
 };
 
 export { createLocalPreferences, readInstallPreference };

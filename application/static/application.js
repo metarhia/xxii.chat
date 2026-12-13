@@ -2,6 +2,7 @@ import { Emitter } from './metautil.js';
 import { bindRecordingStore } from './recording-client.js';
 import { bindStudioStore } from './studio-storage.js';
 import { bindLocalPreferences } from './preferences.js';
+import { bindConflicts } from './conflict-center.js';
 import { Metacom } from './metacom.js';
 import { protectionBoard } from './protection-board.js';
 import { createIdentityClient } from './identity-client.js';
@@ -69,7 +70,7 @@ const listenStorage = (metacom, unsupported) => {
   metacom.api.storage = unit;
 };
 
-const negotiate = async (metacom) => {
+const negotiate = async (metacom, recovered) => {
   const { features } = metacom.api.cache;
   if (typeof features !== 'function') {
     throw new Error('Incompatible service worker.');
@@ -97,10 +98,13 @@ const negotiate = async (metacom) => {
     'studiostore',
     'uplink',
     'localprefs',
+    'conflicts',
+    'reservations',
   );
   await bindLocalPreferences(metacom);
   bindRecordingStore(metacom);
   bindStudioStore(metacom);
+  bindConflicts(metacom, { onRecovered: recovered });
   return createIdentityClient({ api: metacom.api.identity });
 };
 
@@ -206,7 +210,9 @@ class Application extends Emitter {
     if (release?.contract !== WORKER_CONTRACT) {
       throw new Error('Incompatible service worker.');
     }
-    this.identity = await negotiate(metacom);
+    this.identity = await negotiate(metacom, (count) => {
+      this.conflictsRecovered?.(count);
+    });
     this.metacom = metacom;
     this.api = metacom.api;
     this.emit('ready');

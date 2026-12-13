@@ -209,6 +209,7 @@ const STORAGE = [
   storage('private', 'xxii:destinations', 'streaming-destinations', 'secret'),
   storage('replica', 'xxii:call-volume:', 'contact-volume', 'device', true),
   storage('replica', 'xxii:speech-language:', 'device-state', 'device', true),
+  storage('replica', 'xxii:conflicts:', 'device-state', 'device', true),
   storage('replica', 'xxii:storage-persist', 'device-state', 'device'),
   storage('replica', 'xxii:devices-seen', 'device-state', 'device'),
   storage('private', 'xxii:contact-trust:', 'contact-trust', 'secret', true),

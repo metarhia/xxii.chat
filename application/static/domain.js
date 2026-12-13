@@ -1,4 +1,6 @@
 import { userName } from './names.js';
+import { bindReservations } from './reservation-client.js';
+import { createStaleAnnouncer } from './stale-notice.js';
 import { REACTIONS, ICONS, CHANNELS, GENERAL } from './chat.js';
 import { MAX_LENGTH, TEXT_LENGTH, QUOTE_LENGTH } from './chat.js';
 import { pairOf, pairFor, otherOf, isPair, isStrongId } from './pair.js';
@@ -1072,6 +1074,7 @@ class ChatApplication extends Application {
       },
       'edit-topic': () => this.editDescription(),
       'save-topic': (text) => this.saveDescription(text),
+      'close-topic': () => this.closeDescription(),
       'close-search': () => this.closeSearch(),
       filter: (text) => {
         this.filter = text;
@@ -1102,6 +1105,9 @@ class ChatApplication extends Application {
       },
     );
     this.toast.addEventListener('xxii-toast-undo', () => this.runUndo());
+    this.toast.addEventListener('xxii-toast-dismiss', () => {
+      this.staleAnnouncer?.dismiss();
+    });
     this.palette.addEventListener('xxii-emoji-pick', ({ detail }) => {
       this.insertEmoji(detail);
     });
@@ -1407,6 +1413,7 @@ class ChatApplication extends Application {
     );
     window.addEventListener('beforeunload', () => this.syncUsername());
     window.addEventListener('pagehide', ({ persisted }) => {
+      this.releaseAll();
       this.sync?.flushAll();
       this.closeSpeechTools();
       const session = this.callSession;
@@ -1465,6 +1472,7 @@ class ChatApplication extends Application {
     if (gate && typeof gate.then === 'function') await gate;
     await this.ensureIdentity();
     this.chatBridge();
+    this.reservations = bindReservations(this.metacom, this.identity);
     this.recordings
       .repair()
       .then(() => this.refreshRecordings())
@@ -4522,6 +4530,9 @@ class ChatApplication extends Application {
     if (this.article || !this.canDescribe()) return;
     const { description = '' } = this.replica.get(this.chat);
     this.header.topic = description;
+    this.reserve('topic', this.channelEntity(), this.chat, (lines) => {
+      this.header.topicNote = lines;
+    });
   }
 
   saveDescription(description) {
@@ -4533,7 +4544,44 @@ class ChatApplication extends Application {
   }
 
   closeDescription() {
+    this.release('topic');
     this.header.topic = null;
+    this.header.topicNote = [];
+  }
+
+  reserve(kind, entity, id, show) {
+    this.release(kind);
+    if (!this.reservations || isPair(this.chat)) return;
+    const scope = `hosted:${this.channelEntity()}:${this.chat}`;
+    const claim = { released: false, handle: null };
+    this.claims ??= new Map();
+    this.claims.set(kind, claim);
+    const target = { entity, scope, id };
+    const report = (error) => this.logger.log('Reservation:', error.message);
+    const paint = (lines) => {
+      if (!claim.released) show(lines);
+    };
+    this.reservations
+      .hold(target, paint, report)
+      .then((handle) => {
+        if (claim.released) handle.release().catch(report);
+        else claim.handle = handle;
+      })
+      .catch(report);
+  }
+
+  releaseAll() {
+    const kinds = this.claims ? Array.from(this.claims.keys()) : [];
+    for (const kind of kinds) this.release(kind);
+  }
+
+  release(kind) {
+    const claim = this.claims?.get(kind);
+    if (!claim) return;
+    this.claims.delete(kind);
+    claim.released = true;
+    const report = (error) => this.logger.log('Reservation:', error.message);
+    claim.handle?.release().catch(report);
   }
 
   activePersonalScope() {
@@ -5823,6 +5871,10 @@ class ChatApplication extends Application {
     const value = post ? `${record.title}\n${record.content}` : record.content;
     if (this.messageList.openEditor(this.itemOf(id), value, limit)) {
       this.editing = id;
+      const entity = post ? 'post' : 'message';
+      this.reserve('edit', entity, id, (lines) => {
+        this.messageList.editNote = lines;
+      });
     }
   }
 
@@ -5841,6 +5893,7 @@ class ChatApplication extends Application {
 
   dropEdit() {
     if (!this.editing) return;
+    this.release('edit');
     this.messageList.closeEditor();
     this.editing = '';
   }
@@ -6977,6 +7030,19 @@ class ChatApplication extends Application {
       return;
     }
     this.refreshRecordings();
+  }
+
+  noteStale(stale) {
+    this.staleAnnouncer ??= createStaleAnnouncer({
+      show: (text) => this.toast.pin(text),
+      hide: () => this.toast.unpin(),
+    });
+    this.staleAnnouncer.update(stale);
+  }
+
+  conflictsRecovered(count) {
+    const noun = count === 1 ? 'conflict needs' : 'conflicts need';
+    this.showNotification(`${count} ${noun} review`, 'warning');
   }
 
   showNotification(message, type = 'info', region = null) {

@@ -1,5 +1,7 @@
 interface Toast extends HTMLElement {
   set undo(text: string | null);
+  pin(text: string): void;
+  unpin(): void;
   show(
     message: string,
     type: string,
@@ -15,6 +17,7 @@ declare global {
 
   interface HTMLElementEventMap {
     'xxii-toast-undo': CustomEvent<null>;
+    'xxii-toast-dismiss': CustomEvent<null>;
   }
 }
 
