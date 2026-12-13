@@ -32,16 +32,15 @@ const setup = async () => {
   const full = await stores(lib, w, events, events.length);
   const early = await stores(lib, w, events, 2);
   const audience = await lib.auth.originAudience(ORIGIN);
-  const conn = lib.canonical.b64u(new Uint8Array(16).fill(7));
-  const binding = { conn };
-  return { lib, ...chain, full, early, audience, binding };
+  const bytes = new Uint8Array(32).fill(7);
+  const channel = lib.canonical.b64u(bytes);
+  return { lib, ...chain, full, early, audience, bytes, channel };
 };
 
 const challengeOf = (ctx, extra = {}) =>
   ctx.lib.auth.createChallenge({
     role: 'server',
     audience: ctx.audience,
-    binding: ctx.binding,
     ...extra,
   });
 
@@ -54,6 +53,7 @@ const answer = async (ctx, device, store, read, extra = {}) => {
     descriptor: device.record,
     genesis: ctx.w.genesis.text,
     store,
+    channel: ctx.bytes,
     ...extra,
   });
 };
@@ -61,7 +61,7 @@ const answer = async (ctx, device, store, read, extra = {}) => {
 const verify = (ctx, text, read, extra = {}) => {
   const cache = extra.cache ?? ctx.cache;
   const issued = { challenge: read.text, issuedAt: NOW };
-  const { expect = { audience: ctx.audience, binding: ctx.binding } } = extra;
+  const { expect = { audience: ctx.audience, channel: ctx.channel } } = extra;
   const now = extra.now ?? NOW + 100;
   return ctx.lib.auth.verifyResponse({ text, issued, cache, now, expect });
 };
@@ -88,6 +88,7 @@ const forged = async (ctx, read, fields, signer) => {
     head: ctx.full.head ?? ctx.state.head,
     gen: 0,
     seq: ctx.state.seq,
+    channel: ctx.channel,
     signPrivate: devices.b.keys.signPrivate,
   };
   const options = { ...base, ...fields };
@@ -146,17 +147,26 @@ test('the same device authenticates again without a proof', async () => {
   assert.equal(await codeOf(verify(other, text, read2)), 'auth/unknown-user');
 });
 
-test('challenges carry role, audience, binding and a short ttl', async () => {
+test('challenges carry role, audience and a short ttl', async () => {
   const ctx = await setup();
   const { auth } = ctx.lib;
   const read = await challengeOf(ctx);
   const { challenge } = read;
-  assert.equal(challenge.v, 1);
+  assert.deepEqual(Object.keys(challenge).sort(), [
+    'audience',
+    'id',
+    'nonce',
+    'protocol',
+    'role',
+    'suite',
+    'ttl',
+    'v',
+  ]);
+  assert.equal(challenge.v, 2);
   assert.equal(challenge.protocol, 1);
   assert.equal(challenge.suite, 'xxii-md-v1');
   assert.equal(challenge.role, 'server');
   assert.equal(challenge.audience, ctx.audience);
-  assert.deepEqual(challenge.binding, ctx.binding);
   assert.equal(challenge.nonce.length, 43);
   assert.ok(challenge.ttl <= 30000);
   const other = await challengeOf(ctx);
@@ -167,17 +177,9 @@ test('challenges carry role, audience, binding and a short ttl', async () => {
   assert.equal(await codeOf(challengeOf(ctx, { ttl: 30001 })), 'auth/ttl');
   assert.equal(await codeOf(challengeOf(ctx, { ttl: 0 })), 'auth/ttl');
   assert.equal(await codeOf(challengeOf(ctx, { role: 'x' })), 'auth/role');
-  const rtc = { local: 'sha-256 AA:BB', remote: 'sha-256 CC:DD' };
-  const peer = await challengeOf(ctx, { role: 'peer', binding: rtc });
-  assert.deepEqual(peer.challenge.binding, rtc);
-  assert.equal(
-    await codeOf(challengeOf(ctx, { binding: { conn: 'short' } })),
-    'auth/binding',
-  );
-  assert.equal(
-    await codeOf(challengeOf(ctx, { binding: { local: 'x<>', remote: 'y' } })),
-    'auth/binding',
-  );
+  assert.equal(await codeOf(challengeOf(ctx, { role: 'peer' })), 'auth/role');
+  const conn = { ...challenge, binding: { conn: 'A'.repeat(22) } };
+  assert.equal(await codeOf(auth.readChallenge(conn)), 'auth/challenge-shape');
   assert.equal(await auth.originAudience(ORIGIN), ctx.audience);
   assert.notEqual(await auth.originAudience('https://other'), ctx.audience);
   assert.equal(await codeOf(auth.originAudience('')), 'auth/audience');
@@ -282,7 +284,8 @@ test('a challenge answers once, for its owner, before it expires', async () => {
   const options = { text: given.text, issued, cache, now: late };
   assert.equal(await codeOf(auth.verifyResponse(options)), 'auth/expired');
   const early = { ...options, now: clock + 30000 };
-  const result = await auth.verifyResponse({ ...early, expect: {} });
+  const expect = { channel: ctx.channel };
+  const result = await auth.verifyResponse({ ...early, expect });
   assert.equal(result.principal.deviceId, ctx.w.devices.b.deviceId);
 });
 
@@ -313,7 +316,7 @@ test('the challenge table bounds, expires and drops challenges', async () => {
   table.drop(three);
 });
 
-test('wrong audience or binding is refused on both sides', async () => {
+test('wrong audience or role is refused on both sides', async () => {
   const ctx = fresh(await setup());
   const { b } = ctx.w.devices;
   const read = await challengeOf(ctx);
@@ -321,21 +324,76 @@ test('wrong audience or binding is refused on both sides', async () => {
   const audience = { expect: { audience: other } };
   const wrongAudience = answer(ctx, b, ctx.full, read, audience);
   assert.equal(await codeOf(wrongAudience), 'auth/audience');
-  const moved = { conn: ctx.lib.canonical.b64u(new Uint8Array(16).fill(9)) };
-  const wrongBinding = answer(ctx, b, ctx.full, read, {
-    expect: { binding: moved },
-  });
-  assert.equal(await codeOf(wrongBinding), 'auth/binding');
   const wrongRole = answer(ctx, b, ctx.full, read, {
     expect: { role: 'peer' },
   });
   assert.equal(await codeOf(wrongRole), 'auth/role');
   const given = await answer(ctx, b, ctx.full, read);
-  const expect = { audience: ctx.audience, binding: moved };
+  const expect = { audience: other, channel: ctx.channel };
   assert.equal(
     await codeOf(verify(ctx, given.text, read, { expect })),
+    'auth/audience',
+  );
+});
+
+test('a response is bound to the session it was made in', async () => {
+  const ctx = fresh(await setup());
+  const { b } = ctx.w.devices;
+  const read = await challengeOf(ctx);
+  const given = await answer(ctx, b, ctx.full, read);
+  const { channel } = JSON.parse(given.text);
+  assert.equal(channel, ctx.channel);
+  const elsewhere = ctx.lib.canonical.b64u(new Uint8Array(32).fill(9));
+  const moved = { audience: ctx.audience, channel: elsewhere };
+  assert.equal(
+    await codeOf(verify(ctx, given.text, read, { expect: moved })),
     'auth/binding',
   );
+  const unbound = { audience: ctx.audience };
+  assert.equal(
+    await codeOf(verify(ctx, given.text, read, { expect: unbound })),
+    'auth/binding',
+  );
+  const short = { audience: ctx.audience, channel: ctx.channel.slice(1) };
+  assert.equal(
+    await codeOf(verify(ctx, given.text, read, { expect: short })),
+    'auth/binding',
+  );
+  const rewritten = ctx.lib.canonical.canonicalText({
+    ...JSON.parse(given.text),
+    channel: elsewhere,
+  });
+  assert.equal(
+    await codeOf(verify(ctx, rewritten, read, { expect: moved })),
+    'auth/signature',
+  );
+  assert.equal(ctx.cache.size(), 0);
+  const { principal } = await verify(ctx, given.text, read);
+  assert.equal(principal.deviceId, b.deviceId);
+});
+
+test('a response carries a 32-byte channel or none is made', async () => {
+  const ctx = fresh(await setup());
+  const { b } = ctx.w.devices;
+  const read = await challengeOf(ctx);
+  for (const channel of [undefined, null, ctx.channel, new Uint8Array(31)]) {
+    const made = answer(ctx, b, ctx.full, read, { channel });
+    assert.equal(await codeOf(made), 'auth/binding');
+  }
+  const given = await answer(ctx, b, ctx.full, read);
+  const parsed = JSON.parse(given.text);
+  delete parsed.channel;
+  const missing = ctx.lib.canonical.canonicalText(parsed);
+  assert.equal(await codeOf(verify(ctx, missing, read)), 'auth/response-shape');
+  const shapes = [ctx.channel.slice(2), 7, '', `${ctx.channel}AA`];
+  for (const channel of shapes) {
+    const text = await raw(ctx, b, given, { channel });
+    assert.equal(
+      await codeOf(ctx.lib.auth.readResponse(text)),
+      'auth/response-shape',
+    );
+    assert.equal(await codeOf(verify(ctx, text, read)), 'auth/response-shape');
+  }
 });
 
 test('a response answers only the challenge it was made for', async () => {
@@ -489,8 +547,11 @@ test('version and suite downgrade are refused', async () => {
   assert.equal(await codeOf(auth.readChallenge(newer)), 'protocol/unsupported');
   const suite = { ...read.challenge, suite: 'xxii-md-v0' };
   assert.equal(await codeOf(auth.readChallenge(suite)), 'protocol/unsupported');
-  const version = { ...read.challenge, v: 2 };
+  const version = { ...read.challenge, v: 3 };
   assert.equal(await codeOf(auth.readChallenge(version)), 'auth/version');
+  const conn = { conn: ctx.lib.canonical.b64u(new Uint8Array(16)) };
+  const v1 = { ...read.challenge, v: 1, binding: conn };
+  assert.equal(await codeOf(auth.readChallenge(v1)), 'auth/version');
   const given = await answer(ctx, b, ctx.full, read);
   const parsed = JSON.parse(given.text);
   const lowered = { ...parsed, protocol: 0 };
@@ -506,6 +567,11 @@ test('version and suite downgrade are refused', async () => {
     sig: ctx.lib.canonical.b64u(signed),
   });
   assert.equal(await codeOf(verify(ctx, text, read)), 'auth/version');
+  const unbound = { ...parsed, v: 1 };
+  delete unbound.channel;
+  const first = await raw(ctx, b, { text: JSON.stringify(unbound) }, {});
+  assert.equal(await codeOf(auth.readResponse(first)), 'auth/version');
+  assert.equal(await codeOf(verify(ctx, first, read)), 'auth/version');
 });
 
 test('a signature made for another purpose does not authenticate', async () => {
@@ -574,18 +640,49 @@ test('server helpers build the challenge and the expectation', async () => {
   const ctx = fresh(await setup());
   const { auth } = ctx.lib;
   const { b } = ctx.w.devices;
-  const read = await auth.serverChallenge(ctx.audience, ctx.binding.conn, 5000);
+  const read = await auth.serverChallenge(ctx.audience, 5000);
   assert.equal(read.challenge.role, 'server');
   assert.equal(read.challenge.ttl, 5000);
-  assert.deepEqual(read.challenge.binding, ctx.binding);
-  const expect = auth.serverExpect(ctx.audience, ctx.binding.conn);
+  assert.equal(Object.hasOwn(read.challenge, 'binding'), false);
+  const expect = auth.serverExpect(ctx.audience, ctx.bytes);
+  assert.deepEqual(expect, {
+    role: 'server',
+    audience: ctx.audience,
+    channel: ctx.channel,
+  });
   const given = await answer(ctx, b, ctx.full, read);
   const { principal } = await verify(ctx, given.text, read, { expect });
   assert.equal(principal.deviceId, b.deviceId);
-  const moved = auth.serverExpect(ctx.audience, 'A'.repeat(22));
+  const moved = auth.serverExpect(ctx.audience, new Uint8Array(32).fill(1));
   assert.equal(
     await codeOf(verify(ctx, given.text, read, { expect: moved })),
     'auth/binding',
+  );
+  assert.equal(
+    codeOfSync(() => auth.serverExpect(ctx.audience, new Uint8Array(16))),
+    'auth/binding',
+  );
+  assert.equal(
+    codeOfSync(() => auth.serverExpect(ctx.audience, ctx.channel)),
+    'auth/binding',
+  );
+});
+
+test('the channel context is the challenge id', async () => {
+  const ctx = await setup();
+  const { auth } = ctx.lib;
+  assert.equal(auth.AUTH_CHANNEL, 'xxii/v1/auth-channel');
+  const read = await challengeOf(ctx);
+  const context = auth.channelContext(read.challengeId);
+  assert.equal(new TextDecoder().decode(context), read.challengeId);
+  assert.equal(context.length, 64);
+  assert.equal(
+    codeOfSync(() => auth.channelContext(read.challenge.id)),
+    'auth/challenge',
+  );
+  assert.equal(
+    codeOfSync(() => auth.channelContext(read.challengeId.toUpperCase())),
+    'auth/challenge',
   );
 });
 

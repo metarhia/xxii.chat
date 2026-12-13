@@ -64,6 +64,30 @@ test('only the owner worker opens and registers storage', async (t) => {
   assert.deepEqual(sandbox.db.globalstorage, {});
 });
 
+test('the owner gives the node key to the server as identity', async (t) => {
+  const { sandbox, protections, remove } = environment(true, []);
+  t.after(remove);
+  await hook('start.js', sandbox)();
+  const { storage, service } = sandbox.db.globalstorage;
+  t.after(async () => {
+    await hook('stop.js', sandbox)();
+  });
+  assert.equal(protections.length, 1);
+  const [options] = protections;
+  assert.deepEqual(Object.keys(options), ['identity']);
+  const identity = await options.identity();
+  assert.deepEqual(Object.keys(identity).sort(), ['privateKey', 'publicKey']);
+  const keys = await storage.keys.loadOrCreate('xxii-node-identity', 'sign');
+  const pem = (key) => globalstorage.exportKey(key, 'pem');
+  assert.equal(await pem(identity.publicKey), await pem(keys.publicKey));
+  assert.equal(typeof service.close, 'function');
+  const other = environment(false, []);
+  t.after(other.remove);
+  other.sandbox.npm = null;
+  await hook('start.js', other.sandbox)();
+  assert.deepEqual(other.protections, []);
+});
+
 test('storage exposes its routes and stops after the service', async (t) => {
   const events = [];
   const { sandbox, registered, remove } = environment(true, events);

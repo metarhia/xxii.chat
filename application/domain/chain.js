@@ -111,6 +111,9 @@ const messages = new Map([
   async subscribe(client) {
     const found = await domain.chain.open(client);
     if (found instanceof DomainError) return found;
+    if (!domain.auth.isSignedIn(client, found.principal)) {
+      return fail('auth/required');
+    }
     const { userId } = found.principal;
     const { subscribers } = domain.chain;
     const set = subscribers.get(userId) ?? new Set();

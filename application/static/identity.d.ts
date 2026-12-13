@@ -71,6 +71,14 @@ interface IdentityApi {
   reset(args: { confirm: string }): Promise<IdentitySnapshot>;
 }
 
+interface RespondOptions {
+  challenge: string;
+  expect: Expect;
+  channel: Uint8Array;
+  withProof?: boolean;
+  judged?: string | null;
+}
+
 interface IdentityServiceOptions {
   storage?: import('globalstorage').Storage;
   name?: string;
@@ -84,11 +92,7 @@ interface IdentityService {
   api: IdentityApi;
   start(): Promise<void>;
   use<T>(task: (keys: RuntimeKeys) => Promise<T> | T): Promise<T>;
-  respond(
-    challenge: string,
-    expect: Expect,
-    withProof?: boolean,
-  ): Promise<Answer>;
+  respond(options: RespondOptions): Promise<Answer>;
   useMembership<T>(
     task: (store: MembershipStore) => Promise<T> | T,
   ): Promise<T>;
@@ -117,6 +121,7 @@ export {
   IdentityCapabilities,
   IdentityApi,
   MembershipSummary,
+  RespondOptions,
   IdentityServiceOptions,
   IdentityService,
   RESET_CONFIRM,

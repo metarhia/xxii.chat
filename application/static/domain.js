@@ -1478,16 +1478,17 @@ class ChatApplication extends Application {
       .then(() => this.refreshRecordings())
       .catch((error) => this.report(error));
     try {
+      const network = this.settingsScreen.pages.network;
+      const showNode = (state) => {
+        network.selectedNode = state;
+        this.noteStale(state?.stale ?? null);
+      };
+      this.api.uplink.on('changed', showNode);
+      showNode(await this.api.uplink.state());
       await Promise.all([
         bindAttachments(this.metacom),
         this.replica.bind(this.metacom),
       ]);
-      const network = this.settingsScreen.pages.network;
-      const showNode = (state) => {
-        network.selectedNode = state;
-      };
-      this.api.uplink.on('changed', showNode);
-      showNode(await this.api.uplink.state());
       this.synced = true;
       this.saveAuthor();
     } catch (error) {

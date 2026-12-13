@@ -12,6 +12,7 @@
     const build = open('test/fixtures/multi-device/membership-build.js');
     const lib = await build.addStore(await build.load());
     const protocol = open('application/static/auth.js');
+    const session = open('test/fixtures/multi-device/session-client.js');
     const chain = await build.chain(lib);
     const { w, events } = chain;
     const { a, b, c } = w.devices;
@@ -24,7 +25,8 @@
       const close = () => {
         for (const listener of listeners) listener();
       };
-      return { events: seen, source, on, emit, close };
+      const bound = session.createSession();
+      return { events: seen, source, on, emit, close, ...bound };
     };
 
     const storeOf = async (count) => {
@@ -65,14 +67,17 @@
         ...extra,
       });
 
-    const answerOf = async (issued, device, store, extra = {}) => {
+    const answerOf = async (client, issued, device, store, extra = {}) => {
       const keys = { deviceId: device.deviceId, ...device.keys };
+      const { challenge } = issued;
+      const channel = await session.channelOf(protocol, client, challenge);
       return protocol.answerChallenge({
-        challenge: issued.challenge,
+        challenge,
         keys,
         descriptor: device.record,
         genesis: w.genesis.text,
         store,
+        channel,
         ...extra,
       });
     };
@@ -80,7 +85,7 @@
     const login = async (client, device, store) => {
       const issued = await challenge(client);
       if (issued instanceof DomainError) return issued;
-      const given = await answerOf(issued, device, store);
+      const given = await answerOf(client, issued, device, store);
       return domain.auth.authenticate(client, { response: given.text });
     };
 
@@ -164,14 +169,14 @@
       const first = createClient();
       const second = createClient();
       const issued = await challenge(first);
-      const given = await answerOf(issued, b, full);
+      const given = await answerOf(first, issued, b, full);
       isCode(
         await domain.auth.authenticate(second, { response: given.text }),
         'auth/challenge',
       );
       node.assert.strictEqual(domain.auth.principal(second), null);
       const own = await challenge(second);
-      const mine = await answerOf(own, b, full);
+      const mine = await answerOf(second, own, b, full);
       isCode(
         await domain.auth.authenticate(first, { response: mine.text }),
         'auth/challenge',
@@ -192,12 +197,64 @@
       finish([first, second]);
     });
 
+    await section('Sign-in needs a protected session', async () => {
+      const plain = createClient();
+      plain.protection.endpoint.state = 'off';
+      isCode(await challenge(plain), 'auth/session');
+      node.assert.strictEqual(domain.auth.states.has(plain), false);
+      node.assert.strictEqual(domain.auth.table?.count(plain) ?? 0, 0);
+      const bare = { source: '10.0.0.3', on() {}, emit() {} };
+      isCode(await challenge(bare), 'auth/session');
+      const unbound = { ...createClient(), exportBinding: undefined };
+      const issued = await challenge(unbound);
+      const donor = createClient();
+      const text = (await answerOf(donor, issued, b, full)).text;
+      isCode(
+        await domain.auth.authenticate(unbound, { response: text }),
+        'auth/session',
+      );
+      const client = createClient();
+      const again = await challenge(client);
+      const given = await answerOf(client, again, b, full);
+      client.protection.endpoint.state = 'closed';
+      isCode(
+        await domain.auth.authenticate(client, { response: given.text }),
+        'auth/session',
+      );
+      node.assert.strictEqual(domain.auth.principal(client), null);
+      node.assert.strictEqual(domain.auth.states.get(client).failures, 1);
+      finish([client, unbound, plain]);
+    });
+
+    await section(
+      'A response bound to another session is refused',
+      async () => {
+        const client = createClient();
+        const relay = createClient('10.0.0.9');
+        const issued = await challenge(client);
+        const given = await answerOf(relay, issued, b, full);
+        isCode(
+          await domain.auth.authenticate(client, { response: given.text }),
+          'auth/binding',
+        );
+        node.assert.strictEqual(domain.auth.principal(client), null);
+        node.assert.strictEqual(domain.auth.states.get(client).failures, 1);
+        const own = await challenge(client);
+        const mine = await answerOf(client, own, b, full);
+        const principal = await domain.auth.authenticate(client, {
+          response: mine.text,
+        });
+        node.assert.strictEqual(principal.deviceId, b.deviceId);
+        finish([client, relay]);
+      },
+    );
+
     await section(
       'Challenges are single use and bound to their audience',
       async () => {
         const client = createClient();
         const issued = await challenge(client);
-        const given = await answerOf(issued, b, full);
+        const given = await answerOf(client, issued, b, full);
         const first = await domain.auth.authenticate(client, {
           response: given.text,
         });
@@ -215,7 +272,7 @@
           await protocol.originAudience(ORIGIN),
         );
         const expect = { audience: await protocol.originAudience(ORIGIN) };
-        const refused = answerOf(other, b, full, { expect });
+        const refused = answerOf(client, other, b, full, { expect });
         await node.assert.rejects(refused, { code: 'auth/audience' });
         const restoreOrigins = patch({ origins: [ORIGIN] });
         isCode(
@@ -233,7 +290,7 @@
       const client = createClient();
       const restoreTtl = patch({ ttl: 30 });
       const issued = await challenge(client);
-      const given = await answerOf(issued, b, full);
+      const given = await answerOf(client, issued, b, full);
       await wait(80);
       restoreTtl();
       isCode(
@@ -269,7 +326,7 @@
         restoreTotal();
         const small = patch({ response: 100 });
         const issued = await challenge(second);
-        const given = await answerOf(issued, b, full);
+        const given = await answerOf(second, issued, b, full);
         isCode(
           await domain.auth.authenticate(second, { response: given.text }),
           'auth/size',
@@ -297,7 +354,7 @@
         const restoreFailures = patch({ failures: 2 });
         for (let i = 0; i < 2; i++) {
           const issued = await challenge(client);
-          const given = await answerOf(issued, b, full);
+          const given = await answerOf(client, issued, b, full);
           const forged = given.text.replace('"sig":"', '"sig":"A');
           isCode(
             await domain.auth.authenticate(client, { response: forged }),
@@ -315,7 +372,7 @@
       async () => {
         const client = createClient();
         const issued = await challenge(client);
-        const given = await answerOf(issued, b, full);
+        const given = await answerOf(client, issued, b, full);
         const forged = given.text.replace(
           `},"deviceId":"${b.deviceId}"`,
           `},"deviceId":"${a.deviceId}"`,
@@ -341,6 +398,7 @@
           descriptor: solo.record,
           genesis: own.text,
           store,
+          channel: await session.channelOf(protocol, client, second.challenge),
           withProof: false,
         });
         isCode(

@@ -56,14 +56,18 @@ const authenticate = async (t, origin, account) => {
   const { createUpstreamAuth } =
     await import('../application/static/upstream-auth.js');
   const { answerChallenge } = await import('../application/static/auth.js');
-  const client = await Metacom.connect(origin.replace(/^http/, 'ws'));
+  const protection = { session: 'required', verify: async () => true };
+  const url = origin.replace(/^http/, 'ws');
+  const client = await Metacom.connect(url, { protection });
   t.after(() => client.close());
+  assert.equal(client.protection.endpoint.state, 'established');
   const device = account.devices.a;
   const identity = {
-    respond: (challenge, expect, withProof) =>
+    respond: ({ challenge, expect, channel, withProof }) =>
       answerChallenge({
         challenge,
         expect,
+        channel,
         withProof,
         keys: { deviceId: device.deviceId, ...device.keys },
         descriptor: device.record,

@@ -1,8 +1,56 @@
-import { digest, importKey, verify } from './globalstorage.js';
+import { digest, exportKey, importKey, verify } from './globalstorage.js';
 import { findProductRecord, productData, productId } from './storage-schema.js';
 import { originOf } from './known-signaling.js';
 
 const ENTITY = 'selected-uplink';
+
+const KEY_DOMAIN = 'xxii:node:key:1';
+
+const toHex = (bytes) =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+const spkiFingerprint = async (key) => {
+  const spki = await crypto.subtle.exportKey('spki', key);
+  const hash = await crypto.subtle.digest('SHA-256', spki);
+  return `sha-256:${toHex(new Uint8Array(hash))}`;
+};
+
+const scopeOf = (userId) => `local:uplink:${userId}`;
+
+const pinOf = (storage, endpoint, userId, signal) => {
+  const policy = { entity: ENTITY, scope: scopeOf(userId), sync: 'local' };
+  return findProductRecord(storage, `node-key:${endpoint}`, {
+    ...policy,
+    signal,
+  });
+};
+
+const hasPin = async (storage, endpoint, userId, signal) =>
+  Boolean((await pinOf(storage, endpoint, userId, signal))?.data.fingerprint);
+
+const isApproved = (review, approval) =>
+  Boolean(approval) &&
+  Object.keys(review).every((name) => approval[name] === review[name]);
+
+const checkNodeKey = async (options) => {
+  const { storage, identity, endpoint, peer, approval, signal } = options;
+  const owner = await identity.api.identity();
+  if (!owner) return { accept: true, pinned: '', userId: '' };
+  const { userId, deviceId } = owner;
+  const record = await pinOf(storage, endpoint, userId, signal);
+  const previous = record?.data.fingerprint;
+  if (!previous) return { accept: true, pinned: '', userId };
+  const pem = await exportKey(peer.key, 'pem');
+  const fingerprint = await digest(KEY_DOMAIN, pem);
+  const pinned = peer.fingerprint;
+  if (previous === fingerprint) return { accept: true, pinned, userId };
+  const review = { endpoint, previous, fingerprint, userId, deviceId };
+  if (isApproved(review, approval)) {
+    return { accept: true, pinned: '', userId };
+  }
+  options.onReview(review);
+  return { accept: false, pinned: '', userId };
+};
 
 const verifyNodeIdentity = async (options) => {
   const { storage, identity, client, endpoint, principal, signal } = options;
@@ -25,6 +73,13 @@ const verifyNodeIdentity = async (options) => {
     throw new Error('Invalid authenticated node descriptor');
   }
   const key = await importKey(publicKey, 'sign', 'public');
+  const session = client.protection?.endpoint?.peer?.fingerprint;
+  const actual = await spkiFingerprint(key);
+  if (!session || actual !== session) {
+    throw Object.assign(new Error('The node key is not the session key'), {
+      code: 'node/key-mismatch',
+    });
+  }
   const valid = await verify(
     key,
     'xxii:node:descriptor:1',
@@ -34,10 +89,10 @@ const verifyNodeIdentity = async (options) => {
   if (!valid) {
     throw new Error('Invalid signature on the node descriptor');
   }
-  const fingerprint = await digest('xxii:node:key:1', publicKey);
-  const scope = 'local:uplink:' + userId;
-  const externalId = 'node-key:' + endpoint;
-  const id = await productId(ENTITY, scope, externalId);
+  const fingerprint = await digest(KEY_DOMAIN, publicKey);
+  const scope = scopeOf(userId);
+  const externalId = `node-key:${endpoint}`;
+  const id = productId(ENTITY, scope, externalId);
   const policy = { entity: ENTITY, scope, sync: 'local', signal };
   const record = await findProductRecord(storage, externalId, policy);
   const previous = record?.data.fingerprint;
@@ -84,4 +139,4 @@ const verifyNodeIdentity = async (options) => {
   return { fingerprint, replica, parent };
 };
 
-export { verifyNodeIdentity };
+export { checkNodeKey, hasPin, verifyNodeIdentity };

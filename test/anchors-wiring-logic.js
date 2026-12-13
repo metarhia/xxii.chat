@@ -32,8 +32,8 @@ const respond = async (ctx, anchored) => {
   const challenge = await lib.auth.createChallenge({
     role: 'server',
     audience: await lib.auth.originAudience('https://chat.example'),
-    binding: { conn: lib.canonical.b64u(new Uint8Array(16).fill(3)) },
   });
+  const channel = new Uint8Array(32).fill(3);
   const device = alice.devices.b;
   const make = () =>
     lib.auth.answerChallenge({
@@ -42,9 +42,10 @@ const respond = async (ctx, anchored) => {
       descriptor: device.record,
       genesis: alice.genesis.text,
       store: alice.store,
+      channel,
       anchored,
     });
-  return { challenge, device, make };
+  return { challenge, device, make, channel };
 };
 
 test('the manager anchors every 32 accepted events', async () => {
@@ -75,7 +76,7 @@ test('a long chain answers with an anchored proof a peer accepts', async () => {
   const { lib, alice } = ctx;
   const plain = await respond(ctx, false);
   await assert.rejects(plain.make(), { code: 'auth/proof-size' });
-  const { challenge, device, make } = await respond(ctx, true);
+  const { challenge, device, make, channel } = await respond(ctx, true);
   const answer = await make();
   assert.ok(answer.text.length < 65536);
   const issued = { challenge: challenge.text, issuedAt: NOW };
@@ -85,7 +86,7 @@ test('a long chain answers with an anchored proof a peer accepts', async () => {
       issued,
       cache,
       now: NOW + 100,
-      expect: {},
+      expect: { channel: lib.canonical.b64u(channel) },
       anchors,
     });
   const cache = lib.cache.createMembershipCache();

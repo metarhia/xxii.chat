@@ -12,6 +12,7 @@
     const build = open('test/fixtures/multi-device/membership-build.js');
     const lib = await build.addStore(await build.load());
     const protocol = open('application/static/auth.js');
+    const session = open('test/fixtures/multi-device/session-client.js');
     const chain = await build.chain(lib);
     const { w, events } = chain;
     const { b } = w.devices;
@@ -24,7 +25,8 @@
       const close = () => {
         for (const listener of listeners) listener();
       };
-      return { events: seen, source, on, emit, close };
+      const bound = session.createSession();
+      return { events: seen, source, on, emit, close, ...bound };
     };
 
     const backend = lib.store.createMemoryBackend();
@@ -57,8 +59,14 @@
         origin: ORIGIN,
       });
       const keys = { deviceId: b.deviceId, ...b.keys };
+      const channel = await session.channelOf(
+        protocol,
+        client,
+        issued.challenge,
+      );
       const given = await protocol.answerChallenge({
         challenge: issued.challenge,
+        channel,
         keys,
         descriptor: b.record,
         genesis: w.genesis.text,

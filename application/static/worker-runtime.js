@@ -170,6 +170,10 @@ const proxy = new MetacomProxy({
   },
   localStreams: true,
   localIntrospection: true,
+  protection: {
+    session: 'required',
+    verify: async (peer) => (await ready()).checkNode(peer),
+  },
 });
 storageState.attach(proxy);
 
@@ -252,6 +256,7 @@ const runtimeOf = (storage, files) => {
     start: () => services().start(),
     resume: async () => full?.start(),
     restoreUpstream: async (server) => services().restoreUpstream(server),
+    checkNode: async (peer) => services().checkNode(peer),
     serve: session.guard(() => full, 'serve'),
     serveVideo: session.guard(() => full, 'serveVideo'),
     readAppearance: async () => (full ? full.readAppearance() : ''),
@@ -314,6 +319,12 @@ async function compose(owned) {
 
   currentNode.auth = bootstrap;
   const afterLogin = { run: () => {} };
+  let announce = false;
+  const upstreamReady = () => {
+    if (!announce) return;
+    announce = false;
+    proxy.broadcast('identity/upstreamReady', {});
+  };
   stops.push(() => {
     afterLogin.run = () => {};
     currentNode.auth.disconnect();
@@ -326,9 +337,16 @@ async function compose(owned) {
     ) {
       throw new Error('This node is no longer selected');
     }
-    const state = await bootstrap.restore(metacom);
+    const { selection } = currentNode;
+    const state = await selection.signIn(
+      bootstrap,
+      metacom,
+      currentNode.desired,
+    );
+    if (state === null) throw new Error('This node was not judged');
     if (state.state === 'authenticated' && currentNode.auth === bootstrap) {
       afterLogin.run();
+      upstreamReady();
     }
     return state;
   };
@@ -442,8 +460,9 @@ async function compose(owned) {
       session = currentNode.auth.state();
     }
     if (session.state === 'authenticated') return;
-    const state = await currentNode.auth.restore(server);
-    if (state.state !== 'authenticated') return;
+    const { auth, endpoint, selection } = currentNode;
+    const state = await selection.signIn(auth, server, endpoint);
+    if (state?.state !== 'authenticated') return;
     queueMicrotask(() => afterLogin.run());
   };
   const hosting = createHosting({
@@ -608,6 +627,11 @@ async function compose(owned) {
     proxy: host,
     identity,
     report,
+    open: () => proxy.open(),
+    release: async () => {
+      currentNode.auth.disconnect();
+      proxy.server?.close();
+    },
     onAuthenticated: (client, auth, session) => {
       if (
         client === proxy.server &&
@@ -615,6 +639,7 @@ async function compose(owned) {
         connection()?.sessionId === session.sessionId
       ) {
         afterLogin.run();
+        upstreamReady();
       }
     },
     onDesired: (endpoint) => {
@@ -632,6 +657,7 @@ async function compose(owned) {
       currentNode.auth = auth;
       proxy.replaceUpstream(client);
       afterLogin.run();
+      upstreamReady();
     },
   });
 
@@ -806,9 +832,13 @@ async function compose(owned) {
     if (!link) return;
     const { auth } = currentNode;
     hosting.invalidate();
-    const session = await auth.restore(link.client);
+    const session = await currentNode.selection.signIn(
+      auth,
+      link.client,
+      currentNode.endpoint,
+    );
     if (
-      session.state === 'authenticated' &&
+      session?.state === 'authenticated' &&
       auth === currentNode.auth &&
       connection()?.sessionId === session.sessionId
     ) {
@@ -1271,6 +1301,7 @@ async function compose(owned) {
   };
   const knownSignaling = createKnownSignaling({
     proxy: host,
+    storage,
     identity,
     authorize: authorizeSignal,
     prepare: direct.present,
@@ -1289,18 +1320,8 @@ async function compose(owned) {
     proxy.broadcast('chat/view', { accountChanged: true });
     personal.restart().catch(report);
     direct.restart().catch(report);
-    selectUpstream
-      .restore()
-      .then(async (wanted) => {
-        const { server } = proxy;
-        if (wanted.endpoint !== currentNode.endpoint || !server?.active) return;
-        const { state } = await currentNode.auth.restore(server);
-        if (state === 'authenticated') {
-          afterLogin.run();
-          proxy.broadcast('identity/upstreamReady', {});
-        }
-      })
-      .catch(report);
+    announce = true;
+    selectUpstream.accountChanged().catch(report);
     proxy.broadcast('identity/changed', { reason });
   };
 
@@ -1386,6 +1407,7 @@ async function compose(owned) {
     recordings: recordingStore,
     start,
     restoreUpstream,
+    checkNode: (peer) => selectUpstream.checkNode(peer, self.location.origin),
     serve,
     serveVideo: videoStore.serve,
     readAppearance,

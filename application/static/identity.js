@@ -251,10 +251,15 @@ const createIdentityService = (options = {}) => {
     if (isLocked()) throw coded('identity/locked');
   };
 
-  const respond = async (challenge, expect, withProof = true) => {
+  const respond = async (options) => {
+    const { challenge, expect, channel } = options;
+    const { withProof = true, judged = null } = options;
     await start();
     const { state, code } = status;
     if (state !== 'ready') throw new Error(code || 'identity/off');
+    if (judged !== null && published.userId !== judged) {
+      throw coded('identity/changed');
+    }
     if (members === null) throw new Error(health.code || 'membership/off');
     const { deviceId, signPrivate } = secret.keys;
     const { descriptor, genesis } = published;
@@ -264,6 +269,7 @@ const createIdentityService = (options = {}) => {
       descriptor,
       genesis,
       store: members,
+      channel,
       expect,
       withProof,
       anchored: true,

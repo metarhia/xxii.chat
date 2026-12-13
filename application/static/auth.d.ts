@@ -7,8 +7,6 @@ type ChallengeRole = 'server';
 type ResponseRole = 'client';
 type PrincipalRole = 'client' | 'peer';
 
-type Binding = { conn: string } | { local: string; remote: string };
-
 interface Challenge {
   v: number;
   protocol: number;
@@ -18,7 +16,6 @@ interface Challenge {
   role: ChallengeRole;
   audience: string;
   ttl: number;
-  binding: Binding;
 }
 
 interface ReadChallenge {
@@ -28,8 +25,7 @@ interface ReadChallenge {
 }
 
 type Proof =
-  | { genesis: string; events: string[] }
-  | { genesis: string; anchored: string };
+  { genesis: string; events: string[] } | { genesis: string; anchored: string };
 
 interface ResponseRecord {
   v: number;
@@ -42,6 +38,7 @@ interface ResponseRecord {
   seq: number;
   role: ResponseRole;
   descriptor: DeviceRecord;
+  channel: string;
   proof?: Proof;
   sig: string;
 }
@@ -49,7 +46,7 @@ interface ResponseRecord {
 interface Expect {
   role?: ChallengeRole;
   audience?: string;
-  binding?: Binding;
+  channel?: string;
 }
 
 interface Principal {
@@ -109,6 +106,7 @@ interface ChallengeTable<Owner extends object> {
 }
 
 declare const VERSION: number;
+declare const AUTH_CHANNEL: string;
 declare const CHALLENGE_MAX_BYTES: number;
 declare const RESPONSE_MAX_BYTES: number;
 declare const MAX_TTL_MS: number;
@@ -116,18 +114,17 @@ declare const MAX_PROOF_EVENTS: number;
 declare const ROLES: ChallengeRole[];
 
 declare function originAudience(origin: string): Promise<string>;
+declare function channelContext(challengeId: string): Uint8Array;
 declare function createChallenge(options: {
   role: ChallengeRole;
   audience: string;
-  binding: Binding;
   ttl?: number;
 }): Promise<ReadChallenge>;
 declare function serverChallenge(
   audience: string,
-  conn: string,
   ttl?: number,
 ): Promise<ReadChallenge>;
-declare function serverExpect(audience: string, conn: string): Expect;
+declare function serverExpect(audience: string, channel: Uint8Array): Expect;
 declare function readChallenge(
   input: string | Uint8Array | object,
 ): Promise<ReadChallenge>;
@@ -140,6 +137,7 @@ declare function createResponse(options: {
   gen: number;
   seq: number;
   signPrivate: CryptoKey;
+  channel: string;
   proof?: Proof;
 }): Promise<Answer>;
 declare function readResponse(
@@ -151,6 +149,7 @@ declare function answerChallenge(options: {
   descriptor: DeviceRecord;
   genesis: string;
   store: MembershipStore;
+  channel: Uint8Array;
   expect?: Expect;
   withProof?: boolean;
   anchored?: boolean;
@@ -200,7 +199,6 @@ declare function createChallengeTable<Owner extends object>(options?: {
 export {
   ChallengeRole,
   ResponseRole,
-  Binding,
   PrincipalRole,
   Challenge,
   ReadChallenge,
@@ -214,12 +212,14 @@ export {
   Proved,
   ChallengeTable,
   VERSION,
+  AUTH_CHANNEL,
   CHALLENGE_MAX_BYTES,
   RESPONSE_MAX_BYTES,
   MAX_TTL_MS,
   MAX_PROOF_EVENTS,
   ROLES,
   originAudience,
+  channelContext,
   createChallenge,
   serverChallenge,
   serverExpect,

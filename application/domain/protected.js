@@ -711,6 +711,9 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
       const state = domain.protected.touch(client, 1);
       const { principal, scope } = found;
       await domain.protected.confirm(client, principal, scope, 'read')();
+      if (!domain.auth.isSignedIn(client, principal)) {
+        return fail('auth/required');
+      }
       if (!entry.subscribers.has(client)) {
         if (entry.subscribers.size >= config.protected.subscribers) {
           return fail('protected/quota');

@@ -24,14 +24,15 @@ import {
   proveAnchored,
 } from './membership-anchor.js';
 
-const VERSION = 1;
+const VERSION = 2;
+const AUTH_CHANNEL = 'xxii/v1/auth-channel';
+const CHANNEL_BYTES = 32;
 const CHALLENGE_MAX_BYTES = 1024;
 const RESPONSE_MAX_BYTES = 65536;
 const MAX_TTL_MS = 30000;
 const ORIGIN_MAX = 256;
 const ROLES = ['server'];
 const REPLY_ROLES = new Map([['server', 'client']]);
-const FINGERPRINT = /^[A-Za-z0-9:+/= -]{1,200}$/;
 
 const CHALLENGE_KEYS = [
   'v',
@@ -42,7 +43,6 @@ const CHALLENGE_KEYS = [
   'role',
   'audience',
   'ttl',
-  'binding',
 ];
 
 const RESPONSE_KEYS = [
@@ -56,6 +56,7 @@ const RESPONSE_KEYS = [
   'seq',
   'role',
   'descriptor',
+  'channel',
   'sig',
 ];
 
@@ -81,21 +82,26 @@ const originAudience = async (origin) => {
   return hex(await hash('auth', utf8(origin)));
 };
 
-const checkBinding = (binding) => {
-  if (hasExactKeys(binding, ['conn'])) {
-    if (!isRandomId(binding.conn)) fail('auth/binding');
-    return;
-  }
-  if (!hasExactKeys(binding, ['local', 'remote'])) fail('auth/binding');
-  const { local, remote } = binding;
-  const isFine = (value) =>
-    typeof value === 'string' && FINGERPRINT.test(value);
-  if (!isFine(local) || !isFine(remote)) fail('auth/binding');
+const checkVersion = (record, shape) => {
+  if (!isPlainObject(record)) fail(shape);
+  const isOther = Object.hasOwn(record, 'v') && record.v !== VERSION;
+  if (isOther) fail('auth/version');
+};
+
+const channelContext = (challengeId) => {
+  if (!isHex64(challengeId)) fail('auth/challenge');
+  return utf8(challengeId);
+};
+
+const channelOf = (bytes) => {
+  const isBytes = bytes instanceof Uint8Array;
+  if (!isBytes || bytes.length !== CHANNEL_BYTES) fail('auth/binding');
+  return b64u(bytes);
 };
 
 const checkChallenge = (record) => {
+  checkVersion(record, 'auth/challenge-shape');
   if (!hasExactKeys(record, CHALLENGE_KEYS)) fail('auth/challenge-shape');
-  if (record.v !== VERSION) fail('auth/version');
   const isCurrent = record.protocol === PROTOCOL_VERSION;
   if (!isCurrent || record.suite !== SUITE) fail('protocol/unsupported');
   if (!isRandomId(record.id)) fail('auth/challenge-id');
@@ -104,7 +110,6 @@ const checkChallenge = (record) => {
   if (!isHex64(record.audience)) fail('auth/audience');
   const isTtl = Number.isSafeInteger(record.ttl);
   if (!isTtl || record.ttl < 1 || record.ttl > MAX_TTL_MS) fail('auth/ttl');
-  checkBinding(record.binding);
 };
 
 const challengeIdOf = async (challenge) =>
@@ -121,7 +126,7 @@ const readChallenge = async (input) =>
   describeChallenge(toRecord(input, CHALLENGE_MAX_BYTES));
 
 const createChallenge = async (options) => {
-  const { role, audience, binding, ttl = MAX_TTL_MS } = options;
+  const { role, audience, ttl = MAX_TTL_MS } = options;
   return describeChallenge({
     v: VERSION,
     protocol: PROTOCOL_VERSION,
@@ -131,17 +136,16 @@ const createChallenge = async (options) => {
     role,
     audience,
     ttl,
-    binding,
   });
 };
 
-const serverChallenge = (audience, conn, ttl) =>
-  createChallenge({ role: 'server', audience, binding: { conn }, ttl });
+const serverChallenge = (audience, ttl) =>
+  createChallenge({ role: 'server', audience, ttl });
 
-const serverExpect = (audience, conn) => ({
+const serverExpect = (audience, channel) => ({
   role: 'server',
   audience,
-  binding: { conn },
+  channel: channelOf(channel),
 });
 
 const ANCHORED_KEYS = ['checkpoint', 'state', 'events'];
@@ -187,8 +191,8 @@ const checkResponse = (record) => {
   const keys = Object.hasOwn(record, 'proof')
     ? RESPONSE_KEYS.concat('proof')
     : RESPONSE_KEYS;
+  checkVersion(record, 'auth/response-shape');
   if (!hasExactKeys(record, keys)) fail('auth/response-shape');
-  if (record.v !== VERSION) fail('auth/version');
   if (record.protocol !== PROTOCOL_VERSION) fail('auth/version');
   if (!isHex64(record.challenge)) fail('auth/challenge');
   if (!isUserId(record.userId)) fail('auth/user');
@@ -196,6 +200,7 @@ const checkResponse = (record) => {
   if (!isEventId(record.head)) fail('auth/head');
   if (!isCount(record.gen) || !isCount(record.seq)) fail('auth/position');
   if (!isPlainObject(record.descriptor)) fail('auth/descriptor');
+  if (!isB64u(record.channel, CHANNEL_BYTES)) fail('auth/response-shape');
   if (!isB64u(record.sig, 64)) fail('auth/signature');
   const replies = [...REPLY_ROLES.values()];
   if (!replies.includes(record.role)) fail('auth/role');
@@ -210,7 +215,7 @@ const readResponse = async (input) => {
 
 const createResponse = async (options) => {
   const { challenge, userId, deviceId, descriptor, head } = options;
-  const { gen, seq, signPrivate, proof } = options;
+  const { gen, seq, signPrivate, proof, channel } = options;
   const read = await readChallenge(challenge);
   const role = REPLY_ROLES.get(read.challenge.role);
   const body = {
@@ -224,6 +229,7 @@ const createResponse = async (options) => {
     seq,
     role,
     descriptor,
+    channel,
   };
   if (proof !== undefined) body.proof = proof;
   const signature = await sign(signPrivate, 'auth', body, RESPONSE_MAX_BYTES);
@@ -232,17 +238,17 @@ const createResponse = async (options) => {
   return { text, challengeId: read.challengeId };
 };
 
-const sameBinding = (a, b) => canonicalText(a) === canonicalText(b);
-
 const checkExpected = (challenge, expect) => {
-  const { audience, binding, role } = expect;
+  const { audience, role } = expect;
   if (role !== undefined && challenge.role !== role) fail('auth/role');
   if (audience !== undefined && challenge.audience !== audience) {
     fail('auth/audience');
   }
-  if (binding !== undefined && !sameBinding(challenge.binding, binding)) {
-    fail('auth/binding');
-  }
+};
+
+const checkChannel = (record, expect) => {
+  const isExpected = isB64u(expect.channel, CHANNEL_BYTES);
+  if (!isExpected || record.channel !== expect.channel) fail('auth/binding');
 };
 
 const proofOf = async (genesis, events, anchored) => {
@@ -268,6 +274,7 @@ const proveMembership = async (options) => {
 const answerChallenge = async (options) => {
   const { challenge, keys, descriptor, genesis, store, expect = {} } = options;
   const { withProof = true, anchored = false } = options;
+  const channel = channelOf(options.channel);
   const read = await readChallenge(challenge);
   checkExpected(read.challenge, expect);
   const { deviceId } = keys;
@@ -283,6 +290,7 @@ const answerChallenge = async (options) => {
     ...proved,
     deviceId,
     descriptor,
+    channel,
     signPrivate: keys.signPrivate,
   });
 };
@@ -384,6 +392,7 @@ const verifyResponse = async (options) => {
   const { record } = await readResponse(text);
   if (record.challenge !== challengeId) fail('auth/challenge');
   checkExpected(challenge, expect);
+  checkChannel(record, expect);
   if (record.role !== REPLY_ROLES.get(challenge.role)) fail('auth/role');
   const descriptor = await readDescriptor(record.descriptor);
   if (descriptor.deviceId !== record.deviceId) fail('auth/device');
@@ -454,12 +463,14 @@ const createChallengeTable = (options = {}) => {
 
 export {
   VERSION,
+  AUTH_CHANNEL,
   CHALLENGE_MAX_BYTES,
   RESPONSE_MAX_BYTES,
   MAX_TTL_MS,
   MAX_PROOF_EVENTS,
   ROLES,
   originAudience,
+  channelContext,
   createChallenge,
   serverChallenge,
   serverExpect,

@@ -3,6 +3,7 @@ import { isDeviceId, randomId } from './ids.js';
 import { pairFor } from './pair.js';
 import { CALL_ACTIONS, CALL_EVENTS } from './known-call.js';
 import { createUpstreamAuth } from './upstream-auth.js';
+import { checkNodeKey, hasPin } from './node-trust.js';
 
 const LIMIT = 4;
 const TTL = 45_000;
@@ -33,8 +34,10 @@ const originOf = (endpoint) => {
 
 const createKnownSignaling = (options) => {
   const { proxy, identity, authorize, prepare, report, node } = options;
+  const { storage } = options;
   const active = new Map();
   const calls = new Map();
+  let generation = 0;
 
   const remove = (session) => {
     if (active.get(session.device) !== session) return;
@@ -66,8 +69,23 @@ const createKnownSignaling = (options) => {
     proxy.broadcast('peersignal/message', message);
   };
 
+  const owns = async (local, seen) => {
+    if (seen !== generation) return false;
+    const owner = await identity.api.identity();
+    return owner?.userId === local.userId && owner.deviceId === local.deviceId;
+  };
+
+  const judge = async (endpoint, peer, local, seen) => {
+    const owned = await owns(local, seen);
+    if (!owned) return false;
+    const checked = { storage, identity, endpoint, peer, approval: null };
+    const { accept } = await checkNodeKey({ ...checked, onReview() {} });
+    return accept;
+  };
+
   const open = async ({ endpoint, device } = {}) => {
     if (!isDeviceId(device)) throw new TypeError('Invalid signaling device');
+    const seen = generation;
     const local = await identity.api.identity();
     const userId = await authorize(device);
     if (!local || !userId || local.deviceId === device) {
@@ -86,7 +104,14 @@ const createKnownSignaling = (options) => {
     }
     if (previous) remove(previous);
     const url = origin.replace(/^http/, 'ws');
-    const client = Metacom.create(url, { callTimeout: 8000 });
+    const pinned = await hasPin(storage, origin, local.userId);
+    const verify = pinned
+      ? (peer) => judge(origin, peer, local, seen)
+      : () => owns(local, seen);
+    const owned = await owns(local, seen);
+    if (!owned) throw new Error('The account changed during signaling');
+    const protection = { session: 'required', verify };
+    const client = Metacom.create(url, { callTimeout: 8000, protection });
     const auth = createUpstreamAuth({ identity, origin, report });
     const session = {
       client,
@@ -102,7 +127,9 @@ const createKnownSignaling = (options) => {
     client.on('close', () => remove(session));
     try {
       await client.open();
-      const result = await auth.restore(client);
+      const stillOwned = await owns(local, seen);
+      if (!stillOwned) throw new Error('The account changed during signaling');
+      const result = await auth.restore(client, local.userId);
       if (
         result.state !== 'authenticated' ||
         result.deviceId !== session.local ||
@@ -244,6 +271,7 @@ const createKnownSignaling = (options) => {
   };
 
   const stop = () => {
+    generation++;
     for (const session of active.values()) remove(session);
   };
 

@@ -1,5 +1,15 @@
 async () => {
   if (!application.worker.owner) return;
+  application.setProtection({
+    identity: async () => {
+      const { storage } = db.globalstorage;
+      const keys = await storage.keys.loadOrCreate(
+        'xxii-node-identity',
+        'sign',
+      );
+      return { publicKey: keys.publicKey, privateKey: keys.privateKey };
+    },
+  });
   const { open, Permissions, registerStorage } = npm.globalstorage;
   const root = process.cwd();
   const { productSchema, productId, productRecord } =
