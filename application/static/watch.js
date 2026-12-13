@@ -22,6 +22,8 @@ import { Appearance } from './appearance.js';
 import { bindLocalPreferences, PREFERENCES_RESET } from './preferences.js';
 import { onCleared } from './site-data.js';
 import { startStorageIo } from './storage-owner.js';
+import { createSessionClient } from './session-client.js';
+import { openSession } from './lock-screen.js';
 
 const markup = `
 <header>
@@ -363,6 +365,9 @@ const worker = async () => {
       service.addEventListener('controllerchange', resolve, { once: true });
     });
   }
+  const session = createSessionClient({ worker: () => service.controller });
+  session.addEventListener('error', ({ detail }) => console.error(detail));
+  await openSession(document, session);
   try {
     startStorageIo();
   } catch (error) {
@@ -387,9 +392,10 @@ const worker = async () => {
 
 const start = async () => {
   if (!share) throw new Error('This video link is incomplete.');
-  swarm = new VideoSwarm({ ...share, update: paint });
   workerReady ??= worker();
-  await Promise.all([workerReady, swarm.start()]);
+  await workerReady;
+  swarm = new VideoSwarm({ ...share, update: paint });
+  await swarm.start();
 };
 
 const keepCopy = async () => {

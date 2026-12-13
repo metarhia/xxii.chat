@@ -233,7 +233,7 @@ const createScope = ({ visible = false, permission = 'granted' } = {}) => {
   return scope;
 };
 
-const send = async (scope, data) => {
+const send = async (scope, data, isLocked) => {
   const { onNotificationMessage } = await worker;
   const waits = [];
   const event = {
@@ -241,7 +241,7 @@ const send = async (scope, data) => {
     source: { id: 'tab-1' },
     waitUntil: (promise) => waits.push(promise),
   };
-  onNotificationMessage(scope, event);
+  onNotificationMessage(scope, event, isLocked);
   await Promise.all(waits);
 };
 
@@ -285,6 +285,19 @@ test('the worker skips visible windows, missing permission, junk', async () => {
   await send(junk, data('b3', { body: 42 }));
   await send(junk, data('b4', { title: '' }));
   assert.equal(junk.shown.length, 0);
+});
+
+test('a locked worker shows no message content', async () => {
+  const scope = createScope();
+  await send(scope, data('l1'), async () => true);
+  assert.deepEqual(scope.shown, [
+    {
+      title: 'XXII Chat',
+      body: 'Unlock to see new activity',
+      tag: 'xxii:locked',
+      data: {},
+    },
+  ]);
 });
 
 test('a click focuses the window and sends the route', async () => {

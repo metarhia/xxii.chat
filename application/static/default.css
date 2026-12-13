@@ -7789,3 +7789,70 @@ xxii-video-preview {
   text-align: left;
   white-space: normal;
 }
+
+body[data-locked] > :not(.lock-screen, xxii-confirm) {
+  display: none !important;
+}
+
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+}
+
+.lock-form {
+  display: grid;
+  gap: 12px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 24px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.lock-title {
+  margin: 0;
+  color: var(--light);
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.lock-state {
+  margin: 0;
+  color: var(--muted);
+}
+
+.lock-error {
+  min-height: 18px;
+  margin: 0;
+  color: var(--offline);
+}
+
+.lock-unlock,
+.lock-forgot {
+  padding: 6px;
+}
+
+.security-form {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.security-form > button {
+  justify-self: start;
+  padding: 4px 8px;
+}
+
+.security-error:empty {
+  display: none;
+}
+
+.security-statements {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 0 8px 18px;
+}

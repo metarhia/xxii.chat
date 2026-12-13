@@ -17,7 +17,10 @@ import {
   serveLocal,
   serveVideo,
   report,
+  onSessionMessage,
+  isLocked,
 } from './worker-runtime.js';
+import { SESSION_TYPE } from './session-rules.js';
 
 const CACHE_PREFIX = RELEASE_CACHE + '-';
 const META_CACHE = RELEASE_CACHE + '.meta';
@@ -354,7 +357,13 @@ registerCache(
   () => readRelease(),
 );
 
-self.addEventListener('message', (event) => onNotificationMessage(self, event));
+self.addEventListener('message', (event) => {
+  if (event.data?.type === SESSION_TYPE) {
+    event.waitUntil(onSessionMessage(event));
+    return;
+  }
+  onNotificationMessage(self, event, isLocked);
+});
 
 self.addEventListener('notificationclick', (event) => {
   onNotificationClick(self, event);

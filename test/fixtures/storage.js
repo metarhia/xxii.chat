@@ -21,10 +21,10 @@ const productStorage = async (options = {}) => {
   return storage;
 };
 
-const identityEnvironment = async (options = {}) => {
+const identityEnvironment = async (options = {}, open = {}) => {
   const { createMemoryFiles } = await library();
   const files = options.files ?? createMemoryFiles();
-  const storage = await productStorage({ files });
+  const storage = await productStorage({ files, ...open });
   const locks = createLocks();
   const { createMembershipSource } =
     await import('../../application/static/membership-storage.js');

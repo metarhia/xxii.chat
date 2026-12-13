@@ -6,6 +6,8 @@ import { Metacom } from './metacom.js';
 import { createIdentityClient } from './identity-client.js';
 import { takePairFragment } from './pairing-link.js';
 import { startStorageIo } from './storage-owner.js';
+import { createSessionClient } from './session-client.js';
+import { openSession } from './lock-screen.js';
 import { PROTOCOL_VERSION } from './protocol.js';
 import {
   UPDATE_CHANNEL,
@@ -112,6 +114,7 @@ class Application extends Emitter {
     this.metacom = null;
     this.api = null;
     this.identity = null;
+    this.session = null;
     this.pairText = takePairFragment();
     this.prompt = null;
     this.serviceWorker = this.config.serviceWorker;
@@ -153,6 +156,14 @@ class Application extends Emitter {
       });
     }
     const { active } = await serviceWorker.ready;
+    const session = createSessionClient({
+      worker: () => serviceWorker.controller ?? active,
+    });
+    session.addEventListener('error', ({ detail }) => {
+      this.logger?.log('Session:', detail.message);
+    });
+    this.session = session;
+    await openSession(document, session);
     this.#startStorageIo();
     const worker = serviceWorker.controller ?? active;
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';

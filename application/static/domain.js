@@ -1291,6 +1291,9 @@ class ChatApplication extends Application {
     };
 
     this.on('ready', () => {
+      this.session?.keepAlive(
+        () => isInCall(this.callSession) || this.isRecording(),
+      );
       this.since = loadSince();
       this.metacom
         .load('hosted')
@@ -2980,6 +2983,8 @@ class ChatApplication extends Application {
       delete: () => this.deleteRecordings(),
       reset: () => this.resetSettings(),
       wipe: () => this.clearDevice(),
+      session: () => this.session,
+      notify: (text) => this.showNotification(text),
       personal: this.personal,
       measureRecordings,
       storageDetails: (signal) => this.measureStorage(signal),
