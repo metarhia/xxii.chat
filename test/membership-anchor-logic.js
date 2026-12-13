@@ -74,8 +74,8 @@ test('a long chain needs an anchor, a short suffix proves it', async () => {
   const challenge = await lib.auth.createChallenge({
     role: 'server',
     audience: await lib.auth.originAudience('https://chat.example'),
-    binding: { conn: lib.canonical.b64u(new Uint8Array(16).fill(3)) },
   });
+  const channel = new Uint8Array(32).fill(3);
   const device = alice.devices.b;
   const answer = (withProof) =>
     lib.auth.answerChallenge({
@@ -84,6 +84,7 @@ test('a long chain needs an anchor, a short suffix proves it', async () => {
       descriptor: device.record,
       genesis: alice.genesis.text,
       store: alice.store,
+      channel,
       withProof,
     });
   await assert.rejects(answer(true), { code: 'auth/proof-size' });
@@ -99,7 +100,7 @@ test('a long chain needs an anchor, a short suffix proves it', async () => {
       issued: { challenge: challenge.text, issuedAt: NOW },
       cache,
       now: NOW + 100,
-      expect: {},
+      expect: { channel: lib.canonical.b64u(channel) },
     });
   const blank = { get: async () => null };
   await assert.rejects(verify(blank), { code: 'auth/unknown-user' });

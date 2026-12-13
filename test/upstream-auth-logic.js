@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { createHmac, randomBytes } = require('node:crypto');
 
 const { identityEnvironment } = require('./fixtures/storage.js');
 
@@ -33,12 +34,23 @@ const coded = (code) => {
   return error;
 };
 
+const sessionOf = () => {
+  const secret = randomBytes(32);
+  const asked = [];
+  const exportBinding = async (label, context) => {
+    asked.push({ label, context: Buffer.from(context).toString() });
+    const mac = createHmac('sha256', secret).update(`${label}\0`);
+    return new Uint8Array(mac.update(context).digest());
+  };
+  return { exportBinding, asked };
+};
+
 const serverOf = (lib, options = {}) => {
   const { origin = ORIGIN } = options;
   const table = lib.auth.createChallengeTable();
   const state = { cache: lib.cache.createMembershipCache() };
   const owner = {};
-  const conn = lib.ids.randomId();
+  const session = options.session ?? sessionOf();
   const seen = { challenges: 0, responses: [], loads: [], principals: [] };
   const listeners = new Map();
   const api = {
@@ -46,7 +58,7 @@ const serverOf = (lib, options = {}) => {
       seen.challenges++;
       if (options.hang) return new Promise(() => {});
       const audience = await lib.auth.originAudience(args.origin ?? origin);
-      const made = await lib.auth.serverChallenge(audience, conn);
+      const made = await lib.auth.serverChallenge(audience);
       table.issue(owner, made);
       return { challenge: made.text, ttl: 30000 };
     },
@@ -55,7 +67,10 @@ const serverOf = (lib, options = {}) => {
       const { record } = await lib.auth.readResponse(response);
       const issued = table.take(owner, record.challenge);
       const audience = await lib.auth.originAudience(origin);
-      const expect = lib.auth.serverExpect(audience, conn);
+      const context = lib.auth.channelContext(record.challenge);
+      const label = lib.auth.AUTH_CHANNEL;
+      const channel = await session.exportBinding(label, context);
+      const expect = lib.auth.serverExpect(audience, channel);
       const { cache } = state;
       const done = await lib.auth.verifyResponse({
         text: response,
@@ -69,8 +84,12 @@ const serverOf = (lib, options = {}) => {
     on: (name, listener) => listeners.set(name, listener),
   };
   const load = async (...units) => seen.loads.push(units);
-  const metacom = { load, api: options.old ? {} : { auth: api } };
-  return { metacom, seen, listeners, state };
+  const metacom = {
+    load,
+    api: options.old ? {} : { auth: api },
+    exportBinding: (options.client ?? session).exportBinding,
+  };
+  return { metacom, seen, listeners, state, session };
 };
 
 const setup = async (extra = {}) => {
@@ -161,9 +180,11 @@ test('a warm node can reconnect when the full proof is too large', async () => {
   const upstream = lib.upstream.createUpstreamAuth({
     origin: ORIGIN,
     identity: {
-      respond(challenge, expect, withProof) {
-        if (useSmallProof && withProof) throw coded('auth/proof-size');
-        return identity.respond(challenge, expect, withProof);
+      respond(request) {
+        if (useSmallProof && request.withProof) {
+          throw coded('auth/proof-size');
+        }
+        return identity.respond(request);
       },
     },
   });
@@ -216,10 +237,7 @@ test('the worker refuses to sign for another origin', async () => {
   const server = serverOf(ctx.lib, { origin: 'https://evil.example' });
   server.metacom.api.auth.challenge = async () => {
     const audience = await ctx.lib.auth.originAudience('https://evil.example');
-    const made = await ctx.lib.auth.serverChallenge(
-      audience,
-      ctx.lib.ids.randomId(),
-    );
+    const made = await ctx.lib.auth.serverChallenge(audience);
     return { challenge: made.text };
   };
   const state = await ctx.upstream.restore(server.metacom);
@@ -280,7 +298,12 @@ test('a worker whose identity is not ready cannot answer', async () => {
       throw coded('identity/unavailable');
     },
   });
-  await assert.rejects(unavailable.respond('{}', { role: 'server' }), {
+  const request = {
+    challenge: '{}',
+    expect: { role: 'server' },
+    channel: new Uint8Array(32),
+  };
+  await assert.rejects(unavailable.respond(request), {
     message: 'identity/unavailable',
   });
   const upstream = lib.upstream.createUpstreamAuth({
@@ -300,13 +323,21 @@ test('node trust rejects replay and non-admin replacement', async (t) => {
   const principal = { userId: 'user', deviceId: 'phone', sessionId: 'first' };
   const replica = crypto.randomUUID();
   let keys = await generateKeys('sign');
+  let session = '';
   let admin = 'phone';
   let review;
   let reply;
   let alter = (data) => data;
+  const fingerprintOf = async (key) => {
+    const der = await crypto.subtle.exportKey('spki', key);
+    const hash = await crypto.subtle.digest('SHA-256', der);
+    const hex = Buffer.from(hash).toString('hex');
+    return `sha-256:${hex}`;
+  };
   const describe = async ({ endpoint, nonce }) => {
     const data = { endpoint, parent: null, replica, nonce, sessionId: 'first' };
     const publicKey = await exportKey(keys.publicKey, 'pem');
+    session = await fingerprintOf(keys.publicKey);
     const signature = await sign(
       keys.privateKey,
       'xxii:node:descriptor:1',
@@ -320,12 +351,19 @@ test('node trust rejects replay and non-admin replacement', async (t) => {
     useMembership: (fn) =>
       fn({ status: () => ({ mutable: true, state: { admin } }) }),
   };
+  const client = {
+    load: async () => {},
+    api: { nodeinfo: { describe } },
+    get protection() {
+      return { endpoint: { peer: { fingerprint: session } } };
+    },
+  };
   const options = {
     storage,
     identity,
     principal,
     endpoint: ORIGIN,
-    client: { load: async () => {}, api: { nodeinfo: { describe } } },
+    client,
     signal: new AbortController().signal,
     onReview: (value) => {
       review = value;
@@ -355,4 +393,111 @@ test('node trust rejects replay and non-admin replacement', async (t) => {
   );
   keys = original;
   assert.deepEqual(await verifyNodeIdentity(options), pinned);
+});
+
+test('a sign-in names the account it was judged for', async () => {
+  const { lib, identity } = await setup();
+  const server = serverOf(lib);
+  const own = await identity.api.identity();
+  const asked = [];
+  const upstream = lib.upstream.createUpstreamAuth({
+    origin: ORIGIN,
+    identity: {
+      respond(request) {
+        asked.push(request.judged);
+        return identity.respond(request);
+      },
+    },
+  });
+  const wrong = await upstream.restore(server.metacom, 'someone-else');
+  assert.deepEqual(wrong, { state: 'failed', code: 'identity/changed' });
+  assert.equal(server.seen.responses.length, 0);
+  const right = await upstream.restore(server.metacom, own.userId);
+  assert.equal(right.state, 'authenticated');
+  assert.deepEqual(asked, ['someone-else', own.userId]);
+  assert.equal(server.seen.responses.length, 1);
+});
+
+test('the response is bound to the session of its own link', async () => {
+  const ctx = await setup();
+  const server = serverOf(ctx.lib);
+  const challenges = [];
+  const issue = server.metacom.api.auth.challenge;
+  server.metacom.api.auth.challenge = async (args) => {
+    const issued = await issue(args);
+    challenges.push(await ctx.lib.auth.readChallenge(issued.challenge));
+    return issued;
+  };
+  const state = await ctx.upstream.restore(server.metacom);
+  assert.equal(state.state, 'authenticated');
+  const [read] = challenges;
+  const label = 'xxii/v1/auth-channel';
+  const asked = { label, context: read.challengeId };
+  assert.deepEqual(server.session.asked, [asked, asked]);
+  const { channel } = JSON.parse(server.seen.responses[0]);
+  const bound = await server.session.exportBinding(
+    label,
+    new TextEncoder().encode(read.challengeId),
+  );
+  const { b64u } = await import(`${STATIC}canonical.js`);
+  assert.equal(channel, b64u(bound));
+});
+
+test('a link without a session signs nothing', async () => {
+  const ctx = await setup();
+  const signed = [];
+  const upstream = ctx.lib.upstream.createUpstreamAuth({
+    origin: ORIGIN,
+    identity: {
+      respond(request) {
+        signed.push(request);
+        return ctx.identity.respond(request);
+      },
+    },
+  });
+  const refuse = async () => {
+    throw Object.assign(new Error('No session'), { code: 'EPROTECTION' });
+  };
+  const server = serverOf(ctx.lib, { client: { exportBinding: refuse } });
+  const state = await upstream.restore(server.metacom);
+  assert.deepEqual(state, { state: 'failed', code: 'auth/session' });
+  assert.equal(server.seen.challenges, 1);
+  assert.equal(server.seen.responses.length, 0);
+  assert.deepEqual(signed, []);
+  const missing = serverOf(ctx.lib, { client: {} });
+  const old = await upstream.restore(missing.metacom);
+  assert.deepEqual(old, { state: 'failed', code: 'auth/session' });
+  assert.deepEqual(signed, []);
+});
+
+test('a relay cannot pass on a response bound to its own link', async () => {
+  const ctx = await setup();
+  const relay = sessionOf();
+  const server = serverOf(ctx.lib, { client: relay });
+  const state = await ctx.upstream.restore(server.metacom);
+  assert.deepEqual(state, { state: 'failed', code: 'auth/binding' });
+  assert.equal(server.seen.responses.length, 1);
+  assert.equal(server.seen.principals.length, 0);
+});
+
+test('an identity answers only with a 32-byte channel', async () => {
+  const ctx = await setup();
+  const made = await ctx.lib.auth.serverChallenge(
+    await ctx.lib.auth.originAudience(ORIGIN),
+  );
+  const expect = { role: 'server' };
+  for (const channel of [undefined, new Uint8Array(16), 'x'.repeat(43)]) {
+    const request = { challenge: made.text, expect, channel };
+    await assert.rejects(ctx.identity.respond(request), {
+      code: 'auth/binding',
+    });
+  }
+  const channel = new Uint8Array(32).fill(5);
+  const given = await ctx.identity.respond({
+    challenge: made.text,
+    expect,
+    channel,
+  });
+  const { b64u } = await import(`${STATIC}canonical.js`);
+  assert.equal(JSON.parse(given.text).channel, b64u(channel));
 });

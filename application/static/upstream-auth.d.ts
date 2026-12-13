@@ -6,12 +6,7 @@ interface NodeDescriptor {
 
 interface UpstreamState {
   state:
-    | 'idle'
-    | 'pending'
-    | 'authenticated'
-    | 'unsupported'
-    | 'failed'
-    | 'closed';
+    'idle' | 'pending' | 'authenticated' | 'unsupported' | 'failed' | 'closed';
   code: string;
   node?: NodeDescriptor;
   sessionId?: string;
@@ -22,6 +17,7 @@ interface UpstreamState {
 
 interface UpstreamMetacom {
   load(...units: string[]): Promise<void>;
+  exportBinding(label: string, context?: Uint8Array): Promise<Uint8Array>;
   api: {
     auth?: {
       challenge(args: object): Promise<{ challenge: string }>;
@@ -37,7 +33,10 @@ interface UpstreamMetacom {
 }
 
 interface UpstreamAuth {
-  restore(metacom: UpstreamMetacom): Promise<UpstreamState>;
+  restore(
+    metacom: UpstreamMetacom,
+    judged?: string | null,
+  ): Promise<UpstreamState>;
   disconnect(code?: string): void;
   settled(): Promise<UpstreamState>;
   state(): UpstreamState;
@@ -47,11 +46,13 @@ declare const DEADLINE_MS: number;
 
 declare function createUpstreamAuth(options: {
   identity: {
-    respond(
-      challenge: string,
-      expect: { role: 'server'; audience: string },
-      withProof?: boolean,
-    ): Promise<{ text: string }>;
+    respond(options: {
+      challenge: string;
+      expect: { role: 'server'; audience: string };
+      channel: Uint8Array;
+      withProof: boolean;
+      judged: string | null;
+    }): Promise<{ text: string }>;
   };
   origin: string;
   report?: (error: Error) => void;

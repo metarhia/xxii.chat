@@ -7,6 +7,7 @@ const PUBLIC_CODES = new Set([
   'auth/busy',
   'auth/limit',
   'auth/too-many',
+  'auth/session',
   'auth/challenge',
   'auth/expired',
   'auth/audience',
@@ -36,7 +37,6 @@ const MODULES = [
   ['permissions', 'permissions.js'],
   ['protocol', 'protocol.js'],
   ['suite', 'suite.js'],
-  ['ids', 'ids.js'],
 ];
 
 const { fail } = lib.shared;
@@ -52,6 +52,12 @@ const publicError = (error) => {
 const sourceOf = (client) => `${client?.source ?? ''}`;
 
 const clientOf = (target) => target?.client ?? target;
+
+const isEstablished = (client) =>
+  client?.protection?.endpoint?.state === 'established';
+
+const isLive = (client, state) =>
+  domain.auth.states.get(client) === state && isEstablished(client);
 
 ({
   lib: null,
@@ -90,8 +96,7 @@ const clientOf = (target) => target?.client ?? target;
     const { states } = domain.auth;
     let state = states.get(client);
     if (state !== undefined) return state;
-    const conn = domain.auth.library().ids.randomId();
-    state = { conn, failures: 0, issued: 0, principal: null, usedAt: 0 };
+    state = { failures: 0, issued: 0, principal: null, usedAt: 0 };
     states.set(client, state);
     client.on('close', () => domain.auth.release(client));
     return state;
@@ -109,6 +114,7 @@ const clientOf = (target) => target?.client ?? target;
       if (origins.length > 0 && !origins.includes(origin)) {
         return fail('auth/origin');
       }
+      if (!isEstablished(client)) return fail('auth/session');
       const state = domain.auth.stateOf(client);
       const isSpent = state.issued >= config.auth.attempts;
       if (isSpent || state.failures >= config.auth.failures) {
@@ -117,7 +123,8 @@ const clientOf = (target) => target?.client ?? target;
       const { table } = domain.auth.shared();
       const audience = await lib.auth.originAudience(origin);
       const ttl = config.auth.ttl;
-      const made = await lib.auth.serverChallenge(audience, state.conn, ttl);
+      const made = await lib.auth.serverChallenge(audience, ttl);
+      if (!isLive(client, state)) return fail('auth/session');
       const issued = table.issue(client, made);
       state.issued++;
       return {
@@ -154,8 +161,9 @@ const clientOf = (target) => target?.client ?? target;
       domain.auth.inflight.set(source, crowd + 1);
       domain.auth.verifying++;
       const { audience } = issued.challenge;
-      const expect = lib.auth.serverExpect(audience, state.conn);
       try {
+        const channel = await domain.auth.channel(client, record.challenge);
+        const expect = lib.auth.serverExpect(audience, channel);
         const done = await lib.auth.verifyResponse({
           text,
           issued,
@@ -163,6 +171,7 @@ const clientOf = (target) => target?.client ?? target;
           expect,
         });
         done.principal.audience = audience;
+        if (!isLive(client, state)) throw fail('auth/session');
         return domain.auth.attach(client, state, done.principal);
       } finally {
         domain.auth.verifying--;
@@ -177,6 +186,16 @@ const clientOf = (target) => target?.client ?? target;
       const state = domain.auth.states.get(client);
       if (state) state.failures++;
       return publicError(error);
+    }
+  },
+
+  async channel(client, challengeId) {
+    const { auth } = domain.auth.library();
+    const context = auth.channelContext(challengeId);
+    try {
+      return await client.exportBinding(auth.AUTH_CHANNEL, context);
+    } catch {
+      throw fail('auth/session');
     }
   },
 
@@ -234,6 +253,12 @@ const clientOf = (target) => target?.client ?? target;
     }
     state.usedAt = now;
     return domain.auth.describe(state.principal);
+  },
+
+  isSignedIn(client, principal) {
+    const state = domain.auth.states.get(client);
+    const sessionId = state?.principal?.sessionId;
+    return sessionId === principal.sessionId && isLive(client, state);
   },
 
   permissionSignal(client, sessionId, head) {

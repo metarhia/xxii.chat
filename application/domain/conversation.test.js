@@ -14,6 +14,7 @@
     const record = open('application/static/conversation-record.js');
     const proofs = open('application/static/membership-proof.js');
     const protocol = open('application/static/auth.js');
+    const session = open('test/fixtures/multi-device/session-client.js');
     const { INTERACTIVE } = build;
 
     const alice = await build.createUser(lib, 'conv-alice');
@@ -33,7 +34,8 @@
       const close = () => {
         for (const listener of listeners) listener();
       };
-      return { events: seen, source, on, emit, close };
+      const bound = session.createSession();
+      return { events: seen, source, on, emit, close, ...bound };
     };
 
     let counter = 0;
@@ -49,8 +51,14 @@
       });
       const device = user.devices[label];
       const keys = { deviceId: device.deviceId, ...device.keys };
+      const channel = await session.channelOf(
+        protocol,
+        client,
+        issued.challenge,
+      );
       const given = await protocol.answerChallenge({
         challenge: issued.challenge,
+        channel,
         keys,
         descriptor: device.record,
         genesis: user.genesis.text,

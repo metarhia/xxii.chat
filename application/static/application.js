@@ -215,9 +215,25 @@ class Application extends Emitter {
     });
     this.metacom = metacom;
     this.api = metacom.api;
+    this.#followNode(metacom);
     this.emit('ready');
     this.#syncIdentity();
     this.#loadRemote(metacom);
+  }
+
+  #followNode(metacom) {
+    const { uplink } = metacom.api;
+    const pin = (state) => protectionBoard.pin('node', state?.pinned ?? '');
+    const read = () => {
+      uplink.state().then(pin, (error) => {
+        this.logger?.log('Node state:', error.message);
+      });
+    };
+    uplink.on('changed', pin);
+    metacom.on('status', ({ connected }) => {
+      if (connected) read();
+    });
+    read();
   }
 
   #startStorageIo() {
