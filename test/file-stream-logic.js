@@ -14,13 +14,13 @@ const DOM_ABORT = 20;
 const MEDIA = { name: 'holiday.mp4', mime: 'video/mp4', kind: 'video' };
 
 const load = async () => ({
-  canonical: await import(STATIC + 'canonical.js'),
-  keyring: await import(STATIC + 'keyring.js'),
-  scopes: await import(STATIC + 'scopes.js'),
-  suite: await import(STATIC + 'suite.js'),
-  manifests: await import(STATIC + 'file-manifest.js'),
-  chunks: await import(STATIC + 'file-chunks.js'),
-  stream: await import(STATIC + 'file-stream.js'),
+  canonical: await import(`${STATIC}canonical.js`),
+  keyring: await import(`${STATIC}keyring.js`),
+  scopes: await import(`${STATIC}scopes.js`),
+  suite: await import(`${STATIC}suite.js`),
+  manifests: await import(`${STATIC}file-manifest.js`),
+  chunks: await import(`${STATIC}file-chunks.js`),
+  stream: await import(`${STATIC}file-stream.js`),
 });
 
 const ringOf = async (lib, scope, owner = USER, keyId = KEY_ID, fill = 7) => {

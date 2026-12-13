@@ -536,7 +536,7 @@ const saveNavigation = (owner, chat) => {
   try {
     sessionStorage.setItem(`${CHAT_KEY}:${owner}`, chat);
   } catch {
-    return;
+    return undefined;
   }
 };
 
@@ -673,6 +673,16 @@ const isItem = (element) => element?.matches?.(ITEMS) === true;
 
 const cardKey = (view) => JSON.stringify([view.label, view.action, view.watch]);
 
+const existingCall = async (error, chat, callApi) => {
+  if (error?.code !== 'call/exists') return '';
+  const list = await callApi.active();
+  if (!Array.isArray(list)) return '';
+  for (const item of list) {
+    if (item.chat === chat) return item.call;
+  }
+  return '';
+};
+
 class ChatApplication extends Application {
   constructor(config = {}) {
     super(config);
@@ -800,7 +810,9 @@ class ChatApplication extends Application {
     this.pointerType = 'mouse';
     this.hasConnected = false;
     this.isRenderScheduled = false;
-    this.started = new Promise((resolve) => this.on('ready', resolve));
+    this.started = new Promise((resolve) => {
+      this.on('ready', resolve);
+    });
     this.settings = null;
     this.localRecordings = new Set();
     this.localRevision = 0;
@@ -1328,6 +1340,11 @@ class ChatApplication extends Application {
       if (this.api.personal?.state) {
         this.personalReady = this.ensureIdentity()
           .then(() => this.personal.bind(this.api.personal, window))
+          .then(async () => {
+            if (!this.canUsePersonal()) return;
+            const profile = this.personal.refresh('profile');
+            await profile.catch((error) => this.report(error));
+          })
           .then(() => {
             this.updateInterface();
             this.promptNick();
@@ -6638,16 +6655,6 @@ class ChatApplication extends Application {
     }
   }
 
-  async existingCall(error, chat, callApi) {
-    if (error?.code !== 'call/exists') return '';
-    const list = await callApi.active();
-    if (!Array.isArray(list)) return '';
-    for (const item of list) {
-      if (item.chat === chat) return item.call;
-    }
-    return '';
-  }
-
   async openCall(chat, endpoint, nick, callApi = this.api.call) {
     try {
       const result = await callApi.start({ chat, endpoint, nick });
@@ -6659,7 +6666,7 @@ class ChatApplication extends Application {
       }
       return { id, token, state, created: true };
     } catch (error) {
-      const id = await this.existingCall(error, chat, callApi);
+      const id = await existingCall(error, chat, callApi);
       if (!id) throw error;
       return { id, token: '', state: null, created: false };
     }
@@ -6742,7 +6749,9 @@ class ChatApplication extends Application {
       action: 'Continue',
     });
     if (!confirmed || owner !== this.userId || expires < Date.now()) return;
-    if (this.callSession || !await this.leaveCapture()) return;
+    if (this.callSession) return;
+    const left = await this.leaveCapture();
+    if (!left) return;
     const session = this.attachSession(
       this.callEndpoint(),
       call,
@@ -6860,7 +6869,8 @@ class ChatApplication extends Application {
 
   async openPresentedCall(link) {
     if (this.callSession || this.callOpening) return;
-    if (!await this.leaveCapture()) return;
+    const left = await this.leaveCapture();
+    if (!left) return;
     this.attachCallEvents();
     const { call, token } = link;
     if (token !== '') this.callToken = token;
@@ -6923,7 +6933,9 @@ class ChatApplication extends Application {
   }
 
   async startCall(chat, options = {}) {
-    if (this.callOpening || !await this.leaveCapture()) return;
+    if (this.callOpening) return;
+    const left = await this.leaveCapture();
+    if (!left) return;
     this.callOpening = true;
     this.renderCaptureButtons();
     try {

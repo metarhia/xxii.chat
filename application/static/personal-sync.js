@@ -104,8 +104,8 @@ const createPersonalSync = (options) => {
     ) {
       throw coded('sync/changed');
     }
-    const relay = SERVER + hash + '#';
-    subscription = { endpoint, source: 'server:' + hash, relay };
+    const relay = `${SERVER}${hash}#`;
+    subscription = { endpoint, source: `server:${hash}`, relay };
     envelopeCursor = cursors.get(subscription.source) ?? 0;
     tries.clear();
     return subscription;
@@ -196,7 +196,7 @@ const createPersonalSync = (options) => {
           break;
         }
         envelopeCursor = result.seq;
-        fresh = fresh || result.status === 'accepted';
+        fresh ||= result.status === 'accepted';
       }
     }
     const isComplete = items.length < BATCH && isSettled;

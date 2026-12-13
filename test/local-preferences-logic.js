@@ -142,7 +142,7 @@ test('watch preferences contain only appearance and speech', async (t) => {
   const { binding } = await unit.state();
   const speech = Array.from(
     { length: 18 },
-    (_, i) => 'xxii:speech-language:' + String(i).padStart(2, '0'),
+    (_, i) => `xxii:speech-language:${String(i).padStart(2, '0')}`,
   );
   const visible = ['xxii:settings', ...speech];
   for (const key of ['xxii:drafts:hidden', ...visible]) {

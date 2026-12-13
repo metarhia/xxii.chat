@@ -286,7 +286,7 @@ test('Malformed and oversize messages fail closed', async () => {
     ['pairing/message', 7],
     ['canonical/oversize', 'x'.repeat(lib.pairing.MESSAGE_MAX + 1)],
     ['canonical/syntax', '{nope'],
-    ['pairing/shape', '{"t":"nope","v":1,"id":"' + invite.id + '"}'],
+    ['pairing/shape', `{"t":"nope","v":1,"id":"${invite.id}"}`],
     ['pairing/version', retype(hello, (r) => ({ ...r, v: 2 }))],
     ['pairing/shape', retype(hello, (r) => ({ ...r, extra: 1 }))],
     [
@@ -305,8 +305,7 @@ test('Malformed and oversize messages fail closed', async () => {
     assert.ok(result.error, code);
   }
   const admin = await adminOf(ctx, invite, state, a);
-  const sealed =
-    '{"ct":"AA","id":"' + invite.id + '","n":0,"t":"sealed","v":1}';
+  const sealed = `{"ct":"AA","id":"${invite.id}","n":0,"t":"sealed","v":1}`;
   const early = await lib.session.receive(admin, sealed, NOW);
   assert.equal(early.error, 'pairing/state');
 });

@@ -70,7 +70,7 @@ const MUTED = `const note = document.querySelector('.notification');
   const text = note ? note.textContent : '';
   const mic = document.querySelector('#call-view [data-action="mic"]');
   const label = mic ? mic.getAttribute('aria-pressed') : '';
-  if (!text.includes('alex muted you') || label !== 'false') {
+  if (!text.includes('@alex muted you') || label !== 'false') {
     throw new Error(text + ' / ' + label);
   }
   return true;`;
@@ -197,7 +197,7 @@ test(
       audioLevel(guestId, 2000, false),
     );
     await waitFront(browser, guest.sessionId, MUTED, 10000);
-    await waitFront(browser, guest.sessionId, announced('alex muted you'));
+    await waitFront(browser, guest.sessionId, announced('@alex muted you'));
 
     await front(browser, host.sessionId);
     await run(host.sessionId, tileAction(guestId, 'remove'));
@@ -227,7 +227,11 @@ test(
     await run(host.sessionId, END);
     await waitFront(browser, host.sessionId, ENDED, 15000);
     await waitFront(browser, extra.sessionId, ENDED, 15000);
-    await waitFront(browser, extra.sessionId, announced('alex ended the call'));
+    await waitFront(
+      browser,
+      extra.sessionId,
+      announced('@alex ended the call'),
+    );
     await waitFront(browser, lobby.sessionId, ENDED, 15000);
   },
 );

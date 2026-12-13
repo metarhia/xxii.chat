@@ -66,10 +66,10 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body) => harness.wait(browser, session, body);
 
-  const open = async (url = `${ORIGIN}/`) => {
+  const open = async (nick, url = `${ORIGIN}/`) => {
     const created = await browser.request('Target.createBrowserContext');
     const { browserContextId } = created;
-    const params = { url, browserContextId };
+    const params = { url: 'about:blank', browserContextId };
     const { targetId } = await browser.request('Target.createTarget', params);
     const attach = { targetId, flatten: true };
     const target = await browser.request('Target.attachToTarget', attach);
@@ -79,6 +79,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     const metrics = { ...DESKTOP, deviceScaleFactor: 1, mobile: false };
     const emulate = 'Emulation.setDeviceMetricsOverride';
     await browser.request(emulate, metrics, sessionId);
+    await harness.loadAs(browser, sessionId, nick, url);
     await harness.untilLoaded(browser, sessionId);
     await wait(sessionId, 'return Boolean(app.replica?.get("general"));');
     await run(
@@ -133,8 +134,8 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       return true;`,
     );
 
-  const ada = await open();
-  const bob = await open();
+  const ada = await open('ada');
+  const bob = await open('bob');
   const general = await run(ada, 'return app.chat;');
 
   await write(ada, 'ada', 'my own line');
@@ -176,6 +177,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         const tools = [...row.querySelectorAll('.tool')].filter(shown);
         return {
           row: [rect.left, rect.right],
+          avatar: [box('.message-avatar').left, box('.message-avatar').right],
           author: [box('.author').left, box('.author').right],
           authorStyle: [fontWeight, textDecorationLine],
           time: [box('.time').left, box('.time').right],
@@ -188,7 +190,11 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       await run(ada, `document.getElementById('show-tools').remove();`);
       for (const geometry of [own, other]) {
         assert.deepEqual(geometry.authorStyle, ['700', 'none']);
-        assert.ok(geometry.author[0] - geometry.row[0] <= 16, 'nick at left');
+        assert.ok(geometry.avatar[0] - geometry.row[0] <= 16, 'avatar at left');
+        assert.ok(
+          geometry.author[0] - geometry.avatar[1] <= 8,
+          'nick by avatar',
+        );
         assert.ok(geometry.row[1] - geometry.time[1] <= 12, 'time at right');
         assert.ok(Math.abs(geometry.tools[1] - geometry.time[1]) <= 4);
         assert.ok(geometry.tools[0] > geometry.author[1], 'tools clear nick');
@@ -541,7 +547,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     assert.equal(url.origin, ORIGIN);
     assert.equal(url.searchParams.get('chat'), general);
     assert.equal(url.searchParams.get('message'), id);
-    const carol = await open(url.href);
+    const carol = await open('carol', url.href);
     await wait(
       carol,
       `return app.chat === ${JSON.stringify(general)} &&
@@ -659,7 +665,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       ada,
       `document.querySelector('#pick-copy').click(); return true;`,
     );
-    await wait(ada, `return window.copied.startsWith('ada: my edited');`);
+    await wait(ada, `return window.copied.startsWith('@ada: my edited');`);
     assert.equal(
       await run(ada, 'return window.copied;'),
       '@ada: my edited line\n@bob: a line from bob\n@bob: reply keeps it',
@@ -912,7 +918,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
           .filter((line) => /files\/(missing|upload|download)/.test(line))
           .slice(-12);
         const report = [JSON.stringify(state), ...calls].join('\n');
-        throw new Error('Received audio transcription stalled\n' + report, {
+        throw new Error(`Received audio transcription stalled\n${report}`, {
           cause,
         });
       }

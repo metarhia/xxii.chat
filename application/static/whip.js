@@ -56,7 +56,7 @@ const isText = (value) => typeof value === 'string';
 
 const isEndpointUrl = (text) => {
   if (!isText(text)) return false;
-  let url = null;
+  let url;
   try {
     url = new URL(text);
   } catch {
@@ -317,7 +317,7 @@ const preferCodecs = (transceiver, kind) => {
   try {
     transceiver.setCodecPreferences(orderCodecs(capabilities.codecs, kind));
   } catch {
-    return;
+    return undefined;
   }
 };
 
@@ -355,7 +355,7 @@ const limitSender = async (sender, bitrate) => {
   try {
     await sender.setParameters(params);
   } catch {
-    return;
+    return undefined;
   }
 };
 
@@ -542,7 +542,7 @@ class WhipStream {
     const type = { 'Content-Type': 'application/sdp' };
     const headers = headersOf(token, type);
     const signal = timeoutOf(POST_MS);
-    let response = null;
+    let response;
     try {
       const body = offer;
       response = await fetch(url, { method: 'POST', headers, body, signal });
@@ -560,7 +560,7 @@ class WhipStream {
 
   async #relayOffer(offer) {
     const { url, token } = this.#destination;
-    let reply = null;
+    let reply;
     try {
       reply = await this.#relay({ action: 'offer', url, token, sdp: offer });
     } catch (error) {
@@ -603,7 +603,7 @@ class WhipStream {
   async #poll(run) {
     const connection = this.#connection;
     if (!connection) return;
-    let report = null;
+    let report;
     try {
       report = await connection.getStats();
     } catch {

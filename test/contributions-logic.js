@@ -11,9 +11,9 @@ const BOB = 'b'.repeat(64);
 const LEGACY = '00000000-0000-4000-8000-0000000000d1';
 
 const load = async () => {
-  const crdt = await import(STATIC + 'globalstorage.js');
-  const chat = await import(STATIC + 'chat.js');
-  const voting = await import(STATIC + 'voting.js');
+  const crdt = await import(`${STATIC}globalstorage.js`);
+  const chat = await import(`${STATIC}chat.js`);
+  const voting = await import(`${STATIC}voting.js`);
   return { chat, voting, replica: projection(crdt) };
 };
 

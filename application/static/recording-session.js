@@ -26,7 +26,7 @@ const askPersistence = async (storage) => {
     if (await storage.persisted?.()) return;
     await storage.persist?.();
   } catch {
-    return;
+    return undefined;
   }
 };
 

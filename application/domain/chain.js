@@ -28,16 +28,14 @@ const messages = new Map([
   },
 
   touch(client, count) {
-    const { states } = domain.chain;
     const { window, rate } = config.protected;
-    const now = domain.protected.now();
-    let state = states.get(client);
-    if (state === undefined || now - state.start >= window) {
-      state = { start: now, count: 0 };
-      states.set(client, state);
-    }
-    state.count += count;
-    if (state.count > rate) throw fail('protected/rate');
+    lib.limiter.touch(domain.chain.states, client, {
+      now: domain.protected.now(),
+      window,
+      rate,
+      count,
+      code: 'protected/rate',
+    });
   },
 
   async history(client, args) {

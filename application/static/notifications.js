@@ -17,7 +17,7 @@ const requestCallNotifications = () => {
     const pending = Notify.requestPermission();
     pending?.catch(() => undefined);
   } catch {
-    return;
+    return undefined;
   }
 };
 

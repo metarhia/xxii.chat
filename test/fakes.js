@@ -1,6 +1,9 @@
 'use strict';
 
-const flush = () => new Promise((resolve) => setImmediate(resolve));
+const flush = () =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 
 const codeOf = async (promise) => {
   try {

@@ -95,8 +95,8 @@ const loadRecording = async (recording) => {
   const { recordingApi } = await import('/recording-client.js');
   const meta = await recordingApi().meta({ recording });
   if (!meta) throw new Error('Recording metadata is unavailable');
-  const name = 'program.' + meta.extension;
-  const response = await fetch('/recordings/' + recording + '/' + name);
+  const name = `program.${meta.extension}`;
+  const response = await fetch(`/recordings/${recording}/${name}`);
   if (!response.ok) throw new Error('Recording HTTP download failed');
   const file = new File([await response.blob()], name, {
     type: meta.mime,

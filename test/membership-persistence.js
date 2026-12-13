@@ -15,7 +15,7 @@ const admitDevice = async (service, lib, target, perms) => {
   const issued = await service.use(async (keys) =>
     service.useMembership(async (store) => {
       const { state } = await store.status();
-      const admission = await build.idOf(lib, 'admission-' + target.label);
+      const admission = await build.idOf(lib, `admission-${target.label}`);
       const pop = await lib.membership.signAdmitPop(
         target.keys.signPrivate,
         state,
@@ -56,7 +56,7 @@ test('membership survives reopen and device reset', async () => {
   assert.deepEqual(await again.api.membership(), current);
   const { items } = await env.storage.query({
     entity: 'membership-event',
-    scope: 'local:membership:' + first.userId,
+    scope: `local:membership:${first.userId}`,
   });
   assert.equal(items.length, 1);
   await assert.rejects(env.storage.update(items[0].id, { text: 'other' }), {

@@ -75,7 +75,7 @@ const rememberSpeechLanguage = (tag, storage = preferences) => {
     const key = SPEECH_LANGUAGE_PREFIX + language;
     storage.setItem(key, String(Date.now()));
   } catch {
-    return;
+    return undefined;
   }
 };
 

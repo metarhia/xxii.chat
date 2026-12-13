@@ -32,9 +32,8 @@ const READY = `const connected = app.connected === true;
   const on = call ? typeof call.on : 'none';
   throw new Error('b=' + bound + ' on=' + on);`;
 
-const openTab = async (browser, browserContextId, source = '') => {
-  const url = source ? 'about:blank' : `${ORIGIN}/`;
-  const params = { url, browserContextId };
+const openTab = async (browser, browserContextId, nick, source = '') => {
+  const params = { url: 'about:blank', browserContextId };
   const { targetId } = await browser.request('Target.createTarget', params);
   const attach = { targetId, flatten: true };
   const target = await browser.request('Target.attachToTarget', attach);
@@ -47,8 +46,8 @@ const openTab = async (browser, browserContextId, source = '') => {
       { source },
       sessionId,
     );
-    await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
   }
+  await harness.loadAs(browser, sessionId, nick);
   await untilLoaded(browser, sessionId);
   return { browserContextId, targetId, sessionId };
 };
@@ -103,9 +102,9 @@ const boot = async (t) => {
   t.after(() => dispose(browser, callerId));
   t.after(() => dispose(browser, calleeId));
   const grant = await grantNotes(browser, calleeId);
-  const caller = await openTab(browser, callerId);
-  const frontTab = await openTab(browser, calleeId);
-  const backTab = await openTab(browser, calleeId);
+  const caller = await openTab(browser, callerId, NICK);
+  const frontTab = await openTab(browser, calleeId, 'bea');
+  const backTab = await openTab(browser, calleeId, 'bea');
   const run = (session, body) => harness.run(browser, session, body);
   await waitFor(browser, caller.sessionId, READY, 30000);
   await waitFor(browser, frontTab.sessionId, READY, 30000);
@@ -411,7 +410,7 @@ test(
         const context = created.browserContextId;
         try {
           const source = permissionSpy('default');
-          const tab = await openTab(browser, context, source);
+          const tab = await openTab(browser, context, NICK, source);
           const session = tab.sessionId;
           await waitFor(browser, session, READY);
           const selector = await preparePermissionEntry(
@@ -471,7 +470,7 @@ test(
         const context = created.browserContextId;
         try {
           const source = permissionSpy(permission);
-          const tab = await openTab(browser, context, source);
+          const tab = await openTab(browser, context, NICK, source);
           const session = tab.sessionId;
           await waitFor(browser, session, READY);
           const selector = await preparePermissionEntry(

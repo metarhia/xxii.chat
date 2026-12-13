@@ -152,17 +152,20 @@ const audioLanguage = (language) => `
   };
 `;
 
-const open = async (browser, path = '/') => {
+const open = async (browser, nick, path = '/') => {
   const context = await browser.request('Target.createBrowserContext');
   const { browserContextId } = context;
   const { targetId } = await browser.request('Target.createTarget', {
-    url: harness.ORIGIN + path,
+    url: 'about:blank',
     browserContextId,
   });
   const { sessionId } = await browser.request('Target.attachToTarget', {
     targetId,
     flatten: true,
   });
+  await browser.request('Runtime.enable', {}, sessionId);
+  await browser.request('Page.enable', {}, sessionId);
+  await harness.loadAs(browser, sessionId, nick, harness.ORIGIN + path);
   const isWatch = path.startsWith('/watch.html');
   const run = (code) => {
     if (!isWatch) return harness.run(browser, sessionId, code);
@@ -243,7 +246,7 @@ test('captions and chapters follow cuts and speed changes', async () => {
 test('regular and circular chat videos can play in full screen', async (t) => {
   await harness.startCallServer(t);
   const browser = await harness.launch(t, harness.MEDIA_FLAGS);
-  const tab = await open(browser);
+  const tab = await open(browser, 'Ada');
   await tab.wait('return app.recordings && app.userId;');
   await tab.run(`
     app.selectChat('general');
@@ -356,8 +359,8 @@ test(
   async (t) => {
     await harness.startCallServer(t);
     const browser = await harness.launch(t, harness.MEDIA_FLAGS);
-    const ada = await open(browser);
-    const lin = await open(browser);
+    const ada = await open(browser, 'Ada');
+    const lin = await open(browser, 'Lin');
     const adaId = await identify(ada, 'Ada');
     const linId = await identify(lin, 'Lin');
     const linDevice = await lin.run('return app.deviceId;');
@@ -1134,6 +1137,7 @@ test(
         watch.searchParams.set('t', '1.5');
         const viewer = await open(
           browser,
+          'Viv',
           watch.pathname + watch.search + watch.hash,
         );
         await viewer.wait(

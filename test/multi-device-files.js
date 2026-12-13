@@ -96,7 +96,7 @@ const checkServer = async (directory) => {
     const { binary } = state;
     const { digest, namespace, size } = binary;
     assert.match(meta.scope, /^local:opaque-blobs:[a-f0-9]{64}$/);
-    assert.equal(namespace, 'opaque-' + meta.scope.split(':').at(-1));
+    assert.equal(namespace, `opaque-${meta.scope.split(':').at(-1)}`);
     assert.equal(meta.sync, 'local');
     const folder = path.join(root, 'binaries', namespace);
     const sealed = path.join(folder, 'sealed', `sha256-${digest}.json`);

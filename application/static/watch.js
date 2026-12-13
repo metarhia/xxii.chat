@@ -497,7 +497,7 @@ const savePosition = async () => {
       video.duration,
     );
   } catch {
-    return;
+    return undefined;
   }
 };
 

@@ -119,7 +119,9 @@ test('a restart keeps the protected records, outbox and counter', async () => {
   assert.equal(state.outbox.committed, 2);
   assert.equal(state.applied, 2);
   await second.stop();
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
   assert.equal(ctx.a.locks.held, 0);
 });
 

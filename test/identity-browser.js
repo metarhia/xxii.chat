@@ -475,7 +475,7 @@ test('the managing device verifies a replacement node key', async (t) => {
   server = await harness.startServer(directory);
   const browser = await launch(t, []);
   const context = await newContext(t, browser);
-  const tab = await openTab(t, browser, context, ORIGIN + '/');
+  const tab = await openTab(t, browser, context, `${ORIGIN}/`);
   await wait(browser, tab, READY, 60000);
   const before = await run(browser, tab, 'return app.api.identity.upstream();');
   assert.match(before.node.fingerprint, /^[0-9a-f]{64}$/);

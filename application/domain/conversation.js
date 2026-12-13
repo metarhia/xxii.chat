@@ -2,7 +2,7 @@ const ENTITY = 'conversation-evidence';
 const SCOPE = 'local:node-conversations';
 const recordId = (conversation) => {
   const digest = node.crypto.hash('sha256', conversation);
-  return ENTITY + '-' + digest;
+  return `${ENTITY}-${digest}`;
 };
 const MAX_GENESIS = 4096;
 const MAX_EVENT = 8192;
@@ -278,7 +278,7 @@ const isChain = (chain) => {
 
   async open(client, args, kind) {
     const { record } = domain.conversation.lib();
-    let body = null;
+    let body;
     try {
       body = record.readRecord(args?.text, kind);
     } catch (error) {

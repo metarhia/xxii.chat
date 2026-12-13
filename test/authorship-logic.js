@@ -15,7 +15,7 @@ const STATIC = '../application/static/';
 
 const setup = async () => {
   const lib = await build.addStore(await build.load());
-  lib.authorship = await import(STATIC + 'authorship.js');
+  lib.authorship = await import(`${STATIC}authorship.js`);
   const chain = await build.chain(lib);
   const backend = lib.store.createMemoryBackend();
   await lib.store.initStore({ backend, genesis: chain.w.genesis.text });
@@ -123,7 +123,7 @@ test('a device cannot sign for another user', async () => {
 
 test('delta changes to immutable fields are rejected', () => {
   const lib = { authorship: null };
-  return import(STATIC + 'authorship-rules.js').then((authorship) => {
+  return import(`${STATIC}authorship-rules.js`).then((authorship) => {
     lib.authorship = authorship;
     const record = { chat: 'general', author: 'alice', content: 'hi' };
     const same = {
@@ -154,7 +154,7 @@ test('delta changes to immutable fields are rejected', () => {
 });
 
 test('a conflicting create keeps the first proof and bytes', async () => {
-  const authorship = await import(STATIC + 'authorship-rules.js');
+  const authorship = await import(`${STATIC}authorship-rules.js`);
   const record = { chat: 'general', author: 'alice', proof: 'one' };
   const again = {
     entity: 'message',
@@ -187,9 +187,9 @@ test('proof text is bounded and strictly shaped', async () => {
 });
 
 test('hosted assignments preserve authors and room owners', async (t) => {
-  const { createHostedRecords } = await import(STATIC + 'hosted-records.js');
+  const { createHostedRecords } = await import(`${STATIC}hosted-records.js`);
   const storage = await openProductStorage();
-  const { findProductRecord } = await import(STATIC + 'storage-schema.js');
+  const { findProductRecord } = await import(`${STATIC}storage-schema.js`);
   t.after(() => storage.close());
   const scope = 'hosted:chat:general';
   const original = 'a'.repeat(64);
@@ -263,11 +263,11 @@ test('hosted assignments preserve authors and room owners', async (t) => {
 });
 
 test('offline hosted writes observe both leases', async (t) => {
-  const { createHostedRecords } = await import(STATIC + 'hosted-records.js');
-  const { createHosting } = await import(STATIC + 'hosted-service.js');
+  const { createHostedRecords } = await import(`${STATIC}hosted-records.js`);
+  const { createHosting } = await import(`${STATIC}hosted-service.js`);
   const { createHash } = require('node:crypto');
   const storage = await openProductStorage();
-  const { findProductRecord } = await import(STATIC + 'storage-schema.js');
+  const { findProductRecord } = await import(`${STATIC}storage-schema.js`);
   t.after(() => storage.close());
   const scope = 'hosted:chat:general';
   const userId = 'a'.repeat(64);
@@ -388,7 +388,7 @@ test('offline hosted writes observe both leases', async (t) => {
 
 test('hosted sync grants bind owners, authors, and hosts', async () => {
   const { Permissions } = require('globalstorage');
-  const { hostedRules } = await import(STATIC + 'hosted-sync.js');
+  const { hostedRules } = await import(`${STATIC}hosted-sync.js`);
   const scope = 'hosted:chat:general';
   const userId = 'a'.repeat(64);
   const other = 'b'.repeat(64);
@@ -437,7 +437,7 @@ test('hosted sync grants bind owners, authors, and hosts', async () => {
 
 test('hosted peer revocation aborts an active receive', async () => {
   const { createHostedPeerStore } = await import(
-    STATIC + 'hosted-peer-store.js'
+    `${STATIC}hosted-peer-store.js`
   );
   const { signal } = new AbortController();
   const scope = 'hosted:chat:general';
@@ -492,7 +492,7 @@ test('hosted peer revocation aborts an active receive', async () => {
 test('the narrow signing service refuses malformed bodies', async () => {
   const ctx = await setup();
   const { a } = ctx.w.devices;
-  const service = await import(STATIC + 'authorship-service.js');
+  const service = await import(`${STATIC}authorship-service.js`);
   const identity = {
     use: async (task) =>
       task({ deviceId: a.deviceId, signPrivate: a.keys.signPrivate }),
@@ -549,7 +549,7 @@ test('a storage-only device cannot prove public authorship', async () => {
   const ctx = await setup();
   const { c } = ctx.w.devices;
   const { createAuthorshipService } = await import(
-    STATIC + 'authorship-service.js'
+    `${STATIC}authorship-service.js`
   );
   const state = ctx.states[1];
   const identity = {
@@ -575,7 +575,7 @@ test('a storage-only device cannot prove public authorship', async () => {
 });
 
 test('direct records carry the author of the signing user', async () => {
-  const { directViolation } = await import(STATIC + 'authorship-rules.js');
+  const { directViolation } = await import(`${STATIC}authorship-rules.js`);
   const check = (record, data, userId = 'alice') =>
     directViolation({
       record,

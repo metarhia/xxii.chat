@@ -441,7 +441,7 @@ test('pathological 64 KB messages parse fast', async () => {
     brackets: '['.repeat(size),
     closing: ']'.repeat(size),
     links: '[a](x'.repeat(size / 5),
-    refs: '[a]: x\n\n' + '[a][b]'.repeat(size / 6),
+    refs: `[a]: x\n\n${'[a][b]'.repeat(size / 6)}`,
     ticks: '`'.repeat(size),
     ticksOdd: '`a``'.repeat(size / 4),
     quotes: '>'.repeat(size),
@@ -505,12 +505,14 @@ test('highlight: every alias is known, case-insensitive', async () => {
 });
 
 test('highlight: JavaScript and TypeScript', async () => {
-  const code =
-    'const a = `t${1}`; // c\nfunction f(x) { return /re/g.test("s") + 1; }';
+  const code = [
+    `const a = \`t\${1}\`; // c`,
+    'function f(x) { return /re/g.test("s") + 1; }',
+  ].join('\n');
   const tokens = await tokensOf(code, 'js');
   assert.equal(joined(tokens), code);
   assert.ok(has(tokens, 'keyword', 'const'));
-  assert.ok(has(tokens, 'string', '`t${1}`'));
+  assert.ok(has(tokens, 'string', `\`t\${1}\``));
   assert.ok(has(tokens, 'comment', '// c'));
   assert.ok(has(tokens, 'function', 'f'));
   assert.ok(has(tokens, 'regexp', '/re/g'));

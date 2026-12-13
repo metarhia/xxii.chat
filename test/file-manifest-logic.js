@@ -17,13 +17,13 @@ const CHUNK = 1024;
 const MEDIA = { name: 'holiday.mp4', mime: 'video/mp4', kind: 'video' };
 
 const load = async () => ({
-  canonical: await import(STATIC + 'canonical.js'),
-  keyring: await import(STATIC + 'keyring.js'),
-  scopes: await import(STATIC + 'scopes.js'),
-  suite: await import(STATIC + 'suite.js'),
-  manifests: await import(STATIC + 'file-manifest.js'),
-  chunks: await import(STATIC + 'file-chunks.js'),
-  ids: await import(STATIC + 'ids.js'),
+  canonical: await import(`${STATIC}canonical.js`),
+  keyring: await import(`${STATIC}keyring.js`),
+  scopes: await import(`${STATIC}scopes.js`),
+  suite: await import(`${STATIC}suite.js`),
+  manifests: await import(`${STATIC}file-manifest.js`),
+  chunks: await import(`${STATIC}file-chunks.js`),
+  ids: await import(`${STATIC}ids.js`),
 });
 
 const ringOf = async (lib, scope, owner = USER, keyId = KEY_ID, fill = 7) => {
@@ -353,7 +353,7 @@ test('manifest tampering is rejected', async () => {
     assert.equal(await codeOf(open(text)), code, name);
   }
   assert.equal(
-    await codeOf(open(' ' + sealed.text)),
+    await codeOf(open(` ${sealed.text}`)),
     'canonical/not-canonical',
   );
   assert.equal(

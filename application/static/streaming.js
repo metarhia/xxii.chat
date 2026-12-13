@@ -73,7 +73,7 @@ class Streaming {
     }
     this.#notice = '';
     this.#streams.clear();
-    let program = null;
+    let program;
     try {
       program = recording.hold(OWNER);
     } catch (error) {

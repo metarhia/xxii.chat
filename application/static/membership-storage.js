@@ -6,7 +6,7 @@ const createMembershipSource =
   ({ storage, locks = navigator.locks }) =>
   (userId) => {
     if (!isUserId(userId)) deny('membership/user', 'id');
-    const scope = 'local:membership:' + userId;
+    const scope = `local:membership:${userId}`;
     const metaEntity = (key) =>
       key === 'genesis' ? 'membership-genesis' : 'membership';
     const read = async (entity, key) => {
@@ -52,7 +52,7 @@ const createMembershipSource =
     };
     return {
       backend,
-      lock: (task) => locks.request('xxii:membership:' + userId, task),
+      lock: (task) => locks.request(`xxii:membership:${userId}`, task),
     };
   };
 

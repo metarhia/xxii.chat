@@ -565,7 +565,7 @@ test(
     server = await startServer(dataPath, environment);
     await waitForIce(ice);
     await assertFixture(tlsPort, spki);
-    const trust = '--ignore-certificate-errors-spki-list=' + spki;
+    const trust = `--ignore-certificate-errors-spki-list=${spki}`;
     const flags = FLAGS.concat([trust, '--disable-ipv6']);
     const origin = `http://localhost:${api}`;
     const browser = await launch(t, flags);

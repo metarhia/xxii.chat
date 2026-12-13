@@ -116,7 +116,10 @@ const explain = async (sides, task) => {
   }
 };
 
-const quiet = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const quiet = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 test(
   'two users with two devices each share one logical conversation',

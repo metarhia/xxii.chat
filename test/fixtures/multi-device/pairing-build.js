@@ -8,12 +8,12 @@ const ORIGIN = 'https://chat.example';
 
 const load = async () => {
   const lib = await build.addStore(await build.load());
-  lib.invite = await import(STATIC + 'pairing-invitation.js');
-  lib.pairing = await import(STATIC + 'pairing.js');
-  lib.pairKeys = await import(STATIC + 'pairing-keys.js');
-  lib.session = await import(STATIC + 'pairing-session.js');
-  lib.forward = await import(STATIC + 'pairing-forward.js');
-  lib.ids = await import(STATIC + 'ids.js');
+  lib.invite = await import(`${STATIC}pairing-invitation.js`);
+  lib.pairing = await import(`${STATIC}pairing.js`);
+  lib.pairKeys = await import(`${STATIC}pairing-keys.js`);
+  lib.session = await import(`${STATIC}pairing-session.js`);
+  lib.forward = await import(`${STATIC}pairing-forward.js`);
+  lib.ids = await import(`${STATIC}ids.js`);
   return lib;
 };
 

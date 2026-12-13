@@ -12,13 +12,13 @@ const CHUNK = 1024;
 const MEDIA = { name: 'clip.bin', mime: 'application/octet-stream' };
 
 const load = async () => ({
-  keyring: await import(STATIC + 'keyring.js'),
-  scopes: await import(STATIC + 'scopes.js'),
-  manifests: await import(STATIC + 'file-manifest.js'),
-  chunks: await import(STATIC + 'file-chunks.js'),
-  stream: await import(STATIC + 'file-stream.js'),
-  fetch: await import(STATIC + 'file-fetch.js'),
-  upload: await import(STATIC + 'file-upload.js'),
+  keyring: await import(`${STATIC}keyring.js`),
+  scopes: await import(`${STATIC}scopes.js`),
+  manifests: await import(`${STATIC}file-manifest.js`),
+  chunks: await import(`${STATIC}file-chunks.js`),
+  stream: await import(`${STATIC}file-stream.js`),
+  fetch: await import(`${STATIC}file-fetch.js`),
+  upload: await import(`${STATIC}file-upload.js`),
 });
 
 const bytesOf = (length) => {
@@ -62,7 +62,7 @@ const limits = () => ({ perSource: 2 });
 
 test('hosted attachments bridge a late binary publication', async (t) => {
   const { createLocalAttachments } = await import(
-    STATIC + 'local-attachments.js'
+    `${STATIC}local-attachments.js`
   );
   const storage = await productStorage();
   t.after(() => storage.close());

@@ -116,7 +116,7 @@ test('rejections and quarantine are recorded and stay recorded', async () => {
   const replica = replicaOf(ctx, 'b');
   const sealed = await seal(ctx, 'a', 'x');
   const record = JSON.parse(sealed.text);
-  record.ct = record.ct.slice(0, -2) + 'AA';
+  record.ct = `${record.ct.slice(0, -2)}AA`;
   const tampered = ctx.lib.canonical.canonicalText(record);
   const bad = await replica.ingest(tampered);
   assert.deepEqual(

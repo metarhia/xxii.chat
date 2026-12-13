@@ -320,7 +320,7 @@ class RingAlert {
       this.setNotice('sound is unavailable');
       return;
     }
-    let context = null;
+    let context;
     try {
       context = new Context();
     } catch {
@@ -1172,6 +1172,12 @@ class CallStage {
     if (!ask) return true;
     this.confirming = true;
     try {
+      const { afterPop } = this.hooks;
+      if (afterPop) {
+        await new Promise((resolve) => {
+          afterPop(resolve);
+        });
+      }
       const answer = await ask(title, action);
       return answer !== false;
     } finally {
@@ -1187,7 +1193,8 @@ class CallStage {
   }
 
   async confirmHandoff() {
-    if (!(await this.isLeaveConfirmed())) return;
+    const confirmed = await this.isLeaveConfirmed();
+    if (!confirmed) return;
     await this.hooks.handoff();
   }
 
@@ -1206,7 +1213,8 @@ class CallStage {
   }
 
   async endEveryone() {
-    if (!(await this.isLeaveConfirmed())) return;
+    const confirmed = await this.isLeaveConfirmed();
+    if (!confirmed) return;
     this.endForAll().catch((error) => this.hooks.fail(error));
   }
 

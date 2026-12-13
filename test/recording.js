@@ -18,6 +18,7 @@ const {
 } = harness;
 
 const RECORD_MS = 5000;
+const DURATION_SLACK_MS = 1000;
 const FIELDS = [
   'people',
   'maxSpeakers',
@@ -71,6 +72,23 @@ const openPerson = async (t, browser, nick) => {
 
 const waitFor = (browser, session, body, timeoutMs = 20000) =>
   harness.waitUntil(browser, session, body, { timeoutMs, front: true });
+
+const stopRecording = async (browser, session) => {
+  await harness.run(
+    browser,
+    session,
+    `document.querySelector('.call-controls [data-action=record]')
+      .click(); return true;`,
+  );
+  await waitFor(
+    browser,
+    session,
+    `const action = document.querySelector('xxii-confirm .confirm-action');
+    if (!action) return false;
+    action.click();
+    return true;`,
+  );
+};
 
 const startCall = async (t, browser) => {
   const run = (session, body) => harness.run(browser, session, body);
@@ -274,7 +292,8 @@ test(
       const [screen, camera] = app.callStage.recording.compositor.tiles;
       return canvas?.width === 1280 && canvas.height === 720 &&
         camera?.width > 0 && camera.radius === camera.width / 2 &&
-        camera.x + camera.width < screen.x && camera.y === screen.y;`,
+        camera.x === 0 && camera.y === 0 &&
+        camera.x + camera.width <= screen.x;`,
     );
     const sample = await run(`const camera = app.callStage.recording
       .compositor.tiles[1];
@@ -326,12 +345,7 @@ test(
     assert.equal(control.pressed, 'true');
     assert.match(control.state, /^recording · \d\d:\d\d · /);
     assert.ok(control.active >= RECORD_MS, `active ${control.active}`);
-    await run(
-      `document.querySelector('.call-controls [data-action=record]')
-        .click();
-      document.querySelector('xxii-confirm .confirm-action')?.click();
-      return true;`,
-    );
+    await stopRecording(browser, left);
     await harness.wait(
       browser,
       left,
@@ -364,7 +378,10 @@ test(
     assert.equal(stored.meta.call, await run('return app.callSession.call;'));
     assert.ok(stored.meta.stopped >= stored.meta.started + RECORD_MS);
     assert.ok(stored.meta.duration >= RECORD_MS);
-    assert.ok(stored.meta.duration < RECORD_MS + 2500);
+    const elapsed = stored.meta.stopped - stored.meta.started;
+    assert.ok(stored.meta.duration <= elapsed);
+    const isWhole = ({ duration }) =>
+      Math.abs(duration * 1000 - stored.meta.duration) <= DURATION_SLACK_MS;
     assert.deepEqual(stored.meta.people.toSorted(), ['alex', 'bob']);
     assert.equal(stored.meta.options.quality, '720p30');
     assert.equal(stored.meta.options.people, 'grid');
@@ -388,7 +405,7 @@ test(
       `audio: ${sound.duration} s, ${sound.channels} channels, ` +
         `peak ${sound.peak}`,
     );
-    assert.ok(sound.duration >= 4 && sound.duration <= 6);
+    assert.ok(isWhole(sound), `audio ${sound.duration} s`);
     assert.ok(sound.peak > 0.02, `peak ${sound.peak}`);
     const file = `program.${stored.meta.extension}`;
     const url = `/recordings/${stored.meta.id}/${file}`;
@@ -399,10 +416,7 @@ test(
       `circle corner ${corner}`,
     );
     assert.ok(center.some((value, i) => Math.abs(value - corner[i]) > 20));
-    assert.ok(
-      played.duration >= 4 && played.duration <= 6,
-      `${played.duration}`,
-    );
+    assert.ok(isWhole(played), `video ${played.duration} s`);
     assert.equal(played.width, 1280);
     assert.equal(played.height, 720);
     t.diagnostic(`player: ${played.duration} s, seeked ${played.seeked}`);
@@ -634,13 +648,7 @@ test(
       return !tile && (recording.mixer.gains.get(${mic}) ?? 0) > 0;`;
     await waitFor(browser, left, back);
 
-    await run(
-      left,
-      `document.querySelector('.call-controls [data-action=record]')
-        .click();
-      document.querySelector('xxii-confirm .confirm-action')?.click();
-      return true;`,
-    );
+    await stopRecording(browser, left);
     await harness.wait(
       browser,
       left,

@@ -334,7 +334,7 @@ class PeerRelay {
     try {
       this.#session.send(endpoint, message);
     } catch {
-      return;
+      return undefined;
     }
   }
 

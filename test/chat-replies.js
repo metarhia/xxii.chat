@@ -24,17 +24,23 @@ test('Thread colors and replies in Chrome', { timeout: 360000 }, async (t) => {
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body) => harness.wait(browser, session, body);
 
-  const open = async () => {
+  const open = async (nick) => {
     const created = await browser.request('Target.createBrowserContext');
     const { browserContextId } = created;
-    const url = `${ORIGIN}/`;
-    const params = { url, browserContextId };
+    const params = { url: 'about:blank', browserContextId };
     const { targetId } = await browser.request('Target.createTarget', params);
     const attach = { targetId, flatten: true };
     const target = await browser.request('Target.attachToTarget', attach);
     const { sessionId } = target;
     await browser.request('Runtime.enable', {}, sessionId);
     await browser.request('Page.enable', {}, sessionId);
+    const source = harness.nickScript(nick);
+    await browser.request(
+      'Page.addScriptToEvaluateOnNewDocument',
+      { source },
+      sessionId,
+    );
+    await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
     await browser.request('Page.bringToFront', {}, sessionId);
     await wait(sessionId, 'return Boolean(app.replica?.get("general"));');
     return sessionId;
@@ -56,7 +62,11 @@ test('Thread colors and replies in Chrome', { timeout: 360000 }, async (t) => {
       { type: 'touchStart', touchPoints: [point] },
       session,
     );
-    if (hold) await new Promise((resolve) => setTimeout(resolve, hold));
+    if (hold) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, hold);
+      });
+    }
     await browser.request(
       'Input.dispatchTouchEvent',
       { type: 'touchEnd', touchPoints: [] },
@@ -142,8 +152,8 @@ test('Thread colors and replies in Chrome', { timeout: 360000 }, async (t) => {
         : !hasQuote && record.quote === undefined && Boolean(record.replyTo);`,
     );
 
-  const ada = await open();
-  const bob = await open();
+  const ada = await open('ada');
+  const bob = await open('bob');
   await resize(bob, DESKTOP);
 
   await write(ada, 'ada', 'A0');
@@ -799,17 +809,23 @@ test('Thread colors and replies in Chrome', { timeout: 360000 }, async (t) => {
     const enable = { enabled: true, maxTouchPoints: 1 };
     await browser.request('Emulation.setTouchEmulationEnabled', enable, bob);
     await touch(bob, 'F26', 200, 100);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 300);
+    });
     assert.equal((await target(bob))[0], '');
     await touch(bob, 'F26', 60, 20);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 300);
+    });
     assert.equal((await target(bob))[0], '');
     await touch(bob, 'F26', 60, 140);
     const id = await idOf(bob, 'F26');
     await wait(bob, `return app.targetId() === '${id}';`);
     const off = { enabled: false };
     await browser.request('Emulation.setTouchEmulationEnabled', off, bob);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 500);
+    });
     await sendReply(bob, 'swipe reply');
     await quoteIn(bob, 'swipe reply', '');
   });
@@ -1086,7 +1102,9 @@ test('Thread colors and replies in Chrome', { timeout: 360000 }, async (t) => {
     );
     await run(bob, `history.back();`);
     await wait(bob, `return app.selection === null && app.chat === 'general';`);
-    await new Promise((resolve) => setTimeout(resolve, MULTI_CLICK_RESET_MS));
+    await new Promise((resolve) => {
+      setTimeout(resolve, MULTI_CLICK_RESET_MS);
+    });
     const before = await centerOf(bob, 'B1');
     await tap(bob, before);
     await tap(bob, before);
@@ -1101,7 +1119,9 @@ test('Thread colors and replies in Chrome', { timeout: 360000 }, async (t) => {
     await wait(bob, `return app.selection === null;`);
     await tap(bob, await centerOf(bob, 'B1'), 650);
     await wait(bob, `return app.menu.isOpen;`);
-    await new Promise((resolve) => setTimeout(resolve, 450));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 450);
+    });
     await run(
       bob,
       `document.querySelector('#menu [data-action="selection"]').click();`,

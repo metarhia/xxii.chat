@@ -8,7 +8,7 @@ const { INTERACTIVE } = build;
 
 const write = (name, data) => {
   const file = path.join(__dirname, name);
-  fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+  fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
 };
 
 const historyOf = async (user) => {
@@ -86,7 +86,7 @@ const envelopeFixture = async (lib) => {
   const negatives = [
     {
       name: 'tampered ciphertext',
-      text: edit((r) => (r.ct = r.ct.slice(0, -2) + 'AA')),
+      text: edit((r) => (r.ct = `${r.ct.slice(0, -2)}AA`)),
       local: 'b',
       code: 'envelope/signature',
     },
@@ -98,7 +98,7 @@ const envelopeFixture = async (lib) => {
     },
     {
       name: 'another scope',
-      text: edit((r) => (r.scope = 'personal:' + '0'.repeat(64))),
+      text: edit((r) => (r.scope = `personal:${'0'.repeat(64)}`)),
       local: 'b',
       code: 'envelope/relation',
     },
@@ -197,14 +197,12 @@ const operationFixture = async (lib) => {
   const negatives = [
     {
       name: 'tampered ciphertext',
-      text: edit((r) => (r.ct = r.ct.slice(0, -2) + 'AA')),
+      text: edit((r) => (r.ct = `${r.ct.slice(0, -2)}AA`)),
       code: 'op/signature',
     },
     {
       name: 'another scope of the same user',
-      text: edit(
-        (r) => (r.scope = 'direct:' + alice.userId + '_' + 'f'.repeat(64)),
-      ),
+      text: edit((r) => (r.scope = `direct:${alice.userId}_${'f'.repeat(64)}`)),
       code: 'op/signature',
     },
     {

@@ -8,13 +8,13 @@ const STATIC = build.STATIC;
 
 const load = async () => {
   const lib = await build.load();
-  lib.service = await import(STATIC + 'personal-service.js');
-  lib.pkeys = await import(STATIC + 'personal-keys.js');
-  lib.dservice = await import(STATIC + 'direct-service.js');
-  lib.record = await import(STATIC + 'conversation-record.js');
-  lib.gs = await import(STATIC + 'globalstorage.js');
-  lib.protectedRecords = await import(STATIC + 'protected-records.js');
-  lib.admin = await import(STATIC + 'device-admin.js');
+  lib.service = await import(`${STATIC}personal-service.js`);
+  lib.pkeys = await import(`${STATIC}personal-keys.js`);
+  lib.dservice = await import(`${STATIC}direct-service.js`);
+  lib.record = await import(`${STATIC}conversation-record.js`);
+  lib.gs = await import(`${STATIC}globalstorage.js`);
+  lib.protectedRecords = await import(`${STATIC}protected-records.js`);
+  lib.admin = await import(`${STATIC}device-admin.js`);
   return lib;
 };
 

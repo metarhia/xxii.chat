@@ -54,6 +54,23 @@ const coverTab = async (browser, person) => {
 const waitFor = (browser, session, body, timeoutMs = 20000) =>
   harness.waitUntil(browser, session, body, { timeoutMs, front: true });
 
+const stopRecording = async (browser, session) => {
+  await harness.run(
+    browser,
+    session,
+    `document.querySelector('.call-controls [data-action=record]')
+      .click(); return true;`,
+  );
+  await waitFor(
+    browser,
+    session,
+    `const action = document.querySelector('xxii-confirm .confirm-action');
+    if (!action) return false;
+    action.click();
+    return true;`,
+  );
+};
+
 const startCall = async (t, browser) => {
   const run = (session, body) => harness.run(browser, session, body);
   const first = await openPerson(t, browser, 'alex');
@@ -225,12 +242,7 @@ test(
     t.diagnostic(`hidden: ${frames} frames in ${HIDDEN_STEPS} samples`);
 
     await browser.request('Page.bringToFront', {}, left);
-    await run(
-      `document.querySelector('.call-controls [data-action=record]')
-        .click();
-      document.querySelector('xxii-confirm .confirm-action')?.click();
-      return true;`,
-    );
+    await stopRecording(browser, left);
     await harness.wait(
       browser,
       left,

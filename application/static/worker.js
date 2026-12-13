@@ -22,12 +22,12 @@ import {
 } from './worker-runtime.js';
 import { SESSION_TYPE } from './session-rules.js';
 
-const CACHE_PREFIX = RELEASE_CACHE + '-';
-const META_CACHE = RELEASE_CACHE + '.meta';
+const CACHE_PREFIX = `${RELEASE_CACHE}-`;
+const META_CACHE = `${RELEASE_CACHE}.meta`;
 const RELEASE_KEY = '/release';
 const COMPLETE_KEY = '/complete';
 const CLIENTS = '/clients/';
-const BINDINGS = RELEASE_CACHE + '-bindings';
+const BINDINGS = `${RELEASE_CACHE}-bindings`;
 const NAVIGATION_MS = 3000;
 const DOWNLOAD_MS = 30000;
 const inflight = new Set();
@@ -267,6 +267,7 @@ const respond = async ({ request, clientId, resultingClientId }) => {
 
 class CacheManager {
   #checking = null;
+  #following = null;
   #pruning = null;
   #channel = new BroadcastChannel(UPDATE_CHANNEL);
 
@@ -275,6 +276,17 @@ class CacheManager {
       this.#checking = null;
     });
     return this.#checking;
+  }
+
+  recheck() {
+    if (!this.#checking) return this.check();
+    this.#following ??= this.#checking
+      .catch(() => null)
+      .then(() => {
+        this.#following = null;
+        return this.check();
+      });
+    return this.#following;
   }
 
   #runCheck() {
@@ -353,7 +365,7 @@ class CacheManager {
 
 const cacheManager = new CacheManager();
 registerCache(
-  () => cacheManager.check(),
+  () => cacheManager.recheck(),
   () => readRelease(),
 );
 

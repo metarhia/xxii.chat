@@ -168,7 +168,7 @@
       isCode(await pull(anonymous, { scope }), 'auth/required');
       const a = await login(alice, 'a');
       isCode(
-        await push(a, { scope: 'files:' + alice.userId }),
+        await push(a, { scope: `files:${alice.userId}` }),
         'protected/scope',
       );
       const direct = `direct:${alice.userId}_${bob.userId}`;

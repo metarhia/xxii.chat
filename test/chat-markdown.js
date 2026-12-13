@@ -8,7 +8,7 @@ const {
   createHostedChannel,
 } = require('./fixtures/hosted-channel.js');
 
-const { ORIGIN, launch } = harness;
+const { launch } = harness;
 
 const DESKTOP = { width: 1200, height: 800 };
 const PHONE = { width: 390, height: 800 };
@@ -65,16 +65,17 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       session,
     );
 
-  const open = async () => {
+  const open = async (nick) => {
     const created = await browser.request('Target.createBrowserContext');
     const { browserContextId } = created;
-    const params = { url: `${ORIGIN}/`, browserContextId };
+    const params = { url: 'about:blank', browserContextId };
     const { targetId } = await browser.request('Target.createTarget', params);
     const attach = { targetId, flatten: true };
     const target = await browser.request('Target.attachToTarget', attach);
     const { sessionId } = target;
     await browser.request('Runtime.enable', {}, sessionId);
     await browser.request('Page.enable', {}, sessionId);
+    await harness.loadAs(browser, sessionId, nick);
     await browser.request('Page.bringToFront', {}, sessionId);
     await resize(sessionId, DESKTOP);
     await wait(sessionId, 'return Boolean(app.replica?.get("general"));');
@@ -157,8 +158,8 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     await send('mouseReleased');
   };
 
-  const ada = await open();
-  const bob = await open();
+  const ada = await open('ada');
+  const bob = await open('bob');
 
   await write(ada, 'ada', RICH);
   const richId = await waitMessage(bob, RICH);

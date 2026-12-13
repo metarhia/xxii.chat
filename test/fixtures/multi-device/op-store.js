@@ -9,14 +9,20 @@ const coded = (code) => {
 };
 
 const settle = async () => {
-  for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => {
+      setImmediate(r);
+    });
+  }
 };
 
 const until = async (check, limit = 3000) => {
   const end = Date.now() + limit;
   while (Date.now() < end) {
     if (await check()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
   }
   return false;
 };

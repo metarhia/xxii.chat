@@ -38,7 +38,7 @@ const stateIdOf = async (scope, userId) => {
   const digest = await sha256Hex(
     encoder.encode(JSON.stringify([scope, userId])),
   );
-  return STATE + ':' + digest;
+  return `${STATE}:${digest}`;
 };
 
 const readFileSettings = async (storage, scope, userId) => {
@@ -47,7 +47,7 @@ const readFileSettings = async (storage, scope, userId) => {
     entity: STATE,
     scope: `local:${id}`,
   });
-  return record?.scope === 'local:' + id && record.data.settings
+  return record?.scope === `local:${id}` && record.data.settings
     ? normalizeSettings(record.data.settings)
     : DEFAULTS;
 };

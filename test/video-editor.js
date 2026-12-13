@@ -517,7 +517,7 @@ test(
     await tab.run(`document.querySelector('.recording-form:not(.hidden)')
     .requestSubmit();`);
     await tab.wait(`
-    return document.querySelector(${q(row(square) + ' .recording-title')})
+    return document.querySelector(${q(`${row(square)} .recording-title`)})
       .textContent === 'Edited square';
   `);
     await choose(tab, square, 'attach');

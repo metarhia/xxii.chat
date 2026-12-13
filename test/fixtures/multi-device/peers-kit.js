@@ -40,7 +40,9 @@ const createHub = () => {
 const quiet = async (hub) => {
   let calm = 0;
   while (calm < 5) {
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     calm = hub.flying === 0 ? calm + 1 : 0;
   }
 };
@@ -49,7 +51,9 @@ const same = async (hub, check) => {
   for (let i = 0; i < 400; i++) {
     await quiet(hub);
     if (await check()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
   }
   return false;
 };

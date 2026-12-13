@@ -323,7 +323,8 @@ const leaseOf = (client, found, mode) => {
       const { binary } = db.globalstorage.storage;
       const presentOf = async (id) => {
         const record = await recordOf(lease.namespace, id);
-        return record !== null && (await binary.has(record.data.binary));
+        if (record === null) return false;
+        return binary.has(record.data.binary);
       };
       await lease.check();
       const present = await Promise.all(ids.map(presentOf));

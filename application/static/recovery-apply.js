@@ -80,7 +80,7 @@ const unwrap = (plaintext) => {
 
 const validateRecovery = async (input, options) => {
   const { plaintext, header, sender } = input;
-  let read = null;
+  let read;
   try {
     read = unwrap(plaintext);
   } catch (error) {

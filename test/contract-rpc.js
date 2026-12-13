@@ -112,7 +112,7 @@ test('Metacom returns authorized contract evidence', async (t) => {
     },
   });
   const connection = await Metacom.connect(
-    'ws://127.0.0.1:' + server.httpServer.address().port + '/',
+    `ws://127.0.0.1:${server.httpServer.address().port}/`,
   );
   t.after(async () => {
     release.resolve();

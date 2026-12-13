@@ -72,9 +72,9 @@ const sharePoster = async (id, signal) => {
       canvas
         .getContext('2d')
         .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const image = await new Promise((resolve) =>
-        canvas.toBlob(resolve, 'image/jpeg', 0.65),
-      );
+      const image = await new Promise((resolve) => {
+        canvas.toBlob(resolve, 'image/jpeg', 0.65);
+      });
       return image && image.size <= MAX_POSTER ? image : null;
     } finally {
       bitmap.close();
@@ -191,8 +191,73 @@ const createCardMenu = (overlay) => {
   return new Menu(element, overlay);
 };
 
+const importClip = async (file, signal, onProgress) => {
+  const imported = await importVideo(file, signal, { onProgress });
+  try {
+    const entry = await recordingApi().meta({ recording: imported.id });
+    if (!entry) throw new Error('Could not open the imported video.');
+    return { entry, finish: imported.finish };
+  } catch (error) {
+    imported.finish();
+    throw error;
+  }
+};
+
+const withEditSource = async (entry, run) => {
+  if (!navigator.locks?.request) {
+    throw new Error('Recording locks are unavailable.');
+  }
+  return withRecording(entry.id, { mode: 'shared' }, async (lock) => {
+    if (!lock) throw new Error('The recording is still open.');
+    if (!canChange(await recordingApi().meta({ recording: entry.id }))) {
+      throw new Error('The recording is still open.');
+    }
+    return run();
+  });
+};
+
+const openSourceFile = async (entry) => {
+  const current = await recordingApi().meta({ recording: entry.id });
+  if (!canChange(current)) throw new Error('The recording is not available');
+  return recordingFile(current);
+};
+
+const withEditSources = (parts, run) => {
+  const entries = new Map(
+    parts.filter(({ entry }) => entry).map(({ entry }) => [entry.id, entry]),
+  );
+  const locks = [...entries.keys()].sort();
+  const next = (i) =>
+    i === locks.length
+      ? run()
+      : withEditSource(entries.get(locks[i]), () => next(i + 1));
+  return next(0);
+};
+
+const editSource = async (part, signal, bytes = false) => {
+  signal.throwIfAborted();
+  const { entry } = part;
+  if (!bytes && navigator.serviceWorker?.controller) {
+    return recordingUrlOf(entry.id, programFileOf(entry.extension));
+  }
+  return openSourceFile(entry);
+};
+
+const exportCopy = async (id, extension, name, target) => {
+  if (target) {
+    const file = await openSourceFile({ id, extension });
+    await exportFile(file, target, () => {});
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = downloadUrlOf(id, extension, name);
+  link.download = name;
+  link.click();
+};
+
 class Recordings {
   constructor(root, onRepair, overlay = {}, onList = null, hooks = {}) {
+    this.editSource = editSource;
     this.root = root;
     this.onList = onList;
     this.attach = hooks.attach;
@@ -532,11 +597,11 @@ class Recordings {
       name: trimmedOf(entry.title) || labels.name,
       library: () => this.editableSources(),
       importClip: (file, signal, onProgress) =>
-        this.importClip(file, signal, onProgress),
+        importClip(file, signal, onProgress),
       source: (part, signal, bytes) => this.editSource(part, signal, bytes),
-      withSource: (parts, run) => this.withEditSources(parts, run),
+      withSource: (parts, run) => withEditSources(parts, run),
       exportCopy: (id, extension, name, target) =>
-        this.exportCopy(id, extension, name, target),
+        exportCopy(id, extension, name, target),
       close: () => {
         this.closeEditor();
         this.refresh();
@@ -562,18 +627,6 @@ class Recordings {
         name: trimmedOf(entry.title) || labels.name,
         entry,
       }));
-  }
-
-  async importClip(file, signal, onProgress) {
-    const imported = await importVideo(file, signal, { onProgress });
-    try {
-      const entry = await recordingApi().meta({ recording: imported.id });
-      if (!entry) throw new Error('Could not open the imported video.');
-      return { entry, finish: imported.finish };
-    } catch (error) {
-      imported.finish();
-      throw error;
-    }
   }
 
   async importFiles(files, button) {
@@ -613,52 +666,6 @@ class Recordings {
       this.importing--;
       button.disabled = false;
     }
-  }
-
-  withEditSources(parts, run) {
-    const entries = new Map(
-      parts.filter(({ entry }) => entry).map(({ entry }) => [entry.id, entry]),
-    );
-    const locks = [...entries.keys()].sort();
-    const next = (i) =>
-      i === locks.length
-        ? run()
-        : this.withEditSource(entries.get(locks[i]), () => next(i + 1));
-    return next(0);
-  }
-
-  async withEditSource(entry, run) {
-    if (!navigator.locks?.request) {
-      throw new Error('Recording locks are unavailable.');
-    }
-    return withRecording(entry.id, { mode: 'shared' }, async (lock) => {
-      if (!lock) throw new Error('The recording is still open.');
-      if (!canChange(await recordingApi().meta({ recording: entry.id }))) {
-        throw new Error('The recording is still open.');
-      }
-      return run();
-    });
-  }
-
-  async editSource(part, signal, bytes = false) {
-    signal.throwIfAborted();
-    const { entry } = part;
-    if (!bytes && navigator.serviceWorker?.controller) {
-      return recordingUrlOf(entry.id, programFileOf(entry.extension));
-    }
-    return this.sourceFile(entry);
-  }
-
-  async exportCopy(id, extension, name, target) {
-    if (target) {
-      const file = await this.sourceFile({ id, extension });
-      await exportFile(file, target, () => {});
-      return;
-    }
-    const link = document.createElement('a');
-    link.href = downloadUrlOf(id, extension, name);
-    link.download = name;
-    link.click();
   }
 
   attachToChat(cards) {
@@ -817,7 +824,7 @@ class Recordings {
     dialog.showModal();
     const source = () => this.editSource({ entry }, signal);
     try {
-      const media = await this.withEditSource(entry, () =>
+      const media = await withEditSource(entry, () =>
         videoProperties(source, signal),
       );
       const { size } = entry;
@@ -942,7 +949,7 @@ class Recordings {
     };
     const canWrite = globalThis.FileSystemFileHandle?.prototype.createWritable;
     if (!canWrite || !globalThis.TransformStream) return exports;
-    const sourceFile = () => this.sourceFile(entry);
+    const sourceFile = () => openSourceFile(entry);
     if (typeof globalThis.showSaveFilePicker === 'function') {
       exports.saveAs = {
         run: () =>
@@ -954,12 +961,6 @@ class Recordings {
       };
     }
     return exports;
-  }
-
-  async sourceFile(entry) {
-    const current = await recordingApi().meta({ recording: entry.id });
-    if (!canChange(current)) throw new Error('The recording is not available');
-    return recordingFile(current);
   }
 
   async save({ row, labels }, copy) {

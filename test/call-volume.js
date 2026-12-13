@@ -4,7 +4,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const load = () => import('../application/static/call-volume.js');
-const tick = () => new Promise((resolve) => setImmediate(resolve));
+const tick = () =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 const storage = () => {
   const values = new Map();
   return {

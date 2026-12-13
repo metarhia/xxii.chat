@@ -408,7 +408,7 @@ class Recorder extends Emitter {
       const bytes = await blob.arrayBuffer();
       await this.#writer.poster(this.id, bytes);
     } catch {
-      return;
+      return undefined;
     }
   }
 

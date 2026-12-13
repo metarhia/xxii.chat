@@ -483,7 +483,7 @@ const createVideoStore = ({
       await key.check();
       return resources.get(key.recordId) === key.owner;
     };
-    const namespace = await binaryNamespace(key.scope + ':peer-pieces');
+    const namespace = await binaryNamespace(`${key.scope}:peer-pieces`);
     return { key, video, spec, namespace, authorize };
   };
 

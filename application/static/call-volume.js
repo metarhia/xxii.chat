@@ -37,7 +37,7 @@ const disconnectNode = (node) => {
   try {
     node?.disconnect?.();
   } catch {
-    return;
+    return undefined;
   }
 };
 

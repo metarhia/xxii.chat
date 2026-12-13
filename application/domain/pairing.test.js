@@ -50,7 +50,10 @@
       };
     };
 
-    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const wait = (ms) =>
+      new Promise((resolve) => {
+        setTimeout(resolve, ms);
+      });
 
     const login = async (client) => {
       const issued = await domain.auth.challenge(client, {

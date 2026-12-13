@@ -249,7 +249,7 @@ const probes = {
 const checkSuite = async () => {
   const missing = [];
   for (const name in probes) {
-    let ok = false;
+    let ok;
     try {
       const result = await probes[name]();
       ok = result === true;

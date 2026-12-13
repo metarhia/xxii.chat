@@ -169,7 +169,9 @@ test('the writer coalesces requests and reports failures', async () => {
   assert.equal(second, first);
   assert.equal(third, first);
   gate.release();
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
   gate.release();
   await first;
   assert.equal(runs, 2);
@@ -178,7 +180,9 @@ test('the writer coalesces requests and reports failures', async () => {
   assert.ok(runs >= 3);
   fail = false;
   const last = write();
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
   gate.release();
   await last;
 });

@@ -19,11 +19,11 @@ const contentOf = () => {
 };
 
 const load = async () => ({
-  canonical: await import(STATIC + 'canonical.js'),
-  keyring: await import(STATIC + 'keyring.js'),
-  scopes: await import(STATIC + 'scopes.js'),
-  manifests: await import(STATIC + 'file-manifest.js'),
-  chunks: await import(STATIC + 'file-chunks.js'),
+  canonical: await import(`${STATIC}canonical.js`),
+  keyring: await import(`${STATIC}keyring.js`),
+  scopes: await import(`${STATIC}scopes.js`),
+  manifests: await import(`${STATIC}file-manifest.js`),
+  chunks: await import(`${STATIC}file-chunks.js`),
 });
 
 const generate = async () => {
@@ -74,7 +74,7 @@ const generate = async () => {
 
 const main = async () => {
   const file = path.join(__dirname, 'file.json');
-  fs.writeFileSync(file, JSON.stringify(await generate(), null, 2) + '\n');
+  fs.writeFileSync(file, `${JSON.stringify(await generate(), null, 2)}\n`);
 };
 
 if (require.main === module) main();

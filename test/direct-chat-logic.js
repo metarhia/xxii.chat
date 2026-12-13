@@ -44,7 +44,7 @@ const createApi = () => {
 };
 
 const setup = async () => {
-  const lib = await import(STATIC + 'direct-chat.js');
+  const lib = await import(`${STATIC}direct-chat.js`);
   const api = createApi();
   const direct = lib.createDirectChat({ api });
   const view = direct.open({ conversation: CONVERSATION, peer: 'p' });
@@ -71,7 +71,7 @@ test('the projection hydrates without sending a mutation', async () => {
 
 test('a remote vote can be withdrawn without being sent back', async () => {
   const { api, direct, view } = await setup();
-  const id = 'vote-' + 'a'.repeat(64);
+  const id = `vote-${'a'.repeat(64)}`;
   const value = {
     chat: CONVERSATION,
     message: 'm1',

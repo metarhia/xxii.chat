@@ -6,7 +6,7 @@ const build = require('./membership-build.js');
 
 const write = (name, data) => {
   const file = path.join(__dirname, name);
-  fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+  fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
 };
 
 const buildRecovery = async (lib, chain) => {

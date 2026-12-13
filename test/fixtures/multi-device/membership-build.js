@@ -13,40 +13,40 @@ const INTERACTIVE = [
 ];
 
 const load = async () => ({
-  canonical: await import(STATIC + 'canonical.js'),
-  suite: await import(STATIC + 'suite.js'),
-  hpke: await import(STATIC + 'hpke.js'),
-  records: await import(STATIC + 'identity-records.js'),
-  membership: await import(STATIC + 'membership.js'),
-  keys: await import(STATIC + 'recovery-keys.js'),
-  permissions: await import(STATIC + 'permissions.js'),
+  canonical: await import(`${STATIC}canonical.js`),
+  suite: await import(`${STATIC}suite.js`),
+  hpke: await import(`${STATIC}hpke.js`),
+  records: await import(`${STATIC}identity-records.js`),
+  membership: await import(`${STATIC}membership.js`),
+  keys: await import(`${STATIC}recovery-keys.js`),
+  permissions: await import(`${STATIC}permissions.js`),
 });
 
 const addStore = async (lib) => {
-  lib.store = await import(STATIC + 'membership-store.js');
+  lib.store = await import(`${STATIC}membership-store.js`);
   return lib;
 };
 
 const addTransfer = async (lib) => {
-  lib.transfer = await import(STATIC + 'admin-transfer.js');
+  lib.transfer = await import(`${STATIC}admin-transfer.js`);
   return lib;
 };
 
 const addRecovery = async (lib) => {
-  lib.recovery = await import(STATIC + 'recovery.js');
+  lib.recovery = await import(`${STATIC}recovery.js`);
   return lib;
 };
 
 const seedOf = (lib, label) =>
-  lib.suite.sha256(lib.canonical.utf8('xxii-md-v1/test-seed/' + label));
+  lib.suite.sha256(lib.canonical.utf8(`xxii-md-v1/test-seed/${label}`));
 
 const idOf = async (lib, label) =>
   lib.canonical.b64u((await seedOf(lib, label)).slice(0, 16));
 
 const keysOf = async (lib, label) => {
   const { suite } = lib;
-  const signSeed = await seedOf(lib, label + '-sign');
-  const encSeed = await seedOf(lib, label + '-enc');
+  const signSeed = await seedOf(lib, `${label}-sign`);
+  const encSeed = await seedOf(lib, `${label}-enc`);
   const signPkcs8 = suite.seedToPkcs8('ed25519', signSeed);
   const encPkcs8 = suite.seedToPkcs8('x25519', encSeed);
   const encPrivate = await suite.importPrivate('x25519', encPkcs8);
@@ -95,7 +95,7 @@ const world = async (lib) => {
 };
 
 const admitStep = async (lib, w, state, admin, target, perms, history, n) => {
-  const admission = await idOf(lib, 'admission-' + target.label);
+  const admission = await idOf(lib, `admission-${target.label}`);
   const pop = await lib.membership.signAdmitPop(
     target.keys.signPrivate,
     state,
@@ -119,7 +119,7 @@ const admitStep = async (lib, w, state, admin, target, perms, history, n) => {
 };
 
 const transferStep = async (lib, state, from, to, n) => {
-  const transfer = await idOf(lib, 'transfer-' + to.label);
+  const transfer = await idOf(lib, `transfer-${to.label}`);
   const offer = lib.membership.offerTransfer(state, to.deviceId, transfer);
   const accept = await lib.membership.signAccept(to.keys.signPrivate, offer);
   return lib.membership.createTransfer({

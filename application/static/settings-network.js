@@ -187,9 +187,9 @@ class SettingsNetwork extends globalThis.HTMLElement {
     staleNode.textContent = lines.join('. ');
     let label = endpoint;
     if (status === 'offline') label += ' · Offline';
-    if (status === 'suspended') label += ' · Synchronization paused: ' + reason;
+    if (status === 'suspended') label += ` · Synchronization paused: ${reason}`;
     if (review) {
-      label += ' · Verify the replacement node key for ' + review.endpoint;
+      label += ` · Verify the replacement node key for ${review.endpoint}`;
       const input = this.querySelector('#node-form input');
       if (!input.value) input.value = review.endpoint;
     }

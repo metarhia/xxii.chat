@@ -107,10 +107,10 @@ const createServer = (lib, options = {}) => {
 
 const load = async () => {
   const lib = await build.load();
-  lib.manifest = await import(STATIC + 'file-manifest.js');
-  lib.fileService = await import(STATIC + 'file-service.js');
-  lib.fileOp = await import(STATIC + 'file-operation.js');
-  lib.fileFetch = await import(STATIC + 'file-fetch.js');
+  lib.manifest = await import(`${STATIC}file-manifest.js`);
+  lib.fileService = await import(`${STATIC}file-service.js`);
+  lib.fileOp = await import(`${STATIC}file-operation.js`);
+  lib.fileFetch = await import(`${STATIC}file-fetch.js`);
   return lib;
 };
 

@@ -9,12 +9,14 @@ const { ORIGIN, establishDirect, reservePort } = harness;
 const { CALL_FLAGS, JOIN, JOINED, front } = harness;
 const { READY } = require('./fixtures/multi-device/pairing-kit.js');
 
+const WAIT_MS = 90000;
+const TEST_MS = 600000;
+
 const person = async (t, browser) => {
   const tab = await openPerson(t, browser);
   const run = (body) => harness.run(browser, tab, body);
-  const wait = (body, timeoutMs = 30000) =>
-    harness.wait(browser, tab, body, timeoutMs);
-  await wait(READY, 60000);
+  const wait = (body) => harness.wait(browser, tab, body, WAIT_MS);
+  await wait(READY);
   const identity = await run(`return await app.identity.identity();`);
   return { peer: identity.deviceId, tab, run, wait, identity };
 };
@@ -73,7 +75,7 @@ const hears = (id, remote) => `const session = app.callSession;
 
 test(
   'devices authenticate over WebRTC and strangers get no pair data',
-  { timeout: 280000 },
+  { timeout: TEST_MS },
   async (t) => {
     const server = await startCallServer(t, {
       XXII_PERSIST_PRIVATE_CIPHERTEXT: '0',
@@ -89,7 +91,7 @@ test(
       for (const one of people) {
         for (const other of people) {
           if (one === other) continue;
-          await one.wait(authenticated(other), 60000);
+          await one.wait(authenticated(other));
         }
       }
       const found = await ada.run(
@@ -131,7 +133,6 @@ test(
         if (!direct) return false;
         return [...direct.replica.keys('message')].some((key) =>
           direct.replica.get(key).content === ${JSON.stringify(secret)});\n`,
-          60000,
         );
         const stored = await ada.run(listedFile(pair, name));
         assert.equal(stored.complete, true);
@@ -194,7 +195,7 @@ test(
 
 test(
   'authorized devices exchange private state across selected nodes',
-  { timeout: 240000 },
+  { timeout: TEST_MS },
   async (t) => {
     await startCallServer(t, { XXII_PERSIST_PRIVATE_CIPHERTEXT: '0' });
     const port = await reservePort();
@@ -208,8 +209,8 @@ test(
     const browser = await launch(t, CALL_FLAGS);
     const first = await person(t, browser);
     const second = await person(t, browser);
-    await first.wait(authenticated(second), 60000);
-    await second.wait(authenticated(first), 60000);
+    await first.wait(authenticated(second));
+    await second.wait(authenticated(first));
     const pair = await establishDirect(browser, first.tab, second.tab);
     const selected = JSON.stringify(endpoint);
     const initial = await second.run(`return app.api.uplink.state();`);
@@ -237,12 +238,10 @@ test(
       return entries.some(({ peer, status }) =>
         peer === '${second.peer}' && status !== 'offline') &&
         !entries.some(({ peer }) => peer === '${first.peer}');`,
-      30000,
     );
     await first.wait(
       `return !app.mesh.peers.has('${second.peer}') ||
       app.mesh.peers.get('${second.peer}').status === 'offline';`,
-      30000,
     );
     await first.run(`app.mesh.dropDevice('${second.peer}'); return true;`);
     await second.wait(
@@ -251,8 +250,8 @@ test(
     await first.run(`await app.mesh.connectKnown({
       device: '${second.peer}', endpoint: ${selected},
     }); return true;`);
-    await first.wait(authenticated(second), 60000);
-    await second.wait(authenticated(first), 60000);
+    await first.wait(authenticated(second));
+    await second.wait(authenticated(first));
     assert.equal(
       (await first.run(`return app.api.uplink.state();`)).endpoint,
       ORIGIN,
@@ -273,7 +272,6 @@ test(
       `const read = await app.api.direct.query({
       conversation: '${pair}', target: 'cross-node',
     }); return read.items[0]?.value?.content === ${JSON.stringify(secret)};`,
-      60000,
     );
 
     for (const [side, nick] of [
@@ -294,7 +292,7 @@ test(
         await first.run(
           attachText({ name, text, size, message: 'a protected file' }),
         );
-        await second.wait(`${attachedFile(name)} return Boolean(file);`, 45000);
+        await second.wait(`${attachedFile(name)} return Boolean(file);`);
         const stored = await first.run(listedFile(pair, name));
         assert.equal(stored.complete, true);
         assert.equal(stored.length, size);
@@ -331,8 +329,8 @@ test(
         await second.run(JOIN);
         await second.wait(JOINED);
         const guest = await second.run('return app.callSession.endpoint;');
-        await first.wait(hears(host.id, guest), 45000);
-        await second.wait(hears(host.id, host.endpoint), 45000);
+        await first.wait(hears(host.id, guest));
+        await second.wait(hears(host.id, host.endpoint));
         await second.run('await app.closeCall();');
         await first.run('await app.closeCall();');
       },

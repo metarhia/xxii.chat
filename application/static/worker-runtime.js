@@ -541,7 +541,7 @@ async function compose(owned) {
             token,
             policyId,
             access: grant.permissions,
-            peer: link.node + '#' + link.nodeIdentity.fingerprint,
+            peer: `${link.node}#${link.nodeIdentity.fingerprint}`,
             verify: (boundary) =>
               current() && boundary.replica === link.nodeIdentity.replica,
           });

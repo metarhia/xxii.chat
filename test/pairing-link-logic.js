@@ -79,6 +79,6 @@ test('pasted text is classified without contacting anything', async () => {
     inspectText(text, ORIGIN, invite.exp + 1).code,
     'invite/expired',
   );
-  const tampered = text.slice(0, -4) + 'AAAA';
+  const tampered = `${text.slice(0, -4)}AAAA`;
   assert.equal(inspectText(tampered, ORIGIN, NOW).kind, 'invalid');
 });

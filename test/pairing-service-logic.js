@@ -12,10 +12,10 @@ const STATIC = '../application/static/';
 const ORIGIN = 'https://chat.example';
 
 const load = async () => ({
-  identity: await import(STATIC + 'identity.js'),
-  service: await import(STATIC + 'pairing-service.js'),
-  store: await import(STATIC + 'membership-store.js'),
-  invite: await import(STATIC + 'pairing-invitation.js'),
+  identity: await import(`${STATIC}identity.js`),
+  service: await import(`${STATIC}pairing-service.js`),
+  store: await import(`${STATIC}membership-store.js`),
+  invite: await import(`${STATIC}pairing-invitation.js`),
 });
 
 const supported = async () => ({ supported: true, suite: 'x', missing: [] });
@@ -24,7 +24,9 @@ const until = async (check, label = '') => {
   const end = Date.now() + 20000;
   while (Date.now() < end) {
     if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
   }
   const dump = JSON.stringify(check.dump?.() ?? '');
   throw new Error(`timeout ${label} ${dump}`);
@@ -112,7 +114,7 @@ const install = async (lib, hub, name, shared = {}) => {
   const idStore = await (shared.idStore ?? productStorage());
   const locks = shared.locks ?? createLocks();
   const backends = shared.backends ?? new Map();
-  const { createPairingJournal } = await import(STATIC + 'pairing-journal.js');
+  const { createPairingJournal } = await import(`${STATIC}pairing-journal.js`);
   const journal = shared.journal ?? createPairingJournal(idStore);
   const faults =
     shared.faults ??

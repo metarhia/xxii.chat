@@ -413,7 +413,10 @@ test('session retains hints and validates peer messages', async (t) => {
       { endpoint: 'bob', joined: 2 },
     ],
   });
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const flush = () =>
+    new Promise((resolve) => {
+      setImmediate(resolve);
+    });
   await flush();
   assert.equal(channel.sent.at(-1).audioOnly, true);
   assert.deepEqual(connection.codecs.video, [

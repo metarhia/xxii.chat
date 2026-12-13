@@ -1,7 +1,7 @@
 import { sizeText } from './recording-files.js';
 
 const STORAGE_NAME = 'xxii-storage-v2';
-const STORAGE_ROOT = 'globalstorage-' + STORAGE_NAME;
+const STORAGE_ROOT = `globalstorage-${STORAGE_NAME}`;
 
 const bytesOf = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
 

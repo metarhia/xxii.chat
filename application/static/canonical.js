@@ -140,8 +140,8 @@ const isHex = (text, length) => {
 };
 
 const escapeChar = (char) => {
-  if (char === '"' || char === '\\') return '\\' + char;
-  return '\\u00' + char.charCodeAt(0).toString(16).padStart(2, '0');
+  if (char === '"' || char === '\\') return `\\${char}`;
+  return `\\u00${char.charCodeAt(0).toString(16).padStart(2, '0')}`;
 };
 
 const needsEscape = (code) => code < 0x20 || code === 0x22 || code === 0x5c;
@@ -166,7 +166,7 @@ const hasForbidden = (text) => {
 const writeString = (text) => {
   if (!text.isWellFormed()) fail('canonical/surrogate');
   if (text.normalize('NFC') !== text) fail('canonical/normalization');
-  return '"' + escapeText(text) + '"';
+  return `"${escapeText(text)}"`;
 };
 
 const writeNumber = (value) => {
@@ -190,15 +190,15 @@ const writeValue = (value, depth) => {
   if (depth >= MAX_DEPTH) fail('canonical/depth');
   if (Array.isArray(value)) {
     const items = value.map((item) => writeValue(item, depth + 1));
-    return '[' + items.join(',') + ']';
+    return `[${items.join(',')}]`;
   }
   if (!isPlain(value)) fail('canonical/type');
   const names = Object.keys(value).sort();
   const members = names.map((name) => {
     if (!KEY.test(name)) fail('canonical/key');
-    return writeString(name) + ':' + writeValue(value[name], depth + 1);
+    return `${writeString(name)}:${writeValue(value[name], depth + 1)}`;
   });
-  return '{' + members.join(',') + '}';
+  return `{${members.join(',')}}`;
 };
 
 const canonicalText = (value) => writeValue(value, 0);
@@ -214,13 +214,13 @@ const parseCanonical = (input, maxBytes = DEFAULT_MAX_BYTES) => {
   if (!isText && !(input instanceof Uint8Array)) fail('canonical/type');
   const bytes = isText ? utf8(input) : input;
   if (bytes.length > maxBytes) fail('canonical/oversize');
-  let text = '';
+  let text;
   try {
     text = decoder.decode(bytes);
   } catch {
     return fail('canonical/utf8');
   }
-  let value = null;
+  let value;
   try {
     value = JSON.parse(text);
   } catch {
@@ -236,7 +236,7 @@ const checkPurpose = (purpose) => {
 
 const prefix = (purpose) => {
   checkPurpose(purpose);
-  return utf8('xxii/v1/' + purpose + '\0');
+  return utf8(`xxii/v1/${purpose}\0`);
 };
 
 const domainBytes = (purpose, bytes) => concat(prefix(purpose), bytes);

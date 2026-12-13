@@ -469,7 +469,9 @@ test('WHIP waits for ICE and retries stalled answers', async (t) => {
     async () => {
       const stream = await makeStream();
       const starting = stream.start();
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
       const { connection } = fakes;
       const gathering = (state) => {
         connection.iceGatheringState = state;

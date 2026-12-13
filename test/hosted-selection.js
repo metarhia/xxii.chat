@@ -403,7 +403,7 @@ test(
     timeout: 100000,
   },
   async (t) => {
-    await startCallServer(t, { XXII_HOSTED: general + ',' + room });
+    await startCallServer(t, { XXII_HOSTED: `${general},${room}` });
     const browser = await launch(t);
     const open = async () =>
       keep(t, browser, await openAt(browser, ORIGIN)).sessionId;
@@ -541,7 +541,7 @@ test('a child node relays only the approved parent intersection', async (t) => {
   const icePort = await reservePort();
   const child = `http://127.0.0.1:${childPort}`;
   const token = randomBytes(32).toString('base64url');
-  const both = general + ',' + room;
+  const both = `${general},${room}`;
   const parentConfig = {
     XXII_NODE_ORIGIN: ORIGIN,
     XXII_HOSTED: both,
@@ -736,7 +736,7 @@ test('hosted photos require an active selection', async (t) => {
   const checksum = createHash('sha256').update(jpeg).digest('hex');
   const namespace = await digest(
     'xxii:binary:namespace:1',
-    'profile-photo:' + general,
+    `profile-photo:${general}`,
   );
   const ref = {
     namespace,
@@ -816,7 +816,7 @@ test('nodes verify receipts and require approval for a fork', async (t) => {
   const ports = new Set();
   while (ports.size < 4) ports.add(await reservePort());
   const [hostPort, hostIce, childPort, childIce] = [...ports];
-  const origin = (port) => 'http://127.0.0.1:' + port;
+  const origin = (port) => `http://127.0.0.1:${port}`;
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-anchors-'));
   const servers = new Map();
   const library = require('globalstorage');
@@ -933,7 +933,7 @@ test('nodes verify receipts and require approval for a fork', async (t) => {
   const archive = path.join(root, 'child', 'globalstorage', 'sync', 'anchors');
   const name = await until(
     async () =>
-      (await contents(archive)).find((entry) => entry.endsWith('/' + item)),
+      (await contents(archive)).find((entry) => entry.endsWith(`/${item}`)),
     'No finalized receipt after restart',
   );
   const resumed = (await saved()).anchor;
@@ -1024,7 +1024,7 @@ test('nodes verify receipts and require approval for a fork', async (t) => {
     }, 'Operator approval did not retire the conflicting branch'),
   );
   assert.equal(
-    (await localState('checkpoint:' + previous)).header.signature,
+    (await localState(`checkpoint:${previous}`)).header.signature,
     newest.signature,
   );
   const rec = await saved();

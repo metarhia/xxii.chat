@@ -229,14 +229,15 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
         selected: app.recordings.selected,
         linked: Array.from(document.querySelectorAll('${ROW}.linked'),
           (row) => row.dataset.id).sort(),
-        bar: getComputedStyle(document.querySelector('${ROW}.linked'))
-          .boxShadow !== 'none',
+        tinted: getComputedStyle(document.querySelector('${ROW}.linked'))
+          .backgroundColor !== getComputedStyle(
+            document.querySelector('${ROW}:not(.linked)')).backgroundColor,
       };
     `);
     assert.deepEqual(state, {
       selected: '',
       linked: ['pair-a', 'pair-b'],
-      bar: true,
+      tinted: true,
     });
     await closeLibrary();
     const left = await run(`return document.querySelectorAll(

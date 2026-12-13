@@ -2854,7 +2854,7 @@ xxii-chat-composer {
   .recording-edit-body {
     display: grid;
     gap: 6px;
-    grid-template-columns: minmax(0, 1fr) minmax(290px, 44%);
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 44%);
     grid-template-rows: minmax(min-content, 1fr) auto auto;
   }
 
@@ -4300,6 +4300,10 @@ xxii-chat-composer {
   width: 100%;
   height: auto;
   background: var(--bg);
+}
+
+.app[data-panel='capture'] .panel-bar {
+  display: none;
 }
 
 .app[data-panel='capture'] .capture-panel {

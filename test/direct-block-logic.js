@@ -48,7 +48,9 @@ const has = (device, peer, id) =>
   until(async () => (await idsOf(device, peer)).includes(id));
 
 const settled = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 600);
+  });
 };
 
 test('a block stops the new records of the peer and hides them', async () => {

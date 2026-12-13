@@ -381,7 +381,7 @@ const outcomeOf = (opened) => {
 const handle = async (options, text, applied, from = null) => {
   const { log, context, apply } = options;
   if (from !== null && from.startsWith('pre/')) log.drop(from);
-  let parsed = null;
+  let parsed;
   try {
     parsed = readOperation(text);
   } catch (error) {

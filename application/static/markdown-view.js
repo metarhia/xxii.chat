@@ -227,9 +227,15 @@ Object.assign(BLOCKS, {
 const isSingleParagraph = (blocks) =>
   blocks.length === 1 && blocks[0].type === 'paragraph';
 
-const renderMarkdown = (element, source, decorateTasks) => {
+const renderMarkdown = (
+  element,
+  source,
+  decorateTasks,
+  hasMentions = false,
+) => {
   element.classList.remove('md');
-  if (!hasMarkdown(source)) return void fillText(element, source);
+  const isPlain = !hasMentions && !hasMarkdown(source);
+  if (isPlain) return void fillText(element, source);
   const blocks = parseMarkdown(source);
   const tasks = decorateTasks?.(blocks);
   if (isSingleParagraph(blocks)) {

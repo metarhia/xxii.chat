@@ -15,7 +15,7 @@ const write = (storage, key, value) => {
   try {
     storage?.setItem(key, value);
   } catch {
-    return;
+    return undefined;
   }
 };
 

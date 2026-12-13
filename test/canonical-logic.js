@@ -68,7 +68,7 @@ test('size is bounded for text, bytes and values', async () => {
     codeOf(() => canonical(value, 50)),
     'canonical/oversize',
   );
-  const text = '{"a":"' + 'x'.repeat(100) + '"}';
+  const text = `{"a":"${'x'.repeat(100)}"}`;
   assert.equal(
     codeOf(() => parseCanonical(text, 50)),
     'canonical/oversize',
@@ -151,10 +151,10 @@ test('user text rejects controls and bidirectional marks', async () => {
   assert.equal(isUserText('', 64, 32), false);
   const marks = [0x0, 0x85, 0x7f, 0x2028, 0x202e];
   for (const mark of marks) {
-    const bad = 'a' + String.fromCodePoint(mark);
+    const bad = `a${String.fromCodePoint(mark)}`;
     assert.equal(isUserText(bad, 64, 32), false);
   }
-  const mark = 'a' + String.fromCodePoint(0x200e) + 'b';
+  const mark = `a${String.fromCodePoint(0x200e)}b`;
   assert.equal(isUserText(mark, 64, 32), false);
   assert.equal(isUserText('é', 64, 32), false);
   assert.equal(isUserText('\ud800', 64, 32), false);

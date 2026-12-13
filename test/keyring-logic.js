@@ -65,7 +65,7 @@ test('keys are persisted first, found by id, never overwritten', async () => {
   assert.equal(saved.size, 2);
   assert.equal(ring.latest(scope, alice.userId).keyId, second.keyId);
   assert.deepEqual(ring.find(scope, first.keyId), first);
-  assert.equal(ring.find('personal:' + 'f'.repeat(64), first.keyId), null);
+  assert.equal(ring.find(`personal:${'f'.repeat(64)}`, first.keyId), null);
   const key = ring.material(first);
   assert.equal(key.length, 32);
   key.fill(0);
@@ -144,7 +144,7 @@ test('envelopes bind recipient, sender authority and content', async () => {
     change(record);
     return lib.canonical.canonicalText(record);
   };
-  const flipped = edit((r) => (r.ct = r.ct.slice(0, -2) + 'AA'));
+  const flipped = edit((r) => (r.ct = `${r.ct.slice(0, -2)}AA`));
   assert.equal(
     await codeOf(receive(ctx, theirs(), 'b', flipped)),
     'envelope/signature',
@@ -154,7 +154,7 @@ test('envelopes bind recipient, sender authority and content', async () => {
     await codeOf(receive(ctx, theirs(), 'b', moved)),
     'envelope/signature',
   );
-  const scoped = edit((r) => (r.scope = 'personal:' + 'f'.repeat(64)));
+  const scoped = edit((r) => (r.scope = `personal:${'f'.repeat(64)}`));
   assert.equal(
     await codeOf(receive(ctx, theirs(), 'b', scoped)),
     'envelope/relation',
@@ -313,16 +313,16 @@ test('keys survive a recovery archive round trip', async () => {
 test('scopes are strict', async () => {
   const { lib, alice } = await setup();
   const { parseScope, directScope } = lib.scopes;
-  assert.equal(parseScope('personal:' + alice.userId).class, 'personal');
+  assert.equal(parseScope(`personal:${alice.userId}`).class, 'personal');
   const pair = lib.ids.conversationIdOf(alice.userId, 'f'.repeat(64));
   assert.equal(parseScope(directScope(pair)).conversation, pair);
-  const parsed = parseScope('personal:' + alice.userId);
+  const parsed = parseScope(`personal:${alice.userId}`);
   assert.deepEqual(lib.scopes.participantsOf(parsed), [alice.userId]);
   assert.equal(lib.scopes.involves(parsed, 'f'.repeat(64)), false);
   const bad = [
-    'files:' + alice.userId,
-    'direct:' + alice.userId,
-    'personal:' + alice.userId.toUpperCase(),
+    `files:${alice.userId}`,
+    `direct:${alice.userId}`,
+    `personal:${alice.userId.toUpperCase()}`,
     'x:1',
     'personal:abc',
     'personal',

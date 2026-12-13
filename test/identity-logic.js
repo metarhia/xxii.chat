@@ -216,7 +216,7 @@ test('identifiers have strict shapes', async () => {
     '',
     user.toUpperCase(),
     user.slice(1),
-    user + '0',
+    `${user}0`,
     5,
     null,
   ]) {
@@ -236,8 +236,8 @@ test('identifiers have strict shapes', async () => {
     assert.equal(ids.isId(kind, random), true);
   }
   assert.equal(ids.isId('operation', random.slice(1)), false);
-  assert.equal(ids.isId('operation', random.slice(0, 21) + 'B'), false);
-  const low = '0'.repeat(63) + '1';
+  assert.equal(ids.isId('operation', `${random.slice(0, 21)}B`), false);
+  const low = `${'0'.repeat(63)}1`;
   const high = 'f'.repeat(64);
   const pair = ids.conversationIdOf(high, low);
   assert.equal(pair, `${low}_${high}`);
@@ -246,7 +246,7 @@ test('identifiers have strict shapes', async () => {
   assert.equal(ids.isConversationId(`${high}_${low}`), false);
   assert.equal(ids.isConversationId(`${low}_${low}`), false);
   assert.equal(ids.isConversationId('a_b'), false);
-  assert.equal(ids.isConversationId(pair + '_' + low), false);
+  assert.equal(ids.isConversationId(`${pair}_${low}`), false);
   assert.throws(() => ids.conversationIdOf(low, low), /conversation-same/);
   assert.throws(() => ids.conversationIdOf(low, 'x'), /id\/user/);
   assert.deepEqual(ids.peersOf(pair), { low, high });

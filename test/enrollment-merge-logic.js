@@ -17,10 +17,10 @@ const QUOTE = 'note-e8015175-fc40-4216-bb89-0f619761651d';
 test('approval binds each merge to its original installations', async (t) => {
   const lib = await build.load();
   const { createEnrollmentMerge } = await import(
-    STATIC + 'enrollment-merge.js'
+    `${STATIC}enrollment-merge.js`
   );
-  const { editDraft } = await import(STATIC + 'drafts-merge.js');
-  const { targetOf } = await import(STATIC + 'personal-merge.js');
+  const { editDraft } = await import(`${STATIC}drafts-merge.js`);
+  const { targetOf } = await import(`${STATIC}personal-merge.js`);
   const source = await build.createUser(lib, 'merge-source');
   const dest = await build.createUser(lib, 'merge-destination');
   const { userId: from } = source;
@@ -41,7 +41,7 @@ test('approval binds each merge to its original installations', async (t) => {
   const storage = await openProductStorage();
   t.after(() => storage.close());
   const { productId, findProductRecord } = await import(
-    STATIC + 'storage-schema.js'
+    `${STATIC}storage-schema.js`
   );
   const { personalScope } = lib.scopes;
   const namespace = await lib.protectedRecords.protectedNamespace(
@@ -207,7 +207,7 @@ test('approval binds each merge to its original installations', async (t) => {
 
 test('destination drafts and clears supersede imported text', async () => {
   const { clearDraft, editDraft, resolveDraft } = await import(
-    STATIC + 'drafts-merge.js'
+    `${STATIC}drafts-merge.js`
   );
   const seed = { key: 'general', seed: 'Imported text' };
   assert.equal(resolveDraft(seed).current.text, 'Imported text');

@@ -59,7 +59,7 @@ const allAre = (device, peer, opIds, wanted) =>
 
 const receiptsOf = async (device, peer, kind) => {
   const session = sessionOf(device);
-  const { readOperation } = await import(STATIC + 'protected-operation.js');
+  const { readOperation } = await import(`${STATIC}protected-operation.js`);
   const page = await session.store.serve(0, 4096);
   void peer;
   return page.items
@@ -281,7 +281,7 @@ test('a watermark may only name its signing device', async () => {
 });
 
 test('watermarks track gaps and persist across restarts', async () => {
-  const lib = await import(STATIC + 'direct-watermarks.js');
+  const lib = await import(`${STATIC}direct-watermarks.js`);
   const marks = lib.createWatermarks();
   assert.equal(marks.mark('d1'), 0);
   marks.note('d1', 5);

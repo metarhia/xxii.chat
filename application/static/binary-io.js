@@ -25,8 +25,8 @@ const draftKey = async (scope, id, options = {}) => {
   const body = [
     hash.slice(0, 8),
     hash.slice(8, 12),
-    '4' + hash.slice(13, 16),
-    '8' + hash.slice(17, 20),
+    `4${hash.slice(13, 16)}`,
+    `8${hash.slice(17, 20)}`,
     hash.slice(20, 32),
   ].join('-');
   return { ...options, namespace, id: body };
@@ -152,7 +152,7 @@ const stopStream = async (stream) => {
   try {
     await stream.terminate();
   } catch {
-    return;
+    return undefined;
   }
 };
 
