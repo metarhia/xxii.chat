@@ -1047,7 +1047,7 @@ const createPairingService = (options) => {
     publish();
   });
 
-  return { api, view, tick, recover, journal };
+  return { api, view, tick, recover, journal, stop: stopTimer };
 };
 
 export { createPairingService };

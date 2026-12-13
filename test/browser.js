@@ -99,7 +99,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     `return app.messageList.textContent.includes(${JSON.stringify(content)});`;
 
   const serverHas = (content) => (deltas) =>
-    deltas.some((delta) => delta.data.content?.$lww.value === content);
+    deltas.some((delta) => delta.data.content === content);
 
   const menuClick = (selector, button) => `{
     const item = document.querySelector('${selector}');
@@ -186,7 +186,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       await wait(first, card);
       await untilServer((deltas) =>
         deltas.some((delta) => {
-          const title = delta.data.title?.$lww.value;
+          const title = delta.data.title;
           return delta.entity === 'post' && title === 'Release notes';
         }),
       );
@@ -579,8 +579,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
     assert.deepEqual(result.methods, [
       'open',
       'manifest',
-      'readRange',
-      'readRange',
+      'readRanges',
       'release',
     ]);
   });
@@ -660,7 +659,7 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       return peerReadMethods;`,
     );
     assert.ok(methods.includes('manifest'), JSON.stringify(methods));
-    assert.ok(methods.includes('readRange'), JSON.stringify(methods));
+    assert.ok(methods.includes('readRanges'), JSON.stringify(methods));
     const offers = await Promise.all(
       peers.map(({ tab, remote }) =>
         run(

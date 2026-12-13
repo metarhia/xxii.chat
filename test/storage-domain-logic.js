@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { open, createMemoryFiles } = require('globalstorage');
+const { recordSlot } = require('globalstorage/lib/records.js');
 
 const STATIC = '../application/static/';
 const userId = 'a'.repeat(64);
@@ -26,8 +27,8 @@ test('hosted projections keep external IDs and honor scopes', async (t) => {
   const hidden = 'hosted:chat:hidden';
   for (const room of [scope, hidden]) {
     const target = 'event';
-    const id = await productId('message', room, target);
-    const data = productData(target, {
+    const id = productId('message', room, target);
+    const data = productData('message', target, {
       chat: room.split(':')[2],
       author: userId,
       content: 'Hi',
@@ -94,8 +95,12 @@ test('private preferences are encrypted per account', async (t) => {
   const page = await api.privatePage({ binding });
   assert.deepEqual(page.items, [[key, 'private TURN credential']]);
   const scope = `local:preferences:${userId}`;
-  const id = await productId('local-private-preference', scope, key);
-  const physical = await files.read(`records/${id.slice(-2)}`, `${id}.json`);
+  const id = productId('local-private-preference', scope, key);
+  const slot = recordSlot(id);
+  const physical = await files.read(
+    `records/${slot.slice(0, 2)}`,
+    `${slot}.json`,
+  );
   assert.doesNotMatch(physical, /private TURN credential/);
   current = { userId: 'c'.repeat(64), deviceId };
   prefs.invalidate();

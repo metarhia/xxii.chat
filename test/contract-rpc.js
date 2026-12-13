@@ -23,7 +23,7 @@ test('Metacom returns authorized contract evidence', async (t) => {
   const host = await open({ memory: true, schema, signer });
   const peer = await open({ memory: true, schema });
   const permissions = new Permissions();
-  const rules = [{ read: true, write: true, sync: true }];
+  const rules = [{ read: true, write: true }];
   const key = await crypto.subtle.generateKey(
     { name: 'AES-GCM', length: 256 },
     false,
@@ -93,6 +93,15 @@ test('Metacom returns authorized contract evidence', async (t) => {
   });
   const service = registerStorage(server, host, {
     permissions,
+    methods: {
+      release: 'public',
+      boundary: 'public',
+      confirmed: 'public',
+      exportPage: 'public',
+      importPage: 'public',
+      invokeContract: 'public',
+      contractEvidence: 'public',
+    },
     authorizeContract(request, context) {
       return (
         context.client === session &&

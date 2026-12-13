@@ -478,3 +478,12 @@ test('unreadOf skips deleted messages', async () => {
   const unread = unreadOf(store, 'ada', () => 100);
   assert.equal(unread.get('room'), 1);
 });
+
+test('validateValue bounds the target to 128 characters', async () => {
+  const { validateValue } = await load();
+  const data = { author: 'a'.repeat(64), chat: 'general', content: 'hi' };
+  assert.equal(validateValue('message', 'm'.repeat(128), data), true);
+  for (const target of ['', 'm'.repeat(129), 'm'.repeat(2048), null]) {
+    assert.equal(validateValue('message', target, data), false);
+  }
+});

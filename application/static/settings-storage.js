@@ -1,4 +1,4 @@
-import { estimate } from './storage-usage.js';
+import { estimate, usageSize, usageTotal } from './storage-usage.js';
 import { sizeText } from './recording-files.js';
 import { askConfirm } from './confirm-dialog.js';
 import { createRow, createSwitch } from './settings-rows.js';
@@ -69,10 +69,10 @@ const createUsage = () => {
   return { box, bar, text, available, sizes };
 };
 
-const usageEntry = ({ key, label, bytes }) => {
+const usageEntry = (row) => {
   const entry = create('div', 'usage-entry');
-  entry.dataset.part = key;
-  entry.append(create('dt', '', label), create('dd', '', sizeText(bytes)));
+  entry.dataset.part = row.key;
+  entry.append(create('dt', '', row.label), create('dd', '', usageSize(row)));
   return entry;
 };
 
@@ -369,14 +369,15 @@ class StoragePage extends globalThis.HTMLElement {
   paintUsage() {
     const { bar, text } = this.usage;
     const rows = this.#details ?? [];
-    const measured = rows.reduce((total, part) => total + part.bytes, 0);
+    const total = usageTotal(rows);
+    const measured = total.bytes;
     for (const [index, span] of [...bar.children].entries()) {
-      span.style.width = `${(rows[index].bytes / measured) * 100}%`;
+      span.style.width = `${((rows[index].bytes ?? 0) / measured) * 100}%`;
     }
     bar.hidden = measured === 0;
     if (this.#measuringFiles) text.textContent = 'Measuring local files…';
     else if (this.#details === null) text.textContent = UNAVAILABLE;
-    else text.textContent = `Local files · ${sizeText(measured)}`;
+    else text.textContent = `Local files · ${usageSize(total)}`;
     bar.setAttribute('aria-label', text.textContent);
   }
 

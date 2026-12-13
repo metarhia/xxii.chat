@@ -17,17 +17,21 @@ const PERMS = [
   'write-personal',
 ];
 
-const replicaOf = () => {
+const replicaOf = (size = Infinity) => {
   const items = new Map();
   return {
     state: () => ({ state: 'ready' }),
     active: () => null,
     api: {
-      query: async ({ entity }) => ({
-        items: [...items]
+      query: async ({ entity, after = '0' }) => {
+        const start = Number(after);
+        const found = [...items]
           .filter(([id]) => id.startsWith(`${entity}:`))
-          .map(([id, value]) => ({ id, value })),
-      }),
+          .map(([id, value]) => ({ id, value }));
+        const end = start + size;
+        const next = end < found.length ? String(end) : null;
+        return { items: found.slice(start, end), next };
+      },
       mutate: async ({ target, fields }) => {
         items.set(target, { ...items.get(target), ...fields });
         return { state: 'committed' };
@@ -36,12 +40,12 @@ const replicaOf = () => {
   };
 };
 
-const setup = async () => {
+const setup = async (size) => {
   const lib = await build.load();
   const alice = await build.createUser(lib, 'dst');
   await alice.admit('b', PERMS);
   await alice.admit('c', PERMS);
-  const personal = replicaOf();
+  const personal = replicaOf(size);
   const changes = [];
   const serviceOf = async (label) => {
     const device = alice.devices[label];
@@ -90,6 +94,16 @@ test('a label is stored per device and never changes identity', async () => {
   await assert.rejects(api.rename({ deviceId: 'zz', name: 'Z' }), {
     code: 'device/id',
   });
+});
+
+test('labels are read from every page of the replica', async () => {
+  const { serviceOf, ids } = await setup(1);
+  const { api } = await serviceOf('a');
+  await api.rename({ deviceId: ids('b'), name: 'Kitchen' });
+  await api.rename({ deviceId: ids('c'), name: 'Office' });
+  const { labels } = await api.overview();
+  assert.equal(labels[ids('b')], 'Kitchen');
+  assert.equal(labels[ids('c')], 'Office');
 });
 
 test('the admin changes a preset and reductions rotate keys', async () => {

@@ -59,7 +59,12 @@ const createProtectedRelay = (connection) => {
     return result;
   };
 
+  const close = () => {
+    for (const listeners of Object.values(handlers)) listeners.clear();
+  };
+
   return {
+    close,
     available: () => connection()?.active === true,
     endpoint: () => connection()?.url ?? '',
     storageEnabled: async () => (await unit(connection())).storageEnabled(),

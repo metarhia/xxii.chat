@@ -29,80 +29,70 @@ const estimateOf = (found) => {
 const estimate = async (storage = globalThis.navigator?.storage) =>
   estimateOf(await readEstimate(storage));
 
-const fileBytes = async (entry, signal) => {
-  signal?.throwIfAborted();
-  if (entry.kind === 'file') {
-    try {
-      return (await entry.getFile()).size;
-    } catch (error) {
-      if (error.name === 'NotFoundError') return 0;
-      throw error;
-    }
-  }
-  let total = 0;
-  try {
-    for await (const child of entry.values()) {
-      total += await fileBytes(child, signal);
-    }
-  } catch (error) {
-    if (error.name !== 'NotFoundError') throw error;
-  }
-  return total;
+const AREA_GROUPS = {
+  binaries: 'blobs',
+  drafts: 'pending',
+  temporary: 'pending',
+  records: 'replica',
+  revisions: 'replica',
+  indexes: 'replica',
+  journals: 'replica',
+  metadata: 'replica',
+  audit: 'replica',
+  checkpoints: 'replica',
+  keys: 'account',
+  unrecognized: 'other',
 };
 
-const fileSizes = async (storage, signal) => {
-  const sizes = new Map();
-  const add = async (group, entry) => {
-    const size = await fileBytes(entry, signal);
-    if (size > 0) sizes.set(group, (sizes.get(group) ?? 0) + size);
-  };
-  const binaries = async (directory) => {
-    for await (const space of directory.values()) {
-      if (space.kind !== 'directory') continue;
-      const folders = new Map();
-      for await (const child of space.values()) folders.set(child.name, child);
-      const pending = new Set();
-      if (folders.has('pending')) {
-        for await (const receipt of folders.get('pending').values()) {
-          if (receipt.name.endsWith('.json')) {
-            pending.add(receipt.name.slice(0, -5));
-          }
-          await add('pending', receipt);
-        }
-      }
-      if (folders.has('bodies')) {
-        for await (const body of folders.get('bodies').values()) {
-          await add(pending.has(body.name) ? 'pending' : 'blobs', body);
-        }
-      }
-      for (const [name, folder] of folders) {
-        if (name !== 'bodies' && name !== 'pending') await add('blobs', folder);
-      }
-    }
-  };
-  const root = await storage.getDirectory();
-  for await (const entry of root.values()) {
-    signal?.throwIfAborted();
-    if (entry.name !== STORAGE_ROOT || entry.kind !== 'directory') {
-      await add('other', entry);
-      continue;
-    }
-    for await (const child of entry.values()) {
-      if (child.name === 'binaries') await binaries(child);
-      else await add(child.name === 'keys' ? 'account' : 'replica', child);
+const areaBytes = ({ observable, logical }) => observable ?? logical;
+
+const usageRows = ({ areas }) => {
+  const groups = new Map();
+  for (const [area, figures] of Object.entries(areas)) {
+    const key = AREA_GROUPS[area] ?? 'other';
+    const row = groups.get(key) ?? {
+      known: 0,
+      missing: 0,
+      bytes: 0,
+      estimated: false,
+    };
+    const bytes = areaBytes(figures);
+    if (bytes === null) row.missing++;
+    else row.known++;
+    row.bytes += bytes ?? 0;
+    row.estimated ||= figures.estimated;
+    groups.set(key, row);
+  }
+  const rows = [];
+  for (const [key, row] of groups) {
+    const label = FILE_GROUPS[key];
+    if (row.known === 0) {
+      rows.push({ key, label, bytes: null, estimated: false });
+    } else if (row.bytes > 0) {
+      const estimated = row.estimated || row.missing > 0;
+      rows.push({ key, label, bytes: row.bytes, estimated });
     }
   }
-  return Array.from(sizes, ([key, bytes]) => ({
-    key,
-    label: FILE_GROUPS[key],
-    bytes,
-  }));
+  return rows;
 };
 
 const storageDetails = async (storage, signal) => {
-  const rows = await fileSizes(storage, signal).catch(() => null);
+  if (typeof storage?.usage !== 'function') return null;
+  const usage = await storage.usage({ signal }).catch(() => null);
   signal?.throwIfAborted();
-  return rows?.sort((a, b) => b.bytes - a.bytes) ?? null;
+  if (!usage) return null;
+  return usageRows(usage).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
+};
+
+const usageSize = ({ bytes, estimated }) => {
+  if (bytes === null) return 'Unavailable';
+  return estimated ? `about ${sizeText(bytes)}` : sizeText(bytes);
+};
+
+const usageTotal = (rows) => {
+  const bytes = rows.reduce((total, row) => total + (row.bytes ?? 0), 0);
+  const estimated = rows.some((row) => row.bytes === null || row.estimated);
+  return { bytes, estimated };
 };
 
 const usageText = ({ total, quota }) => {
@@ -111,4 +101,12 @@ const usageText = ({ total, quota }) => {
   return `${used} · ${sizeText(quota - total)} available of ${sizeText(quota)}`;
 };
 
-export { STORAGE_NAME, STORAGE_ROOT, estimate, usageText, storageDetails };
+export {
+  STORAGE_NAME,
+  STORAGE_ROOT,
+  estimate,
+  usageText,
+  usageSize,
+  usageTotal,
+  storageDetails,
+};

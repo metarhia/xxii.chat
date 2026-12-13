@@ -39,68 +39,118 @@ test('estimate is feature detected and survives failures', async () => {
   assert.deepEqual(await estimate(odd), { usage: 0, quota: 7 });
 });
 
-const file = (name, size) => ({
-  name,
-  kind: 'file',
-  getFile: async () => ({ size }),
+const area = (observable, options = {}) => ({
+  medium: 'files',
+  files: 1,
+  logical: observable,
+  observable,
+  allocated: null,
+  estimated: false,
+  ...options,
 });
 
-const dir = (name, entries) => ({
-  name,
-  kind: 'directory',
-  async *values() {
-    yield* entries;
-  },
-});
+const usageOf = (areas) => {
+  const empty = Object.fromEntries(
+    [
+      'records',
+      'revisions',
+      'binaries',
+      'drafts',
+      'audit',
+      'checkpoints',
+      'indexes',
+      'keys',
+      'journals',
+      'metadata',
+      'temporary',
+    ].map((name) => [name, area(0)]),
+  );
+  const unrecognized = { ...area(0), paths: [] };
+  return { root: 'xxii', areas: { ...empty, unrecognized, ...areas } };
+};
 
-test('storage details use file sizes instead of the estimate', async () => {
+test('storage details group the library usage areas', async () => {
   const { storageDetails } = await usage;
-  const moved = {
-    kind: 'file',
-    getFile: async () => {
-      throw new DOMException('File was moved', 'NotFoundError');
+  const report = usageOf({
+    binaries: area(200),
+    drafts: area(98),
+    temporary: area(2),
+    records: area(20),
+    indexes: area(null, { medium: 'indexeddb', logical: 5, estimated: true }),
+    keys: area(8),
+    unrecognized: { ...area(1), paths: ['stray'] },
+  });
+  let seen = null;
+  const storage = {
+    usage: async (options) => {
+      seen = options;
+      return report;
     },
   };
-  const { STORAGE_ROOT } = await usage;
-  const root = dir('', [
-    dir(STORAGE_ROOT, [
-      dir('binaries', [
-        dir('scope', [
-          dir('bodies', [
-            dir('done', [file('part', 200), moved]),
-            dir('draft', [file('part', 98)]),
-          ]),
-          dir('pending', [file('draft.json', 2)]),
-        ]),
-      ]),
-      dir('keys', [file('device.json', 8)]),
-      dir('records', [file('message', 20)]),
-    ]),
-    file('unknown', 1),
+  const signal = AbortSignal.timeout(1000);
+  assert.deepEqual(await storageDetails(storage, signal), [
+    {
+      key: 'blobs',
+      label: 'Saved files and media',
+      bytes: 200,
+      estimated: false,
+    },
+    { key: 'pending', label: 'Temporary files', bytes: 100, estimated: false },
+    {
+      key: 'replica',
+      label: 'Local messages and records',
+      bytes: 25,
+      estimated: true,
+    },
+    {
+      key: 'account',
+      label: 'Account and device data',
+      bytes: 8,
+      estimated: false,
+    },
+    { key: 'other', label: 'Other local files', bytes: 1, estimated: false },
   ]);
-  const storage = {
-    getDirectory: async () => root,
-    estimate: async () => ({
-      usage: 3.8 * 1024 ** 3,
-      usageDetails: { fileSystem: 331, caches: 160, indexedDB: 7 },
-    }),
-  };
-  assert.deepEqual(await storageDetails(storage), [
-    { key: 'blobs', label: 'Saved files and media', bytes: 200 },
-    { key: 'pending', label: 'Temporary files', bytes: 100 },
-    { key: 'replica', label: 'Local messages and records', bytes: 20 },
-    { key: 'account', label: 'Account and device data', bytes: 8 },
-    { key: 'other', label: 'Other local files', bytes: 1 },
-  ]);
+  assert.equal(seen.signal, signal);
 });
 
-test('storage details require access to the local file system', async () => {
+test('storage details show unavailable and estimated figures', async () => {
+  const { storageDetails, usageSize, usageTotal } = await usage;
+  const missing = area(null, { logical: null });
+  const report = usageOf({
+    keys: missing,
+    records: area(10),
+    indexes: missing,
+  });
+  const rows = await storageDetails({ usage: async () => report });
+  assert.deepEqual(rows, [
+    {
+      key: 'replica',
+      label: 'Local messages and records',
+      bytes: 10,
+      estimated: true,
+    },
+    {
+      key: 'account',
+      label: 'Account and device data',
+      bytes: null,
+      estimated: false,
+    },
+  ]);
+  assert.deepEqual(rows.map(usageSize), ['about 10 B', 'Unavailable']);
+  assert.deepEqual(usageTotal(rows), { bytes: 10, estimated: true });
+  assert.equal(usageSize({ bytes: 2048, estimated: false }), '2 KB');
+});
+
+test('storage details require the library usage report', async () => {
   const { storageDetails } = await usage;
+  assert.equal(await storageDetails(null), null);
   assert.equal(await storageDetails({}), null);
-  const storage = { estimate: async () => ({ usage: 300 }) };
-  assert.equal(await storageDetails(storage), null);
-  storage.getDirectory = async () => dir('', []);
-  assert.deepEqual(await storageDetails(storage), []);
+  const failing = { usage: async () => Promise.reject(new Error('no')) };
+  assert.equal(await storageDetails(failing), null);
+  assert.deepEqual(
+    await storageDetails({ usage: async () => usageOf({}) }),
+    [],
+  );
 });
 
 test('reset removes only settings keys', async () => {

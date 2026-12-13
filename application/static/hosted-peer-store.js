@@ -338,7 +338,11 @@ const createHostedPeerStore = ({
           },
           signal: options.signal,
           destination: (remote) => {
-            if (remote.digest !== file.checksum || remote.size !== file.size) {
+            if (
+              remote.hash !== 'sha256' ||
+              remote.digest !== file.checksum ||
+              remote.size !== file.size
+            ) {
               throw new Error('Different hosted attachment returned by peer');
             }
             return options.destination;
@@ -396,7 +400,7 @@ const createHostedPeerStore = ({
         input.cursor === link.token && link.version === policy.version;
       const cursor = resume ? link.cursor : null;
       const { signal, grant, userId } = policy;
-      const rules = hostedRules(grant.send, ['read', 'sync'], {
+      const rules = hostedRules(grant.send, ['read'], {
         userId,
         channels: false,
       });
@@ -426,7 +430,7 @@ const createHostedPeerStore = ({
       const policy = await approval(input, link);
       if (!policy) return false;
       const { signal, grant } = policy;
-      const rules = hostedRules(grant.receive, ['write', 'delete', 'sync'], {
+      const rules = hostedRules(grant.receive, ['write', 'delete'], {
         userId: grant.userId,
         channels: false,
       });
@@ -449,7 +453,12 @@ const createHostedPeerStore = ({
     fetchTransfer,
     cancelTransfer,
   });
-  return { setReachable };
+  const close = () => {
+    leader = null;
+    for (const link of [...devices.values()]) retire(link);
+  };
+
+  return { setReachable, close };
 };
 
 export { createHostedPeerStore };

@@ -1,9 +1,11 @@
 'use strict';
 
-const { open, createMemoryFiles } = require('globalstorage');
 const { createLocks } = require('../fakes.js');
 
+const library = () => import('../../application/static/globalstorage.js');
+
 const productStorage = async (options = {}) => {
+  const { open } = await library();
   const { productSchema } =
     await import('../../application/static/storage-schema.js');
   const storage = await open({
@@ -20,6 +22,7 @@ const productStorage = async (options = {}) => {
 };
 
 const identityEnvironment = async (options = {}) => {
+  const { createMemoryFiles } = await library();
   const files = options.files ?? createMemoryFiles();
   const storage = await productStorage({ files });
   const locks = createLocks();

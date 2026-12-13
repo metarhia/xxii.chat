@@ -3,8 +3,11 @@ async () => {
   if (!storage) return;
   try {
     await parent?.close();
-    service.close();
   } finally {
-    await storage.close();
+    try {
+      await service.close({ grace: config.services.grace });
+    } finally {
+      await storage.close();
+    }
   }
 };

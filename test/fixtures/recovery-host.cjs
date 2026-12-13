@@ -16,8 +16,8 @@ process.once('message', async ({ path, secret, privateKey, mode }) => {
   let storage = await open({ path, ...options });
   const signingKey = await importKey(privateKey, 'sign', 'private');
   const rights = [
-    { read: true, write: true, delete: true, scope: 'room', sync: true },
-    { entity: 'anchor', scope: 'audit', sync: true, read: true },
+    { read: true, write: true, delete: true, scope: 'room' },
+    { entity: 'anchor', scope: 'audit', read: true },
   ];
   const permissions = new Permissions();
   const silent = () => {};
@@ -52,13 +52,19 @@ process.once('message', async ({ path, secret, privateKey, mode }) => {
       return { token, signature, replica };
     },
   });
-  let service = registerStorage(server, storage, { permissions });
+  const methods = {
+    release: 'public',
+    boundary: 'public',
+    exportPage: 'public',
+    importPage: 'public',
+  };
+  let service = registerStorage(server, storage, { permissions, methods });
   process.on('message', async (command) => {
     service.close();
     if (command.path) {
       await storage.close();
       storage = await open({ path: command.path, ...options });
-      service = registerStorage(server, storage, { permissions });
+      service = registerStorage(server, storage, { permissions, methods });
       process.send('ready');
       return;
     }

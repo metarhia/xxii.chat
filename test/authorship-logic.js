@@ -392,7 +392,7 @@ test('hosted sync grants bind owners, authors, and hosts', async () => {
   const scope = 'hosted:chat:general';
   const userId = 'a'.repeat(64);
   const other = 'b'.repeat(64);
-  const rules = hostedRules([scope], ['write', 'delete', 'sync'], { userId });
+  const rules = hostedRules([scope], ['write', 'delete'], { userId });
   const permissions = Permissions.local(rules);
   const chat = {
     scope,
@@ -426,7 +426,7 @@ test('hosted sync grants bind owners, authors, and hosts', async () => {
   const misplaced = { ...message, data: { ...message.data, chat: 'other' } };
   assert.equal(allows('write', misplaced), false);
 
-  const peerRules = hostedRules([scope], ['read', 'sync'], {
+  const peerRules = hostedRules([scope], ['read'], {
     userId,
     channels: false,
   });

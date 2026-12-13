@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
+const { materialize } = require('globalstorage');
 const harness = require('./harness.js');
 const kit = require('./fixtures/multi-device/pairing-kit.js');
 
@@ -138,7 +139,7 @@ test(
         if (!file.startsWith(records)) continue;
         const record = JSON.parse(text);
         if (record.meta.entity !== 'opaque-operation') continue;
-        const sealed = record.state.fields.text.$lww.value;
+        const sealed = materialize(record.state.fields).text;
         stored.add(readOperation(sealed).header.opId);
       }
       assert.equal(written.size, 2);
@@ -149,12 +150,13 @@ test(
       const plain = await admin.run(`const root = await
         navigator.storage.getDirectory();
         const { STORAGE_ROOT } = await import('/storage-usage.js');
+        const { materialize } = await import('/globalstorage.js');
         const storage = await root.getDirectoryHandle(STORAGE_ROOT);
         const records = await storage.getDirectoryHandle('records');
         for await (const shard of records.values()) {
           for await (const handle of shard.values()) {
             const row = JSON.parse(await (await handle.getFile()).text());
-            const text = row.state.fields?.text?.$lww?.value;
+            const text = materialize(row.state.fields)?.text;
             if (row.meta.entity === 'saved-messages' &&
                 text === ${JSON.stringify(SECRET)}) return true;
           }

@@ -1,5 +1,5 @@
 import { MetacomProxy } from './metacom.js';
-import { open } from './globalstorage.js';
+import { installStorageOwner, open } from './globalstorage.js';
 import { bodyKeyOf } from './binary-io.js';
 import { productSchema, productRecord } from './storage-schema.js';
 import { createHostedRecords } from './hosted-records.js';
@@ -51,8 +51,10 @@ import { parseScope, personalScope } from './scopes.js';
 import { exportMembership, recoverAccount } from './account-recovery.js';
 
 import { STORAGE_NAME, storageDetails } from './storage-usage.js';
-
-let protectedFiles = null;
+import { composeServices, createOwnerLifecycle } from './owner-lifecycle.js';
+import { unsupportedStorage } from './owner-lifecycle.js';
+import { runStorageCommand } from './storage-commands.js';
+import { forEachPage } from './query-pages.js';
 
 const report = (error) => {
   console.log('Service Worker:', error.message);
@@ -68,6 +70,7 @@ class FileUploader {
   #sync = null;
   #stored = new Map();
   #task = null;
+  #stopped = false;
 
   constructor(hosted, attachments, uplink, sync, server) {
     this.#hosted = hosted;
@@ -79,7 +82,11 @@ class FileUploader {
   }
 
   schedule() {
-    this.#task.schedule();
+    if (!this.#stopped) this.#task.schedule();
+  }
+
+  stop() {
+    this.#stopped = true;
   }
 
   forget() {
@@ -109,7 +116,9 @@ class FileUploader {
         .map(({ id, scope, value }) => ({ ...value, id, scope, entity }))
         .filter((file) => file.checksum);
       for (const file of known) {
-        if (server !== this.#server() || !server.active) return;
+        if (this.#stopped || server !== this.#server() || !server.active) {
+          return;
+        }
         const dest = await this.#attachments.hostedReference(file, file.scope);
         if (!dest) continue;
         const key = `${dest.namespace}/${file.id}`;
@@ -124,26 +133,38 @@ class FileUploader {
   }
 }
 
-let runtime;
-const ready = () =>
-  (runtime ??= initialize().catch((error) => {
-    runtime = undefined;
-    throw error;
-  }));
+const lifecycle = createOwnerLifecycle({
+  install: (openOwner) =>
+    installStorageOwner(
+      STORAGE_NAME,
+      openOwner,
+      (runtime, ...args) => runStorageCommand(runtime.services(), ...args),
+      { target: 'service-worker' },
+    ),
+  open: ({ files }) => initialize(files),
+  resume: (services) => services.resume(),
+  report,
+});
+const ready = () => lifecycle.ready();
+const storageState = unsupportedStorage();
 
 const proxy = new MetacomProxy({
   restore: async (server) => (await ready()).restoreUpstream(server),
   ready: async () => {
-    const services = await ready();
-    services.start().catch(report);
+    const runtime = await storageState.guard(ready);
+    runtime?.start().catch(report);
   },
   localStreams: true,
   localIntrospection: true,
 });
+storageState.attach(proxy);
 
-async function initialize() {
+lifecycle.start();
+
+async function initialize(files) {
   const storage = await open({
     path: STORAGE_NAME,
+    files,
     schema: productSchema,
     binary: { encryption: bodyKeyOf },
   });
@@ -160,9 +181,15 @@ async function initialize() {
   }
 }
 
-async function compose(storage) {
+async function compose(owned) {
+  const { storage, host, transfer, removers, stops, lifetime } = owned;
+  const register = (unit, methods) => host.register(unit, methods);
+  const listen = (name, listener) => {
+    proxy.on(name, listener);
+    removers.push(() => proxy.off(name, listener));
+  };
+  let protectedFiles = null;
   const identity = createIdentityService({ storage });
-  const transfer = createPeerTransfer(storage, proxy);
   const currentNode = {
     endpoint: self.location.origin,
     desired: self.location.origin,
@@ -178,6 +205,11 @@ async function compose(storage) {
 
   currentNode.auth = bootstrap;
   const afterLogin = { run: () => {} };
+  stops.push(() => {
+    afterLogin.run = () => {};
+    currentNode.auth.disconnect();
+    bootstrap.disconnect();
+  });
   const restoreUpstream = async (metacom) => {
     if (
       currentNode.auth !== bootstrap ||
@@ -195,9 +227,10 @@ async function compose(storage) {
   let accountLifetime = new AbortController();
   const account = () => identity.api.identity();
   account.signal = () => accountLifetime.signal;
+  stops.push(() => accountLifetime.abort());
   const localPreferences = createLocalPreferences({
     storage,
-    proxy,
+    proxy: host,
     account,
     report,
   });
@@ -227,22 +260,31 @@ async function compose(storage) {
   }
   const videoStore = createVideoStore({
     storage,
-    proxy,
+    proxy: host,
     account,
     report,
     transfer,
   });
+  stops.push(videoStore.close);
   const recordingStore = createRecordingStore({
     storage,
-    proxy,
+    proxy: host,
     account,
     report,
   });
-  const studioStore = createStudioStore({ storage, proxy, account, report });
+  stops.push(recordingStore.close);
+  const studioStore = createStudioStore({
+    storage,
+    proxy: host,
+    account,
+    report,
+  });
+  stops.push(studioStore.close);
   const connection = () => {
     const { endpoint, desired, auth } = currentNode;
     const session = auth.state();
     if (
+      lifetime.signal.aborted ||
       endpoint !== desired ||
       !proxy.server?.active ||
       session.state !== 'authenticated'
@@ -259,6 +301,7 @@ async function compose(storage) {
   const protectedRelay = createProtectedRelay(
     () => connection()?.client ?? null,
   );
+  stops.push(protectedRelay.close);
   const hostedCallbacks = {
     beforeDeselect: () => Promise.resolve(false),
     onChange: () => {},
@@ -279,7 +322,7 @@ async function compose(storage) {
   };
   const hosting = createHosting({
     storage,
-    proxy,
+    proxy: host,
     account,
     connection,
     prepare: prepareConnection,
@@ -289,6 +332,7 @@ async function compose(storage) {
     onChange: () => hostedCallbacks.onChange(),
     report,
   });
+  stops.push(hosting.close);
   const hosted = createHostedRecords({
     storage,
     lease: hosting.lease,
@@ -385,7 +429,7 @@ async function compose(storage) {
   };
   const attachments = createLocalAttachments({
     storage,
-    proxy,
+    proxy: host,
     account,
     report,
     fetchRemote: async (file, options) => {
@@ -409,13 +453,14 @@ async function compose(storage) {
   });
   const hostedPeers = createHostedPeerStore({
     storage,
-    proxy,
+    proxy: host,
     connection,
     access: hosted.access,
     lease: hosting.lease,
     attachments: () => attachments,
     transfer,
   });
+  stops.push(hostedPeers.close);
   const uploader = new FileUploader(
     hosted,
     attachments,
@@ -423,6 +468,7 @@ async function compose(storage) {
     uplink,
     () => proxy.server,
   );
+  stops.push(() => uploader.stop());
   hostedCallbacks.beforeDeselect = synchronize;
   hostedCallbacks.onChange = () => {
     proxy.broadcast('chat/view', { reload: true });
@@ -432,7 +478,7 @@ async function compose(storage) {
   };
   const selectUpstream = createSelectedUpstream({
     storage,
-    proxy,
+    proxy: host,
     identity,
     report,
     onAuthenticated: (client, auth, session) => {
@@ -452,6 +498,7 @@ async function compose(storage) {
       }
     },
     install: async ({ client, auth, endpoint }) => {
+      lifetime.signal.throwIfAborted();
       await retire();
       hosting.invalidate();
       currentNode.endpoint = currentNode.desired = endpoint;
@@ -508,14 +555,14 @@ async function compose(storage) {
       uploader.schedule();
     }
   });
-  proxy.on('upstream', async ({ server, connected }) => {
+  listen('upstream', async ({ server, connected }) => {
     if (server !== proxy.server || connected) return;
     currentNode.auth.disconnect();
     await retire();
     hosting.invalidate();
   });
 
-  proxy.on('error', (error) => {
+  listen('error', (error) => {
     console.log('Service Worker: metacom error:', error.message);
   });
 
@@ -541,22 +588,16 @@ async function compose(storage) {
     };
     const hostedEntities = Object.keys(productSchema.entities).filter(
       (name) =>
-        productSchema.entities[name].sync === 'sync' &&
+        productSchema.entities[name].sync === 'snapshot' &&
         productSchema.entities[name].strategy === 'mutable',
     );
     const permit = (meta, data) =>
       scopes.has(meta.scope) &&
       hosted.visible(productRecord({ ...meta, data }));
     for (const entity of hostedEntities) {
-      let after;
-      for (;;) {
-        signal.throwIfAborted();
-        const { items: records } = await storage.query(
-          { entity, after, limit: 32 },
-          { permit },
-        );
-        if (!records.length) break;
-        after = records.at(-1).id;
+      const query = { entity, limit: 32 };
+      await forEachPage(storage, query, { permit, signal }, async (records) => {
+        if (!records.length) return;
         await check();
         const checksums = [];
         for (const record of records) {
@@ -576,14 +617,17 @@ async function compose(storage) {
           }
         }
         await attachments.clear(checksums, owner);
-      }
+      });
     }
     proxy.broadcast('chat/view', { reset: true });
     await synchronize();
   };
 
-  const scans = new WeakMap();
-  proxy.register('chat', {
+  const scans = new Map();
+  stops.push(() => {
+    for (const { controller } of scans.values()) controller.abort();
+  });
+  register('chat', {
     storageDetails: async ({ id, cancel }, { client }) => {
       const previous = scans.get(client);
       if (cancel) {
@@ -596,7 +640,7 @@ async function compose(storage) {
       scans.set(client, { id, controller });
       client.on('close', stop);
       try {
-        return await storageDetails(navigator.storage, controller.signal);
+        return await storageDetails(storage, controller.signal);
       } finally {
         client.off('close', stop);
         if (scans.get(client)?.controller === controller) scans.delete(client);
@@ -667,7 +711,8 @@ async function compose(storage) {
       },
       report,
     });
-    proxy.register('direct', service.api);
+    register('direct', service.api);
+    stops.push(service.stop);
     service.setReachable = (list) => {
       reachable = new Set(list);
     };
@@ -731,8 +776,9 @@ async function compose(storage) {
       restoreHosting().catch(report);
       resumeMerge();
     };
-    proxy.register('personal', service.api);
-    proxy.register('peersync', {
+    register('personal', service.api);
+    stops.push(service.stop);
+    register('peersync', {
       devices: async ({ devices = [], others = [] } = {}, context) => {
         const list = devices.filter(isDeviceId).slice(0, MAX_REACHABLE);
         const more = others.filter(isDeviceId).slice(0, MAX_REACHABLE);
@@ -805,8 +851,9 @@ async function compose(storage) {
       const active = personal.active();
       return active?.store.scope === scope && !active.paused ? service : null;
     };
+    stops.push(() => mesh?.close());
     mesh = createFileLinks({
-      proxy,
+      proxy: host,
       report,
       storage,
       transfer,
@@ -934,7 +981,7 @@ async function compose(storage) {
       return found;
     };
     const sync = () => recordings.publish().catch(report);
-    proxy.register('protectedfiles', {
+    register('protectedfiles', {
       state: async ({ conversation } = {}) => needFiles(conversation).state(),
       list: async ({ conversation, ...args } = {}) =>
         needFiles(conversation).list(args),
@@ -1007,6 +1054,7 @@ async function compose(storage) {
       onAdmitted: onChanged,
       onEnrolled,
     });
+    stops.push(pairing.stop);
     const admin = createDeviceAdmin({
       identity,
       targets: async ({ revoking } = {}) => {
@@ -1026,7 +1074,7 @@ async function compose(storage) {
       settings.api.retire().catch(report);
       return done;
     };
-    proxy.register('link', { ...pairing.api, revoke, compact: admin.compact });
+    register('link', { ...pairing.api, revoke, compact: admin.compact });
     return pairing;
   };
 
@@ -1036,7 +1084,7 @@ async function compose(storage) {
       identity,
       peers,
     });
-    proxy.register('authorship', service.api);
+    register('authorship', service.api);
   };
 
   let personal = null;
@@ -1086,13 +1134,14 @@ async function compose(storage) {
     return null;
   };
   const knownSignaling = createKnownSignaling({
-    proxy,
+    proxy: host,
     identity,
     authorize: authorizeSignal,
     prepare: direct.present,
     node: () => currentNode.endpoint,
     report,
   });
+  stops.push(knownSignaling.stop);
 
   const accountChanged = (reason) => {
     accountLifetime.abort();
@@ -1133,7 +1182,7 @@ async function compose(storage) {
     report,
     onChanged: membershipChanged,
   });
-  proxy.register('devices', {
+  register('devices', {
     ...settings.api,
     recoveryExport: () => exportMembership(identity),
     recoveryRestore: async (args) => {
@@ -1142,7 +1191,7 @@ async function compose(storage) {
       return done;
     },
   });
-  proxy.register('identity', {
+  register('identity', {
     ...identity.api,
 
     upstream: async () => currentNode.auth.state(),
@@ -1197,6 +1246,8 @@ async function compose(storage) {
     return new Response('Not found', { status: 404 });
   };
   return {
+    storage,
+    recordings: recordingStore,
     start,
     restoreUpstream,
     serve,

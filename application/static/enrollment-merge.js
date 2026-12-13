@@ -190,8 +190,8 @@ const createEnrollmentMerge = ({ storage, identity, personal }) => {
   const save = async (record, revision) => {
     const target = idOf(record.id);
     const scope = localScope(record.from);
-    const id = await productId(ENTITY, scope, target);
-    const data = productData(target, record);
+    const id = productId(ENTITY, scope, target);
+    const data = productData(ENTITY, target, record);
     const options = { entity: ENTITY, scope, sync: 'local', revision };
     await storage.keys.loadOrCreate('xxii-enrollment', 'data');
     const saved =

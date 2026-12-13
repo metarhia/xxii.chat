@@ -1,5 +1,5 @@
 async () => {
-  if (!config.server.api.ports.includes(application.server.port)) return;
+  if (!application.worker.owner) return;
   const { open, Permissions, registerStorage } = npm.globalstorage;
   const root = process.cwd();
   const { productSchema, productId, productRecord } =
@@ -29,6 +29,15 @@ async () => {
     audit: domain['node-peer'].usesCheckpoints(),
     cacheEntries: Number(process.env.XXII_STORAGE_CACHE ?? 64),
     ...limits,
+  }).catch((error) => {
+    const unsupported =
+      error.code === 'ECORRUPT' &&
+      error.message === 'Unsupported storage metadata';
+    if (unsupported) {
+      const text = 'uses an unsupported format; remove it to start fresh';
+      console.error(`Storage at ${path} ${text}`, error);
+    }
+    throw error;
   });
   const database = db.globalstorage;
   const permissions = new Permissions();
@@ -45,17 +54,26 @@ async () => {
       hostedSync,
       binaryIO,
     });
-    const host = {
-      register(unit, routes) {
-        database.routes = routes;
-      },
-    };
     const publishBinary = (reference, context, read) =>
       domain.files.publishBinary(reference, context, read);
     const resolveCheckpointKey = (commitment, context) =>
       domain['node-peer'].checkpointIssuer(context.client, commitment);
-    service = registerStorage(host, storage, {
+    const methods = {
+      release: 'public',
+      manifest: 'public',
+      prepare: 'public',
+      readRanges: 'public',
+      writeRanges: 'public',
+      finish: 'public',
+      boundary: 'public',
+      confirmed: 'public',
+      exportPage: 'public',
+      importPage: 'public',
+      anchor: 'public',
+    };
+    service = registerStorage(application, storage, {
       permissions,
+      methods,
       publishBinary,
       resolveCheckpointKey,
     });
@@ -85,7 +103,7 @@ async () => {
       console.error(error),
     );
   } catch (error) {
-    service?.close();
+    await service?.close();
     await storage.close();
     throw error;
   }

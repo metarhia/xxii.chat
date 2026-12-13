@@ -272,6 +272,31 @@ test('a QR invitation links a second device and enrolls it', async () => {
   assert.ok(!evidence.includes('#pair='));
 });
 
+test('a stopped pairing service clears its expiry timer', async (t) => {
+  const lib = await load();
+  const a = await install(lib, createHub(), 'Laptop');
+  const { setInterval: start, clearInterval: clear } = globalThis;
+  const timers = new Set();
+  globalThis.setInterval = (...args) => {
+    const timer = start(...args);
+    timers.add(timer);
+    return timer;
+  };
+  globalThis.clearInterval = (timer) => {
+    timers.delete(timer);
+    clear(timer);
+  };
+  t.after(() => {
+    globalThis.setInterval = start;
+    globalThis.clearInterval = clear;
+    for (const timer of timers) clear(timer);
+  });
+  await a.service.api.invite({ method: 'qr' });
+  assert.equal(timers.size, 1);
+  a.service.stop();
+  assert.equal(timers.size, 0);
+});
+
 test('a restarted joiner keeps the new user and the old data', async () => {
   const lib = await load();
   const hub = createHub();

@@ -1,4 +1,4 @@
-import { sha256Hex } from './hash.js';
+import { compoundId } from './globalstorage.js';
 
 const HOSTED = [
   'author',
@@ -67,16 +67,23 @@ const LOCAL = [
 ];
 const IMMUTABLE = ['attachment-bytes', 'opaque-blob', 'opaque-envelope'];
 
+const KEEPS = new Set([
+  ...HOSTED,
+  'local-preference',
+  'local-private-preference',
+]);
+
+const keepsExternalId = (entity) => KEEPS.has(entity);
+
 const productEntity = (name, strategy, sync) => {
-  const fields = { externalId: 'string' };
-  const indexes = [{ fields: ['externalId'], unique: true }];
+  const keeps = keepsExternalId(name);
+  const fields = keeps ? { externalId: 'string' } : {};
+  const indexes = keeps ? ['externalId'] : [];
   if (name === 'message' || name === 'post') {
     fields.content = { type: 'string', text: true };
   }
   if (name === 'file' || name === 'profile-photo') indexes.push('checksum');
-  if (name === 'hosted-access') {
-    indexes.push({ fields: ['allowed', 'externalId'] });
-  }
+  if (name === 'hosted-access') indexes.push('allowed');
   if (name === 'recording-publication') indexes.push('fileId');
   let encrypt = '';
   if (name === 'local-private-preference') encrypt = 'xxii-preferences';
@@ -89,11 +96,11 @@ const productEntity = (name, strategy, sync) => {
 
 const productSchema = {
   entities: Object.fromEntries([
-    ...HOSTED.map((name) => [name, productEntity(name, 'mutable', 'sync')]),
+    ...HOSTED.map((name) => [name, productEntity(name, 'mutable', 'snapshot')]),
     ...LOCAL.map((name) => [name, productEntity(name, 'mutable', 'local')]),
     ...IMMUTABLE.map((name) => [
       name,
-      productEntity(name, 'immutable', 'sync'),
+      productEntity(name, 'immutable', 'snapshot'),
     ]),
     ['opaque-operation', productEntity('opaque-operation', 'mutable', 'local')],
     [
@@ -111,82 +118,113 @@ const productSchema = {
   ]),
 };
 
-const productEncoder = new TextEncoder();
-
-const productId = async (entity, scope, externalId) => {
+const productId = (entity, scope, externalId) => {
   const tuple = [entity, scope, externalId];
   if (!tuple.every((value) => typeof value === 'string' && value.length > 0)) {
     throw new TypeError('Invalid product record identity');
   }
-  const value = productEncoder.encode(
-    `xxii:storage:1\n${JSON.stringify(tuple)}`,
-  );
-  const hex = await sha256Hex(value);
-  const variant = ((parseInt(hex[16], 16) & 3) | 8).toString(16);
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    `8${hex.slice(13, 16)}`,
-    variant + hex.slice(17, 20),
-    hex.slice(20, 32),
-  ].join('-');
+  return compoundId(entity, scope, externalId);
 };
 
-const productData = (externalId, data) => ({ ...data, externalId });
+const productData = (entity, externalId, data) =>
+  keepsExternalId(entity) ? { ...data, externalId } : { ...data };
+
+const partsOf = (id) => {
+  try {
+    const parts = JSON.parse(id);
+    return Array.isArray(parts) ? parts : null;
+  } catch {
+    return null;
+  }
+};
+
+const externalIdOf = ({ id, entity, scope }) => {
+  const parts = partsOf(id);
+  if (parts?.length !== 3) return null;
+  try {
+    return productId(entity, scope, parts[2]) === id ? parts[2] : null;
+  } catch {
+    return null;
+  }
+};
 
 const productRecord = (item) => {
-  if (!item || typeof item.data?.externalId !== 'string') return null;
+  if (!item || typeof item.id !== 'string') return null;
+  if (typeof item.data !== 'object' || item.data === null) return null;
+  const id = externalIdOf(item);
+  if (id === null) return null;
   const { id: recordId, entity, scope, revision } = item;
-  const { externalId: id, ...data } = item.data;
+  if (!keepsExternalId(entity)) {
+    return { id, recordId, entity, scope, revision, data: item.data };
+  }
+  const { externalId, ...data } = item.data;
+  if (externalId !== id) return null;
   return { id, recordId, entity, scope, revision, data };
 };
 
 const PRODUCT_LOOKUP_LIMIT = 64;
 
-const findProductRecord = async (storage, externalId, options = {}) => {
-  const { entity, scope, permit } = options;
-  if (entity && scope) {
-    const id = await productId(entity, scope, externalId);
+const AMBIGUOUS = 'Ambiguous or incomplete product record lookup';
+
+const isPermitted = async (record, permit) => {
+  if (!record) return false;
+  if (!permit) return true;
+  const allowed = await permit(record);
+  return allowed === true;
+};
+
+const readProductRecord = async (storage, externalId, options, entities) => {
+  const { scope, permit } = options;
+  let found = null;
+  for (const name of entities) {
+    const id = productId(name, scope, externalId);
     const record = productRecord(await storage.readRecord(id));
-    if (
-      record?.id !== externalId ||
-      record.entity !== entity ||
-      record.scope !== scope
-    ) {
-      return null;
-    }
-    if (permit) {
-      const allowed = await permit(record);
-      if (!allowed) return null;
-    }
-    return record;
+    const permitted = await isPermitted(record, permit);
+    if (!permitted) continue;
+    if (found) throw new Error(AMBIGUOUS);
+    found = record;
   }
-  const definitions = storage.schema?.entities ?? productSchema.entities;
-  const names = options.entities ?? Object.keys(definitions);
-  const entities = entity ? [entity] : names;
+  return found;
+};
+
+const queryProductRecord = async (storage, externalId, options, entities) => {
+  const { permit } = options;
+  if (!entities.every(keepsExternalId)) {
+    throw new TypeError('Product lookup requires the entity and scope');
+  }
   const limit = permit ? PRODUCT_LOOKUP_LIMIT : 2;
   let found = null;
   for (const name of entities) {
-    const query = { entity: name, scope, where: { externalId }, limit };
-    const { items, total, truncated } = await storage.query(query);
-    if (truncated || (items.length === limit && total !== items.length)) {
-      throw new Error('Ambiguous or incomplete product record lookup');
-    }
+    const where = { externalId };
+    const query = { entity: name, where, limit: limit + 1 };
+    const { items, truncated } = await storage.query(query);
+    if (truncated || items.length > limit) throw new Error(AMBIGUOUS);
     for (const item of items) {
       const record = productRecord(item);
-      if (!record) continue;
-      const permitted = permit ? await permit(record) : true;
+      const permitted = await isPermitted(record, permit);
       if (!permitted) continue;
-      if (found) {
-        throw new Error('Ambiguous or incomplete product record lookup');
-      }
+      if (found) throw new Error(AMBIGUOUS);
       found = record;
     }
   }
   return found;
 };
 
+const findProductRecord = (storage, externalId, options = {}) => {
+  const { entity, scope } = options;
+  const definitions = storage.schema?.entities ?? productSchema.entities;
+  const names = Object.keys(definitions);
+  if (scope) {
+    const entities = entity ? [entity] : Array.from(options.entities ?? names);
+    return readProductRecord(storage, externalId, options, entities);
+  }
+  const known = names.filter(keepsExternalId);
+  const entities = entity ? [entity] : Array.from(options.entities ?? known);
+  return queryProductRecord(storage, externalId, options, entities);
+};
+
 export {
+  keepsExternalId,
   productSchema,
   productId,
   productData,

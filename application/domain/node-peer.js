@@ -703,7 +703,7 @@ const sameScopes = (left, right) =>
           storage.sync.state.status !== 'active'
         ) {
           await retiring;
-          const rules = hostedRules(selected, ['write', 'delete', 'sync']);
+          const rules = hostedRules(selected, ['write', 'delete']);
           const permissionSignal = AbortSignal.any([
             signal,
             service.active.permissionControl.signal,
@@ -722,7 +722,6 @@ const sameScopes = (left, right) =>
               entity: 'anchor',
               scope: 'audit',
               read: true,
-              sync: true,
             });
           }
           const access = Permissions.local(rules, options);

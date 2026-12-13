@@ -39,7 +39,7 @@ test('keys persist before use and survive a restart', async () => {
   assert.equal((await open()).size(), 2);
   assert.ok(second.epoch > first.epoch);
   const rows = await storage.query({ entity: 'scope-key' });
-  assert.ok(rows.items.some(({ data }) => data.externalId === first.keyId));
+  assert.ok(rows.items.some(({ id }) => JSON.parse(id)[2] === first.keyId));
 });
 
 test('a key write that crashes leaves the key unknown in memory', async () => {
@@ -87,11 +87,11 @@ test('key inventory restarts after a generation change', async () => {
   let changed = false;
   const cursors = [];
   storage.query = async (request) => {
-    const { after } = request;
-    cursors.push(after);
+    const { cursor } = request;
+    cursors.push(cursor);
     assert.equal(request.scope, `local:scope-keys:${USER}`);
     assert.equal(request.entity, 'scope-key');
-    if (after && !changed) {
+    if (cursor && !changed) {
       changed = true;
       const next = keyId(129);
       await keys.persist({ keyId: next });
@@ -103,9 +103,9 @@ test('key inventory restarts after a generation change', async () => {
   assert.deepEqual(found.map(({ keyId }) => keyId).sort(), expected.sort());
   assert.equal(cursors.length, 4);
   assert.equal(cursors[0], undefined);
-  assert.match(cursors[1], /^[a-f0-9-]{36}$/);
+  assert.match(cursors[1], /^[a-f0-9]{64}$/);
   assert.equal(cursors[2], undefined);
-  assert.match(cursors[3], /^[a-f0-9-]{36}$/);
+  assert.match(cursors[3], /^[a-f0-9]{64}$/);
 });
 
 test('the counter is reserved before use and never goes back', async () => {

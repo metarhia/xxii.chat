@@ -6,18 +6,21 @@ export interface ProductRecord<
   recordId: string;
 }
 
+export function keepsExternalId(entity: string): boolean;
+
 export const productSchema: Schema;
 
 export function productId(
   entity: string,
   scope: string,
   externalId: string,
-): Promise<string>;
+): string;
 
 export function productData<T extends RecordFields>(
+  entity: string,
   externalId: string,
   data: T,
-): Omit<T, 'externalId'> & { externalId: string };
+): Omit<T, 'externalId'> & { externalId?: string };
 
 export function productRecord<T extends RecordFields>(
   item: QueryItem<T> | null,

@@ -39,13 +39,13 @@ const createKeyringStorage = (storage, userId) => {
     async load() {
       for (let attempt = 0; attempt < QUERY_ATTEMPTS; attempt++) {
         const records = [];
-        let after;
+        let cursor;
         let generation;
         for (;;) {
           const page = await storage.query({
             entity,
             scope,
-            after,
+            cursor,
             limit: QUERY_LIMIT,
           });
           if (!Number.isSafeInteger(page.generation) || page.generation < 0) {
@@ -72,24 +72,24 @@ const createKeyringStorage = (storage, userId) => {
             }
             records.push(record.data);
           }
-          if (page.items.length < QUERY_LIMIT) return records;
-          after = page.items.at(-1).id;
+          if (page.cursor === null) return records;
+          cursor = page.cursor;
         }
       }
       return fail('protected/busy');
     },
     async persist(record) {
       if (!isRandomId(record.keyId)) fail('protected/corrupt');
-      const id = await productId(entity, scope, record.keyId);
+      const id = productId(entity, scope, record.keyId);
       const value = storedValue(record, KEY_FILE_MAX_BYTES);
-      await storage.set(id, productData(record.keyId, value), {
+      await storage.set(id, productData(entity, record.keyId, value), {
         entity,
         scope,
       });
     },
     async remove(keyId) {
       if (!isRandomId(keyId)) fail('protected/corrupt');
-      await storage.delete(await productId(entity, scope, keyId));
+      await storage.delete(productId(entity, scope, keyId));
     },
   };
 };
@@ -155,27 +155,31 @@ const createScopeState = (storage, userId, area = 'personal') => {
   };
   return {
     async read(name) {
-      const row = await load(await idOf(name), name);
+      const row = await load(idOf(name), name);
       revisions.set(name, row?.revision ?? null);
       return row?.data ?? null;
     },
     async write(name, value) {
-      const id = await idOf(name);
+      const id = idOf(name);
       const revision = await observed(id, name);
-      const data = productData(name, storedValue(value, STATE_FILE_MAX_BYTES));
+      const data = productData(
+        entity,
+        name,
+        storedValue(value, STATE_FILE_MAX_BYTES),
+      );
       const next = await storage.set(id, data, { entity, scope, revision });
       if (next === false) fail('protected/changed');
       revisions.set(name, next);
     },
     async drop(name) {
-      const id = await idOf(name);
+      const id = idOf(name);
       const revision = await observed(id, name);
       if (revision !== null) await remove(id, revision);
       revisions.set(name, null);
     },
     async reserve(block) {
       const name = 'counter';
-      const id = await idOf(name);
+      const id = idOf(name);
       for (;;) {
         const row = await load(id, name);
         const previous = row ? row.data.reserved : 0;
@@ -187,7 +191,7 @@ const createScopeState = (storage, userId, area = 'personal') => {
           fail('protected/counter');
         }
         const reserved = previous + block;
-        const data = productData(name, { v: VERSION, reserved });
+        const data = productData(entity, name, { v: VERSION, reserved });
         const revision = await storage.set(id, data, {
           entity,
           scope,

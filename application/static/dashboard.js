@@ -1,5 +1,6 @@
 import { element, plural } from './view.js';
 import { sizeText } from './recording-files.js';
+import { usageSize, usageTotal } from './storage-usage.js';
 
 const SECTIONS = [
   ['connection', 'Connection'],
@@ -16,10 +17,13 @@ const fact = (label, value) => {
   return row;
 };
 
-const usageEntry = ({ key, label, bytes }) => {
+const usageEntry = (part) => {
   const entry = element('div', 'usage-entry');
-  entry.dataset.part = key;
-  entry.append(element('dt', '', label), element('dd', '', sizeText(bytes)));
+  entry.dataset.part = part.key;
+  entry.append(
+    element('dt', '', part.label),
+    element('dd', '', usageSize(part)),
+  );
   return entry;
 };
 
@@ -27,7 +31,7 @@ const partsOf = ({ rows, recordings }) => {
   const parts = [];
   if (rows) {
     for (const row of rows) {
-      if (row.bytes > 0) parts.push(row);
+      if (row.bytes !== 0) parts.push(row);
     }
   }
   if (recordings > 0) {
@@ -36,15 +40,12 @@ const partsOf = ({ rows, recordings }) => {
   return parts;
 };
 
-const measuredOf = (parts) =>
-  parts.reduce((total, part) => total + part.bytes, 0);
-
 const paintBar = (bar, parts, measured) => {
   bar.replaceChildren();
   for (const part of parts) {
     const segment = element('span');
     segment.dataset.part = part.key;
-    const share = measured > 0 ? (part.bytes / measured) * 100 : 0;
+    const share = measured > 0 ? ((part.bytes ?? 0) / measured) * 100 : 0;
     segment.style.width = `${share}%`;
     bar.append(segment);
   }
@@ -57,7 +58,8 @@ const storageNodes = (details) => {
   if (!details) return [fact('Local files', 'Measuring')];
   const { rows, quota } = details;
   const parts = partsOf(details);
-  const measured = measuredOf(parts);
+  const total = usageTotal(parts);
+  const measured = total.bytes;
   if (rows === null && parts.length === 0) {
     return [fact('Local files', 'Could not measure')];
   }
@@ -69,7 +71,7 @@ const storageNodes = (details) => {
   const nodes = [bar, legend];
   if (rows === null) nodes.push(fact('Local files', 'Could not measure'));
   else if (measured === 0) nodes.push(fact('Local files', 'Nothing stored'));
-  else nodes.push(fact('Local files', sizeText(measured)));
+  else nodes.push(fact('Local files', usageSize(total)));
   if (quota?.quota > 0) {
     const used = `${sizeText(quota.usage)} of ${sizeText(quota.quota)}`;
     nodes.push(fact('Browser quota', used));

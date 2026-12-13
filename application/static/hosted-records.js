@@ -102,12 +102,12 @@ const validateHostedSyncRecord = async (meta, current, previous) => {
   if (!record || meta.strategy !== 'mutable' || meta.deleted) return false;
   const { id, entity, scope, data } = record;
   const known = productRecord({ ...meta, data: previous });
-  const expected = await productId(entity, scope, id);
+  if (previous && !known) return false;
+  const expected = productId(entity, scope, id);
   if (
     expected !== meta.id ||
     !contentAllowed(record, data) ||
-    !validateValue(entity, id, data) ||
-    (known && known.id !== id)
+    !validateValue(entity, id, data)
   ) {
     return false;
   }
@@ -358,7 +358,7 @@ const createHostedRecords = (options) => {
     signal.throwIfAborted();
     if (!scopes.has(scope)) fail('hosting/unavailable');
     await checkUser(userId);
-    const recordId = await productId(entity, scope, id);
+    const recordId = productId(entity, scope, id);
     const existing = await storage.readRecord(recordId);
     if (!existing) {
       const options = {
@@ -368,9 +368,11 @@ const createHostedRecords = (options) => {
         signal,
         origin: 'hosting-create',
       };
-      await storage.insert(productData(id, value), options).catch((error) => {
-        if (error.code !== 'EEXIST') throw error;
-      });
+      await storage
+        .insert(productData(entity, id, value), options)
+        .catch((error) => {
+          if (error.code !== 'EEXIST') throw error;
+        });
     }
     const saved = await findProductRecord(storage, id, { entity, scope });
     await checkUser(userId);
@@ -470,18 +472,21 @@ const createHostedRecords = (options) => {
     }
     await checkUser(userId);
     signal.throwIfAborted();
-    const id = await productId(entity, scope, target);
+    const id = productId(entity, scope, target);
     const options = {
       entity,
       scope,
-      sync: sync ? 'sync' : 'local',
+      sync: sync ? 'snapshot' : 'local',
       signal,
       revision: previous?.revision,
     };
     try {
       const revision = previous
         ? await storage.update(id, fields, options)
-        : await storage.insert(productData(target, data), { ...options, id });
+        : await storage.insert(productData(entity, target, data), {
+            ...options,
+            id,
+          });
       if (revision === false) return false;
     } catch (error) {
       if (error.code === 'EEXIST') return false;
@@ -526,14 +531,13 @@ const createHostedRecords = (options) => {
       signal,
       permissions: Permissions.local(
         [
-          ...hostedRules(writable, ['read', 'sync'], { userId }),
-          ...hostedRules(scopes, ['write', 'delete', 'sync']),
-          { namespace, read: true, write: true, sync: true },
+          ...hostedRules(writable, ['read'], { userId }),
+          ...hostedRules(scopes, ['write', 'delete']),
+          { namespace, read: true, write: true },
           ...resources.map((namespace) => ({
             namespace,
             read: true,
             write: true,
-            sync: true,
           })),
         ],
         { signal, validate: validateHostedSyncRecord },

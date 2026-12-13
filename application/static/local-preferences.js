@@ -109,7 +109,9 @@ const createLocalPreferences = ({ storage, proxy, account, report }) => {
         entity: ENTITY,
         scope,
       });
-      if (settings) rows.unshift(productData(settings.id, settings.data));
+      if (settings) {
+        rows.unshift(productData(ENTITY, settings.id, settings.data));
+      }
     }
     await lease.check();
     if (result.truncated) throw new Error('Local preference query incomplete');
@@ -178,7 +180,7 @@ const createLocalPreferences = ({ storage, proxy, account, report }) => {
   });
 
   const saveRecord = async (lease, entity, scope, key, value, previous) => {
-    const id = await productId(entity, scope, key);
+    const id = productId(entity, scope, key);
     const current = await storage.readRecord(id);
     if (
       current &&
@@ -211,7 +213,11 @@ const createLocalPreferences = ({ storage, proxy, account, report }) => {
     const saved =
       value === null
         ? await storage.delete(id, options)
-        : await storage.set(id, productData(key, { key, value }), options);
+        : await storage.set(
+            id,
+            productData(entity, key, { key, value }),
+            options,
+          );
     if (saved === false) throw new Error('Local preference changed');
   };
 

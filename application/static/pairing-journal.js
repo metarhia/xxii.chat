@@ -1,6 +1,7 @@
 import { productId, productData, productRecord } from './storage-schema.js';
 import { utf8, canonicalText } from './canonical.js';
 import { isRandomId } from './ids.js';
+import { forEachPage } from './query-pages.js';
 
 const VERSION = 1;
 const RECORD_MAX_BYTES = 262144;
@@ -41,7 +42,7 @@ const createPairingJournal = (storage) => {
     async get(kind, id) {
       const key = keyOf(kind, id);
       const row = productRecord(
-        await storage.readRecord(await productId(entity, scope, key)),
+        await storage.readRecord(productId(entity, scope, key)),
       );
       if (!row) return null;
       if (
@@ -63,33 +64,28 @@ const createPairingJournal = (storage) => {
         throw new Error('journal/size');
       }
       await storage.set(
-        await productId(entity, scope, key),
-        productData(key, full),
-        { entity, scope },
+        productId(entity, scope, key),
+        productData(entity, key, full),
+        {
+          entity,
+          scope,
+        },
       );
     },
     async drop(kind, id) {
-      await storage.delete(await productId(entity, scope, keyOf(kind, id)));
+      await storage.delete(productId(entity, scope, keyOf(kind, id)));
     },
     async entries() {
       const entries = [];
-      const limit = 128;
-      for (let offset = 0; ; offset += limit) {
-        const page = await storage.query({
-          entity,
-          scope,
-          offset,
-          limit,
-          fields: ['externalId'],
-        });
-        if (page.truncated) throw new Error('journal/incomplete');
-        for (const { data } of page.items) {
-          const entry = parseName(data.externalId);
+      const query = { entity, scope, fields: [], limit: 128 };
+      await forEachPage(storage, query, {}, (items) => {
+        for (const item of items) {
+          const entry = parseName(productRecord(item)?.id ?? '');
           if (!entry) throw new Error('journal/corrupt');
           entries.push(entry);
         }
-        if (page.items.length < limit) return entries;
-      }
+      });
+      return entries;
     },
   };
 };

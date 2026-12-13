@@ -40,6 +40,7 @@ const PROOF_LENGTH = 1024;
 const PHOTO = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
 const CHECKSUM = /^[0-9a-f]{64}$/;
 const VOTE_ID = /^vote-[0-9a-f]{64}$/;
+const MAX_TARGET = 128;
 const ICON_PREFIX = /^(\p{Extended_Pictographic}\S*)\s+(.+)$/u;
 
 const isAvatar = (value) =>
@@ -307,8 +308,13 @@ const checkFields = (delta, tagged) => {
 };
 
 const validate = (delta) => checkFields(delta, true);
+const isTarget = (target) =>
+  typeof target === 'string' &&
+  target.length > 0 &&
+  target.length <= MAX_TARGET;
+
 const validateValue = (entity, target, data) =>
-  checkFields({ entity, target, data }, false);
+  isTarget(target) && checkFields({ entity, target, data }, false);
 
 const isFeed = (replica, id) => replica.keys('feed').some((key) => key === id);
 

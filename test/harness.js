@@ -10,6 +10,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
+const { materialize } = require('globalstorage');
 const {
   RELEASE_CACHE,
   RELEASE_URL,
@@ -591,8 +592,11 @@ const readServer = async (server = activeServer) => {
       if (meta.seq > publication.seq) throw new Error('Storage changed');
       if (meta.id === publication.id) committed = meta.seq === publication.seq;
       if (meta.deleted || meta.evicted || !state) continue;
-      const data = state.fields ?? state;
-      const target = data.externalId?.$lww?.value ?? meta.id;
+      const data = materialize(state.fields ?? state);
+      if (!data) continue;
+      const target = meta.id.startsWith('["')
+        ? JSON.parse(meta.id)[2]
+        : meta.id;
       records.push({ entity: meta.entity, target, data });
     }
   }

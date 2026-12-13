@@ -13,13 +13,14 @@ const {
   open,
   generateKeys,
   exportKey,
+  importKey,
   verify,
   verifyCheckpoint,
   Permissions,
 } = require('globalstorage');
 
 const scope = 'room';
-const rights = [{ scope, read: true, write: true, delete: true, sync: true }];
+const rights = [{ scope, read: true, write: true, delete: true }];
 const grants = () => Permissions.local(rights);
 const dir = async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'gs-recovery-'));
@@ -171,10 +172,14 @@ test('native nodes quarantine a contradictory signed history', async (t) => {
   const clock = t.mock.method(Date, 'now', () => now);
   const initial = await open({ path: at('earlier'), audit: true });
   const signer = 'audit-checkpoint';
-  const anchorKey = await initial.keys.load(signer);
+  const anchorKey = await initial.keys.loadOrCreate(signer, 'sign');
   const provisioned = {
     publicKey: await initial.keys.export(signer, 'pem'),
     privateKey: await initial.keys.export(signer, 'pem', { private: true }),
+  };
+  const signingKeys = {
+    publicKey: await importKey(provisioned.publicKey, 'sign', 'public'),
+    privateKey: await importKey(provisioned.privateKey, 'sign', 'private'),
   };
   const issuer = {
     chain: initial.chain.id,
@@ -200,7 +205,7 @@ test('native nodes quarantine a contradictory signed history', async (t) => {
   const changedChain = await open({
     path: at('changed'),
     audit: true,
-    checkpointSigner: { ...anchorKey, keyId: signer },
+    checkpointSigner: { ...signingKeys, keyId: signer },
   });
   await changedChain.keys.import(signer, 'sign', provisioned);
   await changedChain.audit({ event: 'independent history' });

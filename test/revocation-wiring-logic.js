@@ -125,7 +125,7 @@ test('an interrupted rebuild resumes without uncertain records', async () => {
   const state = createScopeState(storage, ctx.alice.userId);
   const write = storage.set.bind(storage);
   storage.set = async (id, data, options) => {
-    if (data.externalId === 'log') {
+    if (id.endsWith(',"log"]')) {
       const rebuilding = await state.read('rebuild');
       if (rebuilding) throw new Error('interrupted rebuild');
     }
