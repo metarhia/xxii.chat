@@ -415,6 +415,72 @@
       );
     });
 
+    await t.test(
+      'Updates register a local edit session and release it',
+      async () => {
+        await reset();
+        const { storage: store, productId } = db.globalstorage;
+        const target = productId(
+          'conversation-evidence',
+          'local:node-conversations',
+          `conversation-evidence-${node.crypto.hash('sha256', conversation)}`,
+        );
+        const opened = [];
+        const edit = store.edit.bind(store);
+        const restore = patch(store, {
+          async edit(id, options) {
+            const session = await edit(id, options);
+            opened.push(session);
+            return session;
+          },
+        });
+        const lease = { check: async () => {}, signal: undefined };
+        try {
+          const a = await login(alice, 'a');
+          const c = await login(bob, 'c');
+          const { args } = await requestOf(alice, 'a', bob);
+          ok(await domain.conversation.request(a, args));
+          node.assert.strictEqual(opened.length, 1);
+          node.assert.strictEqual(opened[0].id, target);
+          node.assert.strictEqual(opened[0].remote, 'released');
+          node.assert.strictEqual(store.editing(target).length, 0);
+          ok(await domain.conversation.drop(c, { conversation }));
+          node.assert.strictEqual(opened.length, 2);
+          node.assert.strictEqual(opened[1].remote, 'released');
+
+          await node.assert.rejects(
+            domain.conversation.update(conversation, { created: 0 }, lease),
+            { code: 'conversation/invalid' },
+          );
+          node.assert.strictEqual(opened.length, 3);
+          node.assert.strictEqual(opened[2].remote, 'released');
+          node.assert.strictEqual(store.editing(target).length, 0);
+
+          const gone = Object.assign(
+            new Error('Edit base is no longer available'),
+            {
+              code: 'ECONFLICT',
+            },
+          );
+          const undo = patch(store, {
+            async set() {
+              throw gone;
+            },
+          });
+          const { args: again } = await requestOf(alice, 'a', bob);
+          isCode(
+            await domain.conversation.request(a, again),
+            'conversation/invalid',
+          );
+          undo();
+          node.assert.strictEqual(opened.at(-1).remote, 'released');
+          node.assert.strictEqual(store.editing(target).length, 0);
+        } finally {
+          restore();
+        }
+      },
+    );
+
     await t.test('Quotas bound requests and conversations', async () => {
       await reset();
       const a = await login(alice, 'a');

@@ -3771,6 +3771,10 @@ xxii-chat-composer {
   transform: translateX(-50%);
 }
 
+.notification.stale-notice {
+  bottom: calc(64px + var(--safe-bottom));
+}
+
 .incoming {
   position: fixed;
   top: calc(52px + var(--safe-top));

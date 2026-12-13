@@ -55,6 +55,11 @@ import { STORAGE_NAME, storageDetails } from './storage-usage.js';
 import { composeServices, createOwnerLifecycle } from './owner-lifecycle.js';
 import { unsupportedStorage } from './owner-lifecycle.js';
 import { runStorageCommand } from './storage-commands.js';
+import { createRetention } from './storage-retention.js';
+import { createRetentionMarker } from './storage-retention.js';
+import { watchStale } from './stale-notice.js';
+import { createConflictService } from './conflict-service.js';
+import { createReservationService } from './reservation-service.js';
 import { forEachPage } from './query-pages.js';
 import { createWorkerSession } from './worker-session.js';
 import { LOCK_KEY, sessionError } from './session-rules.js';
@@ -181,6 +186,8 @@ const closeUpstream = () => {
 };
 
 const runtimeOf = (storage, files) => {
+  const marker = createRetentionMarker(storage);
+  const retention = createRetention({ storage, report, marker });
   let full = null;
   let composing = null;
   let closed = false;
@@ -248,8 +255,10 @@ const runtimeOf = (storage, files) => {
     serve: session.guard(() => full, 'serve'),
     serveVideo: session.guard(() => full, 'serveVideo'),
     readAppearance: async () => (full ? full.readAppearance() : ''),
+    retention,
     close: async () => {
       closed = true;
+      await retention.stop();
       const pending = composing?.catch(() => null);
       const running = full === null ? await pending : full;
       full = null;
@@ -277,6 +286,7 @@ async function initialize(files) {
     await runtime.close().catch(report);
     throw error;
   }
+  runtime.retention.start();
   return runtime;
 }
 
@@ -336,6 +346,20 @@ async function compose(owned) {
       if (key === LOCK_KEY) session.refresh().catch(report);
     },
   });
+  const conflicts = createConflictService({
+    storage,
+    proxy: host,
+    preferences: { read: localPreferences.accountValue },
+    report,
+  });
+  stops.push(conflicts.close);
+  const reservations = createReservationService({
+    storage,
+    proxy: host,
+    account,
+    report,
+  });
+  stops.push(reservations.close);
   async function readAppearance() {
     const owner = await account();
     if (!owner) return '';
@@ -451,6 +475,7 @@ async function compose(owned) {
   let connecting = null;
   const retire = () => {
     activePolicy = null;
+    currentNode.selection?.markStale(null);
     return uplink.detach();
   };
   const synchronize = async () => {
@@ -611,6 +636,15 @@ async function compose(owned) {
   });
 
   currentNode.selection = selectUpstream;
+  removers.push(
+    watchStale(storage, {
+      stale: (state) => selectUpstream.markStale(state),
+      recovered: (event) => {
+        selectUpstream.markStale(null);
+        conflicts.recovered(event.conflicts);
+      },
+    }),
+  );
 
   const restoreHosting = async () => {
     const link = connection();

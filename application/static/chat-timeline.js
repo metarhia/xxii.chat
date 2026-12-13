@@ -246,6 +246,7 @@ messageEditorTemplate.innerHTML = `
     enterkeyhint="done"
     aria-label="Edit message"
   ></textarea>
+  <p class="edit-note row-note" role="status" hidden></p>
   <div class="edit-actions">
     <button class="link-btn" type="button" title="Cancel editing (Esc)">
       Cancel
@@ -533,6 +534,14 @@ class ChatTimeline extends globalThis.HTMLElement {
   closeEditor() {
     this.#editor.closest(ITEMS)?.classList.remove('editing');
     this.#editor.remove();
+    this.editNote = [];
+  }
+
+  set editNote(lines) {
+    const note = this.#editor?.querySelector('.edit-note');
+    if (!note) return;
+    note.textContent = lines.join('. ');
+    note.hidden = lines.length === 0;
   }
 
   configure(renderers) {

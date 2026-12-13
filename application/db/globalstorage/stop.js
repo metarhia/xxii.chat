@@ -1,7 +1,8 @@
 async () => {
-  const { storage, service, parent } = db.globalstorage;
+  const { storage, service, parent, retention } = db.globalstorage;
   if (!storage) return;
   try {
+    await retention.stop();
     await parent?.close();
   } finally {
     try {

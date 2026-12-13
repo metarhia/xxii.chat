@@ -18,6 +18,7 @@ test('the registry classifies preference and transient keys', async () => {
     ['account', 'xxii:settings'],
     ['account', 'xxii:drafts:chat/reply'],
     ['account', 'xxii:speech-language:en'],
+    ['account', 'xxii:conflicts:note'],
     ['private', 'xxii:ice'],
     ['private', 'xxii:destinations'],
     ['private', 'xxii:video-share:abc'],

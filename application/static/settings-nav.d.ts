@@ -7,6 +7,7 @@ export type SettingsSection =
   | 'recordings'
   | 'streaming'
   | 'storage'
+  | 'conflicts'
   | 'shortcuts'
   | 'about';
 

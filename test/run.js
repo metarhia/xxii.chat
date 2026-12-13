@@ -126,6 +126,13 @@ const UNIT = [
   'qr-logic.js',
   'recorder.js',
   'storage-owner-logic.js',
+  'storage-retention-logic.js',
+  'stale-notice-logic.js',
+  'conflict-service-logic.js',
+  'reservation-service-logic.js',
+  'conflict-recovery-logic.js',
+  'conflict-center-logic.js',
+  'stale-announcer-logic.js',
   'query-pages-logic.js',
   'recording-edit-logic.js',
   'recording-export-logic.js',
@@ -156,6 +163,9 @@ const UNIT = [
 
 const BROWSER = [
   'browser.js',
+  'conflict-dialog.js',
+  'reservation-indicator.js',
+  'stale-alert.js',
   'hosted-selection.js',
   'contract-rpc.js',
   'recovery-transport.js',

@@ -21,6 +21,7 @@ const LOCAL = [
   'local-private-preference',
   'enrollment-merge',
   'installation',
+  'storage-maintenance',
   'membership',
   'scope-key',
   'scope-state',

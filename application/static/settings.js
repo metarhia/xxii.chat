@@ -8,12 +8,18 @@ import './settings-profile.js';
 import './settings-media.js';
 import './settings-network.js';
 import './settings-recordings.js';
+import './settings-conflicts.js';
 import './settings-security.js';
 import './settings-shortcuts.js';
 import './settings-nav.js';
 import './settings-screen.js';
 import { Appearance } from './appearance.js';
 import { preferenceEntries, preferences } from './preferences.js';
+import {
+  PREFIX,
+  formatPreference,
+  parsePreference,
+} from './conflict-strategies.js';
 import { LOCK_KEY, lockSettingsOf, lockText } from './session-rules.js';
 
 const DEFAULT_SECTION = 'profile';
@@ -50,6 +56,7 @@ class SettingsView {
     const {
       about,
       appearance,
+      conflicts,
       media,
       notifications,
       profile,
@@ -58,6 +65,7 @@ class SettingsView {
       storage,
     } = root.pages;
     this.security = security;
+    this.conflicts = conflicts;
     this.about = about;
     this.notifications = notifications;
     this.storage = storage;
@@ -91,6 +99,9 @@ class SettingsView {
       if (device) hooks.copy(device, 'Device ID copied');
     });
     recordings.addEventListener('xxii-recordings-open', () => hooks.library());
+    conflicts.addEventListener('xxii-conflict-preference', ({ detail }) => {
+      this.remember(detail);
+    });
     security.addEventListener('xxii-security-action', ({ detail }) => {
       this.secure(detail).catch((error) => {
         security.error = error.message;
@@ -188,9 +199,26 @@ class SettingsView {
     }
     if (this.section === 'storage') this.storage.paint();
     if (this.section === 'security') this.paintSecurity();
+    if (this.section === 'conflicts') this.paintConflicts();
     if (this.section === 'profile' && !this.devices.hidden) {
       this.hooks.linked?.show(this.devices, this.profile);
     }
+  }
+
+  paintConflicts() {
+    const rows = [];
+    for (const [entity, text] of preferenceEntries(preferences, PREFIX)) {
+      const saved = parsePreference(text);
+      if (saved) rows.push({ entity, saved });
+    }
+    this.conflicts.rows = rows.sort((a, b) => a.entity.localeCompare(b.entity));
+  }
+
+  remember({ entity, strategy, resolver }) {
+    const key = PREFIX + entity;
+    if (strategy === null) preferences.removeItem(key);
+    else preferences.setItem(key, formatPreference({ strategy, resolver }));
+    this.paintConflicts();
   }
 
   paintSecurity() {

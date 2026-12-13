@@ -37,6 +37,7 @@ const markup = `
         placeholder="description, Enter to save"
       />
     </form>
+    <span id="topic-note" class="row-note hidden" role="status"></span>
   </div>
   <nav class="actions" aria-label="Conversation actions">
     ${TOOLS.map(toolButton).join('')}
@@ -122,9 +123,7 @@ class ChatHeader extends globalThis.HTMLElement {
     );
     parts['topic-input'].addEventListener(
       'blur',
-      () => {
-        this.topic = null;
-      },
+      () => this.#act('close-topic'),
       { signal },
     );
   }
@@ -170,6 +169,12 @@ class ChatHeader extends globalThis.HTMLElement {
     if (!open) return;
     input.value = value;
     input.focus();
+  }
+
+  set topicNote(lines) {
+    const note = this.#parts['topic-note'];
+    note.textContent = lines.join('. ');
+    note.classList.toggle('hidden', lines.length === 0);
   }
 
   set panel(name) {

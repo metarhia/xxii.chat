@@ -176,16 +176,26 @@ const isChain = (chain) => {
     const id = recordId(conversation);
     await lease.check();
     const { products, storage, productId } = db.globalstorage;
-    const options = { signal: lease.signal, sync: 'local' };
-    if (fields === null) {
-      return storage.delete(await productId(entity, scope, id), options);
+    const target = productId(entity, scope, id);
+    const { signal } = lease;
+    const session = await storage.edit(target, { entity, scope, signal });
+    const options = { signal, sync: 'local', edit: session.session };
+    try {
+      if (fields === null) return await storage.delete(target, options);
+      const previous = await products.read(id, { entity, scope });
+      const next = { ...previous?.data, ...fields };
+      if (!domain.conversation.validRecord({ entity, scope, id }, next)) {
+        throw fail('conversation/invalid');
+      }
+      return await products.set(entity, scope, id, next, options);
+    } catch (error) {
+      const isGone =
+        error?.code === 'ECONFLICT' &&
+        error.message === 'Edit base is no longer available';
+      throw isGone ? fail('conversation/invalid') : error;
+    } finally {
+      await session.release().catch(() => {});
     }
-    const previous = await products.read(id, { entity, scope });
-    const next = { ...previous?.data, ...fields };
-    if (!domain.conversation.validRecord({ entity, scope, id }, next)) {
-      throw fail('conversation/invalid');
-    }
-    return products.set(entity, scope, id, next, options);
   },
 
   lease(client, principal, conversation) {

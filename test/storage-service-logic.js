@@ -77,6 +77,7 @@ test('storage exposes its routes and stops after the service', async (t) => {
         'anchor',
         'boundary',
         'confirmed',
+        'editing',
         'exportPage',
         'finish',
         'importPage',

@@ -17,6 +17,11 @@ interface SettingsNetwork extends HTMLElement {
     status: string;
     reason?: string;
     review?: { endpoint: string; previous: string; fingerprint: string } | null;
+    stale?: {
+      reason: 'absence' | 'horizon';
+      since: number | null;
+      unsent: boolean;
+    } | null;
   });
 }
 

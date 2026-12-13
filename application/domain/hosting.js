@@ -453,6 +453,9 @@ const localApproval = (record) =>
         hosting.control.signal,
       ]);
       const scopes = await hosting.syncScopes(peer.selected);
+      const node = await npm.globalstorage.digest('xxii:hosting:node', [
+        peer.origin,
+      ]);
       return hosting.publishGrant(
         client,
         scopes,
@@ -460,6 +463,7 @@ const localApproval = (record) =>
         null,
         signal,
         peer.origin,
+        `node:${node}`,
       );
     }
     const selection = hosting.connection(client, principal);
@@ -486,10 +490,19 @@ const localApproval = (record) =>
       principal.userId,
       signal,
       principal.head,
+      principal.deviceId,
     );
   },
 
-  async publishGrant(client, scopes, writable, userId, signal, identity) {
+  async publishGrant(
+    client,
+    scopes,
+    writable,
+    userId,
+    signal,
+    identity,
+    replica,
+  ) {
     const hosting = domain.hosting;
     const { permissions, hostedSync } = db.globalstorage;
     const { hostedRules } = hostedSync;
@@ -531,6 +544,7 @@ const localApproval = (record) =>
       validate,
       filter,
       resource: files.resource,
+      replica,
     });
     const access = permissions.use(token, { client });
     hosting.grants.set(client, { token, policyId, signal: access.signal });

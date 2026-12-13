@@ -190,3 +190,15 @@ test('invalidating the cache revokes existing handles', async (t) => {
   );
   assert.equal(cache.preferencesFor(ALICE).getItem('xxii:settings'), null);
 });
+
+test('an account preference is readable by the owner service', async (t) => {
+  const { unit, select, service } = await open(t);
+  const { binding } = await unit.state();
+  const key = 'xxii:conflicts:note';
+  assert.equal(await service.accountValue(key), null);
+  await unit.write({ binding, key, value: '{"strategy":"keep-both"}' });
+  assert.equal(await service.accountValue(key), '{"strategy":"keep-both"}');
+  await assert.rejects(service.accountValue('xxii:devices'), TypeError);
+  select(BOB);
+  assert.equal(await service.accountValue(key), null);
+});

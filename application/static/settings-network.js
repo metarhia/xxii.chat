@@ -1,4 +1,5 @@
 import { element, emit } from './view.js';
+import { staleLines } from './stale-notice.js';
 
 const markup = `
 <h3 class="settings-group">HOSTED CONTENT</h3>
@@ -18,6 +19,7 @@ const markup = `
   <div class="row">
     <span class="row-label" id="selected-node"></span>
     <span class="row-note" id="parent-node" hidden></span>
+    <span class="row-note" id="stale-node" role="status" hidden></span>
   </div>
   <form id="node-form" class="ice-form">
     <input name="endpoint" type="url" aria-label="New node"
@@ -176,9 +178,13 @@ class SettingsNetwork extends globalThis.HTMLElement {
     this.#connection = null;
   }
 
-  set selectedNode({ endpoint, parent, status, reason, review }) {
+  set selectedNode({ endpoint, parent, status, reason, review, stale }) {
     const selected = this.querySelector('#selected-node');
     const parentNode = this.querySelector('#parent-node');
+    const staleNode = this.querySelector('#stale-node');
+    const lines = staleLines(stale);
+    staleNode.hidden = lines.length === 0;
+    staleNode.textContent = lines.join('. ');
     let label = endpoint;
     if (status === 'offline') label += ' · Offline';
     if (status === 'suspended') label += ' · Synchronization paused: ' + reason;

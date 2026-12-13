@@ -10,6 +10,7 @@ const SECTIONS = [
   ['recordings', 'recordings', 'Recordings'],
   ['streaming', 'studio', 'Streaming'],
   ['storage', 'storage', 'Storage'],
+  ['conflicts', 'sync', 'Sync conflicts'],
   ['security', 'lock', 'Security'],
   ['shortcuts', 'keyboard', 'Keyboard shortcuts'],
   ['about', 'info', 'About'],

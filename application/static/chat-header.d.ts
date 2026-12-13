@@ -36,6 +36,7 @@ type ChatHeaderAction =
         | 'shared-media'
         | 'sync-settings'
         | 'edit-topic'
+        | 'close-topic'
         | 'close-search';
       value?: HTMLElement;
     };
@@ -45,6 +46,7 @@ interface ChatHeader extends HTMLElement {
   readonly searchFocused: boolean;
   readonly editingTopic: boolean;
   set topic(value: string | null);
+  set topicNote(lines: string[]);
   set panel(value: string);
   focusSearch(): void;
   paint(view: ChatHeaderView): void;

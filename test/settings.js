@@ -26,6 +26,7 @@ const SECTIONS = [
   'recordings',
   'streaming',
   'storage',
+  'conflicts',
   'security',
   'shortcuts',
   'about',
