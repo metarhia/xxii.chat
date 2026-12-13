@@ -28,8 +28,10 @@ const UNIT = [
   'local-preferences-logic.js',
   'storage-domain-logic.js',
   'storage-schema-logic.js',
+  'blobs-list-logic.js',
   'storage-unsupported-logic.js',
   'hosted-peer-logic.js',
+  'studio-store-logic.js',
   'storage-service-logic.js',
   'call-hands-logic.js',
   'call-keys-logic.js',
@@ -141,6 +143,7 @@ const UNIT = [
   'upstream-auth-logic.js',
   'studio-layout.js',
   'video-edit-logic.js',
+  'video-transfer-logic.js',
   'whip-logic.js',
 ];
 

@@ -62,9 +62,21 @@ const pieceReference = (manifest, index) => {
   if (!hasPart(manifest, index)) return null;
   if (index === POSTER_INDEX) {
     const { checksum, size } = manifest.details.poster;
-    return { digest: checksum, size };
+    return { hash: 'sha256', digest: checksum, size };
   }
-  return { digest: manifest.hashes[index], size: pieceSize(manifest, index) };
+  const digest = manifest.hashes[index];
+  return { hash: 'sha256', digest, size: pieceSize(manifest, index) };
+};
+
+const pieceDestination = (namespace, spec) => (remote) => {
+  if (
+    remote?.hash !== spec.hash ||
+    remote.digest !== spec.digest ||
+    remote.size !== spec.size
+  ) {
+    throw new Error('Remote piece does not match the video manifest.');
+  }
+  return { namespace, ...spec };
 };
 
 const verifiedPoster = async (poster, data) => {
@@ -383,4 +395,10 @@ class VideoPieces {
 export { PIECE_BYTES, MAX_PIECES, POSTER_INDEX };
 export { checkedManifest, validIndex, hasPart, pieceSize, verifiedPoster };
 export { isHash, newRoom, shareUrlOf, readShare, describeVideo, VideoPieces };
-export { videoUrlOf, cachedVideoDetails, pieceReference, videoClient };
+export {
+  videoUrlOf,
+  cachedVideoDetails,
+  pieceReference,
+  pieceDestination,
+  videoClient,
+};

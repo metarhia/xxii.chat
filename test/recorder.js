@@ -403,3 +403,182 @@ test('recording writer awaits bounded Blob uploads', async (t) => {
   assert.deepEqual(partSizes, [block, 3]);
   assert.equal(received.size, 0);
 });
+
+const OWNER_PROTOCOL = 'globalstorage.owner:2';
+
+const fakeServiceWorker = (name, respond, { hello = () => true } = {}) => {
+  const listeners = new EventTarget();
+  const owners = [];
+  let generation = 0;
+  const controller = {
+    postMessage(message, [port]) {
+      assert.equal(message.protocol, OWNER_PROTOCOL);
+      assert.equal(message.name, name);
+      const reply = (fields) => {
+        port.postMessage({ protocol: OWNER_PROTOCOL, name, ...fields });
+        port.close();
+      };
+      const { id, type } = message;
+      if (type === 'hello') {
+        if (!hello()) return;
+        generation++;
+        const owner = `owner-${generation}`;
+        owners.push(owner);
+        return void reply({ id, owner, generation });
+      }
+      Promise.resolve(respond(message)).then(
+        (value) => reply({ id, value }),
+        (error) => {
+          const { name: kind, message: text, code } = error;
+          reply({ id, error: { name: kind, message: text, code } });
+        },
+      );
+    },
+  };
+  const container = {
+    controller,
+    addEventListener: listeners.addEventListener.bind(listeners),
+    removeEventListener: listeners.removeEventListener.bind(listeners),
+  };
+  const descriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    'serviceWorker',
+  );
+  Object.defineProperty(navigator, 'serviceWorker', {
+    value: container,
+    configurable: true,
+  });
+  const restore = () => {
+    listeners.dispatchEvent(new Event('controllerchange'));
+    if (descriptor) {
+      Object.defineProperty(navigator, 'serviceWorker', descriptor);
+    } else {
+      delete navigator.serviceWorker;
+    }
+  };
+  return { owners, restore };
+};
+
+test('a staged chunk is retried in place after a transition', async (t) => {
+  const { RecordingWriter } = await load();
+  const { bindRecordingStore } = await loadClient();
+  const { STORAGE_NAME } =
+    await import('../application/static/storage-usage.js');
+  const draft = { namespace: 'a'.repeat(64), id: crypto.randomUUID() };
+  const staged = [];
+  const calls = [];
+  const recordingstore = {
+    open: async () => ({ meta: {}, draft }),
+    stage: async (args) => {
+      staged.push(args);
+      return { offset: 7 * staged.length };
+    },
+    close: async () => {
+      calls.push('close');
+      throw new Error('The recording is not open in this tab');
+    },
+    repair: async () => {
+      calls.push('repair');
+      return { repaired: 1, failed: 0 };
+    },
+  };
+  bindRecordingStore({ api: { recordingstore } });
+  t.after(() => bindRecordingStore(null));
+  const writes = [];
+  const sw = fakeServiceWorker(STORAGE_NAME, async (message) => {
+    assert.equal(message.command, 'recording/write');
+    const { input } = message;
+    writes.push({ owner: message.owner, ...input });
+    if (writes.length === 1) {
+      throw Object.assign(new Error('Storage owner changed'), {
+        code: 'ESTALE',
+      });
+    }
+    assert.ok(input.data instanceof Blob);
+    return { length: input.offset + input.data.size };
+  });
+  t.after(() => sw.restore());
+  const writer = new RecordingWriter();
+  await writer.open('r-1', { extension: 'mp4' });
+  const chunk = new Blob([Uint8Array.of(1, 2, 3)]);
+  assert.equal(await writer.write('r-1', chunk, 1000), 10);
+  assert.equal(staged.length, 1);
+  assert.deepEqual(
+    writes.map(({ owner, offset, overwrite }) => ({
+      owner,
+      offset,
+      overwrite,
+    })),
+    [
+      { owner: 'owner-1', offset: 7, overwrite: false },
+      { owner: 'owner-2', offset: 7, overwrite: true },
+    ],
+  );
+  assert.equal(writes[1].recording, 'r-1');
+  assert.equal(writes[1].draft, undefined);
+  assert.equal(await writes[1].data.text(), '\u0001\u0002\u0003');
+  await assert.rejects(writer.close('r-1', 1000), /not open in this tab/);
+  assert.deepEqual(calls, ['close', 'repair']);
+});
+
+test('a recording write keeps failures that are not transitions', async (t) => {
+  const { RecordingWriter } = await load();
+  const { bindRecordingStore } = await loadClient();
+  const { STORAGE_NAME } =
+    await import('../application/static/storage-usage.js');
+  const draft = { namespace: 'a'.repeat(64), id: crypto.randomUUID() };
+  const recordingstore = {
+    open: async () => ({ meta: {}, draft }),
+    stage: async () => ({ offset: 0 }),
+  };
+  bindRecordingStore({ api: { recordingstore } });
+  t.after(() => bindRecordingStore(null));
+  let attempts = 0;
+  const sw = fakeServiceWorker(STORAGE_NAME, async () => {
+    attempts++;
+    throw Object.assign(new Error('Binary is unavailable'), {
+      code: 'ENOTFOUND',
+    });
+  });
+  t.after(() => sw.restore());
+  const writer = new RecordingWriter();
+  await writer.open('r-1', { extension: 'mp4' });
+  const chunk = new Blob([Uint8Array.of(1)]);
+  await assert.rejects(writer.write('r-1', chunk, 0), { code: 'ENOTFOUND' });
+  assert.equal(attempts, 1);
+});
+
+test('a write waits for an owner that is slow to answer', async (t) => {
+  const { RecordingWriter } = await load();
+  const { bindRecordingStore } = await loadClient();
+  const { STORAGE_NAME } =
+    await import('../application/static/storage-usage.js');
+  const recordingstore = {
+    open: async () => ({ meta: {}, draft: {} }),
+    stage: async () => ({ offset: 0 }),
+  };
+  bindRecordingStore({ api: { recordingstore } });
+  t.after(() => bindRecordingStore(null));
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => timeout(ms === 5000 ? 50 : ms);
+  t.after(() => {
+    AbortSignal.timeout = timeout;
+  });
+  let hellos = 0;
+  const writes = [];
+  const sw = fakeServiceWorker(
+    STORAGE_NAME,
+    async ({ owner, input }) => {
+      writes.push({ owner, offset: input.offset, overwrite: input.overwrite });
+      return { length: input.offset + input.data.size };
+    },
+    { hello: () => ++hellos > 1 },
+  );
+  t.after(() => sw.restore());
+  const writer = new RecordingWriter();
+  await writer.open('r-1', { extension: 'mp4' });
+  const chunk = new Blob([Uint8Array.of(1, 2)]);
+  assert.equal(await writer.write('r-1', chunk, 1000), 2);
+  assert.equal(hellos, 2);
+  assert.deepEqual(writes, [{ owner: 'owner-1', offset: 0, overwrite: true }]);
+});

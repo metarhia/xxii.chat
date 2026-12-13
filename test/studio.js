@@ -1203,6 +1203,11 @@ test(
       }
       button.click();
       return true;`);
+    await host.wait(`const confirm = document.querySelector(
+        'xxii-confirm .confirm-action');
+      if (!confirm) return false;
+      confirm.click();
+      return true;`);
     await host
       .wait(
         `const { recording, studio } = app.callStage;

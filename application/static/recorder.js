@@ -2,7 +2,7 @@ import { Emitter } from './metautil.js';
 import { createMeta, POSTER_MS } from './recording-files.js';
 import { recordingApi, recordingConnection } from './recording-client.js';
 import { sendBlob } from './files.js';
-import { binaryWorker } from './binary-client.js';
+import { isTransition, ownerRequest } from './storage-owner.js';
 import { durationSlotOf } from './recording-webm.js';
 
 const TRANSFER_BYTES = 16 * 1024 * 1024;
@@ -11,6 +11,8 @@ const AUDIO_BITS = 128000;
 const KEY_FRAME_MS = 2000;
 const POSTER_TYPE = 'image/jpeg';
 const POSTER_QUALITY = 0.8;
+const WRITE_RETRIES = 4;
+const RETRY_MS = 500;
 
 const FORMATS = [
   { mime: 'video/mp4;codecs=avc1.640028,mp4a.40.2', extension: 'mp4' },
@@ -34,6 +36,22 @@ const optionsOf = (format, quality) => ({
 });
 
 const ignore = () => undefined;
+
+const wait = (ms, signal) => {
+  signal?.throwIfAborted();
+  const { promise, resolve, reject } = Promise.withResolvers();
+  let timer = 0;
+  const stop = () => {
+    clearTimeout(timer);
+    reject(signal.reason);
+  };
+  timer = setTimeout(() => {
+    signal?.removeEventListener('abort', stop);
+    resolve();
+  }, ms);
+  signal?.addEventListener('abort', stop, { once: true });
+  return promise;
+};
 
 const unlisten = ({ recorder, onData, onError }) => {
   recorder.removeEventListener('dataavailable', onData);
@@ -88,28 +106,24 @@ class ChunkQueue {
 
 class RecordingWriter {
   #stopped = false;
-  #direct = new Map();
+  #replaced = false;
+  #drafts = new Map();
 
   async open(recording, meta) {
     const reply = await this.#request('open', { recording, meta });
-    const io = reply?.draft ? await binaryWorker() : null;
-    if (io) {
+    if (reply?.draft) {
       const isHead = meta?.extension === 'webm' && meta.imported !== true;
-      this.#direct.set(recording, { io, draft: reply.draft, isHead });
+      this.#drafts.set(recording, { isHead });
     }
     return reply;
   }
 
   async write(recording, chunk, duration, report = null) {
-    const target = this.#direct.get(recording);
-    const bytes = Boolean(target) && chunk instanceof Uint8Array;
-    const data = bytes || chunk instanceof Blob ? chunk : new Blob([chunk]);
-    const total = bytes ? data.byteLength : data.size;
+    const target = this.#drafts.get(recording);
+    const data = chunk instanceof Blob ? chunk : new Blob([chunk]);
     let size = 0;
-    let sent = 0;
-    for (let offset = 0; offset < total; offset += TRANSFER_BYTES) {
+    for (let offset = 0; offset < data.size; offset += TRANSFER_BYTES) {
       const part = data.slice(offset, offset + TRANSFER_BYTES);
-      const start = sent;
       const reply = target
         ? await this.#place(recording, target, part, duration, report)
         : await this.#stream(
@@ -119,36 +133,48 @@ class RecordingWriter {
             report
               ? {
                   signal: report.signal,
-                  onBytes: (count) => report.onBytes?.(start + count),
+                  onBytes: (count) => report.onBytes?.(offset + count),
                 }
               : null,
           );
-      sent += bytes ? part.byteLength : part.size;
       size = reply.size;
-      if (target) report?.onBytes?.(sent);
+      if (target) report?.onBytes?.(offset + part.size);
     }
     return size;
   }
 
   async #place(recording, target, part, duration, report) {
     if (this.#stopped) throw new Error('The recording writer is stopped');
-    report?.signal?.throwIfAborted();
-    let bytes =
-      part instanceof Blob ? new Uint8Array(await part.arrayBuffer()) : part;
+    const signal = report?.signal ?? null;
+    signal?.throwIfAborted();
+    let data = part;
     let slot;
     if (target.isHead) {
       target.isHead = false;
-      const head = durationSlotOf(bytes);
+      const head = durationSlotOf(new Uint8Array(await part.arrayBuffer()));
       if (head) {
-        bytes = head.bytes;
+        data = new Blob([head.bytes]);
         slot = { offset: head.offset, scale: head.scale };
       }
     }
-    const size = bytes.byteLength;
-    const args = { recording, size, duration, slot };
+    const args = { recording, size: data.size, duration, slot };
     const { offset } = await this.#request('stage', args);
-    const { length } = await target.io.write(target.draft, offset, bytes);
+    const { length } = await this.#store(recording, offset, data, signal);
     return { size: length };
+  }
+
+  async #store(recording, offset, data, signal) {
+    for (let attempt = 0; ; attempt++) {
+      if (this.#stopped) throw new Error('The recording writer is stopped');
+      const input = { recording, offset, data, overwrite: attempt > 0 };
+      try {
+        return await ownerRequest('recording/write', input, { signal });
+      } catch (error) {
+        if (!isTransition(error) || attempt >= WRITE_RETRIES) throw error;
+        this.#replaced = true;
+        if (attempt > 0) await wait(RETRY_MS * attempt, signal);
+      }
+    }
   }
 
   pause(recording) {
@@ -172,21 +198,13 @@ class RecordingWriter {
     );
   }
 
-  async close(recording, duration, people, mime) {
-    this.#forget(recording);
-    const reply = await this.#request('close', {
-      recording,
-      duration,
-      people,
-      mime,
-    });
-    return reply.meta;
+  close(recording, duration, people, mime) {
+    const args = { recording, duration, people, mime };
+    return this.#end('close', args);
   }
 
-  async abort(recording, duration) {
-    this.#forget(recording);
-    const reply = await this.#request('abort', { recording, duration });
-    return reply.meta;
+  abort(recording, duration) {
+    return this.#end('abort', { recording, duration });
   }
 
   discardEdit(recording) {
@@ -203,7 +221,18 @@ class RecordingWriter {
   }
 
   #forget(recording) {
-    this.#direct.delete(recording);
+    this.#drafts.delete(recording);
+  }
+
+  async #end(method, args) {
+    this.#forget(args.recording);
+    try {
+      const reply = await this.#request(method, args);
+      return reply.meta;
+    } catch (error) {
+      if (this.#replaced) await this.repair().catch(ignore);
+      throw error;
+    }
   }
 
   async #request(method, args) {

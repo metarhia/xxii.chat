@@ -3,7 +3,6 @@ const SCOPE = 'local:opaque-blobs:';
 const BLOB = /^[0-9a-f]{64}$/;
 const ACTIVE_LIMIT = 32;
 const UPLOAD_MS = 120_000;
-const VERIFY_BLOCK = 4 * 1024 * 1024;
 const CAPABILITIES = {
   personal: {
     write: ['write-personal', 'store-ciphertext'],
@@ -36,12 +35,13 @@ const isScope = (scope) =>
   scope.startsWith(SCOPE) &&
   isId(scope.slice(SCOPE.length));
 
-const matches = (record, scope, opaqueId) =>
+const matches = (record, scope, id) =>
   record?.entity === ENTITY &&
   record.scope === scope &&
   !record.deleted &&
-  record.data?.opaqueId === opaqueId &&
-  record.data.binary?.namespace === namespaceOf(scope);
+  record.data?.binary?.namespace === namespaceOf(scope) &&
+  record.data.binary.hash === 'sha256' &&
+  record.data.binary.digest === id;
 
 const recordOf = async (scope, id) => {
   const record = await db.globalstorage.products.read(keyOf(scope, id), {
@@ -53,27 +53,16 @@ const recordOf = async (scope, id) => {
 
 const sameReference = (left, right) =>
   left.namespace === right.namespace &&
+  left.hash === right.hash &&
   left.digest === right.digest &&
   left.size === right.size;
 
-const checkQuota = (state, size) => {
-  const { blobScopeCount, blobScopeBytes } = config.protected;
-  if (state.count >= blobScopeCount || state.bytes + size > blobScopeBytes) {
-    throw fail('protected/quota');
-  }
-};
+const codedFailure = (code, message) =>
+  Object.assign(new Error(message), { code });
 
-const verifyOpaque = async (id, reference, read, signal) => {
-  const { canonical } = domain.protected.library();
-  const hash = node.crypto.createHash('sha256');
-  hash.update(canonical.prefix('file-blob'));
-  for (let offset = 0; offset < reference.size; offset += VERIFY_BLOCK) {
-    signal.throwIfAborted();
-    const size = Math.min(VERIFY_BLOCK, reference.size - offset);
-    hash.update(await read(offset, size));
-  }
-  if (hash.digest('hex') !== id) throw fail('protected/record');
-  return true;
+const isOverQuota = (state, size) => {
+  const { blobScopeCount, blobScopeBytes } = config.protected;
+  return state.count >= blobScopeCount || state.bytes + size > blobScopeBytes;
 };
 
 const leaseOf = (client, found, mode) => {
@@ -139,13 +128,14 @@ const leaseOf = (client, found, mode) => {
       try {
         const access = permissions.use(token, { client });
         const isOpaque = reference?.namespace?.startsWith('opaque-');
-        if (
-          !isOpaque ||
-          (!access.permit('read', reference) &&
-            !access.permit('write', reference))
-        ) {
-          return false;
-        }
+        if (!isOpaque) return false;
+        const grants = (right) =>
+          access.binary(right, reference).then(
+            () => true,
+            () => false,
+          );
+        const rights = await Promise.all([grants('read'), grants('write')]);
+        if (!rights.includes(true)) return false;
         return permissions.revoke(token);
       } catch {
         return false;
@@ -172,19 +162,21 @@ const leaseOf = (client, found, mode) => {
         const available = await storage.binary.has(ref);
         if (!available) return fail('protected/missing');
       } else {
-        const { digest, size } = reference ?? {};
-        if (!isId(digest) || !Number.isSafeInteger(size) || size < 1) {
+        const { hash, digest, size } = reference ?? {};
+        const isSize = Number.isSafeInteger(size) && size > 0;
+        if (hash !== 'sha256' || digest !== id || !isSize) {
           return fail('protected/invalid');
         }
         if (size > config.protected.blobBytes) return fail('protected/size');
-        ref = { namespace, digest, size };
+        ref = { namespace, hash: 'sha256', digest, size };
         if (registered) {
           if (!sameReference(registered.data.binary, ref)) {
             return fail('protected/record');
           }
           if (await storage.binary.has(ref)) return { status: 'duplicate' };
         } else {
-          checkQuota(await service.stats(local), size);
+          const state = await service.stats(local);
+          if (isOverQuota(state, size)) return fail('protected/quota');
         }
         const registeredScope = await domain.protected.registerScope(
           lease.scope,
@@ -199,21 +191,21 @@ const leaseOf = (client, found, mode) => {
         if (mode === 'read') return current?.revision === registered.revision;
         return !current || sameReference(current.data.binary, ref);
       };
-      const rule = { namespace, ids: [ref.digest], [mode]: true, sync: true };
+      const ids = [`sha256-${id}`];
+      const rule = { namespace, ids, [mode]: true };
       const options = { signal, client, resource };
       if (mode === 'write') {
-        options.verifyBinary = (candidate, read) =>
-          verifyOpaque(id, candidate, read, signal);
+        options.verifyBinary = (candidate) => resource('write', candidate);
         options.publishedBinary = (candidate) =>
           service.serial(local, async () => {
             const allowed = await resource('write', candidate);
-            if (!allowed) {
-              throw fail('protected/forbidden');
-            }
+            if (!allowed) throw codedFailure('EACCESS', 'Access denied');
             if (await recordOf(local, id)) return;
             const state = await service.stats(local);
-            checkQuota(state, candidate.size);
-            const fields = { opaqueId: id, binary: candidate };
+            if (isOverQuota(state, candidate.size)) {
+              throw codedFailure('ELIMIT', 'Quota exceeded');
+            }
+            const fields = { binary: candidate };
             const revision = await products.set(
               ENTITY,
               local,
@@ -253,20 +245,20 @@ const leaseOf = (client, found, mode) => {
     ) {
       return false;
     }
-    const { opaqueId, binary } = data;
+    const { binary } = data;
     if (Object.keys(data).length === 0) {
       return /^opaque-blob-[a-f0-9]{64}$/.test(id);
     }
     return (
-      isId(opaqueId) &&
-      id === keyOf(scope, opaqueId) &&
       binary?.namespace === namespaceOf(scope) &&
+      binary.hash === 'sha256' &&
       isId(binary.digest) &&
+      id === keyOf(scope, binary.digest) &&
       Number.isSafeInteger(binary.size) &&
       binary.size > 0 &&
       binary.size <= config.protected.blobBytes &&
-      Object.keys(data).length === 2 &&
-      Object.keys(binary).length === 3
+      Object.keys(data).length === 1 &&
+      Object.keys(binary).length === 4
     );
   },
 
@@ -357,16 +349,21 @@ const leaseOf = (client, found, mode) => {
         await lease.check();
         const { count, bytes } = await domain.blobs.stats(lease.namespace);
         const { storage } = db.globalstorage;
+        const namespace = namespaceOf(lease.namespace);
         const page = await storage.query({
           entity: ENTITY,
           scope: lease.namespace,
-          limit: max,
-          sort: 'opaqueId',
-          where: { opaqueId: { gt: after } },
+          limit: max + 1,
+          sort: 'binary.digest',
+          where: {
+            'binary.namespace': namespace,
+            'binary.digest': { gt: after },
+          },
         });
-        const ids = page.items.map((item) => item.data.opaqueId);
+        const digestOf = (item) => item.data.binary.digest;
+        const ids = page.items.slice(0, max).map(digestOf);
         await lease.check();
-        const next = page.total > ids.length ? ids.at(-1) : null;
+        const next = page.items.length > max ? ids.at(-1) : null;
         return { ids, next, total: count, bytes };
       });
     } catch (error) {
@@ -404,16 +401,16 @@ const leaseOf = (client, found, mode) => {
             });
             if (!removedRecord) continue;
             const name = data.binary.namespace;
-            const digests = candidates.get(name) ?? new Set();
-            digests.add(data.binary.digest);
-            candidates.set(name, digests);
+            const references = candidates.get(name) ?? [];
+            references.push(data.binary);
+            candidates.set(name, references);
             state.count--;
             state.bytes -= data.binary.size;
             removed++;
           }
-          for (const [name, digests] of candidates) {
+          for (const [name, references] of candidates) {
             await storage.collectBinary(name, {
-              digests,
+              references,
               signal: lease.signal,
             });
           }

@@ -38,13 +38,30 @@ const withDraft = async (binary, scope, id, use, options = {}) => {
   try {
     draft = await binary.open(key);
   } catch (error) {
-    if (error.code === 'BINARY_MISSING') return null;
+    if (error.code === 'ENOTFOUND') return null;
     throw error;
   }
   try {
     return await use(draft, key);
   } finally {
     await draft.close();
+  }
+};
+
+const binaryId = ({ hash, digest }) => `${hash}-${digest}`;
+
+const markCandidate = (candidates, ref) => {
+  const refs = candidates.get(ref.namespace) ?? new Map();
+  refs.set(binaryId(ref), ref);
+  candidates.set(ref.namespace, refs);
+};
+
+const collectCandidates = async (storage, candidates, signal) => {
+  for (const [namespace, refs] of candidates) {
+    await storage.collectBinary(namespace, {
+      references: refs.values(),
+      signal,
+    });
   }
 };
 
@@ -279,6 +296,9 @@ export {
   bodyKeyOf,
   draftKey,
   withDraft,
+  binaryId,
+  markCandidate,
+  collectCandidates,
   readRange,
   readChunks,
   readBlocks,

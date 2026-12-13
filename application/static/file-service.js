@@ -1,4 +1,5 @@
 import { fail } from './canonical.js';
+import { collectCandidates } from './binary-io.js';
 import {
   createTombstone,
   chunkLength,
@@ -121,7 +122,7 @@ const createFileService = (options) => {
 
   const writeState = async (s, fields) => {
     s.signal.throwIfAborted();
-    const id = await productId(STATE, s.stateScope, s.stateId);
+    const id = productId(STATE, s.stateScope, s.stateId);
     const options = {
       entity: STATE,
       scope: s.stateScope,
@@ -129,7 +130,10 @@ const createFileService = (options) => {
       signal: s.signal,
     };
     if (await storage.has(id)) return storage.update(id, fields, options);
-    return storage.insert(productData(s.stateId, fields), { ...options, id });
+    return storage.insert(productData(STATE, s.stateId, fields), {
+      ...options,
+      id,
+    });
   };
 
   const saveUploads = (s) =>
@@ -443,7 +447,7 @@ const createFileService = (options) => {
         return { state: 'failed' };
       });
       if (result.state === 'complete') uploads.delete(id);
-      if (result.state === 'quota') break;
+      if (result.state === 'quota' || result.state === 'busy') break;
     }
     await saveUploads(s);
   };
@@ -783,9 +787,7 @@ const createFileService = (options) => {
       await s.blobs.remove(id, candidates);
     }
     await s.blobs.flush();
-    for (const [namespace, digests] of candidates) {
-      await storage.collectBinary(namespace, { digests, signal: s.signal });
-    }
+    await collectCandidates(storage, candidates, s.signal);
     const remoteRemoved = await removeRemote(s, plan.remove);
     cache = null;
     return {

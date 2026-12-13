@@ -121,14 +121,18 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
     findProductRecord(storage, id, { entity, scope: lease.scope });
   const set = async (lease, entity, id, data, revision) => {
     const { scope, signal } = lease;
-    const recordId = await productId(entity, scope, id);
-    const expected = await storage.set(recordId, productData(id, data), {
-      entity,
-      scope,
-      revision,
-      signal,
-      sync: 'local',
-    });
+    const recordId = productId(entity, scope, id);
+    const expected = await storage.set(
+      recordId,
+      productData(entity, id, data),
+      {
+        entity,
+        scope,
+        revision,
+        signal,
+        sync: 'local',
+      },
+    );
     if (!expected) throw conflict();
     return { id, recordId, entity, scope, revision: expected, data };
   };
@@ -165,7 +169,9 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
       .filter((record) => matches(record, lease))
       .map(assetView);
     const next = offset + page.items.length;
-    return { items, cursor: next < page.total ? next : null };
+    const isLast =
+      page.total === null ? page.items.length < PAGE : next >= page.total;
+    return { items, cursor: isLast ? null : next };
   };
 
   const save = async ({ owner, revision, values, remove = null } = {}) => {
@@ -194,10 +200,9 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
           sync: 'local',
         });
         if (!removed) throw conflict();
-        const { namespace, digest } = asset.data.binary;
-        const digests = [digest];
-        await storage.collectBinary(namespace, {
-          digests,
+        const reference = asset.data.binary;
+        await storage.collectBinary(reference.namespace, {
+          references: [reference],
           signal: lease.signal,
         });
       }
@@ -261,6 +266,7 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
       const check = async () => {
         await lease.check();
         signal.throwIfAborted();
+        return true;
       };
       const stop = () => {
         if (upload.closing) return upload.closing;
@@ -420,7 +426,11 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
       return true;
     },
   });
-  return { source };
+  const close = async () => {
+    await Promise.allSettled(uploads.map((upload) => upload?.stop()));
+  };
+
+  return { source, close };
 };
 
 const isStudioAssetUrl = (url) =>

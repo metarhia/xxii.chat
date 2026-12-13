@@ -54,6 +54,7 @@ const linkMatches = async (record, canRead) => {
 const attachmentOf = async (profile, ref, allows) => {
   if (
     !profile ||
+    ref.hash !== 'sha256' ||
     !CHECKSUM.test(ref.digest) ||
     !Number.isSafeInteger(ref.size) ||
     ref.size < 1
@@ -125,7 +126,6 @@ const permits = (client, operation, writable) => {
       namespace,
       read: true,
       write: write(profile.scope),
-      sync: true,
     }));
     const resource = async (operation, ref) => {
       const profile = profiles.get(ref.namespace);
@@ -148,7 +148,6 @@ const permits = (client, operation, writable) => {
     const rules = Array.from(profiles.keys(), (namespace) => ({
       namespace,
       write: true,
-      sync: true,
     }));
     const resource = async (operation, ref) => {
       if (operation !== 'write') return false;

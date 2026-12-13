@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { openProductStorage } = require('./fixtures/multi-device/storage.js');
 
 const STATIC = '../application/static/';
@@ -83,4 +84,30 @@ test('rehydrated manifests retain timestamps and removal', async (t) => {
   assert.deepEqual(again.ids(), [one.id]);
   assert.equal(again.stored().get(one.id).at, at);
   assert.equal(await again.read(two.id), null);
+});
+
+test('stored manifest bytes that miss their id read as absent', async (t) => {
+  const { storage, open, blob } = await setup(t);
+  const store = await open();
+  const one = await blob('first manifest');
+  const two = await blob('second manifest');
+  await store.put(one.id, one.bytes);
+  await store.put(two.id, two.bytes);
+  const { findProductRecord } = await import(`${STATIC}storage-schema.js`);
+  const bucket = createHash('sha256')
+    .update(JSON.stringify([USER, SCOPE]))
+    .digest('hex');
+  const entity = 'protected-manifest';
+  const options = { entity, scope: `local:${entity}:${bucket}` };
+  const target = await findProductRecord(storage, one.id, options);
+  const other = await findProductRecord(storage, two.id, options);
+  const swapped = { binary: other.data.binary };
+  const revision = await storage.update(target.recordId, swapped, {
+    ...options,
+    revision: target.revision,
+  });
+  assert.notEqual(revision, false);
+  assert.equal(await store.read(one.id), null);
+  assert.equal(store.has(one.id), false);
+  assert.deepEqual(await store.read(two.id), two.bytes);
 });

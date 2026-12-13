@@ -327,7 +327,13 @@ const createFileLinks = ({
   };
 
   proxy.register('peerfiles', { replyHave, serveHave, openTransfer });
-  return { peer, devices: () => [...reachable], setReachable };
+  const close = () => {
+    leader = null;
+    reachable = new Set();
+    drop();
+  };
+
+  return { peer, devices: () => [...reachable], setReachable, close };
 };
 
 export { createFileLinks };

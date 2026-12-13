@@ -132,3 +132,27 @@ test('unknown, deleted and unsafe files are not served inline', async () => {
   const gone = await serve(b, added.fileId, {});
   assert.equal(gone.status, 404);
 });
+
+test('a body is served only when its authorizer returns true', async () => {
+  const { world, bytes, added } = await prepare();
+  const { a } = world;
+  const lib = await import('../application/static/protected-file-bodies.js');
+  const { store } = a.running.active();
+  const bodies = lib.createProtectedFileBodies({
+    storage: a.storage,
+    scope: store.scope,
+    userId: store.userId,
+  });
+  await bodies.open();
+  const { view } = await a.files.describe(added.fileId);
+  const attempt = (authorize) =>
+    bodies.serve(view.manifestId, request(added.fileId), { authorize });
+  for (const verdict of [1, 'true', {}, undefined, false]) {
+    const denied = await attempt(async () => verdict);
+    assert.equal(denied.status, 404, String(verdict));
+  }
+  const allowed = await attempt(async () => true);
+  assert.equal(allowed.status, 200);
+  const body = Buffer.from(await allowed.arrayBuffer());
+  assert.deepEqual(body, Buffer.from(bytes));
+});

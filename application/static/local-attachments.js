@@ -16,6 +16,7 @@ const ENTITY = 'local-file';
 const HAVE_LIMIT = 64;
 const WRITE_LIMIT = 4;
 const PUBLICATION_WAIT_MS = 500;
+const BUSY_RETRIES = 3;
 
 const fileOf = (input) => {
   const { checksum, size, mime } = input ?? {};
@@ -56,7 +57,14 @@ const hostedReference = async (input, scope) => {
   const name =
     input.entity === PROFILE_PHOTO ? `profile-photo:${scope}` : scope;
   const namespace = await binaryNamespace(name);
-  return { namespace, digest: file.checksum, size: file.size };
+  return { namespace, hash: 'sha256', digest: file.checksum, size: file.size };
+};
+
+const retryDelay = (error, attempt) => {
+  const isPending = error?.code === 404 || error?.code === 'ENOTFOUND';
+  if (isPending && attempt === 0) return PUBLICATION_WAIT_MS;
+  const isBusy = error?.code === 429 && attempt < BUSY_RETRIES;
+  return isBusy ? PUBLICATION_WAIT_MS * 2 ** attempt : 0;
 };
 
 const createLocalAttachments = ({
@@ -107,6 +115,7 @@ const createLocalAttachments = ({
 
   const localReference = ({ namespace }, { checksum: digest, size }) => ({
     namespace,
+    hash: 'sha256',
     digest,
     size,
   });
@@ -137,8 +146,8 @@ const createLocalAttachments = ({
   const storeReference = async (lease, file, ref) => {
     await lease.check();
     const { scope, signal } = lease;
-    const id = await productId(ENTITY, scope, file.checksum);
-    const data = productData(file.checksum, {
+    const id = productId(ENTITY, scope, file.checksum);
+    const data = productData(ENTITY, file.checksum, {
       checksum: file.checksum,
       binary: ref,
     });
@@ -191,12 +200,13 @@ const createLocalAttachments = ({
         await pipe(draft, source, file.size, lease);
         await draft.seal({
           signal,
-          authorize: async ({ digest }) => {
+          authorize: async ({ hash, digest }) => {
             await lease.check();
-            if (digest !== file.checksum) {
+            if (hash !== 'sha256' || digest !== file.checksum) {
               throw new Error('File does not match its checksum');
             }
             verified = true;
+            return true;
           },
           published: (ref) => storeReference(lease, file, ref),
         });
@@ -226,14 +236,15 @@ const createLocalAttachments = ({
     const download = () =>
       transfer({ id, ...file }, { destination, signal, published });
     if (transfer !== fetchRemote) return Boolean(await download());
-    try {
-      return Boolean(await download());
-    } catch (error) {
-      if (error.code !== 404 && error.code !== 'BINARY_MISSING') throw error;
-      // The hosted file record can arrive before its binary finishes sealing.
-      await waitForBinary(signal, delay(PUBLICATION_WAIT_MS));
-      await lease.check();
-      return Boolean(await download());
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return Boolean(await download());
+      } catch (error) {
+        const wait = retryDelay(error, attempt);
+        if (wait === 0) throw error;
+        await waitForBinary(signal, delay(wait));
+        await lease.check();
+      }
     }
   };
 
@@ -272,7 +283,7 @@ const createLocalAttachments = ({
   const clear = async (checksums, expected) => {
     const lease = await owner();
     if (!lease || !sameOwner(lease, expected)) return;
-    const digests = [];
+    const references = [];
     for (const checksum of new Set(checksums)) {
       if (!isHex64(checksum)) continue;
       const record = await lookup(lease, checksum);
@@ -288,12 +299,12 @@ const createLocalAttachments = ({
       });
       const ref = record.data.binary;
       if (removed && ref?.namespace === lease.namespace) {
-        digests.push(ref.digest);
+        references.push(ref);
       }
     }
-    if (digests.length > 0) {
+    if (references.length > 0) {
       await storage.collectBinary(lease.namespace, {
-        digests,
+        references,
         signal: lease.signal,
       });
     }

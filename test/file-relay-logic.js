@@ -19,6 +19,7 @@ const setup = async (t, overrides = {}) => {
   const digest = createHash('sha256').update(inbound).digest('hex');
   const reference = {
     namespace: 'opaque-remote',
+    hash: 'sha256',
     digest,
     size: inbound.length,
   };
@@ -145,4 +146,30 @@ test('remote recordings become library entries', async () => {
   assert.deepEqual(await remote.url('f'), reply);
   const off = client.createRemote(() => undefined);
   assert.deepEqual(await off.list(), []);
+});
+
+test('the write request names the id as a SHA-256 digest', async (t) => {
+  const { relay, calls, blobIdOf } = await setup(t);
+  const bytes = Uint8Array.of(4, 5, 6);
+  const id = await blobIdOf(bytes);
+  await relay.put(SCOPE, id, bytes);
+  const { reference } = calls.find(([mode]) => mode === 'write')[1];
+  assert.equal(reference.hash, 'sha256');
+  assert.equal(reference.digest, id);
+});
+
+test('bytes that do not hash to the id are refused both ways', async (t) => {
+  const { relay, calls, sent, blobIdOf, inbound } = await setup(t);
+  const other = await blobIdOf(Uint8Array.of(7));
+  await assert.rejects(relay.get(SCOPE, other), { code: 'protected/record' });
+  const bytes = Uint8Array.of(8);
+  await assert.rejects(relay.put(SCOPE, other, bytes), {
+    code: 'protected/record',
+  });
+  assert.deepEqual(sent, []);
+  assert.equal(
+    calls.some(([mode]) => mode === 'write'),
+    false,
+  );
+  assert.deepEqual(await relay.get(SCOPE, await blobIdOf(inbound)), inbound);
 });

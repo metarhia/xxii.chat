@@ -85,6 +85,9 @@ const productEntity = (name, strategy, sync) => {
   if (name === 'file' || name === 'profile-photo') indexes.push('checksum');
   if (name === 'hosted-access') indexes.push('allowed');
   if (name === 'recording-publication') indexes.push('fileId');
+  if (name === 'opaque-blob') {
+    indexes.push({ fields: ['binary.namespace', 'binary.digest'] });
+  }
   let encrypt = '';
   if (name === 'local-private-preference') encrypt = 'xxii-preferences';
   if (name === 'enrollment-merge') encrypt = 'xxii-enrollment';
