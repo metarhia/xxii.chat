@@ -320,3 +320,104 @@ test('bytes a peer serves under another id are refused', async (t) => {
   });
   assert.equal(methods[0], 'open');
 });
+
+const peerStreamOptions = async (t, options) => {
+  const { createPeerTransferLink } = await import(
+    `${STATIC}peer-transfer-link.js`
+  );
+  const seen = [];
+  const input = () => ({
+    id: 'input',
+    size: 1,
+    async *[Symbol.asyncIterator]() {
+      yield Uint8Array.of(1);
+    },
+    terminate: async () => {},
+  });
+  const output = () => ({
+    id: 'output',
+    write: () => true,
+    end: () => {},
+    on: () => {},
+    off: () => {},
+    toPromise: async () => {},
+    terminate: async () => {},
+  });
+  const local = [];
+  const worker = {
+    active: true,
+    createReadable: input,
+    createStream: output,
+    api: {
+      peertransfer: { reply: async (data) => local.push(data) },
+      peerbinary: { readRanges: async () => {}, release: async () => true },
+    },
+  };
+  const replies = [];
+  let replied = Promise.withResolvers();
+  const handlers = {};
+  const peer = {
+    active: true,
+    createReadable: (option) => {
+      seen.push(['input', option]);
+      return input();
+    },
+    createStream: (name, size, option) => {
+      seen.push(['output', option]);
+      return output();
+    },
+    api: {
+      peertransfer: {
+        on: (name, handler) => (handlers[name] = handler),
+        off: () => {},
+        request: async () => {},
+        reply: async (data) => {
+          replies.push(data);
+          replied.resolve();
+          return true;
+        },
+      },
+    },
+  };
+  const verified = { deviceId: PEER };
+  const link = createPeerTransferLink({
+    principal: () => verified,
+    browser: () => worker,
+    report: assert.fail,
+    openResource: () => ({ token: 'grant' }),
+    ...options,
+  });
+  t.after(() => link.close());
+  link.join(peer);
+  const frame = { device: PEER, request: 'in', method: 'readRanges' };
+  assert.equal(await link.request({ ...frame, args: {} }), undefined);
+  assert.deepEqual(
+    local.map(({ request, stream }) => [request, stream]),
+    [['in', 'output']],
+  );
+  handlers.request({ request: 'open', method: 'open', args: {} });
+  await replied.promise;
+  replied = Promise.withResolvers();
+  const args = { token: 'grant' };
+  handlers.request({ request: 'out', method: 'readRanges', args });
+  await replied.promise;
+  assert.deepEqual(
+    replies.map(({ request, error }) => [request, error]),
+    [
+      ['open', undefined],
+      ['out', undefined],
+    ],
+  );
+  return seen;
+};
+
+test('peer streams are sealed unless the link has no session', async (t) => {
+  assert.deepEqual(await peerStreamOptions(t, {}), [
+    ['input', { protect: true }],
+    ['output', { protect: true }],
+  ]);
+  assert.deepEqual(await peerStreamOptions(t, { protect: false }), [
+    ['input', { protect: false }],
+    ['output', { protect: false }],
+  ]);
+});

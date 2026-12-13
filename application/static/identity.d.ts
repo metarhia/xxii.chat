@@ -5,7 +5,8 @@ import type { RuntimeKeys } from './identity-storage.js';
 import type { SuiteReport } from './suite.js';
 import type { MembershipStore } from './membership-store.js';
 import type { MembershipSource } from './membership-storage.js';
-import type { Answer, Binding, Expect } from './auth.js';
+import type { Answer, Expect } from './auth.js';
+import type { Credential } from './peer-session.js';
 import type { MembershipView } from './membership-view.js';
 
 type IdentityState =
@@ -65,11 +66,8 @@ interface IdentityApi {
   identity(): Promise<PublicIdentity | null>;
   capabilities(): Promise<IdentityCapabilities>;
   membership(): Promise<MembershipSummary>;
-  authenticate(args: {
-    challenge: string;
-    purpose: 'peer';
-    expect?: { audience?: string; binding?: Binding };
-  }): Promise<{ response: string }>;
+  credential(): Promise<Credential>;
+  sign(args: { data: string }): Promise<{ signature: string }>;
   reset(args: { confirm: string }): Promise<IdentitySnapshot>;
 }
 

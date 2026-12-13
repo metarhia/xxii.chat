@@ -1,12 +1,14 @@
 import { Metacom, MetacomPeer } from './metacom.js';
 import { CONTROL, createPeerTransferLink } from './peer-transfer-link.js';
 import { hexOf } from './hash.js';
+import { protectionBoard } from './protection-board.js';
 import { VideoPieces, checkedManifest, hasPart } from './video-pieces.js';
 import { MAX_PIECES, POSTER_INDEX, videoClient } from './video-pieces.js';
 
 const HEARTBEAT_MS = 8000;
 const encoder = new TextEncoder();
 const PIECE_WAIT_MS = 30000;
+const PEER_POLICY = { session: 'off' };
 const MAX_SIGNALS = 80;
 
 const partIndex = (index) =>
@@ -25,7 +27,9 @@ class VideoLink {
     this.pending = false;
     this.ready = false;
     this.closed = false;
+    this.stopProtection = null;
     this.transfer = createPeerTransferLink({
+      protect: PEER_POLICY.session !== 'off',
       principal: () => (this.ready && !this.closed ? this.route : null),
       browser: () => this.worker,
       report: () => this.close(),
@@ -47,6 +51,10 @@ class VideoLink {
     this.onCancel = (frame) => {
       if (frame.device === this.route.deviceId) this.transfer.cancel(frame);
     };
+  }
+
+  get protectionKey() {
+    return `swarm:${this.peer}`;
   }
 
   async open() {
@@ -101,8 +109,12 @@ class VideoLink {
     ]);
     if (this.closed) return;
     if (role === 'answerer') {
-      const host = new MetacomPeer({ rtc });
+      const host = new MetacomPeer({ rtc, protection: PEER_POLICY });
       this.host = host;
+      host.on('protection', ({ protection }) => {
+        const facts = { protection, kind: 'swarm' };
+        if (!this.closed) protectionBoard.set(this.protectionKey, facts);
+      });
       host.register('swarm', {
         hello: ({ proof }) => {
           if (proof !== remoteProof || this.closed) {
@@ -119,8 +131,13 @@ class VideoLink {
       await host.open();
       return;
     }
-    const client = Metacom.create(peer, { transport: 'webrtc', rtc });
+    const options = { transport: 'webrtc', rtc, protection: PEER_POLICY };
+    const client = Metacom.create(peer, options);
     this.client = client;
+    const board = protectionBoard;
+    this.stopProtection = board.watch(this.protectionKey, client, {
+      kind: 'swarm',
+    });
     client.on('close', () => this.close());
     await client.open();
     await client.load('swarm', CONTROL);
@@ -214,6 +231,8 @@ class VideoLink {
     this.worker?.api[CONTROL]?.off('request', this.onRequest);
     this.worker?.api[CONTROL]?.off('cancel', this.onCancel);
     this.transfer.close();
+    this.stopProtection?.();
+    protectionBoard.remove(this.protectionKey);
     this.client?.close();
     this.host?.close();
     this.swarm.links.delete(this.peer);
@@ -245,6 +264,7 @@ class VideoSwarm {
     this.uploaded = 0;
     this.lastPeer = '';
     this.closed = false;
+    this.stopProtection = null;
     this.onSignal = (event) => {
       if (event.room !== this.room || event.message.target !== this.peer) {
         return;
@@ -281,7 +301,13 @@ class VideoSwarm {
     this.changed();
     const url = location.origin.replace(/^http/, 'ws');
     this.client = Metacom.create(url);
-    await this.client.open();
+    this.stopProtection = protectionBoard.watch('signal', this.client);
+    try {
+      await this.client.open();
+    } catch (error) {
+      if (this.closed) return;
+      throw error;
+    }
     if (this.closed) {
       this.client.close();
       return;
@@ -429,6 +455,7 @@ class VideoSwarm {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.timer);
+    this.stopProtection?.();
     this.api?.off('signal', this.onSignal);
     this.api?.off('peers', this.onPeers);
     if (this.api) {

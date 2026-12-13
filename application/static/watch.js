@@ -3,6 +3,8 @@ import { plural, emit } from './view.js';
 import { createIcon } from './icons.js';
 import { VideoSwarm } from './video-swarm.js';
 import { Metacom } from './metacom.js';
+import { protectionBoard } from './protection-board.js';
+import './protection-notice.js';
 import { createPersonalHub } from './personal-hub.js';
 import { readShare, shareUrlOf } from './video-pieces.js';
 import { renderTracks } from './video-metadata.js';
@@ -32,6 +34,7 @@ const markup = `
 </header>
 <video id="watch-player" controls playsinline hidden></video>
 <p id="watch-status" role="status">Connecting to peers…</p>
+<xxii-protection id="watch-protection"></xxii-protection>
 <div class="watch-actions">
   <button
     id="watch-keep"
@@ -212,6 +215,7 @@ globalThis.customElements.define('xxii-watch', WatchView);
 
 const KEEP_BATCH = 4;
 const view = document.querySelector('xxii-watch');
+view.querySelector('#watch-protection').board = protectionBoard;
 const video = view.player;
 const share = readShare(location.hash);
 const params = new URLSearchParams(location.search);
@@ -268,7 +272,7 @@ const paint = (session) => {
     return;
   }
   document.title = `${manifest.name} · xxii.chat`;
-  const count = [...links.values()].filter(({ endpoint }) => endpoint).length;
+  const count = [...links.values()].filter(({ ready }) => ready).length;
   const peers = plural(count, 'peer', 'peers');
   const copies = pieces.persisted.size;
   const total = manifest.hashes.length;
@@ -378,6 +382,8 @@ const worker = async () => {
     const client = Metacom.create(`${protocol}//${location.host}`, {
       worker: service.controller,
     });
+    const options = { kind: 'ordinary', proxied: true };
+    protectionBoard.watch('personal', client, options);
     await client.open();
     await client.load('localprefs', 'personal');
     await bindLocalPreferences(client, { watch: true });

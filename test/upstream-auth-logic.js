@@ -250,86 +250,25 @@ test('restores run one after another', async () => {
   assert.equal(server.seen.responses.length, 3);
 });
 
-test('the tab only obtains peer responses for peer challenges', async () => {
+test('the tab gets no challenge answered by the worker key', async () => {
   const ctx = await setup();
   const { lib } = ctx;
-  const identity = await ctx.identity.api.identity();
-  const audience = identity.deviceId;
-  const binding = { local: 'sha-256 AA:BB', remote: 'sha-256 CC:DD' };
-  const made = await lib.auth.createChallenge({
-    role: 'peer',
-    audience,
-    binding,
-  });
-  const args = { challenge: made.text, purpose: 'peer' };
-  const { response } = await ctx.identity.api.authenticate({
-    ...args,
-    expect: { audience, binding },
-  });
-  const { record } = await lib.auth.readResponse(response);
-  assert.equal(record.role, 'peer');
-  assert.equal(record.deviceId, identity.deviceId);
-  const cache = lib.cache.createMembershipCache();
-  const issued = { challenge: made.text, issuedAt: Date.now() };
-  const done = await lib.auth.verifyResponse({ text: response, issued, cache });
-  assert.equal(done.principal.role, 'peer');
-  const bad = (extra) => ctx.identity.api.authenticate({ ...args, ...extra });
-  await assert.rejects(bad({ purpose: 'server' }), { message: 'auth/purpose' });
-  await assert.rejects(bad({ purpose: undefined }), {
-    message: 'auth/purpose',
-  });
-  await assert.rejects(bad({ challenge: 7 }), {
-    message: 'auth/challenge-shape',
-  });
-  await assert.rejects(bad({ expect: { role: 'server' } }), {
-    message: 'auth/expect',
-  });
-  await assert.rejects(bad({ expect: { audience: 'f'.repeat(64) } }), {
-    code: 'auth/audience',
-  });
-  await assert.rejects(bad({ expect: { binding: { conn: 'x' } } }), {
-    code: 'auth/binding',
-  });
-  const forServer = await lib.auth.serverChallenge(
-    audience,
-    lib.ids.randomId(),
+  const { b64u, utf8 } = await import(`${STATIC}canonical.js`);
+  const made = await lib.auth.serverChallenge(
+    await lib.auth.originAudience(ORIGIN),
   );
-  await assert.rejects(bad({ challenge: forServer.text }), {
-    code: 'auth/role',
+  const data = b64u(utf8(made.text));
+  await assert.rejects(ctx.identity.api.sign({ data }), {
+    code: 'identity/sign-input',
   });
-  await assert.rejects(ctx.identity.api.authenticate(), {
-    message: 'auth/purpose',
-  });
-});
-
-test('peer signing is rate limited and exposes no key material', async () => {
-  const ctx = await setup();
-  const { lib } = ctx;
-  const identity = await ctx.identity.api.identity();
-  const made = await lib.auth.createChallenge({
-    role: 'peer',
-    audience: identity.deviceId,
-    binding: { local: 'sha-256 AA', remote: 'sha-256 BB' },
-  });
-  const args = { challenge: made.text, purpose: 'peer' };
-  let refused = 0;
-  let text = '';
-  for (let i = 0; i < 20; i++) {
-    try {
-      text += JSON.stringify(await ctx.identity.api.authenticate(args));
-    } catch (error) {
-      if (error.message === 'auth/rate') refused++;
-    }
-  }
-  assert.equal(refused, 4);
-  assert.ok(!text.includes('pkcs8'));
   assert.deepEqual(Object.keys(ctx.identity.api).sort(), [
-    'authenticate',
     'capabilities',
+    'credential',
     'identity',
     'membership',
     'ready',
     'reset',
+    'sign',
     'state',
   ]);
 });

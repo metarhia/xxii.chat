@@ -183,21 +183,16 @@ test('challenges carry role, audience, binding and a short ttl', async () => {
   assert.equal(await codeOf(auth.originAudience('')), 'auth/audience');
 });
 
-test('a peer challenge is answered with the peer role', async () => {
+test('a response in the peer role is refused', async () => {
   const ctx = fresh(await setup());
   const { b } = ctx.w.devices;
-  const rtc = { local: 'sha-256 AA:BB', remote: 'sha-256 CC:DD' };
-  const read = await challengeOf(ctx, { role: 'peer', binding: rtc });
+  const read = await challengeOf(ctx);
   const given = await answer(ctx, b, ctx.full, read);
-  const expect = { role: 'peer', audience: ctx.audience, binding: rtc };
-  const { principal } = await verify(ctx, given.text, read, { expect });
-  assert.equal(principal.role, 'peer');
-  const mirrored = { local: rtc.remote, remote: rtc.local };
-  const swapped = { expect: { ...expect, binding: mirrored } };
-  assert.equal(
-    await codeOf(verify(ctx, given.text, read, swapped)),
-    'auth/binding',
-  );
+  const relabeled = await raw(ctx, b, given, { role: 'peer' });
+  assert.equal(await codeOf(ctx.lib.auth.readResponse(relabeled)), 'auth/role');
+  assert.equal(await codeOf(verify(ctx, relabeled, read)), 'auth/role');
+  const { principal } = await verify(ctx, given.text, read);
+  assert.equal(principal.role, 'client');
 });
 
 test('forged identities do not authenticate', async () => {
@@ -350,28 +345,6 @@ test('a response answers only the challenge it was made for', async () => {
   const second = await challengeOf(ctx);
   const given = await answer(ctx, b, ctx.full, first);
   assert.equal(await codeOf(verify(ctx, given.text, second)), 'auth/challenge');
-  const asPeer = await challengeOf(ctx, {
-    role: 'peer',
-    binding: { local: 'sha-256 AA', remote: 'sha-256 BB' },
-  });
-  const wrong = await forged(ctx, asPeer, {
-    proof: JSON.parse(given.text).proof,
-  });
-  const body = JSON.parse(wrong.text);
-  assert.equal(body.role, 'peer');
-  const asServer = { ...asPeer.challenge, role: 'server' };
-  const hidden = await ctx.lib.auth.readChallenge(asServer);
-  const relabeled = { challenge: hidden.text, issuedAt: NOW };
-  const options = {
-    text: wrong.text,
-    issued: relabeled,
-    cache: ctx.cache,
-    now: NOW,
-  };
-  assert.equal(
-    await codeOf(ctx.lib.auth.verifyResponse(options)),
-    'auth/challenge',
-  );
 });
 
 test('a revoked device is refused even with an old head', async () => {

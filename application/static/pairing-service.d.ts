@@ -1,6 +1,7 @@
 import type { IdentityService } from './identity.js';
 import type { PairingRelay } from './pairing-relay.js';
 import type { Journal } from './pairing-journal.js';
+import type { MeshNote } from './mesh-notes.js';
 import type { FlowView } from './pairing-view.js';
 import type {
   EnrollmentMerge,
@@ -20,6 +21,7 @@ interface LinkView {
   flow: FlowView | null;
   incoming: { id: string; from: string; origin: string; exp: number } | null;
   peers: PeerLine[];
+  notes: MeshNote[];
 }
 
 interface MeshMessage {
@@ -34,7 +36,7 @@ interface PairingOptions {
   relay: PairingRelay;
   journal: Journal;
   origin: string;
-  broadcast?: (name: string, data: LinkView) => void;
+  broadcast?: (name: string, data: LinkView | { device: string }) => void;
   now?: () => number;
   onEnrolled?: (result: { userId: string }) => Promise<void> | void;
   onAdmitted?: (result: { deviceId: string }) => Promise<void> | void;
@@ -83,9 +85,14 @@ interface PairingApi {
   dismiss(): Promise<LinkView>;
   resume(args: { id: string }): Promise<LinkView>;
   resumeJoin(args: { id: string; code: string }): Promise<LinkView>;
-  peers(args: {
-    devices: Array<{ deviceId: string; name?: string; userId?: string }>;
-  }): Promise<{ count: number }>;
+  peers(
+    args: {
+      devices: Array<{ deviceId: string; name?: string; userId?: string }>;
+      notes?: unknown;
+    },
+    context?: { client?: unknown },
+  ): Promise<{ count: number }>;
+  retryLink(args: { device: string }): Promise<{ sent: boolean }>;
   inbound(args: {
     from: string;
     kind: string;

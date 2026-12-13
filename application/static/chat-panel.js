@@ -2,7 +2,10 @@ import { userName } from './names.js';
 import { plainOf } from './markdown.js';
 import { showPhoto } from './avatar.js';
 import { timeOf } from './view.js';
+import { protectionBoard } from './protection-board.js';
 import './capture-panel.js';
+
+const noteOf = (peer, state) => protectionBoard.annotate(state, peer);
 
 const rows = document.createElement('template');
 rows.innerHTML = `
@@ -60,11 +63,24 @@ class ChatPanel extends globalThis.HTMLElement {
       this.#members = this.querySelector('#member-list');
     }
     this.addEventListener('click', this.#click);
+    protectionBoard.on('update', this.#linkChanged);
   }
 
   disconnectedCallback() {
     this.removeEventListener('click', this.#click);
+    protectionBoard.off('update', this.#linkChanged);
   }
+
+  #linkChanged = (name) => {
+    if (!name.startsWith('mesh:')) return;
+    for (const item of this.querySelectorAll('.member[data-note]')) {
+      const text = protectionBoard.annotate(
+        item.dataset.note,
+        item.dataset.peer,
+      );
+      item.querySelector('.state').textContent = text;
+    }
+  };
 
   set heading(text) {
     this.#heading.textContent = text;
@@ -115,7 +131,8 @@ class ChatPanel extends globalThis.HTMLElement {
       item.querySelector('.handle-text').textContent = handle
         ? handle.slice(1)
         : 'you';
-      item.querySelector('.state').textContent = state;
+      item.dataset.note = state;
+      item.querySelector('.state').textContent = noteOf(peer, state);
       return item;
     });
     this.#members.replaceChildren(...items);

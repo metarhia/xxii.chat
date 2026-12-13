@@ -108,6 +108,19 @@ test(
     await viewer.wait(
       'document.querySelector("#watch-later")?.disabled === false',
     );
+    await viewer.wait(
+      `/(Direct connection|Through a relay), peer not verified/.test(
+        document.querySelector('#watch-protection').textContent)`,
+    );
+    const protection = await viewer.run(`
+    const notice = document.querySelector('#watch-protection');
+    const warning = notice.querySelector('.protection-warning');
+    return { hidden: warning.hidden, text: warning.textContent,
+      level: notice.dataset.level };
+  `);
+    assert.equal(protection.hidden, false);
+    assert.match(protection.text, /^Unencrypted connection to 127.0.0.1/);
+    assert.equal(protection.level, 'warning');
     assert.deepEqual(
       await viewer.run(`
     const view = video.closest('xxii-watch');
@@ -152,6 +165,7 @@ test(
         ([method, length]) => method === 'readRanges' && length === 512 * 1024,
       ),
     );
+    await viewer.wait('status.textContent.split(" · ").includes("1 peer")');
 
     await owner.run('document.querySelector("[data-share=stop]").click();');
     await viewer.wait('status.textContent.includes("0 peers")');

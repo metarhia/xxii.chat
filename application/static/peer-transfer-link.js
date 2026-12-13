@@ -15,8 +15,8 @@ const streamLength = (source) => {
   return size;
 };
 
-const withInput = async (connection, invoke, signal, use) => {
-  const stream = connection.createReadable();
+const withInput = async (connection, invoke, signal, use, options) => {
+  const stream = connection.createReadable(options);
   const call = invoke(stream.id);
   call.catch(() => {});
   try {
@@ -60,7 +60,9 @@ const createPeerTransferLink = ({
   report,
   openResource,
   onRead,
+  protect = true,
 }) => {
+  const sealed = { protect };
   const pending = new Map();
   const active = new Map();
   const grants = new Map();
@@ -191,9 +193,10 @@ const createPeerTransferLink = ({
     });
   };
 
-  const forward = async (connection, reply, result, source, signal, check) => {
+  const forward = async (connection, reply, transfer, options) => {
+    const { result, source, signal, check } = transfer;
     if (!source) return reply({ result });
-    const target = connection.createStream(UNIT, streamLength(result));
+    const target = connection.createStream(UNIT, streamLength(source), options);
     return Promise.all([
       reply({ result, stream: target.id }),
       send(target, source, signal, check),
@@ -207,7 +210,7 @@ const createPeerTransferLink = ({
     const reply = (data) =>
       current.api[CONTROL].reply({ request: frame.request, ...data });
     serveLocal(frame, signal, (result, source, check) =>
-      forward(current, reply, result, source, signal, check),
+      forward(current, reply, { result, source, signal, check }, sealed),
     )
       .catch((error) => reply({ error: errorOf(error) }))
       .catch(report);
@@ -234,7 +237,8 @@ const createPeerTransferLink = ({
     if (frame.method !== 'readRanges') {
       return use(await waitForBinary(signal, call(frame)));
     }
-    return withInput(peer, (stream) => call({ ...frame, stream }), signal, use);
+    const invoke = (stream) => call({ ...frame, stream });
+    return withInput(peer, invoke, signal, use, sealed);
   };
 
   const request = async (frame) => {
@@ -258,7 +262,7 @@ const createPeerTransferLink = ({
     try {
       return await remote(frame, signal, (result, source) => {
         check();
-        return forward(worker, reply, result, source, signal, check);
+        return forward(worker, reply, { result, source, signal, check });
       });
     } catch (error) {
       return await reply({ error: errorOf(error) });

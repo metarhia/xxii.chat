@@ -80,6 +80,8 @@ import { clearSiteData, announceCleared, onCleared } from './site-data.js';
 import { SoloCapture } from './capture.js';
 import { SettingsView } from './settings.js';
 import './app-shell.js';
+import './protection-notice.js';
+import { describeApplication } from './transport-protection.js';
 import './dashboard.js';
 import { MessageNotices } from './message-notice.js';
 import './recordings-screen.js';
@@ -496,6 +498,7 @@ const PERSON_FLAGS = ['mic', 'camera', 'screen', 'windowShare', 'hand'];
 const PROGRAM_FLAGS = ['recording', 'live', 'optOut'];
 const CALL_FLAGS = PERSON_FLAGS.concat(PROGRAM_FLAGS);
 const TITLE = 'XXII Chat';
+const DIRECT_ENCRYPTION = describeApplication(true);
 const NARROW = '(max-width: 900px)';
 const COARSE = '(pointer: coarse)';
 const FLASH_COLOR = 'rgba(255, 97, 0, 0.25)';
@@ -936,6 +939,13 @@ class ChatApplication extends Application {
     this.capturePanel = this.panelView.capturePanel;
     this.header = shell.header;
     this.toast = shell.toast;
+    shell.protection.board = this.protection;
+    shell.protection.addEventListener(
+      'xxii-protection-review',
+      ({ detail }) => {
+        if (detail?.name === 'node') this.openSettings('network');
+      },
+    );
     this.chatView = shell.chat;
     this.chatScroll = shell.scroll;
     this.chatMessages = this.chatScroll.messages;
@@ -1375,6 +1385,7 @@ class ChatApplication extends Application {
       this.restoreCall();
     });
     this.on('network', () => this.updateInterface());
+    this.on('protection', () => this.updateInterface());
     this.on('version', (versions) => this.showVersion(versions));
     this.on('storage', ({ message }) =>
       this.showNotification(message, 'error'),
@@ -2441,7 +2452,7 @@ class ChatApplication extends Application {
     }
     const peer = this.peerOf(this.chat);
     const linked = this.mesh.reachable().some(({ userId }) => userId === peer);
-    return linked ? 'Direct device connected' : 'Encrypted direct conversation';
+    return linked ? 'Direct device connected' : DIRECT_ENCRYPTION.label;
   }
 
   renderHeader(view) {
@@ -6088,6 +6099,7 @@ class ChatApplication extends Application {
       isCheckingVersion: this.isCheckingVersion,
       canInstall: this.prompt !== null,
       connected: this.connected,
+      protection: this.protection.describe('node')?.label ?? '',
       online: this.online,
       leader: this.mesh?.isLeader === true,
       linked: this.mesh?.linked ?? 0,

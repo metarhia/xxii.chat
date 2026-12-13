@@ -97,6 +97,12 @@ test(
       );
       assert.equal(found.role, 'peer');
       assert.ok(found.perms.includes('read-direct'));
+      const session = (side, other) =>
+        side.run(`return app.mesh.links.get('${other.peer}').principal
+          .sessionId;`);
+      const left = await session(ada, bob);
+      assert.match(left, /^[\w-]{16,}$/);
+      assert.equal(await session(bob, ada), left);
     });
 
     const secret = 'secret direct over authenticated rtc';

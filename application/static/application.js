@@ -3,6 +3,7 @@ import { bindRecordingStore } from './recording-client.js';
 import { bindStudioStore } from './studio-storage.js';
 import { bindLocalPreferences } from './preferences.js';
 import { Metacom } from './metacom.js';
+import { protectionBoard } from './protection-board.js';
 import { createIdentityClient } from './identity-client.js';
 import { takePairFragment } from './pairing-link.js';
 import { startStorageIo } from './storage-owner.js';
@@ -32,6 +33,7 @@ const CONFIG_DEFAULTS = {
   notificationTimeout: 3000,
   serviceWorker: '/worker.js',
   units: [],
+  development: { origins: [] },
 };
 
 const versionMeta = () => document.querySelector('meta[name="xxii-version"]');
@@ -111,6 +113,9 @@ class Application extends Emitter {
   constructor(config = {}) {
     super();
     this.config = { ...CONFIG_DEFAULTS, ...config };
+    this.protection = protectionBoard;
+    protectionBoard.configure(this.config.development);
+    protectionBoard.on('change', (summary) => this.emit('protection', summary));
     this.metacom = null;
     this.api = null;
     this.identity = null;
@@ -176,6 +181,15 @@ class Application extends Emitter {
       this.connected = connected;
       this.emit('status', { connected });
     };
+    const retry = () => {
+      const uplink = this.api?.uplink;
+      if (typeof uplink?.retry !== 'function') return;
+      uplink
+        .retry()
+        .catch((error) => this.logger?.log('Retry:', error.message));
+    };
+    const node = { kind: 'node', proxied: true, retry };
+    protectionBoard.watch('node', metacom, node);
     metacom.on('status', status);
     metacom.on('close', () => status({ connected: false }));
     metacom.on('error', (error) => {

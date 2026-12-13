@@ -1,4 +1,5 @@
 const REPORT_MS = 15000;
+const LINK_NAMES = ['mesh:', 'failed:', 'connecting:'];
 
 const bindWorker = ({
   mesh,
@@ -10,7 +11,7 @@ const bindWorker = ({
 }) => {
   const report = () => {
     const reachable = mesh.reachable();
-    link.peers({ devices: reachable }).catch(() => {});
+    link.peers({ devices: reachable, notes: mesh.notes() }).catch(() => {});
     if (!peersync) return;
     const own = mesh.local?.userId;
     const devices = [];
@@ -20,6 +21,21 @@ const bindWorker = ({
       else others.push(deviceId);
     }
     peersync.devices({ devices, others }).catch(() => {});
+  };
+
+  let isQueued = false;
+  const changed = (name) => {
+    const isLink = LINK_NAMES.some((prefix) => name.startsWith(prefix));
+    if (!isLink || isQueued) return;
+    isQueued = true;
+    queueMicrotask(() => {
+      isQueued = false;
+      report();
+    });
+  };
+  const retry = (message) => {
+    const device = message?.device;
+    if (typeof device === 'string') mesh.retry(device).catch(() => {});
   };
 
   const inbound = (message) => link.inbound(message).catch(() => {});
@@ -40,6 +56,8 @@ const bindWorker = ({
   mesh.on('pairing', inbound);
   link.on('outbound', outbound);
   mesh.on('links', report);
+  mesh.board.on('update', changed);
+  link.on('retry', retry);
   if (peersync) {
     mesh.on('sync', frame);
     peersync.on('outbound', send);
@@ -54,6 +72,8 @@ const bindWorker = ({
   return () => {
     clearInterval(timer);
     mesh.off('links', report);
+    mesh.board.off('update', changed);
+    link.off('retry', retry);
     peerfiles?.off('request', file);
     peertransfer?.off('request', transfer);
     peertransfer?.off('cancel', cancel);

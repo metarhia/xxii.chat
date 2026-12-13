@@ -1,9 +1,11 @@
 import type { DeviceRecord } from './identity-records.js';
 import type { MembershipCache } from './membership-cache.js';
-import type { MembershipStore } from './membership-store.js';
+import type { HeadInspection, MembershipStore } from './membership-store.js';
+import type { MemberEntry } from './membership.js';
 
-type ChallengeRole = 'server' | 'peer';
-type ResponseRole = 'client' | 'peer';
+type ChallengeRole = 'server';
+type ResponseRole = 'client';
+type PrincipalRole = 'client' | 'peer';
 
 type Binding = { conn: string } | { local: string; remote: string };
 
@@ -60,7 +62,7 @@ interface Principal {
   seq: number;
   stale: boolean;
   conflict: string | null;
-  role: ResponseRole;
+  role: PrincipalRole;
   sessionId: string;
   name: string;
   kind: string;
@@ -75,6 +77,24 @@ interface Issued {
 interface Answer {
   text: string;
   challengeId: string;
+}
+
+interface MembershipPosition {
+  userId: string;
+  deviceId: string;
+  head: string;
+  gen: number;
+  seq: number;
+  role: PrincipalRole;
+  proof?: Proof;
+}
+
+interface Proved {
+  userId: string;
+  head: string;
+  gen: number;
+  seq: number;
+  proof?: Proof;
 }
 
 interface ChallengeTable<Owner extends object> {
@@ -135,6 +155,34 @@ declare function answerChallenge(options: {
   withProof?: boolean;
   anchored?: boolean;
 }): Promise<Answer>;
+declare function proveMembership(options: {
+  store: MembershipStore;
+  deviceId: string;
+  genesis: string;
+  withProof?: boolean;
+  anchored?: boolean;
+}): Promise<Proved>;
+declare function checkProof(proof: unknown): void;
+declare function learnProof(
+  cache: MembershipCache,
+  record: MembershipPosition,
+  anchors?: boolean,
+): Promise<{ store: MembershipStore; learned: boolean }>;
+declare function checkPosition(
+  inspection: HeadInspection,
+  record: MembershipPosition,
+): void;
+declare function checkActive(
+  inspection: HeadInspection,
+  record: MembershipPosition,
+  descriptor: { body: object },
+): MemberEntry;
+declare function principalOf(
+  record: MembershipPosition,
+  sessionId: string,
+  inspection: HeadInspection,
+  entry: MemberEntry,
+): Principal;
 declare function verifyResponse(options: {
   text: string | Uint8Array;
   issued: Issued;
@@ -153,6 +201,7 @@ export {
   ChallengeRole,
   ResponseRole,
   Binding,
+  PrincipalRole,
   Challenge,
   ReadChallenge,
   Proof,
@@ -161,6 +210,8 @@ export {
   Principal,
   Issued,
   Answer,
+  MembershipPosition,
+  Proved,
   ChallengeTable,
   VERSION,
   CHALLENGE_MAX_BYTES,
@@ -176,6 +227,12 @@ export {
   createResponse,
   readResponse,
   answerChallenge,
+  proveMembership,
+  checkProof,
+  learnProof,
+  checkPosition,
+  checkActive,
+  principalOf,
   verifyResponse,
   createChallengeTable,
 };

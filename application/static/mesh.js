@@ -1,9 +1,12 @@
 import { Metacom, MetacomPeer } from './metacom.js';
 import { Emitter } from './metautil.js';
+import { protectionBoard } from './protection-board.js';
+import { MAX_NOTES, readNote } from './mesh-notes.js';
+import { createMirror } from './mesh-mirror.js';
 import { isDeviceId } from './ids.js';
 import { authorizeSync, pin, SYNC_TEXT_MAX } from './mesh-rules.js';
-import { createPeerAuth } from './peer-auth.js';
-import { createFingerprints } from './rtc-binding.js';
+import { VERIFY_MS } from './peer-session.js';
+import { createPeerVerifier, handshakeIdentity } from './peer-session.js';
 import { createMembershipCache } from './membership-cache.js';
 import { bindWorker } from './personal-mesh.js';
 import { createKnownCall } from './known-call.js';
@@ -15,14 +18,8 @@ import { CONTROL, createPeerTransferLink } from './peer-transfer-link.js';
 const ICE = { iceServers: [] };
 const LOCK = 'xxii:mesh';
 const PROTOCOL = 'metacom:rtc';
-const LINK_UNITS = [
-  'auth',
-  'pairing',
-  'sync',
-  'peerfiles',
-  'hostedpeer',
-  CONTROL,
-];
+const LINK_UNITS = ['pairing', 'sync', 'peerfiles', 'hostedpeer', CONTROL];
+const SESSION_ROLES = { answerer: 'responder', offerer: 'initiator' };
 const PAIRING_KINDS = ['offer', 'message', 'request', 'closed'];
 const PAIRING_TEXT_MAX = 20000;
 const HANDSHAKE_MS = { answerer: 15000, offerer: 10000 };
@@ -30,8 +27,13 @@ const HOLD_MS = 5000;
 const HOLD_LIMIT = 64;
 const CACHE_USERS = 64;
 const LINK_LIMIT = 16;
+const RETRY_MS = 30_000;
+const RETRY_MAX_MS = 600_000;
 
 const isOnline = (entry) => entry.status !== 'offline';
+
+const nextRetry = (previous, timing) =>
+  previous > 0 ? Math.min(previous * 2, timing.retryMax) : timing.retry;
 
 const isPairing = (message) =>
   PAIRING_KINDS.includes(message?.kind) &&
@@ -54,8 +56,10 @@ class PeerLink extends Emitter {
   #onPairing = (message) => this.#takePairing(message);
   #onSync = (message) => this.#takeSync(message);
   #closed = false;
-  #fingerprints = null;
-  #auth = null;
+  #failed = false;
+  #entry = null;
+  #verifier = null;
+  #principal = null;
   #fileLink;
   #hostedLink;
   #transfer;
@@ -81,102 +85,133 @@ class PeerLink extends Emitter {
     });
     this.role = role ?? (mesh.deviceId < remote ? 'answerer' : 'offerer');
     this.connected = false;
-    this.#fingerprints = createFingerprints({
-      localId: mesh.deviceId,
-      remoteId: remote,
-      role: this.role,
-    });
-    this.#auth = createPeerAuth({
+    const entry = { protection: null, connected: false, kind: 'mesh' };
+    this.#entry = mesh.board.track(`mesh:${remote}`, entry);
+    this.#verifier = createPeerVerifier({
       deviceId: mesh.deviceId,
-      authenticate: (args) => mesh.authenticate(args),
-      fingerprints: () => this.#fingerprints.read(),
+      remote,
+      role: SESSION_ROLES[this.role],
       cache: mesh.cache,
       expected: () => mesh.expected(remote),
+      report: (error) => this.emit('error', error),
+      timeout: mesh.timing.verify,
     });
     const rtc = {
       localId: mesh.deviceId,
       peerId: remote,
       role: this.role,
-      signaling: this.#signaling(),
+      signaling: mesh.signaling(remote),
       configuration: ICE,
       handshakeTimeout: HANDSHAKE_MS[this.role],
     };
-    if (this.role === 'answerer') this.#serve(rtc);
-    else this.#join(rtc);
+    const protection = {
+      session: 'required',
+      identity: mesh.handshake,
+      verify: (peer) => this.#verifier.verify(peer),
+      protect: LINK_UNITS,
+    };
+    if (this.role === 'answerer') {
+      const names = [`rtc:${mesh.deviceId}`];
+      this.#serve(rtc, { ...protection, requireKey: true, names });
+    } else {
+      this.#join(rtc, protection);
+    }
   }
 
   get principal() {
-    return this.#auth.principal;
+    return this.#principal;
   }
 
   get remoteApi() {
     return this.#client?.api ?? null;
   }
 
-  #signaling() {
-    const base = this.#mesh.signaling(this.remote);
-    const fingerprints = this.#fingerprints;
-    return {
-      send: (message) => {
-        fingerprints.sent(message);
-        return base.send(message);
-      },
-      subscribe: (listener) => {
-        fingerprints.reset();
-        return base.subscribe((message) => {
-          fingerprints.received(message);
-          listener(message);
-        });
-      },
-      close: () => base.close(),
-    };
+  get protection() {
+    if (this.#host) return this.#host.protection(this.remote) ?? null;
+    return this.#client?.protection ?? null;
   }
 
-  #verified() {
-    if (this.#closed) return;
-    const principal = this.principal;
-    if (principal !== null) pin(this.#mesh.pins, this.remote, principal);
-    this.emit('state', this.connected);
-    this.#hostedLink.kick();
+  #paint() {
+    const owner = this.#principal?.userId ?? '';
+    const { protection, connected } = this;
+    const facts = { protection, connected, kind: 'mesh', owner };
+    this.#entry?.update(facts);
   }
 
-  #resetAuth() {
-    this.#auth.reset();
+  #established(endpoint) {
+    if (this.#closed) return false;
+    const principal = this.#verifier.take(endpoint);
+    this.#principal = principal;
+    if (principal === null) {
+      this.emit('error', new Error('peer/unverified'));
+      return false;
+    }
+    pin(this.#mesh.pins, this.remote, principal);
+    return true;
+  }
+
+  #fail(error, endpoint) {
+    this.emit('error', error);
+    if (this.#closed || this.#failed || endpoint?.state !== 'failed') return;
+    this.#failed = true;
+    this.emit('failed', endpoint.code);
+  }
+
+  #ended() {
+    this.#verifier.reset();
+    this.#principal = null;
     this.#hostedLink.reset();
     this.#transfer.close();
+    this.#paint();
   }
 
-  #serve(rtc) {
-    const host = new MetacomPeer({ rtc });
-    host.register('auth', this.#authApi());
-    host.register('pairing', this.#pairingApi());
-    host.register('sync', this.#syncApi());
-    this.#fileLink.serve(host);
-    this.#hostedLink.serve(host);
-    this.#transfer.serve(host);
+  #admits(context) {
+    const { principal } = this;
+    if (principal === null || context?.sealed !== true) return false;
+    return context.protection?.endpoint?.id === principal.sessionId;
+  }
+
+  #guard(methods) {
+    const guarded = {};
+    for (const [name, method] of Object.entries(methods)) {
+      guarded[name] = (args, context) => {
+        if (!this.#admits(context)) throw new Error('peer/unverified');
+        return method(args, context);
+      };
+    }
+    return guarded;
+  }
+
+  #serve(rtc, protection) {
+    const host = new MetacomPeer({ rtc, protection });
+    const sealed = {
+      register: (unit, methods) =>
+        host.register(unit, this.#guard(methods), { protect: true }),
+      broadcast: (name, data) => host.broadcast(name, data),
+    };
+    sealed.register('pairing', this.#pairingApi());
+    sealed.register('sync', this.#syncApi());
+    this.#fileLink.serve(sealed);
+    this.#hostedLink.serve(sealed);
+    this.#transfer.serve(sealed);
     host.on('connect', () => {
-      this.#resetAuth();
+      const endpoint = host.protection(this.remote)?.endpoint;
+      if (!this.#established(endpoint)) return;
       this.#setConnected(true);
+      this.#hostedLink.kick();
     });
     host.on('disconnect', () => {
-      this.#resetAuth();
+      this.#ended();
       this.#setConnected(false);
     });
-    host.on('error', (error) => this.emit('error', error));
+    host.on('protection', ({ peerId }) => {
+      if (peerId === this.remote) this.#paint();
+    });
+    host.on('error', (error) => {
+      this.#fail(error, host.protection(this.remote)?.endpoint);
+    });
     this.#host = host;
     host.open().catch((error) => this.emit('error', error));
-  }
-
-  #authApi() {
-    const auth = this.#auth;
-    return {
-      exchange: (args) => auth.exchange(args),
-      finish: async (args) => {
-        const done = await auth.finish(args);
-        this.#verified();
-        return done;
-      },
-    };
   }
 
   #pairingApi() {
@@ -229,32 +264,33 @@ class PeerLink extends Emitter {
     return true;
   }
 
-  async #authenticate() {
-    const auth = this.#auth;
-    const api = this.#client.api.auth;
-    if (!api) return;
-    await auth.run({ exchange: api.exchange, finish: api.finish });
-    this.#verified();
-  }
-
-  #join(rtc) {
-    const client = Metacom.create(this.remote, { transport: 'webrtc', rtc });
+  #join(rtc, protection) {
+    const client = Metacom.create(this.remote, {
+      transport: 'webrtc',
+      rtc,
+      protection,
+    });
     this.#client = client;
     client.on('open', () => {
+      if (!this.#established(client.protection?.endpoint)) return;
       this.#joined().catch((error) => this.emit('error', error));
     });
     client.on('close', () => {
-      this.#resetAuth();
+      this.#ended();
       this.#setConnected(false);
     });
-    client.on('error', (error) => this.emit('error', error));
+    client.on('protection', () => this.#paint());
+    client.on('error', (error) => {
+      this.#fail(error, client.protection?.endpoint);
+    });
     client.open().catch(() => {});
   }
 
   async #joined() {
     const client = this.#client;
+    const { principal } = this;
     await client.load(...LINK_UNITS);
-    if (this.#closed) return;
+    if (this.#closed || this.principal !== principal) return;
     const { pairing, sync } = client.api;
     addListener(pairing, 'message', this.#onPairing);
     addListener(sync, 'message', this.#onSync);
@@ -262,12 +298,13 @@ class PeerLink extends Emitter {
     this.#hostedLink.join(client);
     this.#transfer.join(client);
     this.#setConnected(true);
-    await this.#authenticate();
+    this.#hostedLink.kick();
   }
 
   #setConnected(connected) {
     if (this.#closed || this.connected === connected) return;
     this.connected = connected;
+    this.#paint();
     this.emit('state', connected);
   }
 
@@ -295,10 +332,13 @@ class PeerLink extends Emitter {
     const api = this.#client?.api;
     api?.pairing?.off('message', this.#onPairing);
     api?.sync?.off('message', this.#onSync);
-    this.#auth.reset();
+    this.#verifier.reset();
+    this.#principal = null;
     this.#host?.close();
     this.#client?.close();
     this.connected = false;
+    this.#entry?.release();
+    this.#entry = null;
   }
 }
 
@@ -326,15 +366,31 @@ class Mesh extends Emitter {
   #lifetime = null;
   #upstream = null;
   #unbindWorker = null;
+  #retries = new Map();
+  #notices = new Map();
+  #mirror = null;
+  #blocked = new Map();
 
-  constructor(app) {
+  constructor(app, options = {}) {
     super();
     this.#app = app;
+    this.timing = {
+      retry: options.retry ?? RETRY_MS,
+      retryMax: options.retryMax ?? RETRY_MAX_MS,
+      verify: options.verify ?? VERIFY_MS,
+    };
+    this.board = options.board ?? protectionBoard;
+    this.cooldowns = new Map();
+    this.failures = new Map();
     this.local = null;
     this.pins = new Map();
     this.cache = createMembershipCache({ max: CACHE_USERS });
     this.peers = new Map();
     this.isLeader = false;
+    this.handshake = handshakeIdentity({
+      credential: () => app.identity.credential(),
+      sign: (args) => app.identity.sign(args),
+    });
     this.#onUpdate = ({ peers }) => this.update(peers);
     this.#onSignal = (message) => this.receive(message);
   }
@@ -364,6 +420,7 @@ class Mesh extends Emitter {
     const { signal } = controller;
     const { locks } = navigator;
     if (!locks) return void this.#lead();
+    this.#follow();
     const hold = () =>
       new Promise((resolve) => {
         if (signal.aborted) {
@@ -378,7 +435,16 @@ class Mesh extends Emitter {
     });
   }
 
+  #follow() {
+    this.#mirror ??= createMirror({
+      board: this.board,
+      link: () => this.#app.link,
+    });
+    this.#mirror.start();
+  }
+
   #lead() {
+    this.#mirror?.stop();
     this.isLeader = true;
     this.bindWorker();
     this.emit('leader');
@@ -479,6 +545,7 @@ class Mesh extends Emitter {
     const list = await this.announce();
     if (lifetime.signal.aborted || !Array.isArray(list)) return;
     this.peers = new Map(list.map((entry) => [entry.peer, entry]));
+    this.#refreshNotices();
     this.emit('peers');
   }
 
@@ -496,6 +563,7 @@ class Mesh extends Emitter {
     if (!Array.isArray(list)) return;
     this.peers = new Map(list.map((entry) => [entry.peer, entry]));
     if (this.isLeader) this.#reconcile();
+    this.#refreshNotices();
     this.emit('peers');
   }
 
@@ -506,6 +574,7 @@ class Mesh extends Emitter {
       if (!isGone || link.connected || this.#routes.has(link.remote)) continue;
       link.close();
       this.#links.delete(link.remote);
+      this.#showFailure(link.remote);
     }
     for (const entry of this.peers.values()) {
       const isSelf = entry.peer === this.deviceId;
@@ -536,6 +605,7 @@ class Mesh extends Emitter {
       link.close();
       this.#links.delete(remote);
     }
+    this.#forget(device);
     this.emit('links');
   }
 
@@ -557,11 +627,6 @@ class Mesh extends Emitter {
     const found = await this.#app.identity.identity();
     if (lifetime?.signal.aborted || !found) return;
     this.local = { userId: found.userId, deviceId: found.deviceId };
-  }
-
-  authenticate({ challenge, expect }) {
-    const purpose = 'peer';
-    return this.#app.identity.authenticate({ challenge, expect, purpose });
   }
 
   async expected(remote) {
@@ -595,9 +660,125 @@ class Mesh extends Emitter {
     return expected;
   }
 
+  #failed(remote, link, code) {
+    if (this.#links.get(remote) !== link) return;
+    const { role, protection } = link;
+    link.close();
+    this.#links.delete(remote);
+    const previous = this.cooldowns.get(remote)?.delay ?? 0;
+    const delay = nextRetry(previous, this.timing);
+    const until = Date.now() + delay;
+    this.cooldowns.set(remote, { until, delay });
+    const failure = { code: code || 'EHANDSHAKE', role, until };
+    this.#notify(remote, failure, protection);
+    clearTimeout(this.#retries.get(remote));
+    const retry = () => {
+      this.#retries.delete(remote);
+      if (this.isLeader && this.#lifetime) this.#reconcile();
+    };
+    this.#retries.set(remote, setTimeout(retry, delay));
+    this.emit('links');
+  }
+
+  #notify(remote, failure, base) {
+    this.failures.set(remote, failure);
+    const { code } = failure;
+    const endpoint = { ...base?.endpoint, state: 'failed', code };
+    this.#blocked.set(remote, { ...base, endpoint });
+    this.#showFailure(remote);
+  }
+
+  #show(remote, prefix, facts) {
+    const known = this.#notices.get(remote);
+    if (known?.prefix === prefix) return void known.handle.update(facts);
+    known?.handle.release();
+    const handle = this.board.track(`${prefix}${remote}`, facts);
+    this.#notices.set(remote, { prefix, handle });
+  }
+
+  #untilOf(remote) {
+    const failure = this.failures.get(remote);
+    const entry = this.peers.get(remote);
+    const isAutomatic = Boolean(entry && isOnline(entry));
+    return failure && isAutomatic ? failure.until : 0;
+  }
+
+  notes() {
+    const found = new Map();
+    for (const [remote, link] of this.#links) {
+      const { principal } = link;
+      if (!link.connected || principal === null) continue;
+      const { protection } = link;
+      const owner = principal.userId;
+      found.set(remote, { device: remote, state: 'linked', protection, owner });
+    }
+    for (const [remote, { prefix }] of this.#notices) {
+      const device = remote;
+      if (prefix === 'connecting:') {
+        found.set(remote, { device, state: 'connecting' });
+        continue;
+      }
+      const protection = this.#blocked.get(remote);
+      const until = this.#untilOf(remote);
+      found.set(remote, { device, state: 'failed', protection, until });
+    }
+    const list = [...found.values()].map(readNote);
+    return list.filter((note) => note !== null).slice(0, MAX_NOTES);
+  }
+
+  #showFailure(remote) {
+    const failure = this.failures.get(remote);
+    const protection = this.#blocked.get(remote);
+    if (!failure || !protection) return;
+    const until = this.#untilOf(remote);
+    const retry = () => this.#again(remote);
+    this.#show(remote, 'failed:', { protection, kind: 'mesh', until, retry });
+  }
+
+  #showConnecting(remote) {
+    const facts = { protection: null, kind: 'mesh', connecting: true };
+    this.#show(remote, 'connecting:', facts);
+  }
+
+  #refreshNotices() {
+    for (const [remote, { prefix }] of this.#notices) {
+      if (prefix === 'failed:') this.#showFailure(remote);
+    }
+  }
+
+  #forget(remote) {
+    this.failures.delete(remote);
+    this.#blocked.delete(remote);
+    this.#notices.get(remote)?.handle.release();
+    this.#notices.delete(remote);
+  }
+
+  #settled(remote, link) {
+    if (link.connected && link.principal !== null) {
+      this.cooldowns.delete(remote);
+      this.#forget(remote);
+    }
+    this.emit('links');
+  }
+
+  #again(remote) {
+    this.retry(remote).catch((error) => this.emit('error', error));
+  }
+
+  async retry(remote) {
+    const failure = this.failures.get(remote);
+    if (!failure || !this.isLeader || !this.#lifetime) return false;
+    if (this.#links.has(remote) || this.#pending.has(remote)) return false;
+    clearTimeout(this.#retries.get(remote));
+    this.#retries.delete(remote);
+    await this.#connect(remote, failure.role);
+    return true;
+  }
+
   async #connect(remote, role) {
     if (!isDeviceId(remote) || remote === this.deviceId) return;
     if (this.#links.has(remote) || this.#pending.has(remote)) return;
+    if (this.#retries.has(remote)) return;
     if (this.#links.size + this.#pending.size >= LINK_LIMIT) return;
     const pending = this.#pending;
     const lifetime = this.#lifetime;
@@ -606,9 +787,11 @@ class Mesh extends Emitter {
       await this.identify();
       if (lifetime.signal.aborted || !this.local) return;
       const link = new PeerLink(this, remote, role);
-      link.on('state', () => this.emit('links'));
+      link.on('state', () => this.#settled(remote, link));
       link.on('error', (error) => this.emit('error', error));
+      link.on('failed', (code) => this.#failed(remote, link, code));
       this.#links.set(remote, link);
+      if (this.failures.has(remote)) this.#showConnecting(remote);
       this.emit('links');
     } finally {
       pending.delete(remote);
@@ -678,6 +861,9 @@ class Mesh extends Emitter {
     }
     this.#links.get(device)?.close();
     this.#links.delete(device);
+    this.#forget(device);
+    clearTimeout(this.#retries.get(device));
+    this.#retries.delete(device);
     this.#routes.set(device, 'known');
     this.pins.set(device, result.userId);
     this.#known.set(result.userId, { device, endpoint });
@@ -734,14 +920,30 @@ class Mesh extends Emitter {
     if (message?.protocol !== PROTOCOL || message.target !== this.deviceId) {
       return false;
     }
-    const listeners = this.#listeners.get(message.source);
+    const { source } = message;
+    const listeners = this.#listeners.get(source);
     const isWaiting = !listeners || listeners.size === 0;
-    if (isWaiting) return this.isLeader && this.#hold(message);
+    if (isWaiting) {
+      const isHeld = this.isLeader && this.#hold(message);
+      if (isHeld) this.#revive(source);
+      return isHeld;
+    }
     for (const listener of listeners) listener(message);
     return true;
   }
 
+  #revive(remote) {
+    const entry = this.peers.get(remote);
+    if (!entry || !isOnline(entry) || this.#routes.has(remote)) return;
+    this.#connect(remote).catch((error) => this.emit('error', error));
+  }
+
   stop() {
+    for (const timer of this.#retries.values()) clearTimeout(timer);
+    this.#retries.clear();
+    this.cooldowns.clear();
+    for (const remote of [...this.failures.keys()]) this.#forget(remote);
+    this.#mirror?.stop();
     this.#lifetime?.abort();
     this.#lifetime = null;
     this.isLeader = false;
@@ -768,4 +970,4 @@ class Mesh extends Emitter {
   }
 }
 
-export { Mesh };
+export { LINK_LIMIT, HANDSHAKE_MS, RETRY_MS, RETRY_MAX_MS, nextRetry, Mesh };
