@@ -145,6 +145,8 @@ const UNIT = [
   'video-edit-logic.js',
   'video-transfer-logic.js',
   'whip-logic.js',
+  'session-client-logic.js',
+  'worker-session-logic.js',
 ];
 
 const BROWSER = [
@@ -177,6 +179,7 @@ const BROWSER = [
   'multi-device-chat.js',
   'personal-devices-browser.js',
   'linked-devices.js',
+  'lock-browser.js',
   'layout-zones.js',
   'menu.js',
   'notifications-settings.js',

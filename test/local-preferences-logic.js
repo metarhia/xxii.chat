@@ -20,8 +20,10 @@ const open = async (t) => {
   const unit = new EventEmitter();
   const changes = [];
   const reports = [];
+  const changed = [];
   let userId = ALICE;
   const service = createLocalPreferences({
+    onChange: (key) => changed.push(key),
     storage,
     account: async () => ({ userId, deviceId: DEVICE }),
     report: (error) => reports.push(error),
@@ -40,8 +42,24 @@ const open = async (t) => {
     userId = owner;
     service.invalidate();
   };
-  return { unit, storage, select, changes, reports, service };
+  return { unit, storage, select, changes, changed, reports, service };
 };
+
+test('installation preferences are readable without an account', async (t) => {
+  const { readInstallPreference } =
+    await import('../application/static/local-preferences.js');
+  const { unit, storage, changed } = await open(t);
+  const { binding } = await unit.state();
+  const value = '{"idle":60000,"sleep":false}';
+  await unit.write({ binding, key: 'xxii:lock', value });
+  assert.deepEqual(changed, ['xxii:lock']);
+  assert.equal(await readInstallPreference(storage, 'xxii:lock'), value);
+  assert.equal(await readInstallPreference(storage, 'xxii:device'), null);
+  await assert.rejects(
+    readInstallPreference(storage, 'xxii:settings'),
+    /Not an installation preference/,
+  );
+});
 
 test('preferences isolate hardware settings and secrets', async (t) => {
   const { unit, storage, select, changes, service } = await open(t);

@@ -5,6 +5,7 @@ const INSTALL = new Map([
   ['xxii:devices', 4 * KB],
   ['xxii:storage-persist', 16],
   ['xxii:device', 64],
+  ['xxii:lock', 64],
 ]);
 const ACCOUNT = new Map([
   ['xxii:settings', 4 * KB],

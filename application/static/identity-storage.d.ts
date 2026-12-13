@@ -3,9 +3,9 @@ import type { MembershipSource } from './membership-storage.js';
 
 interface RuntimeKeys {
   deviceId: string;
-  signPrivate: CryptoKey;
+  readonly signPrivate: CryptoKey;
   signPublic: Uint8Array;
-  encPrivate: CryptoKey;
+  readonly encPrivate: CryptoKey;
   encPublic: Uint8Array;
 }
 

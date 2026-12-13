@@ -15,6 +15,7 @@ type IdentityState =
   | 'unavailable'
   | 'lost'
   | 'corrupt'
+  | 'locked'
   | 'error';
 
 interface IdentityStatus {

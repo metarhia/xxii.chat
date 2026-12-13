@@ -51,15 +51,16 @@ const pairNames = (keyset) => {
 
 const deviceKeys = async (store, state) => {
   const [signName, agreeName] = pairNames(state.keyset);
+  const options = { signal: store.keys.session.signal };
   const get = (name, type) =>
     state.phase === 'creating'
-      ? store.keys.loadOrCreate(name, type)
-      : store.keys.load(name);
+      ? store.keys.loadOrCreate(name, type, options)
+      : store.keys.load(name, options);
   const [sign, agree] = await Promise.all([
     get(signName, 'ed25519'),
     get(agreeName, 'x25519'),
   ]).catch((error) => {
-    if (state.phase === 'ready') {
+    if (state.phase === 'ready' && error.code !== 'ELOCKED') {
       deny('identity/corrupt', 'invalid device key', error);
     }
     throw error;
@@ -75,8 +76,12 @@ const deviceKeys = async (store, state) => {
     deviceId: await deviceIdOf(signPublic),
     signPublic,
     encPublic,
-    signPrivate: sign.privateKey,
-    encPrivate: agree.privateKey,
+    get signPrivate() {
+      return sign.privateKey;
+    },
+    get encPrivate() {
+      return agree.privateKey;
+    },
   };
 };
 
@@ -178,6 +183,7 @@ const withInstallation = async (env, make, reset) => {
     );
   } catch (error) {
     if (error.code?.startsWith('identity/')) throw error;
+    if (error.code === 'ELOCKED') deny('identity/locked', 'storage', error);
     if (
       error.code === 'ECORRUPT' ||
       error.code === 'EKEY' ||

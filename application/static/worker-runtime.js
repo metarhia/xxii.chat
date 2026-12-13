@@ -11,6 +11,7 @@ import { createHosting } from './hosted-service.js';
 import { readProtectedValue } from './protected-records.js';
 import { createLocalAttachments } from './local-attachments.js';
 import { createLocalPreferences } from './local-preferences.js';
+import { readInstallPreference } from './local-preferences.js';
 import { isBlockedValue, SETTINGS_KEY, targetOf } from './personal-merge.js';
 import { checkValue } from './personal-registry.js';
 import { SerialTask } from './files.js';
@@ -55,6 +56,8 @@ import { composeServices, createOwnerLifecycle } from './owner-lifecycle.js';
 import { unsupportedStorage } from './owner-lifecycle.js';
 import { runStorageCommand } from './storage-commands.js';
 import { forEachPage } from './query-pages.js';
+import { createWorkerSession } from './worker-session.js';
+import { LOCK_KEY, sessionError } from './session-rules.js';
 
 const report = (error) => {
   console.log('Service Worker:', error.message);
@@ -147,6 +150,12 @@ const lifecycle = createOwnerLifecycle({
 });
 const ready = () => lifecycle.ready();
 const storageState = unsupportedStorage();
+const session = createWorkerSession({
+  scope: self,
+  current: () => storageState.guard(ready),
+  readPolicy: (storage) => readInstallPreference(storage, LOCK_KEY),
+  report,
+});
 
 const proxy = new MetacomProxy({
   restore: async (server) => (await ready()).restoreUpstream(server),
@@ -161,24 +170,114 @@ storageState.attach(proxy);
 
 lifecycle.start();
 
+const lockedError = () => sessionError('ELOCKED', 'Storage is locked');
+
+const closeUpstream = () => {
+  try {
+    proxy.server?.close();
+  } catch (error) {
+    report(error);
+  }
+};
+
+const runtimeOf = (storage, files) => {
+  let full = null;
+  let composing = null;
+  let closed = false;
+  const ended = () => closed || files.owner?.signal.aborted === true;
+
+  const composeFull = async () => {
+    const { signal } = storage.keys.session;
+    if (signal.aborted) throw lockedError();
+    const services = await composeServices({
+      storage,
+      proxy,
+      report,
+      transfer: (host) => createPeerTransfer(storage, host),
+      compose: async (owned) => {
+        await Promise.all(
+          ['xxii-protected-bodies', 'xxii-protected-state'].map((id) =>
+            storage.keys.loadOrCreate(id, 'data', { signal }),
+          ),
+        );
+        return compose(owned);
+      },
+    });
+    const teardown = () => {
+      if (full === services) full = null;
+      composing = null;
+      const locking = !ended();
+      if (locking) session.locked();
+      services
+        .close()
+        .catch(report)
+        .finally(() => {
+          if (locking) closeUpstream();
+        });
+    };
+    if (signal.aborted || ended()) {
+      teardown();
+      throw lockedError();
+    }
+    signal.addEventListener('abort', teardown, { once: true });
+    full = services;
+    return services;
+  };
+
+  const activate = async () => {
+    composing ??= composeFull().catch((error) => {
+      composing = null;
+      throw error;
+    });
+    await composing;
+  };
+
+  const services = () => {
+    if (full === null) throw lockedError();
+    return full;
+  };
+
+  return {
+    storage,
+    keys: storage.keys,
+    activate,
+    services,
+    start: () => services().start(),
+    resume: async () => full?.start(),
+    restoreUpstream: async (server) => services().restoreUpstream(server),
+    serve: session.guard(() => full, 'serve'),
+    serveVideo: session.guard(() => full, 'serveVideo'),
+    readAppearance: async () => (full ? full.readAppearance() : ''),
+    close: async () => {
+      closed = true;
+      const pending = composing?.catch(() => null);
+      const running = full === null ? await pending : full;
+      full = null;
+      try {
+        await running?.close();
+      } finally {
+        await storage.close();
+      }
+    },
+  };
+};
+
 async function initialize(files) {
   const storage = await open({
     path: STORAGE_NAME,
     files,
     schema: productSchema,
     binary: { encryption: bodyKeyOf },
+    validateUnlock: session.validate,
   });
+  const runtime = runtimeOf(storage, files);
   try {
-    await Promise.all(
-      ['xxii-protected-bodies', 'xxii-protected-state'].map((id) =>
-        storage.keys.loadOrCreate(id, 'data'),
-      ),
-    );
-    return await compose(storage);
+    await session.opened(runtime);
   } catch (error) {
-    await storage.close();
+    await runtime.close().catch(report);
     throw error;
   }
+  return runtime;
 }
 
 async function compose(owned) {
@@ -233,6 +332,9 @@ async function compose(owned) {
     proxy: host,
     account,
     report,
+    onChange: (key) => {
+      if (key === LOCK_KEY) session.refresh().catch(report);
+    },
   });
   async function readAppearance() {
     const owner = await account();
@@ -1269,5 +1371,8 @@ const registerCache = (check, current) =>
 const serveLocal = async (...args) => (await ready()).serve(...args);
 const serveVideo = async (...args) => (await ready()).serveVideo(...args);
 const appearance = async () => (await ready()).readAppearance();
+const onSessionMessage = (event) => session.handle(event);
+const isLocked = () => session.isLocked();
 
 export { registerCache, appearance, serveLocal, serveVideo, report };
+export { onSessionMessage, isLocked };

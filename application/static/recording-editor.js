@@ -36,6 +36,7 @@ import { timeText } from './recording-files.js';
 import { paintRange } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
+import { isLocking } from './session-client.js';
 
 const TIME_KEYS = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
 const CUT_MOVES = {
@@ -327,6 +328,7 @@ class RecordingEditor {
       'beforeunload',
       (event) => {
         if (!this.dirty && !this.saving) return;
+        if (isLocking(document)) return;
         event.preventDefault();
         event.returnValue = true;
       },

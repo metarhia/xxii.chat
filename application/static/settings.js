@@ -8,12 +8,38 @@ import './settings-profile.js';
 import './settings-media.js';
 import './settings-network.js';
 import './settings-recordings.js';
+import './settings-security.js';
 import './settings-shortcuts.js';
 import './settings-nav.js';
 import './settings-screen.js';
 import { Appearance } from './appearance.js';
+import { preferenceEntries, preferences } from './preferences.js';
+import { LOCK_KEY, lockSettingsOf, lockText } from './session-rules.js';
 
 const DEFAULT_SECTION = 'profile';
+const SECURITY_DONE = {
+  enable: 'Password protection is on',
+  change: 'Password changed',
+  disable: 'Password protection is off',
+};
+
+const securityError = (error) => {
+  if (error.code === 'session/wrong') return 'Wrong password';
+  if (error.code === 'session/wait') return 'Too many attempts, wait a bit';
+  if (error instanceof RangeError) return 'Use at least 8 characters';
+  return error.message;
+};
+
+const protectionOutcome = async (session) => {
+  try {
+    const unlocked = await session.open();
+    if (!unlocked) session.lock('request');
+    if (session.isProtected) return 'Password protection is on';
+    return 'Password protection is off';
+  } catch {
+    return 'The protection state is unknown';
+  }
+};
 
 class SettingsView {
   constructor(app, root, nav, hooks) {
@@ -28,8 +54,10 @@ class SettingsView {
       notifications,
       profile,
       recordings,
+      security,
       storage,
     } = root.pages;
+    this.security = security;
     this.about = about;
     this.notifications = notifications;
     this.storage = storage;
@@ -63,6 +91,17 @@ class SettingsView {
       if (device) hooks.copy(device, 'Device ID copied');
     });
     recordings.addEventListener('xxii-recordings-open', () => hooks.library());
+    security.addEventListener('xxii-security-action', ({ detail }) => {
+      this.secure(detail).catch((error) => {
+        security.error = error.message;
+      });
+    });
+    security.addEventListener('xxii-security-policy', ({ detail }) => {
+      const policy = lockSettingsOf(detail);
+      preferences.setItem(LOCK_KEY, lockText(policy));
+      hooks.session()?.setPolicy(policy);
+      this.paintSecurity();
+    });
     nav.addEventListener('xxii-settings-choose', ({ detail }) => {
       if (this.isOpen) this.choose(detail);
       else hooks.open(detail);
@@ -148,9 +187,42 @@ class SettingsView {
       this.notifications.refreshPermission();
     }
     if (this.section === 'storage') this.storage.paint();
+    if (this.section === 'security') this.paintSecurity();
     if (this.section === 'profile' && !this.devices.hidden) {
       this.hooks.linked?.show(this.devices, this.profile);
     }
+  }
+
+  paintSecurity() {
+    const session = this.hooks.session();
+    this.security.state = session?.state ?? 'unprotected';
+    this.security.policy = lockSettingsOf(preferences.getItem(LOCK_KEY));
+  }
+
+  async secure({ action, current, password }) {
+    const session = this.hooks.session();
+    if (!session) throw new Error('The service worker is not ready');
+    if (action === 'lock') return void session.lock('request');
+    const run = {
+      enable: () => session.enable(password),
+      change: () => session.change(current, password),
+      disable: () => session.disable(current),
+    }[action];
+    if (!run) return undefined;
+    this.security.busy = true;
+    this.security.error = '';
+    try {
+      await run();
+      this.security.done();
+      this.hooks.notify(SECURITY_DONE[action]);
+    } catch (error) {
+      const outcome = await protectionOutcome(session);
+      this.security.error = `${securityError(error)}. ${outcome}`;
+    } finally {
+      this.security.busy = false;
+      this.paintSecurity();
+    }
+    return undefined;
   }
 
   sync(key) {

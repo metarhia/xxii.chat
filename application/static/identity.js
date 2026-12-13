@@ -23,6 +23,7 @@ const FAILURES = new Map([
   ['identity/unavailable', 'unavailable'],
   ['identity/lost', 'lost'],
   ['identity/corrupt', 'corrupt'],
+  ['identity/locked', 'locked'],
 ]);
 
 const browserEnv = (storage) => ({

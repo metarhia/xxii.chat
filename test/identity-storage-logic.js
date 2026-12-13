@@ -57,3 +57,34 @@ test('restart resumes the original device keyset', async () => {
   assert.equal((await recovered.api.ready()).persisted, 'denied');
   assert.equal((await installation(env.storage)).data.keyset, row.data.keyset);
 });
+
+const unlockKey = () =>
+  crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+    'encrypt',
+    'decrypt',
+  ]);
+
+test('a locked store reports identity/locked', async () => {
+  const env = await identityEnvironment({}, { unlockKey: await unlockKey() });
+  const first = await serviceOf(env);
+  assert.equal((await first.api.ready()).state, 'ready');
+  await env.storage.keys.lock();
+  const locked = await serviceOf(env);
+  const status = await locked.api.ready();
+  assert.equal(status.state, 'locked');
+  assert.equal(status.code, 'identity/locked');
+  assert.equal(await locked.api.identity(), null);
+});
+
+test('identity reads device keys at each use', async () => {
+  const env = await identityEnvironment({}, { unlockKey: await unlockKey() });
+  const service = await serviceOf(env);
+  await service.api.ready();
+  const before = await service.use((keys) => keys.signPrivate);
+  assert.equal(before.type, 'private');
+  await env.storage.keys.lock();
+  await assert.rejects(
+    service.use((keys) => keys.signPrivate),
+    (error) => error.code === 'ELOCKED',
+  );
+});

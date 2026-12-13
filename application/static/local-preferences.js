@@ -14,7 +14,22 @@ const encoder = new TextEncoder();
 
 const changed = () => new Error('Local preference account changed');
 
-const createLocalPreferences = ({ storage, proxy, account, report }) => {
+const readInstallPreference = async (storage, key, options = {}) => {
+  if (preferenceKey(key)?.group !== 'install') {
+    throw new TypeError('Not an installation preference');
+  }
+  const record = await findProductRecord(storage, key, {
+    ...options,
+    entity: ENTITY,
+    scope: INSTALL,
+  });
+  if (record?.scope !== INSTALL || record.entity !== ENTITY) return null;
+  const { value, key: stored } = record.data;
+  return stored === key && typeof value === 'string' ? value : null;
+};
+
+const createLocalPreferences = (options) => {
+  const { storage, proxy, account, report, onChange } = options;
   let lifetime = new AbortController();
   let epoch = crypto.randomUUID();
   let version = 0;
@@ -251,6 +266,7 @@ const createLocalPreferences = ({ storage, proxy, account, report }) => {
       await lease.check();
       version++;
       proxy.broadcast('localprefs/changed', {});
+      onChange?.(key);
       return { version };
     });
   };
@@ -265,4 +281,4 @@ const createLocalPreferences = ({ storage, proxy, account, report }) => {
   return { invalidate, appSettings };
 };
 
-export { createLocalPreferences };
+export { createLocalPreferences, readInstallPreference };
