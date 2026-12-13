@@ -1,6 +1,6 @@
 {
   "name": "xxii",
-  "version": "0.0.0",
+  "version": "0.2.0",
   "author": "Timur Shemsedinov <timur.shemsedinov@gmail.com>",
   "description": "XXII Chat Application",
   "license": "MIT",
@@ -42,9 +42,9 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "globalstorage": "git+https://github.com/metarhia/globalstorage.git#xxii-unified",
-    "impress": "git+https://github.com/metarhia/impress.git#metacom-4",
-    "metacom": "git+https://github.com/metarhia/metacom.git#xxii-unified",
+    "globalstorage": "git+https://github.com/metarhia/globalstorage.git#master",
+    "impress": "git+https://github.com/metarhia/impress.git#master",
+    "metacom": "git+https://github.com/metarhia/metacom.git#master",
     "metaice": "git+https://github.com/metarhia/metaice.git#main",
     "metautil": "^5.5.2"
   }
