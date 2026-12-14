@@ -6,6 +6,10 @@ server, [metacom](https://github.com/metarhia/metacom) transport, and
 synchronization. Terminal-like UI follows the
 [chat terminal theme](https://www.figma.com/design/eMClRRHH4GKf3G58RhfK8d).
 
+This page describes the features in detail. How it works, how to run it and how
+to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
+[specs/](specs/README.md).
+
 - Use Node.js 24 or later.
 - Run `npm ci` to install the revisions in `package-lock.json`.
 - Start server: `node server`
@@ -107,7 +111,7 @@ synchronization. Terminal-like UI follows the
   delete for your own messages, select, and `⋯` for the menu
 - The menu opens with right click or `⋯` and has reactions and icons for
   Reply, Quote, Thread, the toolbar actions, Pin, Copy text, and downloads.
-  The reactions wrap into two rows (5 + 4) that the arrow keys walk like a
+  The arrow keys walk the rows of reactions like a
   grid. On touch screens a long press lifts the message with
   reactions above and actions below, and a swipe to the right replies, a
   double tap replies too
@@ -137,9 +141,8 @@ synchronization. Terminal-like UI follows the
   deletes them when all are yours; `Esc` or `✕` ends it
 - Reactions toggle: clicking your reaction again removes it, your reactions
   are highlighted, and a reaction shows who reacted on hover. Messages show
-  their active reactions. Hover over a message with reactions to see all nine
-  options (👍 ❤️ 😂 😮 😢 🔥 🤔 💯 👎). Open the message menu to add the first
-  reaction or to choose any reaction on a touch screen.
+  their active reactions. Open the message menu to choose one of the 18
+  reactions.
 - Markdown: messages and posts render headings, emphasis, lists, task
   lists, quotes, tables, links, and fenced code with syntax highlighting.
   The composer, the editor, and `Copy text` keep the raw text, and images
@@ -250,8 +253,7 @@ synchronization. Terminal-like UI follows the
   sidebar, panels, bars, and controls by background alone
 - Notifications (Settings > Notifications, saved in `xxii:settings`): the
   browser permission with an `allow` button (a blocked site shows how to
-  unblock it), the ringtone on or off with a volume from 0 to 100 (50 is the
-  old loudness) and `test`, the system notification for calls while the tab
+  unblock it), the ringtone on or off with a volume from 0 to 100 and `test`, the system notification for calls while the tab
   is hidden, notifications for new direct messages and replies to your
   messages (off by default) with or without the message text, and the join
   and leave toasts of calls. Rows that need the permission say so and ask
@@ -643,7 +645,7 @@ Settings > Network still holds public STUN, user servers, and force relay.
 
 Set the displayed version in `application/static/manifest.json` for each
 release. Start `node server` from a complete application checkout. It writes
-`application/static/.release-v6.json` with the release ID and a SHA-256 digest
+`application/static/.release-v8.json` with the release ID and a SHA-256 digest
 for each shell asset before starting Impress. A deployment that ships the
 descriptor for its worker contract can use a read-only static directory.
 
@@ -786,34 +788,34 @@ resource admission and grants no authority over these node trust decisions.
 
 ### Mesh and worker interfaces
 
-| Call                                            | Handled by | Description                                                        |
-| ----------------------------------------------- | ---------- | ------------------------------------------------------------------ |
-| `globalstorage/exportPage`, `importPage`        | server     | Authorized record and revision exchange                            |
-| `presence/announce`, `list`                     | server     | Peer coordinates and presence                                      |
-| `signal/send`                                   | server     | WebRTC signaling to a peer by id                                   |
-| `video/announce`, `leave`                       | server     | Unlisted video swarm membership                                    |
-| `video/signal`                                  | server     | WebRTC signaling between members of the same video swarm           |
-| `globalstorage/prepare`, `writeRange`, `finish` | server     | Authorized resumable binary publication                            |
-| `globalstorage/manifest`, `readRange`           | server     | Authorized attachment range download                               |
-| `chat/query`, `read`, `assign`                  | worker     | Tab reads records and submits commands                             |
-| `direct/query`, `mutate`                        | worker     | Read and write authorized direct conversations                     |
-| `chat/clear`                                    | worker     | Clear local public chat, tabs follow                               |
-| `xxii:client`, `xxii:ring`                      | worker     | Notification source identity and incoming ring fallback            |
-| `xxii:notify`                                   | worker     | Message notification; the click answers a tab with `xxii:open`     |
-| `cache/check`                                   | worker     | Check and install a new version                                    |
-| `sync/deliver`                                  | peer       | Protected peer state delivery                                      |
-| `peerfiles/have`                                | peer       | Check availability of permitted ciphertext objects                 |
-| `peertransfer/request`, `reply`                 | peer       | Forward authorized manifest and range calls across a WebRTC link   |
-| `peerbinary/manifest`, `readRange`              | worker     | Verify the grant and stream a bounded range from local storage     |
-| `swarm/hello`, `update`                         | peer       | Authenticate a watch link and exchange video piece availability    |
-| `CallSession` event `stats`                     | call tab   | Per-link RTT, loss, streams and candidates sampled once per second |
-| `call/update`                                   | server     | Updates endpoint mic, camera, screen, hand, and lower-third title  |
-| `call/host`                                     | server     | Admin actions including `stage` and `joinBackstage`                |
-| `reaction` peer message                         | call link  | One emoji from the reaction set, at most 3 per second per sender   |
-| `hint` peer message                             | call link  | Rendered slot size, frame cap, and camera audio-only request       |
-| `ice/servers`                                   | server     | ICE server list for the call tab; host is location.hostname        |
-| `GET /recordings/<id>/<file>`                   | worker     | Local playback and downloads with byte ranges                      |
-| `repair`                                        | recorder   | Recover interrupted recordings on app start                        |
+| Call                                             | Handled by | Description                                                        |
+| ------------------------------------------------ | ---------- | ------------------------------------------------------------------ |
+| `globalstorage/exportPage`, `importPage`         | server     | Authorized record and revision exchange                            |
+| `presence/announce`, `list`                      | server     | Peer coordinates and presence                                      |
+| `signal/send`                                    | server     | WebRTC signaling to a peer by id                                   |
+| `video/announce`, `leave`                        | server     | Unlisted video swarm membership                                    |
+| `video/signal`                                   | server     | WebRTC signaling between members of the same video swarm           |
+| `globalstorage/prepare`, `writeRanges`, `finish` | server     | Authorized resumable binary publication                            |
+| `globalstorage/manifest`, `readRanges`           | server     | Authorized attachment range download                               |
+| `chat/query`, `read`, `assign`                   | worker     | Tab reads records and submits commands                             |
+| `direct/query`, `mutate`                         | worker     | Read and write authorized direct conversations                     |
+| `chat/clear`                                     | worker     | Clear local public chat, tabs follow                               |
+| `xxii:client`, `xxii:ring`                       | worker     | Notification source identity and incoming ring fallback            |
+| `xxii:notify`                                    | worker     | Message notification; the click answers a tab with `xxii:open`     |
+| `cache/check`                                    | worker     | Check and install a new version                                    |
+| `sync/deliver`                                   | peer       | Protected peer state delivery                                      |
+| `peerfiles/have`                                 | peer       | Check availability of permitted ciphertext objects                 |
+| `peertransfer/request`, `reply`                  | peer       | Forward authorized manifest and range calls across a WebRTC link   |
+| `peerbinary/manifest`, `readRanges`              | worker     | Verify the grant and stream a bounded range from local storage     |
+| `swarm/hello`, `update`                          | peer       | Authenticate a watch link and exchange video piece availability    |
+| `CallSession` event `stats`                      | call tab   | Per-link RTT, loss, streams and candidates sampled once per second |
+| `call/update`                                    | server     | Updates endpoint mic, camera, screen, hand, and lower-third title  |
+| `call/host`                                      | server     | Admin actions including `stage` and `joinBackstage`                |
+| `reaction` peer message                          | call link  | One emoji from the reaction set, at most 3 per second per sender   |
+| `hint` peer message                              | call link  | Rendered slot size, frame cap, and camera audio-only request       |
+| `ice/servers`                                    | server     | ICE server list for the call tab; host is location.hostname        |
+| `GET /recordings/<id>/<file>`                    | worker     | Local playback and downloads with byte ranges                      |
+| `repair`                                         | recorder   | Recover interrupted recordings on app start                        |
 
 ## Testing
 
@@ -882,7 +884,7 @@ resource admission and grants no authority over these node trust decisions.
   lock denies (scenario 10);
   `test/call-host.js` checks ask to mute, remove, and end for everyone
   (scenario 11);
-  `test/call-hands.js` covers hand order, reactions, membership toasts and
+  `test/call-hands-logic.js` covers hand order, reactions, membership toasts and
   screen reader announcements. `test/call-keys.js` covers shortcuts,
   keyboard menus and picture-in-picture. `test/call-settings.js` checks
   settings validation, migration and toast timing. `test/settings.js`
