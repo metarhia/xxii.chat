@@ -9,3 +9,4 @@ package.json
 application/static/metacom.js
 application/static/metautil.js
 application/static/globalstorage.js
+docs/libs/reference
