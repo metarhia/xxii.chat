@@ -41,10 +41,7 @@
 
 ## Instructions for AI Agents
 
-1. Preserve architecture. Prefer existing patterns (object-literal domains, Metarhia schemas, Metacom + EventTransport in static). Don’t introduce a new framework or module system in `application/` without explicit request.
-2. Match existing code style and alignment. Use the same naming/style as surrounding code.
-3. Respect boundaries. Domain logic in `domain/`, schema definitions in `schemas/`, config in `config/`, static assets and client/worker code in `static/`.
-4. Keep changes minimal and testable. Prefer small, focused edits.
-5. Don’t break the public API or config.
-6. Security and env. Don’t hardcode secrets or assume env vars that aren’t documented.
-7. Dependencies: do not add additional packages unless we directly ask you.
+1. Match existing code style and alignment. Use the same naming/style as surrounding code.
+2. Respect boundaries. Domain logic in `domain/`, schema definitions in `schemas/`, config in `config/`, static assets and client/worker code in `static/`.
+3. Dependencies: do not add additional packages unless we directly ask you.
+4. Make minimal resonable number of commits, don not add co-authored tag to commits, do not push commits to remote
