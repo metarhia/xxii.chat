@@ -8,6 +8,8 @@ import { MAX_PIECES, POSTER_INDEX, videoClient } from './video-pieces.js';
 const HEARTBEAT_MS = 8000;
 const encoder = new TextEncoder();
 const PIECE_WAIT_MS = 30000;
+const RETRY_MS = 500;
+const MAX_FAILURES = 5;
 const PEER_POLICY = { session: 'off' };
 const MAX_SIGNALS = 80;
 
@@ -23,6 +25,7 @@ class VideoLink {
     this.full = false;
     this.indices = new Set();
     this.missing = new Set();
+    this.failures = new Map();
     this.held = [];
     this.pending = false;
     this.ready = false;
@@ -193,15 +196,28 @@ class VideoLink {
         this.route.deviceId,
         this.worker,
       );
-      if (!bytes) this.missing.add(index);
+      if (bytes) this.failures.delete(index);
+      else this.missing.add(index);
       return bytes;
     } catch {
       this.missing.add(index);
+      this.retry(index);
       return null;
     } finally {
       this.pending = false;
       this.swarm.changed();
     }
+  }
+
+  retry(index) {
+    const failures = (this.failures.get(index) ?? 0) + 1;
+    this.failures.set(index, failures);
+    if (failures >= MAX_FAILURES) return;
+    setTimeout(() => {
+      if (this.closed) return;
+      this.missing.delete(index);
+      this.swarm.changed();
+    }, RETRY_MS);
   }
 
   async receive(message) {
