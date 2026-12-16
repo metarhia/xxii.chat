@@ -11,15 +11,12 @@ const harness = require('./harness.js');
 const kit = require('./fixtures/multi-device/pairing-kit.js');
 
 const { ORIGIN, launch, startCallServer } = harness;
-const { PEERS, READY, DIALOG, installation, click } = kit;
-const { approve, isUser, isUpstream, userOf } = kit;
+const { PEERS, READY, PERSONAL_READY, installation, linkByUrl, userOf } = kit;
 const { DEFAULT_CHUNK } = require('../application/static/file-manifest.js');
 
 const MARKER = 'PLAINTEXT-MARKER-of-a-private-clip';
 const LENGTH = 50 * 1024 * 1024 + 4321;
 const RECORDING = 3 * 1024 * 1024 + 99;
-const PERSONAL_READY = `const state = await app.api.personal.state();
-  return state.state === 'ready' && state.keys.keys > 0;`;
 const FILES = 'app.api.protectedfiles';
 
 const generate = (seed, length) => {
@@ -146,21 +143,7 @@ const link = async (a, b, before) => {
   const admin = await a.open(`${ORIGIN}/`);
   await admin.wait(READY, 60000);
   await admin.wait(PERSONAL_READY, 60000);
-  await admin.run(`app.openPairing('link'); return true;`);
-  await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
-    ?.value.includes('#pair=');`);
-  const text = await admin.run(
-    `return ${DIALOG}.querySelector('[data-p="link"]').value;`,
-  );
-  const joiner = await b.open(text);
-  await joiner.wait(READY, 60000);
-  await joiner.wait(`return ${DIALOG}?.isOpen === true;`);
-  await joiner.run(click('[data-act="join"]'));
-  await approve(joiner, admin);
-  await approve(admin, joiner);
-  const { userId } = before;
-  await joiner.wait(isUser(userId), 60000);
-  await joiner.wait(isUpstream(userId), 60000);
+  const joiner = await linkByUrl(admin, b, before.userId);
   await admin.wait(
     `return (await app.api.identity.membership()).devices.length === 2;`,
   );

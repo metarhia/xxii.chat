@@ -48,14 +48,7 @@ const storedDestination = `const unit = app.api.localprefs;
   const saved = text ? JSON.parse(text)[0] : null;`;
 
 const openPage = async (t, browser, url, nick = '') => {
-  const { browserContextId } = await browser.request(
-    'Target.createBrowserContext',
-  );
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
+  const browserContextId = await harness.newContext(t, browser);
   const target = await browser.request('Target.createTarget', {
     browserContextId,
     url: 'about:blank',

@@ -14,28 +14,10 @@ test('network settings for ICE servers', { timeout: 120000 }, async (t) => {
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body) => harness.wait(browser, session, body);
 
-  const untilLoaded = async (sessionId) => {
-    const deadline = Date.now() + 15000;
-    while (Date.now() < deadline) {
-      const state = await browser
-        .evaluate(sessionId, 'document.readyState')
-        .catch(() => '');
-      if (state === 'complete') return;
-      await delay(50);
-    }
-    throw new Error('Page did not load');
-  };
-
   const openApp = async () => {
     const url = `${ORIGIN}/`;
-    const params = { url };
-    const { targetId } = await browser.request('Target.createTarget', params);
-    const attach = { targetId, flatten: true };
-    const target = await browser.request('Target.attachToTarget', attach);
-    const { sessionId } = target;
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
-    await untilLoaded(sessionId);
+    const { sessionId } = await harness.openTab(browser, undefined, url);
+    await harness.untilLoaded(browser, sessionId);
     const ready = 'return Boolean(app.replica?.get("general"));';
     await wait(sessionId, ready);
     return sessionId;

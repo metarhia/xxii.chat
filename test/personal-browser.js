@@ -10,8 +10,8 @@ const harness = require('./harness.js');
 const kit = require('./fixtures/multi-device/pairing-kit.js');
 
 const { launch, startCallServer, openPerson } = harness;
-const { READY, DIALOG, click } = kit;
-const { approve, isUser, isUpstream, userOf } = kit;
+const { READY, DIALOG, click, approve, isUser, isUpstream, note, seen } = kit;
+const { userOf } = kit;
 
 const SECRET = 'a private sentence that only devices may read';
 const PERSONAL_READY = `const state = await app.api.personal.state();
@@ -59,19 +59,6 @@ const link = async (admin, joiner, before) => {
     `return (await app.api.identity.membership()).devices.length === 2;`,
   );
 };
-
-const idOf = (target) => `saved-messages:${target}`;
-
-const note = (side, target, text) =>
-  side.run(`return app.api.personal.mutate({
-    entity: 'saved-messages', target: ${JSON.stringify(idOf(target))},
-    fields: { on: true, key: ${JSON.stringify(target)},
-      text: ${JSON.stringify(text)} } });`);
-
-const seen = (target, text) =>
-  `const read = await app.api.personal.query({
-    target: ${JSON.stringify(idOf(target))} });
-  return read.items[0]?.value?.text === ${JSON.stringify(text)};`;
 
 test(
   'a personal record written on one device appears on the other',

@@ -33,13 +33,10 @@ const READY = `const connected = app.connected === true;
   throw new Error('b=' + bound + ' on=' + on);`;
 
 const openTab = async (browser, browserContextId, nick, source = '') => {
-  const params = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', params);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  const { targetId, sessionId } = await harness.openTab(
+    browser,
+    browserContextId,
+  );
   if (source) {
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',

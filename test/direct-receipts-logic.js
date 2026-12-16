@@ -6,39 +6,10 @@ const assert = require('node:assert/strict');
 const hubKit = require('./fixtures/multi-device/direct-hub.js');
 const { codeOf } = require('./fakes.js');
 
+const { talk, post } = hubKit;
+
 const STATIC = '../application/static/';
 const { until } = hubKit.fakes;
-
-const talk = async (ctx) => {
-  for (const tag of ['a', 'b', 'x', 'c']) await ctx.boot(tag);
-  const { a, x } = ctx.devices;
-  await a.running.api.request({ peer: ctx.bob.userId });
-  await until(async () => {
-    const list = await x.running.api.list();
-    return list.some((item) => item.state === 'incoming');
-  });
-  await x.running.api.accept({ peer: ctx.alice.userId });
-  const ok = await until(async () => {
-    for (const tag of ['a', 'b', 'x', 'c']) {
-      const [item] = await ctx.devices[tag].running.api.list();
-      if (item?.state !== 'open' || item.keys < 2) return false;
-    }
-    return true;
-  });
-  assert.ok(ok);
-};
-
-const post = (device, peer, id) =>
-  device.running.api.post({
-    peer,
-    id,
-    fields: {
-      chat: 'c',
-      author: device.user.userId,
-      content: id,
-      timestamp: 1,
-    },
-  });
 
 const states = async (device, peer, opIds) =>
   device.running.api.delivery({ peer, opIds });

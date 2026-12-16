@@ -6,7 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, launch, front, CALL_FLAGS, READY, JOIN, JOINED } = harness;
+const { launch, front, CALL_FLAGS, JOIN, JOINED } = harness;
 
 const CHAT = JSON.stringify('general');
 
@@ -20,44 +20,7 @@ const CODES = {
   ' ': { code: 'Space', vk: 32 },
 };
 
-const openPage = async (browser, nick) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  const blank = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', blank);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  const source = `globalThis.__xxiiTestNick = ${JSON.stringify(nick)};`;
-  const params = { source };
-  await browser.request(
-    'Page.addScriptToEvaluateOnNewDocument',
-    params,
-    sessionId,
-  );
-  await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  await harness.untilLoaded(browser, sessionId);
-  return { browserContextId, sessionId };
-};
-
-const until = async (browser, session, body, timeoutMs = 15000) => {
-  const deadline = Date.now() + timeoutMs;
-  let last = '';
-  while (Date.now() < deadline) {
-    await front(browser, session);
-    try {
-      const value = await harness.run(browser, session, body);
-      if (value) return;
-      last = `returned ${JSON.stringify(value)}`;
-    } catch (error) {
-      last = error.message;
-    }
-    await delay(100);
-  }
-  throw new Error(`Browser condition timed out: ${last}`);
-};
+const until = harness.waitFront;
 
 const press = async (browser, session, key, options = {}) => {
   const modifiers = options.modifiers ?? 0;
@@ -112,17 +75,9 @@ test(
   async (t) => {
     await harness.startCallServer(t);
     const browser = await launch(t, CALL_FLAGS);
-    const page = await openPage(browser, 'alex');
-    const id = page.browserContextId;
-    t.after(() =>
-      browser
-        .request('Target.disposeBrowserContext', { browserContextId: id })
-        .catch(() => undefined),
-    );
-    const session = page.sessionId;
+    const session = await harness.openPerson(t, browser, 'alex');
     const run = (body) => harness.run(browser, session, body);
     const check = (expected) => until(browser, session, expected);
-    await check(READY);
     await run(`app.selectChat(${CHAT}); await app.startCall(${CHAT});
       return true;`);
     await front(browser, session);

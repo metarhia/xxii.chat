@@ -46,14 +46,7 @@ const setup = async (t, settings = {}) => {
   await harness.startCallServer(t, { XXII_HOSTED: hosted });
   const browser = await harness.launch(t, CALL_FLAGS);
   const createContext = async () => {
-    const { browserContextId } = await browser.request(
-      'Target.createBrowserContext',
-    );
-    t.after(() =>
-      browser
-        .request('Target.disposeBrowserContext', { browserContextId })
-        .catch(() => undefined),
-    );
+    const browserContextId = await harness.newContext(t, browser);
     return browserContextId;
   };
   const open = async (browserContextId) => {

@@ -3,6 +3,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { stubProperty } = require('./fakes.js');
+
 class Track extends EventTarget {
   constructor(kind, surface = 'browser') {
     super();
@@ -46,14 +48,7 @@ const source = (surface = 'browser') => {
 };
 
 const environment = async (t, display) => {
-  const replace = (key, value) => {
-    const original = Object.getOwnPropertyDescriptor(globalThis, key);
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-    t.after(() => {
-      if (original) Object.defineProperty(globalThis, key, original);
-      else Reflect.deleteProperty(globalThis, key);
-    });
-  };
+  const replace = (key, value) => stubProperty(t, globalThis, key, value);
   replace('navigator', { mediaDevices: { getDisplayMedia: display } });
   const focuses = [];
   class Controller {

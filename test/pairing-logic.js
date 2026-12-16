@@ -3,6 +3,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { stubProperty } = require('./fakes.js');
+
 test('closing QR scan stops a camera granted after closing', async (t) => {
   const { startScan } = await import('../application/static/pairing-scan.js');
   const pending = Promise.withResolvers();
@@ -11,12 +13,7 @@ test('closing QR scan stops a camera granted after closing', async (t) => {
     [globalThis, 'BarcodeDetector', class BarcodeDetector {}],
   ];
   for (const [owner, key, value] of globals) {
-    const saved = Object.getOwnPropertyDescriptor(owner, key);
-    Object.defineProperty(owner, key, { value, configurable: true });
-    t.after(() => {
-      if (saved) Object.defineProperty(owner, key, saved);
-      else Reflect.deleteProperty(owner, key);
-    });
+    stubProperty(t, owner, key, value);
   }
   const abort = new AbortController();
   const video = { srcObject: null, play: () => assert.fail('camera opened') };

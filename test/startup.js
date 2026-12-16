@@ -56,14 +56,7 @@ const attachWorker = async (browser) => {
 };
 
 const startupPage = async (t, browser, source) => {
-  const { browserContextId } = await browser.request(
-    'Target.createBrowserContext',
-  );
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => {}),
-  );
+  const browserContextId = await harness.newContext(t, browser);
   const { targetId } = await browser.request('Target.createTarget', {
     url: 'about:blank',
     browserContextId,

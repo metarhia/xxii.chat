@@ -22,22 +22,13 @@ const READY = `return app.connected && navigator.serviceWorker.controller &&
   Boolean(app.api.link) &&
   (await app.api.identity.upstream()).state === 'authenticated';`;
 
+const PERSONAL_READY = `const state = await app.api.personal.state();
+  return state.state === 'ready' && state.keys.keys > 0;`;
+
 const installation = async (t, browser, peer) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
+  const browserContextId = await harness.newContext(t, browser);
   const open = async (url, source = '') => {
-    const blank = { url: 'about:blank', browserContextId };
-    const { targetId } = await browser.request('Target.createTarget', blank);
-    const attach = { targetId, flatten: true };
-    const found = await browser.request('Target.attachToTarget', attach);
-    const { sessionId } = found;
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
+    const { sessionId } = await harness.openTab(browser, browserContextId);
     const seed = `localStorage.setItem('xxii:peer', '${peer}');`;
     const script = { source: `${seed}\n${source}` };
     const add = 'Page.addScriptToEvaluateOnNewDocument';
@@ -124,6 +115,37 @@ const isUser = (userId) =>
 const isUpstream = (userId) => `const up = await app.api.identity.upstream();
   return up.state === 'authenticated' && up.userId === '${userId}';`;
 
+const linkByUrl = async (admin, device, userId) => {
+  await admin.run(`app.openPairing('link'); return true;`);
+  await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
+    ?.value.includes('#pair=');`);
+  const text = await admin.run(
+    `return ${DIALOG}.querySelector('[data-p="link"]').value;`,
+  );
+  const joiner = await device.open(text);
+  await joiner.wait(READY, 60000);
+  await joiner.wait(`return ${DIALOG}?.isOpen === true;`);
+  await joiner.run(click('[data-act="join"]'));
+  await approve(joiner, admin);
+  await approve(admin, joiner);
+  await joiner.wait(isUser(userId), 60000);
+  await joiner.wait(isUpstream(userId), 60000);
+  return joiner;
+};
+
+const noteId = (target) => `saved-messages:${target}`;
+
+const note = (side, target, text) =>
+  side.run(`return app.api.personal.mutate({
+    entity: 'saved-messages', target: ${JSON.stringify(noteId(target))},
+    fields: { on: true, key: ${JSON.stringify(target)},
+      text: ${JSON.stringify(text)} } });`);
+
+const seen = (target, text) =>
+  `const read = await app.api.personal.query({
+    target: ${JSON.stringify(noteId(target))} });
+  return read.items[0]?.value?.text === ${JSON.stringify(text)};`;
+
 const userOf = (side) =>
   side.run(`const found = await app.identity.identity();
     return { userId: found.userId, deviceId: found.deviceId,
@@ -132,6 +154,7 @@ const userOf = (side) =>
 module.exports = {
   PEERS,
   READY,
+  PERSONAL_READY,
   DIALOG,
   installation,
   click,
@@ -141,5 +164,9 @@ module.exports = {
   approve,
   isUser,
   isUpstream,
+  linkByUrl,
+  noteId,
+  note,
+  seen,
   userOf,
 };

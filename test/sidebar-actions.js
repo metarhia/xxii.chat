@@ -11,13 +11,7 @@ const {
   selectHostedChannel,
 } = require('./fixtures/hosted-channel.js');
 
-const {
-  ORIGIN,
-  MEDIA_FLAGS,
-  launch,
-  startCallServer,
-  READY_SW: READY,
-} = harness;
+const { MEDIA_FLAGS, launch, startCallServer } = harness;
 
 const DESKTOP = { width: 1280, height: 800, mobile: false };
 const DESIGN = { entity: 'chat', id: 'design', name: 'design', icon: '' };
@@ -32,46 +26,9 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
   await startCallServer(t, hostedEnvironment(DESIGN, NEWS));
   const browser = await launch(t, MEDIA_FLAGS);
 
-  const createContext = async () => {
-    const { browserContextId } = await browser.request(
-      'Target.createBrowserContext',
-    );
-    t.after(() =>
-      browser
-        .request('Target.disposeBrowserContext', { browserContextId })
-        .catch(() => undefined),
-    );
-    return browserContextId;
-  };
-
-  const open = async (browserContextId, nick) => {
-    const created = await browser.request('Target.createTarget', {
-      url: 'about:blank',
-      browserContextId,
-    });
-    const attach = { targetId: created.targetId, flatten: true };
-    const { sessionId } = await browser.request(
-      'Target.attachToTarget',
-      attach,
-    );
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
-    await browser.request('Page.bringToFront', {}, sessionId);
-    await browser.request(
-      'Emulation.setDeviceMetricsOverride',
-      { ...DESKTOP, deviceScaleFactor: 1 },
-      sessionId,
-    );
-    const source = `globalThis.__xxiiTestNick = '${nick}';`;
-    await browser.request(
-      'Page.addScriptToEvaluateOnNewDocument',
-      { source },
-      sessionId,
-    );
-    await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-    await harness.wait(browser, sessionId, READY, 30000);
-    return sessionId;
-  };
+  const createContext = () => harness.newContext(t, browser);
+  const open = (context, nick) =>
+    harness.openSized(browser, context, DESKTOP, nick);
 
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body, ms) => harness.wait(browser, session, body, ms);

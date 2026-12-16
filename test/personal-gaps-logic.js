@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 const build = require('./fixtures/multi-device/personal-build.js');
 const fakes = require('./fixtures/multi-device/op-store.js');
 
+const { boot } = fakes;
+
 const { INTERACTIVE } = build;
 
 const setup = async () => {
@@ -22,17 +24,6 @@ const setup = async () => {
     devices[label] = device;
   }
   return { lib, alice, server, ...devices };
-};
-
-const boot = async (device) => {
-  device.running = device.service({
-    transport: device.transport,
-    timers: device.timers,
-    now: () => device.timers.clock.now,
-  });
-  await device.running.start();
-  await fakes.settle();
-  return device.running;
 };
 
 test('keys of one epoch are bounded per scope and owner', async () => {
