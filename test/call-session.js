@@ -362,9 +362,12 @@ test('a finished session releases the call events', async () => {
     api.call.off = (name, listener) => listeners.delete(listener);
     const options = { api, endpoint: 'ada', call: 'room', ice };
     const session = new CallSession(options);
+    let closed = 0;
+    session.on('close', () => closed++);
     assert.ok(listeners.size > 0);
     await close(session);
     assert.equal(listeners.size, 0);
+    assert.equal(closed, 1);
   }
 });
 
