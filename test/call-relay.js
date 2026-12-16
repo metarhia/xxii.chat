@@ -13,14 +13,7 @@ const CAMERA = 'camera';
 const quote = JSON.stringify;
 
 const openPerson = async (t, browser, nick) => {
-  const { browserContextId } = await browser.request(
-    'Target.createBrowserContext',
-  );
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
+  const browserContextId = await harness.newContext(t, browser);
   const target = await browser.request('Target.createTarget', {
     browserContextId,
     url: 'about:blank',

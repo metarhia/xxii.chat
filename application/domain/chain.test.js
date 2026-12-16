@@ -13,52 +13,16 @@
     const lib = await build.load();
     const protocol = open('application/static/auth.js');
     const session = open('test/fixtures/multi-device/session-client.js');
+    const { createClient } = session;
     const { INTERACTIVE } = build;
 
-    const createClient = (source) => {
-      const seen = [];
-      const listeners = [];
-      const on = (name, listener) => listeners.push(listener);
-      const emit = (name, data) => seen.push({ name, data });
-      const close = () => {
-        for (const listener of listeners) listener();
-      };
-      const bound = session.createSession();
-      return { events: seen, source, on, emit, close, ...bound };
-    };
-
-    let counter = 0;
-    const clients = [];
-    const login = async (user, label) => {
-      counter++;
-      const client = createClient(`10.0.2.${counter}`);
-      clients.push(client);
-      const issued = await domain.auth.challenge(client, {
-        protocol: 1,
-        suite: 'xxii-md-v1',
-        origin: ORIGIN,
-      });
-      const device = user.devices[label];
-      const keys = { deviceId: device.deviceId, ...device.keys };
-      const channel = await session.channelOf(
-        protocol,
-        client,
-        issued.challenge,
-      );
-      const given = await protocol.answerChallenge({
-        challenge: issued.challenge,
-        channel,
-        keys,
-        descriptor: device.record,
-        genesis: user.genesis.text,
-        store: user.store,
-      });
-      const principal = await domain.auth.authenticate(client, {
-        response: given.text,
-      });
-      node.assert.ok(!(principal instanceof DomainError));
-      return client;
-    };
+    const { clients, login } = session.createLogin({
+      domain,
+      protocol,
+      origin: ORIGIN,
+      network: '10.0.2',
+      isRefused: (value) => value instanceof DomainError,
+    });
 
     const isCode = (error, code) => {
       node.assert.ok(error instanceof DomainError);

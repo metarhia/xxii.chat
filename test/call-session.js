@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
-const { flush } = require('./fakes.js');
+const { flush, stubProperty } = require('./fakes.js');
 
 const load = () => import('../application/static/call.js');
 
@@ -632,14 +632,7 @@ test('stage restores retained receivers after partial resume', async (t) => {
   const { CallStage } = await import('../application/static/stage.js');
   const { CallLevels } = await import('../application/static/media.js');
   const volume = await import('../application/static/call-volume.js');
-  const install = (name, value) => {
-    const before = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { configurable: true, value });
-    t.after(() => {
-      if (before) Object.defineProperty(globalThis, name, before);
-      else Reflect.deleteProperty(globalThis, name);
-    });
-  };
+  const install = (name, value) => stubProperty(t, globalThis, name, value);
   class Stream {
     constructor(tracks) {
       this.tracks = tracks;

@@ -3,6 +3,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { stubProperty } = require('./fakes.js');
+
 let sequence = 0;
 
 const load = () => {
@@ -10,14 +12,7 @@ const load = () => {
   return import(`${url}?test=${sequence++}`);
 };
 
-const stub = (t, name, value) => {
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
-  Object.defineProperty(globalThis, name, { configurable: true, value });
-  t.after(() => {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else Reflect.deleteProperty(globalThis, name);
-  });
-};
+const stub = (t, name, value) => stubProperty(t, globalThis, name, value);
 
 test('permission is synchronous, once, and never waits', async (t) => {
   let count = 0;

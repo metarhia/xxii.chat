@@ -143,13 +143,7 @@ const letterKey = (character) => {
 };
 
 const openPage = async (t, browser, viewport = DESKTOP, nick = 'alex') => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
+  const browserContextId = await harness.newContext(t, browser);
   const target = { url: 'about:blank', browserContextId };
   const { targetId } = await browser.request('Target.createTarget', target);
   const attach = { targetId, flatten: true };

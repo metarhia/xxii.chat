@@ -3,19 +3,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { stubProperty } = require('./fakes.js');
+
 const load = () => import('../application/static/media.js');
 const initial = () => ({ step: 0, poorSince: null, cleanSince: null });
 const clean = { loss: 0, available: 4000000, required: 1000000 };
 const poor = { ...clean, loss: 0.11 };
 
-const install = (t, name, value) => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, name);
-  Object.defineProperty(globalThis, name, { configurable: true, value });
-  t.after(() => {
-    if (previous) Object.defineProperty(globalThis, name, previous);
-    else Reflect.deleteProperty(globalThis, name);
-  });
-};
+const install = (t, name, value) => stubProperty(t, globalThis, name, value);
 
 const fakeLink = () => {
   const events = [];

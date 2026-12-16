@@ -6,7 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, launch, startCallServer, gesture, CALL_FLAGS, READY, JOIN } =
+const { launch, startCallServer, gesture, CALL_FLAGS, JOIN, openPerson } =
   harness;
 const BAR = '#call-view .call-controls';
 const MENU = '.call-bar-menu';
@@ -20,36 +20,6 @@ const KEYS = {
   Escape: { code: 'Escape', vk: 27 },
 };
 const PHONE_SIZE = { width: 390, height: 844, deviceScaleFactor: 1 };
-
-const openPerson = async (t, browser, nick) => {
-  const { browserContextId } = await browser.request(
-    'Target.createBrowserContext',
-  );
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
-  const { targetId } = await browser.request('Target.createTarget', {
-    url: 'about:blank',
-    browserContextId,
-  });
-  const { sessionId } = await browser.request('Target.attachToTarget', {
-    targetId,
-    flatten: true,
-  });
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  const source = harness.nickScript(nick);
-  await browser.request(
-    'Page.addScriptToEvaluateOnNewDocument',
-    { source },
-    sessionId,
-  );
-  await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  await harness.wait(browser, sessionId, READY, 30000);
-  return sessionId;
-};
 
 const waitFor = (browser, session, body, timeoutMs = 20000) =>
   harness.waitUntil(browser, session, body, {

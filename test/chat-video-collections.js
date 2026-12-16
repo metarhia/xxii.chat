@@ -155,16 +155,7 @@ const audioLanguage = (language) => `
 const open = async (browser, nick, path = '/') => {
   const context = await browser.request('Target.createBrowserContext');
   const { browserContextId } = context;
-  const { targetId } = await browser.request('Target.createTarget', {
-    url: 'about:blank',
-    browserContextId,
-  });
-  const { sessionId } = await browser.request('Target.attachToTarget', {
-    targetId,
-    flatten: true,
-  });
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  const { sessionId } = await harness.openTab(browser, browserContextId);
   await harness.loadAs(browser, sessionId, nick, harness.ORIGIN + path);
   const isWatch = path.startsWith('/watch.html');
   const run = (code) => {

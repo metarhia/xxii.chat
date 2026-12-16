@@ -229,4 +229,22 @@ const createOpStore = (lib, user, members = null) => {
   return store;
 };
 
-module.exports = { coded, settle, until, createTimers, createOpStore };
+const boot = async (device) => {
+  device.running = device.service({
+    transport: device.transport,
+    timers: device.timers,
+    now: () => device.timers.clock.now,
+  });
+  await device.running.start();
+  await settle();
+  return device.running;
+};
+
+module.exports = {
+  coded,
+  settle,
+  until,
+  boot,
+  createTimers,
+  createOpStore,
+};

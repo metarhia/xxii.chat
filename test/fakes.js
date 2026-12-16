@@ -23,6 +23,15 @@ const codeOfSync = (task) => {
   return '';
 };
 
+const stubProperty = (t, owner, name, value) => {
+  const saved = Object.getOwnPropertyDescriptor(owner, name);
+  Object.defineProperty(owner, name, { configurable: true, value });
+  t.after(() => {
+    if (saved) Object.defineProperty(owner, name, saved);
+    else Reflect.deleteProperty(owner, name);
+  });
+};
+
 const createStorage = (entries = {}) => {
   const map = new Map(Object.entries(entries));
   return {
@@ -64,6 +73,7 @@ module.exports = {
   flush,
   codeOf,
   codeOfSync,
+  stubProperty,
   createStorage,
   createLocks,
 };

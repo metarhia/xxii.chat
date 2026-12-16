@@ -1,5 +1,7 @@
 'use strict';
 
+const assert = require('node:assert/strict');
+
 const build = require('./personal-build.js');
 const fakes = require('./op-store.js');
 
@@ -371,6 +373,37 @@ const converged = (ctx, tags, check) =>
     return true;
   }, 8000);
 
+const talk = async (ctx) => {
+  for (const tag of ['a', 'b', 'x', 'c']) await ctx.boot(tag);
+  const { a, x } = ctx.devices;
+  await a.running.api.request({ peer: ctx.bob.userId });
+  await fakes.until(async () => {
+    const list = await x.running.api.list();
+    return list.some((item) => item.state === 'incoming');
+  });
+  await x.running.api.accept({ peer: ctx.alice.userId });
+  const ok = await fakes.until(async () => {
+    for (const tag of ['a', 'b', 'x', 'c']) {
+      const [item] = await ctx.devices[tag].running.api.list();
+      if (item?.state !== 'open' || item.keys < 2) return false;
+    }
+    return true;
+  });
+  assert.ok(ok);
+};
+
+const post = (device, peer, id) =>
+  device.running.api.post({
+    peer,
+    id,
+    fields: {
+      chat: 'c',
+      author: device.user.userId,
+      content: id,
+      timestamp: 1,
+    },
+  });
+
 module.exports = {
   ...build,
   INTERACTIVE,
@@ -378,5 +411,7 @@ module.exports = {
   createDirectDevice,
   setup,
   converged,
+  talk,
+  post,
   fakes,
 };

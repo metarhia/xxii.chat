@@ -8,12 +8,11 @@ const harness = require('./harness.js');
 
 const {
   MEDIA_FLAGS,
-  ORIGIN,
   launch,
   startCallServer,
-  untilLoaded,
-  nickScript,
+  openAs,
   openPage,
+  stopRecording,
   CALL_FLAGS,
 } = harness;
 
@@ -40,60 +39,13 @@ const FIELDS = [
   'image',
 ];
 
-const openPerson = async (t, browser, nick) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
-  const blank = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', blank);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  const source = nickScript(nick);
-  const script = { source };
-  await browser.request(
-    'Page.addScriptToEvaluateOnNewDocument',
-    script,
-    sessionId,
-  );
-  await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  await untilLoaded(browser, sessionId);
-  const ready =
-    'return app.connected === true && app.mesh.peers.has(app.deviceId);';
-  await harness.wait(browser, sessionId, ready);
-  return { sessionId, browserContextId };
-};
-
 const waitFor = (browser, session, body, timeoutMs = 20000) =>
   harness.waitUntil(browser, session, body, { timeoutMs, front: true });
 
-const stopRecording = async (browser, session) => {
-  await harness.run(
-    browser,
-    session,
-    `document.querySelector('.call-controls [data-action=record]')
-      .click(); return true;`,
-  );
-  await waitFor(
-    browser,
-    session,
-    `const action = document.querySelector('xxii-confirm .confirm-action');
-    if (!action) return false;
-    action.click();
-    return true;`,
-  );
-};
-
 const startCall = async (t, browser) => {
   const run = (session, body) => harness.run(browser, session, body);
-  const first = await openPerson(t, browser, 'alex');
-  const second = await openPerson(t, browser, 'bob');
+  const first = await openAs(t, browser, 'alex');
+  const second = await openAs(t, browser, 'bob');
   const left = first.sessionId;
   const right = second.sessionId;
   await run(

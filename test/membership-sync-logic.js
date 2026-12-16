@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 const build = require('./fixtures/multi-device/personal-build.js');
 const fakes = require('./fixtures/multi-device/op-store.js');
 
+const { boot } = fakes;
+
 const { INTERACTIVE } = build;
 
 const lengthOf = async (user) => {
@@ -181,17 +183,6 @@ test('a device that is ahead announces what the other lacks', async () => {
     (await alice.store.status()).head,
   );
 });
-
-const boot = async (device) => {
-  device.running = device.service({
-    transport: device.transport,
-    timers: device.timers,
-    now: () => device.timers.clock.now,
-  });
-  await device.running.start();
-  await fakes.settle();
-  return device.running;
-};
 
 const setup = async () => {
   const lib = await load();

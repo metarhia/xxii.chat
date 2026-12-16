@@ -95,13 +95,7 @@ test(
     const relay = await startRelay(server.xxiiPorts[0]);
     t.after(() => relay.close());
     const browser = await launch(t, []);
-    const created = await browser.request('Target.createBrowserContext');
-    const { browserContextId } = created;
-    t.after(() =>
-      browser
-        .request('Target.disposeBrowserContext', { browserContextId })
-        .catch(() => undefined),
-    );
+    const browserContextId = await harness.newContext(t, browser);
     const url = `http://127.0.0.1:${relay.port}/`;
     const target = { url, browserContextId };
     const { targetId } = await browser.request('Target.createTarget', target);

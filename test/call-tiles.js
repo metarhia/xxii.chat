@@ -6,23 +6,11 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { launch, startCallServer, gesture, CALL_FLAGS, JOIN, openPerson } =
-  harness;
-const CAPTURED = `const media = app.callStage.media;
-  if (media.screenPending) return false;
-  if (!media.screenTrack) throw new Error(media.message || 'no screen');
-  return media.screenTrack.readyState === 'live';`;
+const { launch, startCallServer, gesture, openPerson } = harness;
+const { CALL_FLAGS, CAPTURED, JOIN, tileFor } = harness;
 
 const waitFor = (browser, session, body) =>
   harness.waitUntil(browser, session, body, { timeoutMs: 20000 });
-
-const tileFor = (endpoint, slot = 'camera') => {
-  const id = JSON.stringify(endpoint);
-  return `const tile = [...document.querySelectorAll('.call-tile')].find(
-    (item) => item.dataset.endpoint === ${id} &&
-      item.dataset.slot === '${slot}');
-    if (!tile) throw new Error('Missing tile');`;
-};
 
 const openMenu = (endpoint) => `${tileFor(endpoint)}
   tile.querySelector('[data-action="tile-menu"]').click();`;

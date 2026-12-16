@@ -16,8 +16,7 @@ const {
 } = require('./fixtures/hosted-channel.js');
 
 const { ORIGIN, launch, startCallServer } = harness;
-const { READY, DIALOG, installation, click } = kit;
-const { approve, isUser, isUpstream, userOf } = kit;
+const { READY, PERSONAL_READY, installation, linkByUrl, userOf } = kit;
 
 const PEERS = [
   '00000000-0000-4000-8000-0000000000e1',
@@ -26,8 +25,6 @@ const PEERS = [
   '00000000-0000-4000-8000-0000000000e4',
   '00000000-0000-4000-8000-0000000000e5',
 ];
-const PERSONAL_READY = `const state = await app.api.personal.state();
-  return state.state === 'ready' && state.keys.keys > 0;`;
 const WAIT = 120000;
 const FILE_LENGTH = Number(process.env.XXII_ATTACHMENT_MB ?? 50) * 1024 ** 2;
 const LARGE_ATTACHMENT = FILE_LENGTH > 1024 ** 3;
@@ -42,20 +39,7 @@ const FEED = {
 
 const link = async (admin, b, before) => {
   await admin.wait(PERSONAL_READY, 60000);
-  await admin.run(`app.openPairing('link'); return true;`);
-  await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
-    ?.value.includes('#pair=');`);
-  const text = await admin.run(
-    `return ${DIALOG}.querySelector('[data-p="link"]').value;`,
-  );
-  const joiner = await b.open(text);
-  await joiner.wait(READY, 60000);
-  await joiner.wait(`return ${DIALOG}?.isOpen === true;`);
-  await joiner.run(click('[data-act="join"]'));
-  await approve(joiner, admin);
-  await approve(admin, joiner);
-  await joiner.wait(isUser(before.userId), 60000);
-  await joiner.wait(isUpstream(before.userId), 60000);
+  const joiner = await linkByUrl(admin, b, before.userId);
   await joiner.wait(PERSONAL_READY, 90000);
   return { admin, joiner };
 };

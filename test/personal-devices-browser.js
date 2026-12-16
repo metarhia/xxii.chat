@@ -7,11 +7,8 @@ const harness = require('./harness.js');
 const kit = require('./fixtures/multi-device/pairing-kit.js');
 
 const { ORIGIN, launch, startCallServer, untilLoaded, waitHref } = harness;
-const { READY, DIALOG, click } = kit;
-const { approve, isUser, isUpstream, userOf } = kit;
-
-const PERSONAL_READY = `const state = await app.api.personal.state();
-  return state.state === 'ready' && state.keys.keys > 0;`;
+const { READY, PERSONAL_READY, click, linkByUrl, noteId, note, seen } = kit;
+const { userOf } = kit;
 
 const REGISTER = `const options = { type: 'module', updateViaCache: 'none' };
   await navigator.serviceWorker.register('/worker.js', options);
@@ -24,20 +21,7 @@ const devicesAre = (count) =>
 const link = async (admin, b, before, count) => {
   await admin.wait(READY, 60000);
   await admin.wait(PERSONAL_READY, 60000);
-  await admin.run(`app.openPairing('link'); return true;`);
-  await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
-    ?.value.includes('#pair=');`);
-  const text = await admin.run(
-    `return ${DIALOG}.querySelector('[data-p="link"]').value;`,
-  );
-  const joiner = await b.open(text);
-  await joiner.wait(READY, 60000);
-  await joiner.wait(`return ${DIALOG}?.isOpen === true;`);
-  await joiner.run(click('[data-act="join"]'));
-  await approve(joiner, admin);
-  await approve(admin, joiner);
-  await joiner.wait(isUser(before.userId), 60000);
-  await joiner.wait(isUpstream(before.userId), 60000);
+  const joiner = await linkByUrl(admin, b, before.userId);
   await admin.wait(devicesAre(count), 60000);
   await admin.wait(`return (await app.api.link.state()).flow?.status ===
     'ready';`);
@@ -46,40 +30,15 @@ const link = async (admin, b, before, count) => {
   return { admin, joiner };
 };
 
-const idOf = (target) => `saved-messages:${target}`;
-
-const note = (side, target, text) =>
-  side.run(`return app.api.personal.mutate({
-    entity: 'saved-messages', target: ${JSON.stringify(idOf(target))},
-    fields: { on: true, key: ${JSON.stringify(target)},
-      text: ${JSON.stringify(text)} } });`);
-
-const seen = (target, text) =>
-  `const read = await app.api.personal.query({
-    target: ${JSON.stringify(idOf(target))} });
-  return read.items[0]?.value?.text === ${JSON.stringify(text)};`;
-
 const unseen = (side, target) =>
   side.run(`const read = await app.api.personal.query({
-    target: ${JSON.stringify(idOf(target))} });
+    target: ${JSON.stringify(noteId(target))} });
   return read.items[0]?.value?.text ?? null;`);
 
 const installation = async (t, browser) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
+  const browserContextId = await harness.newContext(t, browser);
   const open = async (url) => {
-    const blank = { url: 'about:blank', browserContextId };
-    const { targetId } = await browser.request('Target.createTarget', blank);
-    const attach = { targetId, flatten: true };
-    const found = await browser.request('Target.attachToTarget', attach);
-    const { sessionId } = found;
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
+    const { sessionId } = await harness.openTab(browser, browserContextId);
     await browser.request('Page.navigate', { url }, sessionId);
     await waitHref(browser, sessionId, ORIGIN);
     await untilLoaded(browser, sessionId);
