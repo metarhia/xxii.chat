@@ -255,10 +255,14 @@ class RecordingsLibrary extends Element {
     return this.#player;
   }
 
-  get selection() {
-    return Array.from(this.#list.children, (row) => row.dataset.id).filter(
-      (id) => this.#selected.has(id),
+  get selectedRows() {
+    return [...this.#list.children].filter((row) =>
+      this.#selected.has(row.dataset.id),
     );
+  }
+
+  get selection() {
+    return this.selectedRows.map((row) => row.dataset.id);
   }
 
   row(id) {
@@ -580,13 +584,13 @@ class RecordingsLibrary extends Element {
     row.classList.toggle('linked', selected);
     const title = row.querySelector('.recording-title').textContent;
     row.setAttribute('aria-label', selected ? `${title}, selected` : title);
+    return selected;
   }
 
   #paintSelection() {
     const selected = [];
     for (const row of this.#list.children) {
-      this.#paintRowSelection(row);
-      if (this.#selected.has(row.dataset.id)) selected.push(row);
+      if (this.#paintRowSelection(row)) selected.push(row);
     }
     const bar = this.#selectionBar;
     if (!bar) return;

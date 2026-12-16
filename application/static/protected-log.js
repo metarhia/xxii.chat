@@ -63,7 +63,7 @@ const createLog = (options = {}) => {
 
   const evict = (keep) => {
     const evicted = [];
-    for (const entry of [...pending.values()]) {
+    for (const entry of pending.values()) {
       const isOver =
         pending.size > limits.maxPending ||
         pendingBytes > limits.maxPendingBytes;
@@ -215,6 +215,11 @@ const createLog = (options = {}) => {
     return cursors.get(source);
   };
 
+  const consumeAhead = (state) => {
+    while (state.ahead.delete(state.done)) state.done++;
+    return state.done;
+  };
+
   const mark = (source, position) => {
     if (!Number.isSafeInteger(position) || position < 0) fail('log/position');
     const cursor = cursorOf(source);
@@ -223,11 +228,7 @@ const createLog = (options = {}) => {
       fail('log/ahead');
     }
     cursor.ahead.add(position);
-    while (cursor.ahead.has(cursor.done)) {
-      cursor.ahead.delete(cursor.done);
-      cursor.done++;
-    }
-    return cursor.done;
+    return consumeAhead(cursor);
   };
 
   const cursor = (source) => cursors.get(source)?.done ?? 0;
@@ -237,14 +238,10 @@ const createLog = (options = {}) => {
     const state = cursorOf(source);
     if (position <= state.done) return state.done;
     state.done = position;
-    for (const at of [...state.ahead]) {
+    for (const at of state.ahead) {
       if (at < position) state.ahead.delete(at);
     }
-    while (state.ahead.has(state.done)) {
-      state.ahead.delete(state.done);
-      state.done++;
-    }
-    return state.done;
+    return consumeAhead(state);
   };
 
   const adopt = (items) => {

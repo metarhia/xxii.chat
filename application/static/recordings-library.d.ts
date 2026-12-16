@@ -43,6 +43,7 @@ interface RecordingsLibrary extends HTMLElement {
   readonly status: HTMLElement;
   readonly repairStatus: HTMLElement;
   readonly player: HTMLVideoElement;
+  readonly selectedRows: HTMLElement[];
   readonly selection: string[];
   row(id: string): HTMLElement | null;
   replaceItems(rows: HTMLElement[]): void;

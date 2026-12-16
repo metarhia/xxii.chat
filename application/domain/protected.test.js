@@ -137,9 +137,12 @@
       const b = await login(alice, 'b');
       const texts = [];
       for (let i = 0; i < 5; i++) texts.push(await sealed(alice, 'a', `n${i}`));
-      const first = ok(await push(a, { scope, ops: texts }));
+      const ops = [...texts, texts[0]];
+      const first = ok(await push(a, { scope, ops }));
+      same(first.ops.at(-1), { status: 'duplicate', seq: 1 });
+      node.assert.strictEqual(first.head, texts.length);
       same(
-        first.ops.map((item) => [item.status, item.seq]),
+        first.ops.slice(0, -1).map((item) => [item.status, item.seq]),
         [1, 2, 3, 4, 5].map((seq) => ['stored', seq]),
       );
       const again = ok(await push(a, { scope, ops: [texts[1], texts[4]] }));
@@ -243,8 +246,11 @@
       });
       node.assert.ok(made.envelopes.length >= 2);
       const texts = made.envelopes.map((item) => item.text);
-      const result = ok(await push(a, { scope, envelopes: texts }));
-      const states = result.envelopes.map((item) => item.status);
+      const envelopes = [...texts, texts[0]];
+      const result = ok(await push(a, { scope, envelopes }));
+      same(result.envelopes.at(-1), { status: 'duplicate' });
+      node.assert.strictEqual(result.envelopeHead, texts.length);
+      const states = result.envelopes.slice(0, -1).map((item) => item.status);
       node.assert.ok(states.every((status) => status === 'stored'));
       const again = ok(await push(a, { scope, envelopes: texts }));
       const repeated = again.envelopes.map((item) => item.status);

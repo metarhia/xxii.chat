@@ -376,7 +376,7 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
     const { principal, scope } = found;
     const limits = config.protected;
     const results = [];
-    const fresh = [];
+    const fresh = new Map();
     let bytes = 0;
     for (const text of ops) {
       const checked = domain.protected.checkOp(text, scope, principal);
@@ -384,11 +384,10 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
         results.push({ status: 'rejected', code: checked.code });
         continue;
       }
-      const { header } = checked;
-      const key = `${header.deviceId}/${header.opId}`;
+      const { deviceId: device, opId: operation } = checked.header;
+      const key = `${device}/${operation}`;
       const digest = digestOf(text);
-      const known =
-        entry.keys.get(key) ?? fresh.find((item) => item.key === key);
+      const known = entry.keys.get(key) ?? fresh.get(key);
       if (known !== undefined) {
         const isSame = known.digest === digest;
         const status = isSame ? 'duplicate' : 'rejected';
@@ -396,18 +395,18 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
         results.push({ status, seq: known.seq, code });
         continue;
       }
-      const seq = entry.lengths.length + fresh.length + 1;
-      fresh.push({ key, digest, text, header, seq });
+      const seq = entry.lengths.length + fresh.size + 1;
+      fresh.set(key, { seq, device, operation, digest, text });
       bytes += Buffer.byteLength(text);
       results.push({ status: 'stored', seq });
     }
-    const count = entry.lengths.length + fresh.length;
+    const count = entry.lengths.length + fresh.size;
     const isFull = count > limits.scopeRecords;
     if (isFull || entry.size + bytes > limits.scopeBytes) {
       return fail('protected/quota');
     }
     const items = await domain.protected.screen(entry, found, envelopes);
-    if (items.fresh.length + entry.envelopes.length > limits.envelopes) {
+    if (items.fresh.size + entry.envelopes.length > limits.envelopes) {
       return fail('protected/quota');
     }
     const lease = {
@@ -418,17 +417,17 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
         principal.currentHead,
       ),
     };
-    if (fresh.length > 0) {
-      await domain.protected.appendOps(entry, fresh, lease);
-    }
-    if (items.fresh.length > 0) {
-      await domain.protected.appendEnv(entry, items, lease);
+    const hasOps = fresh.size > 0;
+    const hasEnvelopes = items.fresh.size > 0;
+    if (hasOps) await domain.protected.appendOps(entry, fresh, lease);
+    if (hasEnvelopes) {
+      await domain.protected.appendEnv(entry, items.fresh, lease);
     }
     await lease.check();
-    if (fresh.length > 0 || items.fresh.length > 0) {
+    if (hasOps || hasEnvelopes) {
       await domain.protected.notify(entry, client, {
-        ops: fresh.length > 0,
-        envelopes: items.fresh.length > 0,
+        ops: hasOps,
+        envelopes: hasEnvelopes,
       });
     }
     return {
@@ -442,7 +441,8 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
   async screen(entry, found, envelopes) {
     const { principal, scope } = found;
     const results = [];
-    const fresh = [];
+    const fresh = new Map();
+    if (envelopes.length === 0) return { fresh, results };
     const perDevice = new Map();
     for (const item of entry.envelopes) {
       const count = perDevice.get(item.recipient) ?? 0;
@@ -459,9 +459,7 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
         continue;
       }
       const digest = digestOf(text);
-      const isKnown =
-        entry.known.has(digest) || fresh.some((i) => i.digest === digest);
-      if (isKnown) {
+      if (entry.known.has(digest) || fresh.has(digest)) {
         results.push({ status: 'duplicate' });
         continue;
       }
@@ -471,8 +469,8 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
         continue;
       }
       perDevice.set(checked.recipient, used + 1);
-      const seq = entry.envelopes.length + fresh.length + 1;
-      fresh.push({ seq, recipient: checked.recipient, text, digest });
+      const seq = entry.envelopes.length + fresh.size + 1;
+      fresh.set(digest, { seq, recipient: checked.recipient, text, digest });
       results.push({ status: 'stored', seq });
     }
     return { fresh, results };
@@ -492,23 +490,16 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
   },
 
   async appendOps(entry, fresh, lease) {
-    const records = fresh.map(({ seq, header, digest, text }) => ({
-      seq,
-      device: header.deviceId,
-      operation: header.opId,
-      digest,
-      text,
-    }));
     await lease.check();
-    for (const record of records) {
+    for (const record of fresh.values()) {
       await domain.protected.save(entry, OP, record, lease.signal);
       domain.protected.indexOp(entry, record);
     }
   },
 
-  async appendEnv(entry, items, lease) {
+  async appendEnv(entry, fresh, lease) {
     await lease.check();
-    for (const item of items.fresh) {
+    for (const item of fresh.values()) {
       await domain.protected.save(entry, ENVELOPE, item, lease.signal);
       entry.envelopes.push(item);
       entry.known.add(item.digest);

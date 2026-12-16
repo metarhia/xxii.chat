@@ -208,14 +208,15 @@ const createPersonalSync = (options) => {
 
   const settleAcks = (acks, lease) => {
     if (acks.length === 0) return;
-    for (const view of store.outbox.list()) {
+    const entries = store.outbox.list();
+    for (const view of entries) {
       const seq = seqOf(view.relays, lease.relay);
       if (seq === 0) continue;
       for (const { deviceId, position } of acks) {
         if (position >= seq) store.outbox.applied(view.opId, deviceId);
       }
     }
-    if (store.outbox.list().length > PRUNE_AT) store.outbox.prune();
+    if (entries.length > PRUNE_AT) store.outbox.prune();
   };
 
   const pullOnce = async (lease) => {
