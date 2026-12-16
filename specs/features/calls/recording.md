@@ -35,8 +35,10 @@ Layout, sound and quality start from Settings > Recordings.
 
 ## Picture
 
-- `layout.js` is pure and is used by the view, the program and the tests. It gets
-  sources and options and returns rectangles.
+- For each frame, `layoutFrame` in `layout.js` chooses the speakers once per
+  scene. The same choice gives the tile rectangles and the sources for the
+  `onScreen` mix. Screens and featured people are included in that mix.
+  Side tiles and name labels do not add sources.
 - A new speaker appears after 1.5 s of speaking, and one is replaced only after
   4 s of silence. Pinned people come first.
 - A worker gives the clock, so a hidden tab records at full rate. Tiles move in
@@ -96,6 +98,8 @@ hour takes about 2.7 GB in `1080p30` and 1.4 GB in `720p30`.
   save picker; otherwise it is a download.
 - A recording that is still open cannot be renamed, deleted or saved.
 - **Import recordings** copies files into the storage and leaves the originals.
+- Group actions use the order shown in the library, even after a refresh.
+  Attach and delete each require every selected recording to allow that action.
 - A recording can be attached to a chat (up to 10 MB), or shared as a
   [video](../../api/peer.md#video-swarm) that viewers load from each other.
 

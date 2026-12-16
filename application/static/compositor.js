@@ -1,7 +1,6 @@
 import { userName } from './names.js';
 import { REFERENCE_HEIGHT, flagOf, qualityOf, programOf } from './layout.js';
-import { drawArgsOf, selectSpeakers, videoAspect } from './layout.js';
-import { onScreenOf, layoutProgram } from './layout.js';
+import { drawArgsOf, layoutFrame, videoAspect } from './layout.js';
 import { colorOf, initialsOf } from './avatar.js';
 import { idOf } from './members.js';
 import { tickOn } from './clock.js';
@@ -616,13 +615,11 @@ class Compositor {
     const staged = live
       ? sources
       : sources.filter(({ id }) => id === source?.id);
-    const speakers = selectSpeakers(staged, program, now, held);
-    const tiles = layoutProgram(program, staged, now, speakers);
+    const { speakers, tiles, ids } = layoutFrame(program, staged, now, held);
     if (source) {
       const tile = tiles.find(({ id }) => id === source.id);
       if (tile) tile.label = source.nick;
     }
-    const ids = onScreenOf(program, staged, now, speakers);
     return { scene, sources, speakers, tiles, ids };
   }
 

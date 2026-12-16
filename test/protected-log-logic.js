@@ -273,6 +273,19 @@ test('the cursor never passes data that was not processed', async () => {
   assert.throws(() => small.log.mark('s', 5), { code: 'log/ahead' });
 });
 
+test('advance joins processed positions up to the next gap', async () => {
+  const lib = await build.load();
+  const log = lib.log.createLog();
+  for (const at of [2, 5, 4, 7]) log.mark('relay', at);
+  assert.equal(log.advance('relay', 4), 6);
+  assert.equal(log.advance('relay', 3), 6);
+  const snapshot = log.export();
+  const expected = { source: 'relay', done: 6, ahead: [7] };
+  assert.deepEqual(snapshot.cursors, [expected]);
+  const restored = lib.log.createLog({ snapshot });
+  assert.equal(restored.mark('relay', 6), 8);
+});
+
 test('pending operations are bounded and overflow is quarantined', async () => {
   const ctx = await setup();
   const replica = replicaOf(ctx, 'b', { log: { limits: { maxPending: 3 } } });

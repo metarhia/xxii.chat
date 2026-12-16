@@ -26,16 +26,15 @@ const react = (lib, author, active = true, reaction = 'like') =>
     active,
   });
 
-const vote = async (lib, author, active = true) => {
-  const choice = { label: 'Yes', occurrence: 0 };
+const vote = async (lib, author, occurrence = 0) => {
+  const choice = { label: 'Yes', occurrence };
   const id = await lib.voting.voteIdOf('m1', author, choice);
   lib.chat.setVote(lib.replica, id, {
     chat: 'general',
     message: 'm1',
     author,
-    label: 'Yes',
-    occurrence: 0,
-    active,
+    ...choice,
+    active: true,
   });
 };
 
@@ -62,6 +61,21 @@ test('votes from several devices of a user are one vote', async () => {
   assert.equal(countOf(lib), 2);
   const [tally] = lib.voting.votesOf(lib.replica, 'general', ALICE).get('m1');
   assert.equal(tally.checked, true);
+});
+
+test('equal vote labels keep distinct tallies in encounter order', async () => {
+  const lib = await load();
+  await vote(lib, BOB, 1);
+  await vote(lib, ALICE);
+  await vote(lib, BOB);
+  const votes = lib.voting.votesOf(lib.replica, 'general', ALICE).get('m1');
+  assert.deepEqual(
+    votes.map((v) => [v.occurrence, v.count, v.checked]),
+    [
+      [1, 1, false],
+      [0, 2, true],
+    ],
+  );
 });
 
 test('per replica counters never feed the totals', async () => {

@@ -60,6 +60,23 @@ test('smart cut keeps B-frame GOPs whole', () => {
   });
 });
 
+test('smart cut uses presentation order for uneven frame intervals', () => {
+  const times = [0, 40, 2, 28, 60, 110, 90, 100];
+  const frames = times.map((pts, i) => ({ pts, key: i % 4 === 0 }));
+  const [plan] = planCuts(frames, [{ start: 0, end: 85, last: false }]);
+  assert.deepEqual(plan, {
+    first: 2,
+    whole: { from: 0, to: 8, low: 2, high: 80 },
+  });
+});
+
+test('short clips keep the exact cut without an estimated interval', () => {
+  for (const count of [1, 2]) {
+    const [plan] = planCuts(steady(count, 10), [{ start: 0, end: 9 }]);
+    assert.equal(plan.whole.high, 9);
+  }
+});
+
 test('open GOP keyframes cannot start a copy', () => {
   const order = [0, 2, 1, 4, 3, 6, 5, 8, 7];
   const frames = order.map((n, i) => ({ pts: n, key: [0, 3, 7].includes(i) }));

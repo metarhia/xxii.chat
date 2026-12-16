@@ -54,21 +54,14 @@ const votesOf = (replica, chat, me) => {
     items.push({ slot, user, active: vote.active === true });
     labels.set(slot, { message, key, label, occurrence });
   }
-  const byMessage = new Map();
+  const results = new Map();
   for (const [slot, authors] of settle(items)) {
     const { message, key, label, occurrence } = labels.get(slot);
-    const options = byMessage.get(message) ?? new Map();
-    options.set(key, { key, label, occurrence, authors });
-    byMessage.set(message, options);
-  }
-  const results = new Map();
-  for (const [id, options] of byMessage) {
-    const tallies = [...options.values()].map(({ authors, ...option }) => ({
-      ...option,
-      count: authors.size,
-      checked: authors.has(me),
-    }));
-    results.set(id, tallies);
+    const tallies = results.get(message) ?? [];
+    const count = authors.size;
+    const checked = authors.has(me);
+    tallies.push({ key, label, occurrence, count, checked });
+    results.set(message, tallies);
   }
   return results;
 };

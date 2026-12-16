@@ -255,11 +255,13 @@ class ChatCollections {
     const { app } = this;
     app.openCollectionView('followed', 'Followed threads', (body) => {
       let render = () => {};
-      const rows = () =>
-        [...readFollowed()].reverse().flatMap(([key, at]) => {
+      const rows = () => {
+        const views = new Map();
+        return [...readFollowed()].reverse().flatMap(([key, at]) => {
           const [chat, id] = key.split('/');
           if (app.isHiddenChat(chat)) return [];
-          const view = threadsOf(app.replicaOf(chat), chat);
+          const view = views.get(chat) ?? threadsOf(app.replicaOf(chat), chat);
+          views.set(chat, view);
           const root = view.records.get(id);
           if (!root) return [];
           const unread = threadOf(view.replies, id).filter(
@@ -269,10 +271,11 @@ class ChatCollections {
           const details = [userName(root.nick), app.chatName(chat)];
           if (unread.length) details.push(`${unread.length} new`);
           const label = details.filter(Boolean).join(' · ');
+          const message = unread[0]?.id ?? id;
+          const latest = unread.at(-1)?.timestamp ?? at;
           const open = entryOf(text, label, () => {
-            const latest = Math.max(at, ...unread.map((r) => r.timestamp));
             writeFollowed(key, latest);
-            app.openLink({ chat, message: unread[0]?.id ?? id });
+            app.openLink({ chat, message });
           });
           const remove = button('Unfollow', () => {
             this.follow(chat, id);
@@ -280,6 +283,7 @@ class ChatCollections {
           });
           return [{ text: `${text} ${label}`, row: rowOf(open, remove) }];
         });
+      };
       render = filteredCollection(
         body,
         { Threads: rows },

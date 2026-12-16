@@ -475,33 +475,42 @@ const listAuthors = (replica) => {
 
 const isDeleted = (record) => typeof record.deleted === 'number';
 
-const isKept = (id, replies, kept) => {
-  if (kept.has(id)) return kept.get(id);
-  kept.set(id, false);
-  const thread = replies.get(id) ?? [];
-  const isShown = (reply) =>
-    !isDeleted(reply) || isKept(reply.id, replies, kept);
-  const result = thread.some(isShown);
-  kept.set(id, result);
-  return result;
-};
-
 const dropDeleted = (messages, records, replies) => {
-  const kept = new Map();
   const dropped = new Set();
   for (const message of messages) {
-    if (!isDeleted(message)) continue;
-    if (!isKept(message.id, replies, kept)) dropped.add(message.id);
+    if (isDeleted(message)) dropped.add(message.id);
+  }
+  if (dropped.size === 0) return messages;
+  for (const message of messages) {
+    if (isDeleted(message)) continue;
+    let parent = message.replyTo;
+    while (parent && dropped.delete(parent)) {
+      parent = records.get(parent).replyTo;
+    }
   }
   if (dropped.size === 0) return messages;
   for (const id of dropped) records.delete(id);
-  for (const parent of replies.keys()) {
-    const thread = replies.get(parent);
+  for (const [parent, thread] of replies) {
     const shown = thread.filter((reply) => !dropped.has(reply.id));
     if (shown.length > 0) replies.set(parent, shown);
     else replies.delete(parent);
   }
   return messages.filter((message) => !dropped.has(message.id));
+};
+
+const appendCards = (replica, chat, items, records) => {
+  for (const kind of ['call', 'recording']) {
+    for (const id of replica.keys(kind)) {
+      const record = replica.get(id);
+      const { timestamp, call, stopped } = record;
+      if (record.chat !== chat || typeof timestamp !== 'number') continue;
+      const isDraft = call === '' && !Number.isFinite(stopped);
+      if (kind === 'recording' && isDraft) continue;
+      const card = { id, kind, ...record };
+      items.push(card);
+      records.set(id, card);
+    }
+  }
 };
 
 const threadsOf = (replica, chat) => {
@@ -530,45 +539,23 @@ const threadsOf = (replica, chat) => {
     thread.push(message);
     replies.set(record.replyTo, thread);
   }
-  const calls = [];
-  const isFeedChannel = isFeed(replica, chat);
-  if (!isFeedChannel) {
-    for (const id of replica.keys('call')) {
-      const record = replica.get(id);
-      const hasTime = typeof record.timestamp === 'number';
-      const isShown = record.chat === chat && hasTime;
-      if (!isShown) continue;
-      const call = { id, kind: 'call', ...record };
-      calls.push(call);
-      records.set(id, call);
-    }
-  }
-  const recordings = [];
-  if (!isFeedChannel) {
-    for (const id of replica.keys('recording')) {
-      const record = replica.get(id);
-      const hasTime = typeof record.timestamp === 'number';
-      const isShown = record.chat === chat && hasTime;
-      const isDraft = record.call === '' && !Number.isFinite(record.stopped);
-      if (!isShown || isDraft) continue;
-      const recording = { id, kind: 'recording', ...record };
-      recordings.push(recording);
-      records.set(id, recording);
-    }
-  }
   for (const thread of replies.values()) thread.sort(byTime);
-  const shownMessages = dropDeleted(messages, records, replies);
-  const timeline = shownMessages.concat(calls, recordings);
-  const shown = isFeedChannel ? posts : timeline;
-  return { items: shown.toSorted(byTime), records, replies };
+  const items = dropDeleted(messages, records, replies);
+  if (isFeed(replica, chat)) {
+    return { items: posts.sort(byTime), records, replies };
+  }
+  appendCards(replica, chat, items, records);
+  return { items: items.sort(byTime), records, replies };
 };
 
 const lineageOf = (records, id) => {
   const lineage = [];
-  let record = records.get(id);
-  while (record && !lineage.includes(record.id)) {
-    lineage.push(record.id);
-    record = records.get(record.replyTo);
+  let fast = records.get(id);
+  while (fast) {
+    const slowId = lineage[Math.floor(lineage.length / 2)];
+    if (fast.id === slowId) return [...new Set(lineage)];
+    lineage.push(fast.id);
+    fast = records.get(fast.replyTo);
   }
   return lineage;
 };

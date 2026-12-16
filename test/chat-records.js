@@ -220,6 +220,37 @@ test('threadsOf places a call by time and feeds stay posts', async () => {
   assert.equal(posts.records.has('c1'), false);
 });
 
+test('threadsOf keeps ties stable and skips unfinished drafts', async () => {
+  const { threadsOf } = await load();
+  const store = replica();
+  const fields = { chat: 'room', timestamp: 10 };
+  store.assign('recording', 'draft', { ...fields, call: '' });
+  store.assign('recording', 'saved', { ...fields, call: '', stopped: 15 });
+  store.assign('call', 'call', fields);
+  store.assign('message', 'message', fields);
+  const { items, records } = threadsOf(store, 'room');
+  assert.deepEqual(
+    items.map(({ id }) => id),
+    ['message', 'call', 'saved'],
+  );
+  assert.equal(records.has('draft'), false);
+});
+
+test('lineageOf stops at a cycle or a missing ancestor', async () => {
+  const { lineageOf } = await load();
+  const records = new Map([
+    ['a', { id: 'a', replyTo: 'b' }],
+    ['b', { id: 'b', replyTo: 'a' }],
+    ['c', { id: 'c', replyTo: 'b' }],
+    ['d', { id: 'd', replyTo: 'c' }],
+  ]);
+  assert.deepEqual(lineageOf(records, 'a'), ['a', 'b']);
+  assert.deepEqual(lineageOf(records, 'd'), ['d', 'c', 'b', 'a']);
+  records.delete('a');
+  assert.deepEqual(lineageOf(records, 'b'), ['b']);
+  assert.deepEqual(lineageOf(records, 'a'), []);
+});
+
 test('endCall sets ended, peak, and clips names', async () => {
   const { startCall, endCall, MAX_LENGTH } = await load();
   const store = replica();
@@ -492,6 +523,24 @@ test('threadsOf keeps a deleted message only for its replies', async () => {
   say(store, createMessage, 'm7', 'bob', { replyTo: 'm6' });
   const kept = threadsOf(store, 'room').items.map((item) => item.id);
   assert.deepEqual(kept, ['m1', 'm2', 'm4', 'm5', 'm6', 'm7']);
+});
+
+test('a deep deleted thread stays only while it has a live reply', async () => {
+  const { threadsOf } = await load();
+  const ids = Array.from({ length: 10000 }, (_, i) => String(i));
+  const keys = (entity) => (entity === 'message' ? ids : []);
+  const rows = ids.map((id, i) => ({
+    chat: 'room',
+    timestamp: i,
+    replyTo: ids[i - 1],
+    deleted: ids.length,
+  }));
+  const store = { keys, get: (id) => rows[id] };
+  assert.equal(threadsOf(store, 'room').items.length, 0);
+  delete rows.at(-1).deleted;
+  const view = threadsOf(store, 'room');
+  assert.equal(view.items.length, ids.length);
+  assert.equal(view.replies.get('0')[0].id, '1');
 });
 
 test('unreadOf skips deleted messages', async () => {

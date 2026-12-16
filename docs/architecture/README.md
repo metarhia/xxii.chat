@@ -123,6 +123,15 @@ More: [data-model.md](data-model.md).
 3. The receiving device verifies membership, signature and scope, decrypts,
    stores, and answers with a receipt.
 
+The worker reads the outbox in insertion order. Each batch takes the first
+32 operations ready for the selected relay, skipping those in backoff.
+Retrying an operation keeps its place across restarts. A direct receipt
+does not cancel a pending upload to the node.
+
+The log tracks a separate cursor for each source. Positions received beyond
+a gap wait in a set. Once a record or a snapshot fills the gap, the cursor
+advances through the consecutive positions already processed.
+
 ### Call
 
 1. `call/start` or `call/join` on the node returns the state and participants.
