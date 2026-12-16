@@ -1,4 +1,4 @@
-import { concat } from './canonical.js';
+import { ascii, box, join, words } from './recording-remux-mp4.js';
 import { encodeSize, durationBytesOf } from './recording-webm.js';
 
 const VIDEO_SCALE = 90000;
@@ -8,8 +8,6 @@ const KEY_FLAGS = 0x02000000;
 const DELTA_FLAGS = 0x01010000;
 const OPUS_PRE_ROLL_NS = 80000000;
 const MATRIX = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
-
-const join = (parts) => concat(...parts);
 
 const filled = (size, fill) => {
   const bytes = new Uint8Array(size);
@@ -22,20 +20,11 @@ const u16 = (...values) =>
   filled(values.length * 2, (v) =>
     values.forEach((n, i) => v.setUint16(i * 2, n)),
   );
-const u32 = (...values) =>
-  filled(values.length * 4, (v) =>
-    values.forEach((n, i) => v.setUint32(i * 4, n)),
-  );
 const u64 = (n) => filled(8, (v) => v.setBigUint64(0, BigInt(n)));
-const text = (value) => new TextEncoder().encode(value);
 const zeros = (size) => new Uint8Array(size);
 
-const box = (type, ...parts) => {
-  const body = join(parts);
-  return join([u32(8 + body.length), text(type), body]);
-};
 const full = (type, version, flags, ...parts) =>
-  box(type, u32(version * 2 ** 24 + flags), ...parts);
+  box(type, words(version * 2 ** 24 + flags), ...parts);
 
 const descriptor = (tag, ...parts) => {
   const body = join(parts);
@@ -50,7 +39,7 @@ const descriptor = (tag, ...parts) => {
 const opusHeadOf = (track, description) => {
   if (description?.byteLength >= 19) return new Uint8Array(description);
   return filled(19, (v) => {
-    text('OpusHead').forEach((byte, i) => v.setUint8(i, byte));
+    ascii('OpusHead').forEach((byte, i) => v.setUint8(i, byte));
     v.setUint8(8, 1);
     v.setUint8(9, track.channels);
     v.setUint32(12, track.sampleRate, true);
@@ -75,7 +64,7 @@ const visualEntry = (type, track, child) =>
     u16(1),
     zeros(16),
     u16(track.width, track.height),
-    u32(0x480000, 0x480000, 0),
+    words(0x480000, 0x480000, 0),
     u16(1),
     zeros(32),
     u16(0x18, 0xffff),
@@ -89,7 +78,7 @@ const audioEntry = (type, track, child) =>
     u16(1),
     zeros(8),
     u16(track.channels, 16, 0, 0),
-    u32(track.sampleRate * 65536),
+    words(track.sampleRate * 65536),
     child,
   );
 
@@ -104,7 +93,7 @@ const sampleEntryOf = (track, description) => {
       'dOps',
       u8(0, track.channels),
       u16(view.getUint16(10, true)),
-      u32(track.sampleRate),
+      words(track.sampleRate),
       u16(0),
       u8(0),
     );
@@ -119,7 +108,12 @@ const sampleEntryOf = (track, description) => {
       3,
       u16(0),
       u8(0),
-      descriptor(4, u8(0x40, 0x15, 0, 0, 0), u32(0, 0), descriptor(5, config)),
+      descriptor(
+        4,
+        u8(0x40, 0x15, 0, 0, 0),
+        words(0, 0),
+        descriptor(5, config),
+      ),
       descriptor(6, u8(2)),
     ),
   );
@@ -140,27 +134,35 @@ const trackBox = (track, description, duration) => {
       'tkhd',
       0,
       3,
-      u32(0, 0, track.id, 0, duration),
+      words(0, 0, track.id, 0, duration),
       zeros(8),
       u16(0, 0, video ? 0 : 0x100, 0),
-      u32(...MATRIX),
-      u32(video ? track.width * 65536 : 0, video ? track.height * 65536 : 0),
+      words(...MATRIX),
+      words(video ? track.width * 65536 : 0, video ? track.height * 65536 : 0),
     ),
     box(
       'mdia',
-      full('mdhd', 1, 0, u64(0), u64(0), u32(track.scale), u64(media)),
-      full('hdlr', 0, 0, u32(0), text(handler), zeros(12), text(`${name}\0`)),
+      full('mdhd', 1, 0, u64(0), u64(0), words(track.scale), u64(media)),
+      full(
+        'hdlr',
+        0,
+        0,
+        words(0),
+        ascii(handler),
+        zeros(12),
+        ascii(`${name}\0`),
+      ),
       box(
         'minf',
         header,
-        box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1))),
+        box('dinf', full('dref', 0, 0, words(1), full('url ', 0, 1))),
         box(
           'stbl',
-          full('stsd', 0, 0, u32(1), sampleEntryOf(track, description)),
-          full('stts', 0, 0, u32(0)),
-          full('stsc', 0, 0, u32(0)),
-          full('stsz', 0, 0, u32(0, 0)),
-          full('stco', 0, 0, u32(0)),
+          full('stsd', 0, 0, words(1), sampleEntryOf(track, description)),
+          full('stts', 0, 0, words(0)),
+          full('stsc', 0, 0, words(0)),
+          full('stsz', 0, 0, words(0, 0)),
+          full('stco', 0, 0, words(0)),
         ),
       ),
     ),
@@ -186,25 +188,30 @@ const mp4Muxer = (tracks, duration, emit) => {
   };
   const init = () => {
     started = true;
-    const ftyp = box('ftyp', text('isom'), u32(512), text('isomiso6iso2mp41'));
+    const ftyp = box(
+      'ftyp',
+      ascii('isom'),
+      words(512),
+      ascii('isomiso6iso2mp41'),
+    );
     const moov = box(
       'moov',
       full(
         'mvhd',
         0,
         0,
-        u32(0, 0, 1000, duration, 0x10000),
+        words(0, 0, 1000, duration, 0x10000),
         u16(0x100),
         zeros(10),
-        u32(...MATRIX),
+        words(...MATRIX),
         zeros(24),
-        u32(list.length + 1),
+        words(list.length + 1),
       ),
       ...list.map((track) => trackBox(track, track.description, duration)),
       box(
         'mvex',
         full('mehd', 1, 0, u64(duration)),
-        ...list.map((track) => full('trex', 0, 0, u32(track.id, 1, 0, 0, 0))),
+        ...list.map((track) => full('trex', 0, 0, words(track.id, 1, 0, 0, 0))),
       ),
     );
     output(join([ftyp, moov]));
@@ -234,18 +241,18 @@ const mp4Muxer = (tracks, duration, emit) => {
     const moofOf = (offsets) =>
       box(
         'moof',
-        full('mfhd', 0, 0, u32(sequence)),
+        full('mfhd', 0, 0, words(sequence)),
         ...runs.map(({ track, base, rows }, i) =>
           box(
             'traf',
-            full('tfhd', 0, 0x020000, u32(track.id)),
+            full('tfhd', 0, 0x020000, words(track.id)),
             full('tfdt', 1, 0, u64(base)),
             full(
               'trun',
               0,
               0x000701,
-              u32(rows.length, offsets[i]),
-              u32(...rows.flat()),
+              words(rows.length, offsets[i]),
+              words(...rows.flat()),
             ),
           ),
         ),
@@ -262,7 +269,7 @@ const mp4Muxer = (tracks, duration, emit) => {
       track.index.push({ time: base, offset: written });
     }
     const data = runs.flatMap(({ samples }) => samples.map((s) => s.data));
-    output(join([moof, u32(8 + offset - size - 8), text('mdat'), ...data]));
+    output(join([moof, words(8 + offset - size - 8), ascii('mdat'), ...data]));
   };
   const add = (sample) => {
     const track = list.find((item) => item.kind === sample.kind);
@@ -284,14 +291,14 @@ const mp4Muxer = (tracks, duration, emit) => {
           'tfra',
           1,
           0,
-          u32(track.id, 0, track.index.length),
+          words(track.id, 0, track.index.length),
           ...track.index.map(({ time, offset }) =>
             join([u64(time), u64(offset), u8(1, 1, 1)]),
           ),
         ),
       ),
     );
-    output(join([mfra, full('mfro', 0, 0, u32(mfra.length + 16))]));
+    output(join([mfra, full('mfro', 0, 0, words(mfra.length + 16))]));
   };
   return { add, finish };
 };
@@ -314,7 +321,7 @@ const float = (id, n) =>
     id,
     filled(8, (v) => v.setFloat64(0, n)),
   );
-const string = (id, value) => element(id, text(value));
+const string = (id, value) => element(id, ascii(value));
 
 const WEBM_CODECS = { vp8: 'V_VP8', vp9: 'V_VP9', opus: 'A_OPUS' };
 

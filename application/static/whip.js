@@ -8,6 +8,7 @@ const MIN_BITRATE = 1000000;
 const MAX_BITRATE = 20000000;
 const DEFAULT_BITRATE = 6000000;
 const MAX_ENABLED = 2;
+const LIMIT_TEXT = `At most ${MAX_ENABLED} destinations can go live at once`;
 const MAX_FRAMERATE = 30;
 const GATHER_START_MS = 30000;
 const GATHER_MS = 4000;
@@ -645,7 +646,7 @@ class WhipStream {
 }
 
 export { STORAGE_KEY, DESTINATIONS_EVENT, NAME_LENGTH };
-export { DEFAULT_BITRATE, MAX_ENABLED };
+export { DEFAULT_BITRATE, MAX_ENABLED, LIMIT_TEXT };
 export { MIN_BITRATE, MAX_BITRATE };
 export { WhipError, WhipStream };
 export { isEndpointUrl, problemOf, destinationOf, destinationsOf };

@@ -14,11 +14,7 @@ const idle = () => ({ state: 'idle', code: '' });
 const withDeadline = (task, duration, signal) => {
   const { promise, reject } = Promise.withResolvers();
   const abort = () => reject(signal.reason);
-  const timer = setTimeout(() => {
-    const error = new Error('auth/timeout');
-    error.code = 'auth/timeout';
-    reject(error);
-  }, duration);
+  const timer = setTimeout(() => reject(coded('auth/timeout')), duration);
   if (signal.aborted) abort();
   else signal.addEventListener('abort', abort, { once: true });
   return Promise.race([task, promise]).finally(() => {

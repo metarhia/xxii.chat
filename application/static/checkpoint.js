@@ -9,12 +9,7 @@ import {
 } from './canonical.js';
 import { hash } from './suite.js';
 import { isDeviceId, isRandomId } from './ids.js';
-import {
-  MAX_EVENTS,
-  applyEvent,
-  createCheckpoint,
-  readStart,
-} from './membership.js';
+import { MAX_EVENTS, createCheckpoint, walk } from './membership.js';
 import { isScope } from './scopes.js';
 
 const MAX_LEAVES = 65536;
@@ -232,16 +227,7 @@ const createIndex = () => {
     return item;
   };
 
-  const scan = async (genesis, events) => {
-    const read = await readStart(genesis);
-    let state = read.state;
-    for (const input of events) {
-      const applied = await applyEvent(state, input);
-      state = applied.state;
-      add(applied);
-    }
-    return state;
-  };
+  const scan = (genesis, events) => walk(genesis, events, add);
 
   const retain = (isKept) => {
     for (const id of [...items.keys()]) {

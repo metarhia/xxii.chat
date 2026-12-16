@@ -2,7 +2,7 @@ import { POSTER_FILE, TYPES, typeOf } from './recording-files.js';
 import { programFileOf, recordingUrlOf } from './recording-files.js';
 import { dateText, isDated, titleOf } from './recording-files.js';
 import { timeText, sizeText } from './recording-files.js';
-import { isExternalRecording } from './recording-files.js';
+import { isExternalRecording, isFinishedRecording } from './recording-files.js';
 import { recordingLockOf } from './recording-files.js';
 import {
   listRecordings,
@@ -121,11 +121,8 @@ const storageText = (capacity) =>
     ? usageText({ total: capacity.usage, quota: capacity.quota ?? 0 })
     : STORAGE_UNAVAILABLE;
 
-const canChange = (meta) =>
-  !isExternalRecording(meta) &&
-  (meta?.state === 'done' || meta?.state === 'interrupted');
-
-const removable = async () => (await listRecordings()).filter(canChange);
+const removable = async () =>
+  (await listRecordings()).filter(isFinishedRecording);
 
 const measureRecordings = async () => {
   const entries = await removable();
@@ -209,7 +206,9 @@ const withEditSource = async (entry, run) => {
   }
   return withRecording(entry.id, { mode: 'shared' }, async (lock) => {
     if (!lock) throw new Error('The recording is still open.');
-    if (!canChange(await recordingApi().meta({ recording: entry.id }))) {
+    if (
+      !isFinishedRecording(await recordingApi().meta({ recording: entry.id }))
+    ) {
       throw new Error('The recording is still open.');
     }
     return run();
@@ -218,7 +217,9 @@ const withEditSource = async (entry, run) => {
 
 const openSourceFile = async (entry) => {
   const current = await recordingApi().meta({ recording: entry.id });
-  if (!canChange(current)) throw new Error('The recording is not available');
+  if (!isFinishedRecording(current)) {
+    throw new Error('The recording is not available');
+  }
   return recordingFile(current);
 };
 
@@ -375,7 +376,7 @@ class Recordings {
       }
       this.view.replaceItems(shown.map((entry) => this.createRow(entry)));
       this.setStatus(shown.length > 0 ? '' : 'No recordings yet.');
-      this.onList?.(entries.filter(canChange).map(({ id }) => id));
+      this.onList?.(entries.filter(isFinishedRecording).map(({ id }) => id));
       this.showLinked();
       this.refreshStorage(capacity, revision);
     } catch {
@@ -554,7 +555,7 @@ class Recordings {
     if (entry.remote) return this.createRemoteRow(entry);
     const labels = labelsOf(entry);
     const card = { entry, labels, exports: {} };
-    const isFinished = canChange(entry);
+    const isFinished = isFinishedRecording(entry);
     const hasMedia = ['mp4', 'webm', 'mov', 'ogv', 'm4a'].includes(
       entry.extension,
     );

@@ -1,17 +1,13 @@
+import { timeOf } from './view.js';
+
 const RENEW_MS = 240000;
 const SHORT_ID = 8;
-
-const clock = (timestamp) => {
-  const date = new Date(timestamp);
-  const pad = (value) => `${value}`.padStart(2, '0');
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
 
 const reservationLines = (others, nameOf) =>
   others.map(({ replica, reserve, expires }) => {
     const name = nameOf(replica);
     if (!reserve) return `Being edited on ${name}`;
-    return `Reserved by ${name} until ${clock(expires)}`;
+    return `Reserved by ${name} until ${timeOf(expires)}`;
   });
 
 const deviceNames = (devices, labels = {}) => {
@@ -82,4 +78,4 @@ const bindReservations = (metacom, identity) => {
 };
 
 export { createReservations, bindReservations };
-export { reservationLines, deviceNames, clock };
+export { reservationLines, deviceNames };

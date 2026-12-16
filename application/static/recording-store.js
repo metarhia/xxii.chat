@@ -31,6 +31,7 @@ import {
 import { queueLock } from './queue-lock.js';
 import { forEachPage } from './query-pages.js';
 
+const NOT_WRITABLE = 'The recording is not writable';
 const ENTITY = 'local-recording';
 const POSTER = 'local-recording-poster';
 const ID = /^[a-z0-9][a-z0-9-]{0,95}$/;
@@ -212,6 +213,18 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     const options = { existing: !create, signal: lease.signal };
     if (create) options.hash = 'tree';
     return withDraft(binary, lease.scope, transferOf(id), use, options);
+  };
+  const takesHead = ({ extension, imported }, length) =>
+    length === 0 && extension === 'webm' && imported !== true;
+
+  const useWritable = async (lease, id, use) => {
+    const result = await useDraft(lease, id, async (file) => {
+      if (file.manifest !== null) throw new Error(NOT_WRITABLE);
+      const { length } = await file.progress();
+      return use(file, length);
+    });
+    if (!result) throw new Error(NOT_WRITABLE);
+    return result;
   };
   const discardDraft = async (lease, id) =>
     binary.discard(await draftKey(lease.scope, transferOf(id)));
@@ -560,6 +573,12 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
       return true;
     });
 
+  const editableOf = async (lease, recording, context) => {
+    const record = await sessionOf(lease, recording, context);
+    if (record.data.verifying) throw new Error('The edited copy is frozen');
+    return record;
+  };
+
   const fromStream = (limit, action) => async (input, context) => {
     const bytes = context.getStream(input?.id);
     try {
@@ -572,8 +591,7 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
       }
       return await run(async () => {
         const lease = await requireOwner();
-        const record = await sessionOf(lease, input.recording, context);
-        if (record.data.verifying) throw new Error('The edited copy is frozen');
+        const record = await editableOf(lease, input.recording, context);
         const data = await readBytes(bytes, bytes.size, lease.check);
         return action(lease, record, data, input);
       });
@@ -588,8 +606,7 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     ({ recording }, context) =>
       run(async () => {
         const lease = await requireOwner();
-        const record = await sessionOf(lease, recording, context);
-        if (record.data.verifying) throw new Error('The edited copy is frozen');
+        const record = await editableOf(lease, recording, context);
         const next = nextMeta(record.data.meta, { type });
         await update(lease, record, { meta: next });
         return { meta: next };
@@ -625,17 +642,11 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
       if (record.data.writing?.size !== offset + bytes.length) {
         throw new Error('The recording write is not staged');
       }
-      const result = await useDraft(lease, record.id, async (file) => {
-        if (file.manifest !== null) {
-          throw new Error('The recording is not writable');
-        }
-        const { length } = await file.progress();
+      return useWritable(lease, record.id, async (file, length) => {
         if (offset > length) throw new RangeError('The recording has a gap');
         const options = { signal, overwrite, check: lease.check };
         return { length: await writeBytes(file, bytes, offset, options) };
       });
-      if (!result) throw new Error('The recording is not writable');
-      return result;
     });
 
   const api = {
@@ -687,23 +698,14 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     stage: ({ recording, size, duration, slot }, context) =>
       run(async () => {
         const lease = await requireOwner();
-        const record = await sessionOf(lease, recording, context);
-        if (record.data.verifying) throw new Error('The edited copy is frozen');
+        const record = await editableOf(lease, recording, context);
         if (!Number.isSafeInteger(size) || size < 1 || size > MAX_STAGE) {
           throw new Error('Invalid recording write size');
         }
         const head = slotOf(slot);
-        const result = await useDraft(lease, record.id, async (file) => {
-          if (file.manifest !== null) {
-            throw new Error('The recording is not writable');
-          }
-          const { length } = await file.progress();
+        return useWritable(lease, record.id, async (file, length) => {
           const current = recoveredMeta(record.data, length);
-          const isHead =
-            length === 0 &&
-            current.extension === 'webm' &&
-            current.imported !== true;
-          if (head && !isHead) {
+          if (head && !takesHead(current, length)) {
             throw new Error('Invalid recording duration slot');
           }
           const writing = {
@@ -725,8 +727,6 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
           });
           return { offset: length };
         });
-        if (!result) throw new Error('The recording is not writable');
-        return result;
       }),
 
     reference: async ({ recording } = {}) => {
@@ -743,19 +743,12 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
 
     write: fromStream(
       MAX_BYTES,
-      async (lease, record, original, { duration }) => {
-        const result = await useDraft(lease, record.id, async (file) => {
-          if (file.manifest !== null) {
-            throw new Error('The recording is not writable');
-          }
-          const { length } = await file.progress();
+      async (lease, record, original, { duration }) =>
+        useWritable(lease, record.id, async (file, length) => {
           const current = recoveredMeta(record.data, length);
-          const head =
-            length === 0 &&
-            current.extension === 'webm' &&
-            current.imported !== true
-              ? durationSlotOf(original)
-              : null;
+          const head = takesHead(current, length)
+            ? durationSlotOf(original)
+            : null;
           const bytes = head?.bytes ?? original;
           const previousSlot = record.data.slot ?? null;
           const slot = head
@@ -774,10 +767,7 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
           const next = nextMeta(current, { type: 'progress', ...writing });
           await update(lease, staged, { meta: next, writing: null });
           return { size: next.size };
-        });
-        if (!result) throw new Error('The recording is not writable');
-        return result;
-      },
+        }),
     ),
 
     pause: change('pause'),

@@ -12,7 +12,6 @@ const WAITS = ['deps', 'key', 'head'];
 const DEFAULTS = {
   maxPending: 1024,
   maxPendingBytes: 8 * 1024 * 1024,
-  maxQuarantined: 1024,
   maxEntries: 262144,
   maxAhead: 4096,
   maxEvidence: 64,

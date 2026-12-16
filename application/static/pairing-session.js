@@ -588,13 +588,17 @@ const checkPart = (session, inner) => {
   if (!isRandomId(inner.admission)) fail('pairing/admission');
 };
 
-const verifyResult = async (session, parts) => {
-  const genesis = parts[0].genesis;
-  const events = parts.flatMap((part) => part.events);
+const checkProofSize = (genesis, events) => {
   const size = canonical({ genesis, events }, PROOF_MAX_BYTES).length;
   if (events.length > PROOF_MAX_EVENTS || size > PROOF_MAX_BYTES) {
     fail('pairing/proof-size');
   }
+};
+
+const verifyResult = async (session, parts) => {
+  const genesis = parts[0].genesis;
+  const events = parts.flatMap((part) => part.events);
+  checkProofSize(genesis, events);
   const { state, ids, userId } = await replay(genesis, events);
   if (userId !== session.user) fail('pairing/user');
   const { deviceId } = session.own.descriptor;
@@ -843,10 +847,7 @@ const admit = async (session, options) => {
       genesis,
       events,
     };
-    const size = canonical({ genesis, events }, PROOF_MAX_BYTES).length;
-    if (events.length > PROOF_MAX_EVENTS || size > PROOF_MAX_BYTES) {
-      fail('pairing/proof-size');
-    }
+    checkProofSize(genesis, events);
     const sent = await sendParts(channel.session, completion);
     const next = patch(sent.session, { status: 'admitted', completion });
     const admission = {

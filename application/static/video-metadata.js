@@ -1,7 +1,7 @@
 import { timeFromInput, timeInputOf } from './recording-edit-logic.js';
 import { timeText } from './recording-files.js';
 import { openCollection } from './collection-dialog.js';
-import { button, element, isText } from './view.js';
+import { button, element, isText, optionOf } from './view.js';
 
 const MAX_DETAILS = 64 * 1024;
 const MAX_POSTER = 24 * 1024;
@@ -238,9 +238,7 @@ const publishDetails = ({ name, media, destinations, current }, publish) =>
     title.maxLength = MAX_TITLE;
     const targets = element('select');
     for (const { id, label } of destinations) {
-      const option = element('option', '', label);
-      option.value = id;
-      targets.append(option);
+      targets.append(optionOf(id, label));
     }
     if (destinations.some(({ id }) => id === current)) targets.value = current;
     const description = element('textarea');

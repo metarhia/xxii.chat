@@ -45,6 +45,7 @@ export const LABELS: Record<ConflictStrategyName, string>;
 export const REASONS: Record<ConflictView['reason'], string>;
 export const ORIGINS: Record<ConflictHeadView['origin'], string>;
 export const CHANGED: string;
+export function labelOf(choice: ConflictChoice): string;
 export function preferenceKey(entity: string): string;
 export function parsePreference(text: unknown): ConflictChoice | null;
 export function formatPreference(choice: ConflictChoice): string;

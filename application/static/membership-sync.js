@@ -1,3 +1,4 @@
+import { fail } from './canonical.js';
 import { queueLock } from './queue-lock.js';
 
 const PAGE = 64;
@@ -8,9 +9,7 @@ const serveHistory = async (store, args = {}) => {
   const { after = 0, limit = PAGE } = args;
   const isShape = Number.isSafeInteger(after) && after >= 0;
   if (!isShape || !Number.isSafeInteger(limit) || limit < 0) {
-    const error = new Error('sync/invalid');
-    error.code = 'sync/invalid';
-    throw error;
+    fail('sync/invalid');
   }
   const { head } = await store.status();
   const all = await store.historyTo(head);

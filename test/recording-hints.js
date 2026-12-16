@@ -37,7 +37,6 @@ const createSession = async () => {
     api,
     call: 'room',
     endpoint: 'ada',
-    pagehide: false,
     ice: async () => ({}),
     connection: () => connection,
   });

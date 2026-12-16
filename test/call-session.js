@@ -322,40 +322,7 @@ test('setTrack reaches the current link and a link opened later', async (t) => {
   ]);
 });
 
-test('pagehide calls leave and does not await it', async () => {
-  const { CallSession } = await load();
-  const left = [];
-  const pending = new Promise(() => {});
-  const api = createApi();
-  api.call.leave = (args) => {
-    left.push(args);
-    return pending;
-  };
-  const previous = globalThis.addEventListener;
-  const listeners = [];
-  globalThis.addEventListener = (name, listener) => {
-    listeners.push({ name, listener });
-  };
-  try {
-    const session = new CallSession({
-      api,
-      endpoint: 'ada',
-      call: 'room',
-      chat: 'general',
-      ice,
-    });
-    const found = listeners.find((item) => item.name === 'pagehide');
-    const result = found.listener();
-    assert.equal(result, undefined);
-    assert.equal(session.phase, 'idle');
-    assert.deepEqual(left, [{ call: 'room', endpoint: 'ada' }]);
-  } finally {
-    if (previous) globalThis.addEventListener = previous;
-    else delete globalThis.addEventListener;
-  }
-});
-
-test('pagehide can be managed by the application', async () => {
+test('the session leaves page events to the application', async () => {
   const { CallSession } = await load();
   const api = createApi();
   const previous = globalThis.addEventListener;
@@ -369,7 +336,6 @@ test('pagehide can be managed by the application', async () => {
       endpoint: 'ada',
       call: 'room',
       ice,
-      pagehide: false,
     });
     assert.deepEqual(listeners, []);
     const leaving = session.leave();
@@ -597,7 +563,6 @@ test('session publishes the routed roster in version order', async (t) => {
     endpoint: 'ada',
     ice,
     connection: links.connection,
-    pagehide: false,
   });
   t.after(() => session.receive('ended', { call }));
   const rosters = [];
@@ -718,7 +683,6 @@ test('stage restores retained receivers after partial resume', async (t) => {
     endpoint: 'ada',
     ice,
     connection: links.connection,
-    pagehide: false,
   });
   t.after(() => session.receive('ended', { call }));
   const stage = new CallStage(null, { nick: () => 'Ada' });

@@ -44,6 +44,7 @@ import { DEFAULTS as APP_DEFAULTS, ringGainOf } from './app-settings.js';
 import { TONE_HZ, audioContext, closeContext } from './ringtone.js';
 import { shapeBeat } from './ringtone.js';
 import { titleOf } from './call-settings.js';
+import { MEDIA_SLOTS } from './relay-logic.js';
 
 const LEAVE_RECORDING =
   'You are recording this call. Stop the recording and leave?';
@@ -69,6 +70,17 @@ const STOP_RECORDING = 'Stop the recording?';
 const STAGE_ONLY = ['fullscreen', 'layout', 'shortcuts'];
 
 const ACTIONS = {
+  'enable-sound': (stage) => void stage.resumeAudio(true),
+  'tile-stats': (stage, endpoint) => stage.toggleStats(endpoint),
+  'tile-fullscreen': (stage, endpoint, slot) =>
+    void stage.fullscreen(endpoint, slot),
+  pin: (stage, endpoint, slot) => stage.togglePin(endpoint, slot),
+  admit: (stage, endpoint) => void stage.admit(endpoint),
+  deny: (stage, endpoint) => void stage.deny(endpoint),
+  'admit-all': (stage) => void stage.admitAll(),
+  'copy-link': (stage) => void stage.copyLink(),
+  handoff: (stage) => stage.confirmHandoff(),
+  'audio-only': (stage, endpoint) => stage.toggleAudioOnly(endpoint),
   mic: (stage) => stage.toggle('mic'),
   camera: (stage) => stage.toggle('camera'),
   share: (stage) => stage.share(),
@@ -478,17 +490,7 @@ class CallStage {
     this.joining = false;
     this.host = null;
     this.mini = null;
-    this.people = [];
-    this.lobby = [];
-    this.preview = null;
-    this.isAdmin = false;
-    this.hostPeer = '';
-    this.policy = '';
-    this.locked = false;
-    this.joinBackstage = false;
-    this.prompt = '';
-    this.kind = '';
-    this.mediaNote = '';
+    this.clearRoom();
     this.knocks = null;
     this.remote = new Map();
     this.audios = new Map();
@@ -566,6 +568,20 @@ class CallStage {
     this.#onBlur = () => this.talkStep('blur');
     this.#onClick = (event) => this.onClick(event);
     this.#onPipClose = () => this.closePip(false);
+  }
+
+  clearRoom() {
+    this.people = [];
+    this.lobby = [];
+    this.preview = null;
+    this.isAdmin = false;
+    this.hostPeer = '';
+    this.policy = '';
+    this.locked = false;
+    this.joinBackstage = false;
+    this.prompt = '';
+    this.kind = '';
+    this.mediaNote = '';
   }
 
   attach(session, token, camera = true) {
@@ -689,17 +705,7 @@ class CallStage {
     this.mini = null;
     this.stopAudios();
     this.soundBlocked = false;
-    this.people = [];
-    this.lobby = [];
-    this.preview = null;
-    this.isAdmin = false;
-    this.hostPeer = '';
-    this.policy = '';
-    this.locked = false;
-    this.joinBackstage = false;
-    this.prompt = '';
-    this.kind = '';
-    this.mediaNote = '';
+    this.clearRoom();
     this.surface = null;
     this.side = null;
     this.knocks?.remove();
@@ -1001,63 +1007,38 @@ class CallStage {
   }
 
   onAction(action, endpoint = '', slot = 'camera') {
-    if (action === 'enable-sound') return void this.resumeAudio(true);
-    if (action === 'tile-stats') return void this.toggleStats(endpoint);
-    if (action === 'pin') return void this.togglePin(endpoint, slot);
-    if (action === 'tile-fullscreen') {
-      return void this.fullscreen(endpoint, slot);
-    }
-    if (action === 'admit') return void this.admit(endpoint);
-    if (action === 'deny') return void this.deny(endpoint);
-    if (action === 'admit-all') return void this.admitAll();
-    if (action === 'copy-link') return void this.copyLink();
-    if (action === 'handoff') {
-      const result = this.confirmHandoff();
-      if (result?.catch) result.catch((error) => this.hooks.fail(error));
-      return;
-    }
-    const hostAction = HOST_ACTIONS[action];
-    if (hostAction) {
-      const result = hostAction(this, endpoint);
-      if (result?.catch) result.catch((error) => this.hooks.fail(error));
-      return;
-    }
-    if (action === 'audio-only' && endpoint && this.session) {
-      const enabled = !this.session.isAudioOnly(endpoint);
-      this.session.setAudioOnly(endpoint, enabled);
-      this.renderTiles();
-      return;
-    }
-    const run = ACTIONS[action];
-    if (!run) return;
-    const result = run(this);
+    const run = HOST_ACTIONS[action] ?? ACTIONS[action];
+    const result = run?.(this, endpoint, slot);
     if (result?.catch) result.catch((error) => this.hooks.fail(error));
+  }
+
+  toggleAudioOnly(endpoint) {
+    if (!endpoint || !this.session) return;
+    const enabled = !this.session.isAudioOnly(endpoint);
+    this.session.setAudioOnly(endpoint, enabled);
+    this.renderTiles();
+  }
+
+  closeOnEscape() {
+    if (dismissMenu('escape') || this.closeProgramPanel()) return true;
+    const isSearching = this.hooks.isSearching?.() ?? false;
+    if (!this.sheet || isSearching) return false;
+    this.closeSheet();
+    return true;
   }
 
   onKey(event) {
     if (event.isComposing) return;
     if (event.target.closest?.('.recordings-preview, dialog')) return;
-    if (event.key === 'Escape' && dismissMenu('escape')) {
+    if (event.key === 'Escape' && this.closeOnEscape()) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      return;
-    }
-    if (event.key === 'Escape' && this.closeProgramPanel()) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      return;
-    }
-    const isSearching = this.hooks.isSearching?.() ?? false;
-    if (event.key === 'Escape' && this.sheet && !isSearching) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.closeSheet();
       return;
     }
     if (isInMenu(event.target)) return;
     if (this.mode === 'prejoin' && event.target.closest?.('#panel')) return;
     if (this.mode === 'prejoin') return void this.onPrejoinKey(event);
-    if (this.mode !== 'call' && this.mode !== 'mini') return;
+    if (!this.inCall) return;
     this.onCallKey(event);
   }
 
@@ -1449,7 +1430,7 @@ class CallStage {
       const endpoint = person.endpoint;
       const local = endpoint === this.session.endpoint;
       if (local || this.session.relayFor?.(endpoint)) continue;
-      for (const slot of ['mic', 'camera', 'screen', 'screenAudio']) {
+      for (const slot of MEDIA_SLOTS) {
         const current = this.remote.get(endpoint)?.[slot];
         if (current?.readyState === 'live') continue;
         const track = this.session.receiver(endpoint, slot)?.track;
@@ -1462,7 +1443,7 @@ class CallStage {
   onRemoteTrack(payload) {
     const endpoint = payload?.endpoint;
     const slot = payload?.slot;
-    const direct = ['mic', 'camera', 'screen', 'screenAudio'].includes(slot);
+    const direct = MEDIA_SLOTS.includes(slot);
     const relay = slot === 'relayAudio' || slot === 'relayVideo';
     if (!endpoint || (!direct && !relay)) return;
     const track = payload.track ?? null;

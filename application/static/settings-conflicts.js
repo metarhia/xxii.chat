@@ -1,5 +1,5 @@
-import { LABELS } from './conflict-strategies.js';
-import { element, emit } from './view.js';
+import { LABELS, labelOf } from './conflict-strategies.js';
+import { element, emit, optionOf } from './view.js';
 
 const markup = `
 <h3 class="settings-group">REMEMBERED CHOICES</h3>
@@ -14,15 +14,6 @@ const markup = `
 
 const MENU = ['manual', 'prefer-local', 'prefer-remote', 'keep-both'];
 
-const optionOf = (strategy, label) => {
-  const option = element('option', '', label);
-  option.value = strategy;
-  return option;
-};
-
-const textOf = ({ strategy, resolver }) =>
-  strategy === 'custom' ? `Use the ${resolver} rule` : LABELS[strategy];
-
 const createRow = ({ entity, saved }) => {
   const row = element('div', 'row');
   row.dataset.entity = entity;
@@ -36,7 +27,7 @@ const createRow = ({ entity, saved }) => {
     select.append(optionOf(strategy, LABELS[strategy]));
   }
   if (!MENU.includes(saved.strategy)) {
-    select.append(optionOf(saved.strategy, textOf(saved)));
+    select.append(optionOf(saved.strategy, labelOf(saved)));
   }
   select.value = saved.strategy;
   const forget = element('button', 'link-btn', 'Forget');

@@ -7,7 +7,6 @@ type Wait = 'deps' | 'key' | 'head';
 interface LogLimits {
   maxPending: number;
   maxPendingBytes: number;
-  maxQuarantined: number;
   maxEntries: number;
   maxAhead: number;
   maxEvidence: number;

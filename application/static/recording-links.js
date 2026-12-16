@@ -1,14 +1,10 @@
 import { listRecordings } from './recording-client.js';
-import { isExternalRecording } from './recording-files.js';
+import { isFinishedRecording } from './recording-files.js';
 import { plural } from './view.js';
-
-const isFinished = (meta) =>
-  !isExternalRecording(meta) &&
-  (meta?.state === 'done' || meta?.state === 'interrupted');
 
 const localIdsOf = async () => {
   const entries = await listRecordings();
-  return new Set(entries.filter(isFinished).map(({ id }) => id));
+  return new Set(entries.filter(isFinishedRecording).map(({ id }) => id));
 };
 
 const sameIds = (first, second) =>

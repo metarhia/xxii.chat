@@ -1,5 +1,5 @@
 import { fingerprintRows, isEventId } from './ids.js';
-import { READ_PERMS, presetPerms } from './permissions.js';
+import { presetPerms, reducesRead } from './permissions.js';
 
 const PRESET_TEXT = new Map([
   ['interactive', 'Interactive'],
@@ -110,19 +110,14 @@ const permsText = (perms) => {
   return perms.map((perm) => PERM_TEXT.get(perm) ?? perm).join(', ');
 };
 
-const permsOf = (preset) => presetPerms(preset);
-
-const reducesReadAccess = (before, after) =>
-  READ_PERMS.some((perm) => before.includes(perm) && !after.includes(perm));
-
 const REDUCE_TEXT =
   'This device loses read access. The keys are replaced, so new data is ' +
   'unreadable for it. Data it already downloaded cannot be recalled.';
 
 const permissionsImpact = (before, preset) => {
-  const after = permsOf(preset);
+  const after = presetPerms(preset);
   const lines = [`New role: ${presetLabel(preset)}. ${presetNote(preset)}.`];
-  if (reducesReadAccess(before, after)) lines.push(REDUCE_TEXT);
+  if (reducesRead(before, after)) lines.push(REDUCE_TEXT);
   return lines;
 };
 
@@ -164,6 +159,9 @@ const DESTRUCTIVE_NOTE =
   'This record deletes or resets something. Reapplying it does that on ' +
   'every device.';
 
+const isDestructiveKind = (kind) =>
+  ['delete', 'settings', 'reset'].includes(kind);
+
 const heldLines = (found) => {
   const lines = [];
   lines.push(`Kind: ${found.kind}. ${found.summary ?? ''}`.trim());
@@ -174,14 +172,11 @@ const heldLines = (found) => {
   const time = claimed === null ? 'no time' : new Date(claimed).toISOString();
   lines.push(`It claims the time ${time}, which is not verified.`);
   lines.push(`Held because: ${found.reason}.`);
-  if (['delete', 'settings', 'reset'].includes(found.kind)) {
+  if (isDestructiveKind(found.kind)) {
     lines.push(DESTRUCTIVE_NOTE);
   }
   return lines;
 };
-
-const isDestructiveKind = (kind) =>
-  ['delete', 'settings', 'reset'].includes(kind);
 
 const labelOf = (device, labels) => {
   const label = labels?.[device.deviceId];
@@ -220,7 +215,6 @@ const deviceRow = (device, input, flags) => {
     perms: device.perms,
     preset: device.preset,
     presetLabel: presetLabel(device.preset),
-    permsText: permsText(device.perms),
     history: device.history,
     since: device.since,
     isThis,
@@ -365,6 +359,6 @@ const buildDevicesModel = (input) => {
 export { CHANGEABLE, STORAGE_MODES, UNLINK_LINES, REDUCE_TEXT };
 export { ADMIN_UNLINK_NOTE, REVOKE_REASONS, HELD_NOTE };
 export { heldLines, isDestructiveKind };
-export { presetLabel, presetNote, permsText, permsOf };
-export { reducesReadAccess, permissionsImpact, revokeLines, labelOf };
+export { presetLabel, presetNote, permsText };
+export { permissionsImpact, revokeLines, labelOf };
 export { buildDevicesModel };

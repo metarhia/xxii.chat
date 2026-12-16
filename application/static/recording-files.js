@@ -182,6 +182,10 @@ const isPendingEdit = (id, meta) =>
 const isExternalRecording = (meta) =>
   Boolean(meta?.external) || Array.isArray(meta?.segments);
 
+const isFinishedRecording = (meta) =>
+  !isExternalRecording(meta) &&
+  (meta?.state === 'done' || meta?.state === 'interrupted');
+
 const progressOf = (meta, event) => {
   if (!isOpen(meta)) return meta;
   return { ...meta, size: event.size, duration: event.duration };
@@ -251,6 +255,6 @@ export {
 export { recordingUrlOf, timeText, sizeText };
 export { typeOf, extensionOf, routeOf, rangeOf };
 export { createMeta, nextMeta, isOpen, spaceOf };
-export { isExternalRecording };
+export { isExternalRecording, isFinishedRecording };
 export { EDIT_PREFIX, isPendingEdit, recordingLockOf };
 export { safeChar };

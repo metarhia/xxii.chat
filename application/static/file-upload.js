@@ -105,7 +105,7 @@ const createUploader = (options) => {
     return result;
   };
 
-  return { push, missingOn };
+  return { push };
 };
 
 export { DEFAULT_CONCURRENCY, createUploader };

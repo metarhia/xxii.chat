@@ -176,6 +176,11 @@ declare function verifyEnc(
   binding: Uint8Array,
   answer: EncAnswer,
 ): Promise<void>;
+declare function walk(
+  genesis: string | Uint8Array | object,
+  events: Array<string | Uint8Array | object>,
+  visit: (applied: Applied) => void,
+): Promise<MembershipState>;
 declare function admitBinding(
   position: Position,
   admission: string,
@@ -212,6 +217,7 @@ export {
   readEvent,
   applyEvent,
   readStart,
+  walk,
   replay,
   createEvent,
   createAdmit,

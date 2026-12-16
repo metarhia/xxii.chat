@@ -1,5 +1,6 @@
 import { estimate, usageSize, usageTotal } from './storage-usage.js';
 import { sizeText } from './recording-files.js';
+import { usageEntry } from './dashboard.js';
 import { askConfirm } from './confirm-dialog.js';
 import { createRow, createSwitch } from './settings-rows.js';
 import { plural, element as create, button as createButton } from './view.js';
@@ -67,13 +68,6 @@ const createUsage = () => {
   details.append(sizes);
   box.append(bar, summary, details);
   return { box, bar, text, available, sizes };
-};
-
-const usageEntry = (row) => {
-  const entry = create('div', 'usage-entry');
-  entry.dataset.part = row.key;
-  entry.append(create('dt', '', row.label), create('dd', '', usageSize(row)));
-  return entry;
 };
 
 const recordingsText = (count) => plural(count, 'recording', 'recordings');

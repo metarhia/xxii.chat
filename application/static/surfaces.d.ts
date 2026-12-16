@@ -170,20 +170,10 @@ interface CallPeople extends HTMLElement {
   paint(view: PeoplePaint): void;
 }
 
-interface CaptureControl {
-  checked: boolean;
-  disabled: boolean;
-}
-
 interface CapturePanel extends HTMLElement {
-  readonly preview: HTMLElement | null;
-  bind(handlers: {
-    click: (event: MouseEvent) => void;
-    change: (event: Event) => void;
-  }): void;
+  mount(screen: HTMLElement): void;
+  bind(handlers: { click: (event: MouseEvent) => void }): void;
   release(): void;
-  paintSources(state: Record<string, CaptureControl>): void;
-  summary: string;
   note: string;
 }
 

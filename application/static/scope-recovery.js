@@ -1,3 +1,5 @@
+import { fail } from './canonical.js';
+
 const SETTINGS = new Set(['app-settings', 'call-settings']);
 const DEVICE_STATE = new Set(['read-marks', 'drafts', 'blocked-contacts']);
 const MAX_SUMMARY = 160;
@@ -45,9 +47,7 @@ const describeDelta = ({ plaintext, header }) => {
 const rewriteDelta = (stamp) => (input) => {
   const { plaintext, header, opId } = input;
   if (header.type !== 'delta') {
-    const error = new Error('recovery/unsupported');
-    error.code = 'recovery/unsupported';
-    throw error;
+    fail('recovery/unsupported');
   }
   const delta = JSON.parse(decoder.decode(plaintext));
   const at = stamp();

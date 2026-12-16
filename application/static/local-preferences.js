@@ -69,10 +69,7 @@ const createLocalPreferences = (options) => {
     return { binding: lease.binding, user: lease.user, version };
   };
 
-  const appSettings = async (userId) => {
-    const lease = await leaseOf();
-    if (lease.user !== userId || userId === null) return null;
-    const key = SETTINGS;
+  const readValue = async (lease, key) => {
     const record = await findProductRecord(storage, key, {
       entity: ENTITY,
       scope: lease.scope,
@@ -80,7 +77,14 @@ const createLocalPreferences = (options) => {
     await lease.check();
     if (record?.scope !== lease.scope || record.entity !== ENTITY) return null;
     const { value, key: stored } = record.data;
-    if (stored !== key || typeof value !== 'string') return null;
+    return stored === key && typeof value === 'string' ? value : null;
+  };
+
+  const appSettings = async (userId) => {
+    const lease = await leaseOf();
+    if (lease.user !== userId || userId === null) return null;
+    const value = await readValue(lease, SETTINGS);
+    if (value === null) return null;
     try {
       return JSON.parse(value);
     } catch {
@@ -94,14 +98,7 @@ const createLocalPreferences = (options) => {
     }
     const lease = await leaseOf();
     if (lease.user === null) return null;
-    const record = await findProductRecord(storage, key, {
-      entity: ENTITY,
-      scope: lease.scope,
-    });
-    await lease.check();
-    if (record?.scope !== lease.scope || record.entity !== ENTITY) return null;
-    const { value, key: stored } = record.data;
-    return stored === key && typeof value === 'string' ? value : null;
+    return readValue(lease, key);
   };
 
   const recordPage = async ({

@@ -9,10 +9,10 @@ import {
   TRACKS,
   TIMECODE,
   SEGMENT_CHILDREN,
-  storedElementAt,
   childrenOf,
   unsignedOf,
   scaleOf,
+  readElement,
   readSize,
 } from './recording-webm.js';
 
@@ -244,12 +244,7 @@ const webmAudioConfig = (entry) => {
 
 const webmDemux = async (file, read, signal) => {
   const at = async (pos) => {
-    const data = await read(pos, Math.min(12, file.size - pos));
-    const item = storedElementAt(
-      (p, n) => data.subarray(p - pos, p - pos + n),
-      pos,
-      file.size,
-    );
+    const item = await readElement(read, pos, file.size);
     check(item && item.start <= file.size && item.end <= file.size);
     return item;
   };

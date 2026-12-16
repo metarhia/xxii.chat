@@ -32,7 +32,16 @@ interface PersonalKeys {
   state(): { keys: number; epoch: number | null };
 }
 
-declare const DEFERRED: Set<string>;
+declare function sharedView(
+  keyring: Keyring,
+  isAdmin: boolean,
+  shared: Array<{ ref: KeyRef; tokens: string[] }>,
+): Keyring;
+
+declare function acceptEach(
+  items: Array<{ seq: number; text: string }>,
+  accept: (text: string) => Promise<{ isNew: boolean }>,
+): Promise<EnvelopeResult[]>;
 
 declare function createPersonalKeys(options: PersonalKeysOptions): PersonalKeys;
 
@@ -40,6 +49,7 @@ export {
   PersonalKeysOptions,
   EnvelopeResult,
   PersonalKeys,
-  DEFERRED,
+  sharedView,
+  acceptEach,
   createPersonalKeys,
 };

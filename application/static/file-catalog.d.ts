@@ -24,7 +24,6 @@ interface FileView {
   at: number;
   chunks: number;
   present: number;
-  localBytes: number;
   complete: boolean;
 }
 

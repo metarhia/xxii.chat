@@ -12,7 +12,7 @@ import {
   mp4VideoConfig,
 } from './recording-edit-demux.js';
 import { encodeSize, durationBytesOf } from './recording-webm.js';
-import { lowerBound } from './recording-edit-logic.js';
+import { avcOf, lowerBound } from './recording-edit-logic.js';
 import { delay } from './metautil.js';
 
 const MAX_QUEUE = 8;
@@ -21,12 +21,6 @@ const MIN_RATE = 1000000;
 const MAX_RATE = 60000000;
 const RATE_FACTOR = 1.5;
 const MAX_CLUSTER_TICKS = 30000;
-const AVC_LEVELS = [
-  [3600, '1f'],
-  [8192, '28'],
-  [22080, '32'],
-  [36864, '33'],
-];
 
 class SmartCutError extends Error {}
 
@@ -101,16 +95,11 @@ const piecesOf = (plans) =>
     [start, whole, tail].filter(Boolean),
   );
 
-const avcLevelOf = ({ width, height }) => {
-  const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
-  return AVC_LEVELS.find(([max]) => blocks <= max)?.[1] ?? '34';
-};
-
 const encoderCodecs = (config) => {
   const { codec } = config;
   if (codec.startsWith('avc1')) {
     const size = { width: config.codedWidth, height: config.codedHeight };
-    return [codec, `avc1.6400${avcLevelOf(size)}`];
+    return [codec, avcOf(size)];
   }
   if (codec === 'vp8') return ['vp8'];
   if (codec.startsWith('vp09')) return [codec, 'vp09.00.10.08'];

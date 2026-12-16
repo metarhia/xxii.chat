@@ -1,5 +1,5 @@
 import { generateUUID } from './metautil.js';
-import { STORAGE_KEY, DESTINATIONS_EVENT } from './whip.js';
+import { STORAGE_KEY, DESTINATIONS_EVENT, LIMIT_TEXT } from './whip.js';
 import { MAX_ENABLED, DEFAULT_BITRATE } from './whip.js';
 import { problemOf, destinationOf } from './whip.js';
 import {
@@ -12,7 +12,6 @@ import { fillEditor, readEditor } from './stream-panel.js';
 import { element as create } from './view.js';
 import { PREFERENCES_RESET } from './preferences.js';
 
-const LIMIT_TEXT = `At most ${MAX_ENABLED} destinations can go live at once`;
 const EMPTY_TEXT = 'No destinations yet';
 
 const template = document.createElement('template');

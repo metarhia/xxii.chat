@@ -213,6 +213,12 @@ const createFileService = (options) => {
     };
   };
 
+  const isCurrent = ({ store }) => scopeOf()?.store === store;
+
+  const ensureCurrent = (s) => {
+    if (!isCurrent(s)) fail('files/no-access');
+  };
+
   const current = async () => {
     const info = scopeOf();
     if (info === null) {
@@ -229,7 +235,7 @@ const createFileService = (options) => {
     building = pending;
     pending.ready = build(info)
       .then((made) => {
-        if (building !== pending || scopeOf()?.store !== info.store) {
+        if (building !== pending || !isCurrent(info)) {
           made.lifetime.abort();
           return null;
         }
@@ -501,6 +507,14 @@ const createFileService = (options) => {
     return running;
   };
 
+  const published = async (s, manifestId, data) => {
+    uploads.add(manifestId);
+    await saveUploads(s);
+    cache = null;
+    broadcast('files/changed', data);
+    reconcile();
+  };
+
   const kick = () => {
     outcomes.clear();
     session?.fetcher.unban();
@@ -563,11 +577,7 @@ const createFileService = (options) => {
           storedBytes: bytes,
         }),
     });
-    uploads.add(done.manifestId);
-    await saveUploads(s);
-    cache = null;
-    broadcast('files/changed', { manifest: done.manifestId });
-    reconcile();
+    await published(s, done.manifestId, { manifest: done.manifestId });
     const { fileId, rev } = done.manifest;
     const { length } = done.manifest;
     return { fileId, rev, length, manifestId: done.manifestId };
@@ -595,7 +605,7 @@ const createFileService = (options) => {
     if (s.bodies.has(id)) {
       const length = (end ?? manifest.length) - start;
       for await (const bytes of s.bodies.read(id, start, length, signal)) {
-        if (scopeOf()?.store !== s.store) fail('files/no-access');
+        ensureCurrent(s);
         yield bytes;
       }
       return;
@@ -612,7 +622,7 @@ const createFileService = (options) => {
       ahead: 0,
     })) {
       signal.throwIfAborted();
-      if (scopeOf()?.store !== s.store) fail('files/no-access');
+      ensureCurrent(s);
       yield bytes;
     }
   };
@@ -628,7 +638,7 @@ const createFileService = (options) => {
     const { view } = await lookup(s, fileId);
     return s.bodies.serve(view.manifestId, request, {
       ...options,
-      authorize: () => scopeOf()?.store === s.store,
+      authorize: () => isCurrent(s),
     });
   };
 
@@ -641,11 +651,7 @@ const createFileService = (options) => {
     const tombstone = await createTombstone(prior.manifest, options);
     const manifestId = await publish(s, s.blobs, tombstone);
     await s.blobs.flush();
-    uploads.add(manifestId);
-    await saveUploads(s);
-    cache = null;
-    broadcast('files/changed', { fileId });
-    reconcile();
+    await published(s, manifestId, { fileId });
     return { fileId, rev: plan.rev, manifestId };
   };
 
@@ -705,7 +711,7 @@ const createFileService = (options) => {
         warnings: plan.warnings,
       };
     }
-    if (scopeOf()?.store !== s.store) fail('files/no-access');
+    ensureCurrent(s);
     const removed = await s.bodies.evict(view.manifestId);
 
     outcomes.delete(view.manifestId);
@@ -728,7 +734,7 @@ const createFileService = (options) => {
     for (let at = 0; at < ids.length; at += BATCH) {
       const batch = ids.slice(at, at + BATCH);
       try {
-        if (scopeOf()?.store !== s.store) break;
+        if (!isCurrent(s)) break;
         const done = await remote.remove(s.scope, batch);
         removed += done?.removed ?? 0;
       } catch (error) {
@@ -765,7 +771,7 @@ const createFileService = (options) => {
         waiting++;
       }
     }
-    if (scopeOf()?.store !== s.store) fail('files/no-access');
+    ensureCurrent(s);
     if (ready > 0) {
       for (const { fileId, manifestId } of entries) {
         if (filesToExpire.has(fileId)) expired.add(manifestId);
@@ -782,7 +788,7 @@ const createFileService = (options) => {
     const plan = planCollect({ stored, entries, now: time, grace });
     const candidates = new Map();
     for (const id of plan.remove) {
-      if (scopeOf()?.store !== s.store) fail('files/no-access');
+      ensureCurrent(s);
       await s.bodies.evict(id, candidates);
       await s.blobs.remove(id, candidates);
     }

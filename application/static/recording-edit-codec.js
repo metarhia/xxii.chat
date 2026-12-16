@@ -1,4 +1,4 @@
-import { lowerBound, segmentsOf } from './recording-edit-logic.js';
+import { avcOf, lowerBound, segmentsOf } from './recording-edit-logic.js';
 import { editOptionsOf, outputFrameOf } from './video-edit-options.js';
 import { drawVideoFrame, encodingOf } from './video-edit-options.js';
 import { posterOf } from './recording-edit-render.js';
@@ -16,12 +16,6 @@ const MAX_PENDING_BYTES = 64 * 1024 * 1024;
 const MAX_VIDEO_QUEUE = 8;
 const MAX_AUDIO_QUEUE = 32;
 const WAKE_MS = 50;
-const AVC_LEVELS = [
-  [3600, '1f'],
-  [8192, '28'],
-  [22080, '32'],
-  [36864, '33'],
-];
 
 const ENCODERS = { vp8: 'vp8', vp9: 'vp09.00.10.08' };
 const POSTER_SIZE = 480;
@@ -33,12 +27,6 @@ const codecsOf = (mime) =>
     .split(',')
     .map((name) => name.trim())
     .filter(Boolean);
-
-const avcOf = ({ width, height }) => {
-  const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
-  const level = AVC_LEVELS.find(([max]) => blocks <= max)?.[1] ?? '34';
-  return `avc1.6400${level}`;
-};
 
 const supported = async (Codec, config) => {
   try {
