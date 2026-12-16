@@ -181,8 +181,7 @@ const NOTE = `if (document.hidden !== true) throw new Error('not hidden');
     throw new Error('notification origin identity missing');
   }
   const titles = notes.map((note) => note.title).join('|');
-  const reason = app.ring ? app.ring.noteError : '';
-  throw new Error(tag + ' ' + reason + ' ' + titles);`;
+  throw new Error(tag + ' ' + titles);`;
 
 const QUIET = `if (document.hidden) throw new Error('hidden');
   const registration = await navigator.serviceWorker.ready;

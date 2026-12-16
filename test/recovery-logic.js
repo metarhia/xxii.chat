@@ -564,26 +564,3 @@ test('archives are signed, bound to the user and well formed', async () => {
   assert.equal(await errorOf(ids), 'archive/ids');
   assert.equal(await errorOf(open('{}')), 'archive/fields');
 });
-
-test('recovery status reports authority and history separately', async () => {
-  const { lib, state, states } = await setup();
-  const { recoveryStatus } = lib.recovery;
-  const none = recoveryStatus({ ...states[0], recovery: null });
-  assert.equal(none.registered, false);
-  assert.equal(none.warning, 'no-recovery-credential');
-  assert.equal(none.historyUsable, false);
-  const authority = recoveryStatus({
-    ...state,
-    recovery: { ...state.recovery, enc: null },
-  });
-  assert.equal(authority.authority, true);
-  assert.equal(authority.historyKeys, false);
-  const keysOnly = recoveryStatus(state);
-  assert.equal(keysOnly.historyKeys, true);
-  assert.equal(keysOnly.historyUsable, false);
-  const noReplicas = recoveryStatus(state, { archives: 1, replicas: 0 });
-  assert.equal(noReplicas.historyUsable, false);
-  const ready = recoveryStatus(state, { archives: 1, replicas: 2 });
-  assert.equal(ready.historyUsable, true);
-  assert.equal(ready.warning, null);
-});

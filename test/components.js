@@ -422,9 +422,9 @@ test(
       session,
       `for (let i = 0; i < 60; i++) {
       const url = URL.createObjectURL(new Blob([String(i)]));
-      app.rememberPreview('preview-' + i, url);
+      app.previewCache.remember('preview-' + i, url);
     }
-    const bounded = app.previews.size <= 48;
+    const bounded = app.previewCache.urls.size <= 48;
     const load = app.loadFile.bind(app);
     let resolve;
     const pending = new Promise((done) => { resolve = done; });
@@ -440,7 +440,7 @@ test(
     app.dropPreviews();
     resolve(new Blob(['png'], { type: 'image/png' }));
     await task;
-    const stale = app.previews.has('stale-preview');
+    const stale = app.previewCache.urls.has('stale-preview');
     app.loadFile = load;
     return { bounded, stale };`,
     );
@@ -461,11 +461,11 @@ test(
     app.lightbox.open([file], 0);
     await app.previewOf(file);
     const url = URL.createObjectURL(new Blob(['late']));
-    app.rememberPreview('late-preview', url);
+    app.previewCache.remember('late-preview', url);
     const image = document.querySelector('.lightbox-image');
     const shown = image.getAttribute('src') === url;
     const other = URL.createObjectURL(new Blob(['other']));
-    app.rememberPreview('other-preview', other);
+    app.previewCache.remember('other-preview', other);
     const kept = image.getAttribute('src') === url;
     app.loadFile = load;
     app.lightbox.close();
@@ -495,7 +495,7 @@ test(
     const joined = third === second;
     resolvers[1](new Blob(['new'], { type: 'image/png' }));
     const url = await second;
-    const kept = app.previews.get('race-preview') === url;
+    const kept = app.previewCache.urls.get('race-preview') === url;
     app.loadFile = load;
     app.dropPreviews();
     return { joined, kept, loads: resolvers.length };`,

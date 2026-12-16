@@ -252,7 +252,6 @@ class RingAlert {
     this.chat = '';
     this.nick = '';
     this.tag = '';
-    this.noteError = '';
     this.context = null;
     this.oscillator = null;
     this.gain = null;
@@ -271,7 +270,6 @@ class RingAlert {
     this.chat = textOf(ring.chat);
     this.nick = textOf(ring.nick);
     this.tag = `${call}:${textOf(ring.tab)}`;
-    this.noteError = '';
     this.root = createIncoming(this.nick);
     this.root.addEventListener('xxii-call-action', ({ detail }) => {
       this.onAction(detail.action);
@@ -295,7 +293,6 @@ class RingAlert {
     this.chat = '';
     this.nick = '';
     this.tag = '';
-    this.noteError = '';
     this.root?.remove();
     this.root = null;
     this.silence();
@@ -443,25 +440,11 @@ class RingAlert {
       const title = `${userName(nick) || 'Someone'} is calling`;
       const loud = { tag, data, renotify: true };
       const didLoud = await notify(registration, title, loud);
-      if (this.call !== call) return;
-      if (didLoud) {
-        this.noteError = '';
-        return;
-      }
+      if (didLoud || this.call !== call) return;
       const quiet = { tag, data };
       const didQuiet = await notify(registration, title, quiet);
-      if (this.call !== call) return;
-      if (didQuiet) {
-        this.noteError = '';
-        return;
-      }
-      const active = registration.active;
-      if (!active) {
-        this.noteError = 'showNotification failed';
-        return;
-      }
-      active.postMessage({ type: 'xxii:ring', title, tag });
-      this.noteError = 'posted to worker';
+      if (didQuiet || this.call !== call) return;
+      registration.active?.postMessage({ type: 'xxii:ring', title, tag });
     };
     run().catch(() => undefined);
   }

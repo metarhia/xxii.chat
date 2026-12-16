@@ -1190,7 +1190,6 @@ async function compose(owned) {
         const url = fileUrlOf(fileId, view.name, conversation);
         return { url, mime: view.mime };
       },
-      syncRecordings: async () => recordings.publish(),
       recordings: async () => ({ items: await recordings.remote() }),
     });
     protectedFiles = {

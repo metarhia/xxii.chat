@@ -36,7 +36,6 @@ interface RegisterDelta {
   data: Record<string, { $lww?: { value: unknown } }>;
 }
 
-declare const SCOPES: Scope[];
 declare const MAX_TARGET: number;
 declare const MAX_KEY: number;
 declare const CATEGORIES: Category[];
@@ -60,7 +59,6 @@ export {
   Category,
   StorageEntry,
   RegisterDelta,
-  SCOPES,
   MAX_TARGET,
   MAX_KEY,
   CATEGORIES,

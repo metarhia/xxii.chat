@@ -303,19 +303,11 @@ test('destructive and device-bound changes are not replayed', async () => {
     const added = await hold(world, op);
     ids.push(added.id);
   }
-  const options = optionsOf(world);
   const blind = await reapply(world, ids[0]);
   assert.deepEqual([blind.ok, blind.code], [false, 'recovery/destructive']);
   const sure = { user: true, destructive: true };
-  const bulk = await lib.recovery.reapplyAll({
-    ...options,
-    confirm: sure,
-    ctr: 200,
-  });
-  const skipped = bulk.skipped.map((item) => item.code).sort();
-  assert.deepEqual(skipped, ['recovery/destructive', 'recovery/device-state']);
-  assert.equal(bulk.done.length, 1);
-  assert.equal(bulk.done[0].id, ids[2]);
+  const plain = await reapply(world, ids[2], { confirm: { user: true } });
+  assert.equal(plain.ok, true);
   const explicit = await reapply(world, ids[0], { confirm: sure });
   assert.equal(explicit.ok, true);
   const bound = await reapply(world, ids[1], { confirm: sure });

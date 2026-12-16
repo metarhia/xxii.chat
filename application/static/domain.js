@@ -2627,10 +2627,6 @@ class ChatApplication extends Application {
     }
   }
 
-  get previews() {
-    return this.previewCache.urls;
-  }
-
   previewPins() {
     const used = new Set();
     const list = this.messageList;
@@ -2645,10 +2641,6 @@ class ChatApplication extends Application {
 
   previewOf(file) {
     return this.previewCache.request(file);
-  }
-
-  rememberPreview(checksum, url) {
-    this.previewCache.remember(checksum, url);
   }
 
   dropPreviews() {
@@ -3099,7 +3091,7 @@ class ChatApplication extends Application {
     if (reason === 'enroll' || reason === 'recover') {
       this.showNotification('This device now uses the linked account');
     }
-    this.emit('identity', await this.identity.sync());
+    await this.identity.sync();
   }
 
   async refreshIdentity() {
