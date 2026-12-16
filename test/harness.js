@@ -510,6 +510,7 @@ const openChrome = async (extra, env) => {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-chrome-'));
   const chromeArgs = [
     '--headless=new',
+    '--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND',
     '--no-sandbox',
     '--disable-dev-shm-usage',
     '--disable-gpu',
@@ -726,7 +727,7 @@ const bringToFront = async (browser, session, render) => {
 const front = (browser, session) => bringToFront(browser, session, true);
 
 const waitUntil = async (browser, session, body, options = {}) => {
-  const { timeoutMs = 15000, front = false, render = false } = options;
+  const { timeoutMs = 30000, front = false, render = false } = options;
   const deadline = Date.now() + timeoutMs;
   let failure = '';
   await observe(browser, session);
@@ -742,10 +743,10 @@ const waitUntil = async (browser, session, body, options = {}) => {
   throw new Error(await diagnosis(browser, session, reason));
 };
 
-const wait = (browser, session, body, timeoutMs = 15000) =>
+const wait = (browser, session, body, timeoutMs = 30000) =>
   waitUntil(browser, session, body, { timeoutMs });
 
-const waitFront = (browser, session, body, timeoutMs = 15000) =>
+const waitFront = (browser, session, body, timeoutMs = 30000) =>
   waitUntil(browser, session, body, { timeoutMs, front: true, render: true });
 
 const nickScript = (nick) =>

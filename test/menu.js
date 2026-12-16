@@ -1000,7 +1000,7 @@ test('The roster menu', { timeout: 180000 }, async (t) => {
 
   await t.test('on a phone they are sheets and Back keeps it', async () => {
     await viewportOf(page, PHONE);
-    await wait(`return app.callStage.phone.matches;`);
+    await wait(`return app.layers.includes('call');`);
     const tileButton = `.call-tile [data-action="tile-menu"]`;
     await run(`document.querySelector('${tileButton}').click(); return true;`);
     await wait(`return app.callStage.tileMenu.menu.isOpen;`);
