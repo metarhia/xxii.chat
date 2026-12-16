@@ -310,9 +310,16 @@ test(
     await tab.wait(
       `return !document.querySelector(${q(edit('body'))})?.hidden;`,
     );
+    await set(tab, edit('preview-speed'), '0.75');
+    assert.equal(await tab.run('return app.recordings.editor.dirty;'), false);
+    await set(tab, edit('preview-speed'), '1');
     await tab.run(`
-      const add = document.querySelector(${q(edit('new-cut'))});
-      for (let i = 0; i < 20; i++) add.click();
+      const editor = app.recordings.editor;
+      const step = Math.floor(editor.duration / 40);
+      for (let i = 0; i < 20; i++) {
+        const start = i * step * 2;
+        editor.newCut({ start, end: start + step });
+      }
     `);
     for (const [width, height] of [
       [1024, 600],
@@ -482,9 +489,18 @@ test(
     const video = document.querySelector('.recording-editor video');
     const play = document.querySelector(${q(edit('play'))});
     return !frame.hidden && frame.width === 72 && frame.height === 72 &&
-      !video.paused && video.playbackRate === 2 &&
+      !video.paused && video.playbackRate === 1 &&
       play.getAttribute('aria-label') === 'Pause';
   `);
+    await set(tab, edit('preview-speed'), '1.5');
+    assert.deepEqual(
+      await tab.run(`
+        const { video, options, timeline } = app.recordings.editor;
+        const rate = video.playbackRate;
+        return [video.paused, rate, options.speed, timeline.duration];
+      `),
+      [false, 1.5, 2, duration],
+    );
     await set(tab, edit('copy-title'), 'Square version', 'input');
     await click(tab, edit('save-as'));
     await tab.wait(`

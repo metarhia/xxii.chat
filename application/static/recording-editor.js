@@ -7,6 +7,7 @@ import {
   partsOf,
   segmentsOf,
   remapEdit,
+  lowerBound,
 } from './recording-edit-logic.js';
 import {
   EditHistory,
@@ -33,7 +34,7 @@ import { beginActivity } from './activity.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
 import { timeText } from './recording-files.js';
-import { paintRange } from './view.js';
+import { paintRange, syncChildren } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
 import { isLocking } from './session-client.js';
@@ -64,12 +65,6 @@ const PICTURE_OPTIONS = [
   'cropTop',
   'cropBottom',
 ];
-
-const selectedCutOf = (draft, index, cut) => {
-  const cuts = draft.cuts.slice();
-  cuts[index] = cut;
-  return { ...draft, cuts };
-};
 
 const positioned = (node, start, end, duration) => {
   node.style.left = `${(100 * start) / duration}%`;
@@ -308,6 +303,9 @@ class RecordingEditor {
     nodes['cut-mode'].onchange = () => this.paintSave();
     nodes['copy-title'].oninput = () => this.paintSave();
     nodes.speed.oninput = () => this.paintSpeed();
+    nodes['preview-speed'].onchange = () => {
+      this.video.playbackRate = Number(nodes['preview-speed'].value);
+    };
     nodes['video-files'].onchange = () => {
       const files = Array.from(nodes['video-files'].files);
       nodes['video-files'].value = '';
@@ -617,8 +615,7 @@ class RecordingEditor {
       this.paintSave();
       return;
     }
-    this.history.apply(selectedCutOf(this.draft, index, { start, end }));
-    this.paint();
+    this.applyCut(index, { start, end });
     const time = edge === 'start' ? start : end;
     this.seek(time);
     this.timelineView.reveal(time);
@@ -637,6 +634,19 @@ class RecordingEditor {
     }
   }
 
+  applyCut(index, cut) {
+    const cuts = this.draft.cuts.slice();
+    cuts[index] = cut;
+    this.history.apply({ ...this.draft, cuts });
+    this.cutIndex = lowerBound(
+      this.draft.cuts,
+      (item) => item.end >= cut.start,
+    );
+    const row = this.cutRows[index];
+    if (row) row.cut = this.draft.cuts[this.cutIndex];
+    this.paint();
+  }
+
   newCut(range) {
     this.commitFocusedCut();
     const { duration, time } = this;
@@ -646,9 +656,9 @@ class RecordingEditor {
       start,
       end: Math.min(duration, start + DEFAULT_CUT_MS),
     };
-    const index = this.draft.cuts.length;
-    this.history.apply(selectedCutOf(this.draft, index, cut));
-    this.openCut(index);
+    if (this.playing) this.seek(time);
+    this.applyCut(this.draft.cuts.length, cut);
+    this.openCut(this.cutRows[this.cutIndex]);
   }
 
   drawCut(range, commit) {
@@ -657,17 +667,17 @@ class RecordingEditor {
     else this.paintRanges();
   }
 
-  openCut(index, cell = 'start') {
+  openCut(row, cell = 'start') {
     this.commitFocusedCut();
-    const cut = this.draft.cuts[index];
-    this.cutIndex = index;
+    if (!row.element.isConnected) return;
     this.tab = 'cuts';
-    this.paint();
-    this.seek(cut.start);
-    this.timelineView.reveal(cut.start);
-    const row = this.cutRows[index];
+    this.paintTabs();
     row.element.scrollIntoView({ block: 'nearest' });
-    row[cell].focus({ preventScroll: true });
+    if (document.activeElement === row[cell]) {
+      this.timelineView.revealCut(row.cut);
+    } else {
+      row[cell].focus({ preventScroll: true });
+    }
   }
 
   removeCut(row) {
@@ -676,13 +686,10 @@ class RecordingEditor {
       ...this.draft,
       cuts: this.draft.cuts.toSpliced(index, 1),
     });
-    this.cutRows.splice(index, 1);
-    row.element.remove();
-    row.marker.remove();
     if (this.cutIndex === index) this.cutIndex = -1;
     else if (this.cutIndex > index) this.cutIndex--;
-    this.paintCutStatus();
     this.paint();
+    this.paintCutStatus();
     const next = this.cutRows[index] ?? this.cutRows.at(-1);
     (next?.select ?? this.nodes['new-cut']).focus();
   }
@@ -770,7 +777,7 @@ class RecordingEditor {
       ({ part, end }) => part.start + end > this.time,
     );
     const elapsed = first < 0 ? 0 : this.time;
-    const { speed, output } = this.options;
+    const { output } = this.options;
     const run = async (signal) => {
       this.video.muted = output === 'mute';
       let callback = null;
@@ -783,7 +790,7 @@ class RecordingEditor {
         for (const { part, start, end } of segments.slice(Math.max(0, first))) {
           const from = Math.max(start, elapsed - part.start);
           await this.player.seek(part, from, signal);
-          this.video.playbackRate = speed;
+          this.video.playbackRate = Number(this.nodes['preview-speed'].value);
           this.paintTime(part.start + from, true);
           this.paintFrame();
           await playUntil(this.video, end, signal, null, (time) => {
@@ -852,15 +859,16 @@ class RecordingEditor {
     }
   }
 
-  bindCutRow() {
+  bindCutRow(cut) {
     const row = cutRowOf();
-    row.select.onclick = () =>
-      this.openCut(this.cutRows.indexOf(row), 'select');
-    row.marker.onclick = () => this.openCut(this.cutRows.indexOf(row));
+    row.cut = cut;
+    row.select.onclick = () => this.openCut(row, 'select');
+    row.marker.onclick = () => this.openCut(row);
     row.remove.onclick = () => this.removeCut(row);
-    row.element.addEventListener('focusin', () => {
+    row.element.addEventListener('focusin', (event) => {
       this.cutIndex = this.cutRows.indexOf(row);
       this.paintRanges();
+      if (event.target !== row.remove) this.timelineView.revealCut(row.cut);
     });
     row.element.onkeydown = (event) => {
       const move = CUT_MOVES[event.key];
@@ -888,33 +896,37 @@ class RecordingEditor {
         if (event.key !== 'Enter') return;
         event.preventDefault();
         input.blur();
-        input.focus({ preventScroll: true });
+        this.cutRows[this.cutIndex][edge].focus({ preventScroll: true });
       };
     }
-    this.nodes.cuts.append(row.element);
-    this.nodes['cut-lane'].append(row.marker);
     return row;
   }
 
   paintCuts() {
-    const { cutRows, draft } = this;
-    while (cutRows.length > draft.cuts.length) {
-      const row = cutRows.pop();
-      row.element.remove();
-      row.marker.remove();
+    const { cuts } = this.draft;
+    if (this.renderedCuts !== cuts) {
+      const rows = new Map(this.cutRows.map((row) => [row.cut, row]));
+      this.cutRows = cuts.map((cut) => rows.get(cut) ?? this.bindCutRow(cut));
+      syncChildren(
+        this.nodes.cuts,
+        this.cutRows.map((row) => row.element),
+      );
+      syncChildren(
+        this.nodes['cut-lane'],
+        this.cutRows.map((row) => row.marker),
+      );
+      this.renderedCuts = cuts;
     }
-    draft.cuts.forEach((cut, index) => {
-      cutRows[index] ??= this.bindCutRow();
-      const row = cutRows[index];
+    this.cutRows.forEach((row, index) => {
       row.select.textContent = `#${index + 1}`;
-      row.select.setAttribute('aria-label', `Go to cut ${index + 1}`);
+      row.select.setAttribute('aria-label', `Select cut ${index + 1}`);
       row.marker.textContent = `Cut ${index + 1}`;
       row.remove.setAttribute('aria-label', `Remove cut ${index + 1}`);
       for (const edge of EDGES) {
         const input = row[edge];
         input.setAttribute('aria-label', `Cut ${index + 1} ${edge}`);
         if (row.invalid) continue;
-        const value = timeInputOf(cut[edge]);
+        const value = timeInputOf(row.cut[edge]);
         if (input.value !== value) input.value = value;
         input.removeAttribute('aria-invalid');
       }

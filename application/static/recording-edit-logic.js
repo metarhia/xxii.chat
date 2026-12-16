@@ -5,19 +5,29 @@ const validRange = ({ start, end }, duration) =>
 
 const initialEdit = (duration) => ({ start: 0, end: duration, cuts: [] });
 
+const normalizeEdit = (draft) => {
+  const { cuts } = draft;
+  if (cuts.every((cut, i) => i === 0 || cuts[i - 1].end < cut.start)) {
+    return draft;
+  }
+  const merged = [];
+  for (const cut of cuts.toSorted((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (!last || last.end < cut.start) {
+      merged.push(cut);
+    } else if (cut.end > last.end) {
+      merged[merged.length - 1] = { start: last.start, end: cut.end };
+    }
+  }
+  return { ...draft, cuts: merged };
+};
+
 const timelineOf = (duration, draft) => {
   if (!validRange(draft, duration)) return { error: 'Check the trim times.' };
   const { start, end, cuts } = draft;
   if (cuts.some((cut) => !validRange(cut, duration))) {
     return { error: 'A cut must start before it ends, within the recording.' };
   }
-  const inside = cuts
-    .map((cut) => ({
-      start: Math.max(start, cut.start),
-      end: Math.min(end, cut.end),
-    }))
-    .filter((cut) => cut.start < cut.end)
-    .sort((left, right) => left.start - right.start);
   const kept = [];
   let cursor = start;
   let output = 0;
@@ -25,9 +35,11 @@ const timelineOf = (duration, draft) => {
     kept.push({ start: cursor, end: stop, output });
     output += stop - cursor;
   };
-  for (const cut of inside) {
+  for (const cut of normalizeEdit(draft).cuts) {
+    if (cut.end <= start) continue;
+    if (cut.start >= end) break;
     if (cursor < cut.start) keep(cut.start);
-    cursor = Math.max(cursor, cut.end);
+    cursor = cut.end;
   }
   if (cursor < end) keep(end);
   if (!output) return { error: 'Keep at least one part of the recording.' };
@@ -88,7 +100,7 @@ const remapEdit = (draft, before, after) => {
       }
     }
   }
-  return { ...draft, start: 0, end: after.at(-1).end, cuts };
+  return normalizeEdit({ ...draft, start: 0, end: after.at(-1).end, cuts });
 };
 
 const timeInputOf = (time, showHours = true) => {
@@ -118,7 +130,7 @@ class EditHistory {
   #redo = [];
 
   constructor(draft) {
-    this.draft = draft;
+    this.draft = normalizeEdit(draft);
   }
 
   get canUndo() {
@@ -129,7 +141,8 @@ class EditHistory {
     return this.#redo.length > 0;
   }
 
-  apply(draft) {
+  apply(next) {
+    const draft = normalizeEdit(next);
     if (JSON.stringify(draft) === JSON.stringify(this.draft)) return false;
     this.#undo.push(this.draft);
     this.#redo.length = 0;

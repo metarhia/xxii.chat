@@ -9,9 +9,16 @@ new recording. Everything runs in the browser. Code: `recording-editor.js`,
 
 - Times are whole milliseconds of the source. Ranges include the start and
   exclude the end.
-- An edit has an outer range and a list of cuts. The cuts are limited to the range,
-  sorted and joined where they overlap; what stays between them is the result.
-  The single cuts are kept, so each can be changed or removed later.
+- The draft keeps marked ranges in ascending start order. Overlap or a
+  shared endpoint merges them into one range. A gap of 1 ms keeps two.
+  Undo restores the ranges before a merge. **Save spans** exports one
+  recording per resulting range in that order.
+- Blue ranges on the waveform correspond to the numbered rows. Selecting
+  either keeps the playhead in place. Scroll to the start only if no part
+  of the selected range is visible.
+- The speed control beside timeline zoom affects preview playback only.
+  It starts at 1× and can change during playback, from 0.5× to 2× in 0.25×
+  steps. It leaves the draft, output speed and result duration unchanged.
 - Preview, waveform and saving use the same list of kept ranges. Example: the range
   2 to 18 s with cuts 6 to 9 s and 12 to 14 s keeps 2–6, 9–12 and 14–18 s, together
   11 s.
