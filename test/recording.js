@@ -456,16 +456,21 @@ const SETUP = `
       id, title: 'test', chat: 'general', chatName: '!general', call: '',
       started: Date.now(), options, people: ['ada'],
     });
+    const started = performance.now();
     await wait(2000);
     recorder.pause();
+    const paused = performance.now();
     await wait(1500);
+    const resumed = performance.now();
     recorder.resume();
     await wait(2000);
+    const active = performance.now() - resumed + paused - started;
     const meta = await recorder.stop({ people: ['ada', 'late'] });
     compositor.stop();
     mixer.stop();
     writer.stop();
-    return { meta, state: recorder.state, error: String(recorder.error) };
+    const { state, error } = recorder;
+    return { meta, state, error: String(error), active };
   };
   return true;`;
 
@@ -498,7 +503,8 @@ for (const extension of ['mp4', 'webm']) {
       assert.equal(stored.meta.extension, extension);
       assert.equal(stored.meta.size, stored.size);
       assert.deepEqual(stored.meta.people, ['ada', 'late']);
-      assert.ok(stored.meta.duration >= 3900 && stored.meta.duration < 4600);
+      const drift = Math.abs(stored.meta.duration - result.active);
+      assert.ok(drift < 100, `${stored.meta.duration} for ${result.active} ms`);
       const waiting = 'return !!navigator.serviceWorker.controller;';
       await harness.wait(browser, session, waiting);
       const url = `/recordings/${id}/program.${extension}`;
