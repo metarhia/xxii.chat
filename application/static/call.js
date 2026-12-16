@@ -619,6 +619,7 @@ class CallSession extends Emitter {
 
   #unbind() {
     for (const release of this.#bound.splice(0)) release();
+    this.emit('close');
   }
 
   #onState(state) {
