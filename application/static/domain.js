@@ -6649,10 +6649,7 @@ class ChatApplication extends Application {
     const session = this.callStage?.session;
     if (!session) return;
     this.callStage.detach();
-    const leaving = session
-      .leave()
-      .finally(() => session.api.close?.())
-      .catch((error) => this.report(error));
+    const leaving = session.leave().catch((error) => this.report(error));
     this.callLeaving = leaving;
     try {
       await leaving;
@@ -6824,6 +6821,9 @@ class ChatApplication extends Application {
     const api = route ?? this.api;
     const options = { api, endpoint, call, chat, ice };
     const session = new CallSession(options);
+    session.on('close', () => {
+      route?.close().catch((error) => this.report(error));
+    });
     this.closeSearch();
     this.ensureCallStage().attach(session, token, camera);
     this.callSession = session;

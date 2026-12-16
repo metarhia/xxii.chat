@@ -298,6 +298,46 @@ test(
   },
 );
 
+test(
+  'a private call route is closed when the call is declined',
+  { timeout: 180000 },
+  async (t) => {
+    const room = await prepare(t);
+    const { browser, run, caller, frontTab, calleePeer } = room;
+    const session = caller.sessionId;
+    await run(
+      session,
+      `window.routes = [];
+      app.mesh.callRoute = async () => {
+        if (routes.some(({ isOpen }) => isOpen)) throw new Error('in use');
+        const route = { call: app.api.call, isOpen: true };
+        route.close = async () => { route.isOpen = false; };
+        routes.push(route);
+        return route;
+      };
+      ${startOf(calleePeer)}`,
+    );
+    await run(session, harness.JOIN);
+    await waitFor(browser, session, harness.JOINED);
+    const call = await run(session, 'return app.callSession.call;');
+    await run(
+      frontTab.sessionId,
+      `return app.api.call.decline({ call: ${JSON.stringify(call)} });`,
+    );
+    await waitFor(
+      browser,
+      session,
+      'return !app.callSession && routes[0].isOpen === false;',
+    );
+    const count = await run(
+      session,
+      `await app.startCall(app.chat);
+      return routes.length;`,
+    );
+    assert.equal(count, 2);
+  },
+);
+
 const permissionSpy = (permission) => `
   window.notificationRequests = [];
   window.callEntries = [];
