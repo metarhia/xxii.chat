@@ -5,6 +5,11 @@ Code: `chat.js` (records and rules), `chat-timeline.js` (rows),
 
 ## Record
 
+The client generates a fresh UUID for each message, comment, post and
+forwarded copy. A forward points to the original ID in `forwarded`.
+Edits, deletion and replication keep the object's ID. The
+[uniqueness rule](../../adr/003-records.md) applies across chats and devices.
+
 | Field                            | Meaning                                                             |
 | -------------------------------- | ------------------------------------------------------------------- |
 | `chat`, `author`, `nick`         | Where, the account id, the nick at that time                        |
