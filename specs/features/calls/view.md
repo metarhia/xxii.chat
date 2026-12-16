@@ -7,19 +7,26 @@ What people see and press, in the words of a user, is in the
 
 - A chat or direct conversation has a call button. When the chat has a call, it
   becomes "join" with the number of people.
-- Cards in the chat show a live call with a join button, the result of an ended
-  one (host, duration, people), and a missed one with "call back".
+- Live cards offer "Join audio" and "Join video". Ended calls show host,
+  duration and people. A missed call offers "Call back".
 - A direct call rings in each tab: video, audio, decline, a generated tone, and
   a system notification while the page is hidden.
-- A link `/?call=<id>&t=<token>` opens the pre-join after the start.
+- Choosing audio or video on a ring or live card joins that call in one tap
+  if the user has a nickname. Audio leaves the camera off. Both choices
+  respect the saved microphone and camera settings.
+- The chat header, "Call back", a link `/?call=<id>&t=<token>` or a missing
+  nickname opens the pre-join.
 
 ## Pre-join
 
-Opens in the right zone, on a phone as a full-screen sheet: camera preview,
-microphone level, devices, `join` and `cancel`. A person without a nickname
-enters one. A denied permission does not stop somebody from joining without that
-device. In the lobby the person sees that an admin has to let them in; admins get
-a notice for each knock, and the list is on top of the People tab.
+Opens on the right or as a full-screen sheet on a phone. The preview label
+marks the camera and microphone level as local until the person presses
+`join`. The sheet also has device choices and `cancel`. A person without a
+nickname enters one. People can join without a camera or microphone if the
+browser denies permission. The lobby confirms the request and lets the
+person cancel it. Admins can admit or decline from each notice or the list
+at the top of the People tab. Group admins can copy an invitation link from
+the call header or the People tab.
 
 ## Layouts
 
@@ -41,7 +48,11 @@ Video, or initials on a colour of the account. A green bar and a ring show who
 speaks. The name chip has the microphone state, "via" and a name for relayed
 media, the order number of a raised hand, the connection quality, and
 `backstage`. The menu of a tile has pin, full screen, audio only, statistics and
-volume, and for admins the host actions.
+volume, and for admins the host actions. Until the link is up, the name chip
+shows "connecting" or "reconnecting". Tapping the connection bars toggles
+statistics for that tile. Before the first sample, show the link state and
+available ICE state, TURN configuration status and relay policy. Keep
+credentials and server addresses out of the overlay.
 
 ## Controls
 

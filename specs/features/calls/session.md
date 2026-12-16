@@ -31,9 +31,14 @@
 
 ## Join
 
-1. The tab asks for ICE servers and opens the [pre-join](view.md#pre-join).
-2. `call/start`, or `call/join`. The answer has the state, or says that the
-   endpoint waits in the lobby.
+1. `call/start` registers the creator's endpoint and rings a direct contact.
+   The creator stays in [pre-join](view.md#pre-join) while others can arrive.
+   Roster updates alone never start a media connection from the preview.
+2. Pressing **Join** in the preview or choosing audio or video with a nickname
+   on a ring or live card sends `call/join`. A ring or card targets only its
+   original call ID. An expired invitation cannot start another call. The
+   answer gives the current state or puts the endpoint in the lobby. On
+   admission the tab asks for ICE servers.
 3. The endpoint that joined later offers a link to each endpoint that is
    already there; with equal times the greater endpoint string offers.
    Signaling passes the node through `call/signal`.
@@ -68,7 +73,9 @@ gets `call/transferred`.
   endpoints are in the call. The tile shows "reconnecting".
 - After three failures the pair asks a participant to
   [relay](network.md#relay-through-a-participant).
-- Signals that arrive before a link exists are kept: 256 for 30 s.
+- Each pair can buffer 256 signals for 30 s before a link exists. When the
+  sender retries, the receiver uses the latest offer and its ICE candidates.
+  A new offer with a different generation replaces a pending connection too.
 
 ## When the node restarts
 

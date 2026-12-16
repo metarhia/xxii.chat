@@ -154,7 +154,7 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   Renamed or removed choices with votes appear under **Votes for previous
   options**. Checked tasks, quoted text and code keep their normal display.
 - Call records in the chat are compact cards: the host nick, duration, and
-  people, or a live call with a join button
+  people, or a live call with audio and video join buttons
 - Replies to me: `↩ N` next to the unread count in the chat header and the
   chat list counts unread replies to your messages. Click it to select the
   thread of the next unread reply and jump to it
@@ -295,10 +295,17 @@ when starting, joining, or accepting a call, while permission is undecided.
 The prompt does not hold up the call. A notification click focuses the tab
 that rang, a recent app window, or opens the app; answer in the call toast.
 
-Starting a call, joining from a call card, a ring, or a link opens the
-pre-join in the right zone: camera preview, mic level, devices, `join`, and
-`cancel` in its bottom bar. The chat stays in the center with its composer,
-and the waiting screen of a visitor who asks to join takes the same place.
+Answer a ring with **Audio** or **Video**. On a live call card, tap
+**Join audio** or **Join video**. One tap joins or sends an admission
+request. Audio keeps the camera off. Both choices respect your settings for
+starting with the microphone or camera off. If admission is required, you can
+cancel the request while you wait. An admin can admit you from the notice.
+Group admins can use **Copy link** in the call header to invite others.
+
+The chat header, **Call back** and invitation links open a preview. It also
+opens if you need to enter a nickname. Check the camera, mic level and
+devices, then press **Join** or **Cancel**. The preview and waiting screen
+use the right zone. The chat stays in the center with its composer.
 An open pins, members, or capture panel makes room and comes back on `cancel`
 or `Esc`. Joining switches to the call layout. On a phone the pre-join is a
 full-screen sheet.
@@ -612,10 +619,12 @@ person. The menu offers pin, full screen, audio only, stats, and local volume fr
 0–200%. Volume is remembered per peer for all their microphone and screen
 audio tracks. Boost uses Web Audio; a visible notice explains a 100% limit
 when unavailable. Recording will have an independent audio mix. Escape closes
-the menu and returns focus. The `more` menu toggles stats for all remote tiles;
-each tile can also show or hide its own stats. Connection bars use RTT and
-loss. Stats include bitrate, codecs, video size and frame rate, and candidate
-types where the browser supplies them, reusing the bandwidth policy sample.
+the menu and returns focus. The `more` menu toggles stats for all remote tiles.
+Tap the connection bars on one tile to see its stats. While the link opens,
+the tile shows `connecting` or `reconnecting`. The stats show the ICE state,
+TURN configuration and relay policy when available. After connection, the
+bars use RTT and loss. Stats include bitrate, codecs, video size, frame rate
+and candidate types where available, reusing the bandwidth policy sample.
 
 ## STUN and TURN
 

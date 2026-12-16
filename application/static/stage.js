@@ -531,6 +531,11 @@ class CallStage {
       roster: (state) => this.onCallState(state),
       track: (payload) => this.onRemoteTrack(payload),
       relay: (endpoint) => this.onRelay(endpoint),
+      link: (endpoint) => {
+        this.stats.delete(endpoint);
+        this.quality.delete(endpoint);
+        this.renderTiles();
+      },
       notice: this.#onNotice,
       quality: (quality) => this.onQuality(quality),
       stats: ({ endpoint, stats }) => {
@@ -1983,6 +1988,8 @@ class CallStage {
   }
 
   paintPeople() {
+    const showCopy = this.isAdmin && this.kind !== 'direct';
+    this.surface?.setInvite?.(showCopy);
     const people = this.side?.people;
     if (!people) return;
     this.paintTabs();
@@ -1993,7 +2000,7 @@ class CallStage {
       locked: this.locked,
       policy: this.policy,
       lobby: this.lobby,
-      showCopy: this.isAdmin && this.kind !== 'direct',
+      showCopy,
       optedOut: this.isOptedOut(),
       joinBackstage: this.joinBackstage,
     });
@@ -2188,7 +2195,11 @@ class CallStage {
       !local &&
       this.quality.get(endpoint)?.poor === true &&
       !this.session?.isAudioOnly(endpoint);
-    const line = `${name} · mic ${mic ? 'on' : 'off'}${tags}`;
+    const state = local ? 'connected' : this.session.linkState(endpoint);
+    const line =
+      state === 'connected'
+        ? `${name} · mic ${mic ? 'on' : 'off'}${tags}`
+        : `${state}… · ${name}`;
     const track = this.videoTrack(endpoint);
     const order = this.hands.get(endpoint);
     tile.paintCamera({ track, name, color, line, local, poor, order });
@@ -2220,8 +2231,13 @@ class CallStage {
     this.paintStats();
   }
 
-  statsOf(local, sample) {
-    if (!local) return statsText(sample);
+  statsOf(local, sample, endpoint) {
+    if (!local) {
+      if (sample) return statsText(sample);
+      const state = this.session.linkState(endpoint);
+      const ice = this.session.iceState(endpoint);
+      return ice ? `${state}\n${ice}` : state;
+    }
     const mirror = `mirror: ${this.media?.mirrorState || 'off'}`;
     const pair = this.session?.forwarding;
     if (!pair) return mirror;
@@ -2236,11 +2252,13 @@ relaying for ${from} and ${to}`;
       const endpoint = tile.endpoint;
       if (only && endpoint !== only) return null;
       const local = endpoint === this.session?.endpoint;
+      const shown = this.statsVisible(endpoint);
+      const sample = this.stats.get(endpoint);
       return {
-        shown: this.statsVisible(endpoint),
-        text: this.statsOf(local, this.stats.get(endpoint)),
+        shown,
+        text: shown ? this.statsOf(local, sample, endpoint) : '',
         local,
-        count: this.stats.get(endpoint)?.bars ?? 0,
+        count: sample?.bars ?? 0,
       };
     });
     this.controls?.setStatsPressed(this.statsAll);

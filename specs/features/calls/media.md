@@ -10,8 +10,8 @@ Code: `media.js`, `mirror.js`, `call-stats.js`.
 | Microphone | Mono, echo cancellation, noise suppression, automatic gain; `voiceIsolation` with strong noise suppression |
 | Screen     | 15 fps with `contentHint: 'detail'`; "Optimize for video" gives 30 fps and `motion`. Audio when available  |
 
-- The browser is asked only from the pre-join, the controls or Settings, never
-  when the page loads.
+- The browser is asked from the pre-join, an explicit audio or video answer,
+  the controls or Settings. Loading the page alone never starts capture.
 - The chosen devices are remembered for this installation. A missing device is
   replaced by the default one with a notice.
 - Camera off stops the track, so the light goes off. Mute disables the track at

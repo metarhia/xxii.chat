@@ -247,6 +247,48 @@ test('media, mute, and a third participant', { timeout: 180000 }, async (t) => {
   await waitFor(browser, right.sessionId, linked(1), 3000);
 });
 
+test('mobile audio request and admission take one tap each', async (t) => {
+  const { browser, run, left, right } = await boot(t);
+  const host = left.sessionId;
+  const guest = right.sessionId;
+  const size = { width: 390, height: 844, mobile: true, deviceScaleFactor: 2 };
+  for (const tab of [host, guest]) {
+    await browser.request('Emulation.setDeviceMetricsOverride', size, tab);
+    await run(tab, `app.selectChat(${CHAT}); return true;`);
+  }
+  await run(guest, `app.syncUsername('bob'); return true;`);
+  await run(host, `await app.startCall(${CHAT}); return true;`);
+  await run(host, JOIN);
+  await waitFront(browser, host, harness.JOINED);
+  const card = `const card = document.querySelector('.call-card');
+    const audio = card?.querySelector('[data-action=join-call]');
+    const video = card?.querySelector('[data-action=join-video]');
+    return audio?.offsetHeight >= 44 && video?.offsetHeight >= 44;`;
+  await waitFront(browser, guest, card);
+  await run(
+    guest,
+    `document.querySelector('[data-action=join-call]').click();`,
+  );
+  await waitFront(browser, guest, `return app.callSession?.phase === 'lobby';`);
+  await waitFront(
+    browser,
+    host,
+    `const button = document.querySelector(
+    '#knock-toasts [data-action=admit]');
+    return button?.offsetHeight >= 44;`,
+  );
+  await run(
+    host,
+    `document.querySelector(
+    '#knock-toasts [data-action=admit]').click();`,
+  );
+  await waitFront(browser, guest, harness.JOINED);
+  await waitFront(browser, guest, 'return !!app.callStage.media.micTrack;');
+  assert.equal(await run(guest, 'return app.callStage.media.cameraOn;'), false);
+  await run(guest, `await app.startCall(${CHAT}, { call: 'expired' });`);
+  await waitFront(browser, guest, linked(1));
+});
+
 test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
   const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
   t.after(() => fs.rm(dataPath, { recursive: true, force: true }));

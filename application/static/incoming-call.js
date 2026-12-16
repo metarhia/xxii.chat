@@ -1,4 +1,5 @@
 import { userName } from './names.js';
+import { createIcon } from './icons.js';
 import { createButton } from './record-panel.js';
 import { emit } from './view.js';
 
@@ -46,11 +47,13 @@ const register = () => {
       note.className = 'incoming-note hidden';
       const actions = doc.createElement('div');
       actions.className = 'incoming-actions';
-      actions.append(
-        createButton('video', 'video'),
-        createButton('audio', 'audio'),
-        createButton('decline', 'decline'),
-      );
+      const audio = createButton('audio', 'Audio');
+      const video = createButton('video', 'Video');
+      audio.prepend(createIcon('phone', doc));
+      video.prepend(createIcon('camera', doc));
+      audio.setAttribute('aria-label', 'Answer with audio');
+      video.setAttribute('aria-label', 'Answer with video');
+      actions.append(audio, video, createButton('decline', 'Decline'));
       this.append(text, note, actions);
       this.#text = text;
       this.#note = note;

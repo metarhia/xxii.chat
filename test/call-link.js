@@ -149,7 +149,8 @@ test(
     await waitFront(
       browser,
       host.sessionId,
-      `const button = document.querySelector('[data-action="copy-link"]');
+      `const button = document.querySelector(
+        '.call-topbar [data-action="copy-link"]');
       return Boolean(button && !button.classList.contains('hidden'));`,
     );
     const url = await run(

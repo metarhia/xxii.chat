@@ -22,6 +22,9 @@ const register = (tag, className) => {
         if (node !== this.#label) node.remove();
       }
       if (action) this.append(createButton(action.action, action.label));
+      if (action?.action === 'join-call') {
+        this.append(createButton('join-video', 'Join video'));
+      }
       if (!watch) return;
       const link = createButton('watch-recording', watch.label);
       link.dataset.ids = watch.ids;
