@@ -375,6 +375,10 @@ class CallSession extends Emitter {
     }
   }
 
+  close() {
+    this.#shutdown();
+  }
+
   async leave() {
     this.#joinAttempt = null;
     this.#setPhase('leaving');

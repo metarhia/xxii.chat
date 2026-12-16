@@ -6794,6 +6794,7 @@ class ChatApplication extends Application {
     if (!session || session.call !== call) return;
     if (stage.mode !== 'prejoin') return;
     stage.detach();
+    session.close();
   }
 
   async leaveCapture() {

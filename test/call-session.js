@@ -352,6 +352,7 @@ test('a finished session releases the call events', async () => {
   const { CallSession } = await load();
   const finish = [
     (session) => session.leave(),
+    (session) => session.close(),
     (session) => session.receive('ended', { call: 'room' }),
   ];
   for (const close of finish) {
