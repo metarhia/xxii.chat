@@ -56,22 +56,10 @@ const setPermission = (browser, browserContextId, setting) =>
   });
 
 const createPeer = async (t, browser, options = {}) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
+  const browserContextId = await harness.newContext(t, browser);
   const tabs = [];
   const open = async (url = `${ORIGIN}/`) => {
-    const params = { url: 'about:blank', browserContextId };
-    const { targetId } = await browser.request('Target.createTarget', params);
-    const attach = { targetId, flatten: true };
-    const target = await browser.request('Target.attachToTarget', attach);
-    const { sessionId } = target;
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
+    const { sessionId } = await harness.openTab(browser, browserContextId);
     if (options.nick) {
       const source = harness.nickScript(options.nick);
       await browser.request(

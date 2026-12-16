@@ -2,45 +2,10 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, launch, startCallServer, CALL_FLAGS, READY, JOIN } = harness;
-
-const openPerson = async (t, browser) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', {
-        browserContextId,
-      })
-      .catch(() => undefined),
-  );
-  const url = `${ORIGIN}/`;
-  const { targetId } = await browser.request('Target.createTarget', {
-    url,
-    browserContextId,
-  });
-  const target = await browser.request('Target.attachToTarget', {
-    targetId,
-    flatten: true,
-  });
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') break;
-    await delay(50);
-  }
-  await harness.wait(browser, sessionId, READY);
-  return sessionId;
-};
+const { launch, startCallServer, CALL_FLAGS, JOIN, openPerson } = harness;
 
 const waitFor = (browser, session, body) =>
   harness.waitUntil(browser, session, body, { timeoutMs: 20000, front: true });

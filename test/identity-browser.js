@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const harness = require('./harness.js');
 
 const { ORIGIN, launch, startCallServer, untilLoaded, wait, run } = harness;
+const { newContext } = harness;
 
 const ids = require('./fixtures/multi-device/ids.json');
 const primitives = require('./fixtures/multi-device/primitives.json');
@@ -46,25 +47,9 @@ const bytes = (text) => Uint8Array.from(Buffer.from(text, 'hex'));
 const hex = (data) => Buffer.from(data).toString('hex');
 
 const openTab = async (t, browser, browserContextId, url) => {
-  const target = { url, browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', target);
-  const attach = { targetId, flatten: true };
-  const { sessionId } = await browser.request('Target.attachToTarget', attach);
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  const { sessionId } = await harness.openTab(browser, browserContextId, url);
   await untilLoaded(browser, sessionId);
   return sessionId;
-};
-
-const newContext = async (t, browser) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
-  return browserContextId;
 };
 
 const fixturesWith = (sealed) => ({

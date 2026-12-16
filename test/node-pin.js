@@ -17,12 +17,7 @@ const READY = `return app.connected && navigator.serviceWorker.controller &&
 const PRINT = /^sha-256:[0-9a-f]{64}$/;
 
 const openTab = async (browser, browserContextId, source = '') => {
-  const target = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', target);
-  const attach = { targetId, flatten: true };
-  const { sessionId } = await browser.request('Target.attachToTarget', attach);
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  const { sessionId } = await harness.openTab(browser, browserContextId);
   const script = { source };
   await browser.request(
     'Page.addScriptToEvaluateOnNewDocument',
@@ -83,13 +78,7 @@ test(
     });
     server = await harness.startServer(directory);
     const browser = await launch(t, []);
-    const created = await browser.request('Target.createBrowserContext');
-    const { browserContextId } = created;
-    t.after(() =>
-      browser
-        .request('Target.disposeBrowserContext', { browserContextId })
-        .catch(() => undefined),
-    );
+    const browserContextId = await harness.newContext(t, browser);
     const tab = await openTab(browser, browserContextId);
     const go = (body) => run(browser, tab, body);
     const until = (body, ms = 60000) => wait(browser, tab, body, ms);

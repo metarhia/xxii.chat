@@ -27,13 +27,7 @@ test('Thread colors and replies in Chrome', { timeout: 360000 }, async (t) => {
   const open = async (nick) => {
     const created = await browser.request('Target.createBrowserContext');
     const { browserContextId } = created;
-    const params = { url: 'about:blank', browserContextId };
-    const { targetId } = await browser.request('Target.createTarget', params);
-    const attach = { targetId, flatten: true };
-    const target = await browser.request('Target.attachToTarget', attach);
-    const { sessionId } = target;
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
+    const { sessionId } = await harness.openTab(browser, browserContextId);
     const source = harness.nickScript(nick);
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',

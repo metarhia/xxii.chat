@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { flush } = require('./fakes.js');
+const { flush, stubProperty } = require('./fakes.js');
 
 const settings = import('../application/static/app-settings.js');
 const notice = import('../application/static/message-notice.js');
@@ -156,13 +156,7 @@ const stubGlobals = (t, { hidden = true, posted = [] } = {}) => {
     },
   };
   for (const name in values) {
-    const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
-    const value = values[name];
-    Object.defineProperty(globalThis, name, { configurable: true, value });
-    t.after(() => {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    });
+    stubProperty(t, globalThis, name, values[name]);
   }
   return posted;
 };

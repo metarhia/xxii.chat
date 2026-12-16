@@ -20,6 +20,7 @@ const {
   waitFront,
   READY,
   JOIN,
+  audioLevel,
 } = harness;
 
 const EXTRA = '--disable-features=WebRtcHideLocalIpsWithMdns';
@@ -39,13 +40,11 @@ const openContext = async (browser) => {
   const created = await browser.request('Target.createBrowserContext');
   const { browserContextId } = created;
   const url = `${ORIGIN}/`;
-  const params = { url, browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', params);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  const { targetId, sessionId } = await harness.openTab(
+    browser,
+    browserContextId,
+    url,
+  );
   await untilLoaded(browser, sessionId);
   return { browserContextId, targetId, sessionId };
 };
@@ -85,24 +84,6 @@ const countFrames = (endpoint) => {
     const count = await done;
     if (count < 10) throw new Error('frames ' + count);
     return count;`;
-};
-
-const audioLevel = (endpoint, limitMs, rising) => {
-  const remote = JSON.stringify(endpoint);
-  const goal = rising ? 'level > 0' : 'level === 0';
-  return `const remote = ${remote};
-    const deadline = performance.now() + ${limitMs};
-    let level = -1;
-    while (performance.now() < deadline) {
-      const session = app.callSession;
-      const receiver = session ? session.receiver(remote, 'mic') : null;
-      const sources = receiver ? receiver.getSynchronizationSources() : [];
-      const source = sources.length > 0 ? sources[0] : null;
-      level = source ? source.audioLevel : -1;
-      if (${goal}) return true;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error('level ' + level);`;
 };
 
 const avatarShown = (endpoint) => {

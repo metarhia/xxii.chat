@@ -11,12 +11,10 @@ const PASSWORD = 'correct horse battery';
 const LOCKED = `return document.querySelector('.lock-screen') !== null;`;
 
 const openTab = async (browser, browserContextId) => {
-  const blank = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', blank);
-  const attach = { targetId, flatten: true };
-  const { sessionId } = await browser.request('Target.attachToTarget', attach);
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  const { targetId, sessionId } = await harness.openTab(
+    browser,
+    browserContextId,
+  );
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
   await harness.waitHref(browser, sessionId, ORIGIN);
   await harness.untilLoaded(browser, sessionId);

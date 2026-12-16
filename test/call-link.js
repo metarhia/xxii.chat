@@ -11,6 +11,7 @@ const {
   untilLoaded,
   waitHref,
   front,
+  openAt,
   keep,
   CALL_FLAGS,
   READY,
@@ -24,28 +25,6 @@ const navigate = async (browser, sessionId, url) => {
   const part = url.includes('call=') ? 'call=' : ORIGIN;
   await waitHref(browser, sessionId, part);
   await untilLoaded(browser, sessionId);
-};
-
-const openAt = async (browser, url, source = '') => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  const blank = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', blank);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  if (source !== '') {
-    const params = { source };
-    await browser.request(
-      'Page.addScriptToEvaluateOnNewDocument',
-      params,
-      sessionId,
-    );
-  }
-  await navigate(browser, sessionId, url);
-  return { browserContextId, targetId, sessionId };
 };
 
 const waitFront = (browser, session, body, timeoutMs = 20000) =>

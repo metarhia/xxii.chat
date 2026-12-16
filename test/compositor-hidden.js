@@ -6,7 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer } = harness;
+const { MEDIA_FLAGS, launch, startCallServer, openAs, coverTab } = harness;
 
 const MIN_FPS = 24;
 const MEASURE_STEPS = 6;
@@ -14,52 +14,13 @@ const STEP_MS = 1000;
 const VOICE = 0.05;
 const SILENCE = 0.0005;
 
-const openPerson = async (t, browser) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
-  const url = `${ORIGIN}/`;
-  const params = { url, browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', params);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') break;
-    await delay(50);
-  }
-  const ready =
-    'return app.connected === true && app.mesh.peers.has(app.deviceId);';
-  await harness.wait(browser, sessionId, ready);
-  return { sessionId, browserContextId };
-};
-
-const coverTab = async (browser, person) => {
-  const { browserContextId } = person;
-  const params = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', params);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  await browser.request('Page.bringToFront', {}, target.sessionId);
-};
-
 const waitFor = (browser, session, body) =>
   harness.waitUntil(browser, session, body, { timeoutMs: 20000, front: true });
 
 const startCall = async (t, browser) => {
   const run = (session, body) => harness.run(browser, session, body);
-  const first = await openPerson(t, browser);
-  const second = await openPerson(t, browser);
+  const first = await openAs(t, browser);
+  const second = await openAs(t, browser);
   const left = first.sessionId;
   const right = second.sessionId;
   await run(

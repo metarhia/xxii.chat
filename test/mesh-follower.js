@@ -14,12 +14,11 @@ const LABELS = [
 ];
 
 const tabOf = async (browser, browserContextId) => {
-  const target = { url: `${ORIGIN}/`, browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', target);
-  const attach = { targetId, flatten: true };
-  const { sessionId } = await browser.request('Target.attachToTarget', attach);
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  const { sessionId } = await harness.openTab(
+    browser,
+    browserContextId,
+    `${ORIGIN}/`,
+  );
   await untilLoaded(browser, sessionId);
   const run = (body) => harness.run(browser, sessionId, body);
   const wait = (body, ms = 30000) => harness.wait(browser, sessionId, body, ms);
@@ -28,14 +27,7 @@ const tabOf = async (browser, browserContextId) => {
 };
 
 const person = async (t, browser) => {
-  const { browserContextId } = await browser.request(
-    'Target.createBrowserContext',
-  );
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
+  const browserContextId = await harness.newContext(t, browser);
   const first = await tabOf(browser, browserContextId);
   const identity = await first.run(`return await app.identity.identity();`);
   const open = () => tabOf(browser, browserContextId);

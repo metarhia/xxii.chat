@@ -16,6 +16,7 @@ const {
   JOIN,
   JOINED,
   openAt,
+  audioLevel,
 } = harness;
 
 const CHAT = JSON.stringify('general');
@@ -26,24 +27,6 @@ const waitFront = (browser, session, body, timeoutMs = 20000) =>
 const links = (count) => `const session = app.callSession;
   if (!session || session.phase !== 'joined') return false;
   return session.linkCount === ${count};`;
-
-const audioLevel = (endpoint, limitMs, rising) => {
-  const remote = JSON.stringify(endpoint);
-  const goal = rising ? 'level > 0' : 'level === 0';
-  return `const remote = ${remote};
-    const deadline = performance.now() + ${limitMs};
-    let level = -1;
-    while (performance.now() < deadline) {
-      const session = app.callSession;
-      const receiver = session ? session.receiver(remote, 'mic') : null;
-      const sources = receiver ? receiver.getSynchronizationSources() : [];
-      const source = sources.length > 0 ? sources[0] : null;
-      level = source ? source.audioLevel : -1;
-      if (${goal}) return true;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error('level ' + level);`;
-};
 
 const tileAction = (endpoint, action) => {
   const remote = JSON.stringify(endpoint);

@@ -7,11 +7,9 @@ const harness = require('./harness.js');
 const kit = require('./fixtures/multi-device/pairing-kit.js');
 
 const { ORIGIN, launch, startCallServer } = harness;
-const { PEERS, READY, DIALOG, installation, click } = kit;
-const { approve, isUser, isUpstream, userOf } = kit;
+const { PEERS, READY, PERSONAL_READY, DIALOG, installation, linkByUrl } = kit;
+const { userOf } = kit;
 
-const PERSONAL_READY = `const state = await app.api.personal.state();
-  return state.state === 'ready' && state.keys.keys > 0;`;
 const PAGE = `document.querySelector('xxii-settings-devices')`;
 const rowOf = (id) => `${PAGE}.querySelector('.row[data-device="${id}"]')`;
 const actOf = (id, act) =>
@@ -29,20 +27,7 @@ const link = async (a, b, before) => {
   const admin = await a.open(`${ORIGIN}/`);
   await admin.wait(READY, 60000);
   await admin.wait(PERSONAL_READY, 60000);
-  await admin.run(`app.openPairing('link'); return true;`);
-  await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
-    ?.value.includes('#pair=');`);
-  const text = await admin.run(
-    `return ${DIALOG}.querySelector('[data-p="link"]').value;`,
-  );
-  const joiner = await b.open(text);
-  await joiner.wait(READY, 60000);
-  await joiner.wait(`return ${DIALOG}?.isOpen === true;`);
-  await joiner.run(click('[data-act="join"]'));
-  await approve(joiner, admin);
-  await approve(admin, joiner);
-  await joiner.wait(isUser(before.userId), 60000);
-  await joiner.wait(isUpstream(before.userId), 60000);
+  const joiner = await linkByUrl(admin, b, before.userId);
   await admin.wait(devicesAre(2), 60000);
   return { admin, joiner };
 };

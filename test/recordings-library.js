@@ -31,15 +31,7 @@ test(
   async (t) => {
     await startCallServer(t);
     const browser = await launch(t, MEDIA_FLAGS);
-    const { targetId } = await browser.request('Target.createTarget', {
-      url: 'about:blank',
-    });
-    const { sessionId } = await browser.request('Target.attachToTarget', {
-      targetId,
-      flatten: true,
-    });
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
+    const { sessionId } = await harness.openTab(browser);
     const source = 'globalThis.__xxiiTestNick = "alex";';
     const init = { source };
     await browser.request(

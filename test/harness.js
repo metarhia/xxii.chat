@@ -712,25 +712,41 @@ const diagnosis = async (browser, session, reason) => {
 const settled = async (browser, session, body) => {
   try {
     const value = await run(browser, session, body);
-    return value ? '' : 'condition returned false';
+    return value ? '' : `returned ${JSON.stringify(value)}`;
   } catch (error) {
     return error.message;
   }
 };
 
-const wait = async (browser, session, body, timeoutMs = 15000) => {
-  await observe(browser, session);
+const bringToFront = async (browser, session, render) => {
+  await browser.request('Page.bringToFront', {}, session);
+  if (render) await run(browser, session, 'app.render(); return true;');
+};
+
+const front = (browser, session) => bringToFront(browser, session, true);
+
+const waitUntil = async (browser, session, body, options = {}) => {
+  const { timeoutMs = 15000, front = false, render = false } = options;
   const deadline = Date.now() + timeoutMs;
+  let failure = '';
+  await observe(browser, session);
   while (Date.now() < deadline) {
-    const failure = await settled(browser, session, body);
+    if (front) await bringToFront(browser, session, render);
+    failure = await settled(browser, session, body);
     const fatal = await faultOf(browser, session, failure);
     if (fatal) throw new Error(await diagnosis(browser, session, fatal));
     if (!failure) return;
     await delay(100);
   }
-  const detail = await diagnosis(browser, session, `timed out: ${body}`);
-  throw new Error(`Browser condition timed out: ${detail}`);
+  const reason = `Browser condition timed out: ${failure}: ${body}`;
+  throw new Error(await diagnosis(browser, session, reason));
 };
+
+const wait = (browser, session, body, timeoutMs = 15000) =>
+  waitUntil(browser, session, body, { timeoutMs });
+
+const waitFront = (browser, session, body, timeoutMs = 15000) =>
+  waitUntil(browser, session, body, { timeoutMs, front: true, render: true });
 
 const nickScript = (nick) =>
   `globalThis.__xxiiTestNick = ${JSON.stringify(nick)};`;
@@ -770,14 +786,18 @@ const loadAs = async (browser, sessionId, nick, url = `${ORIGIN}/`) => {
   await waitHref(browser, sessionId, ORIGIN);
 };
 
-const openPage = async (browser) => {
-  const target = { url: 'about:blank' };
+const openTab = async (browser, browserContextId, url = 'about:blank') => {
+  const target = { url, browserContextId };
   const { targetId } = await browser.request('Target.createTarget', target);
   const attach = { targetId, flatten: true };
-  const attached = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = attached;
+  const { sessionId } = await browser.request('Target.attachToTarget', attach);
   await browser.request('Runtime.enable', {}, sessionId);
   await browser.request('Page.enable', {}, sessionId);
+  return { browserContextId, targetId, sessionId };
+};
+
+const openPage = async (browser) => {
+  const { sessionId } = await openTab(browser);
   await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
   await waitHref(browser, sessionId, ORIGIN);
   await untilLoaded(browser, sessionId);
@@ -785,16 +805,30 @@ const openPage = async (browser) => {
   return sessionId;
 };
 
-const openAt = async (browser, url, source = '') => {
+const createContext = async (browser) => {
   const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  const blank = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', blank);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  return created.browserContextId;
+};
+
+const keep = (t, browser, person) => {
+  const { browserContextId } = person;
+  t.after(() =>
+    browser
+      .request('Target.disposeBrowserContext', { browserContextId })
+      .catch(() => undefined),
+  );
+  return person;
+};
+
+const newContext = async (t, browser) => {
+  const browserContextId = await createContext(browser);
+  keep(t, browser, { browserContextId });
+  return browserContextId;
+};
+
+const openAt = async (browser, url, source = '') => {
+  const page = await openTab(browser, await createContext(browser));
+  const { sessionId } = page;
   if (source !== '') {
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',
@@ -806,76 +840,60 @@ const openAt = async (browser, url, source = '') => {
   const part = url.includes('call=') ? 'call=' : ORIGIN;
   await waitHref(browser, sessionId, part);
   await untilLoaded(browser, sessionId);
-  return { browserContextId, targetId, sessionId };
+  return page;
 };
 
-const openPerson = async (t, browser) => {
-  const { browserContextId } = await browser.request(
-    'Target.createBrowserContext',
-  );
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
-  const target = { url: `${ORIGIN}/`, browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', target);
-  const attach = { targetId, flatten: true };
-  const { sessionId } = await browser.request('Target.attachToTarget', attach);
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  await untilLoaded(browser, sessionId);
-  await wait(browser, sessionId, READY);
+const openSized = async (browser, browserContextId, viewport, nick) => {
+  const { sessionId } = await openTab(browser, browserContextId);
+  const request = (method, params) =>
+    browser.request(method, params, sessionId);
+  await request('Page.bringToFront', {});
+  const metrics = { ...viewport, deviceScaleFactor: 1 };
+  await request('Emulation.setDeviceMetricsOverride', metrics);
+  const touch = { enabled: viewport.mobile };
+  await request('Emulation.setTouchEmulationEnabled', touch);
+  const source = nickScript(nick);
+  await request('Page.addScriptToEvaluateOnNewDocument', { source });
+  await request('Page.navigate', { url: `${ORIGIN}/` });
+  await wait(browser, sessionId, READY_SW, 30000);
   return sessionId;
 };
 
-const keep = (t, browser, person) => {
-  const id = person.browserContextId;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId: id })
-      .catch(() => undefined),
+const openAs = async (t, browser, nick) => {
+  const source = nick ? nickScript(nick) : '';
+  const page = await openAt(browser, `${ORIGIN}/`, source);
+  keep(t, browser, page);
+  await wait(browser, page.sessionId, READY, 30000);
+  return page;
+};
+
+const openPerson = async (t, browser, nick) => {
+  const { sessionId } = await openAs(t, browser, nick);
+  return sessionId;
+};
+
+const coverTab = async (browser, { browserContextId }) => {
+  const { sessionId } = await openTab(browser, browserContextId);
+  await browser.request('Page.bringToFront', {}, sessionId);
+};
+
+const stopRecording = async (browser, session) => {
+  await run(
+    browser,
+    session,
+    `document.querySelector('.call-controls [data-action=record]')
+      .click(); return true;`,
   );
-  return person;
+  await waitUntil(
+    browser,
+    session,
+    `const action = document.querySelector('xxii-confirm .confirm-action');
+    if (!action) return false;
+    action.click();
+    return true;`,
+    { timeoutMs: 20000, front: true },
+  );
 };
-
-const detailOf = async (browser, session, body) => {
-  try {
-    const value = await run(browser, session, body);
-    if (value) return '';
-    return `returned ${JSON.stringify(value)}`;
-  } catch (error) {
-    return error.message;
-  }
-};
-
-const bringToFront = async (browser, session, render) => {
-  await browser.request('Page.bringToFront', {}, session);
-  if (render) await run(browser, session, 'app.render(); return true;');
-};
-
-const front = (browser, session) => bringToFront(browser, session, true);
-
-const waitUntil = async (browser, session, body, options = {}) => {
-  const { timeoutMs = 15000, front = false, render = false } = options;
-  const deadline = Date.now() + timeoutMs;
-  await observe(browser, session);
-  while (Date.now() < deadline) {
-    if (front) await bringToFront(browser, session, render);
-    const failure = await settled(browser, session, body);
-    const fatal = await faultOf(browser, session, failure);
-    if (fatal) throw new Error(await diagnosis(browser, session, fatal));
-    if (!failure) return;
-    await delay(100);
-  }
-  if (front) await bringToFront(browser, session, render);
-  const detail = await detailOf(browser, session, body);
-  const reason = `timed out: ${detail || body}`;
-  throw new Error(await diagnosis(browser, session, reason));
-};
-
-const waitFront = (browser, session, body, timeoutMs = 15000) =>
-  waitUntil(browser, session, body, { timeoutMs, front: true, render: true });
 
 const gesture = async (browser, session, body) => {
   await browser.request('Page.bringToFront', {}, session);
@@ -1093,6 +1111,37 @@ const establishDirect = async (browser, left, right) => {
   return conversation;
 };
 
+const CAPTURED = `const media = app.callStage.media;
+  if (media.screenPending) return false;
+  if (!media.screenTrack) throw new Error(media.message || 'no screen');
+  return media.screenTrack.readyState === 'live';`;
+
+const tileFor = (endpoint, slot = 'camera') => {
+  const id = JSON.stringify(endpoint);
+  return `const tile = [...document.querySelectorAll('.call-tile')].find(
+    (item) => item.dataset.endpoint === ${id} &&
+      item.dataset.slot === '${slot}');
+    if (!tile) throw new Error('Missing tile');`;
+};
+
+const audioLevel = (endpoint, limitMs, rising) => {
+  const remote = JSON.stringify(endpoint);
+  const goal = rising ? 'level > 0' : 'level === 0';
+  return `const remote = ${remote};
+    const deadline = performance.now() + ${limitMs};
+    let level = -1;
+    while (performance.now() < deadline) {
+      const session = app.callSession;
+      const receiver = session ? session.receiver(remote, 'mic') : null;
+      const sources = receiver ? receiver.getSynchronizationSources() : [];
+      const source = sources.length > 0 ? sources[0] : null;
+      level = source ? source.audioLevel : -1;
+      if (${goal}) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('level ' + level);`;
+};
+
 module.exports = {
   establishDirect,
   ORIGIN,
@@ -1102,6 +1151,9 @@ module.exports = {
   READY_SW,
   JOIN,
   JOINED,
+  CAPTURED,
+  tileFor,
+  audioLevel,
   script,
   stopServer,
   startServer,
@@ -1115,9 +1167,15 @@ module.exports = {
   loadAs,
   untilLoaded,
   waitHref,
+  openTab,
   openPage,
+  newContext,
   openAt,
+  openSized,
+  openAs,
   openPerson,
+  coverTab,
+  stopRecording,
   keep,
   front,
   waitFront,

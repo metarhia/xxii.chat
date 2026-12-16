@@ -7,11 +7,8 @@ const harness = require('./harness.js');
 const kit = require('./fixtures/multi-device/pairing-kit.js');
 
 const { ORIGIN, launch, startCallServer } = harness;
-const { PEERS, READY, DIALOG, click } = kit;
-const { approve, isUser, isUpstream, userOf } = kit;
-
-const PERSONAL_READY = `const state = await app.api.personal.state();
-  return state.state === 'ready' && state.keys.keys > 0;`;
+const { PEERS, READY, PERSONAL_READY, DIALOG, click, approve, isUser } = kit;
+const { isUpstream, linkByUrl, userOf } = kit;
 
 const SHARED = 'return app.personal.mode() === "replica";';
 const PREFERENCES = `const { preferences } = await import('/preferences.js');`;
@@ -21,21 +18,7 @@ const STORE = `const store = await import('/collections-store.js');`;
 const link = async (admin, b, before) => {
   await admin.wait(READY, 60000);
   await admin.wait(PERSONAL_READY, 60000);
-  await admin.run(`app.openPairing('link'); return true;`);
-  await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
-    ?.value.includes('#pair=');`);
-  const text = await admin.run(
-    `return ${DIALOG}.querySelector('[data-p="link"]').value;`,
-  );
-  const joiner = await b.open(text);
-  await joiner.wait(READY, 60000);
-  await joiner.wait(`return ${DIALOG}?.isOpen === true;`);
-  await joiner.run(click('[data-act="join"]'));
-  await approve(joiner, admin);
-  await approve(admin, joiner);
-  const { userId } = before;
-  await joiner.wait(isUser(userId), 60000);
-  await joiner.wait(isUpstream(userId), 60000);
+  const joiner = await linkByUrl(admin, b, before.userId);
   await admin.wait(
     `return (await app.api.identity.membership()).devices.length === 2;`,
   );
