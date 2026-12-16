@@ -308,6 +308,19 @@ const selectSpeaker = (state, levels, now) => {
   };
 };
 
+const DEGRADATION = {
+  camera: 'balanced',
+  screen: 'maintain-resolution',
+};
+
+const isApplied = (params, encoding, degradation) => {
+  if (degradation && params.degradationPreference !== degradation) return false;
+  const names = Object.keys(encoding);
+  return params.encodings.every((item) =>
+    names.every((name) => item[name] === encoding[name]),
+  );
+};
+
 class LinkMediaPolicy {
   constructor(link) {
     this.link = link;
@@ -397,14 +410,13 @@ class LinkMediaPolicy {
       const params = sender.getParameters();
       if (!params.encodings?.length) continue;
       const encoding = this.options(slot, sender);
+      const degradation = DEGRADATION[slot];
+      if (isApplied(params, encoding, degradation)) continue;
       params.encodings = params.encodings.map((item) => ({
         ...item,
         ...encoding,
       }));
-      if (slot === 'camera') params.degradationPreference = 'balanced';
-      if (slot === 'screen') {
-        params.degradationPreference = 'maintain-resolution';
-      }
+      if (degradation) params.degradationPreference = degradation;
       try {
         await sender.setParameters(params);
       } catch {
