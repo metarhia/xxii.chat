@@ -1,4 +1,3 @@
-const HOSTED = /^hosted:(chat|feed):([a-z0-9-]{1,64})$/;
 const CHECKSUM = /^[0-9a-f]{64}$/;
 const PAGE = 64;
 const MAX_PHOTO_SIZE = 64 * 1024;
@@ -10,7 +9,7 @@ const profilesOf = async (scopes) => {
   const { PROFILE_PHOTO } = db.globalstorage.chat;
   const result = new Map();
   for (const scope of scopes) {
-    if (!HOSTED.test(scope)) continue;
+    if (!domain.hosting.parse(scope)) continue;
     result.set(await binaryNamespace(scope), { scope, entity: 'file' });
     const namespace = await binaryNamespace(`profile-photo:${scope}`);
     result.set(namespace, { scope, entity: PROFILE_PHOTO });
@@ -24,17 +23,17 @@ const linkMatches = async (record, canRead) => {
     return record.data.active === true && chat.isProfilePhotoReference(record);
   }
   const { data, scope } = record;
-  const target = HOSTED.exec(scope);
+  const target = domain.hosting.parse(scope);
   if (
     target === null ||
-    data.chat !== target[2] ||
+    data.chat !== target.id ||
     data.fileId !== undefined ||
     typeof data.message !== 'string' ||
     data.size > chat.MAX_FILE_SIZE
   ) {
     return false;
   }
-  const feed = target[1] === 'feed';
+  const feed = target.entity === 'feed';
   const message = await products.read(data.message, {
     scope,
     entity: 'message',

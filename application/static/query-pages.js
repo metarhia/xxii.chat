@@ -38,4 +38,4 @@ const forEachPage = async (storage, query, options, visit) => {
   } while (cursor !== null);
 };
 
-export { BUSY_RETRIES, queryPage, forEachPage };
+export { BUSY_RETRIES, pause, queryPage, forEachPage };

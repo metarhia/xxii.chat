@@ -232,16 +232,20 @@ class PeerLink extends Emitter {
     return true;
   }
 
-  deliverSync(text) {
+  #deliver(unit, message) {
     if (!this.connected || this.principal === null) return false;
     if (this.#host) {
-      this.#host.broadcast('sync/message', { text });
+      this.#host.broadcast(`${unit}/message`, message);
       return true;
     }
-    const deliver = this.#client.api.sync?.deliver;
+    const deliver = this.#client.api[unit]?.deliver;
     if (!deliver) return false;
-    deliver({ text }).catch((error) => this.emit('error', error));
+    deliver(message).catch((error) => this.emit('error', error));
     return true;
+  }
+
+  deliverSync(text) {
+    return this.#deliver('sync', { text });
   }
 
   #takePairing(message) {
@@ -253,15 +257,7 @@ class PeerLink extends Emitter {
   }
 
   deliverPairing(message) {
-    if (!this.connected || this.principal === null) return false;
-    if (this.#host) {
-      this.#host.broadcast('pairing/message', message);
-      return true;
-    }
-    const deliver = this.#client.api.pairing?.deliver;
-    if (!deliver) return false;
-    deliver(message).catch((error) => this.emit('error', error));
-    return true;
+    return this.#deliver('pairing', message);
   }
 
   #join(rtc, protection) {

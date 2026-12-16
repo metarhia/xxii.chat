@@ -93,6 +93,11 @@ declare function signDescriptor(
 declare function readDescriptor(
   input: string | Uint8Array | object,
 ): Promise<{ record: DeviceRecord; body: DeviceBody; deviceId: string }>;
+declare function toRecord(
+  input: string | Uint8Array | object,
+  maxBytes: number,
+): object;
+declare function checkPublicKey(text: string, label: string): void;
 declare function createGenesis(options: GenesisOptions): Promise<{
   text: string;
   record: GenesisRecord;
@@ -133,6 +138,8 @@ export {
   GENESIS_MAX_BYTES,
   DEVICE_KINDS,
   INTERACTIVE_PERMS,
+  toRecord,
+  checkPublicKey,
   bodyOf,
   describeDevice,
   signDescriptor,

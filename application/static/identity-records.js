@@ -236,6 +236,8 @@ export {
   GENESIS_MAX_BYTES,
   DEVICE_KINDS,
   INTERACTIVE_PERMS,
+  toRecord,
+  checkPublicKey,
   bodyOf,
   describeDevice,
   signDescriptor,

@@ -13,7 +13,6 @@ declare global {
 
   interface HTMLElementEventMap {
     'xxii-collections-sidebar': Event;
-    'xxii-collections-close': Event;
   }
 }
 

@@ -243,23 +243,7 @@ const paintIndicator = (root, view) => {
   const screen = root.matches?.('xxii-call-view')
     ? root
     : root.querySelector?.('xxii-call-view');
-  if (screen?.paintOwnRecording) {
-    screen.paintOwnRecording(view);
-    return;
-  }
-  const indicator = root.querySelector('.call-recording');
-  if (!indicator) return;
-  if (view.state === 'idle') {
-    if (indicator.dataset.own === undefined) return;
-    delete indicator.dataset.own;
-    indicator.textContent = '';
-    indicator.classList.add('hidden');
-    return;
-  }
-  const sign = view.state === 'paused' ? 'paused ' : '';
-  indicator.dataset.own = '';
-  indicator.textContent = `● ${sign}${view.text}`;
-  indicator.classList.remove('hidden');
+  screen?.paintOwnRecording?.(view);
 };
 
 const paintIcon = (button, name) => {

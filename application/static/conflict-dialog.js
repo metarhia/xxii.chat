@@ -1,12 +1,9 @@
-import { ORIGINS, REASONS, LABELS, pathText } from './conflict-strategies.js';
-import { element, emit, showHosted } from './view.js';
+import { ORIGINS, REASONS, labelOf, pathText } from './conflict-strategies.js';
+import { element, emit, optionOf, showHosted } from './view.js';
 
 const TAG = 'xxii-conflict';
 
 const valueText = (value) => JSON.stringify(value, null, 2) ?? 'none';
-
-const labelOf = ({ strategy, resolver }) =>
-  strategy === 'custom' ? `Use the ${resolver} rule` : LABELS[strategy];
 
 const versionOf = (head, index) => {
   const origin = ORIGINS[head.origin];
@@ -32,12 +29,6 @@ const headline = (conflict) => {
   if (conflict.stale) lines.push('Found after this device was away');
   if (conflict.kept) lines.push('Both versions are kept for now');
   return lines;
-};
-
-const optionOf = (head, index) => {
-  const option = element('option', '', versionOf(head, index));
-  option.value = head.revision;
-  return option;
 };
 
 const preferWanted = (strategy) =>
@@ -106,7 +97,11 @@ const build = ({ conflict, offered, saved, refused }, note) => {
   const version = element('select', 'confirm-select');
   version.name = 'prefer';
   version.setAttribute('aria-label', 'Version to keep');
-  version.append(...conflict.heads.map(optionOf));
+  version.append(
+    ...conflict.heads.map((head, index) =>
+      optionOf(head.revision, versionOf(head, index)),
+    ),
+  );
   const remember = element('label', 'check conflict-remember');
   const box = element('input');
   box.type = 'checkbox';
@@ -246,4 +241,4 @@ const createConflictDialog = () => {
   return new Dialog();
 };
 
-export { createConflictDialog, valueText, labelOf, needsVersion };
+export { createConflictDialog, valueText, needsVersion };

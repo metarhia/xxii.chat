@@ -397,7 +397,6 @@ test('session retains hints and validates peer messages', async (t) => {
     api,
     call: 'room',
     endpoint: 'ada',
-    pagehide: false,
     ice: async () => ({}),
     connection: () => connection,
   });

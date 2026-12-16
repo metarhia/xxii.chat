@@ -175,5 +175,18 @@ const lowerBound = (list, test) => {
 };
 
 export { initialEdit, timelineOf, partsOf, segmentsOf };
-export { remapEdit, lowerBound };
+const AVC_LEVELS = [
+  [3600, '1f'],
+  [8192, '28'],
+  [22080, '32'],
+  [36864, '33'],
+];
+
+const avcOf = ({ width, height }) => {
+  const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const level = AVC_LEVELS.find(([max]) => blocks <= max)?.[1] ?? '34';
+  return `avc1.6400${level}`;
+};
+
+export { remapEdit, lowerBound, avcOf };
 export { timeInputOf, timeFromInput, EditHistory };

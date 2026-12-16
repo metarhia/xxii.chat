@@ -113,6 +113,8 @@ const localApproval = (record) =>
     hosting.control = new AbortController();
   },
 
+  parse,
+
   scope(entity, id) {
     if (!CHANNELS.has(entity) || typeof id !== 'string') return null;
     return CHANNEL_ID.test(id) ? scopeOf(entity, id) : null;

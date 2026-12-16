@@ -1,12 +1,11 @@
 import { coded } from './canonical.js';
 import { createPermissions, createRotateRecovery } from './membership.js';
 import { isDeviceId, randomId } from './ids.js';
-import { PRESETS } from './permissions.js';
+import { PRESETS, reducesRead } from './permissions.js';
 import { payloadOf, createCredential, deriveKeys } from './recovery-keys.js';
 import { exportPackage, importPackage, rehearse } from './recovery.js';
 import { fingerprintOf } from './recovery.js';
 import { putOps, removeOps, viewSet } from './personal-merge.js';
-import { reducesReadAccess } from './devices-view.js';
 import { createLeave, readLeave } from './leave-request.js';
 import { planRetire } from './device-gc.js';
 import { startTransfer, recordAcceptance } from './admin-transfer.js';
@@ -139,7 +138,7 @@ const createDeviceSettings = (options) => {
     });
     const added = await store.submit(done.text, { local: true });
     await onChanged();
-    const rotated = reducesReadAccess(entry.perms, perms);
+    const rotated = reducesRead(entry.perms, perms);
     return { eventId: added.eventId, status: added.status, rotated };
   };
 

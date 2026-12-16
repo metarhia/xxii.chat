@@ -180,7 +180,13 @@ const storedElementAt = (read, at, limit) => {
   return { id, start, end };
 };
 
+const readElement = async (read, at, limit) => {
+  const head = await read(at, Math.min(ELEMENT_HEADER, limit - at));
+  const part = (pos, size) => head.subarray(pos - at, pos - at + size);
+  return storedElementAt(part, at, limit);
+};
+
 export { encodeSize, durationSlotOf, durationBytesOf };
 export { EBML_HEADER, SEGMENT, INFO, CLUSTER, TRACKS, TIMECODE };
 export { SEGMENT_CHILDREN, storedElementAt, childrenOf, unsignedOf };
-export { scaleOf, readSize };
+export { scaleOf, readElement, readSize };

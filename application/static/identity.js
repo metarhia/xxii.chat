@@ -357,7 +357,6 @@ const createIdentityService = (options = {}) => {
     useMembership,
     respond,
     snapshot,
-    RESET_CONFIRM,
   };
 };
 

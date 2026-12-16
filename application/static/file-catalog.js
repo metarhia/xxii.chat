@@ -1,4 +1,4 @@
-import { openManifest, TAG_BYTES } from './file-manifest.js';
+import { openManifest } from './file-manifest.js';
 import { describe, activeOf } from './file-retention.js';
 import { refOf, ENTITY } from './file-operation.js';
 
@@ -70,14 +70,12 @@ const createCatalog = (options) => {
 
   const presence = (manifest, manifestId) => {
     const chunks = manifest.chunks.length;
-    if (!hasBody(manifestId)) return { chunks, present: 0, bytes: 0 };
-    const bytes = manifest.length + chunks * TAG_BYTES;
-    return { chunks, present: chunks, bytes };
+    return { chunks, present: hasBody(manifestId) ? chunks : 0 };
   };
 
   const viewOf = (manifest, manifestId) => {
     const { fileId, rev, length, at, media } = manifest;
-    const { chunks, present, bytes } = presence(manifest, manifestId);
+    const { chunks, present } = presence(manifest, manifestId);
     const isComplete = present === chunks;
     const { name, mime, kind = 'file', ...rest } = media;
     return {
@@ -93,7 +91,6 @@ const createCatalog = (options) => {
       at,
       chunks,
       present,
-      localBytes: bytes,
       complete: isComplete,
     };
   };

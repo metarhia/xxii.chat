@@ -9,6 +9,31 @@ const DEFERRED = new Set([
 
 const EVERYONE = { has: () => true, size: 1 };
 
+const sharedView = (keyring, isAdmin, shared) => ({
+  ...keyring,
+  markShared: async (ref, tokens) => void shared.push({ ref, tokens }),
+  meta: (ref) => {
+    const meta = keyring.meta(ref);
+    return isAdmin || meta.local ? meta : { ...meta, shared: EVERYONE };
+  },
+});
+
+const acceptEach = async (items, accept) => {
+  const results = [];
+  for (const { seq, text } of items) {
+    try {
+      const { isNew } = await accept(text);
+      results.push({ seq, status: isNew ? 'accepted' : 'duplicate' });
+    } catch (error) {
+      const code = error?.code;
+      if (typeof code !== 'string') throw error;
+      const status = DEFERRED.has(code) ? 'deferred' : 'rejected';
+      results.push({ seq, status, code });
+    }
+  }
+  return results;
+};
+
 const createPersonalKeys = (options) => {
   const { userId, deviceId, runtime, keyring, members, queue } = options;
   const { onAccepted = () => {} } = options;
@@ -43,19 +68,11 @@ const createPersonalKeys = (options) => {
     const canCreate = hasKeys || state.admin === deviceId;
     const shared = [];
     const isAdmin = state.admin === deviceId;
-    const facade = {
-      ...keyring,
-      markShared: async (ref, tokens) => void shared.push({ ref, tokens }),
-      meta: (ref) => {
-        const meta = keyring.meta(ref);
-        return isAdmin || meta.local ? meta : { ...meta, shared: EVERYONE };
-      },
-    };
     const result = await distribute({
       scope,
       owner: userId,
       groups: [{ state }],
-      keyring: facade,
+      keyring: sharedView(keyring, isAdmin, shared),
       sender: { deviceId, signPrivate: runtime.signPrivate, state },
       canCreate,
       distribution: status.distribution,
@@ -70,19 +87,11 @@ const createPersonalKeys = (options) => {
 
   const accept = (items) =>
     serial(async () => {
-      const results = [];
-      for (const { seq, text } of items) {
-        try {
-          const done = await acceptEnvelope({ text, local, resolve, keyring });
-          if (done.isNew) seen = '';
-          results.push({ seq, status: done.isNew ? 'accepted' : 'duplicate' });
-        } catch (error) {
-          const code = error?.code;
-          if (typeof code !== 'string') throw error;
-          const status = DEFERRED.has(code) ? 'deferred' : 'rejected';
-          results.push({ seq, status, code });
-        }
-      }
+      const results = await acceptEach(items, async (text) => {
+        const done = await acceptEnvelope({ text, local, resolve, keyring });
+        if (done.isNew) seen = '';
+        return done;
+      });
       if (results.some(({ status }) => status === 'accepted')) onAccepted();
       return results;
     });
@@ -98,4 +107,4 @@ const createPersonalKeys = (options) => {
   return { scope, refresh, accept, latest, state };
 };
 
-export { DEFERRED, createPersonalKeys };
+export { sharedView, acceptEach, createPersonalKeys };

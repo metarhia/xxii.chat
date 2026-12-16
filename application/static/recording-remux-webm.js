@@ -10,8 +10,8 @@ import {
   unsignedOf,
   scaleOf,
   encodeSize,
+  readElement,
   readSize,
-  storedElementAt,
   SEGMENT_CHILDREN,
   durationBytesOf,
 } from './recording-webm.js';
@@ -53,12 +53,7 @@ const cue = (time, track, position) =>
 
 const webmIndex = async (file, read, signal) => {
   const at = async (pos) => {
-    const data = await read(pos, Math.min(12, file.size - pos));
-    const item = storedElementAt(
-      (p, n) => data.subarray(p - pos, p - pos + n),
-      pos,
-      file.size,
-    );
+    const item = await readElement(read, pos, file.size);
     check(item && item.start <= file.size && item.end <= file.size);
     return item;
   };

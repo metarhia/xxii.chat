@@ -1,11 +1,9 @@
 import { fail, parseCanonical } from './canonical.js';
 import { acceptDirect, distributeDirect, peerOf } from './direct-keys.js';
 import { ENVELOPE_MAX_BYTES, canDistribute } from './key-envelopes.js';
-import { DEFERRED } from './personal-keys.js';
+import { acceptEach, sharedView } from './personal-keys.js';
 import { parseScope } from './scopes.js';
 import { queueLock } from './queue-lock.js';
-
-const EVERYONE = { has: () => true, size: 1 };
 
 const createDirectKeys = (options) => {
   const { scope, userId, deviceId, runtime, keyring } = options;
@@ -33,15 +31,6 @@ const createDirectKeys = (options) => {
     return `${mine}|${peer.head}:${peer.state.epoch}:${peer.distribution}`;
   };
 
-  const facadeOf = (isAdmin, shared) => ({
-    ...keyring,
-    markShared: async (ref, tokens) => void shared.push({ ref, tokens }),
-    meta: (ref) => {
-      const meta = keyring.meta(ref);
-      return isAdmin || meta.local ? meta : { ...meta, shared: EVERYONE };
-    },
-  });
-
   const run = async (force) => {
     const none = { rotated: null, envelopes: 0 };
     const peerStore = await peerMembers();
@@ -65,7 +54,7 @@ const createDirectKeys = (options) => {
       scope,
       own: state,
       peer: peer.state,
-      keyring: facadeOf(isAdmin, shared),
+      keyring: sharedView(keyring, isAdmin, shared),
       sender: { deviceId, signPrivate: runtime.signPrivate, state },
       canCreate,
       explicit: forced,
@@ -98,23 +87,14 @@ const createDirectKeys = (options) => {
   };
 
   const accept = (items) =>
-    serial(async () => {
-      const results = [];
-      for (const { seq, text } of items) {
-        try {
-          checkScope(text);
-          const done = await acceptDirect({ text, local, resolve, keyring });
-          if (done.isNew) seen = '';
-          results.push({ seq, status: done.isNew ? 'accepted' : 'duplicate' });
-        } catch (error) {
-          const code = error?.code;
-          if (typeof code !== 'string') throw error;
-          const status = DEFERRED.has(code) ? 'deferred' : 'rejected';
-          results.push({ seq, status, code });
-        }
-      }
-      return results;
-    });
+    serial(() =>
+      acceptEach(items, async (text) => {
+        checkScope(text);
+        const done = await acceptDirect({ text, local, resolve, keyring });
+        if (done.isNew) seen = '';
+        return done;
+      }),
+    );
 
   const latest = () => keyring.latest(scope, userId);
 
@@ -124,7 +104,6 @@ const createDirectKeys = (options) => {
     return {
       keys: own.length + theirs.length,
       epoch: own.at(-1)?.epoch ?? null,
-      peerEpoch: theirs.at(-1)?.epoch ?? null,
     };
   };
 

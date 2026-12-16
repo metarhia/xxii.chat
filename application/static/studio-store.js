@@ -10,7 +10,6 @@ import { isDeviceId, isHex64, isUserId } from './ids.js';
 import { isHashObject } from './metautil.js';
 import {
   findProductRecord,
-  productData,
   productId,
   productRecord,
 } from './storage-schema.js';
@@ -22,6 +21,7 @@ import {
   isAssetId,
   studioAssetUrl,
 } from './studio-assets.js';
+import { storageProducts } from './storage-products.js';
 import { queueLock } from './queue-lock.js';
 
 const SETTINGS = 'local-studio-settings';
@@ -119,20 +119,12 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
   const idOf = (lease) => `studio-settings-${lease.key}`;
   const find = (lease, entity, id) =>
     findProductRecord(storage, id, { entity, scope: lease.scope });
+  const products = storageProducts(storage);
   const set = async (lease, entity, id, data, revision) => {
     const { scope, signal } = lease;
     const recordId = productId(entity, scope, id);
-    const expected = await storage.set(
-      recordId,
-      productData(entity, id, data),
-      {
-        entity,
-        scope,
-        revision,
-        signal,
-        sync: 'local',
-      },
-    );
+    const options = { revision, signal, sync: 'local' };
+    const expected = await products.set(entity, scope, id, data, options);
     if (!expected) throw conflict();
     return { id, recordId, entity, scope, revision: expected, data };
   };

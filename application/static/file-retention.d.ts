@@ -105,7 +105,6 @@ declare function planCollect(options: {
   expired?: Set<string>;
   now: number;
   grace?: number;
-  stagedGrace?: number;
 }): { remove: string[]; kept: { live: number; young: number } };
 
 export {

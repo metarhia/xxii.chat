@@ -1,5 +1,5 @@
 import { isPair } from './pair.js';
-import { same, settle } from './contributions.js';
+import { settle } from './contributions.js';
 import { isRandomId } from './ids.js';
 import { MAX_LENGTH as MAX_FILE_LENGTH } from './file-manifest.js';
 import { MAX_PHOTO_SIZE, PROFILE_PHOTO } from './hosted-profile-photo.js';
@@ -590,16 +590,14 @@ const attachmentsOf = (replica, chat) => {
   return attachments;
 };
 
-const reactionsOf = (replica, chat, resolve = same) => {
+const reactionsOf = (replica, chat) => {
   const items = [];
   for (const id of replica.keys('reaction')) {
     const record = replica.get(id);
     if (record.chat !== chat) continue;
-    const user = resolve(record.author);
-    const { message, reaction, active } = record;
+    const { message, reaction, author: user, active } = record;
     const slot = JSON.stringify([message, reaction]);
-    const canonical = user === record.author;
-    items.push({ slot, user, canonical, active: active === true });
+    items.push({ slot, user, active: active === true });
   }
   const reactions = new Map();
   for (const [slot, authors] of settle(items)) {

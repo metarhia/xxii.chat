@@ -257,17 +257,16 @@ const createProtectedFileBodies = ({ storage, scope, userId, signal }) => {
       return result;
     });
 
+  const checkFinal = async (id, manifest) => {
+    const isFinal = manifest?.scope === scope && manifest.state === 'final';
+    if (!isBlobId(id) || !isFinal) fail('file/body-manifest');
+    await validateManifest(manifest);
+  };
+
   const complete = (draft, manifest, { id = draft } = {}) =>
     serial(async () => {
       const transfer = await transferId(draft);
-      if (
-        !isBlobId(id) ||
-        manifest?.scope !== scope ||
-        manifest.state !== 'final'
-      ) {
-        fail('file/body-manifest');
-      }
-      await validateManifest(manifest);
+      await checkFinal(id, manifest);
       const current = await find(id);
       if (current) {
         const { record, metadata } = current;
@@ -306,14 +305,7 @@ const createProtectedFileBodies = ({ storage, scope, userId, signal }) => {
 
   const link = (id, manifest, source) =>
     serial(async () => {
-      if (
-        !isBlobId(id) ||
-        manifest?.scope !== scope ||
-        manifest.state !== 'final'
-      ) {
-        fail('file/body-manifest');
-      }
-      await validateManifest(manifest);
+      await checkFinal(id, manifest);
       const current = await find(id);
       if (current) {
         if (

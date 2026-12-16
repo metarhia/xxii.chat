@@ -1,5 +1,5 @@
 import { resolveDraft } from './drafts-merge.js';
-import { editDraft, clearDraft, resolveWith } from './drafts-merge.js';
+import { editDraft, clearDraft } from './drafts-merge.js';
 import { MAX_TARGET, categoryOf, portableFields } from './personal-registry.js';
 import { checkValue, defaultsOf } from './personal-registry.js';
 
@@ -323,7 +323,7 @@ const draftOps = (action, value, ctx) => {
   let fields;
   if (type === 'edit') fields = editDraft(value, device, action.input, now);
   else if (type === 'clear') fields = clearDraft(value, device, now);
-  else fields = resolveWith(value, device, action.input, now);
+  else fields = editDraft(value, device, action.input, now);
   return [op('drafts', key, { key, ...fields })];
 };
 

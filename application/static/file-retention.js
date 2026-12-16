@@ -148,7 +148,7 @@ const tombstoneStatus = (options) => {
 
 const planCollect = (options) => {
   const { stored, entries, holds = [], expired, now } = options;
-  const { grace = GRACE, stagedGrace = STAGED_GRACE } = options;
+  const { grace = GRACE } = options;
   const live = liveOf({ entries, holds, expired, now });
   const remove = [];
   const kept = { live: 0, young: 0 };
@@ -158,7 +158,7 @@ const planCollect = (options) => {
       continue;
     }
     const age = now - info.at;
-    const limit = info.staged === true ? stagedGrace : grace;
+    const limit = info.staged === true ? STAGED_GRACE : grace;
     if (age < limit || info.pinned === true) {
       kept.young++;
       continue;

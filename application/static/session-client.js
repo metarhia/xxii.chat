@@ -187,23 +187,20 @@ class SessionClient extends EventTarget {
     const session = await this.#call('unlock', { key });
     this.#hold(session);
     if (!isCurrentDerivation(status.derivation)) {
-      await this.#upgrade(password, key).catch((error) => this.#report(error));
+      await this.#protect(password, key).catch((error) => this.#report(error));
     }
     return true;
   }
 
-  async #upgrade(password, current) {
+  async #protect(password, current) {
     const derivation = newDerivation();
     const key = await deriveUnlockKey(password, derivation);
     const result = await this.#call('protect', { key, current, derivation });
     this.#hold(result.session);
   }
 
-  async enable(password) {
-    const derivation = newDerivation();
-    const key = await deriveUnlockKey(password, derivation);
-    const result = await this.#call('protect', { key, derivation });
-    this.#hold(result.session);
+  enable(password) {
+    return this.#protect(password);
   }
 
   async #currentKey(password) {
@@ -219,10 +216,7 @@ class SessionClient extends EventTarget {
 
   async change(currentPassword, password) {
     const current = await this.#currentKey(currentPassword);
-    const derivation = newDerivation();
-    const key = await deriveUnlockKey(password, derivation);
-    const result = await this.#call('protect', { key, current, derivation });
-    this.#hold(result.session);
+    await this.#protect(password, current);
   }
 
   async disable(currentPassword) {

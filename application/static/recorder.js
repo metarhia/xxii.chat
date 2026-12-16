@@ -4,6 +4,7 @@ import { recordingApi, recordingConnection } from './recording-client.js';
 import { sendBlob } from './files.js';
 import { isTransition, ownerRequest } from './storage-owner.js';
 import { durationSlotOf } from './recording-webm.js';
+import { pause } from './query-pages.js';
 
 const TRANSFER_BYTES = 16 * 1024 * 1024;
 const TIMESLICE_MS = 1000;
@@ -36,22 +37,6 @@ const optionsOf = (format, quality) => ({
 });
 
 const ignore = () => undefined;
-
-const wait = (ms, signal) => {
-  signal?.throwIfAborted();
-  const { promise, resolve, reject } = Promise.withResolvers();
-  let timer = 0;
-  const stop = () => {
-    clearTimeout(timer);
-    reject(signal.reason);
-  };
-  timer = setTimeout(() => {
-    signal?.removeEventListener('abort', stop);
-    resolve();
-  }, ms);
-  signal?.addEventListener('abort', stop, { once: true });
-  return promise;
-};
 
 const unlisten = ({ recorder, onData, onError }) => {
   recorder.removeEventListener('dataavailable', onData);
@@ -172,7 +157,7 @@ class RecordingWriter {
       } catch (error) {
         if (!isTransition(error) || attempt >= WRITE_RETRIES) throw error;
         this.#replaced = true;
-        if (attempt > 0) await wait(RETRY_MS * attempt, signal);
+        if (attempt > 0) await pause(RETRY_MS * attempt, signal);
       }
     }
   }

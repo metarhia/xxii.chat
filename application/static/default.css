@@ -5043,14 +5043,6 @@ xxii-stream-destinations {
   align-items: center;
 }
 
-.call-left {
-  justify-self: start;
-}
-
-.call-right {
-  justify-self: end;
-}
-
 .call-control {
   position: relative;
   display: flex;
@@ -5608,12 +5600,6 @@ xxii-call-status {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.settings-back {
-  flex: none;
-  font-size: 16px;
-  line-height: 22px;
 }
 
 xxii-recordings-screen > .settings-header {

@@ -17,7 +17,7 @@ const fact = (label, value) => {
   return row;
 };
 
-const usageEntry = (part) => {
+export const usageEntry = (part) => {
   const entry = element('div', 'usage-entry');
   entry.dataset.part = part.key;
   entry.append(

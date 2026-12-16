@@ -1,15 +1,8 @@
-const same = (author) => author;
-
 const settle = (items) => {
-  const best = new Map();
-  for (const { slot, user, canonical, active } of items) {
-    const key = `${slot}\0${user}`;
-    const known = best.get(key);
-    if (known !== undefined && known.canonical && !canonical) continue;
-    best.set(key, { slot, user, canonical, active });
-  }
+  const latest = new Map();
+  for (const item of items) latest.set(`${item.slot}\0${item.user}`, item);
   const slots = new Map();
-  for (const { slot, user, active } of best.values()) {
+  for (const { slot, user, active } of latest.values()) {
     if (!active) continue;
     const users = slots.get(slot) ?? new Set();
     users.add(user);
@@ -18,4 +11,4 @@ const settle = (items) => {
   return slots;
 };
 
-export { same, settle };
+export { settle };

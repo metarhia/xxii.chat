@@ -3,6 +3,8 @@ const RELAY_SLOTS = [
   { slot: 'relayVideo', kind: 'video' },
 ];
 
+const MEDIA_SLOTS = ['mic', 'camera', 'screen', 'screenAudio'];
+
 const RELAY_WIDTH = 640;
 const RELAY_HEIGHT = 360;
 const RELAY_FPS = 15;
@@ -83,6 +85,7 @@ const relayVideoEncoding = (width, height) => {
 
 export {
   RELAY_SLOTS,
+  MEDIA_SLOTS,
   RELAY_WIDTH,
   RELAY_HEIGHT,
   RELAY_FPS,

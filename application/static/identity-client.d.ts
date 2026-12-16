@@ -24,7 +24,6 @@ interface IdentityClient {
     state: IdentitySnapshot;
     identity: PublicIdentity | null;
   }>;
-  acceptDevice(deviceId: string): void;
 }
 
 declare const HINT_KEY: string;

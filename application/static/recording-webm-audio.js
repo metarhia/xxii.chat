@@ -8,10 +8,10 @@ import {
 } from './recording-webm.js';
 import {
   SEGMENT_CHILDREN,
-  storedElementAt,
   childrenOf,
   unsignedOf,
   scaleOf,
+  readElement,
   readSize,
 } from './recording-webm.js';
 
@@ -32,12 +32,7 @@ const textOf = new TextDecoder();
 const invalid = () => new Error('Unsupported WebM audio layout.');
 
 const elementOf = async (read, at, end) => {
-  const head = await read(at, Math.min(12, end - at));
-  const element = storedElementAt(
-    (pos, size) => head.subarray(pos - at, pos - at + size),
-    at,
-    end,
-  );
+  const element = await readElement(read, at, end);
   if (!element || element.end > end) throw invalid();
   return element;
 };

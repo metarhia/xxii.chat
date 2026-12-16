@@ -1,18 +1,15 @@
 import { digest, exportKey, importKey, verify } from './globalstorage.js';
 import { findProductRecord, productData, productId } from './storage-schema.js';
+import { sha256Hex } from './hash.js';
 import { originOf } from './known-signaling.js';
 
 const ENTITY = 'selected-uplink';
 
 const KEY_DOMAIN = 'xxii:node:key:1';
 
-const toHex = (bytes) =>
-  Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-
 const spkiFingerprint = async (key) => {
   const spki = await crypto.subtle.exportKey('spki', key);
-  const hash = await crypto.subtle.digest('SHA-256', spki);
-  return `sha-256:${toHex(new Uint8Array(hash))}`;
+  return `sha-256:${await sha256Hex(spki)}`;
 };
 
 const scopeOf = (userId) => `local:uplink:${userId}`;

@@ -146,7 +146,6 @@ class CallLink extends Emitter {
     this.role = '';
     this.connected = false;
     this.retired = false;
-    this.connectedAt = 0;
     this.policy = new LinkMediaPolicy(this);
     this.#onTrack = (payload) => this.#emitTrack(payload);
     this.#onClose = (error) => this.#notifyClose(error);
@@ -292,7 +291,6 @@ class CallLink extends Emitter {
 
 class CallSession extends Emitter {
   #ice = null;
-  #now = null;
   #schedule = null;
   #createConnection = null;
   #version = -1;
@@ -306,7 +304,6 @@ class CallSession extends Emitter {
   #attempts = new Map();
   #plans = new Map();
   #heartbeat = null;
-  #onPageHide = null;
   #bound = [];
   #viewHints = new Map();
   #demands = new Map();
@@ -317,7 +314,7 @@ class CallSession extends Emitter {
   constructor(options) {
     super();
     const { api, endpoint, call, chat } = options;
-    const { ice, now, schedule, connection } = options;
+    const { ice, schedule, connection } = options;
     this.api = api;
     this.endpoint = endpoint;
     this.call = call;
@@ -325,13 +322,11 @@ class CallSession extends Emitter {
     this.phase = 'idle';
     this.router = new SignalRouter();
     this.#ice = ice;
-    this.#now = typeof now === 'function' ? now : () => Date.now();
     this.#schedule = schedule ?? defaultSchedule;
     const create = () => new RtcConnection();
     this.#createConnection = connection ?? create;
     this.#relay = new PeerRelay(this, this.#links);
     this.#bind();
-    if (options.pagehide !== false) this.#listenPage();
   }
 
   begin() {
@@ -622,17 +617,6 @@ class CallSession extends Emitter {
     for (const release of this.#bound.splice(0)) release();
   }
 
-  #listenPage() {
-    if (typeof globalThis.addEventListener !== 'function') return;
-    this.#onPageHide = () => {
-      this.#relay.close();
-      const call = this.call;
-      const endpoint = this.endpoint;
-      this.api.call.leave({ call, endpoint });
-    };
-    globalThis.addEventListener('pagehide', this.#onPageHide, true);
-  }
-
   #onState(state) {
     if (this.#concerns(state)) this.#apply(state);
   }
@@ -846,7 +830,6 @@ class CallSession extends Emitter {
 
   #onLinkConnect(endpoint, link) {
     if (link.retired || this.#links.get(endpoint) !== link) return;
-    link.connectedAt = this.#now();
     this.#attempts.set(endpoint, 0);
     this.#relay.connected(endpoint);
     for (const slot of ['camera', 'screen']) {
