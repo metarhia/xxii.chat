@@ -317,9 +317,9 @@ const isSpeechMedia = (file) =>
   (file.type ?? file.mime)?.startsWith('audio/') ||
   /\.(?:aac|flac|m4a|mp3|oga|ogg|opus|wav)$/i.test(file.name);
 
-const beginCall = (app) => {
+const beginCall = (app, options) => {
   requestCallNotifications();
-  app.startCall(app.chat).catch((error) => app.report(error));
+  app.startCall(app.chat, options).catch((error) => app.report(error));
 };
 
 const callUrl = (id, token) => {
@@ -421,8 +421,9 @@ const MESSAGE_ACTIONS = {
   download: (app, id, { dataset }) => app.downloadFile(dataset.file),
   'save-video': (app, id, { dataset }) => app.saveIncomingVideo(dataset.file),
   heading: (app, id, { dataset }) => app.scrollToHeading(dataset.heading),
-  'join-call': beginCall,
-  'call-back': beginCall,
+  'join-call': (app, call) => beginCall(app, { call, camera: false }),
+  'join-video': (app, call) => beginCall(app, { call, camera: true }),
+  'call-back': (app) => beginCall(app),
   'watch-recording': (app, id, { dataset }) =>
     app.watchRecordings(dataset.ids.split(',')),
 };
@@ -658,7 +659,7 @@ const callLabel = (record, live) => {
 const callAction = (record, live) => {
   if (typeof record.ended !== 'number') {
     if (!live) return null;
-    return { action: 'join-call', label: 'join' };
+    return { action: 'join-call', label: 'Join audio' };
   }
   const missed = isMissed(record);
   if (!missed) return null;
@@ -6771,11 +6772,11 @@ class ChatApplication extends Application {
   }
 
   async answerRing(kind) {
-    const chat = this.ring.chat;
-    if (chat === '') return;
+    const { call, chat } = this.ring;
+    if (!call || !chat) return;
     requestCallNotifications();
     const camera = kind === 'video';
-    await this.startCall(chat, { camera });
+    await this.startCall(chat, { call, camera });
   }
 
   async declineRing() {
@@ -6889,34 +6890,40 @@ class ChatApplication extends Application {
     const result = await this.callApi().link({ call });
     const token = typeof result?.token === 'string' ? result.token : '';
     const url = callUrl(call, token);
-    const write = navigator.clipboard?.writeText;
-    if (!write) return url;
-    try {
-      await write.call(navigator.clipboard, url);
-      this.showNotification('Link copied');
-    } catch (error) {
-      this.logger.log('Clipboard:', error.message);
-    }
+    await this.writeClipboard(url, 'Link copied');
     return url;
+  }
+
+  canJoinCall(chat, call, owner) {
+    if (!this.connected || this.userId !== owner) return false;
+    if (this.ring.call === call) return this.ring.chat === chat;
+    return this.liveCalls.get(call)?.chat === chat;
   }
 
   async startCall(chat, options = {}) {
     if (this.callOpening) return;
-    const left = await this.leaveCapture();
-    if (!left) return;
+    if (options.call && options.call === this.callSession?.call) {
+      this.callStage.expand();
+      return;
+    }
+    const owner = this.userId;
     this.callOpening = true;
     this.renderCaptureButtons();
     try {
-      await this.enterCall(chat, options);
+      const left = await this.leaveCapture();
+      if (!left) return;
+      await this.enterCall(chat, options, owner);
     } finally {
       this.callOpening = false;
       this.renderCaptureButtons();
     }
   }
 
-  async enterCall(chat, options) {
+  async enterCall(chat, options, owner) {
+    const { call } = options;
     const ready = await this.ensureIdentity();
     if (!ready) return;
+    if (call && !this.canJoinCall(chat, call, owner)) return;
     await this.closeCall();
     await this.bindCalls();
     this.attachCallEvents();
@@ -6924,17 +6931,27 @@ class ChatApplication extends Application {
     const nick = this.username;
     const peer = this.peerOf(chat);
     const route = peer ? await this.mesh.callRoute(peer, chat) : null;
-    const opened = await this.openCall(chat, endpoint, nick, route?.call).catch(
-      async (error) => {
+    let opened;
+    if (call) {
+      if (!this.canJoinCall(chat, call, owner)) {
+        await route?.close();
+        return;
+      }
+      opened = { id: call, token: '', created: false };
+    } else {
+      try {
+        opened = await this.openCall(chat, endpoint, nick, route?.call);
+      } catch (error) {
         await route?.close();
         throw error;
-      },
-    );
+      }
+    }
     const given = options.token;
     const hasToken = typeof given === 'string' && given !== '';
     const token = hasToken ? given : opened.token;
     const camera = options.camera !== false;
-    if (token !== '') this.callToken = token;
+    this.ring.stop(opened.id);
+    this.callToken = token;
     if (opened.created) this.recordCallStart(chat, opened);
     else this.prepareJoinedCall(chat, opened.id);
     const session = this.attachSession(
@@ -6948,6 +6965,7 @@ class ChatApplication extends Application {
     this.followCall(session);
     session.begin();
     if (opened.state) this.callStage.onCallState(opened.state);
+    if (call && nick) await this.callStage.join();
   }
 
   focusCallChat(id) {

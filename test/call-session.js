@@ -122,6 +122,39 @@ const createConnections = (order, receivers = null) => {
 const configuration = { iceServers: [] };
 const ice = async () => configuration;
 
+test('ICE diagnostics show relay policy and TURN setup', async (t) => {
+  const { CallSession } = await load();
+  const links = createConnections([]);
+  const call = 'room';
+  const session = new CallSession({
+    api: createApi(),
+    endpoint: 'ada',
+    call,
+    chat: 'general',
+    ice,
+    connection: links.connection,
+  });
+  t.after(() => session.receive('ended', { call }));
+  const people = [person('ada', 5), person('bob', 1)];
+  session.receive('state', stateOf(call, 1, people));
+  assert.equal(session.iceState('bob'), '');
+  await flush();
+  const iceServers = [{ urls: 'stun:example.org' }];
+  links.connections[0].peerConnection = {
+    iceConnectionState: 'checking',
+    getConfiguration: () => ({ iceTransportPolicy: 'relay', iceServers }),
+  };
+  assert.equal(
+    session.iceState('bob'),
+    'ICE checking\nNo TURN server · relay only',
+  );
+  iceServers.push({ urls: ['turns:example.org'], credential: 'secret' });
+  assert.equal(
+    session.iceState('bob'),
+    'ICE checking\nTURN configured · relay only',
+  );
+});
+
 test('router replays, drops, expires, and unsubscribes', async () => {
   const { SignalRouter } = await load();
   const call = 'room';
@@ -233,6 +266,47 @@ test('a dropped participant is closed before the new link', async (t) => {
   session.receive('state', stateOf(call, 2, [ada, person('cara', 4)]));
   await flush();
   assert.deepEqual(order, ['open:bob', 'close:bob', 'open:cara']);
+});
+
+test('a guest arriving during preview does not join the host', async (t) => {
+  const { CallSession } = await load();
+  const api = createApi();
+  const call = 'room';
+  const links = createConnections([]);
+  const timers = [];
+  const session = new CallSession({
+    api,
+    call,
+    endpoint: 'ada',
+    ice,
+    schedule: (run) => timers.push(run),
+    connection: links.connection,
+  });
+  t.after(() => session.receive('ended', { call }));
+  const state = stateOf(call, 2, [person('ada', 1), person('bob', 2)]);
+  session.begin();
+  session.receive('state', state);
+  await flush();
+  assert.equal(session.phase, 'prejoin');
+  assert.equal(links.connections.length, 0);
+  timers.shift()();
+  assert.deepEqual(api.call.pings, [{ call, endpoint: 'ada' }]);
+  const signal = (message) => {
+    session.receive('signal', { call, from: 'bob', to: 'ada', message });
+  };
+  const description = { type: 'offer', sdp: 'v=1' };
+  signal({ description, generation: 'old' });
+  signal({ candidate: {}, generation: 'old' });
+  const candidate = { candidate: {}, generation: 'new' };
+  const offer = { description, generation: 'new' };
+  signal(candidate);
+  signal(offer);
+  api.call.joinResult = { status: 'joined', state };
+  await session.join({});
+  await flush();
+  assert.equal(session.phase, 'joined');
+  assert.equal(links.connections.length, 1);
+  assert.deepEqual(links.connections[0].received, [candidate, offer]);
 });
 
 test('the later joiner offers and signaling uses the router', async (t) => {
@@ -475,14 +549,18 @@ test('offerer backs off and answerer reopens at once', async (t) => {
   const ada = person('ada', 5);
   const bob = person('bob', 1);
   session.receive('state', stateOf(call, 1, [ada, bob]));
+  assert.equal(session.linkState('bob'), 'connecting');
   await flush();
   assert.equal(links.connections[0].opened.role, 'offerer');
+  assert.equal(session.linkState('bob'), 'connected');
   assert.equal(planned[0].timeoutMs, 10000);
   links.connections[0].emit('close');
+  assert.equal(session.linkState('bob'), 'reconnecting');
   assert.equal(planned[1].timeoutMs, 1000);
   planned[1].callback();
   await flush();
   assert.equal(links.connections[1].opened.role, 'offerer');
+  assert.equal(session.linkState('bob'), 'connected');
   assert.deepEqual(links.connections[1].tracks, [{ slot: 'mic', track }]);
   links.connections[1].emit('close');
   assert.equal(planned.at(-1).timeoutMs, 1000);
@@ -516,9 +594,12 @@ test('offerer backs off and answerer reopens at once', async (t) => {
   assert.equal(earlyLinks.connections[1].opened.role, 'answerer');
 });
 
-test('a new offer replaces a connected answerer', async (t) => {
+test('new offers replace pending and connected answerers', async (t) => {
   const { CallSession } = await load();
   const links = createConnections([]);
+  const pending = links.connection();
+  const { open } = pending;
+  pending.open = (options) => void open(options);
   const api = createApi();
   const call = 'room';
   const session = new CallSession({
@@ -527,28 +608,34 @@ test('a new offer replaces a connected answerer', async (t) => {
     call,
     chat: 'general',
     ice,
-    connection: links.connection,
+    connection: () => (pending.opened ? links.connection() : pending),
   });
   t.after(() => session.receive('ended', { call }));
   const ada = person('ada', 1);
   const bob = person('bob', 5);
   session.receive('state', stateOf(call, 1, [ada, bob]));
   await flush();
-  const first = links.connections[0];
-  assert.equal(first.opened.role, 'answerer');
-  assert.equal(first.closed, false);
-  const offer = {
-    description: { type: 'offer', sdp: 'v=1' },
-    generation: 'gen-2',
+  const offer = (generation) => {
+    const description = { type: 'offer', sdp: 'v=1' };
+    const message = { description, generation };
+    session.receive('signal', { call, from: 'bob', to: 'ada', message });
+    return message;
   };
-  const signal = { call, from: 'bob', to: 'ada', message: offer };
-  session.receive('signal', signal);
+  const first = offer('gen-1');
+  const second = offer('gen-2');
   await flush();
-  assert.equal(first.received.includes(offer), false);
+  assert.deepEqual(pending.received, [first]);
+  assert.equal(pending.closed, true);
+  const connected = links.connections[1];
+  assert.deepEqual(connected.received, [second]);
+  offer('gen-2');
+  await flush();
   assert.equal(links.connections.length, 2);
-  const next = links.connections[1];
-  assert.equal(next.opened.role, 'answerer');
-  assert.deepEqual(next.received, [offer]);
+  const third = offer('gen-3');
+  await flush();
+  assert.equal(connected.closed, true);
+  assert.equal(links.connections[2].opened.role, 'answerer');
+  assert.deepEqual(links.connections[2].received, [third]);
 });
 
 test('session publishes the routed roster in version order', async (t) => {

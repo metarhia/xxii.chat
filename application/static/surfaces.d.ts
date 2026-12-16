@@ -59,6 +59,7 @@ interface CallView extends HTMLElement {
   prepare(title: string, sharing: HTMLElement, bar: HTMLElement): void;
   title: string;
   setDuration(text: string): void;
+  setInvite(shown: boolean): void;
   setNote(text: string): void;
   setPrompt(text: string): void;
   setBackstage(shown: boolean): void;

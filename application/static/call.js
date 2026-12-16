@@ -119,7 +119,11 @@ class SignalRouter {
     if (buffer) {
       clearTimeout(buffer.timer);
       this.#buffers.delete(key);
-      for (const message of buffer.messages) listener(message);
+      const offer = buffer.messages.findLast(isOffer);
+      for (const message of buffer.messages) {
+        if (offer && message?.generation !== offer.generation) continue;
+        listener(message);
+      }
     }
     return () => {
       if (this.#listeners.get(key) === listener) this.#listeners.delete(key);
@@ -144,6 +148,7 @@ class CallLink extends Emitter {
     this.#connection = connection;
     this.remote = '';
     this.role = '';
+    this.generation = null;
     this.connected = false;
     this.retired = false;
     this.policy = new LinkMediaPolicy(this);
@@ -408,6 +413,24 @@ class CallSession extends Emitter {
     return this.#relay.route(endpoint);
   }
 
+  linkState(endpoint) {
+    const link = this.#links.get(endpoint);
+    if (link?.connected || this.relayFor(endpoint)) return 'connected';
+    return this.#attempts.get(endpoint) ? 'reconnecting' : 'connecting';
+  }
+
+  iceState(endpoint) {
+    const pc = this.#links.get(endpoint)?.peerConnection;
+    if (!pc) return '';
+    const { iceServers, iceTransportPolicy } = pc.getConfiguration();
+    const turn = iceServers.some(({ urls }) =>
+      [urls].flat().some((url) => /^turns?:/i.test(url)),
+    );
+    const policy = iceTransportPolicy === 'relay' ? ' · relay only' : '';
+    const relay = turn ? 'TURN configured' : 'No TURN server';
+    return `ICE ${pc.iceConnectionState}\n${relay}${policy}`;
+  }
+
   get forwarding() {
     return this.#relay.forwarding;
   }
@@ -631,8 +654,13 @@ class CallSession extends Emitter {
     const from = data.from;
     if (this.#blocked.has(from)) return;
     const link = this.#links.get(from);
-    const stale = link?.role === 'answerer' && link.connected;
-    if (!stale || !isOffer(data.message)) return void this.router.deliver(data);
+    if (link?.role !== 'answerer' || !isOffer(data.message)) {
+      return void this.router.deliver(data);
+    }
+    const current = link.generation === data.message.generation;
+    if (current || (!link.generation && !link.connected)) {
+      return void this.router.deliver(data);
+    }
     this.#drop(from);
     this.router.deliver(data);
     this.#reopen(from, 'answerer');
@@ -684,6 +712,10 @@ class CallSession extends Emitter {
     this.#dropMissing(state.participants);
     guard(() => this.emit('roster', state), this);
     const local = participantOf(state.participants, this.endpoint);
+    if (this.phase === 'prejoin') {
+      if (local && !this.#heartbeat) this.#armHeartbeat();
+      return;
+    }
     if (local) {
       guard(() => this.#openMissing(state, local), this);
       this.#setPhase('joined');
@@ -716,7 +748,7 @@ class CallSession extends Emitter {
     const link = new CallLink({ connection });
     link.policy.participants = this.#state?.participants?.length ?? 2;
     link.policy.localAudioOnly = this.#audioOnly.has(endpoint);
-    const signaling = this.#signaling(endpoint);
+    const signaling = this.#signaling(endpoint, link);
     this.#links.set(endpoint, link);
     link.on('close', () => this.#onLinkClose(endpoint, link));
     link.on('connect', () => this.#onLinkConnect(endpoint, link));
@@ -757,7 +789,7 @@ class CallSession extends Emitter {
     this.#applyTracks(link);
   }
 
-  #signaling(endpoint) {
+  #signaling(endpoint, link) {
     const call = this.call;
     const local = this.endpoint;
     const api = this.api;
@@ -766,7 +798,10 @@ class CallSession extends Emitter {
       send: (message) =>
         api.call.signal({ call, from: local, to: endpoint, message }),
       subscribe: (listener) =>
-        router.subscribe(call, local, endpoint, listener),
+        router.subscribe(call, local, endpoint, (message) => {
+          link.generation ??= message?.generation;
+          listener(message);
+        }),
     };
   }
 
@@ -825,6 +860,7 @@ class CallSession extends Emitter {
     const attempt = this.#attempts.get(endpoint) ?? 0;
     this.#attempts.set(endpoint, attempt + 1);
     this.#relay.failed(endpoint, attempt + 1);
+    if (!attempt) this.emit('link', endpoint);
     if (role === 'answerer' && !blocked) {
       this.#reopen(endpoint, role);
       return;
@@ -837,6 +873,7 @@ class CallSession extends Emitter {
     if (link.retired || this.#links.get(endpoint) !== link) return;
     this.#attempts.set(endpoint, 0);
     this.#relay.connected(endpoint);
+    this.emit('link', endpoint);
     for (const slot of ['camera', 'screen']) {
       const hint = this.#viewHints.get(`${endpoint}\n${slot}`);
       if (hint) this.#sendHint(endpoint, hint);
@@ -914,11 +951,12 @@ class CallSession extends Emitter {
     const run = () => {
       if (this.#heartbeat?.run !== run) return;
       this.#heartbeat = null;
-      if (this.phase !== 'joined') return;
+      const phase = this.phase;
+      if (phase !== 'joined' && phase !== 'prejoin') return;
       const call = this.call;
       const endpoint = this.endpoint;
       guard(() => this.api.call.ping({ call, endpoint }), this);
-      if (RESUMABLE.includes(this.phase)) this.#armHeartbeat();
+      if (this.phase === phase) this.#armHeartbeat();
     };
     const timer = relax(this.#schedule(run, HEARTBEAT_MS));
     this.#heartbeat = { run, timer };

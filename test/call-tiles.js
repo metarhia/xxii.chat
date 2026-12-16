@@ -207,9 +207,8 @@ test(
 
     await run(
       left,
-      `${openMenu(endpoint)}
-    app.callStage.tileMenu.element.querySelector(
-      '[data-action="tile-stats"]').click();`,
+      `${tileFor(endpoint)}
+    tile.querySelector('.connection-bars').click();`,
     );
     await waitFor(
       browser,
@@ -228,6 +227,7 @@ test(
     const overlay = tile.querySelector('.tile-stats');
     const bars = tile.querySelector('.connection-bars');
     return !overlay.classList.contains('hidden') &&
+      bars.getAttribute('aria-pressed') === 'true' &&
       bars.getAttribute('aria-label').includes('of 4');`,
       ),
       true,

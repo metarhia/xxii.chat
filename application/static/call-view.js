@@ -6,6 +6,8 @@ const CALL_MARKUP = `
     aria-label="back">‹</button>
   <span class="chat-title"></span>
   <span class="call-duration" aria-hidden="true"></span>
+  <button type="button" class="link-btn hidden" data-action="copy-link"
+    aria-label="Copy call link">Copy link</button>
   <button type="button" class="call-recording hidden"
     data-action="record-panel" title="Recording options"></button>
   <span class="call-live hidden"></span>
@@ -30,6 +32,7 @@ const register = () => {
   class CallView extends globalThis.HTMLElement {
     #title = null;
     #duration = null;
+    #copy = null;
     #recording = null;
     #live = null;
     #backstage = null;
@@ -58,6 +61,10 @@ const register = () => {
     setDuration(text) {
       if (!this.isConnected || !this.#duration) return;
       this.#duration.textContent = text;
+    }
+
+    setInvite(shown) {
+      this.#copy.classList.toggle('hidden', !shown);
     }
 
     setNote(text) {
@@ -213,6 +220,7 @@ const register = () => {
       this.#title = fragment.querySelector('.chat-title');
       this.#title.textContent = title;
       this.#duration = fragment.querySelector('.call-duration');
+      this.#copy = topbar.querySelector('[data-action="copy-link"]');
       this.#recording = fragment.querySelector('.call-recording');
       this.#live = fragment.querySelector('.call-live');
       this.#backstage = fragment.querySelector('.call-backstage');

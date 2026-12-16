@@ -248,25 +248,6 @@ const selectedRelay = (endpoint) => {
     return true;`;
 };
 
-const mediaFlow = (endpoint) => {
-  const selector = selectorOf(endpoint);
-  const remote = JSON.stringify(endpoint);
-  return `app.render();
-    const remote = ${remote};
-    const session = app.callSession;
-    const receiver = session ? session.receiver(remote, 'mic') : null;
-    const sources = receiver ? receiver.getSynchronizationSources() : [];
-    let level = 0;
-    for (const source of sources) {
-      if (source.audioLevel > level) level = source.audioLevel;
-    }
-    const tile = document.querySelector(${selector});
-    const video = tile ? tile.querySelector('video') : null;
-    const width = video ? video.videoWidth : 0;
-    if (level > 0 && width > 0) return true;
-    throw new Error('level ' + level + ' width ' + width);`;
-};
-
 const countFrames = (endpoint) => {
   const selector = selectorOf(endpoint);
   return `if (document.hidden) throw new Error('hidden');
@@ -294,8 +275,7 @@ const linked = (count) => `const session = app.callSession;
 
 const expectFlow = async (browser, session, endpoint) => {
   await waitFor(browser, session, selectedRelay(endpoint), 30000);
-  await front(browser, session);
-  await waitFor(browser, session, mediaFlow(endpoint), 20000);
+  await harness.waitFront(browser, session, harness.mediaFlow(endpoint), 20000);
   await front(browser, session);
   const frames = await harness.run(browser, session, countFrames(endpoint));
   assert.equal(frames >= 10, true);
