@@ -207,20 +207,11 @@ const VIDEO = `const button = document.querySelector(
   button.click();
   return true;`;
 
-const JOIN = `if (app.callSession?.phase === 'joined') return true;
-  const button = document.querySelector(
+const JOIN = `const button = document.querySelector(
   '#prejoin [data-action="join"]');
   if (!button || button.disabled) return false;
   button.click();
   return true;`;
-
-const PREJOIN = `const session = app.callSession;
-  if (session && session.phase === 'joined') return true;
-  return Boolean(document.querySelector('#prejoin [data-action="join"]'));`;
-
-const linked = (count) => `const session = app.callSession;
-  if (!session || session.phase !== 'joined') return false;
-  return session.linkCount === ${count};`;
 
 const hiddenIs = (value) => `return document.hidden === ${value};`;
 
@@ -279,7 +270,7 @@ test(
 );
 
 test(
-  'video accept connects and clears the other tab',
+  'video accept exchanges audio and video and clears the other tab',
   { timeout: 180000 },
   async (t) => {
     const room = await prepare(t);
@@ -289,12 +280,22 @@ test(
     await waitFront(browser, backTab.sessionId, toastOf());
     await front(browser, frontTab.sessionId);
     await run(frontTab.sessionId, VIDEO);
-    await waitFor(browser, frontTab.sessionId, PREJOIN);
-    await waitFor(browser, frontTab.sessionId, JOIN);
-    await waitFor(browser, caller.sessionId, JOIN);
-    await waitFor(browser, caller.sessionId, linked(1), 20000);
-    await waitFor(browser, frontTab.sessionId, linked(1), 20000);
+    await waitFor(browser, frontTab.sessionId, harness.JOINED);
     await waitFront(browser, backTab.sessionId, GONE);
+    const preview = `return app.callStage.people.length === 2 &&
+      app.callSession.phase === 'prejoin' && app.callSession.linkCount === 0;`;
+    await waitFront(browser, caller.sessionId, preview);
+    await waitFor(browser, caller.sessionId, JOIN);
+    const endpoint = 'return app.callSession.endpoint;';
+    const from = await run(caller.sessionId, endpoint);
+    const to = await run(frontTab.sessionId, endpoint);
+    await waitFront(browser, caller.sessionId, harness.mediaFlow(to), 20000);
+    await waitFront(
+      browser,
+      frontTab.sessionId,
+      harness.mediaFlow(from),
+      20000,
+    );
   },
 );
 
@@ -434,6 +435,7 @@ test(
     const entries = [
       'topbar',
       'join-call',
+      'join-video',
       'call-back',
       'audio',
       'video',

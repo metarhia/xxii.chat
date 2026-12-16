@@ -152,9 +152,10 @@ const registerTile = () => {
       menu.setAttribute('aria-label', 'Participant options');
       menu.setAttribute('aria-haspopup', 'true');
       menu.setAttribute('aria-expanded', 'false');
-      const bars = document.createElement('span');
+      const bars = document.createElement('button');
       bars.className = 'connection-bars';
-      bars.setAttribute('role', 'img');
+      bars.type = 'button';
+      bars.dataset.action = 'tile-stats';
       const stats = document.createElement('pre');
       stats.className = 'tile-stats hidden';
       this.#bars = bars;
@@ -202,8 +203,9 @@ const registerTile = () => {
       const label = count
         ? `Connection quality ${count} of 4`
         : 'Connection quality unavailable';
-      this.#bars.setAttribute('aria-label', label);
-      this.#bars.title = label;
+      this.#bars.setAttribute('aria-pressed', String(shown));
+      this.#bars.setAttribute('aria-label', `${label} · Toggle stats`);
+      this.#bars.title = `${label} · Toggle stats`;
     }
 
     showReaction(text) {

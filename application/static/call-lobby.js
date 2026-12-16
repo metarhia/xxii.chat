@@ -2,7 +2,7 @@ import { createButton } from './record-panel.js';
 import { createSideBar, createSideBody } from './call-side.js';
 
 const TAG = 'xxii-call-lobby';
-const LOBBY = 'waiting for an admin to let you in';
+const LOBBY = 'Request sent · waiting for an admin to let you in';
 
 const register = () => {
   const registry = globalThis.customElements;
@@ -23,9 +23,10 @@ const register = () => {
       if (this.#ready) return;
       const doc = this.ownerDocument;
       const text = doc.createElement('p');
+      text.setAttribute('role', 'status');
       text.textContent = LOBBY;
       const body = createSideBody(text);
-      const footer = createSideBar(createButton('cancel', 'cancel'));
+      const footer = createSideBar(createButton('cancel', 'Cancel request'));
       this.append(body, footer);
       this.#ready = true;
     }

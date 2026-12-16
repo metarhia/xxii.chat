@@ -324,10 +324,11 @@ test(
         await second.run(
           `document.querySelector(${JSON.stringify(answer)}).click();`,
         );
-        await second.wait(`return Boolean(document.querySelector(
-        '#prejoin [data-action="join"]'));`);
-        await second.run(JOIN);
         await second.wait(JOINED);
+        assert.equal(
+          await second.run('return app.callStage.media.cameraOn;'),
+          false,
+        );
         const guest = await second.run('return app.callSession.endpoint;');
         await first.wait(hears(host.id, guest));
         await second.wait(hears(host.id, host.endpoint));

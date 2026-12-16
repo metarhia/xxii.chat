@@ -54,6 +54,21 @@ const JOINED = `const phase = app.callSession ? app.callSession.phase : '';
   if (phase !== 'joined') throw new Error(phase);
   return true;`;
 
+const mediaFlow = (endpoint) => `const remote = ${JSON.stringify(endpoint)};
+  const session = app.callSession;
+  if (session?.phase !== 'joined' || session.linkCount !== 1) return false;
+  const mic = session.receiver(remote, 'mic');
+  const sources = mic?.getSynchronizationSources() ?? [];
+  const sound = sources.some(({ audioLevel }) => audioLevel > 0);
+  const audio = app.callStage.audios.get(remote);
+  const playing = audio && !audio.paused && !audio.muted && audio.volume > 0;
+  const tile = '#call-view [data-endpoint="' + remote + '"]';
+  const video = document.querySelector(tile + ' video');
+  const width = video?.videoWidth ?? 0;
+  if (sound && playing && width && !video.paused) return true;
+  throw new Error('sound ' + sound + ' playing ' + playing +
+    ' width ' + width);`;
+
 class BrowserProtocol {
   #socket = null;
   #id = 0;
@@ -1152,6 +1167,7 @@ module.exports = {
   READY_SW,
   JOIN,
   JOINED,
+  mediaFlow,
   CAPTURED,
   tileFor,
   audioLevel,

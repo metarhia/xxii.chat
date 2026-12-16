@@ -1143,6 +1143,7 @@ xxii-settings-nav {
 
 .call-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   align-self: flex-start;
   gap: 8px;
@@ -1155,7 +1156,6 @@ xxii-settings-nav {
 }
 
 .call-card .link-btn {
-  margin-right: -6px;
   border-radius: 10px;
 }
 
@@ -3824,21 +3824,38 @@ xxii-chat-composer {
   bottom: calc(64px + var(--safe-bottom));
 }
 
-.incoming {
+.incoming,
+#knock-toasts {
   position: fixed;
   top: calc(52px + var(--safe-top));
   right: 16px;
   z-index: 36;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 240px;
-  padding: 10px 12px;
-  border-left: 3px solid var(--text);
-  border-radius: 0 4px 4px 0;
+  width: min(340px, 100vw - 32px);
+}
+
+.incoming,
+.knock {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
   background: var(--raised);
   box-shadow: var(--shadow);
   color: var(--light);
+  overflow-wrap: anywhere;
+}
+
+#knock-toasts {
+  display: grid;
+  gap: 8px;
+  max-height: 60dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.incoming-text,
+.knock p {
+  font-weight: bold;
 }
 
 .incoming-note {
@@ -3846,9 +3863,79 @@ xxii-chat-composer {
   font-size: 12px;
 }
 
-.incoming-actions {
+.incoming-actions,
+.knock-actions {
   display: flex;
+  gap: 8px;
+}
+
+:is(.incoming-actions, .knock-actions) .link-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
   gap: 6px;
+  min-height: 44px;
+  border-radius: 10px;
+  padding: 0 6px;
+}
+
+.incoming-actions svg {
+  width: 16px;
+  height: 16px;
+}
+
+.incoming-actions [data-action='decline'],
+.knock-actions [data-action='deny'] {
+  background: color-mix(in srgb, var(--offline) 16%, var(--panel));
+}
+
+.incoming-actions :is([data-action='video'], [data-action='audio']),
+.knock-actions [data-action='admit'],
+#prejoin [data-action='join'] {
+  background: var(--text);
+  color: var(--bg);
+}
+
+@media (max-width: 600px) {
+  .actions #call-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .incoming,
+  #knock-toasts {
+    right: 12px;
+    width: calc(100vw - 24px);
+  }
+
+  .incoming {
+    top: auto;
+    bottom: calc(12px + var(--safe-bottom));
+  }
+
+  .incoming-actions {
+    flex-wrap: wrap;
+  }
+
+  .incoming-actions [data-action='decline'],
+  .call-card > span {
+    flex-basis: 100%;
+  }
+
+  .call-card {
+    padding: 10px;
+  }
+
+  .call-card .link-btn,
+  :is(#prejoin, #lobby) .side-bar .link-btn {
+    flex: 1;
+  }
+
+  :is(.call-card, .incoming-actions, .knock-actions, .lobby-row) .link-btn,
+  :is(#prejoin, #lobby) .side-bar .link-btn {
+    min-height: 48px;
+  }
 }
 
 @media (hover: none) {
@@ -4071,6 +4158,17 @@ xxii-chat-composer {
   object-fit: cover;
 }
 
+.preview-label {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--scrim);
+  color: #fff;
+  font-size: 12px;
+}
+
 .prejoin-side {
   display: flex;
   flex: 1;
@@ -4154,6 +4252,8 @@ xxii-chat-composer {
 .lobby .side-body {
   gap: 16px;
   padding: 16px;
+  justify-content: center;
+  text-align: center;
 }
 
 #call-view {
@@ -4439,8 +4539,7 @@ xxii-chat-composer {
 }
 
 .call-lobby,
-.lobby-row,
-.knock-actions {
+.lobby-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -4493,24 +4592,6 @@ xxii-chat-composer {
   display: none;
 }
 
-#knock-toasts {
-  position: fixed;
-  top: calc(52px + var(--safe-top));
-  right: 16px;
-  z-index: 36;
-  display: grid;
-  gap: 8px;
-}
-
-.knock {
-  display: grid;
-  gap: 8px;
-  max-width: 280px;
-  padding: 10px 12px;
-  background: var(--raised);
-  box-shadow: var(--shadow);
-}
-
 .call-topbar {
   display: flex;
   align-items: center;
@@ -4518,6 +4599,12 @@ xxii-chat-composer {
   min-height: 44px;
   padding: calc(6px + var(--safe-top)) 12px 6px;
   background: var(--surface);
+}
+
+.call-topbar [data-action='copy-link'] {
+  min-height: 40px;
+  margin-inline-start: auto;
+  color: var(--text);
 }
 
 xxii-stream-destinations {
@@ -4706,11 +4793,14 @@ xxii-stream-destinations {
 
 .connection-bars {
   position: absolute;
-  bottom: 8px;
-  right: 8px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--button);
+  bottom: 0;
+  right: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--scrim);
+  color: #fff;
   font-size: 12px;
 }
 
@@ -4755,6 +4845,10 @@ xxii-stream-destinations {
   background: var(--panel);
   color: var(--light);
   text-overflow: ellipsis;
+}
+
+.call-tile:not(.local) .call-name {
+  max-width: calc(100% - 64px);
 }
 
 .link-btn.off {
