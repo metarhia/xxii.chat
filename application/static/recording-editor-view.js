@@ -286,7 +286,7 @@ const markup = `
               <div class="recording-edit-parameters">
                 <label class="recording-edit-speed">
                   <span>
-                    Speed <output data-edit="speed-value">1×</output>
+                    Output speed <output data-edit="speed-value">1×</output>
                   </span>
                   <input
                     type="range"
@@ -296,7 +296,7 @@ const markup = `
                     value="1"
                     data-edit="speed"
                     data-option="speed"
-                    aria-label="Playback speed"
+                    aria-label="Output speed"
                   />
                 </label>
                 <label>
@@ -353,8 +353,14 @@ const markup = `
         </div>
         <section class="recording-edit-timeline" aria-label="Timeline">
           <div class="recording-timeline-toolbar">
-            <button class="link-btn" type="button" data-edit="new-cut">
-              new cut
+            <button
+              class="link-btn"
+              type="button"
+              data-edit="new-cut"
+              aria-label="New cut"
+              title="New cut"
+            >
+              <span>new cut</span>
             </button>
             <button
               class="link-btn recording-edit-icon"
@@ -370,6 +376,18 @@ const markup = `
               aria-label="Redo"
               title="Redo"
             ></button>
+            <label class="recording-preview-speed" title="Preview speed">
+              <span>Preview</span>
+              <select data-edit="preview-speed" aria-label="Preview speed">
+                <option value="0.5">0.5×</option>
+                <option value="0.75">0.75×</option>
+                <option value="1" selected>1×</option>
+                <option value="1.25">1.25×</option>
+                <option value="1.5">1.5×</option>
+                <option value="1.75">1.75×</option>
+                <option value="2">2×</option>
+              </select>
+            </label>
             <div
               class="recording-timeline-zoom"
               role="group"
@@ -458,8 +476,8 @@ const markup = `
             class="muted recording-timeline-hint"
             data-edit="timeline-hint"
           >
-            Drag a range to cut, including from either end to trim.
-            Select a point on the ruler to seek.
+            Drag to mark ranges. Save skips them. Save spans exports each
+            one separately. Tap the ruler to seek.
           </p>
         </section>
         <p data-edit="validation" role="status" hidden></p>

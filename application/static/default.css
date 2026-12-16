@@ -2659,6 +2659,7 @@ xxii-chat-composer {
 }
 
 .recording-timeline-toolbar,
+.recording-preview-speed,
 .recording-timeline-zoom {
   display: flex;
   flex-wrap: wrap;
@@ -2666,13 +2667,61 @@ xxii-chat-composer {
   gap: 6px;
 }
 
-.recording-timeline-zoom {
+.recording-preview-speed {
   margin-inline-start: auto;
+  margin-inline-end: 8px;
+  font-size: 12px;
+}
+
+.recording-editor .recording-preview-speed select {
+  height: 26px;
+  padding-block: 2px;
+  font-variant-numeric: tabular-nums;
 }
 
 .recording-timeline-zoom output {
   min-width: 4ch;
   text-align: center;
+}
+
+@media (max-width: 460px), (max-height: 540px) and (max-width: 920px) {
+  .recording-timeline-toolbar,
+  .recording-timeline-zoom {
+    gap: 3px;
+  }
+
+  .recording-preview-speed {
+    margin-inline-end: 0;
+    gap: 3px;
+  }
+
+  .recording-preview-speed span {
+    display: none;
+  }
+
+  .recording-preview-speed::before {
+    content: '▶';
+  }
+
+  .recording-editor .recording-preview-speed select:not([multiple], [size]) {
+    padding-inline: 4px 18px;
+    background-position: right 5px center;
+  }
+}
+
+@media (max-width: 380px), (max-height: 540px) and (max-width: 760px) {
+  .recording-timeline-toolbar [data-edit='new-cut'] span {
+    display: none;
+  }
+
+  .recording-timeline-toolbar [data-edit='new-cut']::before {
+    content: '✂';
+    font-size: 14px;
+  }
+
+  .recording-timeline-zoom output {
+    font-size: 11px;
+  }
 }
 
 .recording-timeline-viewport {
@@ -2744,9 +2793,9 @@ xxii-chat-composer {
   min-width: 2px;
   padding: 0;
   overflow: hidden;
-  border-block: 2px solid var(--offline);
+  border-block: 2px solid #60a5fa;
   border-radius: 3px;
-  background: color-mix(in srgb, #b91c1c 85%, transparent);
+  background: color-mix(in srgb, #1e40af 80%, transparent);
   color: #fff;
   cursor: pointer;
   text-align: center;
@@ -2758,7 +2807,7 @@ xxii-chat-composer {
 .recording-edit-cut-range[aria-pressed='true'],
 .recording-edit-cut-range.pending {
   z-index: 1;
-  background: color-mix(in srgb, #dc2626 88%, transparent);
+  background: color-mix(in srgb, #2563eb 92%, transparent);
   font-weight: 600;
 }
 
@@ -2811,7 +2860,7 @@ xxii-chat-composer {
   transform: translate(-50%, -50%);
   border: 2px solid #fff;
   border-radius: 3px;
-  background: #dc2626;
+  background: #2563eb;
   cursor: ew-resize;
   touch-action: none;
 }
