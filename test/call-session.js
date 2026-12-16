@@ -382,6 +382,25 @@ test('pagehide can be managed by the application', async () => {
   }
 });
 
+test('a finished session releases the call events', async () => {
+  const { CallSession } = await load();
+  const finish = [
+    (session) => session.leave(),
+    (session) => session.receive('ended', { call: 'room' }),
+  ];
+  for (const close of finish) {
+    const api = createApi();
+    const listeners = new Set();
+    api.call.on = (name, listener) => listeners.add(listener);
+    api.call.off = (name, listener) => listeners.delete(listener);
+    const options = { api, endpoint: 'ada', call: 'room', ice };
+    const session = new CallSession(options);
+    assert.ok(listeners.size > 0);
+    await close(session);
+    assert.equal(listeners.size, 0);
+  }
+});
+
 test('ended closes links and returns to idle', async (t) => {
   const { CallSession } = await load();
   const order = [];
