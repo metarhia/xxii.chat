@@ -307,6 +307,7 @@ class CallSession extends Emitter {
   #plans = new Map();
   #heartbeat = null;
   #onPageHide = null;
+  #bound = [];
   #viewHints = new Map();
   #demands = new Map();
   #audioOnly = new Set();
@@ -379,6 +380,10 @@ class CallSession extends Emitter {
     }
   }
 
+  close() {
+    this.#shutdown();
+  }
+
   async leave() {
     this.#joinAttempt = null;
     this.#setPhase('leaving');
@@ -389,6 +394,7 @@ class CallSession extends Emitter {
     try {
       await this.api.call.leave({ call, endpoint });
     } finally {
+      this.#unbind();
       this.#closeLinks();
       this.#setPhase('idle');
     }
@@ -609,7 +615,15 @@ class CallSession extends Emitter {
   #bind() {
     const call = this.api?.call;
     if (typeof call?.on !== 'function') return;
-    for (const name of EVENTS) call.on(name, onEvent(this, name));
+    for (const name of EVENTS) {
+      const listener = onEvent(this, name);
+      call.on(name, listener);
+      this.#bound.push(() => call.off?.(name, listener));
+    }
+  }
+
+  #unbind() {
+    for (const release of this.#bound.splice(0)) release();
   }
 
   #listenPage() {
@@ -902,6 +916,7 @@ class CallSession extends Emitter {
   }
 
   #shutdown() {
+    this.#unbind();
     this.#joinAttempt = null;
     this.#clearPlans();
     this.#relay.close();
