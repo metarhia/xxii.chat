@@ -27,7 +27,6 @@ const ENTITIES = new Set(HOSTED_ENTITIES);
 const AUTHOR_SCOPE = 'local:author';
 const MAX_TARGETS = 128;
 const MAX_PAGE = 100;
-const QUERY_PAGE = 128;
 const MAX_QUERY_PAGES = 80;
 const MAX_PENDING = 128;
 const VALIDATION_STAMP = { time: 0, replica: 'hosted-validation' };
@@ -206,45 +205,27 @@ const createHostedRecords = (options) => {
     } else if (scopes.size === 1) {
       [scope] = scopes;
     }
-    const request = { entity, scope, sort: 'externalId' };
-    const size = Math.min(QUERY_PAGE, limit + 1);
+    const request = { entity, scope, sort: 'externalId', limit: limit + 1 };
     let cursor = after ?? '';
     for (let page = 0; page < MAX_QUERY_PAGES; page++) {
       signal?.throwIfAborted();
-      const result = await storage.query({
-        ...request,
-        where: { externalId: { gt: cursor } },
-        limit: size + 1,
-      });
-      const complete = result.items.length <= size;
+      const where = { externalId: { gt: cursor } };
+      const result = await storage.query({ ...request, where });
       if (result.truncated) fail('hosting/query-incomplete');
-      const rows = result.items.map(productRecord);
-      if (!complete) {
-        const next = rows.pop().id;
-        cursor = rows.at(-1).id;
-        if (cursor === next) {
-          const boundary = await storage.query({
-            ...request,
-            where: { externalId: cursor },
-            limit: QUERY_PAGE,
-          });
-          if (boundary.truncated || boundary.total > QUERY_PAGE) {
-            fail('hosting/query-incomplete');
-          }
-          while (rows.at(-1)?.id === cursor) rows.pop();
-          rows.push(...boundary.items.map(productRecord));
-        }
-      }
-      for (const row of rows) {
+      const rows = result.items;
+      for (const item of rows) {
+        const row = productRecord(item);
         const allowed = await canView(row, userId, scopes);
         if (!allowed) continue;
-        items.push(projection(row));
-        if (items.length > limit) {
-          items.pop();
+        if (items.length === limit) {
           return { items, next: items.at(-1).id };
         }
+        items.push(projection(row));
       }
-      if (complete) return { items, next: null };
+      if (rows.length < request.limit || rows.length === result.total) {
+        return { items, next: null };
+      }
+      cursor = rows.at(-1).data.externalId;
     }
     return fail('hosting/query-incomplete');
   };

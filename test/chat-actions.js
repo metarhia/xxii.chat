@@ -454,6 +454,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       return ${rowOf('my edited line')}
         ?.querySelector('.note').textContent === 'edited';`,
       );
+      assert.equal(await idOf(bob, 'my edited line'), id);
       await run(
         ada,
         `chatComposer.input.value = ''; app.saveDraft(); return 1;`,
@@ -564,6 +565,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       await run(ada, `app.selectChat(${JSON.stringify(general)}); return 1;`);
       await shown(ada, 'a line from bob');
       const original = await idOf(ada, 'a line from bob');
+      assert.equal(original, await idOf(bob, 'a line from bob'));
       await tool(ada, 'a line from bob', 'forward');
       const picker = await run(
         ada,
@@ -588,14 +590,15 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         `return [...app.replica.keys('message')].some((id) =>
         app.replica.get(id)?.chat === '${dev}');`,
       );
-      const copy = await run(
+      const [id, ...copy] = await run(
         ada,
-        `const records = [...app.replica.keys('message')]
-        .map((id) => app.replica.get(id));
-      const copy = records.find((record) => record.chat === '${dev}');
-      return [app.switcher.isOpen, app.chat, copy?.content, copy?.forwarded,
-        copy?.origin, copy?.author === app.userId, copy?.nick];`,
+        `const id = [...app.replica.keys('message')].find((id) =>
+        app.replica.get(id).chat === '${dev}');
+      const copy = app.replica.get(id);
+      return [id, app.switcher.isOpen, app.chat, copy.content, copy.forwarded,
+        copy.origin, copy.author === app.userId, copy.nick];`,
       );
+      assert.notEqual(id, original);
       assert.deepEqual(copy, [
         false,
         general,

@@ -7,13 +7,13 @@ Full text: [reference/metautil/README.md](reference/metautil/README.md), types:
 
 ## What XXII.chat uses in the browser
 
-| Function       | Use                                |
-| -------------- | ---------------------------------- |
-| `Emitter`      | Events of the mesh, calls, stores  |
-| `delay`        | Wait with an `AbortSignal`         |
-| `generateUUID` | Ids of messages, calls, recordings |
-| `isHashObject` | Is the value a plain object        |
-| `jsonParse`    | Parse or `null`, without a throw   |
+| Function       | Use                                                    |
+| -------------- | ------------------------------------------------------ |
+| `Emitter`      | Events of the mesh, calls, stores                      |
+| `delay`        | Wait with an `AbortSignal`                             |
+| `generateUUID` | IDs of channels, messages, posts, files and recordings |
+| `isHashObject` | Is the value a plain object                            |
+| `jsonParse`    | Parse or `null`, without a throw                       |
 
 The bundle is `application/static/metautil.js`, generated. On the server the
 whole library is `metarhia.metautil`.

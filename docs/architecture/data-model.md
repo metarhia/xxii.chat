@@ -6,11 +6,14 @@ Metaschema syntax, but storage does not read it.
 
 ## Identity of a record
 
-`id = compoundId(entity, scope, externalId)`: the canonical JSON array text
-of the three parts, at most 1 024 bytes. The same entity, scope and external
-id always give the same record on every replica, which makes creation
-idempotent. Hosted entities and the two preference entities also keep
-`externalId` as an indexed field.
+Application objects have [globally unique IDs](../../specs/adr/003-records.md).
+For hosted messages the tab uses this ID directly. The worker checks the
+current scope and access rights on every page.
+
+The storage key `compoundId(entity, scope, externalId)` is the canonical
+JSON array text of the three parts, at most 1 024 bytes. All replicas
+derive the same key for the same record. Hosted entities and the two
+preference entities also keep `externalId` as an indexed field.
 
 ## Scopes
 

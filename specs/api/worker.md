@@ -25,8 +25,13 @@ Metacom unit: `session-client.js` sends `xxii:session` messages to
 | `reservations` | `hold`, `others`, `renew`, `release`                                                                                                 | "Being edited by" marks                                                                     | `reservation-service.js` |
 | `authorship`   | `sign`, `verify`                                                                                                                     | Proof that a public record was written by a device                                          | `authorship-service.js`  |
 
-`chat/query` takes an entity, a filter, a limit and an opaque `cursor`. A page
-may be shorter than the limit; `cursor: null` is the end.
+`chat/query` takes `entity`, an optional `after` and a `limit` from 1 to 100
+(default 64). Each call checks current scope and permissions and returns
+`{ items, next }` in ascending external ID order. When more visible records
+exist, `next` is the last returned ID. Pass it unchanged as `after` to read
+strictly greater IDs. A null `next` ends the walk. This relies on
+[global ID uniqueness](../adr/003-records.md). A truncated storage scan
+fails with `hosting/query-incomplete`.
 
 ## File and media units
 
