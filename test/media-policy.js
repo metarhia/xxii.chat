@@ -263,6 +263,29 @@ test('sender policy applies per link, pauses hidden and restores', async () => {
   policy.stop();
 });
 
+test('unchanged limits are not applied again, failed ones are', async () => {
+  const { LinkMediaPolicy } = await load();
+  const link = fakeLink();
+  const camera = link.sender('camera');
+  const apply = camera.setParameters;
+  let calls = 0;
+  camera.setParameters = async function (parameters) {
+    calls++;
+    if (calls === 1) throw new Error('busy');
+    return apply.call(this, parameters);
+  };
+  const policy = new LinkMediaPolicy(link);
+  await policy.refresh();
+  await policy.refresh();
+  assert.equal(calls, 2);
+  await policy.refresh();
+  assert.equal(calls, 2);
+  policy.participants = 4;
+  await policy.refresh();
+  assert.equal(calls, 3);
+  policy.stop();
+});
+
 test('audio-only keeps audio and screen, disabling both cameras', async () => {
   const { LinkMediaPolicy } = await load();
   const link = fakeLink();
