@@ -171,6 +171,17 @@ class RecordingTimeline {
     }
   }
 
+  revealCut({ start, end }) {
+    if (this.zoom === 1) return;
+    const { viewport, track } = this.nodes;
+    const view = viewport.getBoundingClientRect();
+    const { left, width } = track.getBoundingClientRect();
+    const scale = width / this.duration;
+    const x = left + start * scale;
+    if (x < view.right && left + end * scale > view.left) return;
+    viewport.scrollLeft += x - view.left - 16;
+  }
+
   setZoom(value, x = null) {
     const { viewport, strip } = this.nodes;
     const zoom = Math.max(1, Math.min(MAX_ZOOM, value));

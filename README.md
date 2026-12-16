@@ -500,15 +500,21 @@ a card opens the actions menu. Rename edits the title in place. In browsers
 with a save-file picker, **Save as** copies to a file you choose and shows
 progress. **Download** also copies the recording out of browser storage.
 
-Open the **Edit** icon beside **Play** for the full-screen editor. Drag a
-range on the waveform timeline or use **New cut** at the playhead to mark
-it for removal. Start or end a cut at the edge of the recording to trim it.
-Select a red range to drag its handles or edit its start and end times
-directly in the vertically scrolling **Trim & cut** list. Changes to the
-times save when you leave the field. Use **×** on the row to remove a cut.
-**Play** skips the marked ranges. Drag the ruler to seek. Use **+**, **−**,
-and **Fit timeline** to change zoom, and scroll horizontally to reach later
-sections. Cut times accept millisecond input. Use **Clips** to append
+Open the **Edit** icon beside **Play** for the full-screen editor. Drag on
+the waveform or use **New cut** at the playhead to mark a blue range.
+**Save spans** saves the marked ranges as separate videos in time order.
+**Play** and **Save** skip them. A range at either edge trims the recording.
+
+Select a range on the waveform or in **Trim & cut** to edit its handles
+or times. The playhead stays in place. The waveform scrolls to the start
+only when the whole range is out of view. Times accept milliseconds and
+apply when you leave the field. Ranges stay sorted by start time. Touching
+or overlapping ranges merge. Use **Undo** to separate them again or **×**
+to remove a range.
+
+Drag the ruler to seek. Use **+**, **−** and **Fit timeline** to change
+zoom. **Preview speed** beside the zoom controls changes playback from
+0.5× to 2× without affecting the saved video. Use **Clips** to append
 recordings or import video files into browser storage, then change their order.
 **Cut silent pauses** marks
 quiet ranges for removal with a little sound padding and supports undo.
@@ -521,8 +527,8 @@ audio only. A cut on one MP4, MOV, or WebM clip defaults to lossless copying
 when the output settings are unchanged. The editor keeps complete groups of
 pictures and asks before saving if a cut has to move to a keyframe.
 For exact cut times, select **Frame-accurate · re-encode** in **Output**.
-**Save edited copy** creates a separate file in the browser library. **Save as** also saves it to a file or downloads it. Keep the tab
-visible during frame-accurate encoding.
+**Save** creates a separate file in the browser library. **Download** saves
+the result to a file. Keep the tab visible during frame-accurate encoding.
 
 The editor decodes MP4/AAC and WebM/Opus audio in a worker and draws the
 waveform as analysis progresses. Silent cuts reuse the waveform analysis.

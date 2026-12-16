@@ -4,6 +4,10 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const harness = require('./harness.js');
 const {
+  timeFromInput,
+  timeInputOf,
+} = require('../application/static/recording-edit-logic.js');
+const {
   openTab,
   fixture,
   loadRecording,
@@ -119,6 +123,7 @@ const cutField = (name) => {
 const time = (tab, name, value) => input(tab, cutField(name), value, 'change');
 
 const cut = async (tab, start, end) => {
+  await input(tab, control('scrub'), timeFromInput(start), 'input');
   await clickEdit(tab, 'new-cut');
   await tab.run(`
     const start = document.querySelector(${q(cutField('start'))});
@@ -504,6 +509,56 @@ test(
       },
     );
     await t.test(
+      'selecting spans reveals only fully hidden ranges and never seeks',
+      async () => {
+        const result = await tab.run(`
+        const editor = app.recordings.editor;
+        const { viewport, scrub } = editor.nodes;
+        const view = editor.timelineView;
+        editor.seek(750);
+        editor.newCut({ start: 2500, end: 3000 });
+        editor.newCut({ start: 100, end: 500 });
+        const selected = editor.cutIndex;
+        view.setZoom(8);
+        const left = viewport.getBoundingClientRect().left;
+        viewport.scrollLeft += view.screenPoint(300) - left;
+        const before = viewport.scrollLeft;
+        const [first, second] = editor.cutRows;
+        first.select.click();
+        const partial = viewport.scrollLeft;
+        first.marker.click();
+        const marker = viewport.scrollLeft;
+        second.select.click();
+        const x = view.screenPoint(2500) - left;
+        return {
+          selected, partial: partial === before, marker: marker === before,
+          revealed: x >= 0 && x < viewport.clientWidth,
+          time: editor.time, scrub: Number(scrub.value),
+          active: editor.cutIndex,
+        };
+      `);
+        assert.deepEqual(result, {
+          selected: 0,
+          partial: true,
+          marker: true,
+          revealed: true,
+          time: 750,
+          scrub: 750,
+          active: 1,
+        });
+        await clickEdit(tab, 'zoom-fit');
+        await time(tab, 'start', '00:00:00.500');
+        assert.deepEqual(
+          await tab.run(`
+        const { draft, cutIndex, cutRows } = app.recordings.editor;
+        return [draft.cuts, cutIndex, cutRows.length];
+      `),
+          [[{ start: 100, end: 3000 }], 0, 1],
+        );
+        for (let i = 0; i < 3; i++) await clickEdit(tab, 'undo');
+      },
+    );
+    await t.test(
       'inline times autosave on selection change and × removes a cut',
       async () => {
         await cut(tab, '00:00:01.000', '00:00:01.500');
@@ -511,6 +566,17 @@ test(
         await click(tab, `${control('cuts')} li:first-child button`);
         await time(tab, 'start', 'invalid');
         await waitStatus(tab, 'start before end');
+        assert.deepEqual(
+          await tab.run(`
+            const editor = app.recordings.editor;
+            editor.newCut({ start: 100, end: 200 });
+            const [added, invalid] = editor.cutRows;
+            const fields = [added.start.value, invalid.start.value];
+            added.remove.click();
+            return fields;
+          `),
+          ['00:00:00.100', 'invalid'],
+        );
         assert.equal(
           await tab.run(`return document.querySelector(${q(cutField('start'))})
             .getAttribute('aria-invalid');`),
@@ -590,8 +656,11 @@ test(
         );
         const cutCount = 32;
         await tab.run(`
-          const add = document.querySelector(${q(control('new-cut'))});
-          for (let i = 2; i < ${cutCount}; i++) add.click();
+          const editor = app.recordings.editor;
+          for (let i = 2; i < ${cutCount}; i++) {
+            const start = 2600 + i * 40;
+            editor.newCut({ start, end: start + 20 });
+          }
         `);
         assert.deepEqual(
           await tab.run(`
@@ -654,8 +723,6 @@ test(
         const duration = await tab.run(
           'return app.recordings.editor.duration;',
         );
-        const { timeInputOf } =
-          await import('../application/static/recording-edit-logic.js');
         await cut(tab, '00:00:00.000', '00:00:00.300');
         await cut(tab, '00:00:04.020', timeInputOf(duration));
         await cut(tab, '00:00:01.110', '00:00:01.910');
@@ -670,7 +737,7 @@ test(
         );
         await clickEdit(tab, 'redo');
         await clickEdit(tab, 'redo');
-        await click(tab, `${control('cuts')} li:nth-child(4) button`);
+        await click(tab, `${control('cuts')} li:nth-child(3) button`);
         await time(tab, 'end', '00:00:03.410');
         await tab.run(`
           const { video } = app.recordings.editor;
@@ -892,8 +959,12 @@ test(
           `),
           true,
         );
-        await cut(tab, '00:00:00.100', '00:00:00.600');
-        await cut(tab, '00:00:00.900', '00:00:01.700');
+        await tab.run(`
+          const editor = app.recordings.editor;
+          editor.newCut({ start: 900, end: 1700 });
+          editor.newCut({ start: 100, end: 400 });
+          editor.newCut({ start: 300, end: 600 });
+        `);
         await input(tab, control('copy-title'), 'Excerpt', 'input');
         await tab.run(`
           window.spanDownloads = 0;
