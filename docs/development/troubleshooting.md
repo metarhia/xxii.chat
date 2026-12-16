@@ -27,12 +27,29 @@
 
 ## Calls
 
-| Symptom                                       | Reason                    | Do                                                                          |
-| --------------------------------------------- | ------------------------- | --------------------------------------------------------------------------- |
-| Connects on one network, not between networks | No TURN                   | `XXII_TURN_SECRET`, `XXII_TURN_PUBLIC_ADDRESS`, UDP 3478 and 49160 to 49359 |
-| Camera or microphone is missing               | Permission, or not HTTPS  | Browser site settings                                                       |
-| "Call is full"                                | 8 people                  | `config/call.js`; more people load every participant                        |
-| WHIP fails with "The address is not allowed"  | A private or HTTP address | Only for tests: `XXII_STREAM_ALLOW_*`                                       |
+| Symptom                                      | Reason                    | Do                                                                       |
+| -------------------------------------------- | ------------------------- | ------------------------------------------------------------------------ |
+| Only works on one network                    | TURN unavailable          | Check the [listener, relay ports and NAT](../operations/README.md#https) |
+| Camera or microphone is missing              | Permission, or not HTTPS  | Browser site settings                                                    |
+| "Call is full"                               | 8 people                  | `config/call.js`; more people load every participant                     |
+| WHIP fails with "The address is not allowed" | A private or HTTP address | Only for tests: `XXII_STREAM_ALLOW_*`                                    |
+
+If the camera preview is still open, press **Join**. If both people already
+see participant tiles, tap the connection bars on the other person's tile
+on each device. The roster can arrive before audio and video.
+
+- If ICE stays at `new` or `checking`, inspect the ICE settings and listener.
+  With `No TURN server · relay only` the browser has no server to relay
+  through. Check the TURN configuration. `TURN configured` alone does not
+  establish that the device can reach it.
+- Once the connection opens, check the selected candidate pair and compare
+  outgoing audio and video rates on one device with incoming rates on the
+  other. If audio arrives but is silent, check **Enable sound**, participant
+  volume and the playback device.
+
+To test TURN, temporarily enable **Settings → Network → Force relay** on both
+devices before a new call. Check for `relay / relay` and restore the previous
+settings afterwards.
 
 ## Development
 

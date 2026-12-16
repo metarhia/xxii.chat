@@ -2,8 +2,28 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 
 const load = () => import('../application/static/ice.js');
+
+test('ICE can bind separately from the API behind a proxy', () => {
+  const env = { XXII_BIND_HOST: '127.0.0.1', XXII_TURN_TLS_PORT: '5349' };
+  const config = (name) => {
+    const file = path.join(__dirname, '../application/config', name);
+    const source = fs.readFileSync(file, 'utf8');
+    return vm.runInNewContext(source, { process: { env } }, { filename: file });
+  };
+  assert.equal(config('server.js').rtc.host, '127.0.0.1');
+  assert.equal(config('metaice.js').listen, '0.0.0.0');
+  env.XXII_ICE_BIND_HOST = '192.0.2.10';
+  const { api, rtc, turnTls } = config('server.js');
+  assert.equal(api.host, '127.0.0.1');
+  assert.equal(turnTls.host, '127.0.0.1');
+  assert.equal(rtc.host, env.XXII_ICE_BIND_HOST);
+  assert.equal(config('metaice.js').listen, rtc.host);
+});
 
 const memory = (key, raw) => {
   const box = new Map();
