@@ -2,9 +2,13 @@
 
 ## Decision
 
-- An id is a string of up to 1 024 bytes, compared exactly. File names come from its hash.
-- The application builds the id from entity, scope and external id. The same three give the same record on each
-  device.
+- Each distinct application object has a globally unique ID across chats,
+  devices and replicas. Updates and replicas of the same object keep its ID.
+  The producer chooses the format and generation method and is responsible
+  for collision risk. Consumers may treat the ID as opaque.
+- XXII.chat builds the GlobalStorage record ID from entity, scope and
+  external ID. The resulting storage key is a string of up to 1 024 bytes,
+  compared exactly. File names come from its hash.
 - A collection has one strategy:
 
 | Strategy    | Behaviour                                                      | Retention by default |
@@ -15,14 +19,18 @@
 
 - Retention is one of `full`, `compact`, `bounded`, `state`. A peer that was away for more than 30 days gets a
   snapshot instead of changes.
-- A query has an order only when it asks for one with `sort`. Pages use opaque cursors.
+- A storage query requests an order with `sort`. The worker's
+  [chat query](../api/worker.md#data-units) orders records by external ID.
 
 ## Why
 
-With an id from its content a record can be created on two devices without a question to a server. A strategy per
-collection keeps history only where somebody needs it.
+Devices can create objects offline. A deterministic storage key lets
+replicas locate the same record. A strategy per collection keeps history
+only where somebody needs it.
 
 ## Consequences
 
-- Creating a record twice is harmless.
+- Distinct messages with the same ID in different chats are a collision.
+  The tab can index messages by ID and the worker can continue from one ID.
+- An ID grants no access. Each read still checks scope and permissions.
 - Marks of deleted records stay, so that an old device cannot bring them back.

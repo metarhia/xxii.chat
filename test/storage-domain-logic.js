@@ -20,13 +20,10 @@ const setup = async (t, options = {}) => {
   return { storage, ...schema };
 };
 
-test('hosted projections keep external IDs and honor scopes', async (t) => {
+const hostedMessages = async (t, scopes, messages) => {
   const { storage, productId, productData, findProductRecord } = await setup(t);
   const { createHostedRecords } = await import(`${STATIC}hosted-records.js`);
-  const scope = 'hosted:chat:general';
-  const hidden = 'hosted:chat:hidden';
-  for (const room of [scope, hidden]) {
-    const target = 'event';
+  for (const [target, room] of messages) {
     const id = productId('message', room, target);
     const data = productData('message', target, {
       chat: room.split(':')[2],
@@ -38,13 +35,26 @@ test('hosted projections keep external IDs and honor scopes', async (t) => {
   const policy = new AbortController();
   const account = async () => ({ userId, deviceId });
   account.signal = () => policy.signal;
-  const scopes = new Set([scope]);
   const hosted = createHostedRecords({
     storage,
     account,
     client: { active: true },
     lease: () => ({ scopes, writable: scopes, signal: policy.signal }),
   });
+  return { hosted, storage, findProductRecord };
+};
+
+test('hosted projections keep external IDs and honor scopes', async (t) => {
+  const scope = 'hosted:chat:general';
+  const hidden = 'hosted:chat:hidden';
+  const { hosted, storage, findProductRecord } = await hostedMessages(
+    t,
+    new Set([scope]),
+    [
+      ['event', scope],
+      ['event', hidden],
+    ],
+  );
   const page = await hosted.query({ entity: 'message' });
   assert.deepEqual(
     page.items.map(({ id, scope }) => ({ id, scope })),
@@ -64,6 +74,46 @@ test('hosted projections keep external IDs and honor scopes', async (t) => {
   await assert.rejects(
     findProductRecord(storage, 'event', { entity: 'message' }),
   );
+});
+
+test('hosted pages follow visible IDs across chats', async (t) => {
+  const a = 'hosted:chat:a';
+  const b = 'hosted:chat:b';
+  const hidden = 'hosted:chat:hidden';
+  const scopes = new Set([a, b]);
+  const { hosted, storage } = await hostedMessages(t, scopes, [
+    ['m5', a],
+    ['m1', a],
+    ['m2', hidden],
+    ['m3', hidden],
+    ['m4', b],
+    ['m6', hidden],
+  ]);
+  const page = (limit, after) =>
+    hosted.query({ entity: 'message', limit, after });
+  const all = await page(8);
+  assert.deepEqual(
+    all.items.map(({ id }) => id),
+    ['m1', 'm4', 'm5'],
+  );
+  assert.equal(all.next, null);
+  for (const limit of [1, 2]) {
+    let after;
+    for (let i = 0; i < all.items.length; i += limit) {
+      const { items, next } = await page(limit, after);
+      assert.deepEqual(items, all.items.slice(i, i + limit));
+      assert.equal(next, i + limit < all.items.length ? items.at(-1).id : null);
+      after = next;
+    }
+  }
+  const first = await page(1);
+  scopes.delete(b);
+  assert.deepEqual(await page(1, first.next), {
+    items: all.items.slice(-1),
+    next: null,
+  });
+  storage.query = async () => ({ items: [], truncated: true });
+  await assert.rejects(page(1), { code: 'hosting/query-incomplete' });
 });
 
 test('private preferences are encrypted per account', async (t) => {
