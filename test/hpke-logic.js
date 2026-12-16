@@ -165,7 +165,6 @@ const checkSetup = async (v, ids) => {
   const context = sender.context;
   assert.equal(hex(context.key), v.key);
   assert.equal(hex(context.baseNonce), v.base_nonce);
-  assert.equal(hex(context.exporterSecret), v.exporter_secret);
   const receiver = await hpke.setupBaseRForTest(
     bytes(v.enc),
     recipient,
@@ -174,15 +173,10 @@ const checkSetup = async (v, ids) => {
   );
   assert.equal(hex(receiver.sharedSecret), v.shared_secret);
   assert.equal(hex(receiver.context.key), v.key);
-  for (const item of v.exports) {
-    const exporterContext = bytes(item.exporter_context);
-    const value = await hpke.exportSecret(context, exporterContext, item.L);
-    assert.equal(hex(value), item.exported_value);
-  }
   return { hpke, context, recipient };
 };
 
-test('HPKE reproduces RFC 9180 A.1 key schedule and exports', async () => {
+test('HPKE reproduces RFC 9180 A.1 key schedule', async () => {
   const v = a1.vector;
   const ids = { aeadId: 1, keyLength: 16 };
   const { context } = await checkSetup(v, ids);

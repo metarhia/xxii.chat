@@ -278,7 +278,6 @@ class Application extends Emitter {
   #syncIdentity() {
     this.identity
       .sync()
-      .then((result) => this.emit('identity', result))
       .catch((error) => this.logger.log('Identity:', error.message));
   }
 

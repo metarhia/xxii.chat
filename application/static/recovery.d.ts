@@ -48,16 +48,6 @@ interface OpenedArchive {
   keys: ArchiveKey[];
 }
 
-interface RecoveryStatus {
-  registered: boolean;
-  warning: 'no-recovery-credential' | null;
-  authority: boolean;
-  historyKeys: boolean;
-  archives: number;
-  replicas: number;
-  historyUsable: boolean;
-}
-
 declare const PACKAGE_VERSION: number;
 declare const PACKAGE_LABEL: string;
 
@@ -79,18 +69,12 @@ declare function openKeyArchive(
   encKeys: KeyPair,
   state: MembershipState,
 ): Promise<OpenedArchive>;
-declare function recoveryStatus(
-  state: MembershipState,
-  info?: { archives?: number; replicas?: number },
-): RecoveryStatus;
-
 export {
   RehearsalReport,
   RecoverOptions,
   ArchiveKey,
   ArchiveOptions,
   OpenedArchive,
-  RecoveryStatus,
   PACKAGE_VERSION,
   PACKAGE_LABEL,
   fingerprintOf,
@@ -101,5 +85,4 @@ export {
   createKeyArchive,
   readArchive,
   openKeyArchive,
-  recoveryStatus,
 };

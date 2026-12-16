@@ -4,7 +4,6 @@ interface HpkeContext {
   suite: Uint8Array;
   key: Uint8Array;
   baseNonce: Uint8Array;
-  exporterSecret: Uint8Array;
   seq: number;
 }
 
@@ -46,11 +45,6 @@ declare function open(
   aad: Uint8Array,
   ciphertext: Uint8Array,
 ): Promise<Uint8Array>;
-declare function exportSecret(
-  context: HpkeContext,
-  exporterContext: Uint8Array,
-  length: number,
-): Promise<Uint8Array>;
 declare function sealBase(
   recipientPublic: Uint8Array,
   info: Uint8Array,
@@ -91,7 +85,6 @@ export {
   setupBaseR,
   seal,
   open,
-  exportSecret,
   sealBase,
   openBase,
   deriveKeyPair,

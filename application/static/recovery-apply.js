@@ -249,19 +249,6 @@ const discardCandidate = (options) => {
   return quarantine.discard(id);
 };
 
-const reapplyAll = async (options) => {
-  const { quarantine, ids = quarantine.list().map((m) => m.id) } = options;
-  const confirm = { ...options.confirm, destructive: false };
-  const done = [];
-  const skipped = [];
-  for (const id of ids) {
-    const result = await prepareReapply({ ...options, id, confirm });
-    if (result.ok) done.push({ id, ...result });
-    else skipped.push({ id, code: result.code });
-  }
-  return { done, skipped };
-};
-
 export {
   VERSION,
   TYPE,
@@ -276,5 +263,4 @@ export {
   prepareReapply,
   completeReapply,
   discardCandidate,
-  reapplyAll,
 };

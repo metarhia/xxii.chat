@@ -5,64 +5,7 @@ import {
   readOperation,
 } from './protected-operation.js';
 
-const KINDS = ['valid', 'historical', 'quarantine', 'reject', 'defer'];
-
-const KIND_OF = new Map([
-  ['quarantine', 'quarantine'],
-  ['defer', 'defer'],
-  ['reject', 'reject'],
-]);
-
-const UNREADABLE = new Set(['op/decrypt', 'op/invalid', 'op/key-mismatch']);
-
 const keyOf = (entry) => `${entry.deviceId}/${entry.opId}`;
-
-const refusedBeforeParse = (error) => ({
-  kind: 'reject',
-  code: error.refusal.code,
-  reason: error.refusal.reason ?? null,
-  key: null,
-  recoverable: false,
-  authentic: false,
-});
-
-const classifyOperation = async (options) => {
-  const { text } = options;
-  let parsed;
-  try {
-    parsed = readOperation(text);
-  } catch (error) {
-    if (error.refusal === undefined) throw error;
-    return refusedBeforeParse(error);
-  }
-  const { header, key } = parsed;
-  const digest = await digestOf(text);
-  const base = { key, digest, header, deviceId: header.deviceId };
-  const opened = await openOperation(options);
-  if (opened.ok) {
-    const isLate = opened.sender.revokedAfter;
-    const kind = isLate ? 'historical' : 'valid';
-    const done = { code: null, reason: null, recoverable: false };
-    return { ...base, ...done, kind, opened, authentic: true };
-  }
-  const { code, reason, authentic, disposition } = opened;
-  const kind = KIND_OF.get(disposition);
-  const result = { ...base, kind, code, reason, authentic };
-  if (kind !== 'quarantine' || options.probe === false) {
-    return { ...result, recoverable: kind === 'quarantine' && authentic };
-  }
-  const probe = await openOperation({ ...options, certified: () => true });
-  const isBroken = !probe.ok && UNREADABLE.has(probe.code);
-  if (!isBroken) return { ...result, recoverable: authentic === true };
-  const { code: broken, reason: why } = probe;
-  return {
-    ...result,
-    kind: 'reject',
-    code: broken,
-    reason: why,
-    recoverable: false,
-  };
-};
 
 const compareKeys = (a, b) => {
   if (a.key === b.key) return 0;
@@ -256,9 +199,7 @@ const reconcile = async (options) => {
 };
 
 export {
-  KINDS,
   keyOf,
-  classifyOperation,
   orderEntries,
   dependentsOf,
   reviewLog,

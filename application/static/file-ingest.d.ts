@@ -1,7 +1,6 @@
 import type { BlobStore } from './protected-file-manifests.js';
 import type { FileManifest, FileMedia, KeyLookup } from './file-manifest.js';
 import type { ByteSource } from './file-stream.js';
-import type { OpenedManifest } from './file-catalog.js';
 import type { ScopeStore } from './scope-store.js';
 
 interface FileSession {
@@ -37,7 +36,6 @@ declare function ingest(task: {
   source: ByteSource;
   input: FileInput;
   chunkSize?: number;
-  base?: OpenedManifest | null;
   signal?: AbortSignal;
   onProgress?: (progress: { count: number; bytes: number }) => void;
 }): Promise<{ manifest: FileManifest; manifestId: string }>;
