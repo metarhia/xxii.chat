@@ -271,13 +271,15 @@ const trimmed = (members, room) => {
 };
 
 const rankOutsiders = (outsiders, now) => {
-  const isLong = (source) => isQualified(source, now);
-  const isFresh = (source) => isRecent(source, now);
-  const qualified = outsiders.filter(isLong).toSorted(bySpeechStart);
-  const quiet = outsiders.filter((source) => !isLong(source));
-  const recent = quiet.filter(isFresh).toSorted(byRecent);
-  const rest = quiet.filter((source) => !isFresh(source));
-  return qualified.concat(recent, rest);
+  const qualified = [];
+  const recent = [];
+  const rest = [];
+  for (const source of outsiders) {
+    if (isQualified(source, now)) qualified.push(source);
+    else if (isRecent(source, now)) recent.push(source);
+    else rest.push(source);
+  }
+  return qualified.sort(bySpeechStart).concat(recent.sort(byRecent), rest);
 };
 
 const stalestOf = (seated, now) => {
@@ -300,8 +302,9 @@ const replaceStale = (slots, waiting, now) => {
 };
 
 const pickSpeakers = (scene, now, held) => {
+  if (scene.count === 0) return [];
   const pinned = scene.pinned.slice(0, scene.count);
-  const room = Math.max(0, scene.count - pinned.length);
+  const room = scene.count - pinned.length;
   const rest = scene.people.filter((source) => !pinned.includes(source));
   const members = trimmed(membersOf(rest, held), room);
   const outsiders = rest.filter((source) => !members.includes(source));
@@ -509,10 +512,11 @@ const placeOthers = (program, others, inner) => {
   const side = program.othersPosition;
   const vertical = SIDES[side].vertical;
   const gap = program.gap;
-  const isNames = program.others === 'names';
-  const names = nameCell(count, inner, vertical, gap, program);
-  const strip = stripCell(count, inner, vertical, OTHERS_RATIO, gap);
-  return placeLine(isNames ? names : strip, count, inner, side, gap);
+  const cell =
+    program.others === 'names'
+      ? nameCell(count, inner, vertical, gap, program)
+      : stripCell(count, inner, vertical, OTHERS_RATIO, gap);
+  return placeLine(cell, count, inner, side, gap);
 };
 
 const snapRect = (rect) => {
@@ -605,24 +609,11 @@ const hasArea = (tile) => tile.width > 0 && tile.height > 0;
 
 const byZ = (a, b) => a.z - b.z;
 
-const stageOf = (program, sources, now, speakers) => {
+const stageOf = (input, sources, now, { speakers, held = [] }) => {
+  const program = programOf(input);
   const scene = sceneOf(program, sources);
-  const chosen = speakers ?? pickSpeakers(scene, now, []);
+  const chosen = speakers ?? pickSpeakers(scene, now, held);
   const featured = featuredOf(scene, chosen);
-  return { scene, featured };
-};
-
-const onScreenOf = (input, sources, now, speakers) => {
-  const program = programOf(input);
-  const inner = innerOf(program);
-  if (inner.width <= 0 || inner.height <= 0) return [];
-  const { scene, featured } = stageOf(program, sources, now, speakers);
-  return scene.screens.concat(featured).map((source) => source.id);
-};
-
-const layoutProgram = (input, sources, now, speakers) => {
-  const program = programOf(input);
-  const { scene, featured } = stageOf(program, sources, now, speakers);
   const beside = besideAspect(featured.length, program, scene.screens);
   if (beside) {
     program.padding = lengthOf(input?.padding, 0);
@@ -630,7 +621,16 @@ const layoutProgram = (input, sources, now, speakers) => {
     program.radius = lengthOf(input?.radius, 0);
   }
   const inner = innerOf(program);
-  if (inner.width <= 0 || inner.height <= 0) return [];
+  return { program, scene, featured, speakers: chosen, beside, inner };
+};
+
+const screenIds = ({ scene, featured, inner }) => {
+  if (!hasArea(inner)) return [];
+  return scene.screens.concat(featured).map((source) => source.id);
+};
+
+const tilesOf = ({ program, scene, featured, beside, inner }, now) => {
+  if (!hasArea(inner)) return [];
   const others = othersOf(program, scene, featured);
   const bounds = beside ? inner : pictureBounds(inner, scene.screens);
   const panel = placeOthers(program, others, bounds);
@@ -642,7 +642,19 @@ const layoutProgram = (input, sources, now, speakers) => {
   const side = others.map((source, i) =>
     make(source, panel.rects[i], program, now, 1),
   );
-  return main.concat(side).filter(hasArea).toSorted(byZ);
+  return main.concat(side).filter(hasArea).sort(byZ);
+};
+
+const onScreenOf = (input, sources, now, speakers) =>
+  screenIds(stageOf(input, sources, now, { speakers }));
+
+const layoutProgram = (input, sources, now, speakers) =>
+  tilesOf(stageOf(input, sources, now, { speakers }), now);
+
+const layoutFrame = (input, sources, now, held) => {
+  const stage = stageOf(input, sources, now, { held });
+  const tiles = tilesOf(stage, now);
+  return { speakers: stage.speakers, tiles, ids: screenIds(stage) };
 };
 
 export { TILE_ASPECT, REFERENCE_HEIGHT, QUALITIES, PEOPLE, SCREENS };
@@ -660,4 +672,4 @@ export { MIN_SPEAKERS, MAX_SPEAKERS, MAX_GRID, MAX_OTHERS, MAX_SCREENS };
 export { ENTER_MS, LEAVE_MS, RECENT_MS };
 export { choose, flagOf, bounded, countOf };
 export { qualityOf, programOf, gridShape, gridRects };
-export { drawArgsOf, selectSpeakers, onScreenOf, layoutProgram };
+export { drawArgsOf, selectSpeakers, onScreenOf, layoutProgram, layoutFrame };

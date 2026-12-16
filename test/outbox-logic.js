@@ -153,3 +153,40 @@ test('the outbox survives a restart', async () => {
     { code: 'outbox/snapshot' },
   );
 });
+
+test('batches keep queue order across retries and relays', async () => {
+  const { clock, outbox } = await setup();
+  for (const i of [4, 2, 0, 3, 1]) add(outbox, i);
+  outbox.attempt(ids[4]);
+  outbox.relayed(ids[2], 'a#1');
+  outbox.remoteQuarantined(ids[0], 'a#', 'refused');
+  outbox.remoteApplied(ids[3], 'peer');
+  outbox.prune();
+  add(outbox, 3);
+  add(outbox, 1);
+  const snapshot = outbox.export();
+  const { outbox: restored } = await setup({ snapshot, now: () => clock.time });
+  const batch = (limit, relay) =>
+    restored.due(limit, relay).map(({ opId }) => opId);
+  assert.deepEqual(batch(0, 'a#'), []);
+  assert.deepEqual(batch(2, 'a#'), [ids[1], ids[3]]);
+  assert.deepEqual(batch(2, 'b#'), [ids[2], ids[0]]);
+  clock.time += 2000;
+  assert.deepEqual(batch(2, 'a#'), [ids[4], ids[1]]);
+  assert.deepEqual(restored.export(), snapshot);
+});
+
+test('restore keeps the last occurrence in delivery order', async () => {
+  const { outbox } = await setup();
+  add(outbox, 0);
+  add(outbox, 1);
+  const snapshot = outbox.export();
+  const [first, second] = snapshot.entries;
+  snapshot.entries.push(first);
+  const { outbox: restored } = await setup({ snapshot });
+  assert.deepEqual(
+    restored.due(1).map(({ opId }) => opId),
+    [ids[1]],
+  );
+  assert.deepEqual(restored.export().entries, [second, first]);
+});

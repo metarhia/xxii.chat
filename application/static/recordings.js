@@ -530,7 +530,7 @@ class Recordings {
   }
 
   performSelection(action) {
-    const cards = this.view.selection.map((id) => this.cardById(id));
+    const cards = this.view.selectedRows.map((row) => this.cards.get(row));
     if (!cards.length) return;
     if (action === 'delete' && cards.every((card) => card?.canDelete)) {
       return void this.deleteEntries(cards.map(({ entry }) => entry));

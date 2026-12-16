@@ -41,6 +41,10 @@ from 0.5× to 2×, and video with sound, silent video or sound only.
 | Lossless copy                 | One MP4, MOV or WebM clip and no change of the picture, speed or output | Complete groups of pictures are copied. The editor asks before it moves a cut |
 | Frame-accurate, with encoding | Everything else, or by choice                                           | Exact times. The tab should stay visible                                      |
 
+When smart cutting is available, the editor copies complete groups and
+re-encodes only the edges that need it. It chooses cut frames in display
+order, even when the decoder receives them in a different order.
+
 ## Guarantees
 
 - The removed picture and sound are not in the new file.

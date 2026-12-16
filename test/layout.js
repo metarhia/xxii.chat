@@ -1091,6 +1091,21 @@ test('layoutProgram uses the chosen speakers', async () => {
   assert.equal(loose.length, 6);
 });
 
+test('a frame holds speakers and omits side tiles from onScreen', async () => {
+  const { layoutFrame } = await load();
+  const screen = share('ada');
+  const sources = [...team(3), screen];
+  const options = { screen: 'screenSpeaker', others: 'strip' };
+  const held = ['gone', idOf('kim')];
+  const speakers = [idOf('kim')];
+  const view = layoutFrame(options, sources, BASE, held);
+  assert.deepEqual(view.speakers, speakers);
+  assert.deepEqual(view.ids, [screen.id, ...speakers]);
+  assert.deepEqual(idsOf(view.tiles), [...view.ids, idOf('ada'), idOf('bob')]);
+  const empty = layoutFrame({ ...options, width: 0 }, sources, BASE, held);
+  assert.deepEqual(empty, { speakers, tiles: [], ids: [] });
+});
+
 test('layout and selection leave their inputs alone', async () => {
   const lib = await load();
   const everyone = team(5).concat([share('bob')]);

@@ -14,22 +14,26 @@ const stateOf = (entry) => {
   return STAGES[entry.stage];
 };
 
+const sorted = (items) => {
+  const list = [...items];
+  return list.length > 1 ? list.sort() : list;
+};
+
 const viewOf = (entry) => ({
   opId: entry.opId,
   scope: entry.scope,
   state: stateOf(entry),
   attempts: entry.attempts,
   next: entry.next,
-  relays: [...entry.relays].sort(),
-  applied: [...entry.applied].sort(),
-  quarantined: [...entry.quarantined].sort(),
+  relays: sorted(entry.relays),
+  applied: sorted(entry.applied),
+  quarantined: sorted(entry.quarantined),
 });
 
 const createOutbox = (options = {}) => {
   const { max = MAX_ENTRIES, now = Date.now, snapshot } = options;
   const { relayAfterApply = false } = options;
   const entries = new Map();
-  let sequence = 0;
 
   const entryOf = (opId) => {
     const entry = entries.get(opId);
@@ -57,7 +61,6 @@ const createOutbox = (options = {}) => {
       stage: 0,
       attempts: 0,
       next: now(),
-      seq: sequence++,
       relays: new Set(),
       applied: new Set(),
       quarantined: new Map(),
@@ -104,16 +107,19 @@ const createOutbox = (options = {}) => {
     if (entry.quarantined.has(target)) return false;
     if (entry.applied.size > 0 && !relayAfterApply) return false;
     if (prefix === undefined) return entry.stage < 2;
-    return ![...entry.relays].some((item) => item.startsWith(prefix));
+    for (const relay of entry.relays) {
+      if (relay.startsWith(prefix)) return false;
+    }
+    return true;
   };
 
   const due = (limit = 64, prefix) => {
     const time = now();
     const found = [];
     for (const entry of entries.values()) {
-      if (needsRelay(entry, prefix) && entry.next <= time) found.push(entry);
+      if (found.length === limit) break;
+      if (entry.next <= time && needsRelay(entry, prefix)) found.push(entry);
     }
-    found.sort((a, b) => a.seq - b.seq);
     return found.slice(0, limit).map((e) => ({ ...viewOf(e), text: e.text }));
   };
 
@@ -143,19 +149,17 @@ const createOutbox = (options = {}) => {
 
   const exportOutbox = () => ({
     v: VERSION,
-    entries: [...entries.values()]
-      .sort((a, b) => a.seq - b.seq)
-      .map((e) => ({
-        opId: e.opId,
-        scope: e.scope,
-        text: e.text,
-        stage: e.stage,
-        attempts: e.attempts,
-        next: e.next,
-        relays: [...e.relays].sort(),
-        applied: [...e.applied].sort(),
-        quarantined: [...e.quarantined],
-      })),
+    entries: [...entries.values()].map((e) => ({
+      opId: e.opId,
+      scope: e.scope,
+      text: e.text,
+      stage: e.stage,
+      attempts: e.attempts,
+      next: e.next,
+      relays: sorted(e.relays),
+      applied: sorted(e.applied),
+      quarantined: [...e.quarantined],
+    })),
   });
 
   const restore = (data) => {
@@ -168,9 +172,9 @@ const createOutbox = (options = {}) => {
       if (!isStage || !isRandomId(item.opId) || !isScope(item.scope)) {
         fail('outbox/snapshot');
       }
+      entries.delete(item.opId);
       entries.set(item.opId, {
         ...item,
-        seq: sequence++,
         relays: new Set(item.relays),
         applied: new Set(item.applied),
         quarantined: new Map(item.quarantined),

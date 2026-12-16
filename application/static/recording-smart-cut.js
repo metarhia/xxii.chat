@@ -29,7 +29,7 @@ const check = (ok, message = 'Smart cut is unavailable for this video.') => {
 };
 
 const cleanKeys = (frames) => {
-  const clean = frames.map(() => false);
+  const clean = new Array(frames.length);
   let high = -Infinity;
   const highs = frames.map(({ pts }) => {
     const before = high;
@@ -45,24 +45,24 @@ const cleanKeys = (frames) => {
   return clean;
 };
 
-const sliverOf = (frames) => {
-  const steps = frames
-    .map(({ pts }) => pts)
-    .sort((a, b) => a - b)
-    .slice(1)
-    .map((pts, i, list) => pts - (i ? list[i - 1] : pts));
-  const sorted = steps.slice(1).sort((a, b) => a - b);
-  return (sorted[sorted.length >> 1] ?? 0) / 4;
+const sliverOf = (order, ptsOf) => {
+  const steps = [];
+  for (let i = 2; i < order.length; i++) {
+    steps.push(ptsOf(order[i]) - ptsOf(order[i - 1]));
+  }
+  steps.sort((a, b) => a - b);
+  return (steps[steps.length >> 1] ?? 0) / 4;
 };
 
-const planCuts = (frames, ranges, sliver) => {
+const planCuts = (frames, ranges, threshold) => {
   const clean = cleanKeys(frames);
   check(clean[0]);
   const keys = [];
   clean.forEach((ok, i) => ok && keys.push(i));
-  const order = frames.map((_, i) => i);
-  order.sort((a, b) => frames[a].pts - frames[b].pts);
   const ptsOf = (i) => frames[i].pts;
+  const order = frames.map((_, i) => i);
+  order.sort((a, b) => ptsOf(a) - ptsOf(b));
+  const sliver = threshold ?? sliverOf(order, ptsOf);
   const shownAt = (t) =>
     order[Math.max(0, lowerBound(order, (i) => ptsOf(i) > t) - 1)];
   const keyFrom = (t) => keys[lowerBound(keys, (i) => ptsOf(i) >= t)];
@@ -544,7 +544,7 @@ const smartRemux = async (
     end: end * source.unit,
     last: end === sourceDuration,
   }));
-  const plans = planCuts(source.frames, ranges, sliverOf(source.frames));
+  const plans = planCuts(source.frames, ranges);
   const encoded = await encodedOf(source, plans, sourceDuration, signal);
   const parts =
     source.kind === 'webm'

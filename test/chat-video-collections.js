@@ -555,6 +555,15 @@ test(
         ),
         '@Ada',
       );
+      await ada.run(`app.followMessage(${q(typed)});`);
+      await ada.wait(
+        `return app.personal.read('followed-threads').length === 2;`,
+      );
+      await ada.run('app.collections.openFollowed();');
+      await ada.wait(collectionText('1 new'));
+      await ada.wait(collectionText('Hello @Ada'));
+      await ada.run('app.closeCollections();');
+      await ada.wait(`return !document.querySelector(${q(COLLECTIONS)});`);
     });
 
     await t.test(

@@ -29,6 +29,11 @@ Edits, deletion and replication keep the object's ID. The
 
 ## Row
 
+The timeline sorts entries by time. At the same time, messages come first,
+then calls, then recordings. A feed shows posts and keeps their comments
+in the reply threads. Followed threads from one chat share the same view
+of its messages each time the list is drawn.
+
 Nick on the left, time on the right. On hover the toolbar takes the place of the
 time: reply, share, forward, edit, delete, select, `⋯`. Consecutive messages of one
 author in one thread are grouped. A touch screen keeps the time and uses a long
@@ -52,8 +57,10 @@ studio on it has **Show on screen**.
 | Delete  | After a question. `content` becomes empty, `deleted` is set, the pin is removed                                       |
 | Select  | A click toggles, `Shift`+click adds a range. The bar copies `nick: text` lines, forwards, or deletes when all are own |
 
-- A deleted message without replies disappears. With replies it stays as `message
-deleted`, has no menu, and is not counted as unread.
+- A deleted message stays as `message deleted` while its thread contains
+  a live reply, even several levels down. It has no menu and adds nothing
+  to the unread count. A branch of deleted messages disappears when its
+  last live reply is deleted.
 - A forwarded file reaches the target only if this browser has its bytes.
 
 ## Reactions

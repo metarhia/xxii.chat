@@ -97,6 +97,12 @@ Works only with `XXII_PERSIST_PRIVATE_CIPHERTEXT=1`; check with `status`.
 | `drop`          | `{ conversation }`                                 | `{ status: 'dropped' }`: only while it is not accepted                                           |
 | `conversations` | `{ after? }`                                       | `{ items: [{ conversation, request, accept }], total }`, 64 per page                             |
 
+Within a single `push`, an exact repeat of an accepted operation gets
+`duplicate` and the sequence number of its first occurrence. Reusing the
+same device and operation id for different bytes gives `protected/conflict`.
+An identical envelope also takes only one position. The reply follows the
+input order in each list.
+
 ## blob: encrypted files on the node
 
 | Method     | Arguments                                            | Result                                               |

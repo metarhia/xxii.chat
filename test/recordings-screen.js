@@ -756,8 +756,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
         `
       const title = (id) => document.querySelector(
         '${ROW}[data-id=' + id + '] .recording-title');
-      title('first').click();
-      title('second').dispatchEvent(new MouseEvent('click', {
+      title('second').click();
+      title('first').dispatchEvent(new MouseEvent('click', {
         ctrlKey: true, bubbles: true, cancelable: true,
       }));
       return app.recordings.view.selection;
