@@ -32,7 +32,7 @@ test('a device certifies a snapshot that binds ops and state', async () => {
   const info = store.snapshotInfo();
   assert.equal(info.count, 12);
   assert.equal(info.covered, store.journal().count);
-  const { verifySnapshot, coverageOf } = await snapshots();
+  const { verifySnapshot } = await snapshots();
   const texts = [];
   for (let i = 0; i < info.parts; i++) texts.push(store.snapshotText(i).text);
   const active = a.running.active();
@@ -53,12 +53,6 @@ test('a device certifies a snapshot that binds ops and state', async () => {
   });
   assert.equal(verified.ops.length, 12);
   assert.equal(verified.deltas.length, 12);
-  const journal = await store.serve(0, 128);
-  assert.deepEqual(await coverageOf(verified, journal.items), []);
-  const forged = JSON.parse(journal.items[0]);
-  forged.ct = forged.ct.slice(0, -1) + (forged.ct.endsWith('A') ? 'B' : 'A');
-  const bad = await coverageOf(verified, [JSON.stringify(forged)]);
-  assert.equal(bad.length, 1);
 });
 
 test('tampered and uncertified snapshots are rejected', async () => {

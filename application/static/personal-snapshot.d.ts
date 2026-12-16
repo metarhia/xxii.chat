@@ -59,11 +59,6 @@ declare function verifySnapshot(options: {
   scope: string;
   userId: string;
 }): Promise<VerifiedSnapshot>;
-declare function coverageOf(
-  snapshot: VerifiedSnapshot,
-  fetched: string[],
-): Promise<string[]>;
-
 export {
   SnapshotManifest,
   SnapshotDelta,
@@ -76,5 +71,4 @@ export {
   rootOf,
   createSnapshot,
   verifySnapshot,
-  coverageOf,
 };

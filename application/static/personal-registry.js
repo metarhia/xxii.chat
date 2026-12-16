@@ -3,7 +3,6 @@ import { isRandomId } from './ids.js';
 import { isHashObject } from './metautil.js';
 import { isCount } from './canonical.js';
 
-const SCOPES = ['portable', 'device', 'secret', 'never'];
 const MAX_TARGET = 128;
 const MAX_CHAT_ID = 129;
 const MAX_KEY = 256;
@@ -368,6 +367,6 @@ const validateDelta = ({ delta }) => {
   return true;
 };
 
-export { SCOPES, MAX_TARGET, MAX_KEY, CATEGORIES, STORAGE };
+export { MAX_TARGET, MAX_KEY, CATEGORIES, STORAGE };
 export { categoryOf, classify, portableFields, defaultsOf, checkField };
 export { checkValue, validateDelta };

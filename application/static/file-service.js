@@ -527,7 +527,6 @@ const createFileService = (options) => {
     const {
       source,
       signal: requested,
-      replaces,
       expected,
       link,
       publication,
@@ -555,8 +554,6 @@ const createFileService = (options) => {
         };
       }
     }
-    let base = null;
-    if (replaces !== undefined) base = await lookup(s, replaces);
     const task = { progress: null, id: '', signal: s.signal };
     const onProgress = throttle(task);
     const done = await ingest({
@@ -565,7 +562,6 @@ const createFileService = (options) => {
       source,
       input,
       signal,
-      base,
       link,
       publication,
       chunkSize: args.chunkSize,

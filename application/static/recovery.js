@@ -276,22 +276,6 @@ const openKeyArchive = async (text, encKeys, state) => {
   return { epoch: record.epoch, device: record.device, keys: items };
 };
 
-const recoveryStatus = (state, info = {}) => {
-  const { archives = 0, replicas = 0 } = info;
-  const registered = state.recovery !== null;
-  const hasEnc = registered && state.recovery.enc !== null;
-  const hasArchive = archives > 0;
-  return {
-    registered,
-    warning: registered ? null : 'no-recovery-credential',
-    authority: registered,
-    historyKeys: hasEnc,
-    archives,
-    replicas,
-    historyUsable: hasEnc && hasArchive && replicas > 0,
-  };
-};
-
 export {
   PACKAGE_VERSION,
   PACKAGE_LABEL,
@@ -303,5 +287,4 @@ export {
   createKeyArchive,
   readArchive,
   openKeyArchive,
-  recoveryStatus,
 };

@@ -1,4 +1,4 @@
-import { fail, unb64u } from './canonical.js';
+import { fail } from './canonical.js';
 import { sealManifest, MAX_LENGTH } from './file-manifest.js';
 import { createFileWriter } from './file-stream.js';
 import { fileMutation, FILE_TYPE } from './file-operation.js';
@@ -61,7 +61,7 @@ const nativeSource = async function* (source, bodies, id, signal) {
 
 const ingest = async (task) => {
   const { session, blobs, source, input, signal, onProgress } = task;
-  const { chunkSize, base = null, link, publication } = task;
+  const { chunkSize, link, publication } = task;
   const { scope, userId, keyring } = session;
   if (input.size !== undefined && input.size > MAX_LENGTH) {
     fail('file/too-large');
@@ -69,12 +69,6 @@ const ingest = async (task) => {
   const options = { keyring, scope, owner: userId, media: mediaOf(input) };
   if (chunkSize !== undefined) options.chunkSize = chunkSize;
   if (publication !== undefined) options.fileId = publication;
-  if (base !== null) {
-    options.fileId = base.manifest.fileId;
-    options.salt = unb64u(base.manifest.salt);
-    options.rev = base.manifest.rev + 1;
-    options.parent = base.id;
-  }
   const writer = createFileWriter(options);
   const transfer = link ? null : randomId();
   if (transfer) await session.bodies.begin(transfer);

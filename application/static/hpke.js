@@ -61,14 +61,7 @@ const keySchedule = async (sharedSecret, info, aeadId, keyLength) => {
     context,
     NONCE_LENGTH,
   );
-  const exporter = await labeledExpand(
-    suite,
-    secret,
-    'exp',
-    context,
-    HASH_LENGTH,
-  );
-  return { suite, key, baseNonce: nonce, exporterSecret: exporter, seq: 0 };
+  return { suite, key, baseNonce: nonce, seq: 0 };
 };
 
 const encapWith = async (ephemeral, recipientPublic) => {
@@ -132,11 +125,6 @@ const open = async (context, aad, ciphertext) => {
   return plain;
 };
 
-const exportSecret = (context, exporterContext, length) => {
-  const { suite, exporterSecret } = context;
-  return labeledExpand(suite, exporterSecret, 'sec', exporterContext, length);
-};
-
 const sealBase = async (recipientPublic, info, aad, plaintext) => {
   const { enc, context } = await setupBaseS(recipientPublic, info);
   return { enc, ct: await seal(context, aad, plaintext) };
@@ -178,7 +166,6 @@ export {
   setupBaseR,
   seal,
   open,
-  exportSecret,
   sealBase,
   openBase,
   deriveKeyPair,

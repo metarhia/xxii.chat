@@ -3,21 +3,6 @@ import type { MembershipState } from './membership.js';
 import type { OpenOptions, OpenResult } from './protected-operation.js';
 import type { OperationHeader } from './protected-operation.js';
 
-type Kind = 'valid' | 'historical' | 'quarantine' | 'reject' | 'defer';
-
-interface Classified {
-  kind: Kind;
-  code: string | null;
-  reason: string | null;
-  key: string | null;
-  digest?: string;
-  deviceId?: string;
-  header?: OperationHeader;
-  recoverable: boolean;
-  authentic: boolean;
-  opened?: Extract<OpenResult, { ok: true }>;
-}
-
 type Entry = LogSnapshot['entries'][number];
 
 interface Verdict {
@@ -52,12 +37,7 @@ interface RebuildResult {
   complete: boolean;
 }
 
-declare const KINDS: Kind[];
-
 declare function keyOf(entry: { deviceId: string; opId: string }): string;
-declare function classifyOperation(
-  options: OpenOptions & { probe?: boolean },
-): Promise<Classified>;
 declare function orderEntries(
   entries: Array<{ key: string; opId: string; deps: string[] }>,
 ): string[];
@@ -116,16 +96,12 @@ declare function reconcile(options: {
 }>;
 
 export {
-  Kind,
-  Classified,
   Verdict,
   RebuildPlan,
   RebuildResult,
   Certify,
   Moved,
-  KINDS,
   keyOf,
-  classifyOperation,
   orderEntries,
   dependentsOf,
   reviewLog,

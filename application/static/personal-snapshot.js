@@ -5,7 +5,6 @@ import { isDelta } from './globalstorage.js';
 import {
   digestOf,
   openOperation,
-  readOperation,
   sealOperation,
 } from './protected-operation.js';
 
@@ -193,28 +192,6 @@ const verifySnapshot = async (options) => {
   return { header, manifest, ops: doc.ops, deltas: doc.deltas, texts, sender };
 };
 
-const coverageOf = async (snapshot, fetched) => {
-  const digests = new Map(
-    snapshot.ops.map((item) => [`${item[0]}/${item[1]}`, item[2]]),
-  );
-  const bad = [];
-  for (const text of fetched) {
-    let key = 'unreadable';
-    let digest;
-    try {
-      const { header } = readOperation(text);
-      key = `${header.deviceId}/${header.opId}`;
-      digest = digests.get(key);
-    } catch {
-      bad.push(key);
-      continue;
-    }
-    const actual = await digestOf(text);
-    if (digest !== actual) bad.push(key);
-  }
-  return bad;
-};
-
 export {
   VERSION,
   MANIFEST,
@@ -224,5 +201,4 @@ export {
   rootOf,
   createSnapshot,
   verifySnapshot,
-  coverageOf,
 };

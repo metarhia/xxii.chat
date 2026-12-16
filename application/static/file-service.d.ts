@@ -30,7 +30,6 @@ interface AddArguments extends FileInput {
   expected?: { userId: string; deviceId: string };
   source: ByteSource;
   chunkSize?: number;
-  replaces?: string;
   publication?: string;
   signal?: AbortSignal;
 }

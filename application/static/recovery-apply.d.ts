@@ -132,13 +132,6 @@ declare function discardCandidate(options: {
   quarantine: Quarantine;
   id: string;
 }): ReturnType<Quarantine['discard']>;
-declare function reapplyAll(
-  options: Omit<ReapplyOptions, 'id'> & { ids?: string[] },
-): Promise<{
-  done: Array<{ id: string } & Prepared>;
-  skipped: Array<{ id: string; code: string }>;
-}>;
-
 export {
   Context,
   Description,
@@ -164,5 +157,4 @@ export {
   prepareReapply,
   completeReapply,
   discardCandidate,
-  reapplyAll,
 };
