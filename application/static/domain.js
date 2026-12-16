@@ -1395,6 +1395,7 @@ class ChatApplication extends Application {
         .catch((error) => this.report(error));
     });
     this.on('status', ({ connected }) => {
+      this.iceCache = null;
       this.showStatus(connected);
       if (!connected) {
         this.noteCallDown();

@@ -5,13 +5,18 @@
 `ice/servers({ host })` returns the list that a tab gives to WebRTC:
 
 1. STUN of the node at `host`, port 3478.
-2. TURN of the node over UDP, TCP, and TLS if a port for it is set. It is there
-   only with `XXII_TURN_SECRET`.
+2. TURN of the node over UDP, TCP, and TLS if a port for it is set. The node
+   issues credentials only for a device announced through presence and only
+   with `XXII_TURN_SECRET`.
 3. Servers from `external` in `application/config/metaice.js`.
 
 The name in the URLs is `host` from the configuration, otherwise the name in the
 address bar. A TURN user name is `<expiry>:<device>`, and the password is an
 HMAC of it, so the TURN thread needs no state of the application.
+
+The tab discards its cached ICE list when the server connection changes.
+New links and retries can then use a newly enabled TURN server. Existing
+media links keep running during a signaling restart.
 
 The client adds what the person chose in Settings > Network:
 
@@ -20,9 +25,10 @@ The client adds what the person chose in Settings > Network:
 - **Force relay**: media goes only through TURN, and others never see the
   address of this device.
 
-The STUN and TURN servers are the `metaice` library, which Impress runs in the
-`rtc` group: [metaice](../../../docs/libs/metaice.md). Ports and variables:
-[configuration](../../../docs/operations/configuration.md).
+Impress owns the STUN/TURN listener in the `rtc` group and
+[metaice](../../../docs/libs/metaice.md) opens the UDP relays. Operators can
+bind both to one local IP using `XXII_ICE_BIND_HOST` while keeping the API
+on loopback. See [configuration](../../../docs/operations/configuration.md).
 
 ## Relay through a participant
 

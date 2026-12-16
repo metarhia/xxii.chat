@@ -11,7 +11,7 @@ Impress reads `<name>.js`, then `<name>.<MODE>.js` over it, for example
 | Variable           | Default     | Meaning                                                                       |
 | ------------------ | ----------- | ----------------------------------------------------------------------------- |
 | `XXII_PORT`        | `8000`      | Web and API port                                                              |
-| `XXII_BIND_HOST`   | all         | Interface for the API and STUN/TURN sockets                                   |
+| `XXII_BIND_HOST`   | all         | API interface and default for the STUN/TURN listener                          |
 | `XXII_API_TLS`     | off         | `1` serves HTTPS directly with certificates from `application/cert/<folder>/` |
 | `XXII_API_DOMAINS` | `localhost` | Names for TLS, separated by commas                                            |
 | `MODE`             | `prod`      | Config suffix; `test` runs the application tests                              |
@@ -49,6 +49,7 @@ reaches reconciles its whole inventory instead of the last changes.
 | Variable                    | Default | Meaning                                                          |
 | --------------------------- | ------- | ---------------------------------------------------------------- |
 | `XXII_ICE_PORT`             | `3478`  | STUN and TURN, UDP and TCP                                       |
+| `XXII_ICE_BIND_HOST`        | empty   | Local IP for the STUN/TURN listener and UDP relay sockets        |
 | `XXII_TURN_SECRET`          | empty   | Shared secret for TURN credentials; empty turns TURN off. Secret |
 | `XXII_TURN_PUBLIC_ADDRESS`  | empty   | Numeric public address for relays; needed behind NAT             |
 | `XXII_TURN_TLS_PORT`        | off     | TURN over TLS on 127.0.0.1, for the name `localhost`             |
@@ -56,6 +57,10 @@ reaches reconciles its whole inventory instead of the last changes.
 | `XXII_CALL_TIMEOUT_MS`      | `30000` | Silence after which a participant is removed                     |
 | `XXII_STREAM_ALLOW_HTTP`    | `false` | `true` allows WHIP over HTTP to loopback. Only for tests         |
 | `XXII_STREAM_ALLOW_PRIVATE` | `false` | `true` allows WHIP to private addresses. Only for tests          |
+
+With `XXII_ICE_BIND_HOST` unset or empty, the STUN/TURN listener follows
+`XXII_BIND_HOST` and UDP relay sockets use the wildcard address. The optional
+TURN over TLS listener always uses loopback.
 
 ### Tests
 
