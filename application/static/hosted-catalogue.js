@@ -1,5 +1,5 @@
 import { channelName } from './names.js';
-import { scopeOf } from './hosted-service.js';
+import { codeOf, scopeOf } from './hosted-service.js';
 import { button, element } from './view.js';
 
 const LABELS = {
@@ -25,9 +25,6 @@ const ERRORS = {
     'The node does not host this resource or your account cannot access it.',
   'hosting/unsupported': 'This node does not provide a hosted catalogue.',
 };
-
-const codeOf = (error) =>
-  typeof error?.code === 'string' ? error.code : error?.message;
 
 const renderHostedCatalogue = (body, entity, options) => {
   const { load, cached, open, copy, focusId } = options;

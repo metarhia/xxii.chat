@@ -6,17 +6,18 @@ import {
   isHex,
   canonical,
   canonicalText,
-  parseCanonical,
   isPlainObject,
   hasExactKeys,
   isCount,
 } from './canonical.js';
-import { sign, verify, isSmallOrder } from './suite.js';
+import { sign, verify } from './suite.js';
 import {
   bodyOf,
   challengeEnc,
+  checkPublicKey,
   readDescriptor,
   readGenesis,
+  toRecord,
 } from './identity-records.js';
 import {
   isDeviceId,
@@ -63,23 +64,12 @@ const PAYLOAD_KEYS = new Map([
   ],
 ]);
 
-const toRecord = (input) => {
-  const isBytes = typeof input === 'string' || input instanceof Uint8Array;
-  if (isBytes) return parseCanonical(input, EVENT_MAX_BYTES);
-  canonical(input, EVENT_MAX_BYTES);
-  return input;
-};
-
-const checkKey = (key, label) => {
-  if (!isB64u(key, 32)) fail(`${label}/key`);
-  if (isSmallOrder(unb64u(key))) fail(`${label}/small-order`);
-};
-
 const checkCredential = (recovery) => {
   if (recovery === null) return;
   if (!hasExactKeys(recovery, ['sign', 'enc'])) fail('payload/recovery');
-  checkKey(recovery.sign, 'payload/recovery-sign');
-  if (recovery.enc !== null) checkKey(recovery.enc, 'payload/recovery-enc');
+  checkPublicKey(recovery.sign, 'payload/recovery-sign');
+  const { enc } = recovery;
+  if (enc !== null) checkPublicKey(enc, 'payload/recovery-enc');
 };
 
 const checkDeviceIds = (list, code) => {
@@ -170,7 +160,7 @@ const checkEnvelope = (record) => {
 };
 
 const readEvent = async (input) => {
-  const record = toRecord(input);
+  const record = toRecord(input, EVENT_MAX_BYTES);
   checkEnvelope(record);
   const names = PAYLOAD_KEYS.get(record.action).slice();
   const isOptional = record.action === 'permissions';
@@ -399,6 +389,17 @@ const readStart = async (genesis) => {
   return { ...read, state };
 };
 
+const walk = async (genesis, events, visit) => {
+  const read = await readStart(genesis);
+  let { state } = read;
+  for (const input of events) {
+    const applied = await applyEvent(state, input);
+    state = applied.state;
+    visit(applied);
+  }
+  return state;
+};
+
 const replay = async (genesis, events) => {
   const read = await readStart(genesis);
   if (events.length > MAX_EVENTS) fail('replay/limit');
@@ -547,6 +548,7 @@ export {
   RECOVERY_ISSUER,
   readEvent,
   applyEvent,
+  walk,
   replay,
   createEvent,
   createAdmit,

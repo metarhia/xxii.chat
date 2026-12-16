@@ -1,4 +1,4 @@
-import { cloneTemplate, showHosted } from './view.js';
+import { cloneTemplate, optionOf, showHosted } from './view.js';
 
 const TAG = 'xxii-confirm';
 const CONFIRMED = 'confirm';
@@ -43,9 +43,7 @@ const picker = (choices) => {
   const select = document.createElement('select');
   select.className = 'confirm-select';
   for (const item of choices.items) {
-    const option = document.createElement('option');
-    option.value = item.value;
-    option.textContent = item.label;
+    const option = optionOf(item.value, item.label);
     option.selected = item.value === choices.value;
     select.append(option);
   }

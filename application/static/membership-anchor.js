@@ -20,6 +20,7 @@ import {
   createCheckpoint,
   readEvent,
   readStart,
+  walk,
 } from './membership.js';
 import { anchorHash } from './checkpoint.js';
 
@@ -175,16 +176,7 @@ const createAnchorBook = (options = {}) => {
     return true;
   };
 
-  const scan = async (genesis, events) => {
-    const read = await readStart(genesis);
-    let state = read.state;
-    for (const input of events) {
-      const applied = await applyEvent(state, input);
-      state = applied.state;
-      learn(applied);
-    }
-    return state;
-  };
+  const scan = (genesis, events) => walk(genesis, events, learn);
 
   const trusts = (userId, eventId) => users.get(userId)?.has(eventId) === true;
 

@@ -5,7 +5,6 @@ import {
   isB64u,
   hex,
   utf8,
-  canonical,
   canonicalText,
   parseCanonical,
   hasExactKeys,
@@ -14,7 +13,7 @@ import {
 } from './canonical.js';
 import { SUITE, hash, hashBody, randomBytes, sign, verify } from './suite.js';
 import { PROTOCOL_VERSION } from './protocol.js';
-import { bodyOf, readDescriptor } from './identity-records.js';
+import { bodyOf, readDescriptor, toRecord } from './identity-records.js';
 import { isDeviceId, isEventId, isHex64 } from './ids.js';
 import { isRandomId, isUserId, randomId } from './ids.js';
 import { MAX_PROOF_EVENTS } from './membership-cache.js';
@@ -65,13 +64,6 @@ const deny = (code, reason) => {
   error.code = code;
   error.reason = reason ?? '';
   throw error;
-};
-
-const toRecord = (input, maxBytes) => {
-  const isText = typeof input === 'string' || input instanceof Uint8Array;
-  if (isText) return parseCanonical(input, maxBytes);
-  canonical(input, maxBytes);
-  return input;
 };
 
 const originAudience = async (origin) => {

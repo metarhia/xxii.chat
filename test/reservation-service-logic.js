@@ -172,7 +172,7 @@ test('closing the service releases what it holds', async (t) => {
 });
 
 test('the note names the device and the time', async () => {
-  const { reservationLines, deviceNames, clock } = await loadClient();
+  const { reservationLines, deviceNames } = await loadClient();
   const nameOf = deviceNames(
     [
       { deviceId: 'd1', name: 'Phone' },
@@ -194,7 +194,6 @@ test('the note names the device and the time', async () => {
     'Being edited on Work laptop',
     'Reserved by device abcdef01 until 09:05',
   ]);
-  assert.equal(clock(expires), '09:05');
 });
 
 test('the client holds, renews and releases through the unit', async () => {

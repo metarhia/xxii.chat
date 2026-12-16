@@ -257,6 +257,12 @@ const createWorkerSession = (options) => {
     };
   };
 
+  const freshFields = (key) => {
+    const at = now();
+    const id = crypto.randomUUID();
+    return { id, key, unlockedAt: at, lastActivity: at, skew0: skew() };
+  };
+
   const unlock = async ({ key }, clientId) => {
     const holder = await required();
     throttle();
@@ -269,9 +275,8 @@ const createWorkerSession = (options) => {
       participants.add(clientId);
       return activated(holder);
     }
-    const at = now();
-    const id = crypto.randomUUID();
-    const fields = { id, key, unlockedAt: at, lastActivity: at, skew0: skew() };
+    const fields = freshFields(key);
+    const { id } = fields;
     begin(fields, clientId);
     const result = await unlockWith(holder, key);
     broadcast({ op: 'unlocked', id });
@@ -349,15 +354,8 @@ const createWorkerSession = (options) => {
       return { state: keys.state, session: null };
     }
     if (keys.state === 'unprotected') {
-      const at = now();
-      const id = crypto.randomUUID();
-      const fields = {
-        id,
-        key,
-        unlockedAt: at,
-        lastActivity: at,
-        skew0: skew(),
-      };
+      const fields = freshFields(key);
+      const { id } = fields;
       begin(fields, clientId);
       try {
         await keys.protect(key, { derivation });

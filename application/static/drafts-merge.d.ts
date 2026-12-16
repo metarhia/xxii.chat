@@ -47,12 +47,6 @@ declare function clearDraft(
   device: string,
   now: number,
 ): Record<string, DraftVersion>;
-declare function resolveWith(
-  value: unknown,
-  device: string,
-  chosen: DraftInput,
-  now: number,
-): Record<string, DraftVersion>;
 export {
   DraftInput,
   DraftVersion,
@@ -70,5 +64,4 @@ export {
   resolveDraft,
   editDraft,
   clearDraft,
-  resolveWith,
 };

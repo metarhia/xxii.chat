@@ -3,7 +3,7 @@ import { createButton } from './record-panel.js';
 import { createSideBar, createSideBody } from './call-side.js';
 import { rosterOf } from './call-hands.js';
 import { createStageLists } from './studio-view.js';
-import { optionOf } from './view.js';
+import { labeled, optionOf } from './view.js';
 
 const TAG = 'xxii-call-people';
 const POLICIES = ['open', 'link', 'approval'];
@@ -12,12 +12,7 @@ const field = (doc) => {
   const select = doc.createElement('select');
   select.id = 'call-policy';
   for (const value of POLICIES) select.append(optionOf(value, value));
-  const box = doc.createElement('label');
-  box.className = 'call-field';
-  const caption = doc.createElement('span');
-  caption.textContent = 'policy';
-  box.append(caption, select);
-  return box;
+  return labeled(select, 'policy');
 };
 
 const register = () => {

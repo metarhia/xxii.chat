@@ -4,6 +4,7 @@ import { Emitter } from './metautil.js';
 import { createClock } from './clock.js';
 import { readJson, writeJson } from './view.js';
 import { captureLocalPreferences } from './preferences.js';
+import { MEDIA_SLOTS } from './relay-logic.js';
 
 const CAMERA = {
   width: { ideal: 1280 },
@@ -384,7 +385,7 @@ class LinkMediaPolicy {
     if (this.closed || !this.link.connected) return;
     const receiver = this.link.receiver('camera');
     if (receiver?.track) receiver.track.enabled = !this.audioOnly;
-    for (const slot of ['mic', 'camera', 'screen', 'screenAudio']) {
+    for (const slot of MEDIA_SLOTS) {
       const sender = this.link.sender(slot);
       if (!sender) continue;
       const canSet = typeof sender.setParameters === 'function';
@@ -428,8 +429,7 @@ class LinkMediaPolicy {
       const reports = await pc.getStats();
       if (this.closed) return;
       const lanes = new Map();
-      const slots = ['mic', 'camera', 'screen', 'screenAudio'];
-      for (const slot of slots.concat(['relayAudio', 'relayVideo'])) {
+      for (const slot of MEDIA_SLOTS.concat(['relayAudio', 'relayVideo'])) {
         const sent = this.link.sender(slot)?.track;
         const received = this.link.receiver(slot)?.track;
         if (sent) lanes.set(sent.id, slot);
@@ -439,7 +439,7 @@ class LinkMediaPolicy {
       this.previousStats = stats;
       this.link.emit('stats', stats);
       let required = 0;
-      for (const slot of ['mic', 'camera', 'screen', 'screenAudio']) {
+      for (const slot of MEDIA_SLOTS) {
         const sender = this.link.sender(slot);
         if (!sender?.track) continue;
         const policy = this.options(slot, sender);

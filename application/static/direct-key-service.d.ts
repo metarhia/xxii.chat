@@ -27,7 +27,7 @@ interface DirectKeys {
     items: Array<{ seq: number; text: string }>,
   ): Promise<EnvelopeResult[]>;
   latest(): KeyRef | null;
-  state(): { keys: number; epoch: number | null; peerEpoch: number | null };
+  state(): { keys: number; epoch: number | null };
 }
 
 declare function createDirectKeys(options: DirectKeysOptions): DirectKeys;

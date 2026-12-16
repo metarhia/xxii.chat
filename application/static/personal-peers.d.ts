@@ -34,7 +34,6 @@ interface PersonalPeersOptions {
     perms: string[];
     side: PeerSide;
   } | null>;
-  onBehind?: (info: { deviceId: string; horizon: number }) => void;
   report?: (error: Error) => void;
   now?: () => number;
   timers?: {

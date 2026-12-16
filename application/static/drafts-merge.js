@@ -121,10 +121,7 @@ const editDraft = (value, device, input, now) => {
 
 const clearDraft = (value, device, now) => editDraft(value, device, {}, now);
 
-const resolveWith = (value, device, chosen, now) =>
-  editDraft(value, device, chosen, now);
-
 export { MAX_TEXT, PREFIX, DEVICE };
 export { isVersion, fieldOf, versionsOf, supersedes, headsOf };
 export { isDraftSeed };
-export { resolveDraft, editDraft, clearDraft, resolveWith };
+export { resolveDraft, editDraft, clearDraft };

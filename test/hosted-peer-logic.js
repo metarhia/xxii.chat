@@ -39,6 +39,8 @@ const loadPeer = async (storage) => {
     principal: async (who) => (who === client ? own : other),
     approved: async () => true,
     resource: async () => true,
+    parse: (scope) =>
+      scope === SCOPE ? { scope, entity: 'chat', id: 'general' } : null,
   };
   const sandbox = {
     node: { crypto },

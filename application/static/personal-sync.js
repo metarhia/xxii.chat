@@ -378,4 +378,4 @@ const createPersonalSync = (options) => {
   };
 };
 
-export { SERVER, createPersonalSync };
+export { SERVER, BROWSER_TIMERS, createPersonalSync };

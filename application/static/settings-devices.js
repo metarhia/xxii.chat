@@ -190,6 +190,22 @@ const unlinkGroup = () => {
   );
 };
 
+const radioGroup = (items, value, { name, act, prefix, label, disabled }) => {
+  const group = create('div', 'segmented');
+  group.setAttribute('role', 'radiogroup');
+  group.setAttribute('aria-label', label);
+  for (const { id, label: text } of items) {
+    const segment = create('label', 'segment');
+    const input = create('input');
+    Object.assign(input, { type: 'radio', name, value: id, disabled });
+    Object.assign(input.dataset, { act, key: `${prefix}-${id}` });
+    input.checked = id === value;
+    segment.append(input, create('span', '', text));
+    group.append(segment);
+  }
+  return group;
+};
+
 class SettingsDevices extends globalThis.HTMLElement {
   #model = null;
   #events = [];
@@ -270,10 +286,6 @@ class SettingsDevices extends globalThis.HTMLElement {
   set notice(value) {
     this.#notice = value;
     this.paint();
-  }
-
-  get isEditing() {
-    return this.#editing !== '';
   }
 
   paint() {
@@ -467,44 +479,24 @@ class SettingsDevices extends globalThis.HTMLElement {
     const rows = [row('Synchronization', [text], time ? [time] : [])];
     const { current, choices } = model.profile;
     if (current !== null) {
-      const controls = choices.map((choice) => {
-        const label = create('label', 'segment');
-        const input = create('input');
-        input.type = 'radio';
-        input.name = 'sync-profile';
-        input.dataset.act = 'profile';
-        input.dataset.key = `profile-${choice.id}`;
-        input.value = choice.id;
-        input.disabled = !model.storage.available;
-        input.checked = choice.id === current.id;
-        label.append(input, create('span', '', choice.label));
-        return label;
-      });
       const title = choices.length > 0 ? 'Device profile' : current.label;
-      const profile = create('div', 'segmented');
-      profile.setAttribute('role', 'radiogroup');
-      profile.setAttribute('aria-label', 'Device profile');
-      profile.append(...controls);
+      const profile = radioGroup(choices, current.id, {
+        name: 'sync-profile',
+        act: 'profile',
+        prefix: 'profile',
+        label: 'Device profile',
+        disabled: !model.storage.available,
+      });
       const choice = choices.length > 0 ? [profile] : [];
       rows.push(row(title, [current.note], choice));
     }
-    const modes = model.storage.modes.map((it) => {
-      const label = create('label', 'segment');
-      const input = create('input');
-      input.type = 'radio';
-      input.name = 'storage-mode';
-      input.dataset.act = 'storage-mode';
-      input.dataset.key = `mode-${it.id}`;
-      input.value = it.id;
-      input.disabled = !model.storage.available;
-      input.checked = it.id === model.storage.mode;
-      label.append(input, create('span', '', it.label));
-      return label;
+    const mode = radioGroup(model.storage.modes, model.storage.mode, {
+      name: 'storage-mode',
+      act: 'storage-mode',
+      prefix: 'mode',
+      label: 'Storage mode',
+      disabled: !model.storage.available,
     });
-    const mode = create('div', 'segmented');
-    mode.setAttribute('role', 'radiogroup');
-    mode.setAttribute('aria-label', 'Storage mode');
-    mode.append(...modes);
     const { files, available, selected, recordings, limit } = model.storage;
     const progress = files
       ? [`${files.complete} of ${files.total} files stored on this device.`]

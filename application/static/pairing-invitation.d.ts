@@ -41,7 +41,6 @@ declare const DEFAULT_TTL_MS: number;
 declare const MIN_TTL_MS: number;
 declare const MAX_TTL_MS: number;
 declare const SECRET_BYTES: number;
-declare const CODE_DIGITS: number;
 declare const METHODS: PairingMethod[];
 declare const SECRET_METHODS: PairingMethod[];
 declare const PRESETS: InvitePreset[];
@@ -78,7 +77,6 @@ export {
   MIN_TTL_MS,
   MAX_TTL_MS,
   SECRET_BYTES,
-  CODE_DIGITS,
   METHODS,
   SECRET_METHODS,
   PRESETS,

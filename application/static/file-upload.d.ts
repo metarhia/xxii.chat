@@ -16,7 +16,6 @@ interface FileUploader {
     manifestId: string;
     signal?: AbortSignal;
   }): Promise<UploadResult>;
-  missingOn(scope: string, ids: string[]): Promise<string[]>;
 }
 
 declare const DEFAULT_CONCURRENCY: number;

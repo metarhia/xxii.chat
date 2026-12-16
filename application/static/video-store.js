@@ -11,7 +11,7 @@ import {
 import { serveMedia } from './globalstorage.js';
 import { isDeviceId, isUserId } from './ids.js';
 import { sha256Hex } from './hash.js';
-import { findProductRecord, productData, productId } from './storage-schema.js';
+import { findProductRecord, productId } from './storage-schema.js';
 import {
   PIECE_BYTES,
   POSTER_INDEX,
@@ -23,6 +23,7 @@ import {
   validIndex,
   verifiedPoster,
 } from './video-pieces.js';
+import { storageProducts } from './storage-products.js';
 import { queueLock } from './queue-lock.js';
 
 const ENTITY = 'local-video';
@@ -117,20 +118,12 @@ const createVideoStore = ({
   const find = (key, entity, id) =>
     findProductRecord(storage, id, { entity, scope: key.scope });
 
+  const products = storageProducts(storage);
   const set = async (key, entity, id, data, expected) => {
     const { scope, signal } = key;
     const recordId = productId(entity, scope, id);
-    const revision = await storage.set(
-      recordId,
-      productData(entity, id, data),
-      {
-        entity,
-        scope,
-        revision: expected,
-        signal,
-        sync: 'local',
-      },
-    );
+    const options = { revision: expected, signal, sync: 'local' };
+    const revision = await products.set(entity, scope, id, data, options);
     if (!revision) throw new Error('Stored video changed.');
     return { id, recordId, entity, scope, revision, data };
   };

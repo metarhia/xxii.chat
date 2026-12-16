@@ -30,16 +30,17 @@ const isMark = (node) => node?.$lww?.value === true;
 
 const isCount = (node) => isCounter(node?.$lww?.value);
 
+const checkFields = ({ data }, id, isValid) => {
+  const allowed = [deliveredName(id), readName(id)];
+  const names = Object.keys(data);
+  const isKnown = names.every((name) => allowed.includes(name));
+  if (names.length === 0 || !isKnown) return 'fields';
+  return names.every((name) => isValid(data[name])) || 'value';
+};
+
 const checkChain = ({ delta, header }, deviceId) => {
   if (deviceId === header.deviceId) return 'chain';
-  const allowed = new Set([
-    deliveredName(header.deviceId),
-    readName(header.deviceId),
-  ]);
-  const names = Object.keys(delta.data);
-  const isNames = names.length > 0 && names.every((name) => allowed.has(name));
-  if (!isNames) return 'fields';
-  return names.every((name) => isCount(delta.data[name])) || 'value';
+  return checkFields(delta, header.deviceId, isCount);
 };
 
 const checkReceipt = (input) => {
@@ -48,14 +49,7 @@ const checkReceipt = (input) => {
   const deviceId = chainOf(delta.target);
   if (deviceId !== null) return checkChain(input, deviceId);
   if (opOf(delta.target) === null) return 'target';
-  const allowed = new Set([
-    deliveredName(header.userId),
-    readName(header.userId),
-  ]);
-  const names = Object.keys(delta.data);
-  const isNames = names.length > 0 && names.every((name) => allowed.has(name));
-  if (!isNames) return 'fields';
-  return names.every((name) => isMark(delta.data[name])) || 'value';
+  return checkFields(delta, header.userId, isMark);
 };
 
 const validatorOf = (check) => async (input) => {

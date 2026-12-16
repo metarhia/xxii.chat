@@ -2,12 +2,6 @@ const MAX_SCOPES = 256;
 const MAX_SYNC_PEERS = 64;
 const LEASE_MS = 60_000;
 const DEVICE = /^[a-f0-9]{64}$/;
-const RESOURCE = /^hosted:(chat|feed):([a-z0-9-]{1,64})$/;
-
-const targetOf = (scope) => {
-  const match = typeof scope === 'string' ? RESOURCE.exec(scope) : null;
-  return match ? { scope, entity: match[1], id: match[2] } : null;
-};
 
 const currentSelection = (client, principal) => {
   const state = domain.hosting.connections.get(client);
@@ -45,7 +39,7 @@ const attachmentOf = async (item, scope, clients) => {
     return null;
   }
   const file = await products.read(id, { scope });
-  const container = targetOf(scope);
+  const container = domain.hosting.parse(scope);
   const photo = file?.entity === chat.PROFILE_PHOTO;
   if (
     (!photo && file?.entity !== 'file') ||
@@ -158,7 +152,7 @@ const attachmentOf = async (item, scope, clients) => {
     ) {
       return null;
     }
-    const targets = scopes.map(targetOf);
+    const targets = scopes.map((scope) => domain.hosting.parse(scope));
     if (targets.includes(null)) return null;
     const presence = domain.presence.clients;
     const remote = presence.get(device);

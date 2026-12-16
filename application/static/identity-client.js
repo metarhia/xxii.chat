@@ -55,7 +55,6 @@ const createIdentityClient = ({ api, storage = preferences }) => {
     identity: () => api.identity(),
     sync,
     reset,
-    acceptDevice,
   };
 };
 

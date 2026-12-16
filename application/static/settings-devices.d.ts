@@ -21,7 +21,6 @@ interface SettingsDevices extends HTMLElement {
     flow: RecoveryFlow | null,
   ): void;
   set notice(value: DevicesNotice | null);
-  readonly isEditing: boolean;
   paint(): void;
 }
 

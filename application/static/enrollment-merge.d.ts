@@ -75,17 +75,6 @@ declare function createEnrollmentMerge(options: {
     ): Promise<unknown>;
   };
   identity: IdentityService;
-  readSource(userId: string): Promise<{
-    get(id: string): Promise<Record<string, unknown> | null>;
-    query(
-      entity: string,
-      after: string | undefined,
-      limit: number,
-    ): Promise<{
-      items: Array<{ id: string; value: unknown }>;
-      next: string | null;
-    }>;
-  }>;
   personal: Pick<PersonalService, 'fillMissing' | 'state'>;
 }): EnrollmentMerge;
 

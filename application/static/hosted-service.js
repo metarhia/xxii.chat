@@ -635,4 +635,4 @@ const createHosting = (options) => {
   };
 };
 
-export { createHosting, scopeOf, HOSTED_ENTITIES };
+export { createHosting, codeOf, scopeOf, HOSTED_ENTITIES };

@@ -1,5 +1,5 @@
 import { IDLE_CHOICES, MIN_PASSWORD, LOCK_DEFAULTS } from './session-rules.js';
-import { emit } from './view.js';
+import { emit, optionOf } from './view.js';
 
 const IDLE_LABELS = new Map([
   [0, 'Never'],
@@ -126,10 +126,7 @@ class SecurityPage extends globalThis.HTMLElement {
     const doc = this.ownerDocument;
     const select = this.querySelector('#security-idle');
     for (const value of IDLE_CHOICES) {
-      const option = doc.createElement('option');
-      option.value = String(value);
-      option.textContent = IDLE_LABELS.get(value);
-      select.append(option);
+      select.append(optionOf(value, IDLE_LABELS.get(value)));
     }
     const list = this.querySelector('.security-statements');
     for (const text of STATEMENTS) {

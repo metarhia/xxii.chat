@@ -875,9 +875,6 @@ class ChatApplication extends Application {
     });
     this.mesh.on('leader', () => this.logger.log('This tab runs the mesh'));
     this.mesh.on('error', (error) => this.logger.log('Mesh:', error.message));
-    this.mesh.on('file', (file) => {
-      this.logger.log('File received over WebRTC:', file.checksum);
-    });
     const isSidebarHidden = readSetting(SIDEBAR_KEY, '') === 'hidden';
     this.app.setSidebarHidden(isSidebarHidden);
     this.settingsScreen.pages.profile.nick = this.username;
@@ -1228,9 +1225,6 @@ class ChatApplication extends Application {
     });
     this.sidebar.addEventListener('xxii-sidebar-collection', ({ detail }) =>
       COMMANDS[detail].run(this),
-    );
-    this.collectionsView.addEventListener('xxii-collections-close', () =>
-      this.closeCollections(),
     );
     this.collectionsView.addEventListener('xxii-collections-sidebar', () =>
       this.toggleSidebar(),
@@ -3571,11 +3565,7 @@ class ChatApplication extends Application {
 
   hidePanel(confirm = true) {
     if (confirm && this.capture?.isActive) {
-      this.askStopCapture((allowed) => {
-        if (!allowed) return;
-        this.hidePanel(false);
-        if (this.layers.includes('panel')) this.popLayer('panel');
-      });
+      this.askLeaveCapture();
       return false;
     }
     if (this.capture) this.stopCaptureNow();
@@ -3658,11 +3648,8 @@ class ChatApplication extends Application {
       if (this.panel === '') this.openSettings('recordings');
     };
     if (this.panel === 'capture' && this.capture?.isActive) {
-      this.askStopCapture((allowed) => {
-        if (!allowed) return;
-        this.hidePanel(false);
-        if (this.layers.includes('panel')) this.popLayer('panel');
-        open();
+      this.askLeaveCapture((allowed) => {
+        if (allowed) open();
       });
       return;
     }
@@ -3676,6 +3663,16 @@ class ChatApplication extends Application {
     this.capture = null;
     this.renderRecordingsState();
     capture.dispose().catch((error) => this.report(error));
+  }
+
+  askLeaveCapture(next = () => {}) {
+    this.askStopCapture((allowed) => {
+      if (allowed) {
+        this.hidePanel(false);
+        this.popLayer('panel');
+      }
+      next(allowed);
+    });
   }
 
   askStopCapture(next) {
@@ -3714,7 +3711,7 @@ class ChatApplication extends Application {
     if (this.recordingsView.isOpen) {
       return this.recordings.refresh().catch((error) => this.report(error));
     }
-    return localIdsOf(navigator.storage)
+    return localIdsOf()
       .then((ids) => {
         if (request === this.localRevision) this.setLocalRecordings(ids);
       })
@@ -5034,6 +5031,15 @@ class ChatApplication extends Application {
     }
   }
 
+  async storePrivateFile(file, conversation, expected, tracking) {
+    const fallback = isVideoFile(file) ? 'Video' : 'file';
+    const name = (file.name || fallback).normalize('NFC');
+    const mime = typeOf(file.type) || 'application/octet-stream';
+    const meta = { conversation, expected, name, mime, ...tracking };
+    const saved = await addProtectedFile(this.metacom, file, meta);
+    return { fileId: saved.fileId, name, mime, length: saved.length };
+  }
+
   async sendDraft(draft, chat, selection, pending, media) {
     if (!this.replicaOf(chat)) {
       this.showNotification('This conversation is not available');
@@ -5056,51 +5062,21 @@ class ChatApplication extends Application {
     try {
       for (const file of media) {
         const note = this.noteInfo.get(file)?.data;
-        if (isVideoFile(file)) {
-          const tracking = beginVideoTask(file);
-          const name = (file.name || 'Video').normalize('NFC');
-          try {
-            if (privateChat) {
-              tracking.task.update({ detail: 'Uploading' });
-              const mime = typeOf(file.type) || 'application/octet-stream';
-              const saved = await addProtectedFile(this.metacom, file, {
-                conversation: chat,
-                expected,
-                name,
-                mime,
-                task: tracking.task,
-                signal: tracking.signal,
-              });
-              const { fileId, length } = saved;
-              files.push({ fileId, name, mime, length, ...note });
-            } else {
-              const saved = await storeFile(file, undefined, tracking);
-              files.push({ ...saved, ...note });
-            }
-            const label = files[files.length - 1].name;
-            tracking.task.update({
-              detail: 'Opening the video in the chat',
-              progress: UPLOAD_SHARE,
-            });
-            openings.push({ task: tracking.task, name: label });
-          } catch (error) {
-            tracking.task.finish();
-            throw error;
-          }
-        } else if (privateChat) {
-          const name = (file.name || 'file').normalize('NFC');
-          const mime = typeOf(file.type) || 'application/octet-stream';
-          const saved = await addProtectedFile(this.metacom, file, {
-            conversation: chat,
-            expected,
-            name,
-            mime,
-          });
-          const { fileId, length } = saved;
-          files.push({ fileId, name, mime, length, ...note });
-        } else {
-          const saved = await storeFile(file);
+        const tracking = isVideoFile(file) ? beginVideoTask(file) : undefined;
+        const task = tracking?.task;
+        try {
+          if (privateChat) task?.update({ detail: 'Uploading' });
+          const saved = privateChat
+            ? await this.storePrivateFile(file, chat, expected, tracking)
+            : await storeFile(file, undefined, tracking);
           files.push({ ...saved, ...note });
+          if (!task) continue;
+          const detail = 'Opening the video in the chat';
+          task.update({ detail, progress: UPLOAD_SHARE });
+          openings.push({ task, name: saved.name });
+        } catch (error) {
+          task?.finish();
+          throw error;
         }
       }
     } catch (error) {
@@ -6589,23 +6565,28 @@ class ChatApplication extends Application {
   recordCallStart(chat, opened) {
     const state = opened.state;
     const id = opened.id;
-    const isDirect = isPair(chat);
     const host = this.userId;
     const nick = this.username;
     const started = state?.started;
     const timestamp = typeof started === 'number' ? started : Date.now();
     const title = this.storedTitle(chat);
     const fields = { chat, host, nick, timestamp, title };
-    if (isDirect) {
-      this.mutateDirect(chat, 'call', id, fields).catch((error) =>
-        this.report(error),
-      );
-    } else {
-      const replica = this.replicaOf(chat);
-      if (replica) saveCall(replica, { id, ...fields });
-    }
+    this.writeRecord(chat, 'call', id, fields, (replica) =>
+      saveCall(replica, { id, ...fields }),
+    );
     this.beginCallBook(id, chat, true, nick);
     if (state) this.noteRoster(state);
+  }
+
+  writeRecord(chat, entity, id, fields, save) {
+    if (isPair(chat)) {
+      this.mutateDirect(chat, entity, id, fields).catch((error) =>
+        this.report(error),
+      );
+      return;
+    }
+    const replica = this.replicaOf(chat);
+    if (replica) save(replica);
   }
 
   prepareJoinedCall(chat, id) {
@@ -6647,9 +6628,7 @@ class ChatApplication extends Application {
     if (isPair(chat)) {
       if (!book.isHost) return;
       const fields = { ended, peak, names: names.slice(0, MAX_LENGTH) };
-      this.mutateDirect(chat, 'call', id, fields).catch((error) =>
-        this.report(error),
-      );
+      this.writeRecord(chat, 'call', id, fields);
     } else {
       saveCallEnd(replica, id, { ended, peak, names });
     }
@@ -6831,11 +6810,7 @@ class ChatApplication extends Application {
     if (this.capture?.isActive) {
       if (this.captureAsk) return false;
       const { promise, resolve } = Promise.withResolvers();
-      this.askStopCapture((allowed) => {
-        if (allowed) {
-          this.hidePanel(false);
-          if (this.layers.includes('panel')) this.popLayer('panel');
-        }
+      this.askLeaveCapture((allowed) => {
         resolve(allowed && this.panel !== 'capture');
       });
       return promise;
@@ -6855,7 +6830,7 @@ class ChatApplication extends Application {
   attachSession(endpoint, call, chat, token, camera, route = null) {
     const ice = () => this.iceConfiguration();
     const api = route ?? this.api;
-    const options = { api, endpoint, call, chat, ice, pagehide: false };
+    const options = { api, endpoint, call, chat, ice };
     const session = new CallSession(options);
     this.closeSearch();
     this.ensureCallStage().attach(session, token, camera);
@@ -7008,27 +6983,17 @@ class ChatApplication extends Application {
     const nick = this.username;
     const fields = { chat, call, author, nick, timestamp };
     if (typeof stopped === 'number') fields.stopped = stopped;
-    if (isPair(chat)) {
-      this.mutateDirect(chat, 'recording', id, fields).catch((error) =>
-        this.report(error),
-      );
-    } else {
-      const replica = this.replicaOf(chat);
-      if (replica) saveRecording(replica, { id, ...fields });
-    }
+    this.writeRecord(chat, 'recording', id, fields, (replica) =>
+      saveRecording(replica, { id, ...fields }),
+    );
     this.refreshRecordings();
   }
 
   recordRecordingStop({ id, chat, stopped }) {
     const fields = { stopped };
-    if (isPair(chat)) {
-      this.mutateDirect(chat, 'recording', id, fields).catch((error) =>
-        this.report(error),
-      );
-    } else {
-      const replica = this.replicaOf(chat);
-      if (replica) saveRecordingStop(replica, id, fields);
-    }
+    this.writeRecord(chat, 'recording', id, fields, (replica) =>
+      saveRecordingStop(replica, id, fields),
+    );
     this.refreshRecordings();
   }
 

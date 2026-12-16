@@ -476,4 +476,5 @@ const mp4Index = async (file, read, signal) => {
   return { keys, build };
 };
 
+export { join, words, ascii, box };
 export { mp4Index, mp4Tracks, mp4Time, mp4Layout, selectTrack, movieScaleOf };

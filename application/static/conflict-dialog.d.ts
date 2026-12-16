@@ -28,7 +28,6 @@ declare global {
 
 export function createConflictDialog(): ConflictDialog;
 export function valueText(value: unknown): string;
-export function labelOf(choice: ConflictChoice): string;
 export function needsVersion(
   conflict: { heads: { origin: string }[] },
   strategy: string | undefined,

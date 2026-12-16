@@ -1,4 +1,3 @@
-const SCOPES = /^hosted:(chat|feed):([a-z0-9-]{1,64})$/;
 const TOKEN = /^[A-Za-z0-9_-]{43,86}$/;
 const BEARER = /^Bearer ([A-Za-z0-9_-]{43,86})$/i;
 const MAX_NODES = 32;
@@ -13,14 +12,9 @@ const unavailable = () => new DomainError('nodepeer/unavailable');
 
 const digest = (text) => node.crypto.hash('sha256', text, 'buffer');
 
-const scopeOf = (scope) => {
-  const match = typeof scope === 'string' ? SCOPES.exec(scope) : null;
-  return match ? { scope, entity: match[1], id: match[2] } : null;
-};
-
 const scopesOf = (scopes) => {
   if (!Array.isArray(scopes) || scopes.length > MAX_SCOPES) return null;
-  if (scopes.some((scope) => scopeOf(scope) === null)) return null;
+  if (scopes.some((scope) => domain.hosting.parse(scope) === null)) return null;
   return new Set(scopes);
 };
 
@@ -363,7 +357,9 @@ const availableScopes = async (requested, hosted) => {
     const approved = await domain.hosting.approved(scope);
     if (!approved) continue;
     if (hosted) {
-      const available = await domain.hosting.resource(scopeOf(scope));
+      const available = await domain.hosting.resource(
+        domain.hosting.parse(scope),
+      );
       if (!available) continue;
     }
     selected.add(scope);

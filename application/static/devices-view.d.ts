@@ -22,7 +22,6 @@ interface DeviceRow {
   perms: string[];
   preset: string;
   presetLabel: string;
-  permsText: string;
   history: 'full' | 'none' | null;
   since: number;
   isThis: boolean;
@@ -124,8 +123,6 @@ declare const REDUCE_TEXT: string;
 declare function presetLabel(preset: string): string;
 declare function presetNote(preset: string): string;
 declare function permsText(perms: string[]): string;
-declare function permsOf(preset: Preset): string[];
-declare function reducesReadAccess(before: string[], after: string[]): boolean;
 declare function permissionsImpact(before: string[], preset: Preset): string[];
 declare function revokeLines(name: string): string[];
 declare function labelOf(
@@ -153,8 +150,6 @@ export {
   presetLabel,
   presetNote,
   permsText,
-  permsOf,
-  reducesReadAccess,
   permissionsImpact,
   revokeLines,
   labelOf,

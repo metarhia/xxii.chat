@@ -18,6 +18,9 @@ const LABELS = {
   'prefer-authority': 'Keep the authority version',
 };
 
+const labelOf = ({ strategy, resolver }) =>
+  strategy === 'custom' ? `Use the ${resolver} rule` : LABELS[strategy];
+
 const REASONS = {
   '': 'The versions can be merged',
   conflict: 'The same fields changed in both versions',
@@ -100,4 +103,5 @@ const pathText = (path) =>
 
 export { PREFIX, STRATEGIES, LABELS, REASONS, ORIGINS, CHANGED };
 export { preferenceKey, parsePreference, formatPreference };
-export { offeredStrategies, isOffered, planFor, isChanged, pathText };
+export { offeredStrategies, isOffered, planFor, isChanged };
+export { labelOf, pathText };

@@ -14,7 +14,6 @@ interface ProfileRowElement extends HTMLElement {
   paint(state: ProfileState): void;
   countPeers(peers: number): void;
   paintSettings(isOpen: boolean): void;
-  paintRecordings(isOpen: boolean, isRecording: boolean): void;
   setVersionBusy(isBusy: boolean): void;
   paintVersion(state: { version: string; next: string }): void;
 }

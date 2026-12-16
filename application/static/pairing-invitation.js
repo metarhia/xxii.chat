@@ -13,7 +13,6 @@ const DEFAULT_TTL_MS = 5 * 60 * 1000;
 const MIN_TTL_MS = 60 * 1000;
 const MAX_TTL_MS = 30 * 60 * 1000;
 const SECRET_BYTES = 16;
-const CODE_DIGITS = 8;
 const ORIGIN_MAX = 120;
 const HEADER_BYTES = 141;
 const TEXT_PREFIX = 'xxii1:';
@@ -220,7 +219,6 @@ export {
   MIN_TTL_MS,
   MAX_TTL_MS,
   SECRET_BYTES,
-  CODE_DIGITS,
   METHODS,
   SECRET_METHODS,
   PRESETS,

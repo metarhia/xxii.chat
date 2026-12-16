@@ -1,9 +1,5 @@
 type OutboxState =
-  | 'committed'
-  | 'queued'
-  | 'relayed'
-  | 'applied'
-  | 'quarantined';
+  'committed' | 'queued' | 'relayed' | 'applied' | 'quarantined';
 
 interface OutboxView {
   opId: string;
@@ -54,7 +50,6 @@ declare const MAX_ENTRIES: number;
 declare function createOutbox(options?: {
   max?: number;
   now?: () => number;
-  backoff?: { base: number; cap: number };
   relayAfterApply?: boolean;
   snapshot?: OutboxSnapshot;
 }): Outbox;

@@ -27,7 +27,7 @@ const viewOf = (entry) => ({
 
 const createOutbox = (options = {}) => {
   const { max = MAX_ENTRIES, now = Date.now, snapshot } = options;
-  const { backoff = BACKOFF, relayAfterApply = false } = options;
+  const { relayAfterApply = false } = options;
   const entries = new Map();
   let sequence = 0;
 
@@ -67,7 +67,7 @@ const createOutbox = (options = {}) => {
   };
 
   const delayOf = (attempts) =>
-    Math.min(backoff.cap, backoff.base * 2 ** Math.min(attempts, 16));
+    Math.min(BACKOFF.cap, BACKOFF.base * 2 ** Math.min(attempts, 16));
 
   const attempt = (opId) => {
     const entry = entryOf(opId);

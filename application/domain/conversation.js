@@ -329,6 +329,12 @@ const isChain = (chain) => {
     return isCrowded || sent >= limits.requests || waiting >= limits.requests;
   },
 
+  announce(users, conversation, kind) {
+    const { notify } = domain.conversation;
+    const data = { conversation, kind };
+    for (const userId of users) notify(userId, 'protected/conversation', data);
+  },
+
   notify(userId, name, data) {
     const members = domain.auth.sessions.get(userId);
     if (members === undefined) return;
@@ -375,10 +381,7 @@ const isChain = (chain) => {
     };
     await self.update(conversation, fields, lease);
     self.index(fields);
-    const data = { conversation, kind: 'request' };
-    for (const id of [peer, userId]) {
-      self.notify(id, 'protected/conversation', data);
-    }
+    self.announce([peer, userId], conversation, 'request');
     return { status: 'stored' };
   },
 
@@ -418,10 +421,7 @@ const isChain = (chain) => {
     await self.update(conversation, fields, lease);
     entry.accept = text;
     self.proofs.set(`${conversation}/${userId}`, chain);
-    const data = { conversation, kind: 'accept' };
-    for (const id of [entry.from, userId]) {
-      self.notify(id, 'protected/conversation', data);
-    }
+    self.announce([entry.from, userId], conversation, 'accept');
     return { status: 'stored' };
   },
 
@@ -503,12 +503,7 @@ const isChain = (chain) => {
         };
         await self.update(conversation, fields, lease);
         self.index(fields);
-        for (const id of [userId, peer]) {
-          self.notify(id, 'protected/conversation', {
-            conversation,
-            kind: 'accept',
-          });
-        }
+        self.announce([userId, peer], conversation, 'accept');
         return { status: 'stored' };
       });
     } catch (error) {
@@ -548,10 +543,7 @@ const isChain = (chain) => {
           },
         });
         self.remove(conversation);
-        const data = { conversation, kind: 'drop' };
-        for (const id of [entry.from, entry.to]) {
-          self.notify(id, 'protected/conversation', data);
-        }
+        self.announce([entry.from, entry.to], conversation, 'drop');
         return { status: 'dropped' };
       });
     } catch (error) {

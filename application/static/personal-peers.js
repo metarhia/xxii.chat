@@ -1,8 +1,5 @@
 const PREFIX = 'peer:';
-const BROWSER_TIMERS = {
-  set: (task, delay) => setTimeout(task, delay),
-  clear: (id) => clearTimeout(id),
-};
+import { BROWSER_TIMERS } from './personal-sync.js';
 import { coded, isCount } from './canonical.js';
 import { SYNC_TEXT_MAX as MAX_FRAME } from './mesh-rules.js';
 
@@ -37,11 +34,7 @@ const sourceOf = (deviceId) => PREFIX + deviceId;
 
 const createPersonalPeers = (options) => {
   const { store, keys, queue, membership, members, send } = options;
-  const {
-    onData = () => {},
-    onDenied = () => {},
-    onBehind = () => {},
-  } = options;
+  const { onData = () => {}, onDenied = () => {} } = options;
   const { report = () => {}, now = Date.now, initial = 'replay' } = options;
   const { tag = null, names = NAMES, serving = SERVING } = options;
   const { timers = BROWSER_TIMERS } = options;
@@ -259,7 +252,6 @@ const createPersonalPeers = (options) => {
           await fetchSnapshot(session);
           continue;
         }
-        onBehind({ deviceId: session.id, horizon: found.horizon });
         return;
       }
       const isShape = isTexts(found.items, LIMIT) && isCount(found.from);

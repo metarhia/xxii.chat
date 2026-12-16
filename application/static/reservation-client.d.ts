@@ -48,4 +48,3 @@ export function deviceNames(
   devices: { deviceId: string; name: string }[],
   labels?: Record<string, string>,
 ): (deviceId: string) => string;
-export function clock(timestamp: number): string;

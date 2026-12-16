@@ -410,16 +410,24 @@ const finish = async (state, by, actor) => {
   announce(state, true, clients);
 };
 
-const depart = async (state, item) => {
-  state.participants.delete(item.endpoint);
-  state.handoffs.delete(item.endpoint);
-  forget(item.client, item.endpoint);
+const dropItem = (state, { endpoint, client }) => {
+  state.participants.delete(endpoint);
+  state.handoffs.delete(endpoint);
+  forget(client, endpoint);
+};
+
+const settle = async (state, client) => {
   if (state.participants.size === 0) {
-    await finish(state, '', item.client);
+    await finish(state, '', client);
     return;
   }
   await publish(state);
   announce(state, false);
+};
+
+const depart = (state, item) => {
+  dropItem(state, item);
+  return settle(state, item.client);
 };
 
 const unknock = async (state, entry) => {
@@ -504,9 +512,7 @@ const arrive = async (client, state, args) => {
     ) {
       return fail('call/forbidden');
     }
-    state.handoffs.delete(from.endpoint);
-    state.participants.delete(from.endpoint);
-    forget(from.client, from.endpoint);
+    dropItem(state, from);
     if (state.spotlight === from.endpoint) state.spotlight = endpoint;
     const result = await enter(state, client, peer, endpoint, args.nick, true);
     from.client.emit('call/transferred', {
@@ -661,46 +667,49 @@ const removeTarget = async (state, by, endpoint) => {
   return true;
 };
 
-const promote = async (state, endpoint) => {
-  const target = state.participants.get(endpoint);
+const edit =
+  (change) =>
+  async ({ state }, args) => {
+    const refused = change(state, args);
+    if (refused) return refused;
+    await publish(state);
+    return true;
+  };
+
+const editTarget = (change) => async (access, args) => {
+  const target = access.state.participants.get(args.target);
   if (!target) return true;
-  state.cohosts.add(target.peer);
-  await publish(state);
-  return true;
+  return edit((state) => change(target, state, args))(access, args);
 };
 
-const demote = async (state, endpoint) => {
-  const target = state.participants.get(endpoint);
-  if (!target) return true;
+const promote = editTarget((target, state) => {
+  state.cohosts.add(target.peer);
+});
+
+const demote = editTarget((target, state) => {
   if (target.peer === state.host) return fail('call/bad-action');
   state.cohosts.delete(target.peer);
-  await publish(state);
-  return true;
-};
+  return null;
+});
 
-const setStage = async (state, endpoint, value) => {
-  if (typeof value !== 'boolean') return fail('call/bad-action');
-  const target = state.participants.get(endpoint);
-  if (!target) return true;
+const placeTarget = editTarget((target, state, { value }) => {
   target.stage = value;
-  await publish(state);
-  return true;
+});
+
+const setStage = (access, args) => {
+  if (typeof args.value !== 'boolean') return fail('call/bad-action');
+  return placeTarget(access, args);
 };
 
-const setJoinBackstage = async (state, value) => {
+const setJoinBackstage = edit((state, { value }) => {
   if (typeof value !== 'boolean') return fail('call/bad-action');
   state.joinBackstage = value;
-  await publish(state);
-  return true;
-};
+  return null;
+});
 
-const lowerOne = async (state, endpoint) => {
-  const target = state.participants.get(endpoint);
-  if (!target) return true;
+const lowerOne = editTarget((target) => {
   target.hand = 0;
-  await publish(state);
-  return true;
-};
+});
 
 const muteAll = (state, by, owner) => {
   for (const item of state.participants.values()) {
@@ -711,48 +720,43 @@ const muteAll = (state, by, owner) => {
   return true;
 };
 
-const lowerAll = async (state) => {
+const lowerAll = edit((state) => {
   for (const item of state.participants.values()) item.hand = 0;
-  await publish(state);
-  return true;
-};
+});
 
-const setLock = async (state, locked) => {
-  state.locked = locked;
-  await publish(state);
-  return true;
-};
+const setLock = (locked) =>
+  edit((state) => {
+    state.locked = locked;
+  });
 
-const setPolicy = async (state, value) => {
+const setPolicy = edit((state, { value }) => {
   if (!POLICIES.includes(value)) return fail('call/bad-action');
   state.policy = value;
-  await publish(state);
-  return true;
-};
+  return null;
+});
 
-const setSpotlight = async (state, value) => {
+const setSpotlight = edit((state, { value }) => {
   const clear = value === '';
   const joined = typeof value === 'string' && state.participants.has(value);
   if (!clear && !joined) return fail('call/bad-action');
   state.spotlight = value;
-  await publish(state);
-  return true;
-};
+  return null;
+});
 
 const HOST = {
   remove: (access, args) =>
     removeTarget(access.state, access.peer, args.target),
-  promote: (access, args) => promote(access.state, args.target),
-  demote: (access, args) => demote(access.state, args.target),
-  stage: (access, args) => setStage(access.state, args.target, args.value),
-  joinBackstage: (access, args) => setJoinBackstage(access.state, args.value),
-  lowerHand: (access, args) => lowerOne(access.state, args.target),
+  promote,
+  demote,
+  stage: setStage,
+  joinBackstage: setJoinBackstage,
+  lowerHand: lowerOne,
   muteAll: (access) => muteAll(access.state, access.peer, access.owner),
-  lowerHands: (access) => lowerAll(access.state),
-  lock: (access) => setLock(access.state, true),
-  unlock: (access) => setLock(access.state, false),
-  policy: (access, args) => setPolicy(access.state, args.value),
-  spotlight: (access, args) => setSpotlight(access.state, args.value),
+  lowerHands: lowerAll,
+  lock: setLock(true),
+  unlock: setLock(false),
+  policy: setPolicy,
+  spotlight: setSpotlight,
 };
 
 const accessOf = async (client, id) => {
@@ -1084,18 +1088,10 @@ const hangUp = async (state, actor, name) => {
       let last = null;
       for (const item of state.participants.values()) {
         if (now - item.seen <= limit) continue;
-        state.participants.delete(item.endpoint);
-        state.handoffs.delete(item.endpoint);
-        forget(item.client, item.endpoint);
+        dropItem(state, item);
         last = item;
       }
-      if (!last) continue;
-      if (state.participants.size === 0) {
-        await finish(state, '', last.client);
-        continue;
-      }
-      await publish(state);
-      announce(state, false);
+      if (last) await settle(state, last.client);
     }
   },
 
