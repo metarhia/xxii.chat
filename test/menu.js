@@ -6,7 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer, READY } = harness;
+const { MEDIA_FLAGS, launch, startCallServer, READY } = harness;
 
 const DESKTOP = { width: 1000, height: 700, mobile: false };
 const PHONE = { width: 390, height: 844, mobile: true };
@@ -142,15 +142,9 @@ const letterKey = (character) => {
   return { key: character, code, vk: upper.charCodeAt(0), text: character };
 };
 
-const openPage = async (t, browser, viewport = DESKTOP) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
-  const target = { url: `${ORIGIN}/`, browserContextId };
+const openPage = async (t, browser, viewport = DESKTOP, nick = 'alex') => {
+  const browserContextId = await harness.newContext(t, browser);
+  const target = { url: 'about:blank', browserContextId };
   const { targetId } = await browser.request('Target.createTarget', target);
   const attach = { targetId, flatten: true };
   const { sessionId } = await browser.request('Target.attachToTarget', attach);
@@ -158,6 +152,7 @@ const openPage = async (t, browser, viewport = DESKTOP) => {
     browser.request(method, params, sessionId);
   await send('Runtime.enable');
   await send('Page.enable');
+  await harness.loadAs(browser, sessionId, nick);
   await send('Page.bringToFront');
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const run = (body) => harness.run(browser, sessionId, body);
@@ -640,13 +635,14 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
   await t.test('the message menu keeps its reactions and roles', async () => {
     await run(
       `app.username = 'ada';
-      app.writeMessage(app.chat, 'menu line', undefined, [], '');
+      await app.writeMessage(app.chat, 'menu line', undefined, [], '');
       return true;`,
     );
     await wait(
-      `app.render(); return [...app.messageList.querySelectorAll('.message')]
-        .some((row) => row.querySelector('.content').textContent ===
-          'menu line');`,
+      `app.render();
+      const row = [...app.messageList.querySelectorAll('.message')].find(
+        (item) => item.querySelector('.content').textContent === 'menu line');
+      return Boolean(app.replica.get(row?.dataset.id)?.proof);`,
     );
     await run(
       `const style = document.createElement('style');
@@ -679,7 +675,7 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
       open: true,
       lifted: false,
       role: 'menu',
-      reactions: 9,
+      reactions: 18,
       roles: ['menuitem'],
       trigger: true,
       controls: true,
@@ -700,7 +696,7 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
         }),
       };`,
     );
-    assert.deepEqual(lines, { lines: [5, 4], inside: true });
+    assert.deepEqual(lines, { lines: [6, 6, 6], inside: true });
     const at = () =>
       run(
         `const row = app.menuElement.querySelector('.menu-reactions');
@@ -713,29 +709,27 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
     await press(page, 'ArrowRight');
     assert.equal(await at(), 1);
     await press(page, 'ArrowDown');
-    assert.equal(await at(), 6);
+    assert.equal(await at(), 7);
     await press(page, 'ArrowLeft');
     await press(page, 'ArrowLeft');
-    assert.equal(await at(), 8, 'left wraps inside the second row');
+    assert.equal(await at(), 11, 'left wraps inside the second row');
     await press(page, 'ArrowRight');
-    assert.equal(await at(), 5);
+    assert.equal(await at(), 6);
     await press(page, 'ArrowUp');
     assert.equal(await at(), 0);
     for (let step = 0; step < 4; step++) await press(page, 'ArrowRight');
     assert.equal(await at(), 4);
     await press(page, 'ArrowDown');
-    assert.equal(await at(), 8, 'the short row takes its last button');
-    await press(page, 'ArrowUp');
-    assert.equal(await at(), 3);
+    assert.equal(await at(), 10);
     await press(page, 'ArrowDown');
-    assert.equal(await at(), 8);
+    assert.equal(await at(), 16);
     await press(page, 'ArrowDown');
     assert.equal(
       await run(`return document.activeElement.dataset.action;`),
       'reply',
     );
     await press(page, 'ArrowUp');
-    assert.equal(await at(), 8);
+    assert.equal(await at(), 16);
     await press(page, 'Escape');
     assert.equal(await run(`return app.menu.isOpen;`), false);
     const row = await run(
@@ -883,8 +877,8 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
       lifted: true,
       modal: true,
       copy: 'menu line',
-      reactions: 9,
-      rows: 2,
+      reactions: 18,
+      rows: 3,
       grabber: false,
       sheet: false,
       backdrop: true,
@@ -903,12 +897,6 @@ test('The roster menu', { timeout: 180000 }, async (t) => {
   const browser = await launch(t, MEDIA_FLAGS);
   const page = await openPage(t, browser);
   const { run, wait } = page;
-  await run(
-    `const input = document.querySelector('#username-input');
-      input.value = 'alex';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;`,
-  );
   await run(
     `app.selectChat('general');
     await app.startCall('general');
@@ -1012,7 +1000,7 @@ test('The roster menu', { timeout: 180000 }, async (t) => {
 
   await t.test('on a phone they are sheets and Back keeps it', async () => {
     await viewportOf(page, PHONE);
-    await wait(`return app.callStage.phone.matches;`);
+    await wait(`return app.layers.includes('call');`);
     const tileButton = `.call-tile [data-action="tile-menu"]`;
     await run(`document.querySelector('${tileButton}').click(); return true;`);
     await wait(`return app.callStage.tileMenu.menu.isOpen;`);

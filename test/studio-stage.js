@@ -17,14 +17,7 @@ const STAGE = 'You are on stage';
 const quote = JSON.stringify;
 
 const openPerson = async (t, browser, nick, options = {}) => {
-  const { browserContextId } = await browser.request(
-    'Target.createBrowserContext',
-  );
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
+  const browserContextId = await harness.newContext(t, browser);
   const target = await browser.request('Target.createTarget', {
     browserContextId,
     url: 'about:blank',
@@ -49,15 +42,25 @@ const openPerson = async (t, browser, nick, options = {}) => {
     });
   }
   await request('Page.addScriptToEvaluateOnNewDocument', {
-    source: `localStorage.setItem('xxii:nick', ${quote(nick)});
+    source: `globalThis.__xxiiTestNick = ${quote(nick)};
       ${options.noRecorder ? 'globalThis.MediaRecorder = undefined;' : ''}`,
   });
   await request('Page.navigate', { url: harness.ORIGIN });
   await front();
-  await wait('return app.connected && app.mesh.peers.has(app.peerId);');
-  const click = (selector) =>
-    run(`${selector === RECORD ? 'window.confirm = () => true;' : ''}
-      document.querySelector(${quote(selector)}).click();`);
+  await wait('return app.connected && app.mesh.peers.has(app.deviceId);');
+  const confirmAction = 'xxii-confirm .confirm-action';
+  const click = async (selector) => {
+    const active = 'return app.callStage?.recording?.isActive === true;';
+    const recording = await run(active);
+    const stopping = selector === RECORD && recording;
+    await run(`document.querySelector(${quote(selector)}).click();`);
+    if (stopping) {
+      await wait(`const action = document.querySelector('${confirmAction}');
+        if (!action) return false;
+        action.click();
+        return true;`);
+    }
+  };
   return { run, wait, front, click };
 };
 

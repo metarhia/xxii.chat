@@ -1,7 +1,7 @@
 import { generateUUID } from './metautil.js';
 import { MAX_ENABLED, DEFAULT_BITRATE } from './whip.js';
 import { WhipStream, problemOf, destinationOf } from './whip.js';
-import { STORAGE_KEY, DESTINATIONS_EVENT } from './whip.js';
+import { STORAGE_KEY, DESTINATIONS_EVENT, LIMIT_TEXT } from './whip.js';
 import {
   readDestinations,
   sameDestinations,
@@ -9,7 +9,6 @@ import {
 } from './whip.js';
 
 const OWNER = 'stream';
-const LIMIT_TEXT = `At most ${MAX_ENABLED} destinations can go live at once`;
 const NO_DESTINATION = 'Enable a destination to go live';
 const NO_BROWSER = 'This browser cannot stream';
 
@@ -73,7 +72,7 @@ class Streaming {
     }
     this.#notice = '';
     this.#streams.clear();
-    let program = null;
+    let program;
     try {
       program = recording.hold(OWNER);
     } catch (error) {

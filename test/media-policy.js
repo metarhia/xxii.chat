@@ -3,19 +3,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { stubProperty } = require('./fakes.js');
+
 const load = () => import('../application/static/media.js');
 const initial = () => ({ step: 0, poorSince: null, cleanSince: null });
 const clean = { loss: 0, available: 4000000, required: 1000000 };
 const poor = { ...clean, loss: 0.11 };
 
-const install = (t, name, value) => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, name);
-  Object.defineProperty(globalThis, name, { configurable: true, value });
-  t.after(() => {
-    if (previous) Object.defineProperty(globalThis, name, previous);
-    else Reflect.deleteProperty(globalThis, name);
-  });
-};
+const install = (t, name, value) => stubProperty(t, globalThis, name, value);
 
 const fakeLink = () => {
   const events = [];
@@ -268,6 +263,29 @@ test('sender policy applies per link, pauses hidden and restores', async () => {
   policy.stop();
 });
 
+test('unchanged limits are not applied again, failed ones are', async () => {
+  const { LinkMediaPolicy } = await load();
+  const link = fakeLink();
+  const camera = link.sender('camera');
+  const apply = camera.setParameters;
+  let calls = 0;
+  camera.setParameters = async function (parameters) {
+    calls++;
+    if (calls === 1) throw new Error('busy');
+    return apply.call(this, parameters);
+  };
+  const policy = new LinkMediaPolicy(link);
+  await policy.refresh();
+  await policy.refresh();
+  assert.equal(calls, 2);
+  await policy.refresh();
+  assert.equal(calls, 2);
+  policy.participants = 4;
+  await policy.refresh();
+  assert.equal(calls, 3);
+  policy.stop();
+});
+
 test('audio-only keeps audio and screen, disabling both cameras', async () => {
   const { LinkMediaPolicy } = await load();
   const link = fakeLink();
@@ -397,7 +415,6 @@ test('session retains hints and validates peer messages', async (t) => {
     api,
     call: 'room',
     endpoint: 'ada',
-    pagehide: false,
     ice: async () => ({}),
     connection: () => connection,
   });
@@ -413,7 +430,10 @@ test('session retains hints and validates peer messages', async (t) => {
       { endpoint: 'bob', joined: 2 },
     ],
   });
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const flush = () =>
+    new Promise((resolve) => {
+      setImmediate(resolve);
+    });
   await flush();
   assert.equal(channel.sent.at(-1).audioOnly, true);
   assert.deepEqual(connection.codecs.video, [

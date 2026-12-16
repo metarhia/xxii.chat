@@ -2,14 +2,14 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { flush } = require('./fakes.js');
+const { flush, stubProperty } = require('./fakes.js');
 
 const settings = import('../application/static/app-settings.js');
 const notice = import('../application/static/message-notice.js');
 const worker = import('../application/static/notifications.js');
 
-const ME = 'p-me';
-const OTHER = 'p-alex';
+const ME = 'a'.repeat(64);
+const OTHER = 'b'.repeat(64);
 const PAIR = `${ME}_${OTHER}`;
 const ON = { notifyDirect: true, notifyReplies: true, notifyText: true };
 const names = { nick: (peer) => `nick-${peer}`, chat: (chat) => `!${chat}` };
@@ -41,7 +41,7 @@ test('a direct message is titled with the nick', async () => {
   const result = noticeOf(input(record));
   assert.deepEqual(result, {
     type: 'xxii:notify',
-    title: 'alex',
+    title: '@alex',
     body: 'hello there',
     tag: 'message:m1',
     chat: PAIR,
@@ -69,7 +69,7 @@ test('a reply in a group names the chat', async () => {
   const record = { chat: 'general', replyTo: 'm0', content: 'agreed' };
   const parent = { author: ME, chat: 'general' };
   const result = noticeOf(input(record, { parent }));
-  assert.equal(result.title, 'alex replied in !general');
+  assert.equal(result.title, '@alex replied in !general');
   assert.equal(result.body, 'agreed');
   assert.equal(result.chat, 'general');
 });
@@ -79,7 +79,7 @@ test('a post reply uses the feed label', async () => {
   const record = { feed: 'news', replyTo: 'm0', content: 'nice' };
   const parent = { author: ME, feed: 'news' };
   const result = noticeOf(input(record, { parent }));
-  assert.equal(result.title, 'alex replied in !news');
+  assert.equal(result.title, '@alex replied in !news');
 });
 
 test('notifyText off hides the text', async () => {
@@ -118,16 +118,20 @@ test('settings and authors decide whether to notify', async () => {
   assert.equal(noticeOf(input({ ...direct, author: ME })), null);
   assert.equal(noticeOf(input({ ...direct, deleted: 5 })), null);
   assert.equal(noticeOf(input({ content: 'no chat' })), null);
+  assert.equal(
+    noticeOf(input(direct, { canDirect: (chat) => chat !== PAIR })),
+    null,
+  );
   const onlyReplies = { ...ON, notifyDirect: false };
   const inDirect = { ...direct, replyTo: 'm0' };
   const result = noticeOf(input(inDirect, { parent, settings: onlyReplies }));
-  assert.equal(result.title, 'alex');
+  assert.equal(result.title, '@alex');
 });
 
 test('the nick falls back to the contact list', async () => {
   const { noticeOf } = await notice;
   const record = { chat: PAIR, nick: '', content: 'hi' };
-  assert.equal(noticeOf(input(record)).title, `nick-${OTHER}`);
+  assert.equal(noticeOf(input(record)).title, `@nick-${OTHER}`);
 });
 
 const createReplica = (records) => {
@@ -143,9 +147,6 @@ const stubGlobals = (t, { hidden = true, posted = [] } = {}) => {
   const values = {
     document: { hidden },
     Notification: { permission: 'granted' },
-    localStorage: {
-      getItem: () => JSON.stringify({ notifyDirect: true }),
-    },
     navigator: {
       serviceWorker: {
         ready: Promise.resolve({
@@ -155,13 +156,7 @@ const stubGlobals = (t, { hidden = true, posted = [] } = {}) => {
     },
   };
   for (const name in values) {
-    const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
-    const value = values[name];
-    Object.defineProperty(globalThis, name, { configurable: true, value });
-    t.after(() => {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    });
+    stubProperty(t, globalThis, name, values[name]);
   }
   return posted;
 };
@@ -172,10 +167,14 @@ test('only live messages are posted, once each', async (t) => {
   const now = Date.now();
   const records = new Map([
     ['old', { author: OTHER, nick: 'alex', chat: PAIR, timestamp: now - 5000 }],
-    ['new', { author: OTHER, nick: 'alex', chat: PAIR, timestamp: now + 5 }],
+    ['new', { author: OTHER, nick: 'alex', chat: PAIR, timestamp: now + 5000 }],
   ]);
   const replica = createReplica(records);
-  const notices = new MessageNotices({ me: () => ME, names });
+  const notices = new MessageNotices({
+    me: () => ME,
+    names,
+    preferences: () => ON,
+  });
   notices.watch(replica);
   const delta = (target) => ({ entity: 'message', target, data: {} });
   replica.emit('log', { deltas: [delta('old'), delta('new')] });
@@ -193,9 +192,13 @@ test('only live messages are posted, once each', async (t) => {
 test('a visible page posts nothing', async (t) => {
   const posted = stubGlobals(t, { hidden: false });
   const { MessageNotices } = await notice;
-  const record = { author: OTHER, chat: PAIR, timestamp: Date.now() + 5 };
+  const record = { author: OTHER, chat: PAIR, timestamp: Date.now() + 5000 };
   const replica = createReplica(new Map([['m', record]]));
-  const notices = new MessageNotices({ me: () => ME, names });
+  const notices = new MessageNotices({
+    me: () => ME,
+    names,
+    preferences: () => ON,
+  });
   notices.watch(replica);
   const deltas = [{ entity: 'message', target: 'm', data: {} }];
   replica.emit('log', { deltas });
@@ -224,7 +227,7 @@ const createScope = ({ visible = false, permission = 'granted' } = {}) => {
   return scope;
 };
 
-const send = async (scope, data) => {
+const send = async (scope, data, isLocked) => {
   const { onNotificationMessage } = await worker;
   const waits = [];
   const event = {
@@ -232,7 +235,7 @@ const send = async (scope, data) => {
     source: { id: 'tab-1' },
     waitUntil: (promise) => waits.push(promise),
   };
-  onNotificationMessage(scope, event);
+  onNotificationMessage(scope, event, isLocked);
   await Promise.all(waits);
 };
 
@@ -276,6 +279,19 @@ test('the worker skips visible windows, missing permission, junk', async () => {
   await send(junk, data('b3', { body: 42 }));
   await send(junk, data('b4', { title: '' }));
   assert.equal(junk.shown.length, 0);
+});
+
+test('a locked worker shows no message content', async () => {
+  const scope = createScope();
+  await send(scope, data('l1'), async () => true);
+  assert.deepEqual(scope.shown, [
+    {
+      title: 'XXII Chat',
+      body: 'Unlock to see new activity',
+      tag: 'xxii:locked',
+      data: {},
+    },
+  ]);
 });
 
 test('a click focuses the window and sends the route', async () => {

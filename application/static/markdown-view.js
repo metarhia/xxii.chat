@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { parseMarkdown, hasMarkdown, plainInline } from './markdown.js';
 import { highlight } from './syntax.js';
 import { fillText } from './view.js';
@@ -44,7 +45,7 @@ const inlineWrap = ({ type, children }) => {
 const inlineLink = ({ href, title, children }) => {
   const link = createAnchor(href, title);
   const label = href.startsWith('/?mention=') ? plainInline(children) : '';
-  if (label.startsWith('@')) link.textContent = `#${label.slice(1)}`;
+  if (label.startsWith('#')) link.textContent = userName(label.slice(1));
   else link.append(...renderInline(children));
   return link;
 };
@@ -226,9 +227,15 @@ Object.assign(BLOCKS, {
 const isSingleParagraph = (blocks) =>
   blocks.length === 1 && blocks[0].type === 'paragraph';
 
-const renderMarkdown = (element, source, decorateTasks) => {
+const renderMarkdown = (
+  element,
+  source,
+  decorateTasks,
+  hasMentions = false,
+) => {
   element.classList.remove('md');
-  if (!hasMarkdown(source)) return void fillText(element, source);
+  const isPlain = !hasMentions && !hasMarkdown(source);
+  if (isPlain) return void fillText(element, source);
   const blocks = parseMarkdown(source);
   const tasks = decorateTasks?.(blocks);
   if (isSingleParagraph(blocks)) {

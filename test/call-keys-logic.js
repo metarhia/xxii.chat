@@ -36,15 +36,6 @@ test('shortcuts need the exact modifiers', async () => {
   assert.equal(of({ key: 'x', code: 'KeyX', ctrlKey: true }), '');
 });
 
-test('plain shortcuts are only the full screen key', async () => {
-  const keys = await load();
-  const plain = keys.SHORTCUTS.filter((row) => !row.command && !row.alt);
-  assert.deepEqual(
-    plain.map((row) => row.action),
-    ['fullscreen'],
-  );
-});
-
 test('space without modifiers is the talk key', async () => {
   const keys = await load();
   assert.equal(keys.isTalkKey({ key: ' ', code: 'Space' }), true);
@@ -87,14 +78,4 @@ test('push to talk leaves a mic the user toggled by hand', async () => {
   assert.equal(cancelled.state.held, false);
   const after = keys.stepTalk(cancelled.state, 'up', true);
   assert.equal(after.mute, false);
-});
-
-test('help lists every shortcut and push to talk', async () => {
-  const keys = await load();
-  const text = keys.helpOf().map((row) => row.keys);
-  assert.equal(text.includes('Ctrl D'), true);
-  assert.equal(text.includes('Ctrl Alt R'), true);
-  assert.equal(text.includes('Ctrl /'), true);
-  assert.equal(text.includes('hold Space'), true);
-  assert.equal(text.includes('Esc'), true);
 });

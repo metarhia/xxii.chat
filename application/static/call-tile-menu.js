@@ -1,6 +1,7 @@
 import { Menu, Press } from './overlays.js';
 import { tileId } from './call-layout.js';
 import { stageMove } from './studio.js';
+import { paintRange } from './view.js';
 
 const adminItems = (stage, endpoint) => {
   if (!stage.isAdmin) return [];
@@ -75,6 +76,7 @@ const createVolume = (stage, endpoint) => {
   input.value = `${stage.volume.get(peer)}`;
   input.setAttribute('aria-label', 'Local participant volume');
   const paint = () => {
+    paintRange(input);
     caption.textContent = `Local volume ${input.value}%`;
   };
   input.addEventListener('input', () => {

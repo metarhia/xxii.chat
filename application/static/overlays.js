@@ -398,6 +398,8 @@ class Menu {
     this.#isOpen = false;
     this.#isSheet = false;
     this.#handlers = null;
+    this.#items.clear();
+    if (shouldRelease) this.#previous = null;
     this.#anchor = null;
     this.#offsets = null;
     this.#trigger = null;
@@ -483,7 +485,6 @@ class Menu {
   }
 
   #render(options) {
-    this.#items.clear();
     const doc = this.#doc;
     const parts = [];
     if (this.#isSheet) parts.push(this.#createGrabber());
@@ -520,7 +521,7 @@ class Menu {
     row.setAttribute('role', 'group');
     row.setAttribute('aria-label', 'Reactions');
     const buttons = reactions();
-    const columns = columnsOf(buttons.length);
+    const columns = Math.min(6, columnsOf(buttons.length));
     row.style.setProperty('--columns', `${columns}`);
     this.#columns.set(row, columns);
     for (const button of buttons) {

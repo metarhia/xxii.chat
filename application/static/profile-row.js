@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { emit } from './view.js';
 import { colorOf, initialsOf } from './avatar.js';
 import { showPhoto } from './avatar.js';
@@ -10,20 +11,18 @@ const WORDS = { server: 'online', p2p: 'peers only', offline: 'offline' };
 
 const template = document.createElement('template');
 template.innerHTML = `
-  <div id="profile-main" class="profile-main" title="offline">
+  <button id="profile-main" class="profile-main" type="button"
+    data-profile-action="profile" title="offline">
     <span id="profile-avatar" class="profile-avatar" aria-hidden="true">?</span>
     <span class="profile-text">
       <span id="profile-nick" class="profile-nick muted">set your nick</span>
       <span class="profile-status">
         <span id="profile-dot" class="dot" data-status="offline"
-          role="img" aria-label="offline"></span>
+          role="img" aria-label="offline">⏺</span>
         <span id="profile-state">offline</span>
       </span>
     </span>
-  </div>
-  <button id="recordings-btn" class="icon-btn" type="button"
-    data-profile-action="recordings" title="Recordings"
-    aria-label="Recordings"></button>
+  </button>
   <button id="settings-btn" class="icon-btn" type="button"
     data-profile-action="settings" title="Settings" aria-label="Settings">
     <span id="settings-dot" class="update-dot" hidden>•</span>
@@ -34,16 +33,21 @@ template.innerHTML = `
 
 const statusOf = (link) => STATUS_OF[link] ?? 'offline';
 
-const lineOf = ({ link, isLeader, peers }) => {
+const statusWord = ({ link, isLeader }) => {
   const word = WORDS[link] ?? WORDS.offline;
-  if (word === WORDS.offline) return word;
-  const how = isLeader ? word : 'via leader tab';
-  return `${how} · ${plural(peers, 'peer', 'peers')}`;
+  if (word === WORDS.offline || isLeader) return word;
+  return 'via leader tab';
 };
 
-const paintAvatar = (avatar, photo, nick, peer) => {
+const lineOf = ({ link, isLeader, peers }) => {
+  const status = statusWord({ link, isLeader });
+  if (status === WORDS.offline) return status;
+  return `${status} · ${plural(peers, 'peer', 'peers')}`;
+};
+
+const paintAvatar = (avatar, photo, nick, personId) => {
   if (!showPhoto(avatar, photo)) avatar.textContent = initialsOf(nick);
-  avatar.style.background = colorOf(peer);
+  avatar.style.background = colorOf(personId);
 };
 
 class ProfileRow extends globalThis.HTMLElement {
@@ -54,7 +58,6 @@ class ProfileRow extends globalThis.HTMLElement {
   #state = null;
   #info = { link: 'offline', isLeader: true, peers: 0 };
   #gear = null;
-  #recordings = null;
   #version = null;
   #update = null;
 
@@ -75,10 +78,8 @@ class ProfileRow extends globalThis.HTMLElement {
     this.#dot = this.querySelector('#profile-dot');
     this.#state = this.querySelector('#profile-state');
     this.#gear = this.querySelector('#settings-btn');
-    this.#recordings = this.querySelector('#recordings-btn');
     this.#version = this.querySelector('#profile-version');
     this.#update = this.querySelector('#settings-dot');
-    this.#recordings.prepend(createIcon('recordings', this.ownerDocument));
     this.#gear.prepend(createIcon('settings', this.ownerDocument));
   }
 
@@ -92,14 +93,14 @@ class ProfileRow extends globalThis.HTMLElement {
   paint({
     nick = '',
     photo = '',
-    peer = '',
+    personId = '',
     link = 'offline',
     isLeader = true,
     text = '',
   }) {
     const name = nick.trim();
-    paintAvatar(this.#avatar, photo, name, peer);
-    this.#nick.textContent = name || NO_NICK;
+    paintAvatar(this.#avatar, photo, name, personId);
+    this.#nick.textContent = userName(name) || NO_NICK;
     this.#nick.classList.toggle('muted', name === '');
     this.#dot.dataset.status = statusOf(link);
     this.#main.title = text;
@@ -120,11 +121,6 @@ class ProfileRow extends globalThis.HTMLElement {
   paintSettings(isOpen) {
     this.#gear.classList.toggle('active', isOpen);
     this.#gear.setAttribute('aria-pressed', String(isOpen));
-  }
-
-  paintRecordings(isOpen, isRecording) {
-    this.#recordings.classList.toggle('active', isOpen);
-    this.#recordings.classList.toggle('recording', isRecording);
   }
 
   setVersionBusy(isBusy) {
@@ -149,4 +145,4 @@ class ProfileRow extends globalThis.HTMLElement {
 
 globalThis.customElements.define('xxii-profile-row', ProfileRow);
 
-export { paintAvatar, lineOf };
+export { paintAvatar, lineOf, statusWord };

@@ -34,9 +34,7 @@ test('Auto selects grid or screen spotlight', async () => {
 });
 
 test('Grid fits landscape and portrait stages', async () => {
-  const { bestGrid, callLayout } = await load();
-  assert.equal(bestGrid(4, 1200, 700).columns, 2);
-  assert.equal(bestGrid(4, 400, 1000).columns, 1);
+  const { callLayout } = await load();
   for (const bounds of [options, { width: 350, height: 950 }]) {
     const result = callLayout(people, { ...bounds, layout: 'grid' });
     assertBounds(result, bounds);
@@ -120,10 +118,46 @@ test('hide self and no-video options preserve shared screens', async () => {
   );
 });
 
+test('picture view keeps shares visible and works on a phone', async () => {
+  const { callLayout } = await load();
+  const input = {
+    ...options,
+    layout: 'picture',
+    mobile: true,
+    width: 390,
+    height: 600,
+    cameraPicture: {
+      placement: 'bubble',
+      cameraSize: 'xl',
+      cameraShape: 'circle',
+      cameraHorizontal: 'left',
+      cameraVertical: 'top',
+    },
+  };
+  const pair = callLayout(people.slice(0, 2), input);
+  assert.equal(pair.tiles[0].id, 'bob/camera');
+  const small = pair.tiles[1];
+  assert.equal(small.id, 'ada/camera');
+  assert.equal(small.shape, 'circle');
+  assert.equal(small.width, small.height);
+  assert.deepEqual([small.x, small.y], [8, 8]);
+  const sharing = people.map((person) => ({ ...person, screen: true }));
+  const result = callLayout(sharing, {
+    ...input,
+    hideSelf: true,
+    hideNoVideo: true,
+  });
+  assertBounds(result, input);
+  assert.deepEqual(
+    result.tiles.map((tile) => tile.id),
+    ['ada/screen', 'bob/screen', 'kim/screen', 'bob/camera'],
+  );
+});
+
 test('empty and tiny stages have bounded geometry', async () => {
   const { callLayout } = await load();
   assert.deepEqual(callLayout([], options).tiles, []);
-  for (const layout of ['auto', 'grid', 'spotlight', 'sidebar']) {
+  for (const layout of ['auto', 'grid', 'spotlight', 'sidebar', 'picture']) {
     for (const width of [0, 1, 10]) {
       const bounds = { width, height: width };
       assertBounds(callLayout(people, { ...bounds, layout }), bounds);

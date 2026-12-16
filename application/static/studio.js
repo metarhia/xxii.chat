@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { generateUUID } from './metautil.js';
 import { defaultsOf, valueOf } from './record-panel.js';
 import { builtInScenes, scenesOf, sceneOf, brandOf } from './studio-layout.js';
@@ -7,11 +8,12 @@ import { OVERLAYS } from './studio-layout.js';
 import { textsOf, overlayOpacity, commentText } from './studio-layout.js';
 import { StudioClip } from './studio-clip.js';
 import { countOf } from './layout.js';
-import { groupOf, SCENES, BRAND, MUSIC, TEXTS } from './studio-storage.js';
-import { readJSON, writeJSON, readAssets } from './studio-storage.js';
-import { readAsset } from './studio-storage.js';
-import { withStudioDirectory, addAsset } from './studio-storage.js';
-import { deleteAsset } from './studio-storage.js';
+import {
+  addAsset,
+  groupOf,
+  readStudio,
+  updateStudio,
+} from './studio-storage.js';
 import { isLowerThirdEligible } from './studio-view.js';
 
 const BRAND_FIELDS = {
@@ -41,23 +43,19 @@ const readFont = async () => {
   return 'Fira Code';
 };
 
-const decodeImage = async (blob) => {
-  const url = URL.createObjectURL(blob);
+const decodeImage = async (url) => {
   const image = document.createElement('img');
-  image.src = url;
-  try {
-    if (typeof image.decode === 'function') {
-      await image.decode();
-    } else {
-      await new Promise((resolve, reject) => {
-        image.onload = resolve;
-        image.onerror = reject;
-      });
-    }
-    return image;
-  } finally {
-    URL.revokeObjectURL(url);
+  if (typeof image.decode === 'function') {
+    image.src = url;
+    await image.decode();
+  } else {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = reject;
+      image.src = url;
+    });
   }
+  return image;
 };
 
 const availableAsset = (assets, id, group) =>
@@ -111,6 +109,7 @@ const editScene = (draft, control) => {
 
 class Studio {
   #ready = null;
+  #owner = null;
   #pending = Promise.resolve();
   #settings = null;
   #brand = brandOf();
@@ -146,8 +145,9 @@ class Studio {
   get music() {
     if (!this.enabled) return null;
     const checksum = this.#current?.music;
-    const blob = this.#media.get(checksum)?.blob;
-    return blob ? { checksum, blob, volume: this.#volume / 100 } : null;
+    const asset = this.#assets.get(checksum);
+    if (!asset || groupOf(asset.type) !== 'audio') return null;
+    return { checksum, url: asset.url, volume: this.#volume / 100 };
   }
 
   musicFailed(error) {
@@ -171,7 +171,10 @@ class Studio {
 
   toggleComment({ id, nick, content }) {
     if (!this.enabled) return;
-    const value = { nick: nick || 'guest', text: commentText(content) };
+    const value = {
+      nick: userName(nick) || 'guest',
+      text: commentText(content),
+    };
     if (!value.text) return;
     this.#selectOverlay('comment', id, value);
   }
@@ -210,7 +213,7 @@ class Studio {
         const person = this.stage.personOf(entry.id);
         if (!isLowerThirdEligible(person)) continue;
         value = {
-          nick: person.nick || 'guest',
+          nick: userName(person.nick) || 'guest',
           text: person.title || '',
           local: this.stage.session?.endpoint === entry.id,
         };
@@ -247,12 +250,6 @@ class Studio {
     return defaultsOf(this.stage.preferences);
   }
 
-  #readScenes(directory) {
-    return readJSON(directory, SCENES).then((raw) =>
-      scenesOf(raw, this.#defaults()),
-    );
-  }
-
   #setScenes(settings, switchScene = false) {
     const before = this.#current;
     const scene = settings.scenes.find(({ id }) => id === settings.active);
@@ -285,19 +282,17 @@ class Studio {
 
   #load() {
     if (this.#ready) return this.#ready;
-    this.#ready = withStudioDirectory(async (directory) => {
-      const settings = await this.#readScenes(directory);
-      const brand = brandOf(await readJSON(directory, BRAND));
-      const assets = await readAssets(directory);
-      const volume = await readJSON(directory, MUSIC);
-      const texts = textsOf(await readJSON(directory, TEXTS));
-      if (this.#disposed) return;
-      this.#setScenes(scenesWithAssets(settings, assets));
-      this.#brand = brandWithAssets(brand, assets);
-      this.#assets = assets;
-      this.#volume = volumeOf(volume);
-      this.#texts = texts;
-    })
+    this.#ready = readStudio()
+      .then(({ owner, values, assets }) => {
+        if (this.#disposed) return;
+        this.#owner = owner;
+        const settings = scenesOf(values.scenes, this.#defaults());
+        this.#setScenes(scenesWithAssets(settings, assets));
+        this.#brand = brandWithAssets(brandOf(values.brand), assets);
+        this.#assets = assets;
+        this.#volume = volumeOf(values.music);
+        this.#texts = textsOf(values.texts);
+      })
       .then(() => this.#prepareMedia())
       .catch((error) => {
         this.#notice = error.message;
@@ -318,7 +313,6 @@ class Studio {
     const wanted = new Set();
     for (const scene of this.#settings.scenes) {
       if (scene.background.image) wanted.add(scene.background.image);
-      if (scene.music) wanted.add(scene.music);
     }
     if (this.#brand.logo.asset) wanted.add(this.#brand.logo.asset);
     if (this.#previous?.scene.background.image) {
@@ -333,21 +327,21 @@ class Studio {
       if (!asset) continue;
       if (!this.#media.has(id)) this.#readMedia(asset);
       pending.push(this.#media.get(id).ready);
+      if (pending.length === 4) {
+        await Promise.all(pending);
+        pending.length = 0;
+      }
     }
     await Promise.all(pending);
   }
 
   #readMedia(asset) {
-    const { checksum, type, name } = asset;
+    const { checksum, url, name } = asset;
     const entry = {};
     this.#media.set(checksum, entry);
-    entry.ready = withStudioDirectory((directory) =>
-      readAsset(directory, asset),
-    )
-      .then(async (blob) => {
-        if (!blob) throw new Error('Missing Studio asset');
-        if (groupOf(type) === 'image') entry.image = await decodeImage(blob);
-        else entry.blob = blob;
+    entry.ready = decodeImage(url)
+      .then((image) => {
+        entry.image = image;
       })
       .catch(() => {
         if (this.#media.get(checksum) !== entry) return;
@@ -377,65 +371,75 @@ class Studio {
 
   #changeScenes(transform, switchScene = false) {
     return this.#enqueue(async () => {
-      const settings = await withStudioDirectory(async (directory) => {
-        const before = await this.#readScenes(directory);
-        const assets = await readAssets(directory);
-        const after = scenesWithAssets(transform(before), assets);
-        await writeJSON(directory, SCENES, after);
-        this.#assets = assets;
-        return after;
+      const owner = this.#owner;
+      if (switchScene && owner !== null) {
+        const settings = transform(this.#settings);
+        if (settings.active !== this.#settings.active) {
+          this.#setScenes(settings, true);
+          this.stage.recording?.mixer?.update();
+          this.paint();
+        }
+      }
+      const { values, assets } = await updateStudio(owner, (snapshot) => {
+        const before = scenesOf(snapshot.values.scenes, this.#defaults());
+        const scenes = scenesWithAssets(transform(before), snapshot.assets);
+        return { values: { scenes } };
       });
-      this.#setScenes(settings, switchScene);
+      if (this.#disposed || this.#owner !== owner) return;
+      this.#assets = assets;
+      this.#setScenes(values.scenes, switchScene);
       await this.#prepareMedia();
     });
   }
 
   #changeBrand(name, value) {
     return this.#enqueue(async () => {
-      this.#brand = await withStudioDirectory(async (directory) => {
-        const brand = brandOf(await readJSON(directory, BRAND));
+      const { values, assets } = await updateStudio(this.#owner, (snapshot) => {
+        const brand = brandOf(snapshot.values.brand);
         if (Object.hasOwn(LOGO_FIELDS, name)) {
           brand.logo[LOGO_FIELDS[name]] =
             name === 'size' ? Number(value) : value;
         } else {
           brand[BRAND_FIELDS[name]] = value;
         }
-        const assets = await readAssets(directory);
-        const next = brandWithAssets(brandOf(brand), assets);
-        await writeJSON(directory, BRAND, next);
-        this.#assets = assets;
-        return next;
+        const next = brandWithAssets(brandOf(brand), snapshot.assets);
+        return { values: { brand: next } };
       });
+      this.#assets = assets;
+      this.#brand = values.brand;
       await this.#prepareMedia();
     });
   }
 
   #removeAsset(id) {
     return this.#enqueue(async () => {
-      await withStudioDirectory(async (directory) => {
-        const assets = await readAssets(directory);
-        if (!assets.has(id)) return;
-        const remaining = new Map(assets);
-        remaining.delete(id);
-        const before = await this.#readScenes(directory);
-        const scenes = scenesWithAssets(before, remaining);
-        const brand = brandWithAssets(
-          brandOf(await readJSON(directory, BRAND)),
-          remaining,
-        );
-        await writeJSON(directory, SCENES, scenes);
-        await writeJSON(directory, BRAND, brand);
-        const cleanup = await deleteAsset(directory, assets, id);
-        this.#assets = assets;
-        if (this.#clip?.checksum === id) this.#stopClip();
-        this.#setScenes(scenes);
-        this.#brand = brand;
-        if (cleanup) this.#notice = cleanup.message;
-        if (this.#draft) {
-          const draft = { scenes: [this.#draft] };
-          this.#draft = scenesWithAssets(draft, assets).scenes[0];
-        }
-      });
+      const { values, assets, warning } = await updateStudio(
+        this.#owner,
+        (snapshot) => {
+          const asset = snapshot.assets.get(id);
+          if (!asset) return null;
+          const remaining = new Map(snapshot.assets);
+          remaining.delete(id);
+          const before = scenesOf(snapshot.values.scenes, this.#defaults());
+          const scenes = scenesWithAssets(before, remaining);
+          const brand = brandWithAssets(
+            brandOf(snapshot.values.brand),
+            remaining,
+          );
+          return { values: { scenes, brand }, remove: asset.id };
+        },
+      );
+      this.#assets = assets;
+      if (this.#clip?.checksum === id) this.#stopClip();
+      this.#setScenes(
+        scenesWithAssets(scenesOf(values.scenes, this.#defaults()), assets),
+      );
+      this.#brand = brandWithAssets(brandOf(values.brand), assets);
+      if (warning) this.#notice = warning;
+      if (this.#draft) {
+        const draft = { scenes: [this.#draft] };
+        this.#draft = scenesWithAssets(draft, assets).scenes[0];
+      }
       await this.#prepareMedia();
     });
   }
@@ -491,9 +495,9 @@ class Studio {
     if (name === 'musicVolume') {
       await this.#enqueue(async () => {
         const volume = volumeOf(Number(value));
-        await withStudioDirectory((directory) =>
-          writeJSON(directory, MUSIC, volume),
-        );
+        await updateStudio(this.#owner, () => ({ values: { music: volume } }), {
+          assets: false,
+        });
         this.#volume = volume;
       });
       return;
@@ -502,12 +506,18 @@ class Studio {
       const file = control.files?.[0];
       control.value = '';
       if (!file) return;
+      let finish = null;
       await this.#enqueue(async () => {
-        this.#assets = await withStudioDirectory((directory) =>
-          addAsset(directory, file),
-        );
+        const { owner } = await readStudio({
+          owner: this.#owner,
+          assets: false,
+        });
+        const uploaded = await addAsset(owner, file);
+        finish = uploaded.finish;
+        this.#assets = uploaded.assets;
         await this.#prepareMedia();
       });
+      finish?.();
     }
   }
 
@@ -565,21 +575,24 @@ class Studio {
   }
 
   #changeTexts(transform) {
-    return this.#enqueue(() =>
-      withStudioDirectory(async (directory) => {
-        const before = this.#texts;
-        const saved = textsOf(await readJSON(directory, TEXTS));
-        const texts = textsOf(transform(saved));
-        await writeJSON(directory, TEXTS, texts);
-        if (texts.ticker !== before.ticker) this.#tickerAt = Date.now();
-        this.#texts = texts;
-        const selected = this.#shown.get('banner');
-        if (!selected || selected.to === 0) return;
-        const banner = texts.banners.find(({ id }) => id === selected.id);
-        if (banner) selected.value = { text: banner.text };
-        else this.#selectOverlay('banner', selected.id, selected.value);
-      }),
-    );
+    return this.#enqueue(async () => {
+      const before = this.#texts;
+      const { values } = await updateStudio(
+        this.#owner,
+        (snapshot) => ({
+          values: { texts: textsOf(transform(textsOf(snapshot.values.texts))) },
+        }),
+        { assets: false },
+      );
+      const { texts } = values;
+      if (texts.ticker !== before.ticker) this.#tickerAt = Date.now();
+      this.#texts = texts;
+      const selected = this.#shown.get('banner');
+      if (!selected || selected.to === 0) return;
+      const banner = texts.banners.find(({ id }) => id === selected.id);
+      if (banner) selected.value = { text: banner.text };
+      else this.#selectOverlay('banner', selected.id, selected.value);
+    });
   }
 
   async #bannerAction(action, id) {
@@ -632,19 +645,13 @@ class Studio {
   }
 
   #playClip(id, mode) {
-    return this.#enqueue(async () => {
+    return this.#enqueue(() => {
       const asset = this.#assets.get(id);
       if (!this.enabled || groupOf(asset?.type) !== 'video') return;
-      const blob = await withStudioDirectory((directory) =>
-        readAsset(directory, asset),
-      );
-      if (this.#disposed) return;
-      if (!blob) throw new Error(`Could not load ${asset.name}`);
       this.#stopClip();
       const clip = new StudioClip(
         asset,
         mode,
-        blob,
         () => this.#stopClip(),
         (error) => this.clipFailed(error),
       );

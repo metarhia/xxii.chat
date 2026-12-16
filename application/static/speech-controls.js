@@ -174,4 +174,18 @@ const withTranscript = (file, transcript) => {
   return wrapper;
 };
 
-export { withTranscript };
+const retainTranscripts = (previous, next) => {
+  const selector = '[data-transcript]';
+  const retained = new Map(
+    Array.from(previous.querySelectorAll(selector), (element) => [
+      element.dataset.transcript,
+      element,
+    ]),
+  );
+  for (const element of next.querySelectorAll(selector)) {
+    const old = retained.get(element.dataset.transcript);
+    if (old) element.replaceWith(old);
+  }
+};
+
+export { withTranscript, retainTranscripts };

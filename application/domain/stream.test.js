@@ -26,6 +26,12 @@
     const person = (clients, peer) => {
       const client = createClient();
       clients.push(client);
+      const auth = domain.auth.stateOf(client);
+      domain.auth.attach(client, auth, {
+        userId: peer,
+        deviceId: peer,
+        perms: ['send-message', 'receive-call'],
+      });
       domain.presence.announce(client, { peer, nick: peer });
       return client;
     };
@@ -67,12 +73,16 @@
           handler(request, response, entry);
         });
       });
-      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      await new Promise((resolve) => {
+        server.listen(0, '127.0.0.1', resolve);
+      });
       const { port } = server.address();
       const base = `http://127.0.0.1:${port}`;
       const close = async () => {
         server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
+        await new Promise((resolve) => {
+          server.close(resolve);
+        });
       };
       return { seen, base, port, close };
     };

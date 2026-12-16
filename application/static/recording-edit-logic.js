@@ -5,19 +5,29 @@ const validRange = ({ start, end }, duration) =>
 
 const initialEdit = (duration) => ({ start: 0, end: duration, cuts: [] });
 
+const normalizeEdit = (draft) => {
+  const { cuts } = draft;
+  if (cuts.every((cut, i) => i === 0 || cuts[i - 1].end < cut.start)) {
+    return draft;
+  }
+  const merged = [];
+  for (const cut of cuts.toSorted((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (!last || last.end < cut.start) {
+      merged.push(cut);
+    } else if (cut.end > last.end) {
+      merged[merged.length - 1] = { start: last.start, end: cut.end };
+    }
+  }
+  return { ...draft, cuts: merged };
+};
+
 const timelineOf = (duration, draft) => {
   if (!validRange(draft, duration)) return { error: 'Check the trim times.' };
   const { start, end, cuts } = draft;
   if (cuts.some((cut) => !validRange(cut, duration))) {
     return { error: 'A cut must start before it ends, within the recording.' };
   }
-  const inside = cuts
-    .map((cut) => ({
-      start: Math.max(start, cut.start),
-      end: Math.min(end, cut.end),
-    }))
-    .filter((cut) => cut.start < cut.end)
-    .sort((left, right) => left.start - right.start);
   const kept = [];
   let cursor = start;
   let output = 0;
@@ -25,9 +35,11 @@ const timelineOf = (duration, draft) => {
     kept.push({ start: cursor, end: stop, output });
     output += stop - cursor;
   };
-  for (const cut of inside) {
+  for (const cut of normalizeEdit(draft).cuts) {
+    if (cut.end <= start) continue;
+    if (cut.start >= end) break;
     if (cursor < cut.start) keep(cut.start);
-    cursor = Math.max(cursor, cut.end);
+    cursor = cut.end;
   }
   if (cursor < end) keep(end);
   if (!output) return { error: 'Keep at least one part of the recording.' };
@@ -66,21 +78,6 @@ const segmentsOf = (parts, kept, speed = 1) => {
   return segments;
 };
 
-const segmentDuration = ({ start, end, speed = 1 }) => (end - start) / speed;
-
-const segmentTimeOf = (segments, time) => {
-  const segment =
-    segments.find((span) => time < span.output + segmentDuration(span)) ??
-    segments.at(-1);
-  return {
-    segment,
-    time: Math.min(
-      segment.end,
-      segment.start + (time - segment.output) * (segment.speed ?? 1),
-    ),
-  };
-};
-
 const remapEdit = (draft, before, after) => {
   const removed = [
     { start: 0, end: draft.start },
@@ -103,16 +100,17 @@ const remapEdit = (draft, before, after) => {
       }
     }
   }
-  return { ...draft, start: 0, end: after.at(-1).end, cuts };
+  return normalizeEdit({ ...draft, start: 0, end: after.at(-1).end, cuts });
 };
 
-const timeInputOf = (time) => {
+const timeInputOf = (time, showHours = true) => {
   const seconds = Math.floor(time / 1000);
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
   const pad = (value) => String(value).padStart(2, '0');
   const fraction = String(time % 1000).padStart(3, '0');
-  return `${pad(hours)}:${pad(minutes % 60)}:${pad(seconds % 60)}.${fraction}`;
+  const clock = `${pad(minutes % 60)}:${pad(seconds % 60)}.${fraction}`;
+  return showHours || hours > 0 ? `${pad(hours)}:${clock}` : clock;
 };
 
 const timeFromInput = (text) => {
@@ -132,7 +130,7 @@ class EditHistory {
   #redo = [];
 
   constructor(draft) {
-    this.draft = draft;
+    this.draft = normalizeEdit(draft);
   }
 
   get canUndo() {
@@ -143,7 +141,8 @@ class EditHistory {
     return this.#redo.length > 0;
   }
 
-  apply(draft) {
+  apply(next) {
+    const draft = normalizeEdit(next);
     if (JSON.stringify(draft) === JSON.stringify(this.draft)) return false;
     this.#undo.push(this.draft);
     this.#redo.length = 0;
@@ -164,6 +163,30 @@ class EditHistory {
   }
 }
 
-export { initialEdit, timelineOf, partsOf, segmentsOf, segmentTimeOf };
-export { remapEdit };
+const lowerBound = (list, test) => {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (test(list[middle])) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+};
+
+export { initialEdit, timelineOf, partsOf, segmentsOf };
+const AVC_LEVELS = [
+  [3600, '1f'],
+  [8192, '28'],
+  [22080, '32'],
+  [36864, '33'],
+];
+
+const avcOf = ({ width, height }) => {
+  const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const level = AVC_LEVELS.find(([max]) => blocks <= max)?.[1] ?? '34';
+  return `avc1.6400${level}`;
+};
+
+export { remapEdit, lowerBound, avcOf };
 export { timeInputOf, timeFromInput, EditHistory };

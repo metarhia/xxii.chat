@@ -1,7 +1,7 @@
 interface ProfilePhotoState {
   nick?: string;
   photo?: string;
-  peer?: string;
+  personId?: string;
 }
 
 interface ProfileState extends ProfilePhotoState {
@@ -14,7 +14,6 @@ interface ProfileRowElement extends HTMLElement {
   paint(state: ProfileState): void;
   countPeers(peers: number): void;
   paintSettings(isOpen: boolean): void;
-  paintRecordings(isOpen: boolean, isRecording: boolean): void;
   setVersionBusy(isBusy: boolean): void;
   paintVersion(state: { version: string; next: string }): void;
 }
@@ -35,7 +34,7 @@ export function paintAvatar(
   avatar: HTMLElement,
   photo: string,
   nick: string,
-  peer: string,
+  personId: string,
 ): void;
 
 export function lineOf(state: {

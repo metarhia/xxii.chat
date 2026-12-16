@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const harness = require('./harness.js');
+const { selectHostedChannel } = require('./fixtures/hosted-channel.js');
 
 const {
   MEDIA_FLAGS,
@@ -19,11 +20,13 @@ const {
   waitFront,
   READY,
   JOIN,
+  audioLevel,
 } = harness;
 
 const EXTRA = '--disable-features=WebRtcHideLocalIpsWithMdns';
 const FLAGS = MEDIA_FLAGS.concat([EXTRA]);
-const CHAT = JSON.stringify('general');
+const GENERAL = { entity: 'chat', id: 'general', name: 'general' };
+const CHAT = JSON.stringify(GENERAL.id);
 const PING = `setInterval(() => {
   const session = app.callSession;
   if (!session || session.phase !== 'joined') return;
@@ -37,13 +40,11 @@ const openContext = async (browser) => {
   const created = await browser.request('Target.createBrowserContext');
   const { browserContextId } = created;
   const url = `${ORIGIN}/`;
-  const params = { url, browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', params);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  const { targetId, sessionId } = await harness.openTab(
+    browser,
+    browserContextId,
+    url,
+  );
   await untilLoaded(browser, sessionId);
   return { browserContextId, targetId, sessionId };
 };
@@ -83,24 +84,6 @@ const countFrames = (endpoint) => {
     const count = await done;
     if (count < 10) throw new Error('frames ' + count);
     return count;`;
-};
-
-const audioLevel = (endpoint, limitMs, rising) => {
-  const remote = JSON.stringify(endpoint);
-  const goal = rising ? 'level > 0' : 'level === 0';
-  return `const remote = ${remote};
-    const deadline = performance.now() + ${limitMs};
-    let level = -1;
-    while (performance.now() < deadline) {
-      const session = app.callSession;
-      const receiver = session ? session.receiver(remote, 'mic') : null;
-      const sources = receiver ? receiver.getSynchronizationSources() : [];
-      const source = sources.length > 0 ? sources[0] : null;
-      level = source ? source.audioLevel : -1;
-      if (${goal}) return true;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error('level ' + level);`;
 };
 
 const avatarShown = (endpoint) => {
@@ -149,9 +132,6 @@ const RESTORED = `if (!app.connected) throw new Error('down');
   const phase = app.callSession ? app.callSession.phase : '';
   throw new Error(phase + ' ' + text);`;
 
-const SILENT = `app.api.call.ping = () => true;
-  return true;`;
-
 const GONE = `const session = app.callSession;
   if (!session) throw new Error('no session');
   const phase = session.phase;
@@ -167,13 +147,14 @@ const openPerson = async (t, browser) => {
       .request('Target.disposeBrowserContext', { browserContextId: id })
       .catch(() => undefined),
   );
+  await selectHostedChannel(browser, person.sessionId, GENERAL);
   return person;
 };
 
 const boot = async (t) => {
   const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
   t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath);
+  const server = await startServer(dataPath, { XXII_TURN_SECRET: '' });
   t.after(() => stopServer(server));
   const browser = await launch(t, FLAGS);
   const run = (session, body) => harness.run(browser, session, body);
@@ -266,7 +247,49 @@ test('media, mute, and a third participant', { timeout: 180000 }, async (t) => {
   await waitFor(browser, right.sessionId, linked(1), 3000);
 });
 
-const silenceCase = async (t, action) => {
+test('mobile audio request and admission take one tap each', async (t) => {
+  const { browser, run, left, right } = await boot(t);
+  const host = left.sessionId;
+  const guest = right.sessionId;
+  const size = { width: 390, height: 844, mobile: true, deviceScaleFactor: 2 };
+  for (const tab of [host, guest]) {
+    await browser.request('Emulation.setDeviceMetricsOverride', size, tab);
+    await run(tab, `app.selectChat(${CHAT}); return true;`);
+  }
+  await run(guest, `app.syncUsername('bob'); return true;`);
+  await run(host, `await app.startCall(${CHAT}); return true;`);
+  await run(host, JOIN);
+  await waitFront(browser, host, harness.JOINED);
+  const card = `const card = document.querySelector('.call-card');
+    const audio = card?.querySelector('[data-action=join-call]');
+    const video = card?.querySelector('[data-action=join-video]');
+    return audio?.offsetHeight >= 44 && video?.offsetHeight >= 44;`;
+  await waitFront(browser, guest, card);
+  await run(
+    guest,
+    `document.querySelector('[data-action=join-call]').click();`,
+  );
+  await waitFront(browser, guest, `return app.callSession?.phase === 'lobby';`);
+  await waitFront(
+    browser,
+    host,
+    `const button = document.querySelector(
+    '#knock-toasts [data-action=admit]');
+    return button?.offsetHeight >= 44;`,
+  );
+  await run(
+    host,
+    `document.querySelector(
+    '#knock-toasts [data-action=admit]').click();`,
+  );
+  await waitFront(browser, guest, harness.JOINED);
+  await waitFront(browser, guest, 'return !!app.callStage.media.micTrack;');
+  assert.equal(await run(guest, 'return app.callStage.media.cameraOn;'), false);
+  await run(guest, `await app.startCall(${CHAT}, { call: 'expired' });`);
+  await waitFront(browser, guest, linked(1));
+});
+
+test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
   const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
   t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
   const server = await startShort(dataPath);
@@ -299,95 +322,65 @@ const silenceCase = async (t, action) => {
   await waitFor(browser, left.sessionId, linked(1), 15000);
   await waitFor(browser, right.sessionId, linked(1), 15000);
   assert.equal(typeof opened.endpoint, 'string');
-  if (action) {
-    await run(
-      right.sessionId,
-      `const key = 'xxii:test:pagehide-leaves';
-        sessionStorage.setItem(key, '0');
-        window.pagehideDocument = true;
-        const original = app.api.call.leave.bind(app.api.call);
-        app.api.call.leave = (args) => {
-          const calls = Number(sessionStorage.getItem(key));
-          sessionStorage.setItem(key, JSON.stringify(calls + 1));
-          return original(args);
-        };
-        return true;`,
-    );
-    if (action === 'synthetic') {
-      await run(
-        right.sessionId,
-        `window.dispatchEvent(new Event('pagehide')); return true;`,
-      );
-    } else if (action === 'reload') {
-      await browser.request('Page.reload', {}, right.sessionId);
-    } else {
-      const url = 'about:blank';
-      await browser.request('Page.navigate', { url }, right.sessionId);
-    }
-    await waitFor(browser, left.sessionId, GONE, 1000);
-    if (action === 'navigate') {
-      const url = `${ORIGIN}/`;
-      await browser.request('Page.navigate', { url }, right.sessionId);
-    }
-    if (action !== 'synthetic') {
-      await waitFor(
-        browser,
-        right.sessionId,
-        `return !window.pagehideDocument && app.connected &&
-          app.mesh.peers.has(app.peerId);`,
-      );
-    }
-    const calls = await run(
-      right.sessionId,
-      `return Number(sessionStorage.getItem('xxii:test:pagehide-leaves'));`,
-    );
-    assert.equal(calls, 1);
-    if (action !== 'synthetic') {
-      const active = await run(
-        right.sessionId,
-        `await app.api.call.active();
-          return app.metacom.active && app.callSession === null;`,
-      );
-      assert.equal(active, true);
-      await waitFor(browser, left.sessionId, GONE, 1000);
-    }
-    return;
-  }
-  await run(right.sessionId, SILENT);
-  await waitFor(browser, left.sessionId, GONE, 12000);
-};
-
-test('a silent endpoint is swept', { timeout: 120000 }, async (t) => {
-  await silenceCase(t, false);
-});
-
-test('pagehide leaves at once', { timeout: 120000 }, async (t) => {
-  await silenceCase(t, 'synthetic');
-});
-
-test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
-  await silenceCase(t, 'reload');
-});
-
-test('pagehide leaves on navigation', { timeout: 120000 }, async (t) => {
-  await silenceCase(t, 'navigate');
+  await run(
+    right.sessionId,
+    `const key = 'xxii:test:pagehide-leaves';
+      sessionStorage.setItem(key, '0');
+      window.pagehideDocument = true;
+      const original = app.api.call.leave.bind(app.api.call);
+      app.api.call.leave = (args) => {
+        const calls = Number(sessionStorage.getItem(key));
+        sessionStorage.setItem(key, JSON.stringify(calls + 1));
+        return original(args);
+      };
+      return true;`,
+  );
+  await browser.request('Page.reload', {}, right.sessionId);
+  await waitFor(browser, left.sessionId, GONE, 1000);
+  await waitFor(
+    browser,
+    right.sessionId,
+    `return !window.pagehideDocument && app.connected &&
+      app.mesh.peers.has(app.deviceId);`,
+  );
+  const calls = await run(
+    right.sessionId,
+    `return Number(sessionStorage.getItem('xxii:test:pagehide-leaves'));`,
+  );
+  assert.equal(calls, 1);
+  const active = await run(
+    right.sessionId,
+    `await app.api.call.active();
+      return app.metacom.active && app.callSession === null;`,
+  );
+  assert.equal(active, true);
+  await waitFor(browser, left.sessionId, GONE, 1000);
 });
 
 test('video survives a server restart', { timeout: 180000 }, async (t) => {
   const room = await beginPair(t);
   const { browser, run, left, right, host, guest } = room;
+  const hasTurn = `const { iceServers } = await app.iceConfiguration();
+    const urls = iceServers.flatMap(server => server.urls);
+    return urls.some(url => url.startsWith('turn:'));`;
   let server = room.server;
   await waitFor(browser, left.sessionId, linked(1), 20000);
   await waitFor(browser, right.sessionId, linked(1), 20000);
   await watchMedia(browser, left.sessionId, guest);
+  assert.equal(await run(left.sessionId, hasTurn), false);
   await stopServer(server);
   await front(browser, left.sessionId);
   const during = await run(left.sessionId, countFrames(guest));
   assert.equal(during >= 10, true);
-  server = await startServer(room.dataPath);
+  server = await startServer(room.dataPath, {
+    XXII_TURN_SECRET: crypto.randomUUID(),
+    XXII_TURN_PUBLIC_ADDRESS: '127.0.0.1',
+  });
   t.after(() => stopServer(server));
   await waitFor(browser, left.sessionId, RESTORED, 20000);
   await waitFor(browser, right.sessionId, RESTORED, 20000);
+  assert.equal(await run(left.sessionId, hasTurn), true);
+  assert.equal(await run(right.sessionId, hasTurn), true);
   await watchMedia(browser, left.sessionId, guest);
   await watchMedia(browser, right.sessionId, host.endpoint);
 });

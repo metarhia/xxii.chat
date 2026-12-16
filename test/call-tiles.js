@@ -6,23 +6,11 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { launch, startCallServer, gesture, CALL_FLAGS, JOIN, openPerson } =
-  harness;
-const CAPTURED = `const media = app.callStage.media;
-  if (media.screenPending) return false;
-  if (!media.screenTrack) throw new Error(media.message || 'no screen');
-  return media.screenTrack.readyState === 'live';`;
+const { launch, startCallServer, gesture, openPerson } = harness;
+const { CALL_FLAGS, CAPTURED, JOIN, tileFor } = harness;
 
 const waitFor = (browser, session, body) =>
   harness.waitUntil(browser, session, body, { timeoutMs: 20000 });
-
-const tileFor = (endpoint, slot = 'camera') => {
-  const id = JSON.stringify(endpoint);
-  return `const tile = [...document.querySelectorAll('.call-tile')].find(
-    (item) => item.dataset.endpoint === ${id} &&
-      item.dataset.slot === '${slot}');
-    if (!tile) throw new Error('Missing tile');`;
-};
 
 const openMenu = (endpoint) => `${tileFor(endpoint)}
   tile.querySelector('[data-action="tile-menu"]').click();`;
@@ -219,9 +207,8 @@ test(
 
     await run(
       left,
-      `${openMenu(endpoint)}
-    app.callStage.tileMenu.element.querySelector(
-      '[data-action="tile-stats"]').click();`,
+      `${tileFor(endpoint)}
+    tile.querySelector('.connection-bars').click();`,
     );
     await waitFor(
       browser,
@@ -240,16 +227,29 @@ test(
     const overlay = tile.querySelector('.tile-stats');
     const bars = tile.querySelector('.connection-bars');
     return !overlay.classList.contains('hidden') &&
+      bars.getAttribute('aria-pressed') === 'true' &&
       bars.getAttribute('aria-label').includes('of 4');`,
       ),
       true,
     );
+    const menu = await run(
+      left,
+      `const button = document.querySelector('#call-view [data-action="more"]');
+    const controls = app.callStage.controls;
+    button.click();
+    return { open: controls.menu.isOpen, target: controls.menu.target,
+      items: [...controls.element.querySelectorAll('[data-action]')].map(
+        (item) => item.dataset.action) };`,
+    );
+    assert.ok(
+      menu.open && menu.items.includes('stats-overlay'),
+      JSON.stringify({ menu, errors: browser.errors }),
+    );
     await run(
       left,
-      `document.querySelector('#call-view [data-action="more"]').click();
-    document.querySelector(
-      '.call-bar-menu [data-action="stats-overlay"]').click();
-    app.callStage.controls.menu.close();`,
+      `const controls = app.callStage.controls;
+    controls.element.querySelector('[data-action="stats-overlay"]').click();
+    controls.menu.close();`,
     );
     await run(
       left,

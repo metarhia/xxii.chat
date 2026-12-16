@@ -56,6 +56,11 @@ test('invalid scene files use defaults', async () => {
     program: {
       screen: 'screen',
       people: 'bad',
+      placement: 'bubble',
+      cameraSize: 'xl',
+      cameraShape: 'circle',
+      cameraHorizontal: 'center',
+      cameraVertical: 'top',
       quality: '720p30',
       pinned: ['a', 3, 'a', 'b'],
       volumes: { a: 3, b: -1, c: '0' },
@@ -69,6 +74,11 @@ test('invalid scene files use defaults', async () => {
   assert.deepEqual(scene.overlays, ['logo']);
   assert.equal(scene.program.screen, 'screen');
   assert.equal(scene.program.people, 'speakers');
+  assert.equal(scene.program.placement, 'bubble');
+  assert.equal(scene.program.cameraSize, 'xl');
+  assert.equal(scene.program.cameraShape, 'circle');
+  assert.equal(scene.program.cameraHorizontal, 'center');
+  assert.equal(scene.program.cameraVertical, 'top');
   assert.deepEqual(scene.program.pinned, ['a', 'b']);
   assert.deepEqual(scene.program.volumes, { a: 2, b: 0 });
   for (const field of ['unknown', 'until']) {
@@ -218,7 +228,7 @@ test('saved texts are validated and long comments are clipped', async () => {
   });
   const text = commentText('🙂'.repeat(300));
   assert.equal(Array.from(text).length, 280);
-  assert.equal(text, '🙂'.repeat(279) + '…');
+  assert.equal(text, `${'🙂'.repeat(279)}…`);
   const measure = (value) => value.length;
   const lines = commentLines('01234567890123456789012345', measure, 5);
   assert.deepEqual(lines, ['01234', '56789', '01234', '5678…']);
@@ -232,7 +242,7 @@ test('clip uses its checksum and file name as a share source', async () => {
   const { clipSource } = await layout();
   const { layoutProgram, programOf } =
     await import('../application/static/layout.js');
-  const clip = { id: 'clip/' + CHECKSUM, mode: 'tile', name: 'Test.webm' };
+  const clip = { id: `clip/${CHECKSUM}`, mode: 'tile', name: 'Test.webm' };
   assert.equal(clipSource({ ...clip, mode: 'full' }), null);
   const tiles = layoutProgram(
     programOf({ screen: 'screen' }),
@@ -256,7 +266,7 @@ test('lower-third titles fit the call update limit', async () => {
     await import('../application/static/call-settings.js');
   const title = 'a'.repeat(47);
   assert.equal(validateSettings({ title: '  Name  ' }).title, 'Name');
-  assert.equal(validateSettings({ title: title + '🙂' }).title, title);
+  assert.equal(validateSettings({ title: `${title}🙂` }).title, title);
   assert.equal(validateSettings({ title: 'a'.repeat(52) }).title.length, 48);
   assert.equal(validateSettings({ title: 48 }).title, '');
 });

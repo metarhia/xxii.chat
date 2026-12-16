@@ -1,97 +1,98 @@
-import { RECORDINGS, sizeText } from './recording-files.js';
+import { sizeText } from './recording-files.js';
 
-const MESSAGE_DIRECTORIES = ['chat', 'dm'];
-const FILES_DIRECTORY = 'files';
-const DIRECTORIES = [...MESSAGE_DIRECTORIES, FILES_DIRECTORY, RECORDINGS];
-const PARTS = [
-  ['messages', 'Messages'],
-  ['files', 'Files'],
-  ['recordings', 'Recordings'],
-  ['app', 'App'],
-];
-const PERCENT = 100;
-const MIN_SHARE = 0.5;
+const STORAGE_NAME = 'xxii-storage-v2';
+const STORAGE_ROOT = `globalstorage-${STORAGE_NAME}`;
 
 const bytesOf = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
 
-const add = (left, right) => left + right;
-
-const estimate = async (storage = globalThis.navigator?.storage) => {
-  if (typeof storage?.estimate !== 'function') return null;
+const FILE_GROUPS = {
+  blobs: 'Saved files and media',
+  pending: 'Temporary files',
+  replica: 'Local messages and records',
+  account: 'Account and device data',
+  other: 'Other local files',
+};
+const readEstimate = async (storage) => {
   try {
-    const { usage, quota } = await storage.estimate();
-    return { usage: bytesOf(usage), quota: bytesOf(quota) };
+    const reported = await storage?.estimate?.();
+    return reported ?? null;
   } catch {
     return null;
   }
 };
 
-const fileSize = async (handle) => {
-  try {
-    return (await handle.getFile()).size;
-  } catch {
-    return 0;
-  }
+const estimateOf = (found) => {
+  if (found === null) return null;
+  return { usage: bytesOf(found.usage), quota: bytesOf(found.quota) };
 };
 
-const directorySize = async (directory, signal) => {
-  let total = 0;
-  for await (const entry of directory.values()) {
-    if (signal?.aborted) return total;
-    const isFile = entry.kind === 'file';
-    const size = isFile ? fileSize : directorySize;
-    total += await size(entry, signal);
-  }
-  return total;
+const estimate = async (storage = globalThis.navigator?.storage) =>
+  estimateOf(await readEstimate(storage));
+
+const AREA_GROUPS = {
+  binaries: 'blobs',
+  drafts: 'pending',
+  temporary: 'pending',
+  records: 'replica',
+  revisions: 'replica',
+  indexes: 'replica',
+  journals: 'replica',
+  metadata: 'replica',
+  audit: 'replica',
+  checkpoints: 'replica',
+  keys: 'account',
+  unrecognized: 'other',
 };
 
-const sizeOfName = async (root, name, signal) => {
-  try {
-    const directory = await root.getDirectoryHandle(name);
-    return await directorySize(directory, signal);
-  } catch {
-    return 0;
-  }
-};
+const areaBytes = ({ observable, logical }) => observable ?? logical;
 
-const measure = async (storage, signal) => {
-  if (typeof storage?.getDirectory !== 'function') return null;
-  try {
-    const root = await storage.getDirectory();
-    const sizes = {};
-    for (const name of DIRECTORIES) {
-      if (signal?.aborted) return null;
-      sizes[name] = await sizeOfName(root, name, signal);
+const usageRows = ({ areas }) => {
+  const groups = new Map();
+  for (const [area, figures] of Object.entries(areas)) {
+    const key = AREA_GROUPS[area] ?? 'other';
+    const row = groups.get(key) ?? {
+      known: 0,
+      missing: 0,
+      bytes: 0,
+      estimated: false,
+    };
+    const bytes = areaBytes(figures);
+    if (bytes === null) row.missing++;
+    else row.known++;
+    row.bytes += bytes ?? 0;
+    row.estimated ||= figures.estimated;
+    groups.set(key, row);
+  }
+  const rows = [];
+  for (const [key, row] of groups) {
+    const label = FILE_GROUPS[key];
+    if (row.known === 0) {
+      rows.push({ key, label, bytes: null, estimated: false });
+    } else if (row.bytes > 0) {
+      const estimated = row.estimated || row.missing > 0;
+      rows.push({ key, label, bytes: row.bytes, estimated });
     }
-    return signal?.aborted ? null : sizes;
-  } catch {
-    return null;
   }
+  return rows;
 };
 
-const breakdownOf = ({ usage, quota, sizes } = {}) => {
-  const size = (name) => bytesOf(sizes?.[name]);
-  const messages = MESSAGE_DIRECTORIES.map(size).reduce(add, 0);
-  const files = size(FILES_DIRECTORY);
-  const recordings = size(RECORDINGS);
-  const known = messages + files + recordings;
-  const app = Math.max(0, bytesOf(usage) - known);
-  const total = known + app;
-  return { messages, files, recordings, app, total, quota: bytesOf(quota) };
+const storageDetails = async (storage, signal) => {
+  if (typeof storage?.usage !== 'function') return null;
+  const usage = await storage.usage({ signal }).catch(() => null);
+  signal?.throwIfAborted();
+  if (!usage) return null;
+  return usageRows(usage).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
 };
 
-const sharesOf = ({ messages, files, recordings, app, total, quota }) => {
-  const scale = Math.max(quota, total);
-  const shareOf = (bytes) => {
-    if (scale === 0 || bytes === 0) return 0;
-    return Math.max(MIN_SHARE, (bytes / scale) * PERCENT);
-  };
-  return {
-    messages: shareOf(messages),
-    files: shareOf(files),
-    recordings: shareOf(recordings),
-    app: shareOf(app),
-  };
+const usageSize = ({ bytes, estimated }) => {
+  if (bytes === null) return 'Unavailable';
+  return estimated ? `about ${sizeText(bytes)}` : sizeText(bytes);
+};
+
+const usageTotal = (rows) => {
+  const bytes = rows.reduce((total, row) => total + (row.bytes ?? 0), 0);
+  const estimated = rows.some((row) => row.bytes === null || row.estimated);
+  return { bytes, estimated };
 };
 
 const usageText = ({ total, quota }) => {
@@ -100,16 +101,12 @@ const usageText = ({ total, quota }) => {
   return `${used} · ${sizeText(quota - total)} available of ${sizeText(quota)}`;
 };
 
-const partTexts = (breakdown) =>
-  PARTS.map(([name, label]) => ({
-    name,
-    text: `${label} ${sizeText(breakdown[name])}`,
-  }));
-
-const partsText = (breakdown) =>
-  partTexts(breakdown)
-    .map(({ text }) => text)
-    .join(' · ');
-
-export { PARTS, estimate, measure, breakdownOf, sharesOf };
-export { usageText, partTexts, partsText };
+export {
+  STORAGE_NAME,
+  STORAGE_ROOT,
+  estimate,
+  usageText,
+  usageSize,
+  usageTotal,
+  storageDetails,
+};

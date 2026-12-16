@@ -1,5 +1,6 @@
 import { timeOf, plural } from './view.js';
 
+const MAX_LINES = 500;
 const STANDALONE = '(display-mode: standalone)';
 
 const template = document.createElement('template');
@@ -14,22 +15,15 @@ template.innerHTML = `
         >Version unknown</span
       >
     </span>
-    <button id="version-btn" class="link-btn" type="button">
-      check now
-    </button>
-  </div>
-  <div class="row">
-    <span class="row-text">
-      <span class="row-label">Install</span>
-      <span id="install-state" class="row-note"></span>
+    <span class="row-field about-actions">
+      <button id="version-btn" class="link-btn" type="button">
+        check now
+      </button>
+      <button id="install-btn" class="link-btn hidden" type="button">
+        install app
+      </button>
+      <span id="install-state" class="row-note" hidden></span>
     </span>
-    <button
-      id="install-btn"
-      class="link-btn hidden"
-      type="button"
-    >
-      install app
-    </button>
   </div>
   <h3 class="settings-group">CONNECTION</h3>
   <div class="row">
@@ -37,6 +31,10 @@ template.innerHTML = `
     <span id="connection-status" class="status offline"
       >offline</span
     >
+  </div>
+  <div class="row">
+    <span class="row-label">Protection</span>
+    <span id="protection-status" class="row-value"></span>
   </div>
   <div class="row">
     <span class="row-label">Mesh</span>
@@ -138,6 +136,7 @@ class AboutPage extends globalThis.HTMLElement {
     this.install = this.querySelector('#install-btn');
     this.installState = this.querySelector('#install-state');
     this.server = this.querySelector('#connection-status');
+    this.protection = this.querySelector('#protection-status');
     this.mesh = this.querySelector('#mesh-status');
     this.tab = this.querySelector('#tab-role');
     this.peers = this.querySelector('#peers-linked');
@@ -147,8 +146,10 @@ class AboutPage extends globalThis.HTMLElement {
   log(...args) {
     const lines = args.map(serialize);
     const timestamp = new Date().toISOString();
-    this.#output.append(`[${timestamp}] ${lines.join(' ')}\n`);
-    this.#output.scrollTop = this.#output.scrollHeight;
+    const output = this.#output;
+    output.append(`[${timestamp}] ${lines.join(' ')}\n`);
+    while (output.childNodes.length > MAX_LINES) output.firstChild.remove();
+    output.scrollTop = output.scrollHeight;
   }
 
   clear() {
@@ -163,6 +164,7 @@ class AboutPage extends globalThis.HTMLElement {
     const link = linkOf(info);
     this.server.textContent = WORDS[link];
     this.server.className = `status ${link}`;
+    this.protection.textContent = info.protection;
     this.mesh.textContent = meshTextOf(info);
     this.tab.textContent = info.leader ? 'mesh tab' : 'follower tab';
     this.peers.textContent = plural(info.linked, 'peer', 'peers');
@@ -170,7 +172,6 @@ class AboutPage extends globalThis.HTMLElement {
     this.install.classList.toggle('hidden', !info.canInstall);
     this.installState.textContent = installed ? 'Installed' : '';
     this.installState.hidden = !installed;
-    this.install.closest('.row').hidden = !installed && !info.canInstall;
   }
 }
 

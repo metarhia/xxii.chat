@@ -27,6 +27,87 @@ const replica = () => {
   return { assign, keys, get };
 };
 
+test('display names have one prefix flush against the name', async () => {
+  const { userName, channelName } =
+    await import('../application/static/names.js');
+  assert.equal(userName('  @ @Марія Лу  '), '@Марія Лу');
+  assert.equal(userName(''), '');
+  assert.equal(channelName({ entity: 'feed', name: '# News' }), '#News');
+  assert.equal(channelName({ entity: 'chat', name: '!! Design' }), '!Design');
+});
+
+test('a first load cut short by a reconnect runs again', async () => {
+  const { ChatProjection } =
+    await import('../application/static/chat-projection.js');
+  const item = { id: 'one', entity: 'chat', revision: 'r', value: {} };
+  const connect = async (failures, report) => {
+    let left = failures;
+    const chat = {
+      on: () => {},
+      async query({ entity }) {
+        if (entity === 'feed' && left-- > 0) throw new Error('aborted');
+        return { items: entity === 'chat' ? [item] : [], next: null };
+      },
+    };
+    const projection = new ChatProjection(report);
+    await projection.bind({ load: async () => {}, api: { chat } });
+    return projection;
+  };
+  const projection = await connect(2, assert.fail);
+  assert.deepEqual(projection.get('one'), {});
+  const reports = [];
+  const report = (error) => void reports.push(error.message);
+  await assert.rejects(connect(Infinity, report), { message: 'aborted' });
+  assert.deepEqual(reports, ['aborted']);
+});
+
+test('hosted reloads keep chats and feeds visible', async () => {
+  const { ChatProjection } =
+    await import('../application/static/chat-projection.js');
+  const projection = new ChatProjection(assert.fail);
+  const rows = new Map();
+  const started = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
+  let onView;
+  let reloading = false;
+  const chat = {
+    flush: async () => true,
+    on: (name, listener) => {
+      onView = listener;
+    },
+    async query({ entity }) {
+      if (reloading && entity === 'chat') {
+        started.resolve();
+        await proceed.promise;
+      }
+      const items = [...rows.values()].filter((item) => item.entity === entity);
+      return { items, next: null };
+    },
+    async assign({ entity, target, fields }) {
+      const item = { id: target, entity, revision: target, value: fields };
+      rows.set(target, item);
+      return item;
+    },
+  };
+  await projection.bind({ load: async () => {}, api: { chat } });
+  await projection.assign('chat', 'new-chat', { name: 'New chat' });
+  await projection.assign('feed', 'new-feed', { name: 'New feed' });
+
+  reloading = true;
+  rows.delete('new-chat');
+  onView({ reload: true });
+  await started.promise;
+  try {
+    assert.equal(projection.get('new-chat')?.name, 'New chat');
+    assert.equal(projection.get('new-feed')?.name, 'New feed');
+  } finally {
+    proceed.resolve();
+    await projection.flush();
+  }
+  assert.equal(projection.get('new-chat'), null);
+  assert.equal(projection.get('new-feed')?.name, 'New feed');
+});
+
 test('validate accepts a call delta and rejects a bad peak', async () => {
   const { validate } = await load();
   const data = {
@@ -137,6 +218,37 @@ test('threadsOf places a call by time and feeds stay posts', async () => {
     ['p1'],
   );
   assert.equal(posts.records.has('c1'), false);
+});
+
+test('threadsOf keeps ties stable and skips unfinished drafts', async () => {
+  const { threadsOf } = await load();
+  const store = replica();
+  const fields = { chat: 'room', timestamp: 10 };
+  store.assign('recording', 'draft', { ...fields, call: '' });
+  store.assign('recording', 'saved', { ...fields, call: '', stopped: 15 });
+  store.assign('call', 'call', fields);
+  store.assign('message', 'message', fields);
+  const { items, records } = threadsOf(store, 'room');
+  assert.deepEqual(
+    items.map(({ id }) => id),
+    ['message', 'call', 'saved'],
+  );
+  assert.equal(records.has('draft'), false);
+});
+
+test('lineageOf stops at a cycle or a missing ancestor', async () => {
+  const { lineageOf } = await load();
+  const records = new Map([
+    ['a', { id: 'a', replyTo: 'b' }],
+    ['b', { id: 'b', replyTo: 'a' }],
+    ['c', { id: 'c', replyTo: 'b' }],
+    ['d', { id: 'd', replyTo: 'c' }],
+  ]);
+  assert.deepEqual(lineageOf(records, 'a'), ['a', 'b']);
+  assert.deepEqual(lineageOf(records, 'd'), ['d', 'c', 'b', 'a']);
+  records.delete('a');
+  assert.deepEqual(lineageOf(records, 'b'), ['b']);
+  assert.deepEqual(lineageOf(records, 'a'), []);
 });
 
 test('endCall sets ended, peak, and clips names', async () => {
@@ -413,6 +525,24 @@ test('threadsOf keeps a deleted message only for its replies', async () => {
   assert.deepEqual(kept, ['m1', 'm2', 'm4', 'm5', 'm6', 'm7']);
 });
 
+test('a deep deleted thread stays only while it has a live reply', async () => {
+  const { threadsOf } = await load();
+  const ids = Array.from({ length: 10000 }, (_, i) => String(i));
+  const keys = (entity) => (entity === 'message' ? ids : []);
+  const rows = ids.map((id, i) => ({
+    chat: 'room',
+    timestamp: i,
+    replyTo: ids[i - 1],
+    deleted: ids.length,
+  }));
+  const store = { keys, get: (id) => rows[id] };
+  assert.equal(threadsOf(store, 'room').items.length, 0);
+  delete rows.at(-1).deleted;
+  const view = threadsOf(store, 'room');
+  assert.equal(view.items.length, ids.length);
+  assert.equal(view.replies.get('0')[0].id, '1');
+});
+
 test('unreadOf skips deleted messages', async () => {
   const { createMessage, deleteMessage, unreadOf } = await load();
   const store = replica();
@@ -421,4 +551,13 @@ test('unreadOf skips deleted messages', async () => {
   deleteMessage(store, { id: 'm160' }, 170);
   const unread = unreadOf(store, 'ada', () => 100);
   assert.equal(unread.get('room'), 1);
+});
+
+test('validateValue bounds the target to 128 characters', async () => {
+  const { validateValue } = await load();
+  const data = { author: 'a'.repeat(64), chat: 'general', content: 'hi' };
+  assert.equal(validateValue('message', 'm'.repeat(128), data), true);
+  for (const target of ['', 'm'.repeat(129), 'm'.repeat(2048), null]) {
+    assert.equal(validateValue('message', target, data), false);
+  }
 });

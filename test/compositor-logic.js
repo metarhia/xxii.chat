@@ -74,6 +74,7 @@ test('members carry live tracks, speech, opt-out, and stage', async () => {
   assert.equal(me.screen, null);
   assert.equal(me.screenAudio, null);
   assert.equal(me.nick, 'me');
+  assert.equal(me.label, '@me');
   assert.equal(ada.camera, camera);
   assert.ok(ada.screen && ada.screenAudio);
   assert.equal(ada.level, 0.4);
@@ -82,6 +83,7 @@ test('members carry live tracks, speech, opt-out, and stage', async () => {
   assert.equal(bob.mic, null);
   assert.equal(bob.optOut, true);
   assert.equal(bob.nick, 'guest');
+  assert.equal(bob.label, 'guest');
   assert.equal(bob.speaking, false);
   assert.equal(ada.optOut, false);
   assert.equal(ada.stage, false);
@@ -231,7 +233,7 @@ test('sources hold a camera and a screen per member', async () => {
   assert.equal(ada.speakingSince, BASE);
   assert.equal(ada.stage, true);
   assert.equal(share.kind, 'screen');
-  assert.equal(share.nick, 'ada · screen');
+  assert.equal(share.nick, '@ada · screen');
   assert.equal(share.hasVideo, true);
   assert.equal(share.track, screen);
   assert.equal(share.spokeAt, 0);
@@ -582,6 +584,7 @@ test('avatars keep their initials and color per person', async () => {
   const { initialsOf, colorOf, peerOf } = await loadAvatar();
   assert.equal(initialsOf('alex'), 'AL');
   assert.equal(initialsOf('alex smith'), 'AS');
+  assert.equal(initialsOf('@alex smith'), 'AS');
   assert.equal(initialsOf('  '), '?');
   assert.equal(initialsOf(null), '?');
   assert.equal(peerOf('peer:dev1'), 'peer');

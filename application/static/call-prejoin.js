@@ -116,6 +116,9 @@ const register = () => {
       const doc = this.ownerDocument;
       const preview = doc.createElement('div');
       preview.className = 'preview';
+      const label = doc.createElement('span');
+      label.className = 'preview-label';
+      label.textContent = 'Preview only · You haven’t joined yet';
       const level = doc.createElement('div');
       level.className = 'level';
       const bar = doc.createElement('div');
@@ -134,7 +137,7 @@ const register = () => {
       cameraButton.setAttribute('aria-pressed', 'true');
       actions.append(micButton, cameraButton);
       const video = createVideo(doc);
-      preview.append(video, createAvatar(doc), level, actions);
+      preview.append(video, createAvatar(doc), label, level, actions);
       const side = doc.createElement('div');
       side.className = 'prejoin-side';
       const heading = doc.createElement('p');

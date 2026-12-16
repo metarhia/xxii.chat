@@ -1,8 +1,10 @@
+import { userName } from './names.js';
 import { ParticipantVolume } from './call-volume.js';
 import { TileMenu } from './call-tile-menu.js';
 import { dismissMenu, isInMenu } from './overlays.js';
 import { peerOf, colorOf } from './avatar.js';
 import { statsText } from './call-stats.js';
+import { describeRelayedMedia } from './transport-protection.js';
 import { liveOf, shownOf, trackOf } from './members.js';
 import { MediaCapture, CallLevels, isMobile } from './media.js';
 import { pausesCameraInBackground } from './media.js';
@@ -25,6 +27,7 @@ import { PHONE, textOf } from './view.js';
 import { Studio, createStudioPanel } from './studio.js';
 import { CALL_LAYOUTS, STRIP_POSITIONS } from './call-layout.js';
 import { tileId, callLayout } from './call-layout.js';
+import { cameraPictureOf } from './layout.js';
 import { createStageView } from './call-stage-view.js';
 import { createTile, streamOf } from './call-tile.js';
 import { isReaction } from './call-hands.js';
@@ -37,10 +40,11 @@ import { timeText } from './recording-files.js';
 import { DEFAULTS, createToast, addToast } from './call-settings.js';
 import { showsToast, toastText } from './call-settings.js';
 import './call-status.js';
-import { read, ringGainOf } from './app-settings.js';
+import { DEFAULTS as APP_DEFAULTS, ringGainOf } from './app-settings.js';
 import { TONE_HZ, audioContext, closeContext } from './ringtone.js';
 import { shapeBeat } from './ringtone.js';
 import { titleOf } from './call-settings.js';
+import { MEDIA_SLOTS } from './relay-logic.js';
 
 const LEAVE_RECORDING =
   'You are recording this call. Stop the recording and leave?';
@@ -66,6 +70,17 @@ const STOP_RECORDING = 'Stop the recording?';
 const STAGE_ONLY = ['fullscreen', 'layout', 'shortcuts'];
 
 const ACTIONS = {
+  'enable-sound': (stage) => void stage.resumeAudio(true),
+  'tile-stats': (stage, endpoint) => stage.toggleStats(endpoint),
+  'tile-fullscreen': (stage, endpoint, slot) =>
+    void stage.fullscreen(endpoint, slot),
+  pin: (stage, endpoint, slot) => stage.togglePin(endpoint, slot),
+  admit: (stage, endpoint) => void stage.admit(endpoint),
+  deny: (stage, endpoint) => void stage.deny(endpoint),
+  'admit-all': (stage) => void stage.admitAll(),
+  'copy-link': (stage) => void stage.copyLink(),
+  handoff: (stage) => stage.confirmHandoff(),
+  'audio-only': (stage, endpoint) => stage.toggleAudioOnly(endpoint),
   mic: (stage) => stage.toggle('mic'),
   camera: (stage) => stage.toggle('camera'),
   share: (stage) => stage.share(),
@@ -237,7 +252,6 @@ class RingAlert {
     this.chat = '';
     this.nick = '';
     this.tag = '';
-    this.noteError = '';
     this.context = null;
     this.oscillator = null;
     this.gain = null;
@@ -256,14 +270,13 @@ class RingAlert {
     this.chat = textOf(ring.chat);
     this.nick = textOf(ring.nick);
     this.tag = `${call}:${textOf(ring.tab)}`;
-    this.noteError = '';
     this.root = createIncoming(this.nick);
     this.root.addEventListener('xxii-call-action', ({ detail }) => {
       this.onAction(detail.action);
     });
     document.body.append(this.root);
     const generation = this.generation;
-    const settings = read(globalThis.localStorage);
+    const settings = this.hooks.preferences?.() ?? APP_DEFAULTS;
     this.peak = settings.ring ? ringGainOf(settings.ringVolume) : 0;
     if (this.peak > 0) this.play(generation).catch(() => undefined);
     this.buzz();
@@ -280,7 +293,6 @@ class RingAlert {
     this.chat = '';
     this.nick = '';
     this.tag = '';
-    this.noteError = '';
     this.root?.remove();
     this.root = null;
     this.silence();
@@ -317,7 +329,7 @@ class RingAlert {
       this.setNotice('sound is unavailable');
       return;
     }
-    let context = null;
+    let context;
     try {
       context = new Context();
     } catch {
@@ -414,7 +426,8 @@ class RingAlert {
     const nick = this.nick;
     const run = async () => {
       if (call === '' || this.call !== call || !document.hidden) return;
-      if (!read(globalThis.localStorage).notifyCalls) return;
+      const settings = this.hooks.preferences?.() ?? APP_DEFAULTS;
+      if (!settings.notifyCalls) return;
       const Notify = globalThis.Notification;
       const worker = globalThis.navigator?.serviceWorker;
       const ready = typeof Notify === 'function' && worker?.ready;
@@ -424,28 +437,14 @@ class RingAlert {
       const clientId = await notificationClient(registration.active);
       if (this.call !== call || !document.hidden) return;
       const data = { clientId };
-      const title = `${nick} is calling`;
+      const title = `${userName(nick) || 'Someone'} is calling`;
       const loud = { tag, data, renotify: true };
       const didLoud = await notify(registration, title, loud);
-      if (this.call !== call) return;
-      if (didLoud) {
-        this.noteError = '';
-        return;
-      }
+      if (didLoud || this.call !== call) return;
       const quiet = { tag, data };
       const didQuiet = await notify(registration, title, quiet);
-      if (this.call !== call) return;
-      if (didQuiet) {
-        this.noteError = '';
-        return;
-      }
-      const active = registration.active;
-      if (!active) {
-        this.noteError = 'showNotification failed';
-        return;
-      }
-      active.postMessage({ type: 'xxii:ring', title, tag });
-      this.noteError = 'posted to worker';
+      if (didQuiet || this.call !== call) return;
+      registration.active?.postMessage({ type: 'xxii:ring', title, tag });
     };
     run().catch(() => undefined);
   }
@@ -455,18 +454,9 @@ class CallStage {
   #onKey = null;
   #people = [];
   #byEndpoint = new Map();
-  #onPhase = null;
-  #onTrack = null;
-  #onRelay = null;
-  #onCall = null;
   #listening = false;
   #onNotice = null;
-  #onQuality = null;
-  #onStats = null;
-  #onDenied = null;
-  #onRequest = null;
-  #onRemoved = null;
-  #onMessage = null;
+  #sessionEvents = [];
   #onKeyUp = null;
   #onBlur = null;
   #onClick = null;
@@ -483,17 +473,7 @@ class CallStage {
     this.joining = false;
     this.host = null;
     this.mini = null;
-    this.people = [];
-    this.lobby = [];
-    this.preview = null;
-    this.isAdmin = false;
-    this.hostPeer = '';
-    this.policy = '';
-    this.locked = false;
-    this.joinBackstage = false;
-    this.prompt = '';
-    this.kind = '';
-    this.mediaNote = '';
+    this.clearRoom();
     this.knocks = null;
     this.remote = new Map();
     this.audios = new Map();
@@ -511,12 +491,14 @@ class CallStage {
     this.statsAll = false;
     this.viewHints = null;
     this.recording = null;
+    this.confirming = false;
     this.studio = null;
     this.streaming = null;
     this.quality = new Map();
     this.qualityNotices = [];
     this.levels = null;
     this.layout = 'auto';
+    this.cameraPicture = cameraPictureOf({ placement: 'bubble' });
     this.strip = 'bottom';
     this.hideSelf = false;
     this.hideNoVideo = false;
@@ -540,32 +522,54 @@ class CallStage {
     this.pip = null;
     this.talk = createTalk();
     this.#onKey = (event) => this.onKey(event);
-    this.#onPhase = (phase) => this.onPhase(phase);
-    this.#onTrack = (payload) => this.onRemoteTrack(payload);
-    this.#onRelay = (endpoint) => this.onRelay(endpoint);
-    this.#onCall = (state) => this.onCallState(state);
     this.#onNotice = (text) => {
       if (!this.qualityNotices.includes(text)) this.qualityNotices.push(text);
       this.showNote(this.media?.note || '');
     };
-    this.#onQuality = (quality) => this.onQuality(quality);
-    this.#onStats = ({ endpoint, stats }) => {
-      if (!this.session || !this.tileList().includes(endpoint)) return;
-      this.stats.set(endpoint, stats);
-      this.paintStats(endpoint);
-    };
-    this.#onDenied = () => {
-      this.hooks.notice?.('The admin did not let you in');
-    };
-    this.#onRequest = (data) => {
-      this.onRequest(data).catch((error) => this.hooks.fail(error));
-    };
-    this.#onRemoved = (data) => this.onRemoved(data);
-    this.#onMessage = (payload) => this.onPeerMessage(payload);
+    this.#sessionEvents = Object.entries({
+      state: (phase) => this.onPhase(phase),
+      roster: (state) => this.onCallState(state),
+      track: (payload) => this.onRemoteTrack(payload),
+      relay: (endpoint) => this.onRelay(endpoint),
+      link: (endpoint) => {
+        this.stats.delete(endpoint);
+        this.quality.delete(endpoint);
+        this.renderTiles();
+      },
+      notice: this.#onNotice,
+      quality: (quality) => this.onQuality(quality),
+      stats: ({ endpoint, stats }) => {
+        if (!this.session || !this.tileList().includes(endpoint)) return;
+        this.stats.set(endpoint, stats);
+        this.paintStats(endpoint);
+      },
+      denied: () => {
+        this.hooks.notice?.('The admin did not let you in');
+      },
+      request: (data) => {
+        this.onRequest(data).catch((error) => this.hooks.fail(error));
+      },
+      removed: (data) => this.onRemoved(data),
+      message: (payload) => this.onPeerMessage(payload),
+    });
     this.#onKeyUp = (event) => this.onKeyUp(event);
     this.#onBlur = () => this.talkStep('blur');
     this.#onClick = (event) => this.onClick(event);
     this.#onPipClose = () => this.closePip(false);
+  }
+
+  clearRoom() {
+    this.people = [];
+    this.lobby = [];
+    this.preview = null;
+    this.isAdmin = false;
+    this.hostPeer = '';
+    this.policy = '';
+    this.locked = false;
+    this.joinBackstage = false;
+    this.prompt = '';
+    this.kind = '';
+    this.mediaNote = '';
   }
 
   attach(session, token, camera = true) {
@@ -573,7 +577,11 @@ class CallStage {
     this.session = session;
     this.token = token;
     this.chat = session.chat;
-    this.volume = new ParticipantVolume(this.#onNotice);
+    this.volume = new ParticipantVolume(
+      this.#onNotice,
+      null,
+      this.hooks.personal ?? null,
+    );
     this.tileMenu = new TileMenu(this);
     this.controls = new CallControls(this);
     this.media = new MediaCapture();
@@ -598,16 +606,9 @@ class CallStage {
     });
     this.levels.on('speaker', () => this.renderTiles());
     this.levels.on('notice', this.#onNotice);
-    session.on('state', this.#onPhase);
-    session.on('track', this.#onTrack);
-    session.on('relay', this.#onRelay);
-    session.on('notice', this.#onNotice);
-    session.on('quality', this.#onQuality);
-    session.on('stats', this.#onStats);
-    session.on('denied', this.#onDenied);
-    session.on('request', this.#onRequest);
-    session.on('removed', this.#onRemoved);
-    session.on('message', this.#onMessage);
+    for (const [name, listener] of this.#sessionEvents) {
+      session.on(name, listener);
+    }
     this.hands = new Map();
     this.lowerState = createAutoLower();
     this.sendLimiter = createLimiter();
@@ -616,7 +617,6 @@ class CallStage {
       (endpoint, hint) => session.setViewHint(endpoint, hint),
       this.#onNotice,
     );
-    this.hooks.listen(this.#onCall);
     this.talk = createTalk();
     document.addEventListener('keydown', this.#onKey, true);
     document.addEventListener('keyup', this.#onKeyUp, true);
@@ -644,16 +644,9 @@ class CallStage {
     this.status?.hideToast();
     this.closePip(false);
     if (session) {
-      session.off('state', this.#onPhase);
-      session.off('track', this.#onTrack);
-      session.off('relay', this.#onRelay);
-      session.off('notice', this.#onNotice);
-      session.off('quality', this.#onQuality);
-      session.off('stats', this.#onStats);
-      session.off('denied', this.#onDenied);
-      session.off('request', this.#onRequest);
-      session.off('removed', this.#onRemoved);
-      session.off('message', this.#onMessage);
+      for (const [name, listener] of this.#sessionEvents) {
+        session.off(name, listener);
+      }
     }
     this.tileMenu?.stop();
     this.tileMenu = null;
@@ -680,7 +673,6 @@ class CallStage {
     this.quality.clear();
     this.qualityNotices.length = 0;
     if (this.#listening) {
-      this.hooks.unlisten(this.#onCall);
       document.removeEventListener('keydown', this.#onKey, true);
       document.removeEventListener('keyup', this.#onKeyUp, true);
       document.removeEventListener('visibilitychange', this.onVisibility);
@@ -701,17 +693,7 @@ class CallStage {
     this.mini = null;
     this.stopAudios();
     this.soundBlocked = false;
-    this.people = [];
-    this.lobby = [];
-    this.preview = null;
-    this.isAdmin = false;
-    this.hostPeer = '';
-    this.policy = '';
-    this.locked = false;
-    this.joinBackstage = false;
-    this.prompt = '';
-    this.kind = '';
-    this.mediaNote = '';
+    this.clearRoom();
     this.surface = null;
     this.side = null;
     this.knocks?.remove();
@@ -773,8 +755,10 @@ class CallStage {
     if (state && !this.personOf(this.session?.endpoint)) {
       this.onCallState(state);
     }
+    const entering = this.mode === 'prejoin' || this.mode === 'lobby';
     this.joining = false;
     this.mount('call');
+    if (entering) this.pushTracks();
   }
 
   collapse() {
@@ -1011,65 +995,45 @@ class CallStage {
   }
 
   onAction(action, endpoint = '', slot = 'camera') {
-    if (action === 'enable-sound') return void this.resumeAudio(true);
-    if (action === 'tile-stats') return void this.toggleStats(endpoint);
-    if (action === 'pin') return void this.togglePin(endpoint, slot);
-    if (action === 'tile-fullscreen') {
-      return void this.fullscreen(endpoint, slot);
-    }
-    if (action === 'admit') return void this.admit(endpoint);
-    if (action === 'deny') return void this.deny(endpoint);
-    if (action === 'admit-all') return void this.admitAll();
-    if (action === 'copy-link') return void this.copyLink();
-    const hostAction = HOST_ACTIONS[action];
-    if (hostAction) {
-      const result = hostAction(this, endpoint);
-      if (result?.catch) result.catch((error) => this.hooks.fail(error));
-      return;
-    }
-    if (action === 'audio-only' && endpoint && this.session) {
-      const enabled = !this.session.isAudioOnly(endpoint);
-      this.session.setAudioOnly(endpoint, enabled);
-      this.renderTiles();
-      return;
-    }
-    const run = ACTIONS[action];
-    if (!run) return;
-    const result = run(this);
+    const run = HOST_ACTIONS[action] ?? ACTIONS[action];
+    const result = run?.(this, endpoint, slot);
     if (result?.catch) result.catch((error) => this.hooks.fail(error));
+  }
+
+  toggleAudioOnly(endpoint) {
+    if (!endpoint || !this.session) return;
+    const enabled = !this.session.isAudioOnly(endpoint);
+    this.session.setAudioOnly(endpoint, enabled);
+    this.renderTiles();
+  }
+
+  closeOnEscape() {
+    if (dismissMenu('escape') || this.closeProgramPanel()) return true;
+    const isSearching = this.hooks.isSearching?.() ?? false;
+    if (!this.sheet || isSearching) return false;
+    this.closeSheet();
+    return true;
   }
 
   onKey(event) {
     if (event.isComposing) return;
-    if (event.target.closest?.('.recordings-player, dialog')) return;
-    if (event.key === 'Escape' && dismissMenu('escape')) {
+    if (event.target.closest?.('.recordings-preview, dialog')) return;
+    if (event.key === 'Escape' && this.closeOnEscape()) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      return;
-    }
-    if (event.key === 'Escape' && this.closeProgramPanel()) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      return;
-    }
-    const isSearching = this.hooks.isSearching?.() ?? false;
-    if (event.key === 'Escape' && this.sheet && !isSearching) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.closeSheet();
       return;
     }
     if (isInMenu(event.target)) return;
     if (this.mode === 'prejoin' && event.target.closest?.('#panel')) return;
     if (this.mode === 'prejoin') return void this.onPrejoinKey(event);
-    if (this.mode !== 'call' && this.mode !== 'mini') return;
+    if (!this.inCall) return;
     this.onCallKey(event);
   }
 
   onKeyUp(event) {
     const isSpace = event.code === 'Space' || event.key === ' ';
     if (!isSpace || !this.talk.held) return;
-    if (!event.target.closest?.('.recordings-player')) {
+    if (!event.target.closest?.('.recordings-preview')) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -1125,7 +1089,8 @@ class CallStage {
   }
 
   async join() {
-    if (this.mode !== 'prejoin' || this.joining || !this.session) return;
+    const session = this.session;
+    if (this.mode !== 'prejoin' || this.joining || !session) return;
     const admission = admissionOf(this.preview, this.token);
     if (BLOCKED.includes(admission.action)) return;
     requestCallNotifications();
@@ -1134,7 +1099,7 @@ class CallStage {
     const nick = this.readNick();
     try {
       if (this.hooks.ready) await this.hooks.ready();
-      if (this.mode !== 'prejoin' || !this.session) return;
+      if (this.mode !== 'prejoin' || this.session !== session) return;
       const next = admissionOf(this.preview, this.token);
       if (BLOCKED.includes(next.action)) {
         this.joining = false;
@@ -1142,20 +1107,23 @@ class CallStage {
         return;
       }
       this.media?.resume();
-      this.pushTracks();
       const input = { nick };
       if (this.token) input.token = this.token;
-      const result = await this.session.join(input);
+      if (session.handoff) input.handoff = session.handoff;
+      const result = await session.join(input);
+      if (this.session !== session) return;
       const status = result?.status;
       if (status === 'lobby') {
         this.showLobby();
       } else if (status === 'joined') {
-        await this.updateServer(true);
+        if (session.phase !== 'joined') return;
         this.showCall(result.state);
+        await this.updateServer(true);
       } else {
         this.joining = false;
       }
     } catch (error) {
+      if (this.session !== session) return;
       this.joining = false;
       this.showNote(error.message || 'Could not join');
       this.syncControls();
@@ -1167,28 +1135,55 @@ class CallStage {
     if (leaving?.catch) leaving.catch((error) => this.hooks.fail(error));
   }
 
-  isLeaveConfirmed() {
+  async acceptConfirm(title, action) {
+    if (this.confirming) return false;
+    const ask = this.hooks.confirm;
+    if (!ask) return true;
+    this.confirming = true;
+    try {
+      const { afterPop } = this.hooks;
+      if (afterPop) {
+        await new Promise((resolve) => {
+          afterPop(resolve);
+        });
+      }
+      const answer = await ask(title, action);
+      return answer !== false;
+    } finally {
+      this.confirming = false;
+    }
+  }
+
+  async isLeaveConfirmed() {
     const isRecording = this.recording?.isActive === true;
     const isLive = this.streaming?.isActive === true;
-    const text = leaveText(isRecording, isLive);
-    const isBusy = isRecording || isLive;
-    return !(isBusy && this.hooks.confirm?.(text) === false);
+    if (!isRecording && !isLive) return true;
+    return this.acceptConfirm(leaveText(isRecording, isLive), 'leave');
   }
 
-  leave() {
-    if (this.isLeaveConfirmed()) this.cancel();
+  async confirmHandoff() {
+    const confirmed = await this.isLeaveConfirmed();
+    if (!confirmed) return;
+    await this.hooks.handoff();
   }
 
-  toggleRecord() {
+  async leave() {
+    if (await this.isLeaveConfirmed()) this.cancel();
+  }
+
+  async toggleRecord() {
     const recording = this.recording;
-    const isAsking = recording?.isActive === true;
-    const isDenied = isAsking && this.hooks.confirm?.(STOP_RECORDING) === false;
-    if (!recording || isDenied) return null;
+    if (!recording) return null;
+    if (recording.isActive) {
+      const allowed = await this.acceptConfirm(STOP_RECORDING, 'stop');
+      if (!allowed) return null;
+    }
     return recording.toggle();
   }
 
-  endEveryone() {
-    if (!this.isLeaveConfirmed()) return;
+  async endEveryone() {
+    const confirmed = await this.isLeaveConfirmed();
+    if (!confirmed) return;
     this.endForAll().catch((error) => this.hooks.fail(error));
   }
 
@@ -1258,6 +1253,7 @@ class CallStage {
         peer: textOf(item.peer),
         camera: item.camera === true,
         screen: item.screen === true,
+        windowShare: item.windowShare === true,
         mic: item.mic !== false,
         admin: item.admin === true,
         hand: item.hand > 0 ? item.hand : 0,
@@ -1330,7 +1326,7 @@ class CallStage {
 
   paintRecording() {
     const recorders = this.people.filter((person) => person.recording);
-    const names = recorders.map((person) => person.nick || 'guest');
+    const names = recorders.map((person) => userName(person.nick) || 'guest');
     const text = names.length > 0 ? `● ${names.join(', ')} recording` : '';
     if (this.recording?.isActive !== true) {
       this.surface?.setOthersRecording?.(text);
@@ -1355,7 +1351,7 @@ class CallStage {
   paintLive() {
     const names = this.people
       .filter((person) => person.live)
-      .map((person) => person.nick || 'guest');
+      .map((person) => userName(person.nick) || 'guest');
     this.surface?.setLive?.({
       text: names.length > 0 ? '● LIVE' : '',
       title: names.length > 0 ? `${names.join(', ')} is live` : '',
@@ -1370,11 +1366,13 @@ class CallStage {
     const lines = [];
     for (const person of people) {
       const { endpoint, hand, recording, admin } = person;
-      const nick = person.nick || 'guest';
+      const nick = userName(person.nick) || 'guest';
       const before = previous.get(endpoint);
       previous.delete(endpoint);
       const local = endpoint === this.session.endpoint;
-      if (!before && !local) membership.push({ kind: 'join', nick });
+      if (!before && !local) {
+        membership.push({ kind: 'join', nick: person.nick });
+      }
       if (hand && !before?.hand) lines.push(`${nick} raised a hand`);
       if (before?.hand && !hand && local) lines.push('Your hand was lowered');
       if (before && local && before.admin !== admin) {
@@ -1390,7 +1388,10 @@ class CallStage {
     for (const person of previous.values()) {
       if (person.endpoint === this.session.endpoint) continue;
       membership.push({ kind: 'leave', nick: person.nick });
-      if (person.recording) lines.push(`${person.nick} stopped recording`);
+      if (person.recording) {
+        const name = userName(person.nick) || 'guest';
+        lines.push(`${name} stopped recording`);
+      }
     }
     const wasLive = this.people.some((person) => person.live);
     if (wasLive && !people.some((person) => person.live)) {
@@ -1405,8 +1406,8 @@ class CallStage {
       }
       lines.unshift(toastText(recent));
       const count = Math.max(this.people.length, people.length);
-      const isAllowed = read(globalThis.localStorage).callToasts;
-      const hidden = !isAllowed || !showsToast(count);
+      const prefs = this.hooks.notificationPrefs?.() ?? APP_DEFAULTS;
+      const hidden = !prefs.callToasts || !showsToast(count);
       this.status.paintToast(toastText(this.toast), hidden);
     }
     if (lines.length) this.status.announce(lines.join('. '));
@@ -1417,7 +1418,7 @@ class CallStage {
       const endpoint = person.endpoint;
       const local = endpoint === this.session.endpoint;
       if (local || this.session.relayFor?.(endpoint)) continue;
-      for (const slot of ['mic', 'camera', 'screen', 'screenAudio']) {
+      for (const slot of MEDIA_SLOTS) {
         const current = this.remote.get(endpoint)?.[slot];
         if (current?.readyState === 'live') continue;
         const track = this.session.receiver(endpoint, slot)?.track;
@@ -1430,7 +1431,7 @@ class CallStage {
   onRemoteTrack(payload) {
     const endpoint = payload?.endpoint;
     const slot = payload?.slot;
-    const direct = ['mic', 'camera', 'screen', 'screenAudio'].includes(slot);
+    const direct = MEDIA_SLOTS.includes(slot);
     const relay = slot === 'relayAudio' || slot === 'relayVideo';
     if (!endpoint || (!direct && !relay)) return;
     const track = payload.track ?? null;
@@ -1559,7 +1560,12 @@ class CallStage {
     const mic = media.micOn;
     const camera = media.cameraOn && !media.cameraPaused;
     const screen = media.screenShared && Boolean(media.screenTrack);
-    const flags = { mic, camera, screen };
+    const flags = {
+      mic,
+      camera,
+      screen,
+      windowShare: screen && media.windowShare,
+    };
     if (includeTitle) flags.title = this.preferences.title;
     if (this.recording?.isActive) flags.recording = true;
     if (this.streaming?.isFlagged) flags.live = true;
@@ -1701,7 +1707,7 @@ class CallStage {
     if (!this.media || this.mode !== 'prejoin') return;
     const track = this.media.cameraOn ? this.media.cameraTrack : null;
     const live = track && track.readyState === 'live' ? track : null;
-    const nick = this.hooks.nick() || 'you';
+    const nick = userName(this.hooks.nick()) || 'you';
     const color = colorOf(this.session?.endpoint);
     this.surface?.paintPreview?.({ track: live, name: nick, color });
   }
@@ -1970,7 +1976,9 @@ class CallStage {
   nickOf(peer) {
     if (typeof peer !== 'string' || peer === '') return 'someone';
     for (const person of this.people) {
-      if (person.peer === peer && person.nick !== '') return person.nick;
+      if (person.peer === peer && person.nick !== '') {
+        return userName(person.nick);
+      }
     }
     return peer;
   }
@@ -1980,6 +1988,8 @@ class CallStage {
   }
 
   paintPeople() {
+    const showCopy = this.isAdmin && this.kind !== 'direct';
+    this.surface?.setInvite?.(showCopy);
     const people = this.side?.people;
     if (!people) return;
     this.paintTabs();
@@ -1990,7 +2000,7 @@ class CallStage {
       locked: this.locked,
       policy: this.policy,
       lobby: this.lobby,
-      showCopy: this.isAdmin && this.kind !== 'direct',
+      showCopy,
       optedOut: this.isOptedOut(),
       joinBackstage: this.joinBackstage,
     });
@@ -2063,6 +2073,14 @@ class CallStage {
     this.renderTiles();
   }
 
+  setCameraPicture(name, value) {
+    this.cameraPicture = cameraPictureOf({
+      ...this.cameraPicture,
+      [name]: value,
+    });
+    this.setLayout('picture');
+  }
+
   setStrip(strip) {
     if (!STRIP_POSITIONS.includes(strip)) return;
     this.strip = strip;
@@ -2095,11 +2113,16 @@ class CallStage {
   applyLayout() {
     const view = this.surface;
     if (!view?.box) return;
-    const people = this.tileList().map((endpoint) => ({
-      endpoint,
-      video: Boolean(this.videoTrack(endpoint)),
-      screen: Boolean(this.screenTrack(endpoint)),
-    }));
+    const people = this.tileList().map((endpoint) => {
+      const screen = Boolean(this.screenTrack(endpoint));
+      const local = endpoint === this.session?.endpoint;
+      const person = local ? this.media : this.personOf(endpoint);
+      const tile = screen && view.tile(endpoint, 'screen');
+      const screenAspect = tile?.videoAspect ?? 0;
+      const windowAspect = person?.windowShare ? screenAspect : 0;
+      const video = Boolean(this.videoTrack(endpoint));
+      return { endpoint, video, screen, screenAspect, windowAspect };
+    });
     const ids = new Set();
     for (const person of people) {
       ids.add(tileId(person.endpoint));
@@ -2109,10 +2132,12 @@ class CallStage {
     const hint = this.spotlight;
     const spotlight = ids.has(hint) ? hint : tileId(hint);
     const result = callLayout(people, {
-      ...view.box(),
+      ...view.box(0),
+      inset: 8,
       mobile: this.phone?.matches,
       self: this.session?.endpoint,
       layout: this.layout,
+      cameraPicture: this.cameraPicture,
       strip: this.strip,
       pin: this.pin,
       spotlight,
@@ -2170,7 +2195,11 @@ class CallStage {
       !local &&
       this.quality.get(endpoint)?.poor === true &&
       !this.session?.isAudioOnly(endpoint);
-    const line = `${name} · mic ${mic ? 'on' : 'off'}${tags}`;
+    const state = local ? 'connected' : this.session.linkState(endpoint);
+    const line =
+      state === 'connected'
+        ? `${name} · mic ${mic ? 'on' : 'off'}${tags}`
+        : `${state}… · ${name}`;
     const track = this.videoTrack(endpoint);
     const order = this.hands.get(endpoint);
     tile.paintCamera({ track, name, color, line, local, poor, order });
@@ -2202,8 +2231,13 @@ class CallStage {
     this.paintStats();
   }
 
-  statsOf(local, sample) {
-    if (!local) return statsText(sample);
+  statsOf(local, sample, endpoint) {
+    if (!local) {
+      if (sample) return statsText(sample);
+      const state = this.session.linkState(endpoint);
+      const ice = this.session.iceState(endpoint);
+      return ice ? `${state}\n${ice}` : state;
+    }
     const mirror = `mirror: ${this.media?.mirrorState || 'off'}`;
     const pair = this.session?.forwarding;
     if (!pair) return mirror;
@@ -2218,11 +2252,13 @@ relaying for ${from} and ${to}`;
       const endpoint = tile.endpoint;
       if (only && endpoint !== only) return null;
       const local = endpoint === this.session?.endpoint;
+      const shown = this.statsVisible(endpoint);
+      const sample = this.stats.get(endpoint);
       return {
-        shown: this.statsVisible(endpoint),
-        text: this.statsOf(local, this.stats.get(endpoint)),
+        shown,
+        text: shown ? this.statsOf(local, sample, endpoint) : '',
         local,
-        count: this.stats.get(endpoint)?.bars ?? 0,
+        count: sample?.bars ?? 0,
       };
     });
     this.controls?.setStatsPressed(this.statsAll);
@@ -2244,6 +2280,15 @@ relaying for ${from} and ${to}`;
       let tile = kept.get(endpoint);
       if (!tile) {
         tile = createTile(endpoint, false, 'screen');
+        tile.addEventListener(
+          'resize',
+          () => {
+            if (this.layout !== 'picture') return;
+            this.applyLayout();
+            this.updateViewHints();
+          },
+          true,
+        );
         view.addTile(tile);
       }
       const local = endpoint === this.session?.endpoint;
@@ -2364,13 +2409,15 @@ relaying for ${from} and ${to}`;
   }
 
   nameOf(endpoint) {
-    if (endpoint === this.session?.endpoint) return this.hooks.nick() || 'you';
-    return this.personOf(endpoint)?.nick || 'guest';
+    if (endpoint === this.session?.endpoint) {
+      return userName(this.hooks.nick()) || 'you';
+    }
+    return userName(this.personOf(endpoint)?.nick) || 'guest';
   }
 
   relaySuffix(endpoint) {
     const relay = this.session?.relayFor?.(endpoint);
-    return relay ? ` · via ${this.nameOf(relay)}` : '';
+    return relay ? ` · ${describeRelayedMedia(this.nameOf(relay))}` : '';
   }
 
   attachScreenAudio(endpoint) {

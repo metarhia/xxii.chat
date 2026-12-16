@@ -123,7 +123,7 @@ const markup = `
         title="Mention someone"
         aria-label="Mention someone"
       >
-        #
+        @
       </button>
       <button
         id="emoji-btn"
@@ -190,6 +190,7 @@ class ChatComposer extends globalThis.HTMLElement {
   #pending = null;
   #lifetime = null;
   #noteViews = new WeakMap();
+  #pendingState = [];
 
   connectedCallback() {
     if (this.#lifetime) return;
@@ -285,6 +286,23 @@ class ChatComposer extends globalThis.HTMLElement {
 
   paintPending(files) {
     const { pendingList } = this.#controls;
+    const state = files.map(({ file, note }) => ({
+      file,
+      mode: note?.mode,
+      presentation: note?.data.presentation,
+    }));
+    const previous = this.#pendingState;
+    const same =
+      state.length === previous.length &&
+      state.every((item, i) => {
+        const row = previous[i];
+        return (
+          item.file === row.file &&
+          item.mode === row.mode &&
+          item.presentation === row.presentation
+        );
+      });
+    if (same) return;
     stopTranscription(pendingList);
     this.#pending.forget(pendingList);
     this.#noteViews = new WeakMap();
@@ -292,7 +310,8 @@ class ChatComposer extends globalThis.HTMLElement {
       if (note?.data.presentation === 'voice') {
         return this.#createPendingVoice(file, index, note);
       }
-      const transcript = this.#pending.transcriptOf(file, () => file);
+      const source = file.recording ? file.url : file;
+      const transcript = this.#pending.transcriptOf(file, () => source);
       const circle = note?.data.presentation === 'circle';
       if (circle || isVideoFile(file)) {
         const row = element('div', 'pending-video');
@@ -312,6 +331,7 @@ class ChatComposer extends globalThis.HTMLElement {
     });
     pendingList.replaceChildren(...rows);
     pendingList.classList.toggle('hidden', rows.length === 0);
+    this.#pendingState = state;
   }
 
   paintPendingVoice(file, note) {

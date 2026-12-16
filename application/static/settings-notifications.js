@@ -3,6 +3,7 @@ import { createCaption, createSwitch, createRange } from './settings-rows.js';
 import { createSaved } from './settings-rows.js';
 import { testRing } from './ringtone.js';
 import { element as create, button as createButton } from './view.js';
+import { paintRange } from './view.js';
 
 const KEY = 'notify';
 const NEEDS_TEXT = 'Needs the browser permission';
@@ -139,8 +140,7 @@ class NotificationsPage extends globalThis.HTMLElement {
 
   #createRow(name) {
     if (name === 'volume') {
-      const note = 'Peak loudness of the ringtone';
-      const row = createRow('Ringtone volume', note, this.volume);
+      const row = createRow('Ringtone volume', '', this.volume);
       row.classList.add('row-volume');
       const field = row.querySelector('.row-field');
       field.append(this.percent, this.failed, this.test);
@@ -178,7 +178,9 @@ class NotificationsPage extends globalThis.HTMLElement {
   };
 
   #slide = ({ target }) => {
-    if (target === this.volume) this.#emit('ringVolume', Number(target.value));
+    if (target !== this.volume) return;
+    paintRange(target);
+    this.#emit('ringVolume', Number(target.value));
   };
 
   #emit(name, value) {
@@ -235,6 +237,7 @@ class NotificationsPage extends globalThis.HTMLElement {
       control.checked = settings[name];
     }
     this.volume.value = String(settings.ringVolume);
+    paintRange(this.volume);
     this.percent.textContent = `${settings.ringVolume}%`;
     this.volume.disabled = !settings.ring;
   }

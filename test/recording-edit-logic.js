@@ -7,7 +7,6 @@ const {
   timelineOf,
   partsOf,
   segmentsOf,
-  segmentTimeOf,
   timeInputOf,
   timeFromInput,
   EditHistory,
@@ -28,13 +27,9 @@ test('keeps half-open intervals and seeks into the next kept range', () => {
     duration: 11000,
     changed: true,
   });
-  const segments = segmentsOf(partsOf([{ duration: 20000 }]), timeline.kept);
-  assert.equal(segmentTimeOf(segments, 3999).time, 5999);
-  assert.equal(segmentTimeOf(segments, 4000).time, 9000);
-  assert.equal(segmentTimeOf(segments, 11000).time, 18000);
 });
 
-test('clamps, sorts and merges cuts while retaining the original draft', () => {
+test('orders and merges ranges without changing earlier edits', () => {
   const cuts = [
     { start: 60, end: 90 },
     { start: 0, end: 20 },
@@ -42,12 +37,18 @@ test('clamps, sorts and merges cuts while retaining the original draft', () => {
     { start: 34, end: 42 },
   ];
   const edit = new EditHistory({ ...initialEdit(100), cuts });
+  assert.deepEqual(edit.draft.cuts, [
+    { start: 0, end: 20 },
+    { start: 34, end: 90 },
+  ]);
+  assert.equal(cuts[3].end, 42);
+  const original = edit.draft;
   edit.apply({ ...edit.draft, start: 10, end: 70 });
   assert.deepEqual(timelineOf(100, edit.draft).kept, [
     { start: 20, end: 34, output: 0 },
   ]);
   edit.undo();
-  assert.equal(edit.draft.cuts, cuts);
+  assert.equal(edit.draft, original);
   assert.deepEqual(timelineOf(100, edit.draft).kept, [
     { start: 20, end: 34, output: 0 },
     { start: 90, end: 100, output: 14 },
@@ -59,6 +60,30 @@ test('clamps, sorts and merges cuts while retaining the original draft', () => {
   edit.apply(initialEdit(100));
   assert.equal(edit.canRedo, false);
   assert.equal(timelineOf(100, edit.draft).changed, false);
+});
+
+test('one edit can join several cuts and leave a 1 ms gap', () => {
+  const cuts = [
+    { start: 0, end: 10 },
+    { start: 20, end: 30 },
+    { start: 40, end: 50 },
+    { start: 51, end: 60 },
+  ];
+  const edit = new EditHistory({ ...initialEdit(100), cuts });
+  const add = (cut) =>
+    edit.apply({ ...edit.draft, cuts: [...edit.draft.cuts, cut] });
+  assert.equal(add({ start: 10, end: 45 }), true);
+  const joined = [
+    { start: 0, end: 50 },
+    { start: 51, end: 60 },
+  ];
+  assert.deepEqual(edit.draft.cuts, joined);
+  assert.equal(add({ start: 4, end: 10 }), false);
+  edit.undo();
+  assert.deepEqual(edit.draft.cuts, cuts);
+  assert.equal(cuts[0].end, 10);
+  edit.redo();
+  assert.deepEqual(edit.draft.cuts, joined);
 });
 
 test('rejects impossible times and accepts millisecond time fields', () => {
@@ -86,6 +111,4 @@ test('a cut across folder parts skips both sides of the boundary', () => {
     { part: 0, start: 20, end: 80, output: 0 },
     { part: 1, start: 40, end: 100, output: 60 },
   ]);
-  assert.deepEqual(segmentTimeOf(spans, 60), { segment: spans[1], time: 40 });
-  assert.deepEqual(segmentTimeOf(spans, 120), { segment: spans[1], time: 100 });
 });

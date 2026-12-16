@@ -22,6 +22,9 @@ const register = (tag, className) => {
         if (node !== this.#label) node.remove();
       }
       if (action) this.append(createButton(action.action, action.label));
+      if (action?.action === 'join-call') {
+        this.append(createButton('join-video', 'Join video'));
+      }
       if (!watch) return;
       const link = createButton('watch-recording', watch.label);
       link.dataset.ids = watch.ids;
@@ -41,18 +44,5 @@ const register = (tag, className) => {
   registry.define(tag, TimelineCard);
 };
 
-const card = (tag, view) => {
-  register(tag, tag === RECORDING ? 'recording-card' : '');
-  const element = document.createElement(tag);
-  element.paint(view);
-  return element;
-};
-
-const createCallCard = (view) => card(CALL, view);
-
-const createRecordingCard = (view) => card(RECORDING, view);
-
 register(CALL, '');
 register(RECORDING, 'recording-card');
-
-export { createCallCard, createRecordingCard };

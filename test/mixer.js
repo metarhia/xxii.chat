@@ -2,13 +2,12 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
 const { MEDIA_FLAGS, launch, startCallServer, openPage } = harness;
 
-const SETTLE_MS = 1200;
+const SETTLE_SECONDS = 1.2;
 const PRESENT = -60;
 const ABSENT = -90;
 const DUCK_DB = -18.06;
@@ -94,7 +93,12 @@ test(
 
     const measure = async (change) => {
       if (change) await run(change);
-      await delay(SETTLE_MS);
+      const start = await run('return window.mixer.context.currentTime;');
+      await harness.wait(
+        browser,
+        session,
+        `return window.mixer.context.currentTime >= ${start + SETTLE_SECONDS};`,
+      );
       return run('return { levels: window.levels(), gains: window.gains() };');
     };
     const all = await measure('');

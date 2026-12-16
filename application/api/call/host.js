@@ -1,11 +1,7 @@
 ({
   access: 'public',
 
-  errors: {
-    'call/not-found': 'Call not found',
-    'call/admin-only': 'Admin only',
-    'call/bad-action': 'Unknown action',
-  },
+  errors: domain.call.errors,
 
   method: async (args) => domain.call.host(context.client, args),
 });

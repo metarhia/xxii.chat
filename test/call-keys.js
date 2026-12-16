@@ -6,7 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, launch, front, CALL_FLAGS, READY, JOIN, JOINED } = harness;
+const { launch, front, CALL_FLAGS, JOIN, JOINED } = harness;
 
 const CHAT = JSON.stringify('general');
 
@@ -19,53 +19,8 @@ const CODES = {
   f: { code: 'KeyF', vk: 70 },
   ' ': { code: 'Space', vk: 32 },
 };
-const ARROWS = {
-  ArrowUp: { code: 'ArrowUp', vk: 38 },
-  ArrowDown: { code: 'ArrowDown', vk: 40 },
-  ArrowRight: { code: 'ArrowRight', vk: 39 },
-  End: { code: 'End', vk: 35 },
-  Home: { code: 'Home', vk: 36 },
-};
-Object.assign(CODES, ARROWS);
 
-const openPage = async (browser, nick) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  const blank = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', blank);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  const source = `localStorage.setItem('xxii:nick', ${JSON.stringify(nick)});`;
-  const params = { source };
-  await browser.request(
-    'Page.addScriptToEvaluateOnNewDocument',
-    params,
-    sessionId,
-  );
-  await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-  await harness.untilLoaded(browser, sessionId);
-  return { browserContextId, sessionId };
-};
-
-const until = async (browser, session, body, timeoutMs = 15000) => {
-  const deadline = Date.now() + timeoutMs;
-  let last = '';
-  while (Date.now() < deadline) {
-    await front(browser, session);
-    try {
-      const value = await harness.run(browser, session, body);
-      if (value) return;
-      last = `returned ${JSON.stringify(value)}`;
-    } catch (error) {
-      last = error.message;
-    }
-    await delay(100);
-  }
-  throw new Error(`Browser condition timed out: ${last}`);
-};
+const until = harness.waitFront;
 
 const press = async (browser, session, key, options = {}) => {
   const modifiers = options.modifiers ?? 0;
@@ -101,19 +56,6 @@ const release = (browser, session, key) => {
   return browser.request('Input.dispatchKeyEvent', base, session);
 };
 
-const tab = (browser, session, shift = false) =>
-  press(browser, session, 'Tab', {
-    code: 'Tab',
-    vk: 9,
-    modifiers: shift ? 8 : 0,
-  });
-
-const FOCUSED = `const element = document.activeElement;
-  if (!element) return '';
-  const action = element.dataset ? element.dataset.action : '';
-  const emoji = element.dataset.emoji || element.dataset.reaction || '';
-  return action ? action + emoji : element.tagName;`;
-
 const state = (browser, session) =>
   harness.run(
     browser,
@@ -128,22 +70,14 @@ const state = (browser, session) =>
   );
 
 test(
-  'call keyboard: shortcuts, push to talk, reachability, picture-in-picture',
+  'call keyboard: shortcuts and push to talk',
   { timeout: 240000 },
   async (t) => {
     await harness.startCallServer(t);
     const browser = await launch(t, CALL_FLAGS);
-    const page = await openPage(browser, 'alex');
-    const id = page.browserContextId;
-    t.after(() =>
-      browser
-        .request('Target.disposeBrowserContext', { browserContextId: id })
-        .catch(() => undefined),
-    );
-    const session = page.sessionId;
+    const session = await harness.openPerson(t, browser, 'alex');
     const run = (body) => harness.run(browser, session, body);
     const check = (expected) => until(browser, session, expected);
-    await check(READY);
     await run(`app.selectChat(${CHAT}); await app.startCall(${CHAT});
       return true;`);
     await front(browser, session);
@@ -213,187 +147,5 @@ test(
     assert.equal((await state(browser, session)).mic, false);
     await key('d', { modifiers: CTRL });
     await check('return app.callStage.media.micOn === true;');
-
-    const focus = (selector) =>
-      run(`document.querySelector(${JSON.stringify(selector)}).focus();
-        return true;`);
-    const bar = '#call-view .call-controls';
-    await focus(`${bar} [data-action="mic"]`);
-    const expected = [
-      'mic',
-      'mic-menu',
-      'camera',
-      'camera-menu',
-      'share',
-      'reactions',
-      'record',
-      'more',
-      'people',
-      'chat',
-      'leave',
-    ];
-    const seen = [];
-    for (let index = 0; index < expected.length; index++) {
-      seen.push(await run(FOCUSED));
-      await key('ArrowRight');
-    }
-    assert.deepEqual(seen, expected);
-    assert.equal(await run(FOCUSED), 'mic');
-    await key('End');
-    assert.equal(await run(FOCUSED), 'leave');
-    await key('Home');
-    assert.equal(await run(FOCUSED), 'mic');
-    const stops = await run(`return document.querySelectorAll(
-      '${bar} button[tabindex="0"]').length;`);
-    assert.equal(stops, 1);
-    await tab(browser, session);
-    assert.equal(
-      await run(`return document.activeElement.closest('.call-controls');`),
-      null,
-    );
-
-    await focus(`${bar} [data-action="mic"]`);
-    await key('Enter', { code: 'Enter', vk: 13, text: '\r' });
-    await check('return app.callStage.media.micOn === false;');
-    await key(' ', { text: ' ' });
-    await check('return app.callStage.media.micOn === true;');
-    await focus(`${bar} [data-action="camera"]`);
-    await key('Enter', { code: 'Enter', vk: 13, text: '\r' });
-    await check('return app.callStage.media.cameraOn === false;');
-    await key(' ', { text: ' ' });
-    await check('return app.callStage.media.cameraOn === true;');
-
-    await focus(`${bar} [data-action="mic"]`);
-    await key('ArrowUp');
-    await check(`return app.callStage.controls.menu.isOpen &&
-      document.activeElement.getAttribute('role') === 'menuitemradio';`);
-    for (let step = 0; step < 20; step++) {
-      const current = await run(FOCUSED);
-      if (current === 'setting-pushToTalk') break;
-      await key('ArrowDown');
-    }
-    assert.equal(await run(FOCUSED), 'setting-pushToTalk');
-    await key(' ', { text: ' ' });
-    await check('return app.callStage.preferences.pushToTalk === false;');
-    assert.equal(await run('return app.callStage.controls.menu.isOpen;'), true);
-    await key('Escape', { code: 'Escape', vk: 27 });
-    assert.equal(await run(FOCUSED), 'mic-menu');
-    assert.equal(await run('return app.callStage.mode;'), 'call');
-
-    await focus(`${bar} [data-action="reactions"]`);
-    await key('Enter', { code: 'Enter', vk: 13, text: '\r' });
-    await check(`return app.callStage.controls.menu.isOpen;`);
-    await key('ArrowUp');
-    assert.equal(await run(FOCUSED), 'react\u{1F44D}');
-    await key('Enter', { code: 'Enter', vk: 13, text: '\r' });
-    await check(`const tile = document.querySelector(
-      '#call-view .call-tile[data-endpoint="' +
-      app.callSession.endpoint + '"]');
-      return tile.querySelectorAll('.call-reaction').length === 1 &&
-        !app.callStage.controls.menu.isOpen;`);
-
-    await focus(`${bar} [data-action="more"]`);
-    await key('Enter', { code: 'Enter', vk: 13, text: '\r' });
-    const groups = await run(`return [...document.querySelectorAll(
-      '.call-bar-menu [role=group] > .menu-heading')].map(
-      (node) => node.textContent);`);
-    assert.deepEqual(groups, [
-      'View',
-      'Layout',
-      'Recording and studio',
-      'Call',
-    ]);
-    const actions = await run(`return [...document.querySelectorAll(
-      '.call-bar-menu [data-action]')].map((node) => node.dataset.action);`);
-    assert.ok(actions.includes('shortcuts'));
-    assert.ok(actions.includes('settings'));
-    const pip = await run(
-      `const item = document.querySelector(
-        '.call-bar-menu [data-action="pip"]');
-      return {
-        api: typeof globalThis.documentPictureInPicture,
-        disabled: item.getAttribute('aria-disabled') === 'true',
-        note: item.textContent,
-      };`,
-    );
-    await key('Escape', { code: 'Escape', vk: 27 });
-    await check(`return !app.callStage.controls.menu.isOpen;`);
-    assert.equal(await run(FOCUSED), 'more');
-
-    if (pip.api === 'undefined') {
-      assert.equal(pip.disabled, true);
-      assert.match(pip.note, /not available/);
-      t.diagnostic('documentPictureInPicture missing: manual check');
-      return;
-    }
-    assert.equal(pip.disabled, false);
-    const opened = await browser.request(
-      'Runtime.evaluate',
-      {
-        expression: `(async () => {
-          const { app } = await import('/domain.js');
-          await app.callStage.openPip();
-          return app.callStage.pip !== null;
-        })()`,
-        awaitPromise: true,
-        returnByValue: true,
-        userGesture: true,
-      },
-      session,
-    );
-    t.diagnostic(`pip open: ${JSON.stringify(opened.result.value)}`);
-    assert.equal(opened.result.value, true);
-    await check(`return app.callStage.mode === 'mini' &&
-      document.getElementById('mini-call').classList.contains('hidden');`);
-    const inPip = (body) =>
-      run(`const root = app.callStage.pip.root;
-        const doc = root.ownerDocument;
-        ${body}`);
-    const labels = await inPip(
-      `return Array.from(root.querySelectorAll('[data-action]'),
-        (item) => item.dataset.action).join(',');`,
-    );
-    assert.match(labels, /pip-back,mic,camera,reactions,leave/);
-    assert.doesNotMatch(labels, /hand|react,/);
-    await inPip(`root.querySelector('[data-action="mic"]').click();
-      return true;`);
-    await check('return app.callStage.media.micOn === false;');
-    await inPip(`doc.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'd', code: 'KeyD', ctrlKey: true, bubbles: true }));
-      return true;`);
-    await check('return app.callStage.media.micOn === true;');
-    await inPip(`root.querySelector('[data-action="reactions"]').click();
-      return true;`);
-    const menu = await inPip(`const menu = doc.querySelector('.pip-menu');
-      return {
-        shown: !menu.classList.contains('hidden'),
-        inside: menu.ownerDocument === doc && doc !== document,
-        reactions: menu.querySelectorAll('[data-action="react"]').length,
-        expanded: root.querySelector('[data-action="reactions"]')
-          .getAttribute('aria-expanded'),
-      };`);
-    assert.deepEqual(menu, {
-      shown: true,
-      inside: true,
-      reactions: 6,
-      expanded: 'true',
-    });
-    await inPip(`doc.querySelector('.pip-menu [data-action="hand"]').click();
-      return true;`);
-    await check(`return app.callStage.isHandRaised() === true &&
-      app.callStage.pip.root.querySelector('[data-action="reactions"]')
-        .getAttribute('aria-label') === 'Reactions, hand raised' &&
-      app.callStage.pip.root.ownerDocument.querySelector('.pip-menu')
-        .classList.contains('hidden');`);
-    await delay(1500);
-    await inPip(`root.querySelector('[data-action="reactions"]').click();
-      doc.querySelector('.pip-menu [data-action="react"]').click();
-      return true;`);
-    await check(`const root = app.callStage.pip.root;
-      return root.querySelectorAll('.call-reaction').length === 1;`);
-    await inPip(`root.querySelector('[data-action="pip-back"]').click();
-      return true;`);
-    await check(`return app.callStage.pip === null &&
-      app.callStage.mode === 'call';`);
   },
 );

@@ -16,6 +16,7 @@ const {
   JOIN,
   JOINED,
   openAt,
+  audioLevel,
 } = harness;
 
 const CHAT = JSON.stringify('general');
@@ -26,24 +27,6 @@ const waitFront = (browser, session, body, timeoutMs = 20000) =>
 const links = (count) => `const session = app.callSession;
   if (!session || session.phase !== 'joined') return false;
   return session.linkCount === ${count};`;
-
-const audioLevel = (endpoint, limitMs, rising) => {
-  const remote = JSON.stringify(endpoint);
-  const goal = rising ? 'level > 0' : 'level === 0';
-  return `const remote = ${remote};
-    const deadline = performance.now() + ${limitMs};
-    let level = -1;
-    while (performance.now() < deadline) {
-      const session = app.callSession;
-      const receiver = session ? session.receiver(remote, 'mic') : null;
-      const sources = receiver ? receiver.getSynchronizationSources() : [];
-      const source = sources.length > 0 ? sources[0] : null;
-      level = source ? source.audioLevel : -1;
-      if (${goal}) return true;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error('level ' + level);`;
-};
 
 const tileAction = (endpoint, action) => {
   const remote = JSON.stringify(endpoint);
@@ -70,14 +53,14 @@ const MUTED = `const note = document.querySelector('.notification');
   const text = note ? note.textContent : '';
   const mic = document.querySelector('#call-view [data-action="mic"]');
   const label = mic ? mic.getAttribute('aria-pressed') : '';
-  if (!text.includes('alex muted you') || label !== 'false') {
+  if (!text.includes('@alex muted you') || label !== 'false') {
     throw new Error(text + ' / ' + label);
   }
   return true;`;
 
 const REMOVED = `const note = document.querySelector('.notification');
   const text = note ? note.textContent : '';
-  if (!text.includes('removed by alex')) throw new Error(text);
+  if (!text.includes('removed by @alex')) throw new Error(text);
   if (app.callSession) throw new Error(app.callSession.phase);
   return true;`;
 
@@ -197,14 +180,14 @@ test(
       audioLevel(guestId, 2000, false),
     );
     await waitFront(browser, guest.sessionId, MUTED, 10000);
-    await waitFront(browser, guest.sessionId, announced('alex muted you'));
+    await waitFront(browser, guest.sessionId, announced('@alex muted you'));
 
     await front(browser, host.sessionId);
     await run(host.sessionId, tileAction(guestId, 'remove'));
     await waitFront(browser, host.sessionId, links(1), 15000);
     await waitFront(browser, extra.sessionId, links(1), 15000);
     await waitFront(browser, guest.sessionId, REMOVED, 10000);
-    await waitFront(browser, guest.sessionId, announced('removed by alex'));
+    await waitFront(browser, guest.sessionId, announced('removed by @alex'));
 
     const lobby = keep(
       t,
@@ -227,7 +210,11 @@ test(
     await run(host.sessionId, END);
     await waitFront(browser, host.sessionId, ENDED, 15000);
     await waitFront(browser, extra.sessionId, ENDED, 15000);
-    await waitFront(browser, extra.sessionId, announced('alex ended the call'));
+    await waitFront(
+      browser,
+      extra.sessionId,
+      announced('@alex ended the call'),
+    );
     await waitFront(browser, lobby.sessionId, ENDED, 15000);
   },
 );

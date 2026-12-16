@@ -59,6 +59,7 @@ interface CallView extends HTMLElement {
   prepare(title: string, sharing: HTMLElement, bar: HTMLElement): void;
   title: string;
   setDuration(text: string): void;
+  setInvite(shown: boolean): void;
   setNote(text: string): void;
   setPrompt(text: string): void;
   setBackstage(shown: boolean): void;
@@ -74,8 +75,11 @@ interface CallView extends HTMLElement {
   showReaction(endpoint: string, text: string): void;
   paintSpeaking(levelOf: (endpoint: string) => Speaking): void;
   paintStats(describe: (tile: CallTile) => StatsPaint | null): void;
-  place(result: { tiles: { id: string }[]; layout: string }, pin: string): void;
-  box(): { width: number; height: number };
+  place(
+    result: { tiles: { id: string }[]; layout: string; inset?: number },
+    pin: string,
+  ): void;
+  box(inset?: number): { width: number; height: number };
   watchSize(callback: () => void): boolean;
   unwatchSize(): void;
   enterFullscreen(
@@ -108,6 +112,7 @@ interface CameraPaint {
 }
 
 interface CallTile extends HTMLElement {
+  readonly videoAspect: number;
   readonly endpoint: string;
   readonly slot: string;
   initialize(endpoint: string, local: boolean, slot?: string): void;
@@ -166,20 +171,10 @@ interface CallPeople extends HTMLElement {
   paint(view: PeoplePaint): void;
 }
 
-interface CaptureControl {
-  checked: boolean;
-  disabled: boolean;
-}
-
 interface CapturePanel extends HTMLElement {
-  readonly preview: HTMLElement | null;
-  bind(handlers: {
-    click: (event: MouseEvent) => void;
-    change: (event: Event) => void;
-  }): void;
+  mount(screen: HTMLElement): void;
+  bind(handlers: { click: (event: MouseEvent) => void }): void;
   release(): void;
-  paintSources(state: Record<string, CaptureControl>): void;
-  summary: string;
   note: string;
 }
 

@@ -1,0 +1,3 @@
+const PROTOCOL_VERSION = 1;
+
+export { PROTOCOL_VERSION };

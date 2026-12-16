@@ -1,3 +1,9 @@
+import { isPair } from './pair.js';
+import { settle } from './contributions.js';
+import { isRandomId } from './ids.js';
+import { MAX_LENGTH as MAX_FILE_LENGTH } from './file-manifest.js';
+import { MAX_PHOTO_SIZE, PROFILE_PHOTO } from './hosted-profile-photo.js';
+
 const REACTIONS = {
   like: '👍',
   love: '❤️',
@@ -8,11 +14,19 @@ const REACTIONS = {
   think: '🤔',
   hundred: '💯',
   dislike: '👎',
+  mindblown: '🤯',
+  shrug: '🤷',
+  lightning: '⚡️',
+  rocket: '🚀',
+  clap: '👏',
+  angry: '🤬',
+  monocle: '🧐',
+  brain: '🧠',
+  robot: '🤖',
 };
 
 const REACTION_NAMES = Object.keys(REACTIONS).concat('done');
 const ICONS = { chat: '💬', feed: '📢' };
-const PREFIXES = { chat: '!', feed: '#' };
 const CHANNELS = ['feed', 'chat'];
 const TIMELINE = ['message', 'post'];
 const VISIBILITY = ['unlisted', 'public'];
@@ -22,10 +36,11 @@ const TEXT_LENGTH = 65536;
 const QUOTE_LENGTH = 300;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_AVATAR = 24 * 1024;
+const PROOF_LENGTH = 1024;
 const PHOTO = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
 const CHECKSUM = /^[0-9a-f]{64}$/;
 const VOTE_ID = /^vote-[0-9a-f]{64}$/;
-const PAIR = /^[\w-]{1,64}_[\w-]{1,64}$/;
+const MAX_TARGET = 128;
 const ICON_PREFIX = /^(\p{Extended_Pictographic}\S*)\s+(.+)$/u;
 
 const isAvatar = (value) =>
@@ -33,8 +48,25 @@ const isAvatar = (value) =>
   value.length <= MAX_AVATAR &&
   (value === '' || PHOTO.test(value));
 
+const isFeedComment = (data) => {
+  const replyTo = data?.replyTo;
+  return (
+    typeof replyTo === 'string' &&
+    replyTo.length > 0 &&
+    replyTo.length <= 128 &&
+    !replyTo.includes(':')
+  );
+};
+
+const isAttachmentParent = (record, channel, feed) => {
+  if (record?.entity === 'message' && record.data?.chat === channel) {
+    return !feed || isFeedComment(record.data);
+  }
+  return feed && record?.entity === 'post' && record.data?.feed === channel;
+};
+
 const MAX_MENTION_TARGETS = 128;
-const MENTION_TAG = /^#[\p{L}\p{M}\p{N}_-]{1,100}$/u;
+const MENTION_TAG = /^[@#][\p{L}\p{M}\p{N}_-]{1,100}$/u;
 const MENTION_PEER = /^[a-z0-9-]{1,64}$/i;
 
 const readMentionTargets = (value) => {
@@ -67,6 +99,7 @@ const readMentionTargets = (value) => {
 
 const TYPES = {
   string: (value) => typeof value === 'string' && value.length <= MAX_LENGTH,
+  proof: (value) => typeof value === 'string' && value.length <= PROOF_LENGTH,
   text: (value) => typeof value === 'string' && value.length <= TEXT_LENGTH,
   quote: (value) => typeof value === 'string' && value.length <= QUOTE_LENGTH,
   number: (value) => typeof value === 'number',
@@ -78,6 +111,13 @@ const TYPES = {
     typeof value === 'string' && /^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(value),
   videoDuration: (value) => Number.isSafeInteger(value) && value >= 0,
   checksum: (value) => typeof value === 'string' && CHECKSUM.test(value),
+  photoChecksum: (value) =>
+    typeof value === 'string' && (value === '' || CHECKSUM.test(value)),
+  photoSize: (value) =>
+    Number.isSafeInteger(value) && value >= 0 && value <= MAX_PHOTO_SIZE,
+  fileId: isRandomId,
+  fileLength: (value) =>
+    Number.isSafeInteger(value) && value > 0 && value <= MAX_FILE_LENGTH,
   avatar: isAvatar,
   waveform: (value) =>
     typeof value === 'string' && /^[0-9a-f]{0,48}$/.test(value),
@@ -90,18 +130,30 @@ const CHANNEL = {
   icon: 'string',
   description: 'string',
   owner: 'string',
+  proof: 'proof',
   created: 'number',
 };
 
 const VIDEO_POST = {
   video: 'video',
   videoTitle: 'string',
-  videoPoster: 'avatar',
+  videoPoster: 'boolean',
   videoDuration: 'videoDuration',
 };
 
 const FIELDS = {
   author: { nick: 'string', avatar: 'avatar', created: 'number' },
+  [PROFILE_PHOTO]: {
+    chat: 'string',
+    author: 'string',
+    proof: 'proof',
+    timestamp: 'number',
+    active: 'boolean',
+    checksum: 'photoChecksum',
+    size: 'photoSize',
+    width: 'number',
+    height: 'number',
+  },
   chat: CHANNEL,
   feed: CHANNEL,
   folder: { ...CHANNEL, parent: 'string', visibility: VISIBILITY },
@@ -110,6 +162,7 @@ const FIELDS = {
     ...VIDEO_POST,
     chat: 'string',
     author: 'string',
+    proof: 'proof',
     nick: 'string',
     content: 'string',
     mentions: 'mentions',
@@ -126,6 +179,7 @@ const FIELDS = {
     ...VIDEO_POST,
     feed: 'string',
     author: 'string',
+    proof: 'proof',
     nick: 'string',
     title: 'string',
     content: 'text',
@@ -162,10 +216,13 @@ const FIELDS = {
     chat: 'string',
     message: 'string',
     author: 'string',
+    proof: 'proof',
     name: 'string',
     mime: 'string',
     size: 'size',
     checksum: 'checksum',
+    fileId: 'fileId',
+    length: 'fileLength',
     presentation: ['voice', 'circle'],
     waveform: 'waveform',
     width: 'number',
@@ -189,24 +246,15 @@ const FIELDS = {
   },
 };
 
-const genesis = (value) => ({ $lww: { value, time: 0, replica: GENERAL } });
-
-const GENERAL_CHAT = {
-  id: 'chat-general',
-  entity: 'chat',
-  target: GENERAL,
-  data: { name: genesis(GENERAL), icon: genesis('💬'), created: genesis(0) },
-};
-
-const isField = (fields, key, node) => {
+const isField = (fields, key, value) => {
   if (!Object.hasOwn(fields, key)) return false;
   const type = fields[key];
-  const value = node?.$lww?.value;
   if (Array.isArray(type)) return type.includes(value);
   return TYPES[type](value);
 };
 
 const isReactions = (reactions) => {
+  if (!reactions || typeof reactions !== 'object') return false;
   const isTagged = Boolean(reactions.$lww || reactions.$counter);
   if (Array.isArray(reactions) || isTagged) return false;
   for (const name in reactions) {
@@ -216,7 +264,16 @@ const isReactions = (reactions) => {
   return true;
 };
 
-const validate = (delta) => {
+const isReactionCounts = (value) =>
+  value &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  Object.entries(value).every(
+    ([name, count]) =>
+      REACTION_NAMES.includes(name) && Number.isSafeInteger(count),
+  );
+
+const checkFields = (delta, tagged) => {
   const { entity, target, data } = delta;
   if (!Object.hasOwn(FIELDS, entity)) return false;
   if (
@@ -237,19 +294,27 @@ const validate = (delta) => {
   for (const key in data) {
     const node = data[key];
     const isReaction = hasReactions && key === 'reactions';
-    const isValid = isReaction ? isReactions(node) : isField(fields, key, node);
+    const value = tagged ? node?.$lww?.value : node;
+    if (isReaction && tagged) {
+      if (!isReactions(node)) return false;
+      continue;
+    }
+    const isValid = isReaction
+      ? isReactionCounts(node)
+      : isField(fields, key, value);
     if (!isValid) return false;
   }
   return true;
 };
 
-const seed = (replica) => replica.merge([GENERAL_CHAT]);
+const validate = (delta) => checkFields(delta, true);
+const isTarget = (target) =>
+  typeof target === 'string' &&
+  target.length > 0 &&
+  target.length <= MAX_TARGET;
 
-const pairOf = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
-
-const isPair = (value) => typeof value === 'string' && PAIR.test(value);
-
-const directUnit = (pair) => `dm_${pair}`;
+const validateValue = (entity, target, data) =>
+  isTarget(target) && checkFields({ entity, target, data }, false);
 
 const isFeed = (replica, id) => replica.keys('feed').some((key) => key === id);
 
@@ -258,8 +323,6 @@ const isPost = (record) => typeof record.feed === 'string';
 const entityOf = (record) => (isPost(record) ? 'post' : 'message');
 
 const containerOf = (record) => record.feed ?? record.chat;
-
-const labelOf = (channel) => `${PREFIXES[channel.entity]}${channel.name}`;
 
 const parseTitle = (text, entity) => {
   const title = text.trim();
@@ -289,23 +352,18 @@ const createChannel = (replica, entity, channel) => {
 const describe = (replica, entity, id, description) =>
   replica.assign(entity, id, { description });
 
-const attachVideoPost = (replica, entity, record) => {
-  const { id, video, videoTitle, videoPoster, videoDuration } = record;
-  if (!video) return null;
-  return replica.assign(entity, id, {
-    video,
-    videoTitle,
-    videoPoster,
-    videoDuration,
-  });
+const videoFields = (record) => {
+  const { video, videoTitle, videoPoster, videoDuration } = record;
+  if (!video) return {};
+  return { video, videoTitle, videoPoster, videoDuration };
 };
 
-const assignMentionTargets = (replica, entity, id, mentions) => {
+const putMentions = (replica, id, fields, mentions) => {
   if (
     mentions !== undefined &&
     (mentions !== '[]' || replica.get(id)?.mentions)
   ) {
-    replica.assign(entity, id, { mentions });
+    fields.mentions = mentions;
   }
 };
 
@@ -318,14 +376,14 @@ const createMessage = (replica, message) => {
     fields.forwarded = message.forwarded;
     fields.origin = message.origin ?? '';
   }
-  assignMentionTargets(replica, 'message', id, message.mentions);
-  const change = replica.assign('message', id, fields);
-  return attachVideoPost(replica, 'message', message) ?? change;
+  putMentions(replica, id, fields, message.mentions);
+  return replica.assign('message', id, { ...fields, ...videoFields(message) });
 };
 
 const editMessage = (replica, id, { content, edited, mentions }) => {
-  assignMentionTargets(replica, 'message', id, mentions);
-  return replica.assign('message', id, { content, edited });
+  const fields = { content, edited };
+  putMentions(replica, id, fields, mentions);
+  return replica.assign('message', id, fields);
 };
 
 const deleteMessage = (replica, record, deleted) => {
@@ -337,16 +395,14 @@ const deleteMessage = (replica, record, deleted) => {
 const createPost = (replica, post) => {
   const { id, feed, author, nick, title, content, timestamp } = post;
   const fields = { feed, author, nick, title, content, timestamp };
-  assignMentionTargets(replica, 'post', id, post.mentions);
-  const change = replica.assign('post', id, fields);
-  return attachVideoPost(replica, 'post', post) ?? change;
+  putMentions(replica, id, fields, post.mentions);
+  return replica.assign('post', id, { ...fields, ...videoFields(post) });
 };
 
 const editPost = (replica, id, { title, content, edited, mentions }) => {
-  assignMentionTargets(replica, 'post', id, mentions);
-  const fields = { title, content };
-  replica.assign('post', id, fields);
-  return replica.assign('post', id, { edited });
+  const fields = { title, content, edited };
+  putMentions(replica, id, fields, mentions);
+  return replica.assign('post', id, fields);
 };
 
 const setVote = (replica, id, vote) => replica.assign('vote', id, vote);
@@ -379,12 +435,11 @@ const attachFile = (replica, file) => {
   const fields = { chat, message, author, name, mime, size, checksum, created };
   const isSized = Number.isFinite(width) && Number.isFinite(height);
   const sized = isSized ? { ...fields, width, height } : fields;
-  const change = replica.assign('file', id, sized);
-  if (!file.presentation) return change;
-  return replica.assign('file', id, {
-    presentation: file.presentation,
-    waveform: file.waveform ?? '',
-  });
+  if (file.presentation) {
+    sized.presentation = file.presentation;
+    sized.waveform = file.waveform ?? '';
+  }
+  return replica.assign('file', id, sized);
 };
 
 const setReaction = (replica, fields) => {
@@ -420,28 +475,22 @@ const listAuthors = (replica) => {
 
 const isDeleted = (record) => typeof record.deleted === 'number';
 
-const isKept = (id, replies, kept) => {
-  if (kept.has(id)) return kept.get(id);
-  kept.set(id, false);
-  const thread = replies.get(id) ?? [];
-  const isShown = (reply) =>
-    !isDeleted(reply) || isKept(reply.id, replies, kept);
-  const result = thread.some(isShown);
-  kept.set(id, result);
-  return result;
-};
-
 const dropDeleted = (messages, records, replies) => {
-  const kept = new Map();
   const dropped = new Set();
   for (const message of messages) {
-    if (!isDeleted(message)) continue;
-    if (!isKept(message.id, replies, kept)) dropped.add(message.id);
+    if (isDeleted(message)) dropped.add(message.id);
+  }
+  if (dropped.size === 0) return messages;
+  for (const message of messages) {
+    if (isDeleted(message)) continue;
+    let parent = message.replyTo;
+    while (parent && dropped.delete(parent)) {
+      parent = records.get(parent).replyTo;
+    }
   }
   if (dropped.size === 0) return messages;
   for (const id of dropped) records.delete(id);
-  for (const parent of replies.keys()) {
-    const thread = replies.get(parent);
+  for (const [parent, thread] of replies) {
     const shown = thread.filter((reply) => !dropped.has(reply.id));
     if (shown.length > 0) replies.set(parent, shown);
     else replies.delete(parent);
@@ -449,7 +498,23 @@ const dropDeleted = (messages, records, replies) => {
   return messages.filter((message) => !dropped.has(message.id));
 };
 
+const appendCards = (replica, chat, items, records) => {
+  for (const kind of ['call', 'recording']) {
+    for (const id of replica.keys(kind)) {
+      const record = replica.get(id);
+      const { timestamp, call, stopped } = record;
+      if (record.chat !== chat || typeof timestamp !== 'number') continue;
+      const isDraft = call === '' && !Number.isFinite(stopped);
+      if (kind === 'recording' && isDraft) continue;
+      const card = { id, kind, ...record };
+      items.push(card);
+      records.set(id, card);
+    }
+  }
+};
+
 const threadsOf = (replica, chat) => {
+  if (!replica) return { items: [], records: new Map(), replies: new Map() };
   const posts = [];
   const messages = [];
   const records = new Map();
@@ -474,45 +539,23 @@ const threadsOf = (replica, chat) => {
     thread.push(message);
     replies.set(record.replyTo, thread);
   }
-  const calls = [];
-  const isFeedChannel = isFeed(replica, chat);
-  if (!isFeedChannel) {
-    for (const id of replica.keys('call')) {
-      const record = replica.get(id);
-      const hasTime = typeof record.timestamp === 'number';
-      const isShown = record.chat === chat && hasTime;
-      if (!isShown) continue;
-      const call = { id, kind: 'call', ...record };
-      calls.push(call);
-      records.set(id, call);
-    }
-  }
-  const recordings = [];
-  if (!isFeedChannel) {
-    for (const id of replica.keys('recording')) {
-      const record = replica.get(id);
-      const hasTime = typeof record.timestamp === 'number';
-      const isShown = record.chat === chat && hasTime;
-      const isDraft = record.call === '' && !Number.isFinite(record.stopped);
-      if (!isShown || isDraft) continue;
-      const recording = { id, kind: 'recording', ...record };
-      recordings.push(recording);
-      records.set(id, recording);
-    }
-  }
   for (const thread of replies.values()) thread.sort(byTime);
-  const shownMessages = dropDeleted(messages, records, replies);
-  const timeline = shownMessages.concat(calls, recordings);
-  const shown = isFeedChannel ? posts : timeline;
-  return { items: shown.toSorted(byTime), records, replies };
+  const items = dropDeleted(messages, records, replies);
+  if (isFeed(replica, chat)) {
+    return { items: posts.sort(byTime), records, replies };
+  }
+  appendCards(replica, chat, items, records);
+  return { items: items.sort(byTime), records, replies };
 };
 
 const lineageOf = (records, id) => {
   const lineage = [];
-  let record = records.get(id);
-  while (record && !lineage.includes(record.id)) {
-    lineage.push(record.id);
-    record = records.get(record.replyTo);
+  let fast = records.get(id);
+  while (fast) {
+    const slowId = lineage[Math.floor(lineage.length / 2)];
+    if (fast.id === slowId) return [...new Set(lineage)];
+    lineage.push(fast.id);
+    fast = records.get(fast.replyTo);
   }
   return lineage;
 };
@@ -521,10 +564,13 @@ const attachmentsOf = (replica, chat) => {
   const attachments = new Map();
   for (const id of replica.keys('file')) {
     const record = replica.get(id);
-    const isShown = record.chat === chat && record.checksum !== undefined;
+    const protectedFile = isPair(chat) && record.fileId !== undefined;
+    const isShown =
+      record.chat === chat && (record.checksum !== undefined || protectedFile);
     if (!isShown) continue;
     const files = attachments.get(record.message) ?? [];
-    files.push({ id, ...record });
+    const size = protectedFile ? record.length : record.size;
+    files.push({ id, ...record, size });
     attachments.set(record.message, files);
   }
   for (const files of attachments.values()) files.sort(byCreated);
@@ -532,24 +578,32 @@ const attachmentsOf = (replica, chat) => {
 };
 
 const reactionsOf = (replica, chat) => {
-  const reactions = new Map();
+  const items = [];
   for (const id of replica.keys('reaction')) {
     const record = replica.get(id);
-    if (record.chat !== chat || record.active !== true) continue;
-    const byMessage = reactions.get(record.message) ?? new Map();
-    const authors = byMessage.get(record.reaction) ?? new Set();
-    authors.add(record.author);
-    byMessage.set(record.reaction, authors);
-    reactions.set(record.message, byMessage);
+    if (record.chat !== chat) continue;
+    const { message, reaction, author: user, active } = record;
+    const slot = JSON.stringify([message, reaction]);
+    items.push({ slot, user, active: active === true });
+  }
+  const reactions = new Map();
+  for (const [slot, authors] of settle(items)) {
+    const [message, reaction] = JSON.parse(slot);
+    const byMessage = reactions.get(message) ?? new Map();
+    byMessage.set(reaction, authors);
+    reactions.set(message, byMessage);
   }
   return reactions;
 };
+
+const isOwnBy = (reader) =>
+  reader instanceof Set ? (author) => reader.has(author) : (a) => a === reader;
 
 const countOthers = (unread, replica, entity, field, others) => {
   for (const id of replica.keys(entity)) {
     const record = replica.get(id);
     const chat = record.chat;
-    const isOthers = record[field] !== others.reader;
+    const isOthers = !others.isOwn(record[field]);
     const isNew = record.timestamp > others.readAt(chat);
     if (chat === undefined || !isOthers || !isNew) continue;
     unread.set(chat, (unread.get(chat) ?? 0) + 1);
@@ -558,30 +612,22 @@ const countOthers = (unread, replica, entity, field, others) => {
 
 const unreadOf = (replica, reader, readAt) => {
   const unread = new Map();
+  const isOwn = isOwnBy(reader);
   for (const entity of TIMELINE) {
     for (const id of replica.keys(entity)) {
       const record = replica.get(id);
       const chat = containerOf(record);
-      const isOthers = record.author !== reader;
+      const isOthers = !isOwn(record.author);
       const isNew = record.timestamp > readAt(chat);
       const isShown = isOthers && isNew && !isDeleted(record);
       if (chat === undefined || !isShown) continue;
       unread.set(chat, (unread.get(chat) ?? 0) + 1);
     }
   }
-  const others = { reader, readAt };
+  const others = { isOwn, readAt };
   countOthers(unread, replica, 'call', 'host', others);
   countOthers(unread, replica, 'recording', 'author', others);
   return unread;
-};
-
-const filesOf = (replica) => {
-  const files = new Map();
-  for (const id of replica.keys('file')) {
-    const { checksum, size } = replica.get(id);
-    if (checksum !== undefined) files.set(checksum, { checksum, size });
-  }
-  return files;
 };
 
 const activityOf = (replica) => {
@@ -601,9 +647,18 @@ const activityOf = (replica) => {
 };
 
 export { REACTIONS, ICONS, CHANNELS, TIMELINE, GENERAL };
-export { MAX_LENGTH, TEXT_LENGTH, QUOTE_LENGTH, MAX_FILE_SIZE, validate, seed };
-export { pairOf, isPair, directUnit, byTime };
-export { isFeed, isPost, containerOf, labelOf, parseTitle };
+export {
+  MAX_LENGTH,
+  TEXT_LENGTH,
+  QUOTE_LENGTH,
+  MAX_FILE_SIZE,
+  validate,
+  validateValue,
+};
+export { isPair, byTime };
+export { channelName as labelOf } from './names.js';
+export { isFeed, isPost, containerOf, parseTitle };
+export { isFeedComment, isAttachmentParent };
 export { saveAuthor, createChannel, describe };
 export { isAvatar };
 export { createMessage, editMessage, deleteMessage, isDeleted };
@@ -612,5 +667,10 @@ export { startRecording, stopRecording };
 export { attachFile, setReaction, pin };
 export { listChannels, listAuthors, activityOf };
 export { threadsOf, lineageOf };
-export { attachmentsOf, reactionsOf, unreadOf, filesOf };
+export { attachmentsOf, reactionsOf, unreadOf };
 export { MAX_MENTION_TARGETS, readMentionTargets };
+export {
+  PROFILE_PHOTO,
+  isProfilePhotoReference,
+  isProfileJpeg,
+} from './hosted-profile-photo.js';

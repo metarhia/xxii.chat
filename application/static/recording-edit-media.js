@@ -154,11 +154,12 @@ const readPart = async (player, part, signal, allowAudio = false) => {
   ) {
     throw new Error(`${part.name || 'The video'} has no playable duration.`);
   }
-  const stream = video.captureStream?.();
-  const audio = stream
-    ? stream.getAudioTracks().length > 0
-    : (video.audioTracks?.length ?? 1) > 0;
+  const stream = video.captureStream?.() ?? video.mozCaptureStream?.();
+  const noStream = Boolean(stream) && stream.getAudioTracks().length === 0;
   for (const track of stream?.getTracks() ?? []) track.stop();
+  const noList = Boolean(video.audioTracks) && video.audioTracks.length === 0;
+  const noMozilla = video.mozHasAudio === false;
+  const audio = !(noStream && noList && noMozilla);
   return { ...part, duration, width, height, audio };
 };
 

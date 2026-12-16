@@ -1,0 +1,82 @@
+# Libraries
+
+Everything XXII.chat stands on, in one place. For each library: a short page
+about its role here, and in `reference/<library>/` the exact README, license and type files of the pinned version.
+
+## Which one does what
+
+```text
+XXII.chat            product: people, devices, chats, calls, recording
+├── Impress          server process: threads, loading code, API, shutdown
+│   ├── Metacom      calls, events, streams over WebSocket, WebRTC, ports
+│   ├── Metaschema   checks of data structures
+│   ├── Metavm       runs application files in a sandbox
+│   ├── Metaconfiguration, Metalog (Concolor), Metawatch
+│   └── Metautil     helpers for all of them
+├── GlobalStorage    records, files, queries, sync, keys; server and browser
+├── metaice          STUN and TURN
+└── Metautil         in the browser: Emitter, delay, ids
+```
+
+| Library                                   | Version | Source                                                                            | Runs in         | Types in `reference/`                                        |
+| ----------------------------------------- | ------- | --------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------ |
+| [Impress](impress.md)                     | 3.1.2   | Git `5a014a3` [metarhia/impress](https://github.com/metarhia/impress)             | server          | `impress.d.ts`, `config.d.ts`, `core.d.ts`, `procedure.d.ts` |
+| [Metacom](metacom.md)                     | 3.2.6   | Git `14269ef` [metarhia/metacom](https://github.com/metarhia/metacom)             | server, browser | `metacom.d.ts`                                               |
+| [GlobalStorage](globalstorage.md)         | 1.0.0   | Git `9e971a9` [metarhia/globalstorage](https://github.com/metarhia/globalstorage) | server, browser | `globalstorage.d.ts`                                         |
+| [metaice](metaice.md)                     | 0.0.1   | Git `50e2eaa` [metarhia/metaice](https://github.com/metarhia/metaice)             | server          | `metaice.d.ts`                                               |
+| [Metautil](metautil.md)                   | 5.5.2   | npm, [metarhia/metautil](https://github.com/metarhia/metautil)                    | server, browser | `metautil.d.ts`                                              |
+| [Metaschema](metaschema.md)               | 2.2.2   | npm, [metarhia/metaschema](https://github.com/metarhia/metaschema)                | server          | `metaschema.d.ts`                                            |
+| [Metavm](metavm.md)                       | 1.4.5   | npm, [metarhia/metavm](https://github.com/metarhia/metavm)                        | server          | `metavm.d.ts`                                                |
+| [Metaconfiguration](metaconfiguration.md) | 3.0.3   | npm, [metarhia/metaconfiguration](https://github.com/metarhia/metaconfiguration)  | server          | `config.d.ts`                                                |
+| [Metalog](metalog.md)                     | 3.1.18  | npm, [metarhia/metalog](https://github.com/metarhia/metalog)                      | server          | `metalog.d.ts`                                               |
+| [Metawatch](metawatch.md)                 | 1.2.5   | npm, [metarhia/metawatch](https://github.com/metarhia/metawatch)                  | server          | `metawatch.d.ts`                                             |
+| [Concolor](concolor.md)                   | 1.1.4   | npm, [metarhia/concolor](https://github.com/metarhia/concolor)                    | server          | `concolor.d.ts`                                              |
+
+Who uses whom: Impress uses Metacom, Metaschema, Metavm, Metaconfiguration,
+Metalog, Metawatch, Metautil and `js-yaml`. Metacom and GlobalStorage use
+Metautil. Metaschema uses Metautil and Metavm. Metaconfiguration uses Metavm.
+Metalog uses Concolor and Metautil. The others use nothing.
+
+XXII.chat calls directly only GlobalStorage, Metacom, metaice, Metautil and
+the globals of Impress.
+
+## Which library should change
+
+| Need                                                      | Place         |
+| --------------------------------------------------------- | ------------- |
+| A record, query, index, file, key, sync or conflict rule  | GlobalStorage |
+| A call, event, stream, reconnection, protection of a link | Metacom       |
+| Threads, limits, loading of files, shutdown               | Impress       |
+| STUN, TURN                                                | metaice       |
+| A general helper that two libraries already need          | Metautil      |
+| People, devices, permissions, pairing, product rules      | XXII.chat     |
+
+Reasons: [decision 001](../../specs/adr/001-responsibilities.md). The fix
+goes to its library first, then XXII.chat takes the new commit
+([docs/development/build.md](../development/build.md)).
+
+## Keep the copies right
+
+The copies in `reference/` are not edited by hand. After a library update run
+this in the repository root, then correct the version table above and the page
+of the library:
+
+```sh
+for lib in globalstorage impress metacom metaice metautil metaschema metavm \
+  metawatch metalog metaconfiguration concolor
+do
+  for file in README.md LICENSE SECURITY.md CONTRIBUTING.md
+  do
+    from=node_modules/$lib/$file
+    to=docs/libs/reference/$lib/$file
+    if [ -f "$to" ] && [ -f "$from" ]; then cp "$from" "$to"; fi
+  done
+done
+```
+
+Type files: copy them from the `types` folder or the root of the package to
+the names that are already there. Files that the npm package leaves out come
+from the library's repository at the pinned commit.
+
+Links inside the copies point into their own repositories and may not open
+here.

@@ -5,11 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { MEDIA_FLAGS, ORIGIN, launch, startCallServer } = harness;
+const { MEDIA_FLAGS, launch, startCallServer, openPerson } = harness;
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -35,36 +34,6 @@ const y4mOf = () => {
   const frame = Buffer.concat([Buffer.from('FRAME\n'), luma, blue, red]);
   const frames = new Array(FRAMES).fill(frame);
   return Buffer.concat([Buffer.from(header)].concat(frames));
-};
-
-const openPerson = async (t, browser) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId })
-      .catch(() => undefined),
-  );
-  const url = `${ORIGIN}/`;
-  const params = { url, browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', params);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const state = await browser
-      .evaluate(sessionId, 'document.readyState')
-      .catch(() => '');
-    if (state === 'complete') break;
-    await delay(50);
-  }
-  const ready =
-    'return app.connected === true && app.mesh.peers.has(app.peerId);';
-  await harness.wait(browser, sessionId, ready);
-  return sessionId;
 };
 
 const waitFor = (browser, session, body) =>

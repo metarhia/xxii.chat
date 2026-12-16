@@ -1,7 +1,7 @@
 ({
   host: '',
   publicAddress: process.env.XXII_TURN_PUBLIC_ADDRESS ?? '',
-  listen: '0.0.0.0',
+  listen: process.env.XXII_ICE_BIND_HOST || '0.0.0.0',
   port: Number(process.env.XXII_ICE_PORT || 3478),
   tlsPort: Number(process.env.XXII_TURN_TLS_PORT || 0),
   relayPorts: [49160, 49359],

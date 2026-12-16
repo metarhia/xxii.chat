@@ -1,10 +1,27 @@
+const { XXII_BIND_HOST: host, XXII_API_TLS: secure } = process.env;
+const bind = (address) => (address ? { host: address } : {});
+const tls =
+  secure === '1'
+    ? {
+        tls: true,
+        domains: (process.env.XXII_API_DOMAINS ?? 'localhost')
+          .split(',')
+          .map((name) => name.trim())
+          .filter(Boolean),
+      }
+    : {};
+
 ({
   api: {
+    ...bind(host),
+    owner: true,
     ports: [Number(process.env.XXII_PORT ?? 8000)],
     protocols: ['http/1.1'],
     cors: { origin: '*' },
+    ...tls,
   },
   rtc: {
+    ...bind(process.env.XXII_ICE_BIND_HOST || host),
     ports: [Number(process.env.XXII_ICE_PORT || 3478)],
     transports: ['udp', 'tcp'],
     protocols: ['stun.turn'],

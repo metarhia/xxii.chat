@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
-const { flush } = require('./fakes.js');
+const { flush, stubProperty } = require('./fakes.js');
 
 const load = () => import('../application/static/call.js');
 
@@ -122,6 +122,39 @@ const createConnections = (order, receivers = null) => {
 const configuration = { iceServers: [] };
 const ice = async () => configuration;
 
+test('ICE diagnostics show relay policy and TURN setup', async (t) => {
+  const { CallSession } = await load();
+  const links = createConnections([]);
+  const call = 'room';
+  const session = new CallSession({
+    api: createApi(),
+    endpoint: 'ada',
+    call,
+    chat: 'general',
+    ice,
+    connection: links.connection,
+  });
+  t.after(() => session.receive('ended', { call }));
+  const people = [person('ada', 5), person('bob', 1)];
+  session.receive('state', stateOf(call, 1, people));
+  assert.equal(session.iceState('bob'), '');
+  await flush();
+  const iceServers = [{ urls: 'stun:example.org' }];
+  links.connections[0].peerConnection = {
+    iceConnectionState: 'checking',
+    getConfiguration: () => ({ iceTransportPolicy: 'relay', iceServers }),
+  };
+  assert.equal(
+    session.iceState('bob'),
+    'ICE checking\nNo TURN server · relay only',
+  );
+  iceServers.push({ urls: ['turns:example.org'], credential: 'secret' });
+  assert.equal(
+    session.iceState('bob'),
+    'ICE checking\nTURN configured · relay only',
+  );
+});
+
 test('router replays, drops, expires, and unsubscribes', async () => {
   const { SignalRouter } = await load();
   const call = 'room';
@@ -235,6 +268,47 @@ test('a dropped participant is closed before the new link', async (t) => {
   assert.deepEqual(order, ['open:bob', 'close:bob', 'open:cara']);
 });
 
+test('a guest arriving during preview does not join the host', async (t) => {
+  const { CallSession } = await load();
+  const api = createApi();
+  const call = 'room';
+  const links = createConnections([]);
+  const timers = [];
+  const session = new CallSession({
+    api,
+    call,
+    endpoint: 'ada',
+    ice,
+    schedule: (run) => timers.push(run),
+    connection: links.connection,
+  });
+  t.after(() => session.receive('ended', { call }));
+  const state = stateOf(call, 2, [person('ada', 1), person('bob', 2)]);
+  session.begin();
+  session.receive('state', state);
+  await flush();
+  assert.equal(session.phase, 'prejoin');
+  assert.equal(links.connections.length, 0);
+  timers.shift()();
+  assert.deepEqual(api.call.pings, [{ call, endpoint: 'ada' }]);
+  const signal = (message) => {
+    session.receive('signal', { call, from: 'bob', to: 'ada', message });
+  };
+  const description = { type: 'offer', sdp: 'v=1' };
+  signal({ description, generation: 'old' });
+  signal({ candidate: {}, generation: 'old' });
+  const candidate = { candidate: {}, generation: 'new' };
+  const offer = { description, generation: 'new' };
+  signal(candidate);
+  signal(offer);
+  api.call.joinResult = { status: 'joined', state };
+  await session.join({});
+  await flush();
+  assert.equal(session.phase, 'joined');
+  assert.equal(links.connections.length, 1);
+  assert.deepEqual(links.connections[0].received, [candidate, offer]);
+});
+
 test('the later joiner offers and signaling uses the router', async (t) => {
   const { CallSession, LINK_SLOTS } = await load();
   const order = [];
@@ -322,40 +396,7 @@ test('setTrack reaches the current link and a link opened later', async (t) => {
   ]);
 });
 
-test('pagehide calls leave and does not await it', async () => {
-  const { CallSession } = await load();
-  const left = [];
-  const pending = new Promise(() => {});
-  const api = createApi();
-  api.call.leave = (args) => {
-    left.push(args);
-    return pending;
-  };
-  const previous = globalThis.addEventListener;
-  const listeners = [];
-  globalThis.addEventListener = (name, listener) => {
-    listeners.push({ name, listener });
-  };
-  try {
-    const session = new CallSession({
-      api,
-      endpoint: 'ada',
-      call: 'room',
-      chat: 'general',
-      ice,
-    });
-    const found = listeners.find((item) => item.name === 'pagehide');
-    const result = found.listener();
-    assert.equal(result, undefined);
-    assert.equal(session.phase, 'idle');
-    assert.deepEqual(left, [{ call: 'room', endpoint: 'ada' }]);
-  } finally {
-    if (previous) globalThis.addEventListener = previous;
-    else delete globalThis.addEventListener;
-  }
-});
-
-test('pagehide can be managed by the application', async () => {
+test('the session leaves page events to the application', async () => {
   const { CallSession } = await load();
   const api = createApi();
   const previous = globalThis.addEventListener;
@@ -369,7 +410,6 @@ test('pagehide can be managed by the application', async () => {
       endpoint: 'ada',
       call: 'room',
       ice,
-      pagehide: false,
     });
     assert.deepEqual(listeners, []);
     const leaving = session.leave();
@@ -379,6 +419,29 @@ test('pagehide can be managed by the application', async () => {
   } finally {
     if (previous) globalThis.addEventListener = previous;
     else delete globalThis.addEventListener;
+  }
+});
+
+test('a finished session releases the call events', async () => {
+  const { CallSession } = await load();
+  const finish = [
+    (session) => session.leave(),
+    (session) => session.close(),
+    (session) => session.receive('ended', { call: 'room' }),
+  ];
+  for (const close of finish) {
+    const api = createApi();
+    const listeners = new Set();
+    api.call.on = (name, listener) => listeners.add(listener);
+    api.call.off = (name, listener) => listeners.delete(listener);
+    const options = { api, endpoint: 'ada', call: 'room', ice };
+    const session = new CallSession(options);
+    let closed = 0;
+    session.on('close', () => closed++);
+    assert.ok(listeners.size > 0);
+    await close(session);
+    assert.equal(listeners.size, 0);
+    assert.equal(closed, 1);
   }
 });
 
@@ -486,14 +549,18 @@ test('offerer backs off and answerer reopens at once', async (t) => {
   const ada = person('ada', 5);
   const bob = person('bob', 1);
   session.receive('state', stateOf(call, 1, [ada, bob]));
+  assert.equal(session.linkState('bob'), 'connecting');
   await flush();
   assert.equal(links.connections[0].opened.role, 'offerer');
+  assert.equal(session.linkState('bob'), 'connected');
   assert.equal(planned[0].timeoutMs, 10000);
   links.connections[0].emit('close');
+  assert.equal(session.linkState('bob'), 'reconnecting');
   assert.equal(planned[1].timeoutMs, 1000);
   planned[1].callback();
   await flush();
   assert.equal(links.connections[1].opened.role, 'offerer');
+  assert.equal(session.linkState('bob'), 'connected');
   assert.deepEqual(links.connections[1].tracks, [{ slot: 'mic', track }]);
   links.connections[1].emit('close');
   assert.equal(planned.at(-1).timeoutMs, 1000);
@@ -527,9 +594,12 @@ test('offerer backs off and answerer reopens at once', async (t) => {
   assert.equal(earlyLinks.connections[1].opened.role, 'answerer');
 });
 
-test('a new offer replaces a connected answerer', async (t) => {
+test('new offers replace pending and connected answerers', async (t) => {
   const { CallSession } = await load();
   const links = createConnections([]);
+  const pending = links.connection();
+  const { open } = pending;
+  pending.open = (options) => void open(options);
   const api = createApi();
   const call = 'room';
   const session = new CallSession({
@@ -538,28 +608,113 @@ test('a new offer replaces a connected answerer', async (t) => {
     call,
     chat: 'general',
     ice,
-    connection: links.connection,
+    connection: () => (pending.opened ? links.connection() : pending),
   });
   t.after(() => session.receive('ended', { call }));
   const ada = person('ada', 1);
   const bob = person('bob', 5);
   session.receive('state', stateOf(call, 1, [ada, bob]));
   await flush();
-  const first = links.connections[0];
-  assert.equal(first.opened.role, 'answerer');
-  assert.equal(first.closed, false);
-  const offer = {
-    description: { type: 'offer', sdp: 'v=1' },
-    generation: 'gen-2',
+  const offer = (generation) => {
+    const description = { type: 'offer', sdp: 'v=1' };
+    const message = { description, generation };
+    session.receive('signal', { call, from: 'bob', to: 'ada', message });
+    return message;
   };
-  const signal = { call, from: 'bob', to: 'ada', message: offer };
-  session.receive('signal', signal);
+  const first = offer('gen-1');
+  const second = offer('gen-2');
   await flush();
-  assert.equal(first.received.includes(offer), false);
+  assert.deepEqual(pending.received, [first]);
+  assert.equal(pending.closed, true);
+  const connected = links.connections[1];
+  assert.deepEqual(connected.received, [second]);
+  offer('gen-2');
+  await flush();
   assert.equal(links.connections.length, 2);
-  const next = links.connections[1];
-  assert.equal(next.opened.role, 'answerer');
-  assert.deepEqual(next.received, [offer]);
+  const third = offer('gen-3');
+  await flush();
+  assert.equal(connected.closed, true);
+  assert.equal(links.connections[2].opened.role, 'answerer');
+  assert.deepEqual(links.connections[2].received, [third]);
+});
+
+test('session publishes the routed roster in version order', async (t) => {
+  const { CallSession } = await load();
+  const api = createApi();
+  const links = createConnections([]);
+  const events = new Map();
+  api.call.on = (name, listener) => events.set(name, listener);
+  const call = 'room';
+  const ada = person('ada', 1);
+  const bob = person('bob', 2);
+  const session = new CallSession({
+    api,
+    call,
+    endpoint: 'ada',
+    ice,
+    connection: links.connection,
+  });
+  t.after(() => session.receive('ended', { call }));
+  const rosters = [];
+  session.on('roster', (state) => rosters.push(state));
+  const initial = stateOf(call, 1, [ada]);
+  const joined = stateOf(call, 2, [ada, bob]);
+  api.call.joinResult = { status: 'joined', state: initial };
+  await session.join({});
+  const remoteState = events.get('state');
+  remoteState(joined);
+  remoteState(initial);
+  remoteState(stateOf('different-room', 3, [ada]));
+  assert.deepEqual(rosters, [initial, joined]);
+});
+
+test('stage publishes late capture and honors mute', async () => {
+  const { CallStage } = await import('../application/static/stage.js');
+  const stage = new CallStage(null, { nick: () => 'Ada' });
+  const tracks = new Map();
+  const pending = Promise.withResolvers();
+  stage.session = {
+    phase: 'joining',
+    join: () => pending.promise,
+    setTrack: (slot, track) => tracks.set(slot, track),
+  };
+  stage.mode = 'prejoin';
+  stage.mount = (mode) => {
+    stage.mode = mode;
+  };
+  stage.updateServer = async () => {};
+  stage.media = {
+    micOn: false,
+    micTrack: null,
+    cameraOn: true,
+    cameraTrack: null,
+    resume() {},
+  };
+  const joining = stage.join();
+  assert.equal(tracks.size, 0);
+  const mic = { enabled: true };
+  stage.media.micTrack = mic;
+  stage.session.phase = 'joined';
+  pending.resolve({ status: 'joined' });
+  await joining;
+  assert.equal(tracks.get('mic'), mic);
+  assert.equal(mic.enabled, false);
+});
+
+test('a cancelled join discards its late roster', async () => {
+  const { CallSession } = await load();
+  const api = createApi();
+  const pending = Promise.withResolvers();
+  api.call.join = () => pending.promise;
+  const call = 'room';
+  const session = new CallSession({ api, call, endpoint: 'ada', ice });
+  session.on('roster', () => assert.fail('cancelled roster'));
+  const joining = session.join({});
+  await session.leave();
+  const state = stateOf(call, 1, [person('ada', 1)]);
+  pending.resolve({ status: 'joined', state });
+  assert.equal(await joining, null);
+  assert.equal(session.phase, 'idle');
 });
 
 test('stage restores retained receivers after partial resume', async (t) => {
@@ -567,14 +722,7 @@ test('stage restores retained receivers after partial resume', async (t) => {
   const { CallStage } = await import('../application/static/stage.js');
   const { CallLevels } = await import('../application/static/media.js');
   const volume = await import('../application/static/call-volume.js');
-  const install = (name, value) => {
-    const before = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { configurable: true, value });
-    t.after(() => {
-      if (before) Object.defineProperty(globalThis, name, before);
-      else Reflect.deleteProperty(globalThis, name);
-    });
-  };
+  const install = (name, value) => stubProperty(t, globalThis, name, value);
   class Stream {
     constructor(tracks) {
       this.tracks = tracks;
@@ -618,7 +766,6 @@ test('stage restores retained receivers after partial resume', async (t) => {
     endpoint: 'ada',
     ice,
     connection: links.connection,
-    pagehide: false,
   });
   t.after(() => session.receive('ended', { call }));
   const stage = new CallStage(null, { nick: () => 'Ada' });

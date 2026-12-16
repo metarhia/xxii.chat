@@ -10,12 +10,12 @@ import {
   relayVideoSource,
   relaySlot,
   relayVideoEncoding,
+  MEDIA_SLOTS,
 } from './relay-logic.js';
 
 const SOUND_MS = 2500;
 const HINT_OWNER = 'peer-relay';
 const VIDEO_SLOTS = ['camera', 'screen'];
-const ROUTED_SLOTS = ['mic', 'camera', 'screen', 'screenAudio'];
 const VIDEO_NOTICE = 'The browser could not limit forwarded video.';
 const VIDEO_WORK = new WeakMap();
 
@@ -219,7 +219,7 @@ class PeerRelay {
 
   receiver(endpoint, slot) {
     const relay = this.route(endpoint);
-    if (!relay || !ROUTED_SLOTS.includes(slot)) {
+    if (!relay || !MEDIA_SLOTS.includes(slot)) {
       return this.#links.get(endpoint)?.receiver(slot) ?? null;
     }
     const source = relaySlot(this.#person(endpoint), slot);
@@ -334,7 +334,7 @@ class PeerRelay {
     try {
       this.#session.send(endpoint, message);
     } catch {
-      return;
+      return undefined;
     }
   }
 

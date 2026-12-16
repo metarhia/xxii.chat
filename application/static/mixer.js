@@ -111,7 +111,6 @@ const releaseMusic = (entry) => {
   entry.media.pause();
   entry.media.removeAttribute('src');
   entry.media.load();
-  URL.revokeObjectURL(entry.url);
   disconnectNode(entry.source);
   disconnectNode(entry.gain);
 };
@@ -279,9 +278,8 @@ class Mixer {
     gain.gain.value = 0;
     source.connect(gain).connect(this.#chain.master);
     media.loop = true;
-    const url = URL.createObjectURL(music.blob);
-    media.src = url;
-    const entry = { media, source, gain, url, until: 0, target: 0 };
+    media.src = music.url;
+    const entry = { media, source, gain, until: 0, target: 0 };
     this.#music.set(music.checksum, entry);
     media.play().catch((error) => {
       const isCurrent = this.#currentMusic === music.checksum;

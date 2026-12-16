@@ -1,6 +1,7 @@
 import { plainInline } from './markdown.js';
 import { plural } from './view.js';
 import { sha256Hex } from './hash.js';
+import { settle } from './contributions.js';
 
 const choiceKey = ({ label, occurrence }) =>
   JSON.stringify([label, occurrence]);
@@ -42,31 +43,25 @@ const voteIdOf = async (message, author, choice) => {
 };
 
 const votesOf = (replica, chat, me) => {
-  const byMessage = new Map();
+  const items = [];
+  const labels = new Map();
   for (const id of replica.keys('vote')) {
     const vote = replica.get(id);
-    if (vote.chat !== chat || vote.active !== true) continue;
-    const { message, label, occurrence, author } = vote;
+    if (vote.chat !== chat) continue;
+    const { message, label, occurrence, author: user } = vote;
     const key = choiceKey(vote);
-    const options = byMessage.get(message) ?? new Map();
-    const result = options.get(key) ?? {
-      key,
-      label,
-      occurrence,
-      authors: new Set(),
-    };
-    result.authors.add(author);
-    options.set(key, result);
-    byMessage.set(message, options);
+    const slot = JSON.stringify([message, key]);
+    items.push({ slot, user, active: vote.active === true });
+    labels.set(slot, { message, key, label, occurrence });
   }
   const results = new Map();
-  for (const [id, options] of byMessage) {
-    const tallies = [...options.values()].map(({ authors, ...option }) => ({
-      ...option,
-      count: authors.size,
-      checked: authors.has(me),
-    }));
-    results.set(id, tallies);
+  for (const [slot, authors] of settle(items)) {
+    const { message, key, label, occurrence } = labels.get(slot);
+    const tallies = results.get(message) ?? [];
+    const count = authors.size;
+    const checked = authors.has(me);
+    tallies.push({ key, label, occurrence, count, checked });
+    results.set(message, tallies);
   }
   return results;
 };

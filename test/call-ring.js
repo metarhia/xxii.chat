@@ -25,30 +25,26 @@ const FLAGS = MEDIA_FLAGS.concat([EXTRA]);
 const NICK = 'ada';
 const READY = `const connected = app.connected === true;
   const mesh = app.mesh;
-  const listed = Boolean(mesh && mesh.peers.has(app.peerId));
+  const listed = Boolean(mesh && mesh.peers.has(app.deviceId));
   const bound = app.callBound === true;
   if (connected && listed && bound) return true;
   const call = app.api ? app.api.call : null;
   const on = call ? typeof call.on : 'none';
   throw new Error('b=' + bound + ' on=' + on);`;
 
-const openTab = async (browser, browserContextId, source = '') => {
-  const url = source ? 'about:blank' : `${ORIGIN}/`;
-  const params = { url, browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', params);
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId } = target;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+const openTab = async (browser, browserContextId, nick, source = '') => {
+  const { targetId, sessionId } = await harness.openTab(
+    browser,
+    browserContextId,
+  );
   if (source) {
     await browser.request(
       'Page.addScriptToEvaluateOnNewDocument',
       { source },
       sessionId,
     );
-    await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
   }
+  await harness.loadAs(browser, sessionId, nick);
   await untilLoaded(browser, sessionId);
   return { browserContextId, targetId, sessionId };
 };
@@ -103,17 +99,17 @@ const boot = async (t) => {
   t.after(() => dispose(browser, callerId));
   t.after(() => dispose(browser, calleeId));
   const grant = await grantNotes(browser, calleeId);
-  const caller = await openTab(browser, callerId);
-  const frontTab = await openTab(browser, calleeId);
-  const backTab = await openTab(browser, calleeId);
+  const caller = await openTab(browser, callerId, NICK);
+  const frontTab = await openTab(browser, calleeId, 'bea');
+  const backTab = await openTab(browser, calleeId, 'bea');
   const run = (session, body) => harness.run(browser, session, body);
-  await waitFor(browser, caller.sessionId, READY);
-  await waitFor(browser, frontTab.sessionId, READY);
-  await waitFor(browser, backTab.sessionId, READY);
-  const calleePeer = await run(frontTab.sessionId, 'return app.peerId;');
-  const callerPeer = await run(caller.sessionId, 'return app.peerId;');
+  await waitFor(browser, caller.sessionId, READY, 30000);
+  await waitFor(browser, frontTab.sessionId, READY, 30000);
+  await waitFor(browser, backTab.sessionId, READY, 30000);
+  const calleePeer = await run(frontTab.sessionId, 'return app.userId;');
+  const callerPeer = await run(caller.sessionId, 'return app.userId;');
   assert.notEqual(callerPeer, calleePeer);
-  const same = await run(backTab.sessionId, 'return app.peerId;');
+  const same = await run(backTab.sessionId, 'return app.userId;');
   assert.equal(same, calleePeer);
   return {
     browser,
@@ -136,9 +132,7 @@ const directOf = (peer) => {
 
 const startOf = (peer) => {
   const id = JSON.stringify(peer);
-  return `const input = document.querySelector('#username-input');
-      input.value = '${NICK}';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+  return `app.syncUsername('${NICK}');
     await app.openDirect(${id});
     app.selectDirect(${id});
     await app.startCall(app.chat);
@@ -149,7 +143,7 @@ const toastOf = () => `app.render();
   const toast = document.getElementById('incoming-call');
   if (!toast) throw new Error('no toast');
   const text = toast.textContent || '';
-  const title = ${JSON.stringify(`${NICK} is calling`)};
+  const title = ${JSON.stringify(`@${NICK} is calling`)};
   if (!text.includes(title)) throw new Error(text);
   const video = toast.querySelector('[data-action="video"]');
   const audio = toast.querySelector('[data-action="audio"]');
@@ -171,7 +165,7 @@ const GONE = `app.render();
 const MISSED = `app.render();
   const list = app.messageList;
   const text = list ? list.textContent : '';
-  const title = ${JSON.stringify(`missed call from ${NICK}`)};
+  const title = ${JSON.stringify(`missed call from @${NICK}`)};
   if (text.includes(title) && text.includes('call back')) return true;
   throw new Error(text.slice(0, 180));`;
 
@@ -187,8 +181,7 @@ const NOTE = `if (document.hidden !== true) throw new Error('not hidden');
     throw new Error('notification origin identity missing');
   }
   const titles = notes.map((note) => note.title).join('|');
-  const reason = app.ring ? app.ring.noteError : '';
-  throw new Error(tag + ' ' + reason + ' ' + titles);`;
+  throw new Error(tag + ' ' + titles);`;
 
 const QUIET = `if (document.hidden) throw new Error('hidden');
   const registration = await navigator.serviceWorker.ready;
@@ -216,22 +209,16 @@ const VIDEO = `const button = document.querySelector(
 
 const JOIN = `const button = document.querySelector(
   '#prejoin [data-action="join"]');
-  if (button) button.click();
+  if (!button || button.disabled) return false;
+  button.click();
   return true;`;
-
-const PREJOIN = `const session = app.callSession;
-  if (session && session.phase === 'joined') return true;
-  return Boolean(document.querySelector('#prejoin [data-action="join"]'));`;
-
-const linked = (count) => `const session = app.callSession;
-  if (!session || session.phase !== 'joined') return false;
-  return session.linkCount === ${count};`;
 
 const hiddenIs = (value) => `return document.hidden === ${value};`;
 
 const prepare = async (t) => {
   const room = await boot(t);
   const { browser, run, caller, frontTab, backTab } = room;
+  await harness.establishDirect(browser, caller.sessionId, frontTab.sessionId);
   await run(caller.sessionId, directOf(room.calleePeer));
   await run(frontTab.sessionId, directOf(room.callerPeer));
   await run(backTab.sessionId, directOf(room.callerPeer));
@@ -283,7 +270,7 @@ test(
 );
 
 test(
-  'video accept connects and clears the other tab',
+  'video accept exchanges audio and video and clears the other tab',
   { timeout: 180000 },
   async (t) => {
     const room = await prepare(t);
@@ -293,12 +280,62 @@ test(
     await waitFront(browser, backTab.sessionId, toastOf());
     await front(browser, frontTab.sessionId);
     await run(frontTab.sessionId, VIDEO);
-    await waitFor(browser, frontTab.sessionId, PREJOIN);
-    await run(frontTab.sessionId, JOIN);
-    await run(caller.sessionId, JOIN);
-    await waitFor(browser, caller.sessionId, linked(1), 20000);
-    await waitFor(browser, frontTab.sessionId, linked(1), 20000);
+    await waitFor(browser, frontTab.sessionId, harness.JOINED);
     await waitFront(browser, backTab.sessionId, GONE);
+    const preview = `return app.callStage.people.length === 2 &&
+      app.callSession.phase === 'prejoin' && app.callSession.linkCount === 0;`;
+    await waitFront(browser, caller.sessionId, preview);
+    await waitFor(browser, caller.sessionId, JOIN);
+    const endpoint = 'return app.callSession.endpoint;';
+    const from = await run(caller.sessionId, endpoint);
+    const to = await run(frontTab.sessionId, endpoint);
+    await waitFront(browser, caller.sessionId, harness.mediaFlow(to), 20000);
+    await waitFront(
+      browser,
+      frontTab.sessionId,
+      harness.mediaFlow(from),
+      20000,
+    );
+  },
+);
+
+test(
+  'a private call route is closed when the call is declined',
+  { timeout: 180000 },
+  async (t) => {
+    const room = await prepare(t);
+    const { browser, run, caller, frontTab, calleePeer } = room;
+    const session = caller.sessionId;
+    await run(
+      session,
+      `window.routes = [];
+      app.mesh.callRoute = async () => {
+        if (routes.some(({ isOpen }) => isOpen)) throw new Error('in use');
+        const route = { call: app.api.call, isOpen: true };
+        route.close = async () => { route.isOpen = false; };
+        routes.push(route);
+        return route;
+      };
+      ${startOf(calleePeer)}`,
+    );
+    await run(session, harness.JOIN);
+    await waitFor(browser, session, harness.JOINED);
+    const call = await run(session, 'return app.callSession.call;');
+    await run(
+      frontTab.sessionId,
+      `return app.api.call.decline({ call: ${JSON.stringify(call)} });`,
+    );
+    await waitFor(
+      browser,
+      session,
+      'return !app.callSession && routes[0].isOpen === false;',
+    );
+    const count = await run(
+      session,
+      `await app.startCall(app.chat);
+      return routes.length;`,
+    );
+    assert.equal(count, 2);
   },
 );
 
@@ -398,6 +435,7 @@ test(
     const entries = [
       'topbar',
       'join-call',
+      'join-video',
       'call-back',
       'audio',
       'video',
@@ -410,7 +448,7 @@ test(
         const context = created.browserContextId;
         try {
           const source = permissionSpy('default');
-          const tab = await openTab(browser, context, source);
+          const tab = await openTab(browser, context, NICK, source);
           const session = tab.sessionId;
           await waitFor(browser, session, READY);
           const selector = await preparePermissionEntry(
@@ -470,7 +508,7 @@ test(
         const context = created.browserContextId;
         try {
           const source = permissionSpy(permission);
-          const tab = await openTab(browser, context, source);
+          const tab = await openTab(browser, context, NICK, source);
           const session = tab.sessionId;
           await waitFor(browser, session, READY);
           const selector = await preparePermissionEntry(

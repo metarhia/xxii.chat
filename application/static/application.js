@@ -1,20 +1,40 @@
 import { Emitter } from './metautil.js';
+import { bindRecordingStore } from './recording-client.js';
+import { bindStudioStore } from './studio-storage.js';
+import { bindLocalPreferences } from './preferences.js';
+import { bindConflicts } from './conflict-center.js';
 import { Metacom } from './metacom.js';
+import { protectionBoard } from './protection-board.js';
+import { createIdentityClient } from './identity-client.js';
+import { takePairFragment } from './pairing-link.js';
+import { startStorageIo } from './storage-owner.js';
+import { createSessionClient } from './session-client.js';
+import { openSession } from './lock-screen.js';
+import { PROTOCOL_VERSION } from './protocol.js';
+import {
+  UPDATE_CHANNEL,
+  VERSION_URL,
+  WORKER_CONTRACT,
+} from './release-contract.js';
 
-const VERSION_URL = '/manifest.json';
-const UPDATE_CHANNEL = 'xxii:update';
-const WORKER_CONTRACT = 2;
 const CHECK_MS = 30 * 60 * 1000;
 const MIN_CHECK_MS = 60 * 1000;
 const IDLE_MS = 60 * 1000;
 const IDLE_CHECK_MS = 10 * 1000;
+const PROTECTED_CALL_MS = 120 * 1000;
+const STORAGE_START_MS = 30 * 1000;
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel'];
 const RESTART_KEY = 'xxii:restart-attempt';
+const STORAGE_UNSUPPORTED = [
+  'Local storage was created by an earlier version;',
+  'clear site data to continue',
+].join(' ');
 
 const CONFIG_DEFAULTS = {
   notificationTimeout: 3000,
   serviceWorker: '/worker.js',
   units: [],
+  development: { origins: [] },
 };
 
 const versionMeta = () => document.querySelector('meta[name="xxii-version"]');
@@ -27,6 +47,67 @@ const readVersion = async () => {
   return version;
 };
 
+const openStorage = async (metacom) => {
+  const first = Promise.withResolvers();
+  const ready = () => first.resolve(true);
+  metacom.on('open', ready);
+  const timer = setTimeout(() => first.resolve(false), STORAGE_START_MS);
+  try {
+    await metacom.open().then(ready, () => {});
+    const connected = await first.promise;
+    if (connected || metacom.active) return;
+    metacom.close();
+    throw new Error('Local storage could not start.');
+  } finally {
+    clearTimeout(timer);
+    metacom.off('open', ready);
+  }
+};
+
+const listenStorage = (metacom, unsupported) => {
+  const unit = metacom.api.storage ?? new Emitter();
+  unit.on('unsupported', unsupported);
+  metacom.api.storage = unit;
+};
+
+const negotiate = async (metacom, recovered) => {
+  const { features } = metacom.api.cache;
+  if (typeof features !== 'function') {
+    throw new Error('Incompatible service worker.');
+  }
+  const offered = await features();
+  if (
+    offered?.contract !== WORKER_CONTRACT ||
+    offered.protocol !== PROTOCOL_VERSION
+  ) {
+    throw new Error('Incompatible identity protocol.');
+  }
+  await metacom.load(
+    'identity',
+    'link',
+    'personal',
+    'peersync',
+    'peersignal',
+    'peerfiles',
+    'peertransfer',
+    'direct',
+    'authorship',
+    'devices',
+    'protectedfiles',
+    'recordingstore',
+    'studiostore',
+    'uplink',
+    'localprefs',
+    'conflicts',
+    'reservations',
+  );
+  await bindLocalPreferences(metacom);
+  bindRecordingStore(metacom);
+  bindStudioStore(metacom);
+  bindConflicts(metacom, { onRecovered: recovered });
+  return createIdentityClient({ api: metacom.api.identity });
+};
+
 class Application extends Emitter {
   #versionLoaded = null;
   #hasActivity = false;
@@ -36,8 +117,14 @@ class Application extends Emitter {
   constructor(config = {}) {
     super();
     this.config = { ...CONFIG_DEFAULTS, ...config };
+    this.protection = protectionBoard;
+    protectionBoard.configure(this.config.development);
+    protectionBoard.on('change', (summary) => this.emit('protection', summary));
     this.metacom = null;
     this.api = null;
+    this.identity = null;
+    this.session = null;
+    this.pairText = takePairFragment();
     this.prompt = null;
     this.serviceWorker = this.config.serviceWorker;
     this.logger = this.config.logger;
@@ -48,6 +135,7 @@ class Application extends Emitter {
     this.checkedAt = 0;
     this.activeAt = Date.now();
     this.isRestarting = false;
+    this.storageError = '';
     this.#init();
   }
 
@@ -71,21 +159,49 @@ class Application extends Emitter {
     const registration = await serviceWorker.getRegistration();
     if (!registration?.active) {
       await serviceWorker.register(this.serviceWorker, options);
+    } else if (new URL(registration.active.scriptURL).search) {
+      serviceWorker.register(this.serviceWorker, options).catch((error) => {
+        this.logger.log('Service worker update:', error.message);
+      });
     }
     const { active } = await serviceWorker.ready;
+    const session = createSessionClient({
+      worker: () => serviceWorker.controller ?? active,
+    });
+    session.addEventListener('error', ({ detail }) => {
+      this.logger?.log('Session:', detail.message);
+    });
+    this.session = session;
+    await openSession(document, session);
+    this.#startStorageIo();
     const worker = serviceWorker.controller ?? active;
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${protocol}//${location.host}`;
-    const metacom = Metacom.create(url, { worker });
-    metacom.on('status', ({ connected }) => {
+    const metacom = Metacom.create(url, {
+      worker,
+      callTimeout: PROTECTED_CALL_MS,
+    });
+    const status = ({ connected }) => {
       this.connected = connected;
       this.emit('status', { connected });
-    });
+    };
+    const retry = () => {
+      const uplink = this.api?.uplink;
+      if (typeof uplink?.retry !== 'function') return;
+      uplink
+        .retry()
+        .catch((error) => this.logger?.log('Retry:', error.message));
+    };
+    const node = { kind: 'node', proxied: true, retry };
+    protectionBoard.watch('node', metacom, node);
+    metacom.on('status', status);
+    metacom.on('close', () => status({ connected: false }));
     metacom.on('error', (error) => {
       this.logger.log('Metacom error:', error.message);
     });
-    await metacom.open();
-    await metacom.load(...this.config.units);
+    listenStorage(metacom, () => this.storageUnsupported());
+    await openStorage(metacom);
+    await metacom.load('cache');
     const current = metacom.api.cache?.current;
     if (typeof current !== 'function') {
       throw new Error('Incompatible service worker.');
@@ -94,9 +210,75 @@ class Application extends Emitter {
     if (release?.contract !== WORKER_CONTRACT) {
       throw new Error('Incompatible service worker.');
     }
+    this.identity = await negotiate(metacom, (count) => {
+      this.conflictsRecovered?.(count);
+    });
     this.metacom = metacom;
     this.api = metacom.api;
+    this.#followNode(metacom);
     this.emit('ready');
+    this.#syncIdentity();
+    this.#loadRemote(metacom);
+  }
+
+  #followNode(metacom) {
+    const { uplink } = metacom.api;
+    const pin = (state) => protectionBoard.pin('node', state?.pinned ?? '');
+    const read = () => {
+      uplink.state().then(pin, (error) => {
+        this.logger?.log('Node state:', error.message);
+      });
+    };
+    uplink.on('changed', pin);
+    metacom.on('status', ({ connected }) => {
+      if (connected) read();
+    });
+    read();
+  }
+
+  #startStorageIo() {
+    try {
+      startStorageIo();
+    } catch (error) {
+      this.logger.log('Storage I/O worker:', error.message);
+    }
+  }
+
+  #loadRemote(metacom) {
+    const { units } = this.config;
+    if (units.length === 0) return;
+    const load = () => {
+      metacom
+        .load(...units)
+        .then(() => this.emit('remote'))
+        .catch((error) => this.logger.log('Node interface:', error.message));
+    };
+    metacom.on('status', ({ connected }) => {
+      if (connected) load();
+    });
+    load();
+  }
+
+  storageUnsupported() {
+    if (this.storageError === STORAGE_UNSUPPORTED) return;
+    this.storageError = STORAGE_UNSUPPORTED;
+    this.logger?.log(STORAGE_UNSUPPORTED);
+    this.emit('storage', {
+      state: 'unsupported',
+      message: STORAGE_UNSUPPORTED,
+    });
+  }
+
+  takePairText() {
+    const text = this.pairText;
+    this.pairText = '';
+    return text;
+  }
+
+  #syncIdentity() {
+    this.identity
+      .sync()
+      .catch((error) => this.logger.log('Identity:', error.message));
   }
 
   #setupUpdates() {
@@ -177,18 +359,36 @@ class Application extends Emitter {
     return !this.isRestarting;
   }
 
-  async restart(automatic = false) {
-    if (!this.#nextRelease || !this.canRestart()) return;
+  #canApplyAutomatically() {
     const attempt = `${RESTART_KEY}:${this.#nextRelease}`;
-    if (automatic && sessionStorage.getItem(attempt)) return;
-    const activeAt = this.activeAt;
+    const isFresh = !sessionStorage.getItem(attempt);
+    return isFresh && this.canRestart();
+  }
+
+  async #readyRelease(automatic) {
     const release = await this.api?.cache.current();
-    if (release?.id !== this.#nextRelease || !this.canRestart()) return;
-    if (automatic && activeAt !== this.activeAt) return;
+    if (release?.id === this.#nextRelease) return release;
+    if (automatic) return null;
+    const checked = await this.api?.cache.check();
+    const isReady = checked?.id && checked.id !== this.#release;
+    if (!isReady) return null;
+    return checked;
+  }
+
+  async restart(automatic = false) {
+    if (!this.#nextRelease || this.isRestarting) return false;
+    if (automatic && !this.#canApplyAutomatically()) return false;
+    const activeAt = this.activeAt;
+    const release = await this.#readyRelease(automatic);
+    const interrupted = automatic && activeAt !== this.activeAt;
+    const denied = automatic && !this.#canApplyAutomatically();
+    if (!release || interrupted || denied) return false;
+    const attempt = `${RESTART_KEY}:${release.id}`;
     sessionStorage.setItem(attempt, '1');
     this.isRestarting = true;
     this.logger.log(`Restarting with version ${release.version}`);
     location.reload();
+    return true;
   }
 
   #setupNetworkStatus() {
@@ -233,4 +433,4 @@ class Application extends Emitter {
   }
 }
 
-export { VERSION_URL, UPDATE_CHANNEL, WORKER_CONTRACT, Application };
+export { STORAGE_UNSUPPORTED, Application, listenStorage };

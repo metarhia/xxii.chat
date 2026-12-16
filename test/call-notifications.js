@@ -3,6 +3,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { stubProperty } = require('./fakes.js');
+
 let sequence = 0;
 
 const load = () => {
@@ -10,14 +12,7 @@ const load = () => {
   return import(`${url}?test=${sequence++}`);
 };
 
-const stub = (t, name, value) => {
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
-  Object.defineProperty(globalThis, name, { configurable: true, value });
-  t.after(() => {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else Reflect.deleteProperty(globalThis, name);
-  });
-};
+const stub = (t, name, value) => stubProperty(t, globalThis, name, value);
 
 test('permission is synchronous, once, and never waits', async (t) => {
   let count = 0;
@@ -75,7 +70,9 @@ for (const failure of ['throw', 'reject']) {
     const { requestCallNotifications } = await load();
     assert.doesNotThrow(requestCallNotifications);
     assert.doesNotThrow(requestCallNotifications);
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     assert.equal(count, 1);
   });
 }
@@ -190,7 +187,9 @@ for (const failPage of [false, true]) {
     ring.nick = 'Ada';
     ring.alert();
     for (let i = 0; i < 10 && shown.length < 2; i++) {
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
     }
     assert.equal(shown.length, 2);
     for (const note of shown) {
@@ -200,7 +199,7 @@ for (const failPage of [false, true]) {
     if (failPage) {
       assert.deepEqual(posted[0], {
         type: 'xxii:ring',
-        title: 'Ada is calling',
+        title: '@Ada is calling',
         tag: 'call:tab',
       });
     }

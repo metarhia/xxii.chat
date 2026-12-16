@@ -1,12 +1,19 @@
 import { Emitter } from './metautil.js';
 import { createMeta, POSTER_MS } from './recording-files.js';
+import { recordingApi, recordingConnection } from './recording-client.js';
+import { sendBlob } from './files.js';
+import { isTransition, ownerRequest } from './storage-owner.js';
+import { durationSlotOf } from './recording-webm.js';
+import { pause } from './query-pages.js';
 
-const WORKER_URL = new URL('./recording-worker.js', import.meta.url);
+const TRANSFER_BYTES = 16 * 1024 * 1024;
 const TIMESLICE_MS = 1000;
 const AUDIO_BITS = 128000;
 const KEY_FRAME_MS = 2000;
 const POSTER_TYPE = 'image/jpeg';
 const POSTER_QUALITY = 0.8;
+const WRITE_RETRIES = 4;
+const RETRY_MS = 500;
 
 const FORMATS = [
   { mime: 'video/mp4;codecs=avc1.640028,mp4a.40.2', extension: 'mp4' },
@@ -57,10 +64,10 @@ class ChunkQueue {
   #send = null;
   #onError = null;
 
-  constructor(send, onError, ready = Promise.resolve()) {
+  constructor(send, onError) {
     this.#send = send;
     this.#onError = onError;
-    this.#tail = ready;
+    this.#tail = Promise.resolve();
     this.error = null;
   }
 
@@ -68,8 +75,7 @@ class ChunkQueue {
     const run = async () => {
       if (this.error) return;
       try {
-        const chunk = await blob.arrayBuffer();
-        await this.#send(chunk, duration);
+        await this.#send(blob, duration);
       } catch (error) {
         this.error = error;
         this.#onError(error);
@@ -84,113 +90,155 @@ class ChunkQueue {
 }
 
 class RecordingWriter {
-  #worker = null;
-  #pending = new Map();
-  #next = 0;
-  #onMessage = null;
-  #onError = null;
+  #stopped = false;
+  #replaced = false;
+  #drafts = new Map();
 
-  constructor(worker = null) {
-    this.#worker = worker ?? new Worker(WORKER_URL, { type: 'module' });
-    this.#onMessage = ({ data }) => this.#settle(data);
-    this.#onError = (event) => {
-      const message = event?.message || 'The recording worker failed';
-      this.#reject(new Error(message));
-      this.stop();
-    };
-    this.#worker.addEventListener('message', this.#onMessage);
-    this.#worker.addEventListener('error', this.#onError);
+  async open(recording, meta) {
+    const reply = await this.#request('open', { recording, meta });
+    if (reply?.draft) {
+      const isHead = meta?.extension === 'webm' && meta.imported !== true;
+      this.#drafts.set(recording, { isHead });
+    }
+    return reply;
   }
 
-  open(recording, meta, folder) {
-    return this.#request({ type: 'open', recording, meta, folder });
+  async write(recording, chunk, duration, report = null) {
+    const target = this.#drafts.get(recording);
+    const data = chunk instanceof Blob ? chunk : new Blob([chunk]);
+    let size = 0;
+    for (let offset = 0; offset < data.size; offset += TRANSFER_BYTES) {
+      const part = data.slice(offset, offset + TRANSFER_BYTES);
+      const reply = target
+        ? await this.#place(recording, target, part, duration, report)
+        : await this.#stream(
+            'write',
+            { recording, duration },
+            part,
+            report
+              ? {
+                  signal: report.signal,
+                  onBytes: (count) => report.onBytes?.(offset + count),
+                }
+              : null,
+          );
+      size = reply.size;
+      if (target) report?.onBytes?.(offset + part.size);
+    }
+    return size;
   }
 
-  async write(recording, chunk, duration) {
-    const message = { type: 'write', recording, chunk, duration };
-    const reply = await this.#request(message, [chunk]);
-    return reply.size;
+  async #place(recording, target, part, duration, report) {
+    if (this.#stopped) throw new Error('The recording writer is stopped');
+    const signal = report?.signal ?? null;
+    signal?.throwIfAborted();
+    let data = part;
+    let slot;
+    if (target.isHead) {
+      target.isHead = false;
+      const head = durationSlotOf(new Uint8Array(await part.arrayBuffer()));
+      if (head) {
+        data = new Blob([head.bytes]);
+        slot = { offset: head.offset, scale: head.scale };
+      }
+    }
+    const args = { recording, size: data.size, duration, slot };
+    const { offset } = await this.#request('stage', args);
+    const { length } = await this.#store(recording, offset, data, signal);
+    return { size: length };
+  }
+
+  async #store(recording, offset, data, signal) {
+    for (let attempt = 0; ; attempt++) {
+      if (this.#stopped) throw new Error('The recording writer is stopped');
+      const input = { recording, offset, data, overwrite: attempt > 0 };
+      try {
+        return await ownerRequest('recording/write', input, { signal });
+      } catch (error) {
+        if (!isTransition(error) || attempt >= WRITE_RETRIES) throw error;
+        this.#replaced = true;
+        if (attempt > 0) await pause(RETRY_MS * attempt, signal);
+      }
+    }
   }
 
   pause(recording) {
-    return this.#request({ type: 'pause', recording });
+    return this.#request('pause', { recording });
   }
 
   resume(recording) {
-    return this.#request({ type: 'resume', recording });
+    return this.#request('resume', { recording });
   }
 
   repair() {
-    return this.#request({ type: 'repair' });
+    return this.#request('repair', {});
   }
 
-  poster(recording, bytes) {
-    return this.#request({ type: 'poster', recording, bytes }, [bytes]);
+  poster(recording, bytes, report = null) {
+    return this.#stream(
+      'poster',
+      { recording },
+      bytes instanceof Blob ? bytes : new Blob([bytes]),
+      report,
+    );
   }
 
-  async segment(recording, duration) {
-    const reply = await this.#request({ type: 'segment', recording, duration });
-    return reply.meta;
+  close(recording, duration, people, mime) {
+    const args = { recording, duration, people, mime };
+    return this.#end('close', args);
   }
 
-  async close(recording, duration, people, mime) {
-    const message = { type: 'close', recording, duration, people, mime };
-    const reply = await this.#request(message);
-    return reply.meta;
-  }
-
-  async abort(recording, duration) {
-    const message = { type: 'abort', recording, duration };
-    const reply = await this.#request(message);
-    return reply.meta;
+  abort(recording, duration) {
+    return this.#end('abort', { recording, duration });
   }
 
   discardEdit(recording) {
-    return this.#request({ type: 'discard-edit', recording });
+    this.#forget(recording);
+    return this.#request('discardEdit', { recording });
   }
 
   finishEdit(recording, duration) {
-    return this.#request({ type: 'finish-edit', recording, duration });
+    return this.#request('finishEdit', { recording, duration });
   }
 
   stop() {
-    if (!this.#worker) return;
-    this.#worker.removeEventListener('message', this.#onMessage);
-    this.#worker.removeEventListener('error', this.#onError);
-    this.#worker.terminate();
-    this.#worker = null;
-    this.#reject(new Error('The recording worker stopped'));
+    this.#stopped = true;
   }
 
-  #request(message, transfer = []) {
-    const worker = this.#worker;
-    if (!worker) return Promise.reject(new Error('The writer is stopped'));
-    const request = ++this.#next;
-    return new Promise((resolve, reject) => {
-      this.#pending.set(request, { resolve, reject });
-      try {
-        worker.postMessage({ ...message, request }, transfer);
-      } catch (error) {
-        this.#pending.delete(request);
-        reject(error);
-      }
-    });
+  #forget(recording) {
+    this.#drafts.delete(recording);
   }
 
-  #settle(data) {
-    const entry = this.#pending.get(data.request);
-    if (!entry) return;
-    this.#pending.delete(data.request);
-    if (data.ok) return void entry.resolve(data);
-    const error = new Error(data.error);
-    if (data.name) error.name = data.name;
-    entry.reject(error);
+  async #end(method, args) {
+    this.#forget(args.recording);
+    try {
+      const reply = await this.#request(method, args);
+      return reply.meta;
+    } catch (error) {
+      if (this.#replaced) await this.repair().catch(ignore);
+      throw error;
+    }
   }
 
-  #reject(error) {
-    const entries = Array.from(this.#pending.values());
-    this.#pending.clear();
-    for (const entry of entries) entry.reject(error);
+  async #request(method, args) {
+    if (this.#stopped) throw new Error('The recording writer is stopped');
+    return recordingApi()[method](args);
+  }
+
+  async #stream(method, args, blob, report = null) {
+    if (this.#stopped) throw new Error('The recording writer is stopped');
+    const call = recordingApi()[method];
+    const options = {
+      quiet: true,
+      signal: report?.signal ?? null,
+      onBytes: report?.onBytes ?? null,
+    };
+    return sendBlob(
+      recordingConnection(),
+      blob,
+      (id) => call({ ...args, id }),
+      options,
+    );
   }
 }
 
@@ -203,11 +251,6 @@ class Recorder extends Emitter {
   #Recording = null;
   #streamOf = null;
   #now = null;
-  #folder = null;
-  #folderName = '';
-  #segmentMs = 0;
-  #segmentTimer = 0;
-  #makeRecorder = null;
   #part = null;
   #meta = null;
   #stopping = null;
@@ -227,9 +270,6 @@ class Recorder extends Emitter {
     this.#Recording = options.Recording ?? null;
     this.#streamOf = options.streamOf ?? ((tracks) => new MediaStream(tracks));
     this.#now = options.now ?? (() => performance.now());
-    this.#folder = options.folder;
-    this.#folderName = options.folderName || this.#folder?.name || 'Folder';
-    this.#segmentMs = options.segmentMs ?? 0;
     this.state = 'idle';
     this.format = null;
     this.id = '';
@@ -258,17 +298,14 @@ class Recorder extends Emitter {
     const tracks = [this.#compositor.track, this.#mixer.track];
     const options = optionsOf(format, this.#quality);
     const stream = this.#streamOf(tracks);
-    this.#makeRecorder = () => new Recording(stream, options);
-    const recorder = this.#makeRecorder();
+    const recorder = new Recording(stream, options);
     const { mime, extension } = format;
-    const folder = this.#folder;
-    const folderName = folder ? this.#folderName : '';
-    const meta = createMeta({ ...info, mime, extension, folder: folderName });
-    await this.#writer.open(meta.id, meta, folder);
+    const meta = createMeta({ ...info, mime, extension });
+    await this.#writer.open(meta.id, meta);
     this.format = format;
     this.id = meta.id;
     this.#meta = meta;
-    this.#part = this.#listen(recorder, 0);
+    this.#part = this.#listen(recorder);
     try {
       recorder.start(TIMESLICE_MS);
     } catch (error) {
@@ -278,7 +315,6 @@ class Recorder extends Emitter {
     }
     this.#since = this.#now();
     this.#setState('recording');
-    this.#scheduleSegment();
     this.#posterTimer = setTimeout(() => this.#takePoster(), POSTER_MS);
     return meta;
   }
@@ -296,7 +332,6 @@ class Recorder extends Emitter {
     this.#since = this.#now();
     this.#part.recorder.resume();
     this.#setState('recording');
-    this.#scheduleSegment();
     this.#writer.resume(this.id).catch((error) => this.#fail(error));
   }
 
@@ -308,74 +343,27 @@ class Recorder extends Emitter {
   }
 
   async #store(chunk, duration) {
-    if (this.#folder && this.error) return;
     this.size = await this.#writer.write(this.id, chunk, duration);
     this.emit('progress', { size: this.size, duration });
   }
 
-  #listen(recorder, started, ready) {
+  #listen(recorder) {
     const send = (chunk, duration) => this.#store(chunk, duration);
-    const queue = new ChunkQueue(send, (error) => this.#fail(error), ready);
-    const part = { recorder, queue, started, ended: null };
+    const queue = new ChunkQueue(send, (error) => this.#fail(error));
     const onData = ({ data }) => {
-      const duration = part.ended ?? this.activeMs;
-      if (data.size > 0) queue.push(data, duration);
-      if (part === this.#part) this.#rollover(duration);
+      if (data.size > 0) queue.push(data, this.activeMs);
     };
     const onError = (event) => {
       this.#fail(event.error ?? new Error('The recorder failed'));
     };
     recorder.addEventListener('dataavailable', onData);
     recorder.addEventListener('error', onError);
-    return Object.assign(part, { onData, onError });
+    return { recorder, queue, onData, onError };
   }
 
   #freeze() {
     this.#accrued = this.activeMs;
     this.#since = null;
-    clearTimeout(this.#segmentTimer);
-  }
-
-  #scheduleSegment() {
-    if (!this.#segmentMs || this.#since === null) return;
-    clearTimeout(this.#segmentTimer);
-    const deadline = this.#part.started + this.#segmentMs;
-    const remaining = Math.max(0, deadline - this.activeMs);
-    this.#segmentTimer = setTimeout(() => {
-      this.#rollover(this.activeMs);
-      if (this.#part.started < deadline) this.#scheduleSegment();
-    }, remaining);
-  }
-
-  #rollover(active) {
-    if (!this.#segmentMs || this.#since === null || this.error) return;
-    const previous = this.#part;
-    const duration = active - previous.started;
-    if (duration < this.#segmentMs) return;
-    try {
-      const ready = Promise.withResolvers();
-      const recorder = this.#makeRecorder();
-      const next = this.#listen(recorder, active, ready.promise);
-      try {
-        recorder.start(TIMESLICE_MS);
-      } catch (error) {
-        unlisten(next);
-        throw error;
-      }
-      this.#part = next;
-      previous.ended = active;
-      drainPart(previous)
-        .then(async () => {
-          if (!this.error) {
-            this.#meta = await this.#writer.segment(this.id, duration);
-          }
-        })
-        .catch((error) => this.#fail(error))
-        .finally(ready.resolve);
-      this.#scheduleSegment();
-    } catch (error) {
-      this.#fail(error);
-    }
   }
 
   #setState(state) {
@@ -405,7 +393,7 @@ class Recorder extends Emitter {
       const bytes = await blob.arrayBuffer();
       await this.#writer.poster(this.id, bytes);
     } catch {
-      return;
+      return undefined;
     }
   }
 
@@ -418,7 +406,7 @@ class Recorder extends Emitter {
       await this.#takePoster();
       const duration = this.#accrued;
       const id = this.id;
-      const failed = part.queue.error !== null || (this.#folder && this.error);
+      const failed = part.queue.error !== null;
       const people = extra.people;
       const meta = failed
         ? await this.#writer.abort(id, duration)
@@ -431,5 +419,5 @@ class Recorder extends Emitter {
   }
 }
 
-export { FORMATS, formatOf, optionsOf, ChunkQueue };
+export { FORMATS, TRANSFER_BYTES, formatOf, optionsOf, ChunkQueue };
 export { RecordingWriter, Recorder };

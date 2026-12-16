@@ -119,7 +119,11 @@ class SignalRouter {
     if (buffer) {
       clearTimeout(buffer.timer);
       this.#buffers.delete(key);
-      for (const message of buffer.messages) listener(message);
+      const offer = buffer.messages.findLast(isOffer);
+      for (const message of buffer.messages) {
+        if (offer && message?.generation !== offer.generation) continue;
+        listener(message);
+      }
     }
     return () => {
       if (this.#listeners.get(key) === listener) this.#listeners.delete(key);
@@ -144,9 +148,9 @@ class CallLink extends Emitter {
     this.#connection = connection;
     this.remote = '';
     this.role = '';
+    this.generation = null;
     this.connected = false;
     this.retired = false;
-    this.connectedAt = 0;
     this.policy = new LinkMediaPolicy(this);
     this.#onTrack = (payload) => this.#emitTrack(payload);
     this.#onClose = (error) => this.#notifyClose(error);
@@ -292,12 +296,12 @@ class CallLink extends Emitter {
 
 class CallSession extends Emitter {
   #ice = null;
-  #now = null;
   #schedule = null;
   #createConnection = null;
   #version = -1;
   #state = null;
   #nick = '';
+  #joinAttempt = null;
   #links = new Map();
   #tracks = new Map();
   #token = '';
@@ -305,7 +309,7 @@ class CallSession extends Emitter {
   #attempts = new Map();
   #plans = new Map();
   #heartbeat = null;
-  #onPageHide = null;
+  #bound = [];
   #viewHints = new Map();
   #demands = new Map();
   #audioOnly = new Set();
@@ -315,7 +319,7 @@ class CallSession extends Emitter {
   constructor(options) {
     super();
     const { api, endpoint, call, chat } = options;
-    const { ice, now, schedule, connection } = options;
+    const { ice, schedule, connection } = options;
     this.api = api;
     this.endpoint = endpoint;
     this.call = call;
@@ -323,13 +327,11 @@ class CallSession extends Emitter {
     this.phase = 'idle';
     this.router = new SignalRouter();
     this.#ice = ice;
-    this.#now = typeof now === 'function' ? now : () => Date.now();
     this.#schedule = schedule ?? defaultSchedule;
     const create = () => new RtcConnection();
     this.#createConnection = connection ?? create;
     this.#relay = new PeerRelay(this, this.#links);
     this.#bind();
-    if (options.pagehide !== false) this.#listenPage();
   }
 
   begin() {
@@ -345,15 +347,21 @@ class CallSession extends Emitter {
     const given = input.token;
     if (typeof given === 'string' && given !== '') this.#token = given;
     const phase = this.phase;
+    const attempt = {};
+    this.#joinAttempt = attempt;
     this.#setPhase('joining');
     const payload = this.#joinPayload(input);
     try {
       const result = await this.api.call.join(payload);
+      if (this.#joinAttempt !== attempt) return null;
       return this.#joined(result);
     } catch (error) {
+      if (this.#joinAttempt !== attempt) return null;
       const kept = input.resume === true && RESUMABLE.includes(phase);
       this.#setPhase(kept ? phase : 'idle');
       throw error;
+    } finally {
+      if (this.#joinAttempt === attempt) this.#joinAttempt = null;
     }
   }
 
@@ -372,7 +380,12 @@ class CallSession extends Emitter {
     }
   }
 
+  close() {
+    this.#shutdown();
+  }
+
   async leave() {
+    this.#joinAttempt = null;
     this.#setPhase('leaving');
     this.#relay.close();
     this.#clearPlans();
@@ -381,6 +394,7 @@ class CallSession extends Emitter {
     try {
       await this.api.call.leave({ call, endpoint });
     } finally {
+      this.#unbind();
       this.#closeLinks();
       this.#setPhase('idle');
     }
@@ -397,6 +411,24 @@ class CallSession extends Emitter {
 
   relayFor(endpoint) {
     return this.#relay.route(endpoint);
+  }
+
+  linkState(endpoint) {
+    const link = this.#links.get(endpoint);
+    if (link?.connected || this.relayFor(endpoint)) return 'connected';
+    return this.#attempts.get(endpoint) ? 'reconnecting' : 'connecting';
+  }
+
+  iceState(endpoint) {
+    const pc = this.#links.get(endpoint)?.peerConnection;
+    if (!pc) return '';
+    const { iceServers, iceTransportPolicy } = pc.getConfiguration();
+    const turn = iceServers.some(({ urls }) =>
+      [urls].flat().some((url) => /^turns?:/i.test(url)),
+    );
+    const policy = iceTransportPolicy === 'relay' ? ' · relay only' : '';
+    const relay = turn ? 'TURN configured' : 'No TURN server';
+    return `ICE ${pc.iceConnectionState}\n${relay}${policy}`;
   }
 
   get forwarding() {
@@ -569,7 +601,18 @@ class CallSession extends Emitter {
     const resume = input.resume;
     const host = input.host;
     const started = input.started;
-    return { call, endpoint, nick, token, resume, chat, host, started };
+    const handoff = input.handoff;
+    return {
+      call,
+      endpoint,
+      nick,
+      token,
+      resume,
+      chat,
+      host,
+      started,
+      handoff,
+    };
   }
 
   #joined(result) {
@@ -590,18 +633,16 @@ class CallSession extends Emitter {
   #bind() {
     const call = this.api?.call;
     if (typeof call?.on !== 'function') return;
-    for (const name of EVENTS) call.on(name, onEvent(this, name));
+    for (const name of EVENTS) {
+      const listener = onEvent(this, name);
+      call.on(name, listener);
+      this.#bound.push(() => call.off?.(name, listener));
+    }
   }
 
-  #listenPage() {
-    if (typeof globalThis.addEventListener !== 'function') return;
-    this.#onPageHide = () => {
-      this.#relay.close();
-      const call = this.call;
-      const endpoint = this.endpoint;
-      this.api.call.leave({ call, endpoint });
-    };
-    globalThis.addEventListener('pagehide', this.#onPageHide, true);
+  #unbind() {
+    for (const release of this.#bound.splice(0)) release();
+    this.emit('close');
   }
 
   #onState(state) {
@@ -613,8 +654,13 @@ class CallSession extends Emitter {
     const from = data.from;
     if (this.#blocked.has(from)) return;
     const link = this.#links.get(from);
-    const stale = link?.role === 'answerer' && link.connected;
-    if (!stale || !isOffer(data.message)) return void this.router.deliver(data);
+    if (link?.role !== 'answerer' || !isOffer(data.message)) {
+      return void this.router.deliver(data);
+    }
+    const current = link.generation === data.message.generation;
+    if (current || (!link.generation && !link.connected)) {
+      return void this.router.deliver(data);
+    }
     this.#drop(from);
     this.router.deliver(data);
     this.#reopen(from, 'answerer');
@@ -664,7 +710,12 @@ class CallSession extends Emitter {
       link.policy.refresh();
     }
     this.#dropMissing(state.participants);
+    guard(() => this.emit('roster', state), this);
     const local = participantOf(state.participants, this.endpoint);
+    if (this.phase === 'prejoin') {
+      if (local && !this.#heartbeat) this.#armHeartbeat();
+      return;
+    }
     if (local) {
       guard(() => this.#openMissing(state, local), this);
       this.#setPhase('joined');
@@ -697,7 +748,7 @@ class CallSession extends Emitter {
     const link = new CallLink({ connection });
     link.policy.participants = this.#state?.participants?.length ?? 2;
     link.policy.localAudioOnly = this.#audioOnly.has(endpoint);
-    const signaling = this.#signaling(endpoint);
+    const signaling = this.#signaling(endpoint, link);
     this.#links.set(endpoint, link);
     link.on('close', () => this.#onLinkClose(endpoint, link));
     link.on('connect', () => this.#onLinkConnect(endpoint, link));
@@ -738,7 +789,7 @@ class CallSession extends Emitter {
     this.#applyTracks(link);
   }
 
-  #signaling(endpoint) {
+  #signaling(endpoint, link) {
     const call = this.call;
     const local = this.endpoint;
     const api = this.api;
@@ -747,7 +798,10 @@ class CallSession extends Emitter {
       send: (message) =>
         api.call.signal({ call, from: local, to: endpoint, message }),
       subscribe: (listener) =>
-        router.subscribe(call, local, endpoint, listener),
+        router.subscribe(call, local, endpoint, (message) => {
+          link.generation ??= message?.generation;
+          listener(message);
+        }),
     };
   }
 
@@ -806,6 +860,7 @@ class CallSession extends Emitter {
     const attempt = this.#attempts.get(endpoint) ?? 0;
     this.#attempts.set(endpoint, attempt + 1);
     this.#relay.failed(endpoint, attempt + 1);
+    if (!attempt) this.emit('link', endpoint);
     if (role === 'answerer' && !blocked) {
       this.#reopen(endpoint, role);
       return;
@@ -816,9 +871,9 @@ class CallSession extends Emitter {
 
   #onLinkConnect(endpoint, link) {
     if (link.retired || this.#links.get(endpoint) !== link) return;
-    link.connectedAt = this.#now();
     this.#attempts.set(endpoint, 0);
     this.#relay.connected(endpoint);
+    this.emit('link', endpoint);
     for (const slot of ['camera', 'screen']) {
       const hint = this.#viewHints.get(`${endpoint}\n${slot}`);
       if (hint) this.#sendHint(endpoint, hint);
@@ -882,6 +937,8 @@ class CallSession extends Emitter {
   }
 
   #shutdown() {
+    this.#unbind();
+    this.#joinAttempt = null;
     this.#clearPlans();
     this.#relay.close();
     this.#closeLinks();
@@ -894,11 +951,12 @@ class CallSession extends Emitter {
     const run = () => {
       if (this.#heartbeat?.run !== run) return;
       this.#heartbeat = null;
-      if (this.phase !== 'joined') return;
+      const phase = this.phase;
+      if (phase !== 'joined' && phase !== 'prejoin') return;
       const call = this.call;
       const endpoint = this.endpoint;
       guard(() => this.api.call.ping({ call, endpoint }), this);
-      if (RESUMABLE.includes(this.phase)) this.#armHeartbeat();
+      if (this.phase === phase) this.#armHeartbeat();
     };
     const timer = relax(this.#schedule(run, HEARTBEAT_MS));
     this.#heartbeat = { run, timer };

@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { markdownLinks, parseMarkdown } from './markdown.js';
 import { MAX_MENTION_TARGETS, readMentionTargets } from './chat.js';
 import { openCollection } from './collection-dialog.js';
@@ -5,14 +6,15 @@ import { button, element } from './view.js';
 
 const PEER = /^[a-z0-9-]{1,64}$/i;
 const MENTION = /^\/\?mention=([a-z0-9-]{1,64})$/i;
-const REQUESTS = 'contactRequest';
 
 const isContactPeer = (peer) => typeof peer === 'string' && PEER.test(peer);
-const TAG = /(?<![\p{L}\p{M}\p{N}_#-])#[\p{L}\p{M}\p{N}_-]+/gu;
+const TAG = /(?<![\p{L}\p{M}\p{N}_@#-])[@#][\p{L}\p{M}\p{N}_-]+/gu;
 
 const mentionTag = (nick) => {
-  const slug = nick.trim().replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_');
-  return `#${slug || 'contact'}`;
+  const slug = userName(nick)
+    .slice(1)
+    .replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_');
+  return `@${slug || 'contact'}`;
 };
 
 const visitText = (nodes, map) =>
@@ -31,7 +33,6 @@ const mentionTags = (text) =>
   new Set(Array.from(text.matchAll(TAG), ([tag]) => tag.toLowerCase()));
 
 const resolveMentions = (text, contacts, selected = new Map()) => {
-  if (!text.includes('#')) return '[]';
   const peers = new Map();
   for (const { peer, nick } of contacts) {
     if (!isContactPeer(peer)) continue;
@@ -110,32 +111,17 @@ const contactLink = () => {
   return isContactPeer(peer) ? peer : '';
 };
 
-const requestKey = (peer) => `request-${peer}`;
-
-const requestOf = (replica, chat, peer) => {
-  const record = replica.get(requestKey(peer));
-  return record?.chat === chat && record.author === peer ? record.state : '';
-};
-
-const setRequest = (replica, chat, author, state, nick) =>
-  replica.assign(REQUESTS, requestKey(author), { chat, author, state, nick });
-
-const requestState = (replica, chat, me, peer) => {
-  const mine = requestOf(replica, chat, me);
-  const theirs = requestOf(replica, chat, peer);
-  if (mine === 'accepted' || theirs === 'accepted') return '';
-  if (mine === 'declined' || theirs === 'declined') return 'declined';
-  if (theirs === 'requested') return 'incoming';
-  return mine === 'requested' ? 'outgoing' : '';
-};
-
 const chooseMention = (contacts, insert) => {
   openCollection('Mention someone', (body, close) => {
     const select = element('select');
     select.setAttribute('aria-label', 'Contact');
     for (const { peer, nick } of contacts) {
       if (!isContactPeer(peer)) continue;
-      const option = element('option', '', `${nick} · ${peer.slice(0, 8)}`);
+      const option = element(
+        'option',
+        '',
+        `${userName(nick)} · ${peer.slice(0, 8)}`,
+      );
       option.value = peer;
       select.append(option);
     }
@@ -161,6 +147,4 @@ export {
   mentionTags,
   resolveMentions,
   chooseMention,
-  setRequest,
-  requestState,
 };

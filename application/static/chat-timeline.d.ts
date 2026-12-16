@@ -62,6 +62,7 @@ interface TimelineRenderers {
   ): { previous: unknown[]; tasks: Map<string, unknown> };
   paintReading(id: string, control: HTMLButtonElement): void;
   loadFile(file: Attachment, signal?: AbortSignal): Promise<Blob | undefined>;
+  saveVideo(id: string): void;
   transcriptOf(
     file: Attachment,
     load: LoadAttachment,
@@ -70,7 +71,8 @@ interface TimelineRenderers {
     file: Attachment,
     load: LoadAttachment,
     actions: {
-      save?: HTMLButtonElement;
+      save?: () => void;
+      menu?: HTMLButtonElement | null;
       transcript: TranscriptControls | null;
     },
   ): HTMLElement;
@@ -92,6 +94,7 @@ interface ChatTimeline extends HTMLElement {
   openEditor(row: HTMLElement, value: string, limit: number): boolean;
   placeEditor(row: HTMLElement | null): boolean;
   closeEditor(): void;
+  set editNote(lines: string[]);
   focusEditor(): void;
   item(id: string): HTMLElement | null;
   kind(node: HTMLElement): '' | 'message' | 'post' | 'article';
@@ -106,7 +109,6 @@ interface ChatTimeline extends HTMLElement {
   paintPicked(ids: Set<string> | null): void;
   readControl(id: string): HTMLButtonElement | null;
   images(checksum: string): HTMLElement[];
-  showsImage(checksum: string): boolean;
   showPreview(checksum: string, url: string): void;
   markWaiting(checksum: string): void;
   watchImages(node: HTMLElement, observer: IntersectionObserver): void;

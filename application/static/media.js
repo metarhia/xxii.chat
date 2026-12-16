@@ -3,6 +3,8 @@ import { createMirror, pathOf, capabilitiesOf } from './mirror.js';
 import { Emitter } from './metautil.js';
 import { createClock } from './clock.js';
 import { readJson, writeJson } from './view.js';
+import { captureLocalPreferences } from './preferences.js';
+import { MEDIA_SLOTS } from './relay-logic.js';
 
 const CAMERA = {
   width: { ideal: 1280 },
@@ -306,6 +308,19 @@ const selectSpeaker = (state, levels, now) => {
   };
 };
 
+const DEGRADATION = {
+  camera: 'balanced',
+  screen: 'maintain-resolution',
+};
+
+const isApplied = (params, encoding, degradation) => {
+  if (degradation && params.degradationPreference !== degradation) return false;
+  const names = Object.keys(encoding);
+  return params.encodings.every((item) =>
+    names.every((name) => item[name] === encoding[name]),
+  );
+};
+
 class LinkMediaPolicy {
   constructor(link) {
     this.link = link;
@@ -383,7 +398,7 @@ class LinkMediaPolicy {
     if (this.closed || !this.link.connected) return;
     const receiver = this.link.receiver('camera');
     if (receiver?.track) receiver.track.enabled = !this.audioOnly;
-    for (const slot of ['mic', 'camera', 'screen', 'screenAudio']) {
+    for (const slot of MEDIA_SLOTS) {
       const sender = this.link.sender(slot);
       if (!sender) continue;
       const canSet = typeof sender.setParameters === 'function';
@@ -395,14 +410,13 @@ class LinkMediaPolicy {
       const params = sender.getParameters();
       if (!params.encodings?.length) continue;
       const encoding = this.options(slot, sender);
+      const degradation = DEGRADATION[slot];
+      if (isApplied(params, encoding, degradation)) continue;
       params.encodings = params.encodings.map((item) => ({
         ...item,
         ...encoding,
       }));
-      if (slot === 'camera') params.degradationPreference = 'balanced';
-      if (slot === 'screen') {
-        params.degradationPreference = 'maintain-resolution';
-      }
+      if (degradation) params.degradationPreference = degradation;
       try {
         await sender.setParameters(params);
       } catch {
@@ -427,8 +441,7 @@ class LinkMediaPolicy {
       const reports = await pc.getStats();
       if (this.closed) return;
       const lanes = new Map();
-      const slots = ['mic', 'camera', 'screen', 'screenAudio'];
-      for (const slot of slots.concat(['relayAudio', 'relayVideo'])) {
+      for (const slot of MEDIA_SLOTS.concat(['relayAudio', 'relayVideo'])) {
         const sent = this.link.sender(slot)?.track;
         const received = this.link.receiver(slot)?.track;
         if (sent) lanes.set(sent.id, slot);
@@ -438,7 +451,7 @@ class LinkMediaPolicy {
       this.previousStats = stats;
       this.link.emit('stats', stats);
       let required = 0;
-      for (const slot of ['mic', 'camera', 'screen', 'screenAudio']) {
+      for (const slot of MEDIA_SLOTS) {
         const sender = this.link.sender(slot);
         if (!sender?.track) continue;
         const policy = this.options(slot, sender);
@@ -539,6 +552,7 @@ class MediaCapture {
   #frame = 0;
   #listening = false;
   #refreshing = false;
+  #previewGen = 0;
   #cameraGen = 0;
   #micGen = 0;
   #tick = null;
@@ -551,7 +565,7 @@ class MediaCapture {
   #mirrorGen = 0;
   #clock = null;
 
-  constructor(storage = globalThis.localStorage) {
+  constructor(storage = captureLocalPreferences().storage) {
     this.storage = storage;
     this.facing = isMobile() ? 'user' : '';
     this.cameraPaused = false;
@@ -591,17 +605,26 @@ class MediaCapture {
     };
   }
 
+  get windowShare() {
+    return this.screenTrack?.getSettings?.().displaySurface === 'window';
+  }
+
   get note() {
     return this.message || this.notice;
   }
 
   async openPreview() {
+    const generation = ++this.#previewGen;
     try {
       await this.start();
+      if (generation !== this.#previewGen) return;
       if (this.micOn) await this.openMic();
+      if (generation !== this.#previewGen) return;
       if (this.cameraOn) await this.openCamera();
+      if (generation !== this.#previewGen) return;
       await this.refresh();
     } catch (error) {
+      if (generation !== this.#previewGen) return;
       this.message = messageOf(error);
       this.#notify();
     }
@@ -625,6 +648,7 @@ class MediaCapture {
     this.#clearMute();
     this.onChange = null;
     this.onLevel = null;
+    this.#previewGen += 1;
     this.#cameraGen += 1;
     this.#micGen += 1;
     this.stopScreen();

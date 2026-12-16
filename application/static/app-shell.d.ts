@@ -6,6 +6,7 @@ interface AppShell extends HTMLElement {
   readonly settings: ShellTag<'xxii-settings'>;
   readonly recordings: ShellTag<'xxii-recordings-screen'>;
   readonly collections: ShellTag<'xxii-collections-screen'>;
+  readonly dashboard: ShellTag<'xxii-dashboard'>;
   readonly panel: ShellTag<'xxii-chat-panel'>;
   readonly chat: HTMLElement;
   readonly header: ShellTag<'xxii-chat-header'>;

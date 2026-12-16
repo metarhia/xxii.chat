@@ -6,6 +6,8 @@ const CALL_MARKUP = `
     aria-label="back">‹</button>
   <span class="chat-title"></span>
   <span class="call-duration" aria-hidden="true"></span>
+  <button type="button" class="link-btn hidden" data-action="copy-link"
+    aria-label="Copy call link">Copy link</button>
   <button type="button" class="call-recording hidden"
     data-action="record-panel" title="Recording options"></button>
   <span class="call-live hidden"></span>
@@ -30,6 +32,7 @@ const register = () => {
   class CallView extends globalThis.HTMLElement {
     #title = null;
     #duration = null;
+    #copy = null;
     #recording = null;
     #live = null;
     #backstage = null;
@@ -43,8 +46,12 @@ const register = () => {
       this.#mount();
     }
 
-    prepare(title, sharing, bar) {
-      this.#mount(title, sharing, bar);
+    prepare(title, sharing, bar, mode = 'call') {
+      this.#mount(title, sharing, bar, mode);
+    }
+
+    get preview() {
+      return this.querySelector('.record-preview');
     }
 
     set title(text) {
@@ -54,6 +61,10 @@ const register = () => {
     setDuration(text) {
       if (!this.isConnected || !this.#duration) return;
       this.#duration.textContent = text;
+    }
+
+    setInvite(shown) {
+      this.#copy.classList.toggle('hidden', !shown);
     }
 
     setNote(text) {
@@ -150,11 +161,11 @@ const register = () => {
       this.#grid.place(result, pin);
     }
 
-    box() {
+    box(inset = 8) {
       const grid = this.#grid;
       return {
-        width: Math.max(0, grid.clientWidth - 16),
-        height: Math.max(0, grid.clientHeight - 16),
+        width: Math.max(0, grid.clientWidth - inset * 2),
+        height: Math.max(0, grid.clientHeight - inset * 2),
       };
     }
 
@@ -190,7 +201,7 @@ const register = () => {
       }
     }
 
-    #mount(title = '', sharing = null, bar = null) {
+    #mount(title = '', sharing = null, bar = null, mode = 'call') {
       if (this.#title) return;
       const doc = this.ownerDocument;
       const template = doc.createElement('template');
@@ -199,11 +210,17 @@ const register = () => {
       const topbar = fragment.querySelector('.call-topbar');
       if (sharing) topbar.append(sharing);
       const grid = createCallGrid();
+      if (mode === 'capture') {
+        const preview = doc.createElement('div');
+        preview.className = 'record-preview';
+        grid.append(preview);
+      }
       fragment.append(grid);
       if (bar) fragment.append(bar);
       this.#title = fragment.querySelector('.chat-title');
       this.#title.textContent = title;
       this.#duration = fragment.querySelector('.call-duration');
+      this.#copy = topbar.querySelector('[data-action="copy-link"]');
       this.#recording = fragment.querySelector('.call-recording');
       this.#live = fragment.querySelector('.call-live');
       this.#backstage = fragment.querySelector('.call-backstage');
@@ -219,11 +236,12 @@ const register = () => {
   registry.define(TAG, CallView);
 };
 
-const createCallScreen = (title, sharing, bar) => {
+const createCallScreen = (title, sharing, bar, mode = 'call') => {
   register();
   const view = document.createElement(TAG);
-  view.id = 'call-view';
-  view.prepare(title, sharing, bar);
+  if (mode === 'call') view.id = 'call-view';
+  view.dataset.mode = mode;
+  view.prepare(title, sharing, bar, mode);
   return view;
 };
 

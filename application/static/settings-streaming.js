@@ -1,5 +1,5 @@
 import { generateUUID } from './metautil.js';
-import { STORAGE_KEY, DESTINATIONS_EVENT } from './whip.js';
+import { STORAGE_KEY, DESTINATIONS_EVENT, LIMIT_TEXT } from './whip.js';
 import { MAX_ENABLED, DEFAULT_BITRATE } from './whip.js';
 import { problemOf, destinationOf } from './whip.js';
 import {
@@ -10,8 +10,8 @@ import {
 import { createDestinationRow, createEditor } from './stream-panel.js';
 import { fillEditor, readEditor } from './stream-panel.js';
 import { element as create } from './view.js';
+import { PREFERENCES_RESET } from './preferences.js';
 
-const LIMIT_TEXT = `At most ${MAX_ENABLED} destinations can go live at once`;
 const EMPTY_TEXT = 'No destinations yet';
 
 const template = document.createElement('template');
@@ -61,6 +61,7 @@ class StreamingPage extends globalThis.HTMLElement {
     this.addEventListener('change', this.#change);
     window.addEventListener(DESTINATIONS_EVENT, this.#reload);
     window.addEventListener('storage', this.#onStorage);
+    window.addEventListener(PREFERENCES_RESET, this.#reset);
     this.#reload();
   }
 
@@ -69,6 +70,7 @@ class StreamingPage extends globalThis.HTMLElement {
     this.removeEventListener('change', this.#change);
     window.removeEventListener(DESTINATIONS_EVENT, this.#reload);
     window.removeEventListener('storage', this.#onStorage);
+    window.removeEventListener(PREFERENCES_RESET, this.#reset);
   }
 
   #mount() {
@@ -117,6 +119,15 @@ class StreamingPage extends globalThis.HTMLElement {
 
   #onStorage = ({ key }) => {
     if (key === null || key === STORAGE_KEY) this.#reload();
+  };
+
+  #reset = () => {
+    this.#draft = null;
+    this.#notice = '';
+    this.#token.value = '';
+    this.#showToken(false);
+    this.#reload();
+    this.#paint();
   };
 
   #reload = () => {

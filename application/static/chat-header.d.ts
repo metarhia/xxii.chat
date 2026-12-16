@@ -5,6 +5,8 @@ interface ChatHeaderView {
   article: boolean;
   editable: boolean;
   replies: number;
+  pinned: boolean;
+  sync: boolean;
   call: { count: number | null; hidden: boolean };
 }
 
@@ -16,10 +18,6 @@ interface CaptureButtonView {
 }
 
 type ChatHeaderAction =
-  | {
-      action: 'menu';
-      value: HTMLButtonElement;
-    }
   | {
       action: 'save-topic' | 'filter';
       value: string;
@@ -34,7 +32,11 @@ type ChatHeaderAction =
         | 'search'
         | 'pins'
         | 'members'
+        | 'pin-chat'
+        | 'shared-media'
+        | 'sync-settings'
         | 'edit-topic'
+        | 'close-topic'
         | 'close-search';
       value?: HTMLElement;
     };
@@ -44,6 +46,7 @@ interface ChatHeader extends HTMLElement {
   readonly searchFocused: boolean;
   readonly editingTopic: boolean;
   set topic(value: string | null);
+  set topicNote(lines: string[]);
   set panel(value: string);
   focusSearch(): void;
   paint(view: ChatHeaderView): void;

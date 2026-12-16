@@ -1,4 +1,7 @@
 const NOTICE_MS = 60000;
+const LOCKED_TITLE = 'XXII Chat';
+const LOCKED_BODY = 'Unlock to see new activity';
+const LOCKED_TAG = 'xxii:locked';
 
 let requested = false;
 const shown = new Map();
@@ -14,7 +17,7 @@ const requestCallNotifications = () => {
     const pending = Notify.requestPermission();
     pending?.catch(() => undefined);
   } catch {
-    return;
+    return undefined;
   }
 };
 
@@ -40,10 +43,21 @@ const notificationClient = (worker) => {
   });
 };
 
-const showRingNotification = async (scope, event) => {
+const showLockedNotification = async (scope) => {
+  const registration = scope.registration;
+  if (typeof registration.showNotification !== 'function') return;
+  const options = { body: LOCKED_BODY, tag: LOCKED_TAG, data: {} };
+  await registration.showNotification(LOCKED_TITLE, options);
+};
+
+const showRingNotification = async (scope, event, isLocked) => {
   const { title, tag } = event.data;
   if (typeof title !== 'string' || title === '') return;
   if (typeof tag !== 'string' || tag === '') return;
+  if (await isLocked()) {
+    await showLockedNotification(scope);
+    return;
+  }
   const clientId = event.source?.id ?? '';
   const data = { clientId };
   const registration = scope.registration;
@@ -74,7 +88,7 @@ const claimMessage = (message, now) => {
   return true;
 };
 
-const showMessageNotification = async (scope, event) => {
+const showMessageNotification = async (scope, event, isLocked) => {
   const { title, body, tag, chat, message } = event.data;
   const fields = [title, body, tag, chat, message];
   if (!fields.every(isText)) return;
@@ -83,6 +97,10 @@ const showMessageNotification = async (scope, event) => {
   if (!isGranted || typeof registration.showNotification !== 'function') return;
   if (!claimMessage(message, Date.now())) return;
   try {
+    if (await isLocked()) {
+      await showLockedNotification(scope);
+      return;
+    }
     if (await hasVisibleWindow(scope)) return void shown.delete(message);
     const clientId = event.source?.id ?? '';
     const data = { chat, message, clientId };
@@ -92,14 +110,16 @@ const showMessageNotification = async (scope, event) => {
   }
 };
 
-const onNotificationMessage = (scope, event) => {
+const unlocked = async () => false;
+
+const onNotificationMessage = (scope, event, isLocked = unlocked) => {
   const type = event.data?.type;
   if (type === 'xxii:client') {
     event.ports?.[0]?.postMessage(event.source?.id ?? '');
   } else if (type === 'xxii:ring') {
-    event.waitUntil(showRingNotification(scope, event));
+    event.waitUntil(showRingNotification(scope, event, isLocked));
   } else if (type === 'xxii:notify') {
-    event.waitUntil(showMessageNotification(scope, event));
+    event.waitUntil(showMessageNotification(scope, event, isLocked));
   }
 };
 

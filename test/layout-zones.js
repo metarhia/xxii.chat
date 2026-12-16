@@ -6,13 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const {
-  ORIGIN,
-  launch,
-  startCallServer,
-  CALL_FLAGS,
-  READY_SW: READY,
-} = harness;
+const { launch, startCallServer, CALL_FLAGS } = harness;
 
 const DESKTOP = { width: 1280, height: 800, mobile: false };
 const PHONE = { width: 390, height: 844, mobile: true };
@@ -60,11 +54,23 @@ const HELPERS = `
       index > 0 && box.left < boxes[index - 1].right - 1);
     return { count: leaves.length, overlap };
   };
+  const clippedOf = (element) => {
+    const box = rectOf(element);
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      if (getComputedStyle(node).overflow === 'visible') continue;
+      const clip = rectOf(node);
+      box.left = Math.max(box.left, clip.left);
+      box.right = Math.min(box.right, clip.right);
+      box.top = Math.max(box.top, clip.top);
+      box.bottom = Math.min(box.bottom, clip.bottom);
+    }
+    return box;
+  };
   const overlaps = () => {
     const found = [];
     const barBoxes = bars().map((bar) => [bar, rectOf(bar)]);
     for (const panel of all(PANELS)) {
-      const box = rectOf(panel);
+      const box = clippedOf(panel);
       for (const [bar, other] of barBoxes) {
         if (panel.contains(bar) || bar.contains(panel)) continue;
         const width = Math.min(box.right, other.right) -
@@ -112,49 +118,38 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   const browser = await launch(t, CALL_FLAGS);
 
   const open = async (viewport) => {
-    const { browserContextId } = await browser.request(
-      'Target.createBrowserContext',
-    );
-    t.after(() =>
-      browser
-        .request('Target.disposeBrowserContext', { browserContextId })
-        .catch(() => undefined),
-    );
-    const created = await browser.request('Target.createTarget', {
-      url: 'about:blank',
-      browserContextId,
-    });
-    const attach = { targetId: created.targetId, flatten: true };
-    const { sessionId } = await browser.request(
-      'Target.attachToTarget',
-      attach,
-    );
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
-    await browser.request('Page.bringToFront', {}, sessionId);
-    await browser.request(
-      'Emulation.setDeviceMetricsOverride',
-      { ...viewport, deviceScaleFactor: 1 },
-      sessionId,
-    );
-    await browser.request(
-      'Emulation.setTouchEmulationEnabled',
-      { enabled: viewport.mobile },
-      sessionId,
-    );
-    const source = `localStorage.setItem('xxii:nick', 'alex');`;
-    await browser.request(
-      'Page.addScriptToEvaluateOnNewDocument',
-      { source },
-      sessionId,
-    );
-    await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-    await harness.wait(browser, sessionId, READY, 30000);
-    return sessionId;
+    const context = await harness.newContext(t, browser);
+    return harness.openSized(browser, context, viewport, 'alex');
   };
 
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body, ms) => harness.wait(browser, session, body, ms);
+  const join = async (session) => {
+    await wait(
+      session,
+      `return Boolean(document.querySelector(
+      '#prejoin [data-action=join]:enabled'));`,
+    );
+    await run(
+      session,
+      `for (const device of ['camera', 'mic']) {
+      const button = document.querySelector(
+        '#prejoin [data-action=' + device + ']');
+      if (button?.ariaPressed === 'true') button.click();
+    }`,
+    );
+    await wait(
+      session,
+      `const pane = document.querySelector('#prejoin');
+      return ['camera', 'mic'].every((device) => pane.querySelector(
+        '[data-action=' + device + ']').ariaPressed === 'false');`,
+    );
+    await run(
+      session,
+      `document.querySelector('#prejoin [data-action=join]')
+      .click();`,
+    );
+  };
   const measure = (session) =>
     run(
       session,
@@ -175,7 +170,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       return true;`,
     );
   const backgrounds = (state) => state.bars.map((bar) => bar.background);
-  const installed = (session, isOn) =>
+  const displayMode = (session, mode) =>
     run(
       session,
       `const own = (sheet) => sheet.href?.startsWith(location.origin);
@@ -185,15 +180,13 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         .find((item) => item.media?.mediaText.includes('display-mode'));
       const { media } = window.installedRule;
       window.installedQuery ??= media.mediaText;
-      media.mediaText = ${isOn}
-        ? 'all and (min-width: 901px)' : window.installedQuery;
-      return window.installedQuery;`,
+      media.mediaText = window.installedQuery.replaceAll(
+        'display-mode: ${mode}', 'display-mode: browser');`,
     );
   const brandShown = (session) =>
     run(
       session,
-      `await new Promise((r) => setTimeout(r, 100));
-      return getComputedStyle(
+      `return getComputedStyle(
         document.querySelector('.sidebar > .brand')).display !== 'none';`,
     );
 
@@ -242,7 +235,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         lines: nick.bottom <= state.top + 1,
         avatarSpans: avatar.top <= nick.bottom && avatar.bottom >= state.top,
         inside: nick.top >= bar.top && state.bottom <= bar.bottom,
-        buttons: ['#recordings-btn', '#settings-btn'].every((id) =>
+        buttons: ['#settings-btn'].every((id) =>
           Math.abs(mid(rect(id)) - mid(nick)) <= 2 &&
           rect(id).left > nick.right - 1),
         text: document.getElementById('profile-state').textContent,
@@ -291,24 +284,30 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       first,
       `app.profileRow.countPeers(4);
       const online = document.getElementById('profile-state').textContent;
-      const dot = document.getElementById('profile-dot').dataset.status;
+      const marker = document.getElementById('profile-dot');
+      const dot = marker.dataset.status;
+      const glyph = marker.textContent;
+      const connected = getComputedStyle(marker).color;
+      marker.dataset.status = 'offline';
+      const disconnected = getComputedStyle(marker).color;
+      marker.dataset.status = dot;
       app.updateInterface();
       app.renderContacts();
-      return { online, dot, now: document.getElementById('profile-state')
-        .textContent };`,
+      return { online, dot, glyph, connected, disconnected,
+        now: document.getElementById('profile-state').textContent };`,
     );
     assert.match(paint.online, / · 4 peers$/);
     assert.equal(paint.dot, 'online');
+    assert.equal(paint.glyph, '⏺');
+    assert.notEqual(paint.connected, paint.disconnected);
     assert.notEqual(paint.now, paint.online);
   });
 
   await t.test(
-    'the installed desktop app hides the sidebar brand',
+    'the installed desktop window shows its sidebar brand in fullscreen',
     async () => {
       assert.equal(await brandShown(first), true);
-      const query = await installed(first, true);
-      assert.match(query, /\(display-mode: standalone\) and \(min-width/);
-      assert.match(query, /\(display-mode: window-controls-overlay\)/);
+      await displayMode(first, 'standalone');
       assert.equal(await brandShown(first), false);
       const top = await run(
         first,
@@ -316,7 +315,32 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         .getBoundingClientRect().top < 40;`,
       );
       assert.equal(top, true);
-      await installed(first, false);
+      await run(first, 'app.openSettings("profile");');
+      assert.equal(await brandShown(first), false);
+      await browser.request(
+        'Emulation.setDeviceMetricsOverride',
+        { ...DESKTOP, width: 760, deviceScaleFactor: 1 },
+        first,
+      );
+      assert.equal(await brandShown(first), false);
+      await displayMode(first, 'window-controls-overlay');
+      assert.equal(await brandShown(first), false);
+      await displayMode(first, 'standalone');
+      await harness.gesture(
+        browser,
+        first,
+        'await document.documentElement.requestFullscreen();',
+      );
+      assert.equal(await brandShown(first), true);
+      await run(first, 'await document.exitFullscreen();');
+      assert.equal(await brandShown(first), false);
+      await browser.request(
+        'Emulation.setDeviceMetricsOverride',
+        { ...DESKTOP, deviceScaleFactor: 1 },
+        first,
+      );
+      await run(first, 'app.closeSettings();');
+      await displayMode(first, 'browser');
       assert.equal(await brandShown(first), true);
     },
   );
@@ -458,6 +482,10 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     assert.equal(state.zones.count, 3);
     assert.equal(
       state.bars.some((bar) => bar.name.startsWith('panel-bar')),
+      false,
+    );
+    assert.equal(
+      state.bars.some((bar) => bar.name.startsWith('call-controls')),
       true,
     );
     await click(first, '#panel-close-btn');
@@ -533,7 +561,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   });
 
   await t.test('call: every right tab keeps the bars aligned', async () => {
-    await click(first, '#prejoin [data-action=join]');
+    await join(first);
     await wait(first, `return app.callStage?.mode === 'call';`);
     const tabs = ['chat', 'people', 'record', 'studio'];
     for (const tab of tabs) {
@@ -698,7 +726,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       return true;`,
     );
     await wait(phone, `return app.callStage?.mode === 'prejoin';`);
-    await click(phone, '#prejoin [data-action=join]');
+    await join(phone);
     await wait(phone, `return app.callStage?.mode === 'call';`);
     await delay(300);
     await run(phone, `app.callStage.selectTab('people'); return true;`);
@@ -727,9 +755,9 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     const chat = await measure(phone);
     const composer2 = chat.bars.find((bar) => bar.name.startsWith('composer'));
     near(composer2.height, chat.barHeight, 'sheet composer');
-    await installed(phone, true);
+    await displayMode(phone, 'standalone');
     assert.equal(await brandShown(phone), true);
-    await installed(phone, false);
+    await displayMode(phone, 'browser');
   });
 
   assert.deepEqual(browser.errors, []);

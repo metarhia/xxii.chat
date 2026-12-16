@@ -1,3 +1,5 @@
+import { userName } from './names.js';
+
 const idOf = (endpoint, slot) => `${endpoint}/${slot}`;
 
 const isLive = (track) => Boolean(track) && track.readyState === 'live';
@@ -39,25 +41,24 @@ const remoteTracks = (state, person) => {
   };
 };
 
-const nickOf = (person, local, own) => {
-  if (local) return own || person.nick || 'you';
-  return person.nick || 'guest';
-};
-
 const memberOf = (state, person) => {
   const { endpoint, media, speech } = state;
   const local = person.endpoint === endpoint;
+  const nick = (local && state.nick) || person.nick;
+  const fallback = local ? 'you' : 'guest';
   const tracks = local ? localTracks(media) : remoteTracks(state, person);
   const heard = speech?.get(person.endpoint);
   return {
     endpoint: person.endpoint,
-    nick: nickOf(person, local, state.nick),
+    nick: nick || fallback,
+    label: userName(nick) || fallback,
     local,
     optOut: person.optOut === true,
     live: person.live === true,
     stage: person.stage !== false,
     camera: tracks.camera,
     screen: tracks.screen,
+    windowShare: (local ? media : person)?.windowShare === true,
     mic: tracks.mic,
     screenAudio: tracks.screenAudio,
     level: heard?.level ?? 0,

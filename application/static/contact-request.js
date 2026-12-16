@@ -5,10 +5,15 @@ const STATES = {
   outgoing: 'Waiting for this contact to accept your request.',
   declined: 'The contact request was declined.',
   blocked: 'You blocked this contact.',
+  none: 'Send a contact request to start a conversation.',
+  changed:
+    'This contact changed identity. Verify them before trusting new messages.',
 };
 const ACTIONS = {
   incoming: ['Accept', 'Decline', 'Block'],
   blocked: ['Unblock'],
+  none: ['Request'],
+  changed: ['Verify'],
 };
 
 class ContactRequest extends globalThis.HTMLElement {

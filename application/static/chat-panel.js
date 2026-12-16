@@ -1,7 +1,11 @@
+import { userName } from './names.js';
 import { plainOf } from './markdown.js';
 import { showPhoto } from './avatar.js';
 import { timeOf } from './view.js';
+import { protectionBoard } from './protection-board.js';
 import './capture-panel.js';
+
+const noteOf = (peer, state) => protectionBoard.annotate(state, peer);
 
 const rows = document.createElement('template');
 rows.innerHTML = `
@@ -12,8 +16,8 @@ rows.innerHTML = `
   </div>
   <li class="member">
     <span class="member-photo" aria-hidden="true" hidden></span>
-    <span class="dot"></span>
-    <span class="name"></span>
+    <span class="name"><span class="dot"></span><span
+      class="handle-text"></span></span>
     <span class="state"></span>
   </li>
 `;
@@ -59,14 +63,31 @@ class ChatPanel extends globalThis.HTMLElement {
       this.#members = this.querySelector('#member-list');
     }
     this.addEventListener('click', this.#click);
+    protectionBoard.on('update', this.#linkChanged);
   }
 
   disconnectedCallback() {
     this.removeEventListener('click', this.#click);
+    protectionBoard.off('update', this.#linkChanged);
   }
+
+  #linkChanged = (name) => {
+    if (!name.startsWith('mesh:')) return;
+    for (const item of this.querySelectorAll('.member[data-note]')) {
+      const text = protectionBoard.annotate(
+        item.dataset.note,
+        item.dataset.peer,
+      );
+      item.querySelector('.state').textContent = text;
+    }
+  };
 
   set heading(text) {
     this.#heading.textContent = text;
+  }
+
+  set caption(isCaption) {
+    this.#heading.classList.toggle('caption', isCaption);
   }
 
   get capturePanel() {
@@ -82,7 +103,8 @@ class ChatPanel extends globalThis.HTMLElement {
       const item = rows.content.firstElementChild.cloneNode(true);
       const time = timeOf(message.timestamp);
       item.dataset.id = message.id;
-      item.querySelector('.who').textContent = `${message.nick} at ${time}:`;
+      item.querySelector('.who').textContent =
+        `${userName(message.nick)} at ${time}:`;
       const text = message.title ?? plainOf(message.content);
       item.querySelector('.text').textContent = text || '📎 files';
       return item;
@@ -102,9 +124,15 @@ class ChatPanel extends globalThis.HTMLElement {
       const photo = item.querySelector('.member-photo');
       photo.hidden = !showPhoto(photo, avatar);
       if (peer) item.dataset.peer = peer;
-      item.querySelector('.dot').dataset.status = status;
-      item.querySelector('.name').textContent = nick;
-      item.querySelector('.state').textContent = state;
+      const dot = item.querySelector('.dot');
+      const handle = userName(nick);
+      dot.dataset.status = status;
+      dot.textContent = handle.slice(0, 1);
+      item.querySelector('.handle-text').textContent = handle
+        ? handle.slice(1)
+        : 'you';
+      item.dataset.note = state;
+      item.querySelector('.state').textContent = noteOf(peer, state);
       return item;
     });
     this.#members.replaceChildren(...items);

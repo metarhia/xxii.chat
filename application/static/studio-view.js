@@ -1,3 +1,4 @@
+import { userName } from './names.js';
 import { createButton, paintSceneFields } from './record-panel.js';
 import { createSideBar, createSideBody } from './call-side.js';
 import { createDestinationControls } from './stream-panel.js';
@@ -7,6 +8,7 @@ import { createSceneRow, createAssetRow, paintValues } from './studio-panel.js';
 import { createTextControls, createBannerRow } from './studio-panel.js';
 import { createLowerThird, paintOptions, paintList } from './studio-panel.js';
 import { OVERLAYS } from './studio-layout.js';
+import { createSwitch } from './settings-rows.js';
 import { labeled } from './view.js';
 
 const TAG = 'xxii-studio-panel';
@@ -39,19 +41,14 @@ const createStageLists = (people, createRow) =>
     return section;
   });
 
-const createSwitch = (name, label) => {
-  const input = document.createElement('input');
-  input.type = 'checkbox';
-  input.dataset.studio = name;
-  input.setAttribute('role', 'switch');
-  return labeled(input, label);
-};
+const createField = (name, label) =>
+  labeled(createSwitch(name, 'studio'), label);
 
 const createRow = (person, isAdmin) => {
   const row = document.createElement('li');
   row.dataset.endpoint = person.endpoint;
   const name = document.createElement('span');
-  name.textContent = person.nick || person.endpoint;
+  name.textContent = userName(person.nick) || person.endpoint;
   row.append(name);
   if (isAdmin) {
     const { action, label } = stageMove(person);
@@ -116,7 +113,7 @@ const register = () => {
 
     connectedCallback() {
       if (this.#enabled) return;
-      const enabled = createSwitch('enabled', 'Enable Studio');
+      const enabled = createField('enabled', 'Enable Studio');
       const live = createButton('go-live', 'Go live');
       live.classList.add('stream-live');
       this.#live = live;
@@ -125,7 +122,7 @@ const register = () => {
       const preview = document.createElement('div');
       preview.className = 'studio-preview';
       this.#preview = preview;
-      const join = createSwitch('join-backstage', 'New people go backstage');
+      const join = createField('join-backstage', 'New people go backstage');
       this.#enabled = enabled.querySelector('input');
       this.#join = join.querySelector('input');
       this.#permission = document.createElement('p');

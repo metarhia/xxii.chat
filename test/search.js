@@ -6,14 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const {
-  ORIGIN,
-  launch,
-  startCallServer,
-  CALL_FLAGS,
-  READY_SW: READY,
-  JOIN,
-} = harness;
+const { launch, startCallServer, CALL_FLAGS, JOIN } = harness;
 
 const DESKTOP = { width: 1280, height: 800, mobile: false };
 const PHONE = { width: 390, height: 844, mobile: true };
@@ -31,45 +24,8 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
   const browser = await launch(t, CALL_FLAGS);
 
   const open = async (viewport) => {
-    const { browserContextId } = await browser.request(
-      'Target.createBrowserContext',
-    );
-    t.after(() =>
-      browser
-        .request('Target.disposeBrowserContext', { browserContextId })
-        .catch(() => undefined),
-    );
-    const created = await browser.request('Target.createTarget', {
-      url: 'about:blank',
-      browserContextId,
-    });
-    const attach = { targetId: created.targetId, flatten: true };
-    const { sessionId } = await browser.request(
-      'Target.attachToTarget',
-      attach,
-    );
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
-    await browser.request('Page.bringToFront', {}, sessionId);
-    await browser.request(
-      'Emulation.setDeviceMetricsOverride',
-      { ...viewport, deviceScaleFactor: 1 },
-      sessionId,
-    );
-    await browser.request(
-      'Emulation.setTouchEmulationEnabled',
-      { enabled: viewport.mobile },
-      sessionId,
-    );
-    const source = `localStorage.setItem('xxii:nick', 'alex');`;
-    await browser.request(
-      'Page.addScriptToEvaluateOnNewDocument',
-      { source },
-      sessionId,
-    );
-    await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-    await harness.wait(browser, sessionId, READY, 30000);
-    return sessionId;
+    const context = await harness.newContext(t, browser);
+    return harness.openSized(browser, context, viewport, 'alex');
   };
 
   const run = (session, body) => harness.run(browser, session, body);
@@ -236,6 +192,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       session,
       `if (app.settings.isOpen) app.closeSettings();
       if (app.recordingsView.isOpen) app.closeRecordings();
+      if (app.app.viewName === 'dashboard') app.closeDashboard();
       if (app.panel) app.closePanel();
       app.closeMenu();
       return true;`,

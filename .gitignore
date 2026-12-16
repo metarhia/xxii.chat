@@ -1,9 +1,10 @@
 node_modules
 /log/
-/docs/
+/.plan/
 /application/tasks
 /application/data
 /application/static/.release.json
+/application/static/.release-v*.json
 *.log
 *.done
 *.pem
