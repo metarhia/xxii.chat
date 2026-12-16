@@ -21,9 +21,12 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   owns the sockets
 - Server data is kept in `application/data`, set `XXII_DATA` to use another
   folder. The node opens its database under `globalstorage` in that directory.
-- Set `XXII_BIND_HOST` to bind the API and TURN sockets to a specific
-  interface. `XXII_API_TLS=1` enables direct TLS for the API, with names
-  supplied by `XXII_API_DOMAINS`.
+- `XXII_BIND_HOST` selects the API and STUN/TURN listening interface.
+  Behind an HTTP proxy, set `XXII_ICE_BIND_HOST` to the local IP that
+  receives STUN, TURN and relay traffic.
+  See [deployment](docs/operations/README.md).
+  `XXII_API_TLS=1` enables direct TLS for the API, with names supplied by
+  `XXII_API_DOMAINS`.
 - `XXII_STORAGE_CACHE` controls the size of the lazy record cache.
   The synchronization journal uses
   `XXII_STORAGE_RECENT_SEGMENTS`, `XXII_STORAGE_SEGMENT_BYTES` and

@@ -1,5 +1,5 @@
 const { XXII_BIND_HOST: host, XXII_API_TLS: secure } = process.env;
-const bind = host ? { host } : {};
+const bind = (address) => (address ? { host: address } : {});
 const tls =
   secure === '1'
     ? {
@@ -13,7 +13,7 @@ const tls =
 
 ({
   api: {
-    ...bind,
+    ...bind(host),
     owner: true,
     ports: [Number(process.env.XXII_PORT ?? 8000)],
     protocols: ['http/1.1'],
@@ -21,7 +21,7 @@ const tls =
     ...tls,
   },
   rtc: {
-    ...bind,
+    ...bind(process.env.XXII_ICE_BIND_HOST || host),
     ports: [Number(process.env.XXII_ICE_PORT || 3478)],
     transports: ['udp', 'tcp'],
     protocols: ['stun.turn'],

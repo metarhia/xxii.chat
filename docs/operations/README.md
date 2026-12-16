@@ -61,11 +61,34 @@ Service Workers need HTTPS on every address except localhost.
   `key.pem` with `cert.pem` in a folder of `application/cert`, for example
   `application/cert/chat/`. Files directly in `application/cert` are not used.
   A replaced certificate is loaded without a restart.
-- **Behind a proxy**: end TLS at the proxy, forward HTTP and WebSocket
-  upgrades to the port, with long read timeouts, and `XXII_BIND_HOST=127.0.0.1`.
+- **Behind an HTTP proxy**, end TLS at the proxy and forward HTTP and
+  WebSocket upgrades to the API with long read timeouts. If the proxy runs
+  on the same host, keep the API on `XXII_BIND_HOST=127.0.0.1` and set
+  `XXII_ICE_BIND_HOST` to the server's local IP for calls. Otherwise the
+  STUN/TURN listener also stays on loopback.
 
-Changing the public address changes the browser origin: people get an empty
-app there, because their data belongs to the old origin.
+The HTTP proxy handles signaling. Route UDP and TCP 3478 and UDP 49160–49359
+to the ICE interface separately. Behind NAT, bind to the local IP and set
+`XXII_TURN_PUBLIC_ADDRESS` to the public IP that forwards the relay ports.
+The hostname sent to browsers must resolve to the STUN/TURN service.
+If it differs from the web hostname, set `host` in
+`application/config/metaice.js`.
+
+Changing the web address changes the browser origin. People get an empty
+app there because their data belongs to the old origin.
+
+### Verify TURN
+
+Check that the running service loads a nonempty `XXII_TURN_SECRET`. Keep
+its value on the server. A connected device that has announced its presence
+should receive TURN URLs from `ice/servers`. A STUN address alone allows
+direct connections but provides no relay when the networks block them.
+
+After a restart, test a new call between devices on different networks.
+Temporarily select **Settings → Network → Force relay** on both devices.
+Open **More → View → Stats overlay**. Check for `relay / relay` and traffic
+in both directions, then restore the previous settings. Existing media links
+can survive a restart without using the new configuration.
 
 ## First settings
 

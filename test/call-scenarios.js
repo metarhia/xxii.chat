@@ -154,7 +154,7 @@ const openPerson = async (t, browser) => {
 const boot = async (t) => {
   const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
   t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath);
+  const server = await startServer(dataPath, { XXII_TURN_SECRET: '' });
   t.after(() => stopServer(server));
   const browser = await launch(t, FLAGS);
   const run = (session, body) => harness.run(browser, session, body);
@@ -360,18 +360,27 @@ test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
 test('video survives a server restart', { timeout: 180000 }, async (t) => {
   const room = await beginPair(t);
   const { browser, run, left, right, host, guest } = room;
+  const hasTurn = `const { iceServers } = await app.iceConfiguration();
+    const urls = iceServers.flatMap(server => server.urls);
+    return urls.some(url => url.startsWith('turn:'));`;
   let server = room.server;
   await waitFor(browser, left.sessionId, linked(1), 20000);
   await waitFor(browser, right.sessionId, linked(1), 20000);
   await watchMedia(browser, left.sessionId, guest);
+  assert.equal(await run(left.sessionId, hasTurn), false);
   await stopServer(server);
   await front(browser, left.sessionId);
   const during = await run(left.sessionId, countFrames(guest));
   assert.equal(during >= 10, true);
-  server = await startServer(room.dataPath);
+  server = await startServer(room.dataPath, {
+    XXII_TURN_SECRET: crypto.randomUUID(),
+    XXII_TURN_PUBLIC_ADDRESS: '127.0.0.1',
+  });
   t.after(() => stopServer(server));
   await waitFor(browser, left.sessionId, RESTORED, 20000);
   await waitFor(browser, right.sessionId, RESTORED, 20000);
+  assert.equal(await run(left.sessionId, hasTurn), true);
+  assert.equal(await run(right.sessionId, hasTurn), true);
   await watchMedia(browser, left.sessionId, guest);
   await watchMedia(browser, right.sessionId, host.endpoint);
 });
