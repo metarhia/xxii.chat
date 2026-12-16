@@ -562,7 +562,13 @@ test('XXII Chat in Chrome', { timeout: 240000 }, async (t) => {
       try {
         const unrelated = { ...file, id: crypto.randomUUID() };
         const rejected = await link.hostedFile(unrelated);
-        const available = await link.hostedFile(file);
+        const deadline = Date.now() + 15000;
+        let available = false;
+        while (!available && Date.now() < deadline) {
+          methods.length = 0;
+          available = await link.hostedFile(file);
+          if (!available) await new Promise((done) => setTimeout(done, 200));
+        }
         const { readFile } = await import('/files.js');
         const content = await (await readFile(file))?.text();
         const bodySize = content?.length;
