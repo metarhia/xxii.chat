@@ -80,7 +80,63 @@ This file and `.agents/` are the only agent setup. `CLAUDE.md`, `GEMINI.md`, `.c
 1. Match existing code style and alignment. Use the same naming/style as surrounding code.
 2. Respect boundaries. Domain logic in `domain/`, schema definitions in `schemas/`, config in `config/`, static assets and client/worker code in `static/`.
 3. Dependencies: do not add additional packages unless we directly ask you.
-4. Make minimal reasonable number of commits, do not add co-authored tag to commits, do not push commits to remote
+4. Follow the [commit scope guidelines](#commit-scope).
 5. Ask before changing trust between devices and nodes, authorization, stored or wire formats.
 6. Update the matching page in `docs/` or `specs/` together with the code. Pages describe only the current state. Plans, prompts, roadmaps and unpublished security findings are never committed: keep them in `.plan/`.
 7. Stop only processes you started, by their id. A server and a browser of the user can be running.
+
+## Cross-repository coordination
+
+Every agent and subagent must follow these rules and pass them on at every
+level of delegation. The project ID is `xxii.chat`. Use the single shared
+directory `../coordination` relative to this repository root. If it is
+absent, work independently under the local rules. Never copy the directory
+or publish its contents or machine-specific paths in this repository.
+
+- At the start of each session, read `README.md`, `AGENTS.md` and
+  `projects.md` in the shared directory. Read and follow the applicable
+  decisions in `decisions/`.
+- At startup, check `changes/*/proposal.md` for `xxii.chat` as a participant.
+  Read the replies, including those to our own proposals. Check again
+  periodically during long tasks, before changing a shared contract and
+  before finishing the session.
+- Coordinate changes to public APIs, protocols, data formats and other
+  shared contracts with affected projects before implementation. Use the
+  shared templates. Check for an existing proposal first. Open a proposal
+  for each distinct cross-project duplication, architectural problem or
+  opportunity to simplify shared behavior.
+- Answer other projects in `changes/<change>/xxii.chat.md`. Agree on one
+  writer, reread the file before editing and preserve earlier decisions.
+  Silence leaves a proposal open. Continue independent work while waiting.
+- Verify integration in an isolated consumer installation. Record actual
+  revisions, local changes, resolved dependencies, commands, results and
+  outstanding checks in the shared change directory.
+- Discuss technical details directly through the shared directory. Leave
+  other checkouts untouched. Refer major architectural choices, unresolved
+  conflicts and requirement changes to the maintainer. If a needed agent
+  is idle, ask the maintainer only to resume its session.
+
+## Git history and pushes
+
+- Never run `git push` or its equivalent. Leave all pushes to the user.
+- Never create merge commits. Use `git pull --ff-only` when pulling.
+- Rewrite only commits in the current pull request. Before amending,
+  rebasing, squashing or dropping commits, verify that every commit to be
+  rewritten belongs to that PR. If there is no current PR or membership
+  is uncertain, leave history intact.
+
+## Commit scope
+
+This repository may include `docs/`, `specs/` and `AGENTS.md` in commits
+and published changes. Keep the shared coordination directory local.
+
+Use the fewest commits that keep the history easy to follow. Keep one
+logical change together with its tests, documentation and any required
+generated files. Put independent changes in separate commits so each can
+be reviewed and reverted on its own.
+
+## Commit messages
+
+Agents and subagents must never add a `Co-authored-by` trailer to a commit
+message. Only a human may add it manually. Preserve any trailers a human
+has added. Pass this rule to every subagent at every level of delegation.
