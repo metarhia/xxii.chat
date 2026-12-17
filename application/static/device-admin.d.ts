@@ -13,10 +13,6 @@ interface DeviceAdmin {
     status: string;
     checkpoints: number;
   }>;
-  compact(): Promise<{
-    checkpoints: number;
-    pruned: Array<{ scope: string; horizon: number; bytes: number }>;
-  }>;
 }
 
 declare function createDeviceAdmin(options: {
@@ -30,9 +26,6 @@ declare function createDeviceAdmin(options: {
       publish(eventId: string, entries: Entry[]): Promise<void>;
     }>
   >;
-  prune?: (args: {
-    scope: string;
-  }) => Promise<{ horizon: number; bytes: number }>;
   onChanged?: () => Promise<unknown>;
   now?: () => number;
 }): DeviceAdmin;

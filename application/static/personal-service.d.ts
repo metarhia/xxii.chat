@@ -19,12 +19,7 @@ import type {
 } from './scope-store.js';
 
 type PersonalState =
-  | 'off'
-  | 'starting'
-  | 'ready'
-  | 'no-access'
-  | 'unavailable'
-  | 'failed';
+  'off' | 'starting' | 'ready' | 'no-access' | 'unavailable' | 'failed';
 
 interface PersonalView {
   state: PersonalState;
@@ -73,7 +68,6 @@ interface PersonalServiceOptions {
   transport?: ProtectedTransport | null;
   sendPeer?: (deviceId: string, text: string) => Promise<boolean> | boolean;
   onDenied?: (deviceId: string) => void;
-  initialSync?: 'replay' | 'snapshot';
   isPaused?: (userId: string) => Promise<boolean>;
   now?: () => number;
   timers?: {

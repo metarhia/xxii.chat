@@ -306,7 +306,6 @@ beside them with the exact types; read it before the code.
 | `outbox.js`              | Operations that wait for delivery             |     |
 | `checkpoint.js`          | Merkle checkpoint of a scope                  | S   |
 | `checkpoint-sets.js`     | Entries covered by a checkpoint               |     |
-| `checkpoint-cover.js`    | Whether checkpoints cover a set of entries    | S   |
 
 ### Direct conversations
 
@@ -333,7 +332,6 @@ beside them with the exact types; read it before the code.
 | `personal-merge.js`    | Merge rules of each collection              |     |
 | `personal-policy.js`   | Operations for a reset                      |     |
 | `personal-local.js`    | Unsent changes over the stored state        |     |
-| `personal-snapshot.js` | Snapshot for a new device                   |     |
 | `personal-sync.js`     | Exchange with the node                      |     |
 | `personal-peers.js`    | Exchange with own devices                   |     |
 | `personal-mesh.js`     | Tell the worker which devices are reachable |     |
@@ -541,7 +539,7 @@ Chrome. The suite of each file is in `test/run.js`.
 - **Runner and helpers**: `fakes`, `harness`, `recording-edit-fixture`, `run`.
 - **Start, storage, lock**: `components`, `contract-rpc`, `lock-browser`, `preview-cache`, `query-pages-logic`, `session-client-logic`, `site-data-logic`, `site-data`, `startup`, `storage-domain-logic`, `storage-owner-logic`, `storage-retention-logic`, `storage-schema-logic`, `storage-service-logic`, `storage-unsupported-logic`, `storage-usage-logic`, `worker-session-logic`.
 - **Account, devices, pairing**: `anchors-wiring-logic`, `auth-logic`, `authorship-logic`, `canonical-logic`, `contact-identity-logic`, `device-keys-logic`, `device-quarantine-logic`, `device-revocation-logic`, `device-settings-logic`, `devices-view-logic`, `enrollment-merge-logic`, `hpke-logic`, `identity-browser`, `identity-logic`, `identity-reset-logic`, `identity-service-logic`, `identity-storage-logic`, `link-notes-logic`, `linked-devices`, `membership-anchor-logic`, `membership-logic`, `membership-persistence`, `membership-store`, `membership-sync-logic`, `membership-transfer`, `operation-auth-logic`, `pair-logic`, `pairing-browser`, `pairing-invitation-logic`, `pairing-link-logic`, `pairing-logic`, `pairing-relay-logic`, `pairing-security`, `pairing-service-logic`, `pairing-text-logic`, `qr-logic`, `recovery-logic`, `recovery-transport`, `revocation-wiring-logic`.
-- **Encrypted data and direct chats**: `conversation-record-logic`, `direct-block-logic`, `direct-chat-logic`, `direct-keys-logic`, `direct-receipts-logic`, `direct-service-logic`, `domain-sync-logic`, `keyring-logic`, `outbox-logic`, `personal-browser`, `personal-devices-browser`, `personal-gaps-logic`, `personal-hub-logic`, `personal-keys-logic`, `personal-merge-logic`, `personal-mesh-logic`, `personal-peers-logic`, `personal-registry-logic`, `personal-service-logic`, `personal-snapshot-logic`, `personal-state-browser`, `personal-state-logic`, `personal-sync-logic`, `protected-journal-logic`, `protected-log-logic`, `protected-operation-logic`, `protected-storage-logic`, `settings-sync-logic`.
+- **Encrypted data and direct chats**: `conversation-record-logic`, `direct-block-logic`, `direct-chat-logic`, `direct-keys-logic`, `direct-receipts-logic`, `direct-service-logic`, `domain-sync-logic`, `keyring-logic`, `outbox-logic`, `personal-browser`, `personal-devices-browser`, `personal-gaps-logic`, `personal-hub-logic`, `personal-keys-logic`, `personal-merge-logic`, `personal-mesh-logic`, `personal-peers-logic`, `personal-registry-logic`, `personal-service-logic`, `personal-state-browser`, `personal-state-logic`, `personal-sync-logic`, `protected-journal-logic`, `protected-log-logic`, `protected-operation-logic`, `protected-storage-logic`, `settings-sync-logic`.
 - **Encrypted files and transfers**: `blobs-list-logic`, `file-blobs-logic`, `file-manifest-logic`, `file-mesh-logic`, `file-modes-logic`, `file-operation-logic`, `file-playback-logic`, `file-recordings-logic`, `file-relay-logic`, `file-retain-logic`, `file-retention-logic`, `file-service-logic`, `file-stream-logic`, `file-transfer-logic`, `multi-device-files`.
 - **Channels, nodes, conflicts**: `conflict-center-logic`, `conflict-dialog`, `conflict-recovery-logic`, `conflict-service-logic`, `contributions-logic`, `hosted-peer-logic`, `hosted-selection`, `known-signaling-logic`, `local-preferences-logic`, `node-link-logic`, `node-pin-logic`, `node-pin`, `node-session`, `node-switch`, `reservation-indicator`, `reservation-service-logic`, `stale-alert`, `stale-announcer-logic`, `stale-notice-logic`, `upstream-auth-logic`.
 - **Connections**: `ice`, `mesh-auth`, `mesh-follower`, `mesh-mirror-logic`, `mesh-notes-logic`, `mesh-protection`, `mesh-rules-logic`, `peer-session-logic`, `protection-board-logic`, `protection-notice`, `relay-logic`, `transport-protection-logic`.

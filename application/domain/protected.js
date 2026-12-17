@@ -5,7 +5,6 @@ const MODULES = [
   ['ids', 'ids.js'],
   ['record', 'conversation-record.js'],
   ['proof', 'membership-proof.js'],
-  ['cover', 'checkpoint-cover.js'],
   ['checkpoint', 'checkpoint.js'],
 ];
 const OP = 'opaque-operation';
@@ -190,20 +189,14 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
       seq > 0 &&
       id === mailboxId(entity, scope, seq) &&
       HEX.test(digest);
-    if (
-      !valid ||
-      typeof text !== 'string' ||
-      (text !== '' && digest !== digestOf(text))
-    ) {
-      return false;
-    }
+    const isText = typeof text === 'string' && text !== '';
+    if (!valid || !isText || digest !== digestOf(text)) return false;
     const { ids } = domain.protected.library();
     const limits = config.protected;
     if (entity === ENVELOPE) {
       return (
         seq <= limits.envelopes &&
         Object.keys(data).length === 4 &&
-        text !== '' &&
         text.length <= limits.envelope &&
         ids.isDeviceId(data.recipient)
       );
@@ -228,7 +221,6 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
       lengths: [],
       keys: new Map(),
       size: 0,
-      horizon: 0,
       envelopes: [],
       known: new Set(),
       acks: new Map(),
@@ -249,11 +241,8 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
       entry.envelopes[seq - 1] = { seq, recipient, text, digest };
       entry.known.add(digest);
     });
-    for (const [index, length] of entry.lengths.entries()) {
-      if (length === undefined || (length === 0 && entry.horizon !== index)) {
-        throw fail('protected/invalid');
-      }
-      if (length === 0) entry.horizon++;
+    for (const length of entry.lengths) {
+      if (length === undefined) throw fail('protected/invalid');
     }
     return entry;
   },
@@ -480,13 +469,10 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
     const scope = entry.namespace;
     const id = mailboxId(entity, scope, fields.seq);
     const { products } = db.globalstorage;
-    const previous =
-      fields.text === '' ? await products.read(id, { entity, scope }) : null;
-    const data = { ...previous?.data, ...fields };
-    if (!domain.protected.validRecord({ id, entity, scope }, data)) {
+    if (!domain.protected.validRecord({ id, entity, scope }, fields)) {
       throw fail('protected/invalid');
     }
-    await products.set(entity, scope, id, data, { signal, sync: 'local' });
+    await products.set(entity, scope, id, fields, { signal, sync: 'local' });
   },
 
   async appendOps(entry, fresh, lease) {
@@ -571,11 +557,7 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
         if (isReader && isPosition(ack)) {
           entry.acks.set(principal.deviceId, Math.min(ack, head));
         }
-        const { horizon } = entry;
-        const isBehind = after < horizon;
-        const records = isBehind
-          ? []
-          : await domain.protected.slice(entry, after, limit);
+        const records = await domain.protected.slice(entry, after, limit);
         const max = config.protected.page;
         const mine = isReader
           ? entry.envelopes.filter(
@@ -603,85 +585,9 @@ const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
           records,
           envelopes,
           head,
-          horizon,
           envelopeHead: entry.envelopes.length,
           acks,
         };
-      });
-    } catch (error) {
-      return isFailure(error) ? error : fail('protected/invalid');
-    }
-  },
-
-  async compact(entry, horizon, lease) {
-    const before = entry.size;
-    await lease.check();
-    while (entry.horizon < horizon) {
-      const i = entry.horizon;
-      await domain.protected.save(
-        entry,
-        OP,
-        { seq: i + 1, text: '' },
-        lease.signal,
-      );
-      entry.size -= entry.lengths[i];
-      entry.lengths[i] = 0;
-      entry.horizon++;
-    }
-    return before - entry.size;
-  },
-
-  async prune(client, args) {
-    try {
-      const text = args?.scope;
-      const found = await domain.protected.authorize(client, text, 'write');
-      if (isFailure(found)) return found;
-      const { principal, scope } = found;
-      if (scope.class !== 'personal') return fail('protected/scope');
-      domain.protected.touch(client, 1);
-      const { cache } = domain.auth.shared();
-      const store = await cache.get(principal.userId);
-      if (store === null) return fail('auth/revoked');
-      const { state } = await store.status();
-      if (state.admin !== principal.deviceId) return fail('auth/denied');
-      const entry = await domain.protected.open(scope);
-      return await domain.protected.serial(entry, async () => {
-        const { cover } = domain.protected.library();
-        const entries = [...entry.keys].map(([key, item]) => {
-          const [deviceId, opId] = key.split('/');
-          return { deviceId, opId, digest: item.digest };
-        });
-        const applied = await store.checkpoints();
-        const scopeText = scope.text;
-        const done = await cover.coverOf({
-          scope: scopeText,
-          entries,
-          applied,
-        });
-        if (!done.covered) return fail('protected/uncovered');
-        const horizon = entry.lengths.length;
-        const write = domain.protected.confirm(
-          client,
-          principal,
-          scope,
-          'write',
-        );
-        const confirm = async () => {
-          await write();
-          const { state } = await store.status();
-          if (state.admin !== principal.deviceId) throw fail('auth/denied');
-          return true;
-        };
-        const signal = domain.auth.permissionSignal(
-          client,
-          principal.sessionId,
-          principal.currentHead,
-        );
-        const bytes = await domain.protected.compact(entry, horizon, {
-          check: confirm,
-          signal,
-        });
-        return { horizon, bytes };
       });
     } catch (error) {
       return isFailure(error) ? error : fail('protected/invalid');

@@ -93,7 +93,6 @@ const UNIT = [
   'membership-sync-logic.js',
   'personal-peers-logic.js',
   'personal-mesh-logic.js',
-  'personal-snapshot-logic.js',
   'personal-gaps-logic.js',
   'protected-journal-logic.js',
   'protected-operation-logic.js',

@@ -9,13 +9,8 @@ const createJournal = async (state, options = {}) => {
   const { chunk = CHUNK } = options;
   const nameOf = (index) => `journal-${Math.floor(index / chunk)}`;
   const stored = await state.read('journal');
-  const meta = stored ?? { count: 0, horizon: 0 };
-  if (!isCount(meta.count) || !isCount(meta.horizon)) {
-    fail('protected/corrupt');
-  }
-  const isRange = meta.horizon <= meta.count;
-  if (!isRange) fail('protected/corrupt');
-  let { count, horizon } = meta;
+  let count = stored === null ? 0 : stored.count;
+  if (!isCount(count)) fail('protected/corrupt');
   let cached = { name: '', items: [] };
 
   const serial = queueLock();
@@ -34,9 +29,6 @@ const createJournal = async (state, options = {}) => {
     await state.write(name, { items });
     cached = { name, items };
   };
-
-  const saveMeta = (count, horizon) =>
-    state.write('journal', { count, horizon });
 
   const append = (texts) =>
     serial(async () => {
@@ -58,18 +50,17 @@ const createJournal = async (state, options = {}) => {
         position++;
       }
       await save(name, items);
-      await saveMeta(position, horizon);
+      await state.write('journal', { count: position });
       count = position;
       return count;
     });
 
   const read = (after, limit = MAX_PAGE, bytes = MAX_PAGE_BYTES) =>
     serial(async () => {
-      const from = Math.max(after, horizon);
       const max = Math.min(limit, MAX_PAGE);
       const items = [];
       let size = 0;
-      for (let at = from; at < count && items.length < max; at++) {
+      for (let at = after; at < count && items.length < max; at++) {
         const list = await load(nameOf(at));
         const text = list[at % chunk];
         if (text === undefined) fail('protected/corrupt');
@@ -78,36 +69,13 @@ const createJournal = async (state, options = {}) => {
         items.push(text);
         size += text.length;
       }
-      return { from, items, count, horizon };
-    });
-
-  const compact = (upTo) =>
-    serial(async () => {
-      const target = Math.min(upTo, count);
-      const next = Math.floor(target / chunk) * chunk;
-      if (next <= horizon) return horizon;
-      const first = Math.floor(horizon / chunk);
-      await saveMeta(count, next);
-      horizon = next;
-      cached = { name: '', items: [] };
-      for (let at = first; at * chunk < next; at++) {
-        await state.drop(`journal-${at}`);
-      }
-      return horizon;
-    });
-
-  const reset = (to) =>
-    serial(async () => {
-      await saveMeta(to, to);
-      horizon = to;
-      count = to;
-      cached = { name: '', items: [] };
+      return { from: after, items, count };
     });
 
   const redact = (isDropped) =>
     serial(async () => {
       let changed = 0;
-      for (let at = Math.floor(horizon / chunk); at * chunk < count; at++) {
+      for (let at = 0; at * chunk < count; at++) {
         const name = `journal-${at}`;
         const items = (await load(name)).slice();
         let isChanged = false;
@@ -126,10 +94,7 @@ const createJournal = async (state, options = {}) => {
     append,
     read,
     redact,
-    compact,
-    reset,
     count: () => count,
-    horizon: () => horizon,
   };
 };
 

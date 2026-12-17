@@ -7,7 +7,6 @@ import type { EnvelopeQueue } from './protected-storage.js';
 interface PeerState {
   deviceId: string;
   cursor: number;
-  behind: number;
   last: string;
 }
 
@@ -26,7 +25,6 @@ interface PersonalPeersOptions {
   send: (deviceId: string, text: string) => Promise<boolean> | boolean;
   onData?: (info: { keys: boolean }) => void;
   onDenied?: (deviceId: string) => void;
-  initial?: 'replay' | 'snapshot';
   tag?: string | null;
   names?: string[];
   serving?: string[];

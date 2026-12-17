@@ -85,9 +85,8 @@ Works only with `XXII_PERSIST_PRIVATE_CIPHERTEXT=1`; check with `status`.
 | --------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `status`        |                                                    | `{ persist }`                                                                                    |
 | `push`          | `{ scope, ops?, envelopes? }`, up to 64 each       | `{ ops, envelopes, head, envelopeHead }`; one status per item: `stored`, `duplicate`, `rejected` |
-| `pull`          | `{ scope, after?, limit?, envelopesAfter?, ack? }` | `{ records, envelopes, head, horizon, envelopeHead, acks }`                                      |
+| `pull`          | `{ scope, after?, limit?, envelopesAfter?, ack? }` | `{ records, envelopes, head, envelopeHead, acks }`                                               |
 | `subscribe`     | `{ scope }`                                        | `{ source, head, envelopeHead }`, then `protected/head` events                                   |
-| `prune`         | `{ scope }`, managing device, personal scope only  | `{ horizon, bytes }`; refused unless a checkpoint covers every record                            |
 | `history`       | `{ after?, limit?, user? }`                        | `{ head, total, events, genesis? }`: membership of oneself or a contact                          |
 | `announce`      | `{ events }`, up to 64                             | `{ head, learned, conflict }`                                                                    |
 | `members`       |                                                    | `{ head }`, then `protected/membership` events                                                   |

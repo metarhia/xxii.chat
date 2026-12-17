@@ -66,7 +66,6 @@ const createOpStore = (lib, user, members = null) => {
     dropReply: 0,
     lagging: 0,
     pushes: 0,
-    horizon: 0,
     members,
   };
 
@@ -184,7 +183,6 @@ const createOpStore = (lib, user, members = null) => {
           records,
           envelopes: canRead ? mine.slice(0, limit) : [],
           head: store.ops.length,
-          horizon: store.horizon,
           envelopeHead: store.envelopes.length,
           acks,
         };

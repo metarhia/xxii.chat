@@ -120,17 +120,9 @@ interface ScopeStore {
   cachedBlock(id: string): unknown;
   subscribe(listener: (event: ChangeEvent) => void): () => boolean;
   outbox: OutboxApi;
-  snapshot(): Promise<{ opId: string; count: number; parts: number }>;
-  importSnapshot(
-    texts: string[],
-    source?: string,
-  ): Promise<{ adopted: number; covered: number; resolved: number }>;
-  compact(): Promise<{ horizon: number; count: number }>;
-  snapshotInfo(): { count: number; covered: number; parts: number } | null;
-  snapshotText(index: number): { text: string; total: number } | null;
   cursor(source?: string): number;
   serve(after: number, limit?: number): Promise<JournalPage>;
-  journal(): { count: number; horizon: number };
+  journal(): { count: number };
   find(opIds: Set<string>): Map<string, { deviceId: string; ctr: number }>;
   stats(): {
     entries: number;

@@ -187,7 +187,6 @@ const createHub = (lib, users) => {
         records: records.slice(0, limit),
         envelopes: canRead ? mine.slice(0, limit) : [],
         head: found.scope.ops.length,
-        horizon: 0,
         envelopeHead: found.scope.envelopes.length,
         acks: [],
       };

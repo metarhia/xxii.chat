@@ -22,12 +22,7 @@ const QUIET = new Set([
   'auth/required',
   'protected/storage-disabled',
 ]);
-const BLOCKED = new Set([
-  'auth/revoked',
-  'auth/denied',
-  'protected/forbidden',
-  'sync/resnapshot',
-]);
+const BLOCKED = new Set(['auth/revoked', 'auth/denied', 'protected/forbidden']);
 
 const sleepOf = (failures) =>
   Math.min(MAX_DELAY, MIN_DELAY * 2 ** Math.min(failures, 16));
@@ -238,7 +233,6 @@ const createPersonalSync = (options) => {
     if (isFresh) await store.retry('key');
     const isBehind = reply.head < after;
     if (isBehind) throw coded('sync/server-behind');
-    if ((reply.horizon ?? 0) > after) throw coded('sync/resnapshot');
     const isKeyed = keys.state().keys > 0;
     if (reply.records.length > 0 && isKeyed) {
       const items = reply.records.map(({ seq, text }) => ({
