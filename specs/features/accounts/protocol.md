@@ -133,12 +133,12 @@ sig    = Ed25519(device key, header || ct)
 Nodes and other devices keep and pass on these operations and envelopes without being able
 to read them.
 
-## Personal data and snapshots
+## Personal data
 
 Contacts, settings, drafts, read marks, pins, bookmarks and playlists are operations in the
 personal scope. `personal-registry.js` lists them and says which go to all devices and which
-stay on one. For a new device another one can write a snapshot of the state, signed and
-encrypted in the same way, in parts of 30 000 bytes.
+stay on one. A new device receives them one after another from another device of the account
+or from a node that keeps encrypted operations.
 
 ## Conversations
 

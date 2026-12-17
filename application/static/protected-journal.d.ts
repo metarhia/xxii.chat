@@ -4,17 +4,13 @@ interface JournalPage {
   from: number;
   items: string[];
   count: number;
-  horizon: number;
 }
 
 interface Journal {
   append(texts: string[]): Promise<number>;
   read(after: number, limit?: number, bytes?: number): Promise<JournalPage>;
   redact(isDropped: (text: string) => boolean): Promise<number>;
-  compact(upTo: number): Promise<number>;
-  reset(to: number): Promise<void>;
   count(): number;
-  horizon(): number;
 }
 
 declare const CHUNK: number;

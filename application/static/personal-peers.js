@@ -9,21 +9,12 @@ const LIMIT = 32;
 const ENVELOPES = 16;
 const MAX_PEERS = 32;
 const MAX_RECORD = 70000;
-const MAX_SNAPSHOT = 129;
 const MAX_CALLS = 8;
 const RATE = 600;
 const WINDOW = 60000;
 const NAMES = ['read-personal', 'store-ciphertext', 'write-personal'];
 const SERVING = ['read-personal', 'store-ciphertext'];
-const ANSWERS = [
-  'batch',
-  'behind',
-  'events',
-  'announced',
-  'envres',
-  'error',
-  'snapshot',
-];
+const ANSWERS = ['batch', 'events', 'announced', 'envres', 'error'];
 
 const isTexts = (items, max) =>
   Array.isArray(items) &&
@@ -35,7 +26,7 @@ const sourceOf = (deviceId) => PREFIX + deviceId;
 const createPersonalPeers = (options) => {
   const { store, keys, queue, membership, members, send } = options;
   const { onData = () => {}, onDenied = () => {} } = options;
-  const { report = () => {}, now = Date.now, initial = 'replay' } = options;
+  const { report = () => {}, now = Date.now } = options;
   const { tag = null, names = NAMES, serving = SERVING } = options;
   const { timers = BROWSER_TIMERS } = options;
   const sessions = new Map();
@@ -116,17 +107,8 @@ const createPersonalPeers = (options) => {
       const { after, limit = LIMIT } = frame;
       if (!isCount(after) || !isCount(limit)) throw coded('peer/shape');
       const page = await store.serve(after, Math.min(limit, LIMIT));
-      if (after < page.horizon) {
-        return reply(session, frame.n, { t: 'behind', horizon: page.horizon });
-      }
-      const { from, items, count, horizon } = page;
-      return reply(session, frame.n, {
-        t: 'batch',
-        from,
-        items,
-        count,
-        horizon,
-      });
+      const { from, items, count } = page;
+      return reply(session, frame.n, { t: 'batch', from, items, count });
     },
     history: async (session, frame) => {
       await check(session.id, true);
@@ -141,12 +123,6 @@ const createPersonalPeers = (options) => {
       if (!isTexts(frame.events, 64)) throw coded('peer/shape');
       const done = await side.membership.learn(frame.events);
       return reply(session, frame.n, { t: 'announced', learned: done.learned });
-    },
-    snap: async (session, frame) => {
-      await check(session.id, true);
-      const found = store.snapshotText(frame.i);
-      if (found === null) throw coded('peer/none');
-      return reply(session, frame.n, { t: 'snapshot', ...found });
     },
     env: async (session, frame) => {
       await check(session.id, false);
@@ -207,56 +183,14 @@ const createPersonalPeers = (options) => {
     }
   };
 
-  const fetchSnapshot = async (session) => {
-    session.tried = true;
-    const texts = [];
-    let total = 1;
-    for (let i = 0; i < total; i++) {
-      const found = await request(session, { t: 'snap', i });
-      const isShape =
-        typeof found.text === 'string' &&
-        found.text.length <= MAX_RECORD &&
-        isCount(found.total) &&
-        found.total >= 1 &&
-        found.total <= MAX_SNAPSHOT;
-      if (!isShape) throw coded('peer/shape');
-      total = found.total;
-      texts.push(found.text);
-    }
-    const source = sourceOf(session.id);
-    const done = await store.importSnapshot(texts, source);
-    session.behind = 0;
-    onData({ keys: false });
-    return done;
-  };
-
-  const wantsSnapshot = (session) => {
-    const hasSnap = session.hello.snap > 0;
-    const isFresh = store.cursor(sourceOf(session.id)) === 0;
-    const isEmpty = store.journal().count === 0;
-    return initial === 'snapshot' && hasSnap && isFresh && isEmpty;
-  };
-
   const pullRecords = async (session) => {
-    if (!session.tried && keys.state().keys > 0 && wantsSnapshot(session)) {
-      await fetchSnapshot(session);
-    }
     const source = sourceOf(session.id);
     for (let page = 0; page < PAGES; page++) {
       if (keys.state().keys === 0) return;
       const after = store.cursor(source);
       const found = await request(session, { t: 'pull', after, limit: LIMIT });
-      if (found.t === 'behind') {
-        session.behind = found.horizon;
-        if (!session.tried && session.hello.snap > 0) {
-          await fetchSnapshot(session);
-          continue;
-        }
-        return;
-      }
       const isShape = isTexts(found.items, LIMIT) && isCount(found.from);
       if (!isShape || found.from > after) throw coded('peer/shape');
-      session.behind = 0;
       if (found.items.length === 0) return;
       const skip = after - found.from;
       const items = found.items.slice(skip).map((text, index) => ({
@@ -321,12 +255,11 @@ const createPersonalPeers = (options) => {
   const hello = async (session, force = false) => {
     const { head } = await (await members()).status();
     if (sessions.get(session.id) !== session) return false;
-    const { count, horizon } = store.journal();
-    const snap = store.snapshotInfo()?.count ?? 0;
-    const text = `${head}:${count}:${horizon}:${snap}`;
+    const { count } = store.journal();
+    const text = `${head}:${count}`;
     if (!force && session.sent === text) return true;
     session.sent = text;
-    const frame = { t: 'hello', head, count, horizon, snap };
+    const frame = { t: 'hello', head, count };
     const isSent = await transmit(session, frame);
     if (isSent === false) session.sent = '';
     return isSent;
@@ -355,8 +288,6 @@ const createPersonalPeers = (options) => {
       hello: null,
       running: null,
       again: false,
-      behind: 0,
-      tried: false,
       sent: '',
       last: '',
       start: now(),
@@ -387,16 +318,11 @@ const createPersonalPeers = (options) => {
     const frame = parse(text);
     if (session === undefined || frame === null) return false;
     if (frame.t === 'hello') {
-      const { head, count, horizon, snap = 0 } = frame;
-      const isShape =
-        typeof head === 'string' &&
-        isCount(count) &&
-        isCount(horizon) &&
-        isCount(snap);
+      const { head, count } = frame;
+      const isShape = typeof head === 'string' && isCount(count);
       if (!isShape) return false;
       const first = session.hello === null;
-      session.hello = { head, count, horizon, snap };
-      session.tried = false;
+      session.hello = { head, count };
       if (first) await hello(session, true);
       await run(session);
       return true;
@@ -453,7 +379,6 @@ const createPersonalPeers = (options) => {
       [...sessions.values()].map((session) => ({
         deviceId: session.id,
         cursor: store.cursor(sourceOf(session.id)),
-        behind: session.behind,
         last: session.last,
       })),
   };

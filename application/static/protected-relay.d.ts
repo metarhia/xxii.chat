@@ -9,7 +9,6 @@ interface PullReply {
   records: Array<{ seq: number; text: string }>;
   envelopes: Array<{ seq: number; text: string }>;
   head: number;
-  horizon?: number;
   envelopeHead: number;
   acks: Array<{ deviceId: string; position: number }>;
 }
@@ -69,9 +68,6 @@ interface ProtectedTransport {
     envelopesAfter?: number;
     ack?: number;
   }): Promise<PullReply>;
-  prune?(args: {
-    scope: string;
-  }): Promise<{ horizon: number; bytes: number }>;
   subscribe(args: {
     scope: string;
   }): Promise<{ head: number; envelopeHead: number; source: string }>;

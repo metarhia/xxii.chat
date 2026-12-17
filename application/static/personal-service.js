@@ -45,7 +45,7 @@ const createPersonalService = (options) => {
   const { validate = validateRules, broadcast = () => {} } = options;
   const { report = () => {}, transport = null, timers, now } = options;
   const { sendPeer = async () => false, onDenied = () => {} } = options;
-  const { initialSync = 'replay', isPaused = async () => false } = options;
+  const { isPaused = async () => false } = options;
   let status = { state: 'off', code: '' };
   let active = null;
   let started = null;
@@ -224,7 +224,6 @@ const createPersonalService = (options) => {
         active?.store === store && !active.paused && sendPeer(...args),
       onData: () => sync?.kick(),
       onDenied,
-      initial: initialSync,
       report,
       timers,
       now,

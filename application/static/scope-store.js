@@ -3,7 +3,7 @@ import { assign, isDelta, latestTime } from './globalstorage.js';
 import { randomId } from './ids.js';
 import { can } from './permissions.js';
 import { createLog, drain, ingest } from './protected-log.js';
-import { digestOf, sealOperation } from './protected-operation.js';
+import { readOperation, sealOperation } from './protected-operation.js';
 import { orderEntries, reconcile, rebuild, releaseLog } from './revocation.js';
 import { candidatesOf } from './quarantine.js';
 import { TYPE as RECOVERY, unwrapRecovery } from './recovery-apply.js';
@@ -13,8 +13,6 @@ import { completeReapply } from './recovery-apply.js';
 import { describeDelta, rewriteDelta } from './scope-recovery.js';
 import { createOutbox } from './outbox.js';
 import { createJournal } from './protected-journal.js';
-import { createSnapshot, verifySnapshot } from './personal-snapshot.js';
-import { openOperation, readOperation } from './protected-operation.js';
 import { createCounter, createWriter } from './protected-storage.js';
 import { parseScope, participantsOf } from './scopes.js';
 import { FILE_TYPE, ENTITY, checkFileDelta } from './file-operation.js';
@@ -102,8 +100,6 @@ const createScopeStore = (options) => {
   let outbox = null;
   let counter = null;
   let journal = null;
-  let held = null;
-  let heldKeys = null;
   const closed = new Set();
   let clock = 0;
   const serial = queueLock();
@@ -225,7 +221,7 @@ const createScopeStore = (options) => {
 
   const journalTexts = async () => {
     const texts = new Map();
-    let at = journal.horizon();
+    let at = 0;
     while (at < journal.count()) {
       const page = await journal.read(at, 128);
       if (page.items.length === 0) break;
@@ -391,7 +387,7 @@ const createScopeStore = (options) => {
   const recover = async () => {
     const exact = new Set();
     const replay = (opened, text) => apply(opened, text, false);
-    let at = journal.horizon();
+    let at = 0;
     while (at < journal.count()) {
       const page = await journal.read(at, 128);
       if (page.items.length === 0) break;
@@ -627,140 +623,6 @@ const createScopeStore = (options) => {
       return done.results;
     });
 
-  const snapshotContext = () => ({
-    ...recoveryContext(),
-    validate: async () => true,
-    certified: () => false,
-  });
-
-  const keysOf = (ops) => new Set(ops.map((item) => `${item[0]}/${item[1]}`));
-
-  const keysOfHeld = async () => {
-    if (heldKeys !== null) return heldKeys;
-    const verified = await verifySnapshot({
-      texts: held.texts,
-      context: snapshotContext(),
-      scope,
-      userId,
-    });
-    heldKeys = keysOf(verified.ops);
-    return heldKeys;
-  };
-
-  const snapshotDeltas = async (ops) => {
-    const wanted = new Map(
-      ops.map((item) => [`${item.deviceId}/${item.opId}`, item.digest]),
-    );
-    const available = new Map();
-    if (held !== null) {
-      const previous = await verifySnapshot({
-        texts: held.texts,
-        context: snapshotContext(),
-        scope,
-        userId,
-      });
-      const pending = new Set(
-        previous.ops
-          .filter(
-            ([device, op, digest]) => wanted.get(`${device}/${op}`) === digest,
-          )
-          .map(([, op]) => deltaId(op)),
-      );
-      for (const delta of previous.deltas) {
-        if (pending.has(delta.id)) available.set(delta.id, delta);
-      }
-    }
-    for (const [key, text] of await journalTexts()) {
-      if (!wanted.has(key)) continue;
-      const opened = await openOperation({
-        ...context(),
-        validate: checkerOf(innerOf(validateHistory), types),
-        text,
-      });
-      const digest = await digestOf(text);
-      if (!opened.ok || digest !== wanted.get(key)) {
-        fail('snapshot/evidence');
-      }
-      const delta = deltaOfOpened(opened);
-      if (delta) available.set(delta.id, delta);
-    }
-    return [...available.values()];
-  };
-
-  const certify = async () => {
-    const allowed = await authorize();
-    const ref = keyring.latest(scope, userId);
-    if (ref === null) fail('personal/no-key');
-    const ops = log
-      .export()
-      .entries.filter((entry) => entry.status === 'applied');
-    const made = await createSnapshot({
-      scope,
-      state: allowed.current,
-      deviceId,
-      signPrivate,
-      keyring,
-      ref,
-      ctr: () => counter.next(),
-      ops,
-      deltas: await snapshotDeltas(ops),
-      covered: journal.count(),
-    });
-    const texts = made.texts;
-    const next = { texts, covered: made.manifest.covered, count: ops.length };
-    await state.write('snapshot', { ...next, own: true });
-    held = { ...next, own: true };
-    heldKeys = keysOf(made.entries);
-    return { opId: made.opId, count: ops.length, parts: texts.length - 1 };
-  };
-
-  const snapshot = () =>
-    serial(async () => {
-      needsOpen();
-      return certify();
-    });
-
-  const finishSnapshot = async (texts, source) => {
-    const verified = await verifySnapshot({
-      texts,
-      context: snapshotContext(),
-      scope,
-      userId,
-    });
-    const { header, sender, manifest } = verified;
-    for (const delta of verified.deltas) {
-      const verdict = await validate({ delta, header, sender });
-      if (verdict !== true) fail('snapshot/invalid');
-    }
-    const merged = verified.deltas.filter((delta) => {
-      const opId = delta.id.slice(2);
-      return !log.has(opId);
-    });
-    await state.write('incoming-snapshot', { texts, source });
-    await join(merged);
-    const adopted = log.adopt(
-      verified.ops.map(([deviceId, opId, digest]) => ({
-        deviceId,
-        opId,
-        digest,
-      })),
-    );
-    if (source !== undefined) log.advance(source, manifest.covered);
-    if (adopted > 0) await journal.reset(journal.count() + adopted);
-    held = { texts, covered: manifest.covered, count: manifest.count };
-    heldKeys = keysOf(verified.ops);
-    await state.write('snapshot', held);
-    const done = await drain({ log, context: context(), apply });
-    if (adopted > 0) await certify().catch(() => {});
-    await persist();
-    await state.drop('incoming-snapshot');
-    return {
-      adopted,
-      covered: manifest.covered,
-      resolved: done.results.length,
-    };
-  };
-
   const open = async () => {
     namespace = await protectedNamespace(userId, scope);
     const stored = await state.read('log');
@@ -778,7 +640,6 @@ const createScopeStore = (options) => {
     }
     counter = await createCounter(state);
     journal = await createJournal(state);
-    held = await state.read('snapshot');
     const marker = await state.read('rebuild');
     rebuilding = marker !== null;
     clock = stored?.clock ?? 0;
@@ -798,52 +659,9 @@ const createScopeStore = (options) => {
     await serial(async () => {
       if (marker !== null) await finishRebuild(marker);
       await recover();
-      const incoming = await state.read('incoming-snapshot');
-      if (incoming !== null) {
-        await finishSnapshot(incoming.texts, incoming.source);
-      }
       await holdRevoked();
       await persist();
     });
-  };
-
-  const importSnapshot = (texts, source) =>
-    serial(async () => {
-      needsOpen();
-      return finishSnapshot(texts, source);
-    });
-
-  const compact = () =>
-    serial(async () => {
-      needsOpen();
-      if (held === null || held.own !== true) fail('snapshot/none');
-      const known = await keysOfHeld();
-      let at = journal.horizon();
-      while (at < held.covered) {
-        const page = await journal.read(at, 128);
-        if (page.items.length === 0) break;
-        for (const text of page.items) {
-          if (at >= held.covered) break;
-          const { header } = readOperation(text);
-          if (!known.has(`${header.deviceId}/${header.opId}`)) {
-            fail('snapshot/uncovered');
-          }
-          at++;
-        }
-      }
-      const horizon = await journal.compact(held.covered);
-      return { horizon, count: journal.count() };
-    });
-
-  const snapshotInfo = () =>
-    held === null
-      ? null
-      : { count: held.count, covered: held.covered, parts: held.texts.length };
-
-  const snapshotText = (index) => {
-    const isIndex = Number.isSafeInteger(index) && index >= 0;
-    if (held === null || !isIndex || index >= held.texts.length) return null;
-    return { text: held.texts[index], total: held.texts.length };
   };
 
   const query = async ({
@@ -939,11 +757,6 @@ const createScopeStore = (options) => {
     cachedBlock: (target) => blocked.get(target) ?? null,
     subscribe,
     outbox: outboxApi,
-    snapshot,
-    importSnapshot,
-    compact,
-    snapshotInfo,
-    snapshotText,
     cursor: (source = SOURCE) => durableCursors.get(source) ?? 0,
     serve: async (after, limit) => {
       needsOpen();
@@ -953,7 +766,7 @@ const createScopeStore = (options) => {
       if (log !== current) fail('personal/changed');
       return page;
     },
-    journal: () => ({ count: journal.count(), horizon: journal.horizon() }),
+    journal: () => ({ count: journal.count() }),
     find: (opIds) => log.find(opIds),
     applied: () =>
       log

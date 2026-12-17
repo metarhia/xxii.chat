@@ -111,7 +111,7 @@ Presets: `interactive` (normal device), `storage` (only `store-ciphertext`),
 | Synchronization journal       | bounded by entries, age and bytes ([docs/operations/configuration.md](../operations/configuration.md)) |
 | Sweep                         | every 24 hours, on both sides                                                                          |
 | Deletion marks, CRDT metadata | never reclaimed (growth under heavy churn is a known limit)                                            |
-| Protected mailbox on a node   | until pruned under a checkpoint by the managing device, or the quota is reached                        |
+| Protected mailbox on a node   | kept; new records are refused when the quota is reached                                                |
 | Cached protected files        | deleted ones kept 30 days, evicted only when copies exist elsewhere (`file-retention.js`)              |
 
 ## Changing the model

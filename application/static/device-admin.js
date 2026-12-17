@@ -7,7 +7,7 @@ const REASONS = ['lost', 'compromised', 'retired', 'other'];
 
 const createDeviceAdmin = (options) => {
   const { identity, onChanged = async () => {}, now = Date.now } = options;
-  const { targets = async () => [], prune = null } = options;
+  const { targets = async () => [] } = options;
   const members = () => identity.useMembership((store) => store);
 
   const certify = async (store, own, keys, revoking) => {
@@ -58,25 +58,7 @@ const createDeviceAdmin = (options) => {
     return { eventId, head, status, checkpoints: checkpoints.length };
   };
 
-  const compact = async () => {
-    if (prune === null) throw coded('admin/prune');
-    const own = await identity.api.identity();
-    const keys = await identity.use((found) => found);
-    const store = await members();
-    const { state } = await store.status();
-    if (state.admin !== own.deviceId) throw coded('admin/not-admin');
-    const checkpoints = await certify(store, own, keys);
-    await onChanged();
-    const scopes = (await targets()).map((target) => target.scope);
-    const pruned = [];
-    for (const scope of scopes) {
-      const done = await prune({ scope });
-      pruned.push({ scope, ...done });
-    }
-    return { checkpoints: checkpoints.length, pruned };
-  };
-
-  return { revoke, compact };
+  return { revoke };
 };
 
 export { REASONS, createDeviceAdmin };

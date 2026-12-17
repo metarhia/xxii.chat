@@ -70,10 +70,6 @@ interface ProtectedLog {
   ready(): Array<{ key: string; text: string }>;
   wake(wait: Wait): number;
   mark(source: string, position: number): number;
-  advance(source: string, position: number): number;
-  adopt(
-    items: Array<{ deviceId: string; opId: string; digest: string }>,
-  ): number;
   cursor(source: string): number;
   export(): LogSnapshot;
   get(key: string): EntrySummary | null;

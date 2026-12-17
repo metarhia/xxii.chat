@@ -233,48 +233,6 @@ const createLog = (options = {}) => {
 
   const cursor = (source) => cursors.get(source)?.done ?? 0;
 
-  const advance = (source, position) => {
-    if (!Number.isSafeInteger(position) || position < 0) fail('log/position');
-    const state = cursorOf(source);
-    if (position <= state.done) return state.done;
-    state.done = position;
-    for (const at of state.ahead) {
-      if (at < position) state.ahead.delete(at);
-    }
-    return consumeAhead(state);
-  };
-
-  const adopt = (items) => {
-    let added = 0;
-    for (const item of items) {
-      const { deviceId, opId, digest } = item;
-      const key = `${deviceId}/${opId}`;
-      const known = entries.get(key);
-      if (known !== undefined) {
-        if (known.digest !== digest) note({ kind: 'conflict', key });
-        continue;
-      }
-      if (entries.size >= limits.maxEntries) fail('log/full');
-      entries.set(key, {
-        key,
-        opId,
-        deviceId,
-        digest,
-        deps: [],
-        ctr: null,
-        text: null,
-        ready: false,
-        status: 'applied',
-        code: null,
-        wait: null,
-      });
-      applied.add(opId);
-      added++;
-    }
-    wakeDeps();
-    return added;
-  };
-
   const exportLog = () => ({
     v: VERSION,
     entries: [...entries.values()].map((e) => ({
@@ -335,8 +293,6 @@ const createLog = (options = {}) => {
     ready,
     wake,
     mark,
-    advance,
-    adopt,
     cursor,
     export: exportLog,
     get: (key) => {

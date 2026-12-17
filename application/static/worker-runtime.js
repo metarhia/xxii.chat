@@ -1231,7 +1231,6 @@ async function compose(owned) {
         }
         return targets;
       },
-      prune: protectedRelay.prune,
       onChanged,
     });
     const revoke = async (args) => {
@@ -1239,7 +1238,7 @@ async function compose(owned) {
       settings.api.retire().catch(report);
       return done;
     };
-    register('link', { ...pairing.api, revoke, compact: admin.compact });
+    register('link', { ...pairing.api, revoke });
     return pairing;
   };
 

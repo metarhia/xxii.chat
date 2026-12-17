@@ -1,7 +1,7 @@
 import { coded } from './canonical.js';
 import { checkRelay, createRelayUnit } from './relay-unit.js';
 
-const STORAGE = new Set(['push', 'pull', 'prune', 'subscribe']);
+const STORAGE = new Set(['push', 'pull', 'subscribe']);
 
 const createProtectedRelay = (connection) => {
   const handlers = {
@@ -80,7 +80,6 @@ const createProtectedRelay = (connection) => {
     watch: call('members'),
     push: call('push'),
     pull: call('pull'),
-    prune: call('prune'),
     subscribe: call('subscribe'),
   };
 };

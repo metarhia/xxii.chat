@@ -33,7 +33,6 @@ message text.
 | `protected/scope`, `protected/forbidden`                                                                       | Not your scope                                                         |                                   |
 | `protected/quota`, `protected/size`, `protected/rate`                                                          | A limit                                                                | Wait or prune                     |
 | `protected/missing`, `protected/record`                                                                        | Blob absent or different                                               | Ask another source                |
-| `protected/uncovered`                                                                                          | No checkpoint covers the records                                       | Write a checkpoint first          |
 | `chain/*`                                                                                                      | Membership history: `unknown`, `forbidden`, `invalid`, `size`, `quota` | Synchronize membership first      |
 | `conversation/*`                                                                                               | `exists`, `unknown`, `forbidden`, `invalid`, `quota`                   |                                   |
 | `hosting/*`                                                                                                    | `invalid`, `busy`, `limit`, `unavailable`, `approval-required`         | For `busy` try again              |
@@ -71,7 +70,7 @@ Codes that do not leave the worker and its tabs, by area:
 | Account and devices | `identity`, `genesis`, `descriptor`, `event`, `store`, `membership`, `admit`, `revoke`, `transfer`, `leave`, `device`, `permissions`, `enroll` |
 | Recovery            | `recover`, `recovery`, `package`, `archive`, `rotate`                                                                                          |
 | Pairing             | `pairing`, `invite`, `forward`, `qr`                                                                                                           |
-| Encrypted data      | `scope`, `op`, `operation`, `envelope`, `keyring`, `log`, `outbox`, `checkpoint`, `anchor`, `snapshot`, `quarantine`, `retention`, `gc`        |
+| Encrypted data      | `scope`, `op`, `operation`, `envelope`, `keyring`, `log`, `outbox`, `checkpoint`, `anchor`, `quarantine`, `retention`, `gc`                    |
 | Services            | `direct`, `personal`, `file`, `files`, `hosting`, `sync`, `peer`, `authorship`, `conversation`, `session`                                      |
 
 To list them from the code:
