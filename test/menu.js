@@ -5,8 +5,10 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
+const { openSizedAs } = require('./fixtures/chat-found.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
 
-const { MEDIA_FLAGS, launch, startCallServer, READY } = harness;
+const { MEDIA_FLAGS, launch, startCallServer } = harness;
 
 const DESKTOP = { width: 1000, height: 700, mobile: false };
 const PHONE = { width: 390, height: 844, mobile: true };
@@ -142,24 +144,14 @@ const letterKey = (character) => {
   return { key: character, code, vk: upper.charCodeAt(0), text: character };
 };
 
-const openPage = async (t, browser, viewport = DESKTOP, nick = 'alex') => {
-  const browserContextId = await harness.newContext(t, browser);
-  const target = { url: 'about:blank', browserContextId };
-  const { targetId } = await browser.request('Target.createTarget', target);
-  const attach = { targetId, flatten: true };
-  const { sessionId } = await browser.request('Target.attachToTarget', attach);
+const openPage = async (t, browser) => {
+  const { sessionId } = await openSizedAs(t, browser, 'alex', DESKTOP);
   const send = (method, params = {}) =>
     browser.request(method, params, sessionId);
-  await send('Runtime.enable');
-  await send('Page.enable');
-  await harness.loadAs(browser, sessionId, nick);
   await send('Page.bringToFront');
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const run = (body) => harness.run(browser, sessionId, body);
   const wait = (body) => harness.wait(browser, sessionId, body);
-  const size = { deviceScaleFactor: 1, ...viewport };
-  await send('Emulation.setDeviceMetricsOverride', size);
-  await wait(READY);
   return { send, run, wait };
 };
 
@@ -360,6 +352,11 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
   });
 
   await t.test('a pointer open focuses the menu element', async () => {
+    await run(`document.getElementById('t-left').focus();`);
+    await openOn(page, 'main', 't-top', { keyboard: false });
+    await run(`probe.menus.main.menu.close();`);
+    assert.equal(await where(page), 't-left');
+    assert.deepEqual(await eventsOf(page), []);
     await clickOn(page, '#t-top');
     await openOn(page, 'main', 't-top', { keyboard: false });
     assert.equal(await where(page), 'menu');
@@ -634,15 +631,15 @@ test('Anchored menus in Chrome', { timeout: 240000 }, async (t) => {
 
   await t.test('the message menu keeps its reactions and roles', async () => {
     await run(
-      `app.username = 'ada';
-      await app.writeMessage(app.chat, 'menu line', undefined, [], '');
-      return true;`,
+      chatScript(`app.username = 'ada';
+      await chatSend(app.chat, 'menu line');
+      return true;`),
     );
     await wait(
-      `app.render();
+      chatScript(`app.render();
       const row = [...app.messageList.querySelectorAll('.message')].find(
         (item) => item.querySelector('.content').textContent === 'menu line');
-      return Boolean(app.replica.get(row?.dataset.id)?.proof);`,
+      return Boolean(row) && chatConfirmed('menu line');`),
     );
     await run(
       `const style = document.createElement('style');
@@ -898,8 +895,7 @@ test('The roster menu', { timeout: 180000 }, async (t) => {
   const page = await openPage(t, browser);
   const { run, wait } = page;
   await run(
-    `app.selectChat('general');
-    await app.startCall('general');
+    `await app.startCall(app.chat);
     return true;`,
   );
   await run(

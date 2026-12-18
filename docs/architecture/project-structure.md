@@ -13,7 +13,7 @@ xxii.chat/
 │   ├── lib/                      small helpers for the server
 │   ├── db/globalstorage/         open and close the server storage
 │   ├── config/                   settings, `<name>.<MODE>.js` overrides
-│   ├── schemas/                  entity descriptions, not used by the code
+│   ├── schemas/                  entity descriptions loaded by Impress
 │   ├── cert/<name>/              TLS certificates, not in Git
 │   ├── data/                     server data, not in Git
 │   └── static/                   everything the browser loads
@@ -33,14 +33,14 @@ api  →  domain  →  lib, db.globalstorage, lib.shared → static (marked S)
 screens (xxii-*)  →  app, controllers  →  worker units  →  services  →  storage, crypto
 ```
 
-| From                 | May use                                           | Must not                                       |
-| -------------------- | ------------------------------------------------- | ---------------------------------------------- |
-| `api/`               | `domain`                                          | storage, crypto, rules of its own              |
-| `domain/`            | other domains in functions, `db`, `lib`, `config` | other domains while the file loads             |
-| Screens              | `app`, controllers, `view.js`                     | storage, keys                                  |
-| Tab modules          | worker units over Metacom                         | the storage directly; only its I/O worker does |
-| Worker services      | storage, crypto modules                           | the DOM, `localStorage`                        |
-| Modules marked **S** | other modules marked **S**, Web Crypto            | DOM, `self`, `navigator`, Node.js modules      |
+| From                 | May use                                           | Must not                                  |
+| -------------------- | ------------------------------------------------- | ----------------------------------------- |
+| `api/`               | `domain`                                          | storage, crypto, rules of its own         |
+| `domain/`            | other domains in functions, `db`, `lib`, `config` | other domains while the file loads        |
+| Screens              | `app`, controllers, `view.js`                     | storage, keys                             |
+| Tab modules          | worker units over Metacom                         | open GlobalStorage or manage its keys     |
+| Worker services      | storage, crypto modules                           | the DOM, `localStorage`                   |
+| Modules marked **S** | other modules marked **S**, Web Crypto            | DOM, `self`, `navigator`, Node.js modules |
 
 ## Where to put something new
 
@@ -49,8 +49,8 @@ screens (xxii-*)  →  app, controllers  →  worker units  →  services  →  
 | A server method         | `application/api/<unit>/<method>.js`, logic and test in `application/domain`                                          |
 | A screen                | A custom element `xxii-<name>` in `application/static/<name>.js`, style in `default.css`                              |
 | A setting               | `app-settings.js` or `call-settings.js`, its page `settings-<page>.js`, `personal-registry.js` if devices share it    |
-| A stored record         | `application/static/storage-schema.js`, used by browser and node; what a node exchanges: `hosted-sync.js`             |
-| A shared collection     | `personal-registry.js`, `personal-rules.js`, `personal-merge.js`                                                      |
+| A stored record         | `application/static/storage-schema.js`, used by browser and node                                                      |
+| A shared collection     | `personal-registry.js`, `personal-list.js`, `personal-sync.js`, `personal-merge.js`                                   |
 | A worker method         | Its service, its `.d.ts`; see [specs/api/worker.md](../../specs/api/worker.md)                                        |
 | A format that is signed | A module marked **S**, fixtures in `test/fixtures/multi-device`                                                       |
 | A document              | `docs/<module>` or `specs/<module>`, and a line in the `README.md` of that folder                                     |
@@ -68,4 +68,4 @@ screens (xxii-*)  →  app, controllers  →  worker units  →  services  →  
 ## Not in Git
 
 `application/data`, `*.pem`, `application/static/.release-v*.json`,
-`.plan/` (papers of work in progress), `log/`, `node_modules/`. See `.gitignore` for the exact list.
+`log/`, `node_modules/`. See `.gitignore` for the exact list.

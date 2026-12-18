@@ -100,8 +100,15 @@ hour takes about 2.7 GB in `1080p30` and 1.4 GB in `720p30`.
 - **Import recordings** copies files into the storage and leaves the originals.
 - Group actions use the order shown in the library, even after a refresh.
   Attach and delete each require every selected recording to allow that action.
-- A recording can be attached to a chat (up to 10 MB), or shared as a
-  [video](../../api/peer.md#video-swarm) that viewers load from each other.
+- A recording can be attached to a chat (up to 10 MB).
+- **Publish to chat or feed** asks for a title, a description, chapters and
+  captions and puts the recording with these details into the message box
+  of the chosen chat.
+- **Share video** makes, copies and withdraws links to the watch page. Each
+  link has its own token; the node gives the sealed file to whoever holds
+  it, and the key stays in the link. Viewers load chunks from each other.
+- Deleting a recording names the number of its links first and then
+  withdraws them.
 
 ## Without a call
 

@@ -74,7 +74,7 @@ interface StunCodec {
   methodOf(type: number): number;
   classOf(type: number): StunKind;
   isStun(buffer: Buffer): boolean;
-  decode(buffer: Buffer): StunMessage | null;
+  decode(buffer: Buffer, maxAttributes?: number): StunMessage | null;
   find(message: StunMessage, type: number): StunDecodedAttribute | undefined;
   attribute(type: number, value: Buffer): Buffer;
   header(type: number, length: number, transactionId: Buffer): Buffer;
@@ -112,7 +112,8 @@ interface IceServerOptions {
   tlsPort?: number;
   tls?: { key: string; cert: string } | null;
   publicAddress?: string;
-  relayPorts?: [number, number];
+  /** UDP relay ports must be integers with `1 <= first <= last <= 65535`. */
+  relayPorts?: [first: number, last: number];
   secret?: string;
   credentialTtl?: number;
   allocationsPerPeer?: number;
@@ -121,6 +122,9 @@ interface IceServerOptions {
   channelLifetime?: number;
   relayBitrate?: number;
   allowPrivatePeers?: boolean;
+  maxConnections?: number;
+  /** Connections without an allocation from one IPv4 address or IPv6 /64. */
+  connectionsPerAddress?: number;
   realm?: string;
   software?: string;
   console?: IceServerConsole;
@@ -205,6 +209,7 @@ declare const protocols: readonly ['stun.turn', 'stun.nat-discovery'];
 
 interface CredentialsOptions {
   secret: string;
+  /** 1 to 128 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`. */
   peer: string;
   credentialTtl?: number;
   now?: number;
@@ -221,6 +226,10 @@ interface IceServersOptions {
   port?: number;
   tlsPort?: number;
   secret?: string;
+  /**
+   * 1 to 128 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`.
+   * Omit or use an empty string for STUN only.
+   */
   peer?: string;
   credentialTtl?: number;
   now?: number;

@@ -1,4 +1,3 @@
-import { createDirectChat } from './direct-chat.js';
 import {
   emptyBook,
   observe,
@@ -10,14 +9,6 @@ import { askConfirm } from './confirm-dialog.js';
 import { preferenceEntries, preferencesFor } from './preferences.js';
 
 const BOOK_KEY = 'xxii:contact-trust:';
-const LABELS = {
-  pending: 'sending',
-  relayed: 'sent',
-  sent: 'sent',
-  delivered: 'delivered',
-  read: 'read',
-  refused: 'not delivered',
-};
 const OPEN = ['open', 'incoming', 'requested'];
 
 const readBook = (owner) => {
@@ -48,31 +39,6 @@ const saveBook = (owner, book, before) => {
   }
 };
 
-const deliveryLabel = (state) => LABELS[state] ?? '';
-
-const startDirectChat = (app) => {
-  const { api } = app;
-  const chat = createDirectChat({
-    api: api.direct,
-    report: (error) => app.report(error),
-    changed: () => app.scheduleRender(),
-  });
-  app.directChat = chat;
-  api.direct.on('state', (view) => app.directState(view));
-  api.direct.on('changed', (event) => {
-    if (event.entities.length === 0) {
-      const peer = app.directList.get(event.conversation)?.peer;
-      if (peer) app.refreshAuthorTrust(peer);
-    }
-    chat.handle(event);
-  });
-  api.direct
-    .state()
-    .then((view) => app.directState(view))
-    .catch((error) => app.report(error));
-  return chat;
-};
-
 const conversationsOf = (view) => {
   const found = new Map();
   for (const item of view?.conversations ?? []) {
@@ -83,20 +49,18 @@ const conversationsOf = (view) => {
 
 const requestStateOf = (item) => {
   if (item?.state === 'incoming') return 'incoming';
+  if (item?.state === 'open' && item.foreign && !item.sent && !item.pending) {
+    return 'unconfirmed';
+  }
   return item?.state === 'requested' ? 'outgoing' : '';
 };
 
-const noteLinks = (app, links) => {
+const DAMAGES = ['account/fork', 'account/back'];
+
+const noteEvents = (app, events) => {
   let book = app.contactBook;
   const notices = [];
-  for (const link of links) {
-    const { principal } = link;
-    if (!link.connected || principal === null) continue;
-    const { userId, deviceId, head, conflict, perms } = principal;
-    if (userId === app.userId || !perms.includes('read-direct')) continue;
-    const continuity = conflict === null ? 'extends' : 'fork';
-    const nick = app.mesh.peers.get(link.remote)?.nick ?? '';
-    const event = { userId, deviceId, head, continuity, nick };
+  for (const event of events) {
     const result = observe(book, event);
     book = result.book;
     if (result.notice !== null) notices.push(result.notice);
@@ -105,6 +69,38 @@ const noteLinks = (app, links) => {
   saveBook(app.userId, book, app.contactBook);
   app.contactBook = book;
   return notices;
+};
+
+const continuityOf = async (app, { userId, scope }) => {
+  const args = { userId, head: '', seq: 0, scope };
+  try {
+    const { head } = await app.api.accounts.state(args);
+    return { head, continuity: 'same' };
+  } catch (error) {
+    if (DAMAGES.includes(error.code)) return { head: '', continuity: 'fork' };
+    return null;
+  }
+};
+
+const noteLinks = async (app, links) => {
+  const owner = app.userId;
+  const events = [];
+  for (const link of links) {
+    const { principal } = link;
+    if (!link.connected || principal === null) continue;
+    const { userId, deviceId, kind } = principal;
+    if (userId === owner || kind !== 'full') continue;
+    const found = await continuityOf(app, principal);
+    if (found === null) continue;
+    const nick = app.mesh.peers.get(link.remote)?.nick ?? '';
+    events.push({ userId, deviceId, nick, ...found });
+  }
+  return app.userId === owner ? noteEvents(app, events) : [];
+};
+
+const noteDamage = (app, userId) => {
+  const event = { userId, deviceId: '', head: '', continuity: 'fork' };
+  return noteEvents(app, [event]);
 };
 
 const verifyContact = async (app, userId) => {
@@ -118,7 +114,7 @@ const verifyContact = async (app, userId) => {
   ];
   if (isEventId(found.changed)) {
     lines.push(
-      'Compare the membership fingerprint too.',
+      'Compare the device list fingerprint too.',
       ...fingerprintRows(head),
     );
   }
@@ -141,11 +137,10 @@ export {
   OPEN,
   readBook,
   BOOK_KEY,
-  deliveryLabel,
-  startDirectChat,
   conversationsOf,
   requestStateOf,
   noteLinks,
+  noteDamage,
   verifyContact,
   needsVerification,
 };

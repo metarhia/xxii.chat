@@ -72,7 +72,6 @@ const readSettings = (storage) => {
 };
 
 const backendOf = (storage) => ({
-  keys: [SETTINGS_KEY],
   items: () => [itemOfSettings('call-settings', readSettings(storage))],
   act: (id, action, ops) => {
     const merged = { ...readSettings(storage) };

@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const build = require('./fixtures/multi-device/membership-build.js');
+const build = require('./fixtures/multi-device/account-build.js');
 const { codeOf, codeOfSync } = require('./fakes.js');
 
 const STATIC = '../application/static/';
@@ -11,30 +11,47 @@ const NOW = 1700000100000;
 const ORIGIN = 'https://chat.example';
 
 const load = async () => {
-  const lib = await build.addStore(await build.load());
+  const lib = await build.load();
   lib.auth = await import(`${STATIC}auth.js`);
-  lib.cache = await import(`${STATIC}membership-cache.js`);
+  lib.records = await import(`${STATIC}identity-records.js`);
   return lib;
 };
 
-const stores = async (lib, w, events, count) => {
-  const backend = lib.store.createMemoryBackend();
-  await lib.store.initStore({ backend, genesis: w.genesis.text });
-  const store = await lib.store.openStore({ backend });
-  for (const text of events.slice(0, count)) await store.submit(text);
-  return store;
+const signed = async (lib, device) => {
+  const { descriptor, keys } = device;
+  const record = await lib.records.signDescriptor(descriptor, keys.signPrivate);
+  return { ...device, record };
+};
+
+const lookupOf = (lib, known) => async (userId, events) => {
+  const state = known.get(userId);
+  if (state !== undefined) return state;
+  if (events === null) return null;
+  const found = await lib.list.replay(events);
+  known.set(found.userId, found);
+  return found;
 };
 
 const setup = async () => {
   const lib = await load();
-  const chain = await build.chain(lib);
-  const { w, events } = chain;
-  const full = await stores(lib, w, events, events.length);
-  const early = await stores(lib, w, events, 2);
+  const user = await build.createUser(lib, 'auth');
+  await user.add('b');
+  await user.add('s', 'storage');
+  await user.add('x');
+  await user.remove('x');
+  const stranger = await build.deviceOf(lib, 'auth-n', 'Stranger');
+  const devices = {};
+  for (const label of ['a', 'b', 's', 'x']) {
+    devices[label] = await signed(lib, user.devices[label]);
+  }
+  devices.n = await signed(lib, stranger);
+  const known = new Map([[user.userId, user.state()]]);
+  const lookup = lookupOf(lib, known);
   const audience = await lib.auth.originAudience(ORIGIN);
   const bytes = new Uint8Array(32).fill(7);
   const channel = lib.canonical.b64u(bytes);
-  return { lib, ...chain, full, early, audience, bytes, channel };
+  const ctx = { lib, user, devices, known, lookup, audience, bytes };
+  return { ...ctx, channel, userId: user.userId };
 };
 
 const challengeOf = (ctx, extra = {}) =>
@@ -44,52 +61,41 @@ const challengeOf = (ctx, extra = {}) =>
     ...extra,
   });
 
-const answer = async (ctx, device, store, read, extra = {}) => {
-  const { auth } = ctx.lib;
+const answer = async (ctx, device, read, extra = {}) => {
   const keys = { deviceId: device.deviceId, ...device.keys };
-  return auth.answerChallenge({
+  return ctx.lib.auth.answerChallenge({
     challenge: read.text,
     keys,
     descriptor: device.record,
-    genesis: ctx.w.genesis.text,
-    store,
+    userId: ctx.userId,
     channel: ctx.bytes,
     ...extra,
   });
 };
 
 const verify = (ctx, text, read, extra = {}) => {
-  const cache = extra.cache ?? ctx.cache;
+  const lookup = extra.lookup ?? ctx.lookup;
   const issued = { challenge: read.text, issuedAt: NOW };
   const { expect = { audience: ctx.audience, channel: ctx.channel } } = extra;
   const now = extra.now ?? NOW + 100;
-  return ctx.lib.auth.verifyResponse({ text, issued, cache, now, expect });
+  return ctx.lib.auth.verifyResponse({ text, issued, lookup, now, expect });
 };
 
-const run = async (ctx, device, store, extra = {}) => {
+const run = async (ctx, device, extra = {}) => {
   const read = await challengeOf(ctx);
-  const given = await answer(ctx, device, store, read);
-  ctx.cache ??= ctx.lib.cache.createMembershipCache();
-  return verify(ctx, given.text, read, extra);
-};
-
-const fresh = (ctx) => {
-  ctx.cache = ctx.lib.cache.createMembershipCache();
-  return ctx;
+  const given = await answer(ctx, device, read, extra);
+  return verify(ctx, given.text, read);
 };
 
 const forged = async (ctx, read, fields, signer) => {
-  const { devices } = ctx.w;
+  const { b } = ctx.devices;
   const base = {
     challenge: read.text,
-    userId: ctx.w.genesis.userId,
-    deviceId: devices.b.deviceId,
-    descriptor: devices.b.record,
-    head: ctx.full.head ?? ctx.state.head,
-    gen: 0,
-    seq: ctx.state.seq,
+    userId: ctx.userId,
+    deviceId: b.deviceId,
+    descriptor: b.record,
     channel: ctx.channel,
-    signPrivate: devices.b.keys.signPrivate,
+    signPrivate: b.keys.signPrivate,
   };
   const options = { ...base, ...fields };
   if (signer) options.signPrivate = signer.keys.signPrivate;
@@ -109,42 +115,100 @@ const raw = async (ctx, device, given, fields) => {
   return canonical.canonicalText({ ...body, sig: canonical.b64u(signature) });
 };
 
-test('a member device authenticates with its membership proof', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
-  const { principal, learned } = await run(ctx, b, ctx.full);
-  assert.equal(learned, true);
-  assert.equal(principal.userId, ctx.w.genesis.userId);
+test('a present device signs in by the account list', async () => {
+  const ctx = await setup();
+  const { a, b, s } = ctx.devices;
+  const { principal } = await run(ctx, b);
+  assert.deepEqual(Object.keys(principal).sort(), [
+    'admin',
+    'deviceId',
+    'kind',
+    'sessionId',
+    'userId',
+  ]);
+  assert.equal(principal.userId, ctx.userId);
   assert.equal(principal.deviceId, b.deviceId);
-  assert.equal(principal.admin, true);
-  assert.equal(principal.stale, false);
-  assert.equal(principal.conflict, null);
-  assert.equal(principal.role, 'client');
-  assert.equal(principal.head, ctx.state.head);
-  assert.equal(principal.currentHead, ctx.state.head);
-  assert.equal(principal.kind, 'mobile');
-  const reduced = ctx.lib.records.INTERACTIVE_PERMS.filter(
-    (perm) => perm !== 'read-direct',
-  );
-  assert.deepEqual(principal.perms, reduced);
+  assert.equal(principal.kind, 'full');
+  assert.equal(principal.admin, false);
   assert.equal(principal.sessionId.length, 22);
+  assert.equal((await run(ctx, a)).principal.admin, true);
+  assert.equal((await run(ctx, s)).principal.kind, 'storage');
 });
 
-test('the same device authenticates again without a proof', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
-  await run(ctx, b, ctx.full);
-  const read = await challengeOf(ctx);
-  const given = await answer(ctx, b, ctx.full, read, { withProof: false });
-  assert.ok(!given.text.includes('"proof"'));
-  const { principal, learned } = await verify(ctx, given.text, read);
-  assert.equal(learned, false);
+test('an unknown account signs in only with its events', async () => {
+  const ctx = await setup();
+  ctx.known.clear();
+  const { b } = ctx.devices;
+  assert.equal(await codeOf(run(ctx, b)), 'auth/unknown-user');
+  const events = ctx.user.texts();
+  const { principal } = await run(ctx, b, { events });
   assert.equal(principal.deviceId, b.deviceId);
-  const other = fresh(await setup());
-  const read2 = await challengeOf(other);
-  const text = (await answer(other, b, other.full, read2, { withProof: false }))
-    .text;
-  assert.equal(await codeOf(verify(other, text, read2)), 'auth/unknown-user');
+  assert.equal(ctx.known.get(ctx.userId).seq, ctx.user.state().seq);
+  const given = await answer(ctx, b, await challengeOf(ctx), { events });
+  assert.ok(given.text.includes('"events"'));
+  const plain = await answer(ctx, b, await challengeOf(ctx));
+  assert.ok(!plain.text.includes('"events"'));
+});
+
+test('events in a response are bounded', async () => {
+  const ctx = await setup();
+  const { b } = ctx.devices;
+  const read = await challengeOf(ctx);
+  const many = Array.from({ length: 65 }, () => 'x');
+  for (const events of [[], many, [7], 'text']) {
+    const made = answer(ctx, b, read, { events });
+    assert.equal(await codeOf(made), 'auth/events');
+  }
+});
+
+test('a removed or foreign device is refused', async () => {
+  const ctx = await setup();
+  const { x, n } = ctx.devices;
+  assert.equal(await codeOf(run(ctx, x)), 'auth/revoked');
+  assert.equal(await codeOf(run(ctx, n)), 'auth/revoked');
+});
+
+test('forged identities do not authenticate', async () => {
+  const ctx = await setup();
+  const { a, n } = ctx.devices;
+  const read = await challengeOf(ctx);
+  const stolen = await forged(ctx, read, {}, a);
+  assert.equal(await codeOf(verify(ctx, stolen.text, read)), 'auth/signature');
+  const wrongId = await forged(ctx, read, { deviceId: a.deviceId });
+  assert.equal(await codeOf(verify(ctx, wrongId.text, read)), 'auth/device');
+  const mine = await forged(ctx, read, {}, n);
+  assert.equal(await codeOf(verify(ctx, mine.text, read)), 'auth/signature');
+  const other = { ...ctx, lookup: async () => ctx.user.state() };
+  const user = await forged(ctx, read, { userId: 'f'.repeat(64) });
+  assert.equal(await codeOf(verify(other, user.text, read)), 'auth/user');
+});
+
+test('a descriptor is checked by its key and signature', async () => {
+  const ctx = await setup();
+  const { a, b } = ctx.devices;
+  const renamed = { ...b.descriptor, name: 'Evil twin' };
+  const { signDescriptor } = ctx.lib.records;
+  const resigned = await signDescriptor(renamed, b.keys.signPrivate);
+  const first = await challengeOf(ctx);
+  const named = await forged(ctx, first, { descriptor: resigned });
+  const { principal } = await verify(ctx, named.text, first);
+  assert.equal(principal.deviceId, b.deviceId);
+  const torn = { ...b.record, name: 'Evil twin' };
+  const second = await challengeOf(ctx);
+  const edited = await forged(ctx, second, { descriptor: torn });
+  const tornCode = await codeOf(verify(ctx, edited.text, second));
+  assert.equal(tornCode, 'descriptor/signature');
+  const state = ctx.user.state();
+  const swap = (device) =>
+    device.deviceId === b.deviceId
+      ? { ...device, sign: a.descriptor.sign }
+      : device;
+  const devices = state.devices.map(swap);
+  const lookup = async () => ({ ...state, devices });
+  const third = await challengeOf(ctx);
+  const given = await answer(ctx, b, third);
+  const code = await codeOf(verify(ctx, given.text, third, { lookup }));
+  assert.equal(code, 'auth/descriptor');
 });
 
 test('challenges carry role, audience and a short ttl', async () => {
@@ -186,75 +250,15 @@ test('challenges carry role, audience and a short ttl', async () => {
 });
 
 test('a response in the peer role is refused', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
+  const ctx = await setup();
+  const { b } = ctx.devices;
   const read = await challengeOf(ctx);
-  const given = await answer(ctx, b, ctx.full, read);
+  const given = await answer(ctx, b, read);
   const relabeled = await raw(ctx, b, given, { role: 'peer' });
   assert.equal(await codeOf(ctx.lib.auth.readResponse(relabeled)), 'auth/role');
   assert.equal(await codeOf(verify(ctx, relabeled, read)), 'auth/role');
   const { principal } = await verify(ctx, given.text, read);
-  assert.equal(principal.role, 'client');
-});
-
-test('forged identities do not authenticate', async () => {
-  const ctx = fresh(await setup());
-  const { a, b, n } = ctx.w.devices;
-  const read = await challengeOf(ctx);
-  const withProof = await answer(ctx, b, ctx.full, read);
-  const proof = JSON.parse(withProof.text).proof;
-  const stolen = await forged(ctx, read, { proof }, a);
-  assert.equal(await codeOf(verify(ctx, stolen.text, read)), 'auth/signature');
-  const wrongId = await forged(ctx, read, { deviceId: a.deviceId, proof });
-  assert.equal(await codeOf(verify(ctx, wrongId.text, read)), 'auth/device');
-  const mine = await forged(ctx, read, { proof }, n);
-  assert.equal(await codeOf(verify(ctx, mine.text, read)), 'auth/signature');
-  const otherUser = 'f'.repeat(64);
-  const user = await forged(ctx, read, { userId: otherUser, proof });
-  assert.equal(await codeOf(verify(ctx, user.text, read)), 'auth/user');
-  const outsider = await forged(
-    ctx,
-    read,
-    {
-      deviceId: n.deviceId,
-      descriptor: n.record,
-      proof,
-      signPrivate: n.keys.signPrivate,
-    },
-    n,
-  );
-  assert.equal(await codeOf(verify(ctx, outsider.text, read)), 'auth/inactive');
-  assert.equal(ctx.cache.size(), 1);
-});
-
-test('a descriptor that differs from the membership is rejected', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
-  const read = await challengeOf(ctx);
-  const given = await answer(ctx, b, ctx.full, read);
-  const parsed = JSON.parse(given.text);
-  const renamed = { ...b.body, name: 'Evil twin' };
-  const signed = await ctx.lib.records.signDescriptor(
-    renamed,
-    b.keys.signPrivate,
-  );
-  const proof = parsed.proof;
-  const resigned = await forged(ctx, read, { descriptor: signed, proof });
-  assert.equal(
-    await codeOf(verify(ctx, resigned.text, read)),
-    'auth/descriptor',
-  );
-  const torn = { ...b.record, name: 'Evil twin' };
-  const edited = await forged(ctx, read, { descriptor: torn, proof });
-  assert.equal(
-    await codeOf(verify(ctx, edited.text, read)),
-    'descriptor/signature',
-  );
-  const kind = await forged(ctx, read, {
-    descriptor: { ...b.record, kind: 'laptop' },
-    proof,
-  });
-  assert.match(await codeOf(verify(ctx, kind.text, read)), /^descriptor\//);
+  assert.equal(principal.deviceId, b.deviceId);
 });
 
 test('a challenge answers once, for its owner, before it expires', async () => {
@@ -278,15 +282,15 @@ test('a challenge answers once, for its owner, before it expires', async () => {
     'auth/challenge',
   );
   assert.equal(table.size(), 0);
-  const cache = ctx.lib.cache.createMembershipCache();
-  const given = await answer(ctx, ctx.w.devices.b, ctx.full, read);
+  const given = await answer(ctx, ctx.devices.b, read);
   const late = clock + 30001;
-  const options = { text: given.text, issued, cache, now: late };
+  const { lookup } = ctx;
+  const options = { text: given.text, issued, lookup, now: late };
   assert.equal(await codeOf(auth.verifyResponse(options)), 'auth/expired');
   const early = { ...options, now: clock + 30000 };
   const expect = { channel: ctx.channel };
   const result = await auth.verifyResponse({ ...early, expect });
-  assert.equal(result.principal.deviceId, ctx.w.devices.b.deviceId);
+  assert.equal(result.principal.deviceId, ctx.devices.b.deviceId);
 });
 
 test('the challenge table bounds, expires and drops challenges', async () => {
@@ -317,18 +321,18 @@ test('the challenge table bounds, expires and drops challenges', async () => {
 });
 
 test('wrong audience or role is refused on both sides', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
+  const ctx = await setup();
+  const { b } = ctx.devices;
   const read = await challengeOf(ctx);
   const other = await ctx.lib.auth.originAudience('https://evil.example');
   const audience = { expect: { audience: other } };
-  const wrongAudience = answer(ctx, b, ctx.full, read, audience);
+  const wrongAudience = answer(ctx, b, read, audience);
   assert.equal(await codeOf(wrongAudience), 'auth/audience');
-  const wrongRole = answer(ctx, b, ctx.full, read, {
+  const wrongRole = answer(ctx, b, read, {
     expect: { role: 'peer' },
   });
   assert.equal(await codeOf(wrongRole), 'auth/role');
-  const given = await answer(ctx, b, ctx.full, read);
+  const given = await answer(ctx, b, read);
   const expect = { audience: other, channel: ctx.channel };
   assert.equal(
     await codeOf(verify(ctx, given.text, read, { expect })),
@@ -337,10 +341,10 @@ test('wrong audience or role is refused on both sides', async () => {
 });
 
 test('a response is bound to the session it was made in', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
+  const ctx = await setup();
+  const { b } = ctx.devices;
   const read = await challengeOf(ctx);
-  const given = await answer(ctx, b, ctx.full, read);
+  const given = await answer(ctx, b, read);
   const { channel } = JSON.parse(given.text);
   assert.equal(channel, ctx.channel);
   const elsewhere = ctx.lib.canonical.b64u(new Uint8Array(32).fill(9));
@@ -367,20 +371,19 @@ test('a response is bound to the session it was made in', async () => {
     await codeOf(verify(ctx, rewritten, read, { expect: moved })),
     'auth/signature',
   );
-  assert.equal(ctx.cache.size(), 0);
   const { principal } = await verify(ctx, given.text, read);
   assert.equal(principal.deviceId, b.deviceId);
 });
 
 test('a response carries a 32-byte channel or none is made', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
+  const ctx = await setup();
+  const { b } = ctx.devices;
   const read = await challengeOf(ctx);
   for (const channel of [undefined, null, ctx.channel, new Uint8Array(31)]) {
-    const made = answer(ctx, b, ctx.full, read, { channel });
+    const made = answer(ctx, b, read, { channel });
     assert.equal(await codeOf(made), 'auth/binding');
   }
-  const given = await answer(ctx, b, ctx.full, read);
+  const given = await answer(ctx, b, read);
   const parsed = JSON.parse(given.text);
   delete parsed.channel;
   const missing = ctx.lib.canonical.canonicalText(parsed);
@@ -397,122 +400,16 @@ test('a response carries a 32-byte channel or none is made', async () => {
 });
 
 test('a response answers only the challenge it was made for', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
+  const ctx = await setup();
+  const { b } = ctx.devices;
   const first = await challengeOf(ctx);
   const second = await challengeOf(ctx);
-  const given = await answer(ctx, b, ctx.full, first);
+  const given = await answer(ctx, b, first);
   assert.equal(await codeOf(verify(ctx, given.text, second)), 'auth/challenge');
 });
 
-test('a revoked device is refused even with an old head', async () => {
-  const ctx = fresh(await setup());
-  const { b, c } = ctx.w.devices;
-  await run(ctx, b, ctx.full);
-  const result = run(ctx, c, ctx.early);
-  assert.equal(await codeOf(result), 'auth/revoked');
-});
-
-test('a stale head is accepted with the current permissions', async () => {
-  const ctx = fresh(await setup());
-  const { a, b } = ctx.w.devices;
-  await run(ctx, b, ctx.full);
-  const { principal } = await run(ctx, a, ctx.early);
-  assert.equal(principal.stale, true);
-  assert.equal(principal.admin, false);
-  assert.equal(principal.currentHead, ctx.state.head);
-  assert.notEqual(principal.head, principal.currentHead);
-  assert.equal(principal.seq, 2);
-  const interactive = ctx.lib.records.INTERACTIVE_PERMS;
-  assert.deepEqual(principal.perms, interactive);
-});
-
-test('a head the verifier does not know is refused', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
-  const read = await challengeOf(ctx);
-  const given = await answer(ctx, b, ctx.full, read);
-  const proof = JSON.parse(given.text).proof;
-  const bogus = 'ab'.repeat(32);
-  const lie = await forged(ctx, read, { head: bogus, proof });
-  assert.equal(await codeOf(verify(ctx, lie.text, read)), 'auth/unknown-head');
-  const position = await forged(ctx, read, { gen: 3, proof });
-  assert.equal(await codeOf(verify(ctx, position.text, read)), 'auth/position');
-  fresh(ctx);
-  const early = await answer(ctx, ctx.w.devices.a, ctx.early, read);
-  const text = JSON.parse(early.text);
-  const cut = { ...text.proof, events: text.proof.events.slice(0, 1) };
-  const half = await forged(ctx, read, {
-    userId: text.userId,
-    deviceId: ctx.w.devices.a.deviceId,
-    descriptor: ctx.w.devices.a.record,
-    head: text.head,
-    seq: text.seq,
-    proof: cut,
-    signPrivate: ctx.w.devices.a.keys.signPrivate,
-  });
-  assert.equal(await codeOf(verify(ctx, half.text, read)), 'auth/unknown-head');
-});
-
-test('a branch that is not the canonical history is refused', async () => {
-  const ctx = fresh(await setup());
-  const { lib, w, events } = ctx;
-  const { a, b, c } = w.devices;
-  const { membership } = lib;
-  const branchState = (
-    await membership.replay(w.genesis.text, events.slice(0, 1))
-  ).state;
-  const fork = await membership.createPermissions({
-    state: branchState,
-    issuer: a.deviceId,
-    signPrivate: a.keys.signPrivate,
-    device: b.deviceId,
-    perms: ['relay'],
-  });
-  await run(ctx, b, ctx.full);
-  const orphan = await stores(lib, w, [events[0], fork.text], 2);
-  const read = await challengeOf(ctx);
-  const given = await answer(ctx, a, orphan, read);
-  assert.equal(await codeOf(verify(ctx, given.text, read)), 'auth/branch');
-  assert.ok(c);
-});
-
-test('proofs are bounded and verified', async () => {
-  const ctx = fresh(await setup());
-  const { a, b } = ctx.w.devices;
-  const read = await challengeOf(ctx);
-  const given = await answer(ctx, b, ctx.full, read);
-  const parsed = JSON.parse(given.text);
-  const many = Array.from({ length: 65 }, () => '{}');
-  const long = await raw(ctx, b, given, {
-    proof: { ...parsed.proof, events: many },
-  });
-  assert.equal(await codeOf(verify(ctx, long, read)), 'auth/proof-size');
-  const damaged = parsed.proof.events.slice();
-  damaged[0] = damaged[0].replace('"action":"admit"', '"action":"admix"');
-  const bad = await forged(ctx, read, {
-    proof: { ...parsed.proof, events: damaged },
-  });
-  assert.equal(await codeOf(verify(ctx, bad.text, read)), 'auth/proof');
-  const skipped = parsed.proof.events.slice(1);
-  const gap = await forged(ctx, read, {
-    proof: { ...parsed.proof, events: skipped },
-  });
-  const error = await verify(ctx, gap.text, read).catch((e) => e);
-  assert.equal(error.code, 'auth/proof');
-  assert.equal(error.reason, 'store/missing-predecessor');
-  const wrongShape = { proof: { genesis: 1, events: [] } };
-  const shape = await raw(ctx, b, given, wrongShape);
-  assert.equal(await codeOf(verify(ctx, shape, read)), 'auth/proof-shape');
-  const swapped = { ...parsed.proof, genesis: parsed.proof.events[0] };
-  const wrong = await forged(ctx, read, { proof: swapped });
-  assert.equal(await codeOf(verify(ctx, wrong.text, read)), 'auth/proof');
-  assert.equal(ctx.cache.size(), 0);
-  assert.ok(a);
-});
-
 test('oversized and non-canonical messages are rejected early', async () => {
-  const ctx = fresh(await setup());
+  const ctx = await setup();
   const { auth } = ctx.lib;
   const read = await challengeOf(ctx);
   const huge = ' '.repeat(auth.RESPONSE_MAX_BYTES + 1);
@@ -537,9 +434,9 @@ test('oversized and non-canonical messages are rejected early', async () => {
 });
 
 test('version and suite downgrade are refused', async () => {
-  const ctx = fresh(await setup());
+  const ctx = await setup();
   const { auth } = ctx.lib;
-  const { b } = ctx.w.devices;
+  const { b } = ctx.devices;
   const read = await challengeOf(ctx);
   const old = { ...read.challenge, protocol: 0 };
   assert.equal(await codeOf(auth.readChallenge(old)), 'protocol/unsupported');
@@ -552,7 +449,7 @@ test('version and suite downgrade are refused', async () => {
   const conn = { conn: ctx.lib.canonical.b64u(new Uint8Array(16)) };
   const v1 = { ...read.challenge, v: 1, binding: conn };
   assert.equal(await codeOf(auth.readChallenge(v1)), 'auth/version');
-  const given = await answer(ctx, b, ctx.full, read);
+  const given = await answer(ctx, b, read);
   const parsed = JSON.parse(given.text);
   const lowered = { ...parsed, protocol: 0 };
   delete lowered.sig;
@@ -575,11 +472,11 @@ test('version and suite downgrade are refused', async () => {
 });
 
 test('a signature made for another purpose does not authenticate', async () => {
-  const ctx = fresh(await setup());
-  const { b } = ctx.w.devices;
+  const ctx = await setup();
+  const { b } = ctx.devices;
   const { auth, suite, canonical } = ctx.lib;
   const read = await challengeOf(ctx);
-  const given = await answer(ctx, b, ctx.full, read);
+  const given = await answer(ctx, b, read);
   const parsed = JSON.parse(given.text);
   const body = { ...parsed };
   delete body.sig;
@@ -596,50 +493,10 @@ test('a signature made for another purpose does not authenticate', async () => {
   assert.equal(await codeOf(verify(ctx, text, read)), 'auth/signature');
 });
 
-test('a device that is not a member cannot answer a challenge', async () => {
-  const ctx = fresh(await setup());
-  const { n } = ctx.w.devices;
-  const read = await challengeOf(ctx);
-  const result = answer(ctx, n, ctx.full, read);
-  assert.equal(await codeOf(result), 'auth/not-member');
-});
-
-test('the membership cache is bounded and keeps pinned users', async () => {
-  const ctx = await setup();
-  const { lib } = ctx;
-  const cache = lib.cache.createMembershipCache({
-    max: 2,
-    isPinned: (userId) => userId === ctx.w.genesis.userId,
-  });
-  await cache.learn({ genesis: ctx.w.genesis.text, events: ctx.events });
-  const makers = [];
-  for (const label of ['one', 'two', 'three']) {
-    const device = await build.deviceOf(lib, `solo-${label}`, label);
-    const genesis = await lib.records.createGenesis({
-      device: device.body,
-      signPrivate: device.keys.signPrivate,
-    });
-    makers.push(genesis);
-  }
-  for (const genesis of makers) await cache.learn({ genesis: genesis.text });
-  assert.equal(cache.size(), 2);
-  assert.equal(cache.has(ctx.w.genesis.userId), true);
-  assert.equal(cache.has(makers[0].userId), false);
-  assert.equal(cache.has(makers[2].userId), true);
-  const again = await cache.learn({ genesis: ctx.w.genesis.text });
-  assert.equal(again.learned, false);
-  const store = await cache.get(ctx.w.genesis.userId);
-  assert.equal((await store.status()).count, ctx.events.length);
-  assert.equal(await cache.get('a'.repeat(64)), null);
-  const limit = Array.from({ length: 65 }, () => ctx.events[0]);
-  const capped = cache.learn({ genesis: ctx.w.genesis.text, events: limit });
-  assert.equal(await codeOf(capped), 'auth/proof-size');
-});
-
 test('server helpers build the challenge and the expectation', async () => {
-  const ctx = fresh(await setup());
+  const ctx = await setup();
   const { auth } = ctx.lib;
-  const { b } = ctx.w.devices;
+  const { b } = ctx.devices;
   const read = await auth.serverChallenge(ctx.audience, 5000);
   assert.equal(read.challenge.role, 'server');
   assert.equal(read.challenge.ttl, 5000);
@@ -650,7 +507,7 @@ test('server helpers build the challenge and the expectation', async () => {
     audience: ctx.audience,
     channel: ctx.channel,
   });
-  const given = await answer(ctx, b, ctx.full, read);
+  const given = await answer(ctx, b, read);
   const { principal } = await verify(ctx, given.text, read, { expect });
   assert.equal(principal.deviceId, b.deviceId);
   const moved = auth.serverExpect(ctx.audience, new Uint8Array(32).fill(1));

@@ -7,7 +7,7 @@ import {
 } from 'node:http';
 import type { Http2ServerRequest, Http2ServerResponse } from 'node:http2';
 import { Server as HttpsServer } from 'node:https';
-import { Socket } from 'node:net';
+import { BlockList, Socket } from 'node:net';
 import type { SecureContext } from 'node:tls';
 import { Writable } from 'node:stream';
 import { Emitter } from 'metautil';
@@ -26,8 +26,33 @@ export interface CallOptions {
   timeout?: number;
 }
 
+// Inbound streams of one peer that no handler claimed yet: how many are
+// open and how many bytes they hold, each its id, its name and 256 bytes
+// besides its chunks. A new one past either bound is refused with 429, a
+// chunk past maxBytes fails its stream
+export class StreamQuota {
+  streams: number;
+  bytes: number;
+  maxStreams: number;
+  maxBytes: number;
+  // Defaults: 4096 streams and 64 MiB
+  constructor(options?: UnclaimedStreamOptions);
+  readonly isFull: boolean;
+}
+
+export interface UnclaimedStreamOptions {
+  maxUnclaimedStreams?: number;
+  maxUnclaimedBytes?: number;
+}
+
 export interface ReadableOptions {
   highWaterMark?: number;
+  // Called by terminate()
+  cancel?: (readable: MetaReadable) => void | Promise<void>;
+  // The stream counts against it until claim()
+  quota?: StreamQuota;
+  // With a quota, terminate after this many ms without a claim or a chunk.
+  timeout?: number;
 }
 
 export class MetaReadable extends Emitter {
@@ -39,17 +64,23 @@ export class MetaReadable extends Emitter {
   status: string;
   bytesRead: number;
   highWaterMark: number;
+  // A handler took the stream with getStream()
+  readonly claimed: boolean;
+  // Chunks that wait for the reader to take what is queued
+  readonly waiting: number;
   constructor(
     id: string,
     name: string,
     size: number,
     options?: ReadableOptions,
   );
+  claim(): void;
   push(data: ArrayBufferView): Promise<ArrayBufferView>;
   finalize(writable: Writable): Promise<void>;
   pipe(writable: Writable): Writable;
   toBlob(type?: string): Promise<Blob>;
   close(): Promise<void>;
+  // A failed cancellation is reported through 'error'.
   terminate(): Promise<void>;
   read(): Promise<ArrayBufferView | null>;
   [Symbol.asyncIterator](): AsyncIterableIterator<ArrayBufferView>;
@@ -179,7 +210,7 @@ export type EndpointIdentity =
       publicKey: CryptoKey;
       privateKey?: undefined;
       sign: (
-        data: Uint8Array,
+        data: Uint8Array<ArrayBuffer>,
       ) =>
         ArrayBuffer | ArrayBufferView | Promise<ArrayBuffer | ArrayBufferView>;
       credential?: unknown;
@@ -240,6 +271,7 @@ export class MetaWritable extends Emitter {
   drain(): Promise<void>;
   removeListener(event: EventName, listener: (data: unknown) => void): this;
   end(): void;
+  // A failed termination notice is reported through 'error'.
   terminate(): void;
 }
 
@@ -274,6 +306,8 @@ export interface TransportAttachOptions {
   maxMessageSize?: number;
   path?: string;
   verifyClient?: (info: { req: IncomingMessage }) => boolean;
+  // Built from the trustedProxies option of Server, null when it is empty
+  trustedProxies?: BlockList | null;
 }
 
 export function registerTransport(
@@ -448,6 +482,18 @@ export class Metacom extends Emitter {
   // Ends the endpoint session at once, then closes the transport
   close(): void;
   load(...units: Array<string>): Promise<void>;
+  call(
+    unit: string,
+    name: string,
+    args?: unknown,
+    options?: CallOptions,
+  ): Promise<any>;
+  // Direct WebRTC only. Other transports throw TypeError.
+  register(
+    unit: string,
+    methods: Record<string, ProxyHandler>,
+    options?: HostlessRegisterOptions,
+  ): Unregister;
   getStream(id: string): MetaReadable;
   createStream(
     name: string,
@@ -462,15 +508,15 @@ export class Metacom extends Emitter {
   setProxy(proxy: PacketProxy | null): void;
   // Timeout in ms, 0 never expires; a queued packet carries the id of its call
   deliver(data: string, timeout?: number, id?: string): boolean;
-  // Packet a router forwards (null with a chunk): sealed when this
-  // connection's selection, a sealed call or stream of it, or protect covers
-  // it. protect null: it arrived unsealed over a network, refused rather
-  // than sealed. False when it can not be protected as asked; a call that
-  // can not be queued or is refused later is answered through the proxy
+  // Forward a trusted local port's packet (null for a binary chunk).
+  // The upstream seals selected traffic and packets of protected calls
+  // and streams. Set protect to require sealing for this packet as well.
+  // Returns false if protection is unavailable. Queue failures and later
+  // refusals of calls are reported to the proxy.
   relay(
     packet: MetacomPacket | null,
     data: string | Uint8Array,
-    protect?: boolean | null,
+    protect?: boolean,
     timeout?: number,
   ): boolean;
   // Tells the callee to stop the call, withdraws it if it is still queued
@@ -491,7 +537,9 @@ export interface PacketProxy {
   binary(id: string, data: Uint8Array, sealed?: boolean): void;
 }
 
-export interface MetacomOptions {
+export interface MetacomOptions extends UnclaimedStreamOptions {
+  // Direct WebRTC only, per connection. Default 1024.
+  maxCalls?: number;
   rtc?: RtcOptions;
   bridge?: RtcBridgeOptions;
   transport?: string;
@@ -502,6 +550,7 @@ export interface MetacomOptions {
   restore?: (metacom: Metacom) => Promise<void>;
   worker?: ServiceWorker;
   container?: ServiceWorkerContainer;
+  // A failed heartbeat write drops the worker connection.
   pingInterval?: number;
   pongTimeout?: number;
   handshakeTimeout?: number;
@@ -513,6 +562,9 @@ export interface MetacomProxyOptions extends MetacomOptions {
   ready?: () => Promise<void>;
   localStreams?: boolean;
   localIntrospection?: boolean;
+  // A call without a local method goes upstream only when this returns
+  // true, others are answered 503; by default every call goes
+  forwards?: (unit: string, name: string) => boolean;
   url?: string;
   sweepInterval?: number;
 }
@@ -540,7 +592,8 @@ export interface ProxyContext {
   // Protection of the port the call came from
   readonly protection: Protection;
   // Aborts with ECANCELED when the port cancels the call, with ECONNRESET
-  // when the port is detached or the router closes
+  // when the port is detached or the router closes. An RTC channel detaches
+  // before its last received records finish opening.
   signal: AbortSignal;
   // The call arrived sealed in the endpoint session of its port; false
   // from a local port
@@ -565,6 +618,9 @@ export interface HostlessRegisterOptions {
   protect?: boolean;
 }
 
+// Over WebRTC a thrown error without a numeric code, ETIMEOUT or EPROTECTION
+// gives the caller 500 Internal Server Error. The local 'error' listener
+// receives the original error. Local worker calls keep the message.
 export type ProxyHandler = (
   args: any,
   context: ProxyContext,
@@ -606,6 +662,7 @@ export class MetacomRouter extends Emitter {
     methods: Record<string, ProxyHandler>,
     options?: HostlessRegisterOptions,
   ): Unregister;
+  // A failed write is reported through 'error' and the other ports continue.
   broadcast(name: string, data?: unknown): void;
   attach(
     port: MessagePort,
@@ -620,9 +677,11 @@ export class MetacomRouter extends Emitter {
   receive(port: MessagePort, data: unknown): void;
 }
 
-export interface PeerOptions {
+export interface PeerOptions extends UnclaimedStreamOptions {
   rtc: RtcOptions | RtcOptions[];
-  upstream?: Metacom;
+  // Concurrent incoming handlers per peer. Default 1024.
+  maxCalls?: number;
+  generateId?: () => string;
   callTimeout?: number;
   reconnectTimeout?: number;
   // Responder policy for every RTC peer
@@ -654,7 +713,13 @@ export type PeerPortHandler = (
   context: PeerPortContext,
 ) => unknown | Promise<unknown>;
 
-export type PeerCallOptions = CallOptions;
+export interface PeerTarget {
+  // Required when the RTC host was configured with an array of peers
+  peerId?: string;
+}
+
+export type PeerCallOptions = PeerTarget & CallOptions;
+export type PeerStreamOptions = PeerTarget & StreamProtection;
 
 export interface PeerProtectionEvent {
   peerId: string;
@@ -679,6 +744,7 @@ export class MetacomPeer extends Emitter {
   ): Unregister;
   open(): Promise<void>;
   close(): void;
+  // A failed write is reported through 'error' and the other peers continue.
   broadcast(name: string, data?: unknown): void;
   call(
     unit: string,
@@ -686,6 +752,14 @@ export class MetacomPeer extends Emitter {
     args?: unknown,
     options?: PeerCallOptions,
   ): Promise<any>;
+  // RTC only. Pass the stream id in the arguments of the call.
+  createStream(
+    name: string,
+    size: number,
+    options?: PeerStreamOptions,
+  ): MetaWritable;
+  createReadable(options?: PeerStreamOptions): MetaReadable;
+  getStream(id: string, options?: PeerTarget): MetaReadable;
   send(unit: string, event: string, data?: unknown): void;
   subscribe(unit: string, event: string, handler: (data: any) => void): void;
   unsubscribe(unit: string, event: string, handler: (data: any) => void): void;
@@ -693,7 +767,7 @@ export class MetacomPeer extends Emitter {
 
 export interface RtcBridgeRequest {
   protocol: 'metacom:rtc-bridge';
-  version: 1;
+  version: 2;
   generation: string;
   peerId: string;
   localId: string;
@@ -717,6 +791,7 @@ export interface ClientInfo {
 }
 
 export interface RtcBridgeOwnerOptions extends RtcOptions {
+  // A failed heartbeat write closes the bridge.
   pingInterval?: number;
   pongTimeout?: number;
 }
@@ -735,6 +810,7 @@ export class MetacomRtcBridge {
 }
 
 export class ServerTransport extends Emitter {
+  // Address of the visitor, see the trustedProxies option of Server
   source: string;
   constructor(source: string);
   close(): void;
@@ -781,7 +857,11 @@ export class ServerWsTransport extends ServerTransport {
   static capabilities: TransportCapabilities;
   readonly peer: WebSocketPeerInfo;
   connection: Connection;
-  constructor(req: IncomingMessage, connection: Connection);
+  constructor(
+    req: IncomingMessage,
+    connection: Connection,
+    options?: Pick<TransportOptions, 'trustedProxies'>,
+  );
   write(data: string | Buffer): boolean;
   pause(): void;
   resume(): void;
@@ -806,6 +886,11 @@ export interface ApplicationContext {
     version: string,
     methodName: string,
   ): Procedure | null;
+  // Fallback when getMethod supplies no explicit system/introspect.
+  introspect?(
+    units: string[],
+    context: Context,
+  ): Record<string, object> | Promise<Record<string, object>>;
 }
 
 // Method a host resolves for a call. enter() runs before invoke() with the
@@ -832,7 +917,7 @@ export interface ServerRequest {
   res: ServerResponse;
 }
 
-export interface Options {
+export interface Options extends UnclaimedStreamOptions {
   host: string;
   port: number;
   kind?: 'server' | 'balancer';
@@ -854,17 +939,27 @@ export interface Options {
   maxMessageSize?: number;
   // Responder policy for every client
   protection?: ProtectionPolicy;
+  // Addresses and subnets of HTTP proxies, such as '10.0.0.1', '10.0.0.0/8'
+  // or 'fd00::/8'. Only on a connection from one of them client.source is
+  // read from X-Forwarded-For. Empty by default, an invalid entry throws
+  trustedProxies?: string[];
+  // Bytes waiting to be sent to a client above which its connection is no
+  // longer read, 16 MiB by default
+  maxUnsentBytes?: number;
 }
 
 export interface ErrorOptions {
   id?: string;
   error?: Error;
+  // The error is logged, the reply carries the status text of the code
+  hidden?: boolean;
 }
 
 export interface TransportOptions {
   headers?: Record<string, string>;
   maxBodySize?: number;
   generateId?: () => string;
+  trustedProxies?: BlockList | null;
 }
 
 export interface Auth {
@@ -880,6 +975,8 @@ export interface Auth {
 export type EventName = PropertyKey;
 
 export class Client extends Emitter {
+  // Address of the visitor: the TCP peer, or behind a trusted proxy the
+  // address it forwarded. connection.remoteAddress stays the TCP peer
   source: string;
   readonly connection: WebSocketPeerInfo | null;
   // Facts about the link of this client, fixed for the connection
@@ -896,7 +993,13 @@ export class Client extends Emitter {
   constructor(
     transport: ServerTransport,
     context: ApplicationContext,
-    options?: { generateId?: () => string },
+    options?: Pick<
+      Options,
+      | 'generateId'
+      | 'maxUnsentBytes'
+      | 'maxUnclaimedStreams'
+      | 'maxUnclaimedBytes'
+    >,
   );
   error(code: number, options?: ErrorOptions): void;
   // Answers a call that needed an endpoint session with EPROTECTION
@@ -915,16 +1018,28 @@ export class Client extends Emitter {
   selects(name: string): boolean;
   // Whether a stream of this client travels sealed
   protects(id: string): boolean;
+  // Inbound streams of this client that no handler claimed yet
+  readonly quota: StreamQuota;
+  // Claims an inbound stream
   getStream(id: string): MetaReadable | MetaWritable;
+  // Gives a chunk to an inbound stream; while a claimed reader can not take
+  // it the connection is not read. A reader that takes nothing for 30 s
+  // fails the stream
+  push(stream: MetaReadable, payload: Uint8Array): Promise<unknown>;
   createStream(
     name: string,
     size: number,
     id?: string,
     options?: StreamProtection,
   ): MetaWritable;
+  // A session stays in memory while a client holds it
   initializeSession(token: string, data?: object): boolean;
+  // Ends the session for every client: none restores it any more
   finalizeSession(): boolean;
+  // Also sets the token cookie over HTTP: host-only, HttpOnly,
+  // SameSite=Lax, Secure over TLS, ending with the browser session
   startSession(token: string, data?: object): boolean;
+  // A session another client of this process holds
   restoreSession(token: string): boolean;
   // Ends the endpoint session at once, then closes the transport
   close(): void;
@@ -1014,7 +1129,10 @@ export class Server extends Emitter {
     methods: Record<string, ServerHandler>,
     options?: { access?: string; protect?: boolean },
   ): Unregister;
+  prepare(): Promise<void>;
   listen(): Promise<Server>;
+  // Wait for RPC replies and local writes. False on timeout (default 5000 ms).
+  drain(timeout?: number): Promise<boolean>;
   close(): Promise<void>;
   on(name: 'request', listener: (request: ServerRequest) => void): void;
   on(name: string, listener: (...args: any[]) => void): void;
@@ -1235,7 +1353,7 @@ export declare function checkControl(frame: Frame): Result<boolean>;
 export declare function checkData(frame: Frame): Result<boolean>;
 
 export declare class Connection extends EventEmitter {
-  constructor(socket: Socket, head: Buffer, options?: ConnectionOptions);
+  constructor(socket: Socket, head: Buffer | null, options?: ConnectionOptions);
 
   send(data: string | ArrayBufferView): boolean;
   sendText(message: string): boolean;

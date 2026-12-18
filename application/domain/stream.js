@@ -5,12 +5,15 @@ const URL_LENGTH = 2048;
 const TOKEN_LENGTH = 4096;
 const TOKEN = /^[\x21-\x7e]+$/;
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
+const SDP = /^application\/sdp\s*(?:;|$)/i;
 const REFUSED = 'stream/refused';
 const FAILED = 'stream/failed';
 
 const isText = (value) => typeof value === 'string';
 
 const fail = (code) => new DomainError(code);
+
+const failure = (message, code) => Object.assign(new Error(message), { code });
 
 const hostOf = (url) => url.hostname.replace(/^\[|\]$/g, '');
 
@@ -62,7 +65,7 @@ const lookupOf = (options) => (host, lookupOptions, callback) => {
     const isBlocked =
       !options.allowPrivate &&
       list.some((item) => npm.metaice.isPrivate(item.address));
-    if (isBlocked) return void callback(new Error('Refused', REFUSED));
+    if (isBlocked) return void callback(failure('Refused', REFUSED));
     if (lookupOptions.all) return void callback(null, list);
     const item = list[0];
     callback(null, item.address, item.family);
@@ -93,7 +96,7 @@ const exchange = (url, init, options) =>
 
     const onData = (chunk) => {
       size += chunk.length;
-      if (size > options.maxBody) return void done(new Error('Large', FAILED));
+      if (size > options.maxBody) return void done(failure('Large', FAILED));
       chunks.push(chunk);
     };
 
@@ -101,9 +104,10 @@ const exchange = (url, init, options) =>
       const status = response.statusCode;
       const location = response.headers.location ?? '';
       const links = response.headersDistinct.link ?? [];
-      const isOk = status >= 200 && status < 300;
+      const type = response.headers['content-type'] ?? '';
+      const isAnswer = status === 201 && SDP.test(type);
       const result = { status, sdp: '', location, links };
-      if (!isReading || !isOk) {
+      if (!isReading || !isAnswer) {
         response.destroy();
         return void done(null, result);
       }
@@ -112,7 +116,7 @@ const exchange = (url, init, options) =>
         result.sdp = Buffer.concat(chunks).toString('utf8');
         done(null, result);
       });
-      response.on('close', () => done(new Error('Closed', FAILED)));
+      response.on('close', () => done(failure('Closed', FAILED)));
       response.on('error', done);
     };
 
@@ -121,11 +125,11 @@ const exchange = (url, init, options) =>
     try {
       request = transport.request(url, settings, onResponse);
     } catch {
-      return void done(new Error('Refused', REFUSED));
+      return void done(failure('Refused', REFUSED));
     }
     request.on('error', done);
     timer = setTimeout(
-      () => done(new Error('Timeout', FAILED)),
+      () => done(failure('Timeout', FAILED)),
       options.timeoutMs,
     );
     request.end(body);
@@ -172,12 +176,12 @@ const remove = async (args, options) => {
   return { status: result.status };
 };
 
-const admit = (windows, endpoint, now) => {
-  const times = windows.get(endpoint) ?? [];
+const admit = (windows, key, now) => {
+  const times = windows.get(key) ?? [];
   const recent = times.filter((time) => now - time < RATE_WINDOW_MS);
   const isAllowed = recent.length < RATE_LIMIT;
   if (isAllowed) recent.push(now);
-  windows.set(endpoint, recent);
+  windows.set(key, recent);
   if (windows.size > RATE_SWEEP) {
     for (const key of windows.keys()) {
       const list = windows.get(key);
@@ -193,8 +197,9 @@ const admit = (windows, endpoint, now) => {
 
   async whip(client, args, options = config.stream) {
     if (!domain.call.member(client, args)) return fail('stream/forbidden');
-    const { endpoint, action } = args;
-    if (!admit(domain.stream.windows, endpoint, Date.now())) {
+    const { action } = args;
+    const { userId } = domain.auth.principal(client);
+    if (!admit(domain.stream.windows, userId, Date.now())) {
       return fail('stream/rate');
     }
     if (action === 'offer') return offer(args, options);

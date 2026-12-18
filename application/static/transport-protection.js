@@ -258,13 +258,5 @@ const worstOf = (descriptions) => {
   return worst;
 };
 
-export {
-  DEVELOPMENT,
-  LEVELS,
-  describeTransport,
-  describeApplication,
-  describeRelayedMedia,
-  describeConnecting,
-  describeRetry,
-  worstOf,
-};
+export { DEVELOPMENT, describeTransport, describeApplication };
+export { describeRelayedMedia, describeConnecting, describeRetry, worstOf };

@@ -16,9 +16,6 @@ async () => {
     lib.shared.load('storage-schema.js');
   const { storageProducts } = lib.shared.load('storage-products.js');
   const { createRetention } = lib.shared.load('storage-retention.js');
-  const chat = lib.shared.load('chat.js');
-  const hostedSync = lib.shared.load('hosted-sync.js');
-  const binaryIO = lib.shared.load('binary-io.js');
   const path = node.path.resolve(
     root,
     process.env.XXII_DATA ?? 'application/data',
@@ -34,10 +31,13 @@ async () => {
   if (process.env.XXII_STORAGE_RECENT_AGE_MS) {
     limits.journalAgeMs = Number(process.env.XXII_STORAGE_RECENT_AGE_MS);
   }
+  const signer = { keyId: config.periods.keyId };
+  // The keys of the present admin devices, asked when they are needed
+  const admin = () => domain.periods.adminKeys();
   const storage = await open({
     path,
     schema: productSchema,
-    audit: domain['node-peer'].usesCheckpoints(),
+    periods: { signer, admin },
     cacheEntries: Number(process.env.XXII_STORAGE_CACHE ?? 64),
     ...limits,
   }).catch((error) => {
@@ -59,67 +59,45 @@ async () => {
   });
   let service;
   try {
+    await storage.keys.loadOrCreate(signer.keyId, 'sign');
     Object.assign(database, {
+      path,
       storage,
       retention,
       permissions,
       products,
       productId,
       productRecord,
-      chat,
-      hostedSync,
-      binaryIO,
     });
-    const publishBinary = (reference, context, read) =>
-      domain.files.publishBinary(reference, context, read);
-    const resolveCheckpointKey = (commitment, context) =>
-      domain['node-peer'].checkpointIssuer(context.client, commitment);
-    const methods = {
-      release: 'public',
-      manifest: 'public',
-      prepare: 'public',
-      readRanges: 'public',
-      writeRanges: 'public',
-      finish: 'public',
-      boundary: 'public',
-      confirmed: 'public',
-      exportPage: 'public',
-      importPage: 'public',
-      anchor: 'public',
-      editing: 'public',
-    };
     service = registerStorage(application, storage, {
       permissions,
-      methods,
-      publishBinary,
-      resolveCheckpointKey,
+      binaryOnly: true,
+      methods: {
+        manifest: 'public',
+        prepare: 'public',
+        readRanges: 'public',
+        writeRanges: 'public',
+        finish: 'public',
+      },
     });
     database.service = service;
     storage.on('error', (error) => console.error(error));
-    storage.on('change', ({ entity }) => {
-      if (entity === 'chat' || entity === 'feed' || entity === 'hosting') {
-        domain.hosting.refreshPermissions();
-      }
+    storage.on('clock', (state) => {
+      const { clock, trusted } = state;
+      const times = `${new Date(trusted)} to ${new Date(clock)}`;
+      console.warn(`Clock moved from ${times}: periods wait for confirm`);
+      domain.periods.held(state);
     });
-    const id = chat.GENERAL;
-    const scope = domain.hosting.scope('chat', id);
-    const local =
-      config.hosting.resources.includes(scope) &&
-      !domain['node-peer'].mirrors(scope);
-    if (local) {
-      const record = await products.read(id, { entity: 'chat', scope });
-      if (!record) {
-        await products.set('chat', scope, id, {
-          name: id,
-          icon: chat.ICONS.chat,
-          created: 0,
-        });
-      }
-    }
-    database.parent = domain['node-peer'].connect(storage, (error) =>
-      console.error(error),
-    );
+    storage.on('periods', (records) => domain.periods.announce(records));
+    storage.on('rollback', (record) => domain.periods.rollback(record));
+    storage.on('superseded', ({ opening }) => {
+      console.error(`Another opening ${opening} of ${path} closes periods`);
+    });
     retention.start();
+    domain.chats.begin();
+    await domain.accounts.begin();
+    await domain.periods.loadAdmins();
+    domain.periods.begin();
   } catch (error) {
     await retention.stop();
     await service?.close();

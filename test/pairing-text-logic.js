@@ -59,12 +59,13 @@ test('the join confirmation reflects account, terms and merge', async () => {
   const view = {
     userRows: ['AAAA BBBB'],
     policy: 'replace',
-    terms: { perms: ['store-ciphertext'], history: 'none' },
+    terms: { kind: 'storage' },
   };
   const replace = impactLines(view);
   assert.match(replace[0], /AAAA BBBB/);
-  const full = { ...view.terms, history: 'full' };
-  assert.notEqual(impactLines({ ...view, terms: full })[1], replace[1]);
+  assert.match(replace[1], /storage device: it keeps encrypted copies/);
+  const full = impactLines({ ...view, terms: { kind: 'full' } });
+  assert.match(full[1], /full device: it reads and writes everything/);
   const merge = impactLines({
     ...view,
     policy: 'merge',

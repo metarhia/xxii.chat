@@ -3,7 +3,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
 
 const harness = require('./harness.js');
@@ -76,8 +75,8 @@ test(
   'mirrored camera reaches the self view and the remote tile',
   { timeout: 240000 },
   async (t) => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-y4m-'));
-    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    const general = JSON.stringify(await harness.general());
+    const directory = harness.temporary(t, 'xxii-y4m-');
     const video = path.join(directory, 'camera.y4m');
     await fs.writeFile(video, y4mOf());
     await startCallServer(t);
@@ -91,15 +90,15 @@ test(
     const right = await openPerson(t, browser);
     const host = await run(
       left,
-      `app.selectChat('general');
-      await app.startCall('general');
+      `app.selectChat(${general});
+      await app.startCall(${general});
       return { endpoint: app.callSession.endpoint, token: app.callToken };`,
     );
     const token = JSON.stringify(host.token);
     await run(
       right,
-      `app.selectChat('general');
-      await app.startCall('general', { token: ${token} }); return true;`,
+      `app.selectChat(${general});
+      await app.startCall(${general}, { token: ${token} }); return true;`,
     );
     const join = `document.querySelector('#prejoin [data-action=join]')
       .click(); return true;`;

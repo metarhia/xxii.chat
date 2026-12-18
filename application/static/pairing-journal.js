@@ -4,13 +4,10 @@ import { isRandomId } from './ids.js';
 import { forEachPage } from './query-pages.js';
 
 const VERSION = 1;
-const RECORD_MAX_BYTES = 262144;
+const RECORD_MAX_BYTES = 4096;
 const RETAIN_MS = 24 * 60 * 60 * 1000;
-const KINDS = ['admin', 'join'];
-const STATES = new Map([
-  ['admin', ['prepared', 'committed']],
-  ['join', ['pending', 'received', 'done']],
-]);
+const KINDS = ['join'];
+const STATES = new Map([['join', ['approved', 'received', 'done']]]);
 
 const nameOf = (kind, id) => `${kind}.${id}`;
 
@@ -91,13 +88,10 @@ const createPairingJournal = (storage) => {
 };
 
 const isStale = (record, now) => {
-  const { t: kind, state } = record;
-  const isAdmin = kind === 'admin' && state === 'committed';
-  const isOpen = kind === 'join' && state === 'pending';
+  const isDone = record.state === 'done';
   const expiry = record.exp ?? record.at;
-  const base = isAdmin || isOpen ? expiry : record.at;
-  const isDone = kind === 'join' && state === 'done';
-  return (isAdmin || isOpen || isDone) && now > base + RETAIN_MS;
+  const base = isDone ? record.at : expiry;
+  return now > base + RETAIN_MS;
 };
 
-export { VERSION, RETAIN_MS, createPairingJournal, isStale };
+export { createPairingJournal, isStale };

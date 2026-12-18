@@ -1,5 +1,6 @@
 type WatchAction =
   | 'keep'
+  | 'remove'
   | 'retry'
   | 'copyTime'
   | 'later'
@@ -12,12 +13,14 @@ interface WatchView extends HTMLElement {
   set status(value: string);
   set retryVisible(value: boolean);
   set watchLater(value: boolean);
+  set libraryReady(value: boolean);
   set discussionLink(value: string);
   renderProgress(view: {
     name: string;
     status: string;
+    busy: boolean;
     complete: boolean;
-    saving: boolean;
+    started: boolean;
   }): void;
   showPlayer(source: string, transcription: boolean): void;
   renderDetails(details: object): () => void;

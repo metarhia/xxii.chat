@@ -9,6 +9,8 @@ const FLAGS = [
   'live',
 ];
 const REQUESTS = ['mute', 'unmute', 'stopCamera', 'stopScreen'];
+const LEADERS = ['owner', 'admin'];
+const SPEAKING = ['mic', 'camera', 'screen', 'windowShare'];
 const EMPTY = Object.freeze([]);
 const SIGNAL_BURST = 200;
 const UPDATE_BURST = 10;
@@ -18,6 +20,8 @@ const TITLE_LIMIT = 64;
 const LABEL_LIMIT = 48;
 const SWEEP_MS = 5000;
 const HANDOFF_MS = 30000;
+const MAX_KNOCKS = 2;
+const RECHECKS = 3;
 
 const ADMISSION = {
   open: { admin: 'join', token: 'join', other: 'join' },
@@ -37,43 +41,93 @@ const clip = (value, limit) => {
 
 const tokenOf = () => node.crypto.randomBytes(16).toString('base64url');
 
-const kindOf = (chat) => {
-  if (typeof chat !== 'string' || chat.length === 0) return '';
-  if (lib.shared.load('pair.js').isPair(chat)) return 'direct';
-  return 'chat';
-};
+const CALLED = ['direct', 'chat'];
+const NO_RIGHTS = Object.freeze({
+  read: false,
+  write: false,
+  lead: false,
+  role: '',
+});
 
-const inPair = (chat, peer) => lib.shared.load('pair.js').includes(chat, peer);
+// A call belongs to a chat by its scope: a direct chat or a chat
+const isChat = (scope) =>
+  CALLED.includes(domain.chats.chatOf(scope)?.kind ?? '');
+const isDirect = (scope) => scope.startsWith('direct:');
+const pairOf = (scope) => scope.slice('direct:'.length);
+
+const inPair = (chat, peer) =>
+  lib.shared.load('pair.js').includes(pairOf(chat), peer);
 
 const otherPeer = (chat, peer) =>
-  lib.shared.load('pair.js').otherOf(chat, peer);
+  lib.shared.load('pair.js').otherOf(pairOf(chat), peer);
+
+const canCall = (principal) =>
+  principal?.kind === 'full' && domain.admission.serves(principal);
 
 const actorOf = (client) => {
   const principal = domain.auth.principal(client);
-  return principal?.perms.includes('receive-call') ? principal.userId : '';
+  return canCall(principal) ? principal.userId : '';
 };
 
 const owns = (client, endpoint) => {
   const principal = domain.auth.principal(client);
   if (typeof endpoint !== 'string') return false;
-  if (!principal?.perms.includes('receive-call')) return false;
+  if (!canCall(principal)) return false;
   return endpoint.startsWith(`${principal.deviceId}:`);
 };
+
+const unavailable = () => fail('guest/unavailable');
+
+const guestOf = (client, method, args) => {
+  if (!domain.auth.states.get(client)?.guest) return null;
+  const { guests } = domain;
+  const session = guests.sessions.get(client);
+  if (!session) return unavailable();
+  const { chat, sessionId } = session;
+  const access = guests.access(client, method, chat, sessionId);
+  if (!access || !guests.owns(client, session, method, args)) {
+    return unavailable();
+  }
+  return access;
+};
+
+const available = (state) => {
+  if (!state.guest) return true;
+  const { client, sessionId } = state.guest;
+  return !!domain.guests.access(client, 'call/ping', state.chat, sessionId);
+};
+
+const foreign = (chat) => domain.conversation.table.get(pairOf(chat))?.foreign;
 
 const clientsOf = (user) =>
   Array.from(domain.auth.sessions.get(user) ?? []).filter(
     (client) => actorOf(client) === user,
   );
 
+// The rights of the account in the chat: `read` sees and joins its
+// calls, `write` starts one and speaks, `lead` runs it
+const rightsIn = async (client, scope) => {
+  const principal = domain.auth.principal(client);
+  const chat = domain.chats.chatOf(scope);
+  if (principal === null || chat === null) return NO_RIGHTS;
+  return domain.chats.rights(principal, chat);
+};
+
 const hasConversation = async (client, chat) => {
-  const principal = await domain.auth.require(client, 'receive-call');
+  const principal = await domain.auth.require(client);
   if (principal instanceof Error || !inPair(chat, principal.userId)) {
     return false;
   }
-  return domain.protected.isParticipant(
-    { class: 'direct', conversation: chat },
-    principal,
-  );
+  const rights = await rightsIn(client, chat);
+  return rights.write;
+};
+
+// Members changed while a check awaited: the rights are read again
+const regrouped = (epoch) => domain.call.regrouped !== epoch;
+
+const entitled = async (client, chat) => {
+  if (isDirect(chat)) return hasConversation(client, chat);
+  return (await rightsIn(client, chat)).read;
 };
 
 const represented = (state, peer) =>
@@ -98,25 +152,48 @@ const takeToken = (bucket, rate, burst, now) => {
   return true;
 };
 
-const ownerOf = async (chat) => {
-  const scope = domain.hosting.scope('chat', chat);
-  const record = await db.globalstorage?.products?.read(chat, {
-    entity: 'chat',
-    scope,
-  });
-  if (record?.entity !== 'chat' || record.scope !== scope) return '';
-  return record.data?.owner ?? '';
+// Those with the rights of the chat's owner: the owner of a public chat,
+// owners and admins of a group among the given accounts
+const leadersOf = async (state, peers) => {
+  const leaders = new Set();
+  if (isDirect(state.chat)) return leaders;
+  for (const peer of new Set(peers)) {
+    const member = await domain.chats.memberOf(state.chat, peer);
+    if (LEADERS.includes(member?.role)) leaders.add(peer);
+  }
+  return leaders;
 };
 
-const isAdmin = (state, peer, owner) => {
+const peersOf = (state) =>
+  Array.from(state.participants.values(), (item) => item.peer);
+
+const cardOf = async (chat, id, peer) => {
+  if (id.length > 128) return false;
+  return domain.chats.card(chat, id, peer).catch(() => false);
+};
+
+const elsewhere = (endpoint, id) => {
+  const located = domain.call.endpoints.get(endpoint);
+  return located !== undefined && located.call !== id;
+};
+
+const knocksOf = (state, peer) => {
+  let count = 0;
+  for (const item of state.lobby.values()) {
+    if (item.peer === peer) count += 1;
+  }
+  return count;
+};
+
+const isAdmin = (state, peer, leaders) => {
   if (peer === '') return false;
   if (peer === state.host) return true;
   if (state.cohosts.has(peer)) return true;
-  return owner !== '' && peer === owner;
+  return leaders.has(peer);
 };
 
-const adminsOf = (state, owner) => {
-  const admins = new Set([state.host, ...state.cohosts, owner]);
+const adminsOf = (state, leaders) => {
+  const admins = new Set([state.host, ...state.cohosts, ...leaders]);
   admins.delete('');
   return Array.from(admins);
 };
@@ -196,7 +273,6 @@ const isPresent = (state, client, peer) =>
 const viewOf = (state, admins, participants, lobby, version) => ({
   call: state.id,
   chat: state.chat,
-  kind: state.kind,
   title: state.title,
   started: state.started,
   version,
@@ -218,7 +294,7 @@ const remember = (client, endpoint, id) => {
     domain.call.clientEndpoints.set(client, set);
   }
   set.add(endpoint);
-  domain.call.watch(client);
+  domain.auth.watch(client);
 };
 
 const forget = (client, endpoint) => {
@@ -248,13 +324,6 @@ const emitRinging = (clients, id, name) => {
   for (const client of clients) client.emit('call/ringing', data);
 };
 
-const canSeeHostedCall = async (client, state) => {
-  const peer = actorOf(client);
-  if (!peer) return false;
-  if (isPresent(state, client, peer)) return true;
-  return domain.hosting.canRead(client, state.chat);
-};
-
 const announce = (state, ended, involved = new Set()) => {
   if (!ended && domain.call.calls.get(state.id) !== state) return;
   const data = {
@@ -265,44 +334,45 @@ const announce = (state, ended, involved = new Set()) => {
   };
   if (ended) data.ended = true;
   const payload = Object.freeze(data);
-  if (state.kind === 'direct') {
+  if (isDirect(state.chat)) {
     const other = otherPeer(state.chat, state.host);
     for (const client of [...clientsOf(state.host), ...clientsOf(other)]) {
       client.emit('call/active', payload);
     }
     return;
   }
-  const announcement = Symbol();
-  state.announcement = announcement;
-  for (const client of involved) client.emit('call/active', payload);
-  for (const client of domain.presence.clients.values()) {
-    if (involved.has(client)) continue;
-    canSeeHostedCall(client, state)
-      .then((visible) => {
-        if (visible && state.announcement === announcement) {
-          client.emit('call/active', payload);
-        }
-      })
-      .catch(() => {});
+  // Those in the call, and those who follow its chat here
+  const chat = domain.chats.chatOf(state.chat);
+  const present = new Set(involved);
+  for (const item of state.participants.values()) present.add(item.client);
+  const hears = (client) =>
+    present.has(client) ||
+    (actorOf(client) !== '' && domain.chats.mayHear(client, chat));
+  const audience = new Set([...present, ...domain.chats.audience(chat)]);
+  for (const client of audience) {
+    if (hears(client)) client.emit('call/active', payload);
   }
 };
 
-const viewsOf = (state, owner) => {
+const viewsOf = (state, leaders) => {
   const version = state.version;
-  const admins = Object.freeze(adminsOf(state, owner));
+  const admins = state.guest ? EMPTY : Object.freeze(adminsOf(state, leaders));
   const people = Object.freeze(peopleOf(state, admins));
   const lobby = Object.freeze(lobbyOf(state));
   const member = Object.freeze(viewOf(state, admins, people, EMPTY, version));
   const admin = Object.freeze(viewOf(state, admins, people, lobby, version));
-  return (peer) => (isAdmin(state, peer, owner) ? admin : member);
+  return (peer) => (isAdmin(state, peer, leaders) ? admin : member);
 };
 
 const publish = async (state) => {
-  const owner = state.kind === 'chat' ? await ownerOf(state.chat) : '';
-  if (domain.call.calls.get(state.id) !== state) return viewsOf(state, owner);
+  const leaders = await leadersOf(state, peersOf(state));
+  if (!available(state) || domain.call.calls.get(state.id) !== state) {
+    return viewsOf(state, leaders);
+  }
   state.version += 1;
-  const viewFor = viewsOf(state, owner);
+  const viewFor = viewsOf(state, leaders);
   for (const item of state.participants.values()) {
+    if (state.guest && !available(state)) break;
     item.client.emit('call/state', viewFor(item.peer));
   }
   return viewFor;
@@ -330,7 +400,6 @@ const createCall = (fields) => {
   const state = {
     id: fields.id,
     chat: fields.chat,
-    kind: fields.kind,
     title: fields.title,
     started: fields.started,
     version: 0,
@@ -345,6 +414,7 @@ const createCall = (fields) => {
     lobby: new Map(),
     ringing: null,
     handoffs: new Map(),
+    listeners: new Set(),
   };
   domain.call.calls.set(state.id, state);
   return state;
@@ -368,9 +438,15 @@ const enter = async (
   const ringing = state.ringing;
   if (!isHandoff && clearRing(state)) {
     const others = clientsOf(ringing.peer).filter((one) => one !== client);
+    if (state.guest && available(state)) others.push(state.guest.client);
     emitRinging(others, state.id, 'accepted');
   }
   const viewFor = await publish(state);
+  if (state.guest && (!available(state) || !state.participants.has(endpoint))) {
+    return client === state.guest.client
+      ? unavailable()
+      : fail('call/not-found');
+  }
   announce(state, false);
   return { status: 'joined', state: viewFor(peer) };
 };
@@ -378,7 +454,8 @@ const enter = async (
 const wait = async (state, client, peer, endpoint, args) => {
   const sitting = state.lobby.has(endpoint);
   const full = state.lobby.size >= config.call.maxLobby;
-  if (full && !sitting) return fail('call/full');
+  const crowded = knocksOf(state, peer) >= MAX_KNOCKS;
+  if ((full || crowded) && !sitting) return fail('call/full');
   const entry = {
     endpoint,
     peer,
@@ -406,8 +483,18 @@ const finish = async (state, by, actor) => {
   state.lobby.clear();
   domain.call.calls.delete(state.id);
   const data = Object.freeze({ call: state.id, by });
-  for (const client of clients) client.emit('call/ended', data);
+  for (const client of clients) {
+    if (client !== state.guest?.client || available(state)) {
+      client.emit('call/ended', data);
+    }
+  }
   announce(state, true, clients);
+};
+
+const finishGuest = async (client, call, by) => {
+  const state = domain.call.calls.get(call);
+  await finish(state, by, client);
+  return available(state) ? true : unavailable();
 };
 
 const dropItem = (state, { endpoint, client }) => {
@@ -426,6 +513,7 @@ const settle = async (state, client) => {
 };
 
 const depart = (state, item) => {
+  if (state.guest) return finish(state, '', item.client);
   dropItem(state, item);
   return settle(state, item.client);
 };
@@ -447,6 +535,14 @@ const release = async (client, endpoint) => {
   return forget(client, endpoint);
 };
 
+const vacate = async (client, endpoint, id) => {
+  const located = domain.call.endpoints.get(endpoint);
+  if (located === undefined || located.call === id) return true;
+  if (located.client !== client) return false;
+  await release(client, endpoint);
+  return !elsewhere(endpoint, id);
+};
+
 const removeClient = async (client) => {
   const set = domain.call.clientEndpoints.get(client);
   if (!set) return;
@@ -465,37 +561,73 @@ const ring = (state, peer, nick) => {
     chat: state.chat,
     from: { peer, nick },
   });
-  for (const client of clientsOf(callee)) client.emit('call/ring', data);
+  for (const client of clientsOf(callee)) {
+    if (!available(state)) break;
+    client.emit('call/ring', data);
+  }
 };
 
-const again = (state, peer, endpoint, owner) => {
+const again = (state, peer, endpoint, leaders) => {
   const item = state.participants.get(endpoint);
   item.seen = Date.now();
-  return { status: 'joined', state: viewsOf(state, owner)(peer) };
+  return { status: 'joined', state: viewsOf(state, leaders)(peer) };
 };
 
-const arrive = async (client, state, args) => {
+// A reader only listens and runs nothing: a host or cohost loses both,
+// and a call whose host goes keeps the admins it has
+const silence = (state, peer) => {
+  state.listeners.add(peer);
+  state.cohosts.delete(peer);
+  if (state.host === peer) state.host = '';
+  for (const item of state.participants.values()) {
+    if (item.peer !== peer) continue;
+    for (const flag of SPEAKING) item[flag] = false;
+  }
+};
+
+// Whoever reads the chat comes to its call; who may not write listens
+const listens = async (client, state, peer) => {
+  const rights = await rightsIn(client, state.chat);
+  if (!rights.read) return false;
+  if (rights.write) state.listeners.delete(peer);
+  else silence(state, peer);
+  return true;
+};
+
+const arrive = async (client, state, args, tries = 0) => {
+  const epoch = domain.call.regrouped;
   const peer = actorOf(client);
   const endpoint = args.endpoint;
-  const direct = state.kind === 'direct';
-  const owner = direct ? '' : await ownerOf(state.chat);
+  const direct = isDirect(state.chat);
   if (direct) {
     const allowed = await hasConversation(client, state.chat);
     if (!allowed) return fail('call/forbidden');
   }
+  if (!direct) {
+    const isListener = await listens(client, state, peer);
+    if (!isListener) return fail('call/not-found');
+  }
+  const leaders = await leadersOf(state, [...peersOf(state), peer]);
+  if (regrouped(epoch)) {
+    if (tries >= RECHECKS) return fail('call/forbidden');
+    return arrive(client, state, args, tries + 1);
+  }
   if (
     domain.call.calls.get(state.id) !== state ||
     !owns(client, endpoint) ||
-    actorOf(client) !== peer
+    actorOf(client) !== peer ||
+    elsewhere(endpoint, state.id) ||
+    !available(state)
   ) {
     return fail('call/forbidden');
   }
   const known = state.participants.get(endpoint);
   if (known) {
     if (known.client !== client) return fail('call/forbidden');
-    return again(state, peer, endpoint, owner);
+    return again(state, peer, endpoint, leaders);
   }
   if (args.handoff !== undefined) {
+    if (state.guest) return fail('call/forbidden');
     const offer = [...state.handoffs.values()].find(
       (item) => item.token === args.handoff,
     );
@@ -522,7 +654,7 @@ const arrive = async (client, state, args) => {
     return result;
   }
   if (direct && represented(state, peer)) return fail('call/already-joined');
-  const admin = isAdmin(state, peer, owner);
+  const admin = isAdmin(state, peer, leaders);
   if (!direct) {
     const decision = admissionOf(state, {
       isAdmin: admin,
@@ -534,13 +666,9 @@ const arrive = async (client, state, args) => {
   return enter(state, client, peer, endpoint, args.nick);
 };
 
-const restore = async (client, args) => {
-  const id = args.call;
-  const existing = domain.call.calls.get(id);
-  if (existing) return arrive(client, existing, args);
-  const chat = args.chat;
-  const host = args.host;
-  const started = args.started;
+const restore = async (client, args, tries = 0) => {
+  const epoch = domain.call.regrouped;
+  const { call: id, chat, host, started, endpoint } = args;
   const ready =
     typeof id === 'string' &&
     id !== '' &&
@@ -550,44 +678,46 @@ const restore = async (client, args) => {
     host !== '' &&
     typeof started === 'number';
   if (!ready) return fail('call/not-found');
-  const kind = kindOf(chat);
-  if (!kind) return fail('call/not-found');
+  if (!isChat(chat)) return fail('call/not-found');
   const peer = actorOf(client);
   if (peer !== host) return fail('call/not-found');
-  if (kind === 'direct') {
-    const allowed = await hasConversation(client, chat);
-    if (!allowed || !owns(client, args.endpoint) || actorOf(client) !== peer) {
-      return fail('call/forbidden');
-    }
-    const current = domain.call.calls.get(id) ?? callOfChat(chat);
-    if (current) return arrive(client, current, args);
+  const direct = isDirect(chat);
+  const rights = direct ? null : await rightsIn(client, chat);
+  if (rights?.write === false) return fail('call/not-found');
+  const allowed = direct
+    ? await hasConversation(client, chat)
+    : await cardOf(chat, id, peer);
+  if (!allowed || !owns(client, endpoint) || actorOf(client) !== peer) {
+    return fail('call/forbidden');
+  }
+  if (direct && foreign(chat)) return fail('call/forbidden');
+  if (regrouped(epoch)) {
+    if (tries >= RECHECKS) return fail('call/forbidden');
+    return restore(client, args, tries + 1);
+  }
+  const current = domain.call.calls.get(id) ?? callOfChat(chat);
+  if (current) return arrive(client, current, args);
+  if (domain.call.endpoints.has(endpoint)) return fail('call/forbidden');
+  if (hosted(peer) >= config.call.maxCallsPerPeer) {
+    return fail('call/forbidden');
   }
   const state = createCall({
     id,
     chat,
-    kind,
     title: '',
     started,
     host,
     policy: config.call.defaultPolicy,
     token: args.token,
   });
-  return enter(state, client, peer, args.endpoint, args.nick);
+  return enter(state, client, peer, endpoint, args.nick);
 };
 
-const openCall = async (client, args) => {
-  if (!owns(client, args.endpoint)) return fail('call/forbidden');
-  const kind = kindOf(args.chat);
-  if (!kind) return fail('call/forbidden');
-  const peer = actorOf(client);
-  if (kind === 'direct') {
-    const allowed = await hasConversation(client, args.chat);
-    if (!allowed || !owns(client, args.endpoint) || actorOf(client) !== peer) {
-      return fail('call/forbidden');
-    }
-  }
+const start = async (client, args, peer, guest = null) => {
   const existing = callOfChat(args.chat);
+  if (guest && existing) return fail('call/exists');
   if (existing) return fail('call/exists', existing.id);
+  if (domain.call.endpoints.has(args.endpoint)) return fail('call/forbidden');
   if (hosted(peer) >= config.call.maxCallsPerPeer) {
     return fail('call/forbidden');
   }
@@ -595,19 +725,46 @@ const openCall = async (client, args) => {
   const policy = picked ? args.policy : config.call.defaultPolicy;
   const nick = clip(args.nick, NICK_LIMIT);
   const state = createCall({
-    id: node.crypto.randomUUID(),
+    id: tokenOf(),
     chat: args.chat,
-    kind,
     title: clip(args.title, TITLE_LIMIT),
     started: Date.now(),
     host: peer,
     policy,
   });
+  if (guest) state.guest = { client, sessionId: guest.sessionId };
   const joined = await enter(state, client, peer, args.endpoint, nick);
-  if (kind === 'direct' && state.participants.size === 1) {
+  if (joined instanceof DomainError) return joined;
+  if (guest && (!available(state) || !state.participants.size)) {
+    return unavailable();
+  }
+  if (isDirect(state.chat) && state.participants.size === 1) {
     ring(state, peer, nick);
   }
+  if (guest) return { state: joined.state };
   return { state: joined.state, token: state.token };
+};
+
+const openCall = async (client, args, tries = 0) => {
+  const epoch = domain.call.regrouped;
+  if (!owns(client, args.endpoint)) return fail('call/forbidden');
+  if (typeof args.chat !== 'string' || !isChat(args.chat)) {
+    return fail('call/forbidden');
+  }
+  const peer = actorOf(client);
+  const direct = isDirect(args.chat);
+  const may = direct
+    ? await hasConversation(client, args.chat)
+    : (await rightsIn(client, args.chat)).write;
+  if (!may || !owns(client, args.endpoint) || actorOf(client) !== peer) {
+    return fail('call/forbidden');
+  }
+  if (direct && foreign(args.chat)) return fail('call/forbidden');
+  if (regrouped(epoch)) {
+    if (tries >= RECHECKS) return fail('call/forbidden');
+    return openCall(client, args, tries + 1);
+  }
+  return start(client, args, peer);
 };
 
 const bytesOf = (message) => {
@@ -711,9 +868,9 @@ const lowerOne = editTarget((target) => {
   target.hand = 0;
 });
 
-const muteAll = (state, by, owner) => {
+const muteAll = (state, by, leaders) => {
   for (const item of state.participants.values()) {
-    if (!isAdmin(state, item.peer, owner)) {
+    if (!isAdmin(state, item.peer, leaders)) {
       request(state, by, item.endpoint, 'mute');
     }
   }
@@ -751,7 +908,7 @@ const HOST = {
   stage: setStage,
   joinBackstage: setJoinBackstage,
   lowerHand: lowerOne,
-  muteAll: (access) => muteAll(access.state, access.peer, access.owner),
+  muteAll: (access) => muteAll(access.state, access.peer, access.leaders),
   lowerHands: lowerAll,
   lock: setLock(true),
   unlock: setLock(false),
@@ -759,21 +916,28 @@ const HOST = {
   spotlight: setSpotlight,
 };
 
-const accessOf = async (client, id) => {
+const accessOf = async (client, id, tries = 0) => {
+  const epoch = domain.call.regrouped;
+  const none = new Set();
+  const lost = { error: fail('call/not-found'), state: null, peer: '' };
   const state = domain.call.calls.get(id) ?? null;
-  if (!state) {
-    return { error: fail('call/not-found'), state, peer: '', owner: '' };
-  }
-  const owner = state.kind === 'chat' ? await ownerOf(state.chat) : '';
-  if (domain.call.calls.get(id) !== state) {
-    return { error: fail('call/not-found'), state: null, peer: '', owner: '' };
-  }
+  if (!state) return { ...lost, leaders: none };
   const peer = actorOf(client);
-  const own = isPresent(state, client, peer);
-  if (!isAdmin(state, peer, owner) || (state.kind === 'direct' && !own)) {
-    return { error: fail('call/admin-only'), state: null, peer, owner };
+  const direct = isDirect(state.chat);
+  const rights = direct ? null : await rightsIn(client, state.chat);
+  if (rights?.read === false) return { ...lost, leaders: none };
+  const leaders = await leadersOf(state, [...peersOf(state), peer]);
+  if (domain.call.calls.get(id) !== state) return { ...lost, leaders: none };
+  if (regrouped(epoch)) {
+    if (tries >= RECHECKS) return { ...lost, leaders: none };
+    return accessOf(client, id, tries + 1);
   }
-  return { error: null, state, peer, owner };
+  const own = isPresent(state, client, peer);
+  const may = rights?.write !== false && isAdmin(state, peer, leaders);
+  if (!may || (direct && !own)) {
+    return { error: fail('call/admin-only'), state: null, peer, leaders };
+  }
+  return { error: null, state, peer, leaders };
 };
 
 const joinedOf = (client, id, endpoint) => {
@@ -784,7 +948,17 @@ const joinedOf = (client, id, endpoint) => {
   if (item.client !== client || item.peer !== actorOf(client)) {
     return { error: fail('call/forbidden') };
   }
+  if (!available(state)) return { error: fail('call/not-found') };
   return { error: null, state, item };
+};
+
+const participant = (client, method, args) => {
+  const guest = guestOf(client, method, args);
+  if (guest instanceof DomainError) return { error: guest };
+  const endpoint = method === 'call/signal' ? args.from : args.endpoint;
+  if (!guest) return joinedOf(client, args.call, endpoint);
+  const state = domain.call.calls.get(args.call);
+  return { state, item: state.participants.get(endpoint), guest };
 };
 
 const arm = () => {
@@ -796,14 +970,56 @@ const arm = () => {
   domain.call.timer = timer;
 };
 
+// A removed member leaves the call of the group at once
+const expel = (state, peer) => {
+  for (const item of Array.from(state.participants.values())) {
+    if (item.peer !== peer) continue;
+    const { endpoint } = item;
+    const data = Object.freeze({ call: state.id, endpoint, by: '' });
+    item.client.emit('call/removed', data);
+    dropItem(state, item);
+  }
+  for (const entry of Array.from(state.lobby.values())) {
+    if (entry.peer !== peer) continue;
+    const data = Object.freeze({ call: state.id, endpoint: entry.endpoint });
+    entry.client.emit('call/denied', data);
+    state.lobby.delete(entry.endpoint);
+    forget(entry.client, entry.endpoint);
+  }
+  state.cohosts.delete(peer);
+  state.listeners.delete(peer);
+  if (state.host === peer) state.host = '';
+};
+
 const hangUp = async (state, actor, name) => {
   const callers = callerClients(state);
+  if (state.guest && available(state)) emitRinging(callers, state.id, name);
   await finish(state, '', actor);
-  emitRinging(callers, state.id, name);
+  if (!state.guest) emitRinging(callers, state.id, name);
+};
+
+// A participant who lost the right to the chat loses the place
+const rightful = async (client, method, args) => {
+  const joined = participant(client, method, args);
+  if (joined.error || joined.guest) return joined;
+  const { state, item } = joined;
+  if (await entitled(client, state.chat)) {
+    return participant(client, method, args);
+  }
+  if (state.participants.get(item.endpoint) === item) {
+    if (state.guest) {
+      await finish(state, '', client);
+    } else {
+      expel(state, item.peer);
+      await settle(state, client);
+    }
+  }
+  return { error: fail('call/not-joined') };
 };
 
 ({
   errors: {
+    'guest/unavailable': 'Guest access is unavailable',
     'call/not-found': 'Call not found',
     'call/admin-only': 'Admin only',
     'call/full': 'Call is full',
@@ -821,8 +1037,8 @@ const hangUp = async (state, actor, name) => {
   calls: new Map(),
   endpoints: new Map(),
   clientEndpoints: new WeakMap(),
-  watched: new WeakSet(),
   pending: new WeakMap(),
+  regrouped: 0,
   timer: null,
   stopping: false,
 
@@ -832,7 +1048,11 @@ const hangUp = async (state, actor, name) => {
   },
 
   async open(client, args) {
-    return openCall(client, args);
+    const guest = guestOf(client, 'call/start', args);
+    if (guest instanceof DomainError) return guest;
+    if (guest) return start(client, args, guest.userId, guest);
+    const free = await vacate(client, args.endpoint, null);
+    return free ? openCall(client, args) : fail('call/forbidden');
   },
 
   async stop() {
@@ -840,14 +1060,6 @@ const hangUp = async (state, actor, name) => {
     if (!domain.call.timer) return;
     clearInterval(domain.call.timer);
     domain.call.timer = null;
-  },
-
-  watch(client) {
-    if (domain.call.watched.has(client)) return;
-    domain.call.watched.add(client);
-    client.on('close', () => {
-      domain.call.drop(client);
-    });
   },
 
   async drop(client) {
@@ -864,7 +1076,15 @@ const hangUp = async (state, actor, name) => {
   },
 
   async join(client, args) {
+    const joined = guestOf(client, 'call/join', args);
+    if (joined instanceof DomainError) return joined;
+    if (joined) {
+      const state = domain.call.calls.get(args.call);
+      return again(state, joined.userId, args.endpoint, new Set());
+    }
     if (!owns(client, args.endpoint)) return fail('call/forbidden');
+    const free = await vacate(client, args.endpoint, args.call);
+    if (!free) return fail('call/forbidden');
     const state = domain.call.calls.get(args.call);
     if (!state) {
       if (args.resume === true && args.handoff === undefined) {
@@ -879,6 +1099,7 @@ const hangUp = async (state, actor, name) => {
     const joined = joinedOf(client, args.call, args.endpoint);
     if (joined.error) return joined.error;
     const { state, item } = joined;
+    if (state.guest) return fail('call/forbidden');
     const from = domain.auth.principal(client);
     if (from === null) return fail('call/forbidden');
     const available = new Map();
@@ -916,13 +1137,16 @@ const hangUp = async (state, actor, name) => {
   },
 
   async leave(client, args) {
+    const guest = guestOf(client, 'call/leave', args);
+    if (guest instanceof DomainError) return guest;
+    if (guest) return finishGuest(client, args.call, '');
     if (!owns(client, args.endpoint)) return fail('call/forbidden');
     await release(client, args.endpoint);
     return true;
   },
 
-  ping(client, args) {
-    const joined = joinedOf(client, args.call, args.endpoint);
+  async ping(client, args) {
+    const joined = await rightful(client, 'call/ping', args);
     if (joined.error) return joined.error;
     joined.item.seen = Date.now();
     return true;
@@ -933,7 +1157,7 @@ const hangUp = async (state, actor, name) => {
   },
 
   async update(client, args) {
-    const joined = joinedOf(client, args.call, args.endpoint);
+    const joined = await rightful(client, 'call/update', args);
     if (joined.error) return joined.error;
     const { state, item } = joined;
     const rate = config.call.updateRate;
@@ -941,18 +1165,26 @@ const hangUp = async (state, actor, name) => {
       return fail('call/rate');
     }
     if (blocked(state, item, args)) return fail('call/limit');
+    const speaks = SPEAKING.some((flag) => args[flag] === true);
+    if (speaks && state.listeners.has(item.peer)) {
+      return fail('call/forbidden');
+    }
     const changed = applyUpdate(item, args);
     if (changed) await publish(state);
+    if (joined.guest && !available(state)) return unavailable();
     return true;
   },
 
-  signal(client, args) {
+  async signal(client, args) {
     const from = args.from;
     const to = args.to;
-    const joined = joinedOf(client, args.call, from);
+    const joined = await rightful(client, 'call/signal', args);
     if (joined.error) return joined.error;
     const state = joined.state;
     const target = state.participants.get(to);
+    if (joined.guest && target?.peer !== joined.guest.peer) {
+      return unavailable();
+    }
     if (!target) return fail('call/not-joined');
     if (!envelopeOk(from, to, args.message)) return fail('call/forbidden');
     const rate = config.call.signalRate;
@@ -960,7 +1192,13 @@ const hangUp = async (state, actor, name) => {
     if (!takeToken(limit, rate, SIGNAL_BURST, Date.now())) {
       return fail('call/rate');
     }
-    if (actorOf(target.client) !== target.peer) {
+    if (state.guest && (target === joined.item || !available(state))) {
+      return joined.guest ? unavailable() : fail('call/forbidden');
+    }
+    if (
+      target.client !== state.guest?.client &&
+      actorOf(target.client) !== target.peer
+    ) {
       return fail('call/forbidden');
     }
     const data = Object.freeze({
@@ -1036,6 +1274,9 @@ const hangUp = async (state, actor, name) => {
   },
 
   async end(client, args) {
+    const guest = guestOf(client, 'call/end', args);
+    if (guest instanceof DomainError) return guest;
+    if (guest) return finishGuest(client, args.call, guest.userId);
     const access = await accessOf(client, args.call);
     if (access.error) return access.error;
     await finish(access.state, access.peer, client);
@@ -1049,22 +1290,18 @@ const hangUp = async (state, actor, name) => {
     const wanted = typeof args?.call === 'string' ? args.call : '';
     for (const state of Array.from(domain.call.calls.values())) {
       if (wanted && wanted !== state.id) continue;
-      if (state.kind === 'direct') {
-        if (!inPair(state.chat, peer)) continue;
-      } else {
-        const linked = wanted === state.id && args.token === state.token;
-        if (!linked) {
-          const visible = await canSeeHostedCall(client, state);
-          if (!visible) continue;
-        }
+      const direct = isDirect(state.chat);
+      if (direct && !inPair(state.chat, peer)) continue;
+      if (!direct && !(await rightsIn(client, state.chat)).read) continue;
+      const leaders = await leadersOf(state, [peer]);
+      if (!available(state) || domain.call.calls.get(state.id) !== state) {
+        continue;
       }
-      const owner = state.kind === 'chat' ? await ownerOf(state.chat) : '';
-      if (domain.call.calls.get(state.id) !== state) continue;
       if (actorOf(client) !== peer) return [];
       const count = state.participants.size;
       const full = count >= config.call.maxParticipants;
       const canAdminister =
-        state.kind !== 'direct' || isPresent(state, client, peer);
+        !isDirect(state.chat) || isPresent(state, client, peer);
       list.push({
         call: state.id,
         chat: state.chat,
@@ -1072,9 +1309,8 @@ const hangUp = async (state, actor, name) => {
         started: state.started,
         policy: state.policy,
         locked: state.locked,
-        kind: state.kind,
         full,
-        admin: canAdminister && isAdmin(state, peer, owner),
+        admin: canAdminister && isAdmin(state, peer, leaders),
       });
     }
     return list;
@@ -1088,11 +1324,43 @@ const hangUp = async (state, actor, name) => {
       let last = null;
       for (const item of state.participants.values()) {
         if (now - item.seen <= limit) continue;
+        if (state.guest) {
+          await finish(state, '', null);
+          break;
+        }
         dropItem(state, item);
         last = item;
       }
       if (last) await settle(state, last.client);
     }
+  },
+
+  // Roles after a `members` entry of a group, '' for a removed account
+  // Members whose roles changed keep, lose or change their part
+  async regroup(scope, changed) {
+    domain.call.regrouped++;
+    const state = callOfChat(scope);
+    if (state === null) return;
+    const clients = new Map();
+    for (const { peer, client } of state.participants.values()) {
+      clients.set(peer, client);
+    }
+    for (const { peer, client } of state.lobby.values()) {
+      clients.set(peer, client);
+    }
+    let touched = false;
+    for (const peer of changed) {
+      const isHost = state.host === peer || state.cohosts.has(peer);
+      if (!clients.has(peer) && !isHost) continue;
+      touched = true;
+      const sessions = domain.auth.sessions.get(peer) ?? [];
+      const client = clients.get(peer) ?? [...sessions][0];
+      const rights = client ? await rightsIn(client, scope) : NO_RIGHTS;
+      if (!rights.read) expel(state, peer);
+      else if (rights.write) state.listeners.delete(peer);
+      else silence(state, peer);
+    }
+    if (touched) await settle(state, null);
   },
 
   async miss(id) {

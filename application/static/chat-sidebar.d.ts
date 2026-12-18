@@ -6,6 +6,8 @@ interface SidebarItem {
   active: boolean;
   pinned: boolean;
   unread: number;
+  /** Unread messages that mention the account. */
+  mentions: number;
   replies: number;
   call: number | null;
 }
@@ -20,6 +22,15 @@ interface SidebarContact extends SidebarItem {
 interface SidebarChannel extends SidebarItem {
   kind: 'chat' | 'feed';
   icon: string;
+  /** The picture from `about`, `''` for the icon or initials. */
+  image: string;
+}
+
+/** `id` and `chat` are the scope; `time` is `request` for a request. */
+interface SidebarGroup extends SidebarItem {
+  kind: 'group';
+  /** The group's picture, `''` for initials. */
+  image: string;
 }
 
 interface SidebarView {
@@ -42,9 +53,6 @@ interface SidebarActivity {
 }
 
 interface ChatSidebar extends HTMLElement {
-  createChannel:
-    | ((kind: 'chat' | 'feed', value: string) => Promise<boolean>)
-    | null;
   readonly profile: HTMLElement;
   readonly settingsNav: HTMLElement;
   paintCollections(items: SidebarCollection[]): void;
@@ -53,6 +61,7 @@ interface ChatSidebar extends HTMLElement {
   setCollection(id: string): void;
   paintContacts(items: SidebarContact[]): void;
   paintChannels(view: SidebarView): void;
+  paintGroups(items: SidebarGroup[]): void;
   step(direction: number): { peer: string } | { id: string } | null;
 }
 
@@ -63,10 +72,11 @@ declare global {
 
   interface HTMLElementEventMap {
     'xxii-sidebar-invite': Event;
+    'xxii-sidebar-create': CustomEvent<'chat' | 'group' | 'feed'>;
     'xxii-sidebar-collection': CustomEvent<string>;
-    'xxii-sidebar-hosted': CustomEvent<'chat' | 'feed'>;
+    'xxii-sidebar-catalogue': CustomEvent<'chat' | 'feed'>;
     'xxii-sidebar-cancel': CustomEvent<string>;
   }
 }
 
-export {};
+export { SidebarGroup };

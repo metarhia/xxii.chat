@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
+const { foundChat, openSizedAs } = require('./fixtures/chat-found.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
 
 const { launch, startCallServer, CALL_FLAGS, JOIN } = harness;
 
@@ -18,15 +20,11 @@ const KEYS = {
 };
 const CTRL = 2;
 const CALL_BUTTON = '.call-tabs-search';
+const FILTER = `(app.room.found?.text ?? '')`;
 
 test('search closes itself', { timeout: 280000 }, async (t) => {
   await startCallServer(t);
   const browser = await launch(t, CALL_FLAGS);
-
-  const open = async (viewport) => {
-    const context = await harness.newContext(t, browser);
-    return harness.openSized(browser, context, viewport, 'alex');
-  };
 
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body, ms) => harness.wait(browser, session, body, ms);
@@ -86,8 +84,8 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
   const write = (session, content, replyTo = '') =>
     run(
       session,
-      `return app.writeMessage(app.chat, ${JSON.stringify(content)},
-        ${JSON.stringify(replyTo || undefined)}, []);`,
+      chatScript(`const replyTo = ${JSON.stringify(replyTo)};
+      return chatSend(app.chat, ${JSON.stringify(content)}, { replyTo });`),
     );
 
   const search = async (session, text = 'needle') => {
@@ -101,7 +99,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
     );
     await wait(
       session,
-      `return app.filter === ${JSON.stringify(text)} && app.isSearching()
+      `return ${FILTER} === ${JSON.stringify(text)} && app.isSearching()
         && document.querySelector('#search-input') === document.activeElement;`,
     );
   };
@@ -113,7 +111,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       const button = header.querySelector('#search-btn');
       return {
         open: header.searching,
-        filter: app.filter,
+        filter: ${FILTER},
         value: document.querySelector('#search-input').value,
         active: button.classList.contains('active'),
         pressed: button.getAttribute('aria-pressed'),
@@ -142,8 +140,10 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
     assert.equal(opened.rows, 2, `${label}: only found messages`);
   };
 
-  const session = await open(DESKTOP);
-  await run(session, `app.selectChat('general'); return true;`);
+  const { sessionId: session } = await openSizedAs(t, browser, 'alex', DESKTOP);
+  const general = await harness.general();
+  const other = await foundChat(browser, session, { name: 'random' });
+  await harness.openChat(browser, session, general);
   const first = await write(session, 'needle first');
   await write(session, 'plain reply', first);
   for (let index = 0; index < FILLERS; index++) {
@@ -152,8 +152,9 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
   await write(session, 'needle last');
   await wait(
     session,
-    `app.render();
-    return ${rowOf('needle last')} !== undefined;`,
+    chatScript(`app.render();
+    return chatConfirmed('needle last') &&
+      ${rowOf('needle last')} !== undefined;`),
   );
 
   const triggers = {
@@ -169,7 +170,8 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
         session,
         `document.querySelector('#search-input').blur(); return true;`,
       ),
-    'chat change': () => run(session, `app.selectChat('random'); return true;`),
+    'chat change': () =>
+      run(session, `app.selectChat('${other}'); return true;`),
     'pins panel': () => run(session, `app.togglePanel('pins'); return true;`),
     'members panel': () =>
       run(session, `app.togglePanel('members'); return true;`),
@@ -202,7 +204,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       `return !app.settings.isOpen && !app.recordingsView.isOpen
         && app.panel === '' && !app.menu.isOpen;`,
     );
-    await run(session, `app.selectChat('general'); return true;`);
+    await run(session, `app.selectChat('${general}'); return true;`);
     await wait(
       session,
       `return app.messageList.querySelectorAll('.message')
@@ -213,7 +215,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
   for (const name of Object.keys(triggers)) {
     await t.test(`closes on ${name}`, async () => {
       if (name === 'call pre-join') {
-        await run(session, `return app.selectChat('general');`);
+        await run(session, `return app.selectChat('${general}');`);
       }
       await search(session);
       await expectOpen(session, name);
@@ -400,14 +402,14 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       { ...PHONE, deviceScaleFactor: 1 },
       session,
     );
-    await run(session, `app.selectChat('general'); return true;`);
+    await run(session, `app.selectChat('${general}'); return true;`);
     await search(session);
     await expectOpen(session, 'phone');
     await key(session, 'Escape');
     await expectClosed(session, 'phone escape');
     await search(session);
     await run(session, `app.toggleSidebar(); return true;`);
-    await run(session, `app.selectChat('random'); return true;`);
+    await run(session, `app.selectChat('${other}'); return true;`);
     await expectClosed(session, 'phone chat change', false);
   });
 
@@ -419,7 +421,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       const bar = document.querySelector('.call-tabs').getBoundingClientRect();
       return {
         open: app.isSearching(),
-        filter: app.filter,
+        filter: ${FILTER},
         rows: app.messageList.querySelectorAll('.message').length,
         shown: app.callStage.shownTab,
         visible: box.width > 0 && box.height > 0,
@@ -460,7 +462,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
     );
     await wait(
       session,
-      `return app.filter === ${JSON.stringify(text)}
+      `return ${FILTER} === ${JSON.stringify(text)}
         && app.messageList.querySelectorAll('.message').length === 2;`,
     );
   };
@@ -476,18 +478,18 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
       await run(
         session,
         `app.closeSearch();
-      app.selectChat('general');
-      await app.startCall('general');
+      app.selectChat('${general}');
+      await app.startCall(app.chat);
       return true;`,
       );
       await run(session, JOIN);
       await wait(
         session,
         `app.render();
-      return app.callStage?.mode === 'call'
-        && app.callStage.shownTab === 'chat';`,
+        return app.callStage?.mode === 'call'
+          && app.callStage.shownTab === 'chat'
+          && ${rowOf('filler 9')} !== undefined;`,
       );
-      await delay(300);
       const idle = await callState(session);
       assert.equal(idle.visible, true);
       assert.equal(idle.inBar, true);
@@ -598,7 +600,7 @@ test('search closes itself', { timeout: 280000 }, async (t) => {
   await t.test('call chat: collapsing the call closes it', async () => {
     await callSearch(session);
     await run(session, `app.callStage.collapse(); return true;`);
-    await wait(session, `return !app.isSearching() && app.filter === '';`);
+    await wait(session, `return !app.isSearching() && ${FILTER} === '';`);
     assert.equal((await state(session)).active, false);
     await run(session, `app.callStage.expand(); return true;`);
     await wait(

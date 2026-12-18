@@ -13,7 +13,7 @@ other accounts and their devices, and clocks.
 | ------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | Node or relay                  | Drop, delay, replay or change data; show an old membership; interfere in pairing | Signed and encrypted operations, membership checked by each device, pairing authenticated by a secret or compared digits |
 | Another account or fake device | Claim an id, ask for data of others, send wrong or too much data                 | Identity from the authenticated connection, a check of rights per scope, limits before any expensive work                |
-| Revoked device                 | Use old keys, send operations made before or after its removal                   | New epoch, no new envelopes, quarantine for what no checkpoint covers                                                    |
+| Revoked device                 | Use old keys, send operations made before or after its removal                   | A new account key without it, so new chat and personal keys; the node takes no entry from it after its removal           |
 | Person with an invitation      | Join before the real device, guess a code, use an old link                       | One use, a short life, approval with the fingerprint, few attempts for codes                                             |
 | Replay                         | Send an event, answer, operation or envelope again or elsewhere                  | Purpose, account, scope, position and recipient are under each signature; ids are used once                              |
 | Wrong clock                    | Change the order, extend the life of a challenge                                 | Order comes from hash chains; only the verifier's clock limits a challenge                                               |
@@ -41,7 +41,9 @@ Whoever has the recovery code can take over the account.
 3. A removed device keeps what it already has.
 4. Nodes and relays see ids of accounts and devices, scopes, times and sizes.
 5. Code that runs in the origin of the application, for example a malicious extension, can read what the
-   application can read. Without a password, so can a person with access to the browser profile.
+   application can read. Without a password, so can a person with access to the browser profile. With one, that
+   person can still read what the device stores in clear text, see
+   [Encryption at rest](../../../docs/architecture/data-model.md#encryption-at-rest).
 6. Digits that people compare stop an attacker with a chance of 1 in 10⁸ for each attempt. The secret of a
    QR code or link has 128 bits.
 7. The managing device and somebody with the recovery code can act at the same time in separated networks. The

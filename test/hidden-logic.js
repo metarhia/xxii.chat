@@ -8,35 +8,25 @@ const hidden = import('../application/static/hidden.js');
 const ME = 'p-me';
 const OTHER = 'p-alex';
 
-const createReplica = (records) => {
-  const entries = new Map(Object.entries(records));
-  return {
-    keys: (entity) =>
-      Array.from(entries.keys()).filter(
-        (id) => entries.get(id).entity === entity,
-      ),
-    get: (id) => entries.get(id),
-  };
-};
-
-test('a removed contact returns on a newer message from them', async () => {
+test('a hidden contact returns on a newer message from them', async () => {
   const { isReturning } = await hidden;
-  const pair = `${ME}_${OTHER}`;
-  const message = (author, timestamp, extra = {}) => ({
-    entity: 'message',
-    chat: pair,
-    author,
-    timestamp,
-    ...extra,
+  const last = (userId, timestamp, extra = {}) => ({
+    last: {
+      type: 'message',
+      userId,
+      period: 0,
+      body: { timestamp },
+      ...extra,
+    },
   });
-  const check = (records, at) =>
-    isReturning(createReplica(records), pair, ME, at);
-  assert.equal(check({ a: message(OTHER, 5) }, 10), false);
-  assert.equal(check({ a: message(ME, 20) }, 10), false);
-  assert.equal(check({ a: message(OTHER, 20, { deleted: 21 }) }, 10), false);
-  assert.equal(check({ a: message(OTHER, 20) }, 10), true);
-  const elsewhere = { a: message(OTHER, 20, { chat: 'other' }) };
-  assert.equal(check(elsewhere, 10), false);
+  assert.equal(isReturning(last(OTHER, 5), ME, 10), false);
+  assert.equal(isReturning(last(ME, 20), ME, 10), false);
+  assert.equal(isReturning(last(OTHER, 20, { type: 'delete' }), ME, 10), false);
+  assert.equal(isReturning(last(OTHER, 20), ME, 10), true);
+  const unreadable = last(OTHER, 0, { body: null, period: 20 });
+  assert.equal(isReturning(unreadable, ME, 10), true);
+  assert.equal(isReturning({ last: null }, ME, 10), false);
+  assert.equal(isReturning(undefined, ME, 10), false);
 });
 
 const fixture = require('./fixtures/multi-device/personal-state-fixture.js');
@@ -76,9 +66,20 @@ test('hidden items follow the active portable state', async () => {
   assert.equal(items.has('chats', 'c1'), false);
   assert.equal(items.restore('chats', 'c1'), false);
   assert.equal(items.hiddenAt('contacts', 'p1'), 5);
+  const request = { state: 'incoming', blocked: false };
+  assert.equal(items.showsContact('p1'), false);
+  assert.equal(items.showsContact('p1', { state: 'removed' }), false);
+  assert.equal(items.showsContact('p1', request), true);
+  assert.equal(items.showsContact('p1', { ...request, blocked: true }), false);
+  assert.equal(items.showsContact('p2'), true);
   assert.deepEqual(items.ids('chats'), ['c2']);
   await fixture.settle();
-  assert.equal(unit.device.replica.get('hidden:chats:c1').on, false);
+  const removed = unit.device.replica.get('hidden:chats:c1');
+  assert.equal(removed?.id ?? null, null);
+  assert.deepEqual(
+    hub.read('hidden').map((item) => item.key),
+    ['chats:c2', 'contacts:p1', 'feeds:f1'],
+  );
   assert.ok(changes > 0);
   hub.dispose();
 });

@@ -162,7 +162,7 @@ test('tables: alignment, escaped pipes, short and long rows', async () => {
   assert.deepEqual(table.head, [[text('a')], [text('b')], [text('c')]]);
   assert.equal(table.rows.length, 2);
   assert.deepEqual(table.rows[0][0], [text('1 | x')]);
-  assert.deepEqual(table.rows[0][2], []);
+  assert.equal(table.rows[0].length, 2);
   assert.equal(table.rows[1].length, 3);
   const bare = (await parse('a | b\n--|--\n1 | 2'))[0];
   assert.deepEqual(bare.align, ['', '']);
@@ -473,6 +473,57 @@ test('pathological 64 KB messages parse fast', async () => {
     const runs = Array.from({ length: 3 }, () => timeOf(source));
     const elapsed = Math.min(...runs);
     assert.ok(elapsed < LIMIT_MS, `${name} took ${elapsed.toFixed(0)} ms`);
+  }
+});
+
+test('generated 64 KB texts take linear work to parse', async (t) => {
+  const { Session } = require('node:inspector/promises');
+  const { parseMarkdown, plainOf } = await loadMarkdown();
+  const session = new Session();
+  session.connect();
+  t.after(() => session.disconnect());
+  await session.post('Profiler.enable');
+  const options = { callCount: true, detailed: true };
+  await session.post('Profiler.startPreciseCoverage', options);
+  const counts = () => session.post('Profiler.takePreciseCoverage');
+  const workOf = async (read, source) => {
+    read(source);
+    const { result } = await counts();
+    const script = result.find((s) => s.url.endsWith('/static/markdown.js'));
+    let work = 0;
+    for (const fn of script.functions) {
+      for (const range of fn.ranges) work += range.count;
+    }
+    return work;
+  };
+  const size = 64 * 1024;
+  const parts = ['*', '_', '[', ']', '(', ')', '>', '`', '|', '!', '<', '&'];
+  const starts = [...parts, 'http://a', 'www.', '![', '](', '- ', '\n'];
+  await counts();
+  for (const start of starts) {
+    for (const part of parts) {
+      for (const length of [size / 4, size]) {
+        const source = start + part.repeat(length);
+        const sample = JSON.stringify(source.slice(0, 12));
+        for (const read of [parseMarkdown, plainOf]) {
+          const work = await workOf(read, source);
+          const label = `${read.name} ${sample}: ${work} for ${length}`;
+          assert.ok(work > 0 && work <= 24 * source.length, label);
+        }
+      }
+    }
+  }
+  for (const [open, close] of [
+    ['![', '](a)'],
+    ['[', '](a)'],
+    ['[![', '](a)](b)'],
+  ]) {
+    for (const length of [size / 16, size / 4]) {
+      const source = open.repeat(length / 2) + close.repeat(length / 4);
+      const work = await workOf(parseMarkdown, source);
+      const label = `nested ${open}: ${work} for ${source.length}`;
+      assert.ok(work <= 24 * source.length, label);
+    }
   }
 });
 

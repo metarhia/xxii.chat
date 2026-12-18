@@ -1,59 +1,14 @@
 import { fingerprintRows, isEventId } from './ids.js';
-import { presetPerms, reducesRead } from './permissions.js';
 
-const PRESET_TEXT = new Map([
-  ['interactive', 'Interactive'],
-  ['storage', 'Storage'],
-  ['relay', 'Relay'],
-]);
-
-const PRESET_NOTE = new Map([
-  ['interactive', 'Reads and writes chats and personal data, receives calls'],
-  ['storage', 'Keeps encrypted copies and cannot read them'],
-  ['relay', 'Forwards encrypted traffic and cannot read it'],
-  ['custom', 'Chosen permissions'],
-]);
-
-const PERM_TEXT = new Map([
-  ['read-direct', 'read direct chats'],
-  ['read-personal', 'read personal data'],
-  ['receive-call', 'receive calls'],
-  ['relay', 'relay traffic'],
-  ['send-message', 'send messages'],
-  ['store-ciphertext', 'store encrypted copies'],
-  ['write-personal', 'write personal data'],
-]);
-
-const CHANGEABLE = ['interactive', 'storage', 'relay'];
-
-const CONFLICT_TEXT = new Map([
-  [
-    'fork',
-    'Two different changes to the device list were made at the same ' +
-      'time. Nothing can be added, changed or revoked until you recover ' +
-      'with the recovery package.',
-  ],
-  [
-    'transfer',
-    'Two devices were given administration at the same time. Nothing ' +
-      'can be added, changed or revoked until you recover with the ' +
-      'recovery package.',
-  ],
-  [
-    'recovery',
-    'Two recoveries were made at the same time. Nothing can be added, ' +
-      'changed or revoked until you recover again with the recovery ' +
-      'package.',
-  ],
+const KIND_TEXT = new Map([
+  ['full', 'Reads everything'],
+  ['storage', 'Keeps encrypted copies'],
 ]);
 
 const SYNC_TEXT = new Map([
-  ['syncing', 'Synchronizing now'],
-  ['offline', 'Cannot reach the server'],
-  ['peer-only', 'Private delivery waits for authorized devices'],
-  ['blocked', 'Blocked: this device may not sync'],
-  ['failed', 'Last attempt failed'],
-  ['paused', 'Personal sync is paused'],
+  ['ready', 'Personal data is up to date'],
+  ['reading', 'Reading personal data'],
+  ['failed', 'Personal data could not be read'],
 ]);
 
 const STORAGE_MODES = [
@@ -81,60 +36,35 @@ const PROFILES = [
   {
     id: 'storage',
     label: 'Storage',
-    note: 'Keep authorized encrypted copies without calls or messages.',
-  },
-  {
-    id: 'relay',
-    label: 'Relay',
-    note: 'Forward approved encrypted traffic without reading personal data.',
+    note: 'Keep encrypted copies without reading them.',
   },
 ];
 
 const profileOf = (current, files) => {
-  const { preset } = current;
-  const isInteractive = preset === 'interactive';
-  const interactive = files?.settings?.profile ?? 'full';
-  const id = isInteractive ? interactive : preset;
+  const isFull = current.kind === 'full';
+  const chosen = files?.settings?.profile ?? 'full';
+  const id = isFull ? chosen : 'storage';
   return {
     current: PROFILES.find((profile) => profile.id === id) ?? null,
-    choices: isInteractive ? PROFILES.slice(0, 3) : [],
+    choices: isFull ? PROFILES.slice(0, 3) : [],
   };
 };
 
-const presetLabel = (preset) => PRESET_TEXT.get(preset) ?? 'Custom';
+const kindLabel = (kind) => KIND_TEXT.get(kind) ?? kind;
 
-const presetNote = (preset) => PRESET_NOTE.get(preset) ?? '';
-
-const permsText = (perms) => {
-  if (perms.length === 0) return 'no permissions';
-  return perms.map((perm) => PERM_TEXT.get(perm) ?? perm).join(', ');
-};
-
-const REDUCE_TEXT =
-  'This device loses read access. The keys are replaced, so new data is ' +
-  'unreadable for it. Data it already downloaded cannot be recalled.';
-
-const permissionsImpact = (before, preset) => {
-  const after = presetPerms(preset);
-  const lines = [`New role: ${presetLabel(preset)}. ${presetNote(preset)}.`];
-  if (reducesRead(before, after)) lines.push(REDUCE_TEXT);
-  return lines;
-};
-
-const REVOKE_LINES = [
-  'The device is removed from the account and the keys are replaced, so ' +
-    'new data is unreadable for it.',
-  'Data it already downloaded cannot be recalled and nothing is wiped ' +
-    'remotely. A lost device stays readable to whoever holds it.',
-  'Records it wrote before the revocation may be held for your review.',
+const REMOVE_LINES = [
+  'It can not come back: a removed device is never added again. For ' +
+    'fewer rights, start it over as a new device and add that one.',
+  'The keys are replaced, so it can not read what comes later. What it ' +
+    'already downloaded can not be recalled, and nothing is wiped on it.',
 ];
 
-const revokeLines = (name) => [`Revoke ${name}?`, ...REVOKE_LINES];
+const removeLines = (name) => [`Remove ${name}?`, ...REMOVE_LINES];
 
 const UNLINK_LINES = [
   'This device stops using the account and gets a new identity of its own.',
   'It first sends a signed request to leave. The managing device shows ' +
-    'it and can revoke this device with one click. Until it does, the ' +
+    'it and can remove this device with one click. Until it does, the ' +
     'other devices still list this one.',
   'Nothing is deleted on this device or on the other devices. Messages ' +
     'and files stay here but the account data is not used any more.',
@@ -142,54 +72,51 @@ const UNLINK_LINES = [
 
 const ADMIN_UNLINK_NOTE =
   'The managing device cannot be unlinked. Hand management over to ' +
-  'another device first, or revoke the other devices.';
+  'another device first, or remove the other devices.';
 
-const REVOKE_REASONS = [
-  { value: 'lost', label: 'Lost or stolen' },
-  { value: 'compromised', label: 'Compromised' },
-  { value: 'retired', label: 'No longer used' },
-  { value: 'other', label: 'Other' },
-];
+const LOST_TEXT = 'Another device of your account changed the devices first';
+const LOST_END = 'yours was not applied.';
 
-const HELD_NOTE =
-  'Changes from revoked devices are held for review outside your chats and ' +
-  'settings. Device timestamps are unverified.';
+const REMINDER_KEY = 'xxii:recovery-reminder';
+const LATER_MS = 7 * 24 * 60 * 60 * 1000;
+const LATER_TIMES = 3;
 
-const DESTRUCTIVE_NOTE =
-  'This record deletes or resets something. Reapplying it does that on ' +
-  'every device.';
+const countOf = (value) =>
+  Number.isSafeInteger(value) && value > 0 ? value : 0;
 
-const isDestructiveKind = (kind) =>
-  ['delete', 'settings', 'reset'].includes(kind);
+const reminderOf = (found) => ({
+  started: found?.started === true,
+  later: countOf(found?.later),
+  until: countOf(found?.until),
+});
 
-const heldLines = (found) => {
-  const lines = [];
-  lines.push(`Kind: ${found.kind}. ${found.summary ?? ''}`.trim());
-  lines.push(
-    `Written by device ${found.author.name ?? found.author.deviceId}.`,
-  );
-  const claimed = found.claimed.time;
-  const time = claimed === null ? 'no time' : new Date(claimed).toISOString();
-  lines.push(`It claims the time ${time}, which is not verified.`);
-  lines.push(`Held because: ${found.reason}.`);
-  if (isDestructiveKind(found.kind)) {
-    lines.push(DESTRUCTIVE_NOTE);
-  }
-  return lines;
+const putOff = (reminder, now) => ({
+  ...reminder,
+  later: reminder.later + 1,
+  until: now + LATER_MS,
+});
+
+const needsRecovery = (model, reminder, now) => {
+  if (model?.status !== 'ready' || !model.recovery.canSetup) return false;
+  if (model.recovery.registered || !reminder.started) return false;
+  const full = model.devices.filter((device) => device.kind === 'full');
+  const isPutOff = reminder.later >= LATER_TIMES || reminder.until > now;
+  return full.length === 1 && !isPutOff;
 };
+
+const lostText = (changes) =>
+  changes.length === 0
+    ? `${LOST_TEXT}; ${LOST_END}`
+    : `${LOST_TEXT}: ${changes.join(', ')}; ${LOST_END}`;
 
 const labelOf = (device, labels) => {
   const label = labels?.[device.deviceId];
   return typeof label === 'string' && label !== '' ? label : device.name;
 };
 
-const timeOrNull = (value) => (Number.isFinite(value) && value > 0 ? value : 0);
-
 const EMPTY_OVERVIEW = {
   labels: {},
-  peers: [],
   reachable: [],
-  quarantine: { wired: false, items: [] },
   transfer: null,
   leaves: [],
 };
@@ -197,7 +124,6 @@ const EMPTY_OVERVIEW = {
 const deviceRow = (device, input, flags) => {
   const { identity, overview } = input;
   const isThis = device.deviceId === identity.deviceId;
-  const peer = overview.peers.find((it) => it.deviceId === device.deviceId);
   const reachable = overview.reachable.includes(device.deviceId);
   const name = labelOf(device, overview.labels);
   const label =
@@ -205,28 +131,22 @@ const deviceRow = (device, input, flags) => {
       ? `Device ${device.deviceId.slice(0, 8)}…`
       : name;
   const other = !isThis && !device.admin;
-  const canChange = flags.administer && other;
   return {
     deviceId: device.deviceId,
     label,
     name: device.name,
     isRenamed: name !== device.name,
     kind: device.kind,
-    perms: device.perms,
-    preset: device.preset,
-    presetLabel: presetLabel(device.preset),
-    history: device.history,
+    kindLabel: kindLabel(device.kind),
     since: device.since,
     isThis,
     isAdmin: device.admin,
     isLinked: reachable,
     isLeaving: overview.leaves.some((it) => it.deviceId === device.deviceId),
-    lastSync: timeOrNull(peer?.last),
     actions: {
       rename: flags.rename,
-      permissions: canChange,
-      revoke: canChange,
-      transfer: flags.transfer && other && device.preset === 'interactive',
+      remove: flags.administer && other,
+      transfer: flags.transfer && other && device.kind === 'full',
     },
   };
 };
@@ -240,26 +160,8 @@ const sortRows = (rows) => {
 };
 
 const syncOf = (personal) => {
-  const sync = personal?.sync ?? null;
-  if (personal?.state !== 'ready') {
-    return {
-      state: personal?.state ?? 'off',
-      text: 'Not synchronizing',
-      at: 0,
-    };
-  }
-  if (sync === null) {
-    return { state: 'local', text: 'Synchronization is not connected', at: 0 };
-  }
-  const known = SYNC_TEXT.get(sync.state);
-  const text = known ?? 'Last round finished without errors';
-  return { state: sync.state, text, at: timeOrNull(sync.at) };
-};
-
-const conflictOf = (conflict) => {
-  if (conflict === null) return null;
-  const text = CONFLICT_TEXT.get(conflict.kind) ?? CONFLICT_TEXT.get('fork');
-  return { kind: conflict.kind, title: 'Device list conflict', text };
+  const state = personal?.state ?? 'off';
+  return { state, text: SYNC_TEXT.get(state) ?? 'Not synchronizing' };
 };
 
 const recoveryOf = (membership, isAdmin) => {
@@ -273,14 +175,12 @@ const recoveryOf = (membership, isAdmin) => {
 
 const flagsOf = (membership, identity, personal) => {
   const isAdmin = membership.admin === identity.deviceId;
-  const isMutable = membership.mutable && !membership.relinquished;
-  const administer = isAdmin && isMutable && membership.conflict === null;
   const devices = membership.devices.length;
   return {
     isAdmin,
-    administer,
+    administer: isAdmin,
     rename: personal?.state === 'ready',
-    transfer: administer && devices > 1 && membership.pending === null,
+    transfer: isAdmin && devices > 1 && membership.pending === null,
     unlink: devices > 1 && !isAdmin,
     pair: true,
   };
@@ -291,12 +191,11 @@ const unavailable = (membership) => ({
   code: membership?.code ?? '',
 });
 
-const isRemoved = ({ identity, membership, personal, upstream }) => {
+const isRemoved = ({ identity, membership, upstream }) => {
   const isMember = membership.devices.some(
     (device) => device.deviceId === identity.deviceId,
   );
-  const isBlocked = personal?.sync?.code === 'auth/revoked';
-  return !isMember || isBlocked || upstream?.code === 'revoked';
+  return !isMember || upstream?.code === 'revoked';
 };
 
 const leavesOf = (leaves, rows) =>
@@ -327,14 +226,11 @@ const buildDevicesModel = (input) => {
     fingerprint: identity.fingerprints.user,
     head: isEventId(membership.head) ? fingerprintRows(membership.head) : [],
     deviceId: identity.deviceId,
-    gen: membership.gen,
-    epoch: membership.epoch,
     admin,
     devices: sorted,
     count: rows.length,
-    revoked: membership.revoked.length,
+    removed: membership.removed.length,
     can: flags,
-    conflict: conflictOf(membership.conflict),
     pending: membership.pending,
     recovery: recoveryOf(membership, flags.isAdmin),
     sync: syncOf(personal),
@@ -348,7 +244,6 @@ const buildDevicesModel = (input) => {
       limit: input.files?.settings.limits.total ?? 0,
       files: input.files?.files ?? null,
     },
-    quarantine: overview.quarantine,
     transfer: overview.transfer,
     leaves: leavesOf(overview.leaves, rows),
     unlinkNote: flags.isAdmin && rows.length > 1 ? ADMIN_UNLINK_NOTE : '',
@@ -356,9 +251,5 @@ const buildDevicesModel = (input) => {
   };
 };
 
-export { CHANGEABLE, STORAGE_MODES, UNLINK_LINES, REDUCE_TEXT };
-export { ADMIN_UNLINK_NOTE, REVOKE_REASONS, HELD_NOTE };
-export { heldLines, isDestructiveKind };
-export { presetLabel, presetNote, permsText };
-export { permissionsImpact, revokeLines, labelOf };
-export { buildDevicesModel };
+export { UNLINK_LINES, kindLabel, removeLines, lostText, labelOf };
+export { buildDevicesModel, REMINDER_KEY, reminderOf, putOff, needsRecovery };

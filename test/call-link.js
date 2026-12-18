@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
+const { CHAT_READY } = require('./fixtures/chat-tab.js');
 
 const {
   ORIGIN,
@@ -12,9 +13,10 @@ const {
   waitHref,
   front,
   openAt,
+  openAs,
   keep,
+  acceptPerson,
   CALL_FLAGS,
-  READY,
   JOINED,
 } = harness;
 
@@ -29,6 +31,12 @@ const navigate = async (browser, sessionId, url) => {
 
 const waitFront = (browser, session, body, timeoutMs = 20000) =>
   harness.waitFront(browser, session, body, timeoutMs);
+
+const openStranger = async (t, browser, url, source = '') => {
+  const page = keep(t, browser, await openAt(browser, url, source));
+  await acceptPerson(browser, page.sessionId);
+  return page;
+};
 
 const ASK = `const field = document.querySelector('.nick-field');
   const button = document.querySelector('#prejoin [data-action=join]');
@@ -134,14 +142,15 @@ test(
   'scenario 10: link policy, lobby, and lock',
   { timeout: 180000 },
   async (t) => {
+    const general = JSON.stringify(await harness.general());
     await harness.startCallServer(t);
     const browser = await launch(t, CALL_FLAGS);
     const run = (session, body) => harness.run(browser, session, body);
-    const host = keep(t, browser, await openAt(browser, `${ORIGIN}/`));
-    await waitFront(browser, host.sessionId, READY);
+    const host = await openAs(t, browser, 'ann');
+    await waitFront(browser, host.sessionId, CHAT_READY);
     await run(
       host.sessionId,
-      `await app.startCall('general');
+      `await app.startCall(${general});
       document.querySelector('#prejoin [data-action=join]').click();
       return true;`,
     );
@@ -156,15 +165,15 @@ test(
     const url = await run(
       host.sessionId,
       `const id = app.callSession.call;
-      const record = JSON.stringify(app.replica.get(id) ?? {});
-      if (record.includes(app.callToken)) throw new Error('token in replica');
+      const record = JSON.stringify(app.recordOf(id) ?? {});
+      if (record.includes(app.callToken)) throw new Error('token in the card');
       return app.copyCallLink(id);`,
     );
     assert.equal(url.startsWith(`${ORIGIN}/?call=`), true);
     assert.equal(url.includes('&t='), true);
     const knockUrl = url.split('&t=')[0];
 
-    const guest = keep(t, browser, await openAt(browser, knockUrl, HOLD_SYNC));
+    const guest = await openStranger(t, browser, knockUrl, HOLD_SYNC);
     await waitFront(browser, guest.sessionId, ASK, 25000);
     await front(browser, guest.sessionId);
     await run(guest.sessionId, TYPE);
@@ -174,8 +183,7 @@ test(
     await run(host.sessionId, ADMIT);
     await waitFront(browser, guest.sessionId, JOINED, 20000);
 
-    const named = keep(t, browser, await openAt(browser, `${ORIGIN}/`));
-    await waitFront(browser, named.sessionId, READY);
+    const named = await openAs(t, browser, 'kim');
     await run(
       named.sessionId,
       `await app.personalReady;
@@ -203,7 +211,10 @@ test(
       });
       return true;`,
     );
-    const locked = keep(t, browser, await openAt(browser, url));
+    const { browserContextId } = guest;
+    const locked = await harness.openTab(browser, browserContextId, url);
+    await waitHref(browser, locked.sessionId, 'call=');
+    await untilLoaded(browser, locked.sessionId);
     await waitFront(browser, locked.sessionId, LOCKED, 25000);
   },
 );

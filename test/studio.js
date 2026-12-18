@@ -11,6 +11,9 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
 
 const harness = require('./harness.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
+const { foundChat } = require('./fixtures/chat-found.js');
+const { joinCall: join } = require('./fixtures/media-call.js');
 
 const { CALL_FLAGS } = harness;
 
@@ -22,14 +25,11 @@ const STUDIO_ACTION = '[data-studio-action]';
 const COMMENT_MENU = 'button[data-action="screen-comment"]';
 const FIRST = '#cc2020';
 const SECOND = '#2020cc';
-const OTHER = 'studio-other';
-const STARTUP_MS = 35000;
 const CLIP_DURATION_MS = 60000;
 const IMAGE =
   '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24">' +
   '<rect width="48" height="24" fill="#00ff00"/></svg>';
-const READY = `app.connected && app.mesh.peers.has(app.deviceId) &&
-  Boolean(globalThis.__xxiiHostedSetup)`;
+const READY = 'app.connected && app.mesh.peers.has(app.deviceId)';
 const quote = JSON.stringify;
 
 const withContext = (body, operation) =>
@@ -42,26 +42,12 @@ const withContext = (body, operation) =>
   });
 
 const setup = async (t, settings = {}) => {
-  const hosted = `hosted:chat:general,hosted:chat:${OTHER}`;
-  await harness.startCallServer(t, { XXII_HOSTED: hosted });
+  await harness.startCallServer(t);
   const browser = await harness.launch(t, CALL_FLAGS);
-  const createContext = async () => {
-    const browserContextId = await harness.newContext(t, browser);
-    return browserContextId;
-  };
-  const open = async (browserContextId) => {
-    const target = await browser.request('Target.createTarget', {
-      url: 'about:blank',
-      browserContextId,
-    });
-    const { sessionId } = await browser.request('Target.attachToTarget', {
-      ...target,
-      flatten: true,
-    });
+  const pageOf = ({ sessionId, targetId }) => {
     const request = (method, params = {}) =>
       browser.request(method, params, sessionId);
-    await request('Page.enable');
-    await request('Runtime.enable');
+    const front = () => request('Page.bringToFront');
     const run = (body) =>
       withContext(body, harness.run(browser, sessionId, body));
     const evaluate = (body) =>
@@ -71,13 +57,14 @@ const setup = async (t, settings = {}) => {
       );
     const inspect = (body) =>
       withContext(body, browser.evaluate(sessionId, `(() => { ${body} })()`));
-    const close = () => browser.request('Target.closeTarget', target);
+    const close = () => browser.request('Target.closeTarget', { targetId });
     const wait = async (body, execute = run, timeoutMs = 15000) => {
       const deadline = Date.now() + timeoutMs;
       let detail = 'condition returned false';
       while (Date.now() < deadline) {
         try {
-          if (await execute(body)) return;
+          const value = await execute(body);
+          if (value) return value;
         } catch (error) {
           detail = error.message;
           if (detail.startsWith('Browser command timed out:')) break;
@@ -86,18 +73,12 @@ const setup = async (t, settings = {}) => {
       }
       throw new Error(`Browser condition failed: ${quote(detail)} ${body}`);
     };
-    return { sessionId, request, run, evaluate, inspect, wait, close };
+    return { sessionId, request, run, evaluate, inspect, wait, front, close };
   };
   const openPerson = async (nick, defaults = {}) => {
-    const context = await createContext();
-    const page = await open(context);
-    const { request, run, wait } = page;
-    await request('Page.addScriptToEvaluateOnNewDocument', {
-      source: `globalThis.__xxiiTestNick = ${quote(nick)};`,
-    });
-    await request('Page.navigate', { url: harness.ORIGIN });
-    await request('Page.bringToFront');
-    await harness.wait(browser, page.sessionId, `return ${READY};`, STARTUP_MS);
+    const tab = await harness.openAs(t, browser, nick);
+    const page = pageOf(tab);
+    const { run, wait } = page;
     if (Object.keys(defaults).length > 0) {
       await wait(`return app.personal.mode() === 'replica';`);
       await run(`await app.personal.act('call-settings', {
@@ -111,10 +92,12 @@ const setup = async (t, settings = {}) => {
         expected.every(([key, item]) => value[key] === item));
       `);
     }
-    return { ...page, open: () => open(context) };
+    const open = async () =>
+      pageOf(await harness.openTab(browser, tab.browserContextId));
+    return { ...page, open };
   };
   const page = await openPerson('alex', settings);
-  return { ...page, openPerson };
+  return { ...page, browser, openPerson };
 };
 
 const CONFIRM_ACTION = 'xxii-confirm .confirm-action';
@@ -142,18 +125,13 @@ const change = (page, selector, value) =>
 const field = (name) => `[data-studio="${name}"]`;
 const action = (name, id = '') =>
   `[data-studio-action="${name}"]${id ? `[data-id="${id}"]` : ''}`;
+const buttonId = (selector) =>
+  `return document.querySelector(${quote(selector)})?.dataset.id;`;
+const assetId = (name) =>
+  buttonId(`${action('delete-asset')}[aria-label="Delete ${name}"]`);
 const chosen = (id) =>
   `return document.querySelector(${quote(action('switch-scene', id))})
     ?.getAttribute('aria-pressed') === 'true';`;
-
-const join = async (page, token = '') => {
-  await page.run(`app.selectChat('general');
-    await app.startCall('general', { token: ${quote(token)} });`);
-  await page.wait(`return Boolean(document.querySelector(
-    '#prejoin [data-action=join]:enabled'));`);
-  await click(page, '#prejoin [data-action=join]');
-  await page.wait('return app.callStage?.mode === "call";');
-};
 
 const openStudio = async (page) => {
   await click(page, MORE);
@@ -533,8 +511,7 @@ test(
       return rgb[0] > 185 && rgb[2] < 50;
     `);
     await click(page, RECORD);
-    await wait('return app.callStage.recording.recorder?.meta?.id;');
-    const id = await run('return app.callStage.recording.recorder.meta.id;');
+    const id = await wait('return app.callStage.recording.recorder?.meta?.id;');
     const startAt = await run(position);
     const ending = quote(action('switch-scene', 'ending'));
     await wait(`${clock}
@@ -625,11 +602,7 @@ test(
       return notice.textContent.includes('10 MB');
     `);
     await upload(page, assetFile);
-    await wait(
-      'return document.querySelector("[data-studio-list=assets] li");',
-    );
-    const image = await run(`return document.querySelector(
-    '[data-studio-list=assets] button').dataset.id;`);
+    const image = await wait(assetId('Green.svg'));
     await change(page, field('accent'), '#e04f19');
     await change(page, field('chipStyle'), 'bar');
     await change(page, field('font'), 'system-ui');
@@ -661,6 +634,8 @@ test(
     await run('window.studioBeforeReload = true;');
     await request('Page.reload');
     await wait(`return !window.studioBeforeReload && ${READY};`);
+    const chat = await harness.general();
+    await harness.openChat(page.browser, page.sessionId, chat);
     assert.deepEqual(await run(getRecords), saved);
     await join(page);
     await openStudio(page);
@@ -696,11 +671,7 @@ test(
   `);
 
     await upload(page, wave);
-    await wait(
-      'return document.querySelector("[data-studio-list=assets] li");',
-    );
-    const audio = await run(`return document.querySelector(
-    '[data-studio-list=assets] button').dataset.id;`);
+    const audio = await wait(assetId('Tone.wav'));
     await edit(page, 'break', { music: audio });
     await edit(page, 'ending', { music: audio });
     await run(mediaProbe);
@@ -967,6 +938,9 @@ const overlayProbe = `
   };
 `;
 
+const shownItem = (id) => `app.render();
+  return document.querySelector('.message[data-id="' + ${quote(id)} + '"]');`;
+
 const menuOf = (id, click = false) => `
   app.render();
   const id = ${quote(id)};
@@ -1013,18 +987,17 @@ test(
     const comment =
       `<b>A plain comment</b> with **bold**\nSecond line\nThird line\n` +
       `Fourth\n${'A sentence beyond the limit. '.repeat(14)}`;
-    const id = await guest.run(`return app.writeMessage('general',
-    ${quote(comment)}, '', []);`);
+    const id = await guest.run(
+      chatScript(`return chatSend(app.chat, ${quote(comment)});`),
+    );
+    await guest.wait(shownItem(id));
     assert.equal(await guest.run(menuOf(id)), '');
     await guest.run('app.closeMenu();');
-    const empty = await guest.run(
-      `return app.writeMessage('general', '', '', []);`,
-    );
+    const empty = await guest.run(chatScript(`return chatSend(app.chat, '');`));
     await host.request('Page.bringToFront');
     const clipBytes = await encodeClip();
     if (!clipBytes) await host.run(captureClip);
-    await host.wait(`app.render(); return document.querySelector(
-    '.message[data-id="' + ${quote(id)} + '"]');`);
+    await host.wait(shownItem(id));
     assert.equal(await host.run(menuOf(id)), '');
     await host.run('app.closeMenu();');
     await openStudio(host);
@@ -1053,11 +1026,7 @@ test(
     await click(host, action('add-banner'));
     await change(host, field('bannerText'), 'Temporary banner');
     await click(host, action('save-banner'));
-    await host.wait(`
-      return document.querySelector('${action('edit-banner')}');
-    `);
-    const bannerId = await host.run(`return document.querySelector(
-    '${action('edit-banner')}').dataset.id;`);
+    const bannerId = await host.wait(buttonId(action('edit-banner')));
     await click(host, action('edit-banner', bannerId));
     await change(host, field('bannerText'), 'Studio banner');
     await click(host, action('save-banner'));
@@ -1072,8 +1041,7 @@ test(
     });
     assert.equal(await host.run(menuOf(id)), 'Hide from screen');
     await host.run('app.closeMenu();');
-    await host.wait(`app.render(); return document.querySelector(
-    '.message[data-id="' + ${quote(empty)} + '"]');`);
+    await host.wait(shownItem(empty));
     assert.equal(await host.run(menuOf(empty)), '');
     await host.run('app.closeMenu();');
 
@@ -1166,9 +1134,7 @@ test(
     await click(host, action('show-banner', bannerId));
 
     await uploadClip(host, clipBytes);
-    await host.wait(`return document.querySelector('${action('play-tile')}');`);
-    const asset = await host.run(`return document.querySelector(
-    '${action('play-tile')}').dataset.id;`);
+    const asset = await host.wait(buttonId(action('play-tile')));
     const clipId = `clip/${asset}`;
     await host.run(mediaProbe);
     await click(host, action('play-tile', asset));
@@ -1303,24 +1269,11 @@ test(
       return !document.querySelector('${action('show-banner')}') &&
         !window.studioCards().banner;
     `);
-    await host.run(`
-      const target = ${quote(OTHER)};
-      const fields = { owner: app.userId, name: 'another chat',
-        created: Date.now() };
-      await app.replica.assign('chat', target, fields);
-    `);
-    await host.wait(`
-      const { resources } = await app.api.hosted.state();
-      const scope = ${quote(`hosted:chat:${OTHER}`)};
-      return app.replicaOf(${quote(OTHER)}) === app.replica &&
-        resources.some((room) =>
-          room.scope === scope && room.state === 'selected' && room.writable);
-    `);
-    const other = await host.run(`
-      const target = ${quote(OTHER)};
-      app.selectChat(target);
-      return app.writeMessage(target, 'Other call chat', '', []);
-    `);
+    await foundChat(host.browser, host.sessionId, { name: 'another chat' });
+    const other = await host.run(
+      chatScript(`return chatSend(app.chat, 'Other call chat');`),
+    );
+    await host.wait(shownItem(other));
     assert.equal(await host.run(menuOf(other)), '');
   },
 );

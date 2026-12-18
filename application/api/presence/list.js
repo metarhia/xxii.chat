@@ -1,5 +1,5 @@
 ({
   access: 'public',
-
-  method: async () => domain.presence.list(),
+  errors: domain.presence.errors,
+  method: async (args) => domain.presence.list(context.client, args),
 });

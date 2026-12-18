@@ -2,39 +2,16 @@ import { element, emit } from './view.js';
 import { staleLines } from './stale-notice.js';
 
 const markup = `
-<h3 class="settings-group">HOSTED CONTENT</h3>
-<div class="row">
-  <span class="row-text">
-    <span class="row-label">Sync on this device</span>
-  </span>
-  <span class="row-field">
-    <button class="link-btn" type="button" data-hosted="chat">Browse chats
-    </button>
-    <button class="link-btn" type="button" data-hosted="feed">Browse feeds
-    </button>
-  </span>
-</div>
 <h3 class="settings-group">SELECTED NODE</h3>
 <div class="network-panel">
   <div class="row">
     <span class="row-label" id="selected-node"></span>
-    <span class="row-note" id="parent-node" hidden></span>
     <span class="row-note" id="stale-node" role="status" hidden></span>
   </div>
   <form id="node-form" class="ice-form">
     <input name="endpoint" type="url" aria-label="New node"
       placeholder="https://node.example" autocomplete="off" required />
     <button class="link-btn" type="submit">Switch node</button>
-  </form>
-</div>
-<h3 class="settings-group">PRIVATE PEERS</h3>
-<div class="network-panel">
-  <form id="known-peer-form" class="ice-form">
-    <input name="endpoint" type="url" aria-label="Known node"
-      placeholder="https://node.example" autocomplete="off" required />
-    <input name="device" type="text" aria-label="Device ID"
-      placeholder="Device ID" autocomplete="off" spellcheck="false" required />
-    <button class="link-btn" type="submit">Connect device</button>
   </form>
 </div>
 <h3 class="settings-group">PRIVACY</h3>
@@ -108,14 +85,6 @@ class SettingsNetwork extends globalThis.HTMLElement {
     const { signal } = this.#connection;
     const parts = this.#parts;
     this.addEventListener(
-      'click',
-      ({ target }) => {
-        const button = target.closest('button[data-hosted]');
-        if (button) emit(this, 'xxii-network-hosted', button.dataset.hosted);
-      },
-      { signal },
-    );
-    this.addEventListener(
       'change',
       ({ target }) => {
         if (target.type !== 'checkbox') return;
@@ -132,18 +101,6 @@ class SettingsNetwork extends globalThis.HTMLElement {
         event.preventDefault();
         const endpoint = new FormData(nodeForm).get('endpoint')?.trim();
         emit(this, 'xxii-network-switch-node', endpoint);
-      },
-      { signal },
-    );
-    const known = this.querySelector('#known-peer-form');
-    known.addEventListener(
-      'submit',
-      (event) => {
-        event.preventDefault();
-        const values = new FormData(known);
-        const endpoint = values.get('endpoint')?.trim();
-        const device = values.get('device')?.trim();
-        emit(this, 'xxii-network-known-peer', { endpoint, device });
       },
       { signal },
     );
@@ -178,9 +135,8 @@ class SettingsNetwork extends globalThis.HTMLElement {
     this.#connection = null;
   }
 
-  set selectedNode({ endpoint, parent, status, reason, review, stale }) {
+  set selectedNode({ endpoint, status, reason, review, stale }) {
     const selected = this.querySelector('#selected-node');
-    const parentNode = this.querySelector('#parent-node');
     const staleNode = this.querySelector('#stale-node');
     const lines = staleLines(stale);
     staleNode.hidden = lines.length === 0;
@@ -194,8 +150,6 @@ class SettingsNetwork extends globalThis.HTMLElement {
       if (!input.value) input.value = review.endpoint;
     }
     selected.textContent = label;
-    parentNode.hidden = !parent;
-    parentNode.textContent = parent ? `Parent node ${parent}` : '';
   }
 
   set settings({ publicStun, forceRelay, servers }) {

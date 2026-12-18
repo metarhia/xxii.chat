@@ -103,6 +103,9 @@ const createPairingController = ({
   panel.addEventListener('xxii-pairing-approve', ({ detail }) => {
     enqueue(() => call('approve', detail));
   });
+  panel.addEventListener('xxii-pairing-terms', ({ detail }) => {
+    enqueue(() => call('terms', detail));
+  });
   const copyText = ({ detail }) => copy(detail.text, 'Copied');
   panel.addEventListener('xxii-pairing-copy-link', copyText);
   panel.addEventListener('xxii-pairing-copy-code', copyText);

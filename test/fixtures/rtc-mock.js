@@ -205,4 +205,4 @@ class RtcMockPeer extends RtcTarget {
   }
 }
 
-module.exports = { RtcMockPeer, RtcMockChannel, fingerprintOf };
+module.exports = { RtcMockPeer, fingerprintOf };

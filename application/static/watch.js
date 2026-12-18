@@ -1,27 +1,34 @@
 import { sizeText } from './recording-files.js';
-import { plural, emit } from './view.js';
+import { emit } from './view.js';
 import { createIcon } from './icons.js';
-import { VideoSwarm } from './video-swarm.js';
 import { Metacom } from './metacom.js';
 import { protectionBoard } from './protection-board.js';
 import './protection-notice.js';
 import { createPersonalHub } from './personal-hub.js';
-import { readShare, shareUrlOf } from './video-pieces.js';
 import { renderTracks } from './video-metadata.js';
 import {
   LATER,
   videoOf,
+  hrefOf,
+  atTime,
   historyOf,
   rememberPosition,
   inList,
   toggleVideo,
   addToPlaylist,
 } from './watch-library.js';
-import { videoPath } from './video-range.js';
+import { unb64u } from './canonical.js';
+import { parseLink, parseChatUrl, linkMessage } from './file-links.js';
+import { RANGE, watchFileUrl } from './file-watch.js';
+import { budgetOf, createViewer } from './file-viewer.js';
+import { createSwarmLink } from './file-swarm-link.js';
 import { canTranscribe } from './speech.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
 import { Appearance } from './appearance.js';
 import { bindLocalPreferences, PREFERENCES_RESET } from './preferences.js';
+import { captureLocalPreferences, preferences } from './preferences.js';
+import { hasLocalPreferences } from './preferences.js';
+import { iceDefaults, readIce } from './ice.js';
 import { onCleared } from './site-data.js';
 import { startStorageIo } from './storage-owner.js';
 import { createSessionClient } from './session-client.js';
@@ -33,7 +40,7 @@ const markup = `
   <h1 id="watch-title">Shared video</h1>
 </header>
 <video id="watch-player" controls playsinline hidden></video>
-<p id="watch-status" role="status">Connecting to peers…</p>
+<p id="watch-status" role="status">Opening the video…</p>
 <xxii-protection id="watch-protection"></xxii-protection>
 <div class="watch-actions">
   <button
@@ -43,7 +50,16 @@ const markup = `
     data-watch-action="keep"
     hidden
   >
-    keep a copy
+    Keep a copy
+  </button>
+  <button
+    id="watch-remove"
+    class="link-btn"
+    type="button"
+    data-watch-action="remove"
+    hidden
+  >
+    Remove copy
   </button>
   <button
     id="watch-retry"
@@ -105,7 +121,7 @@ const markup = `
   </a>
 </div>
 <div id="watch-details" hidden></div>
-<p class="muted">This tab shares verified video pieces while open.</p>
+<p class="muted">This tab shares checked parts of this video while open.</p>
 `;
 
 const WATCH_CONTROLS = [
@@ -113,6 +129,7 @@ const WATCH_CONTROLS = [
   'title',
   'status',
   'keep',
+  'remove',
   'retry',
   'tools',
   'discuss',
@@ -173,14 +190,16 @@ class WatchView extends globalThis.HTMLElement {
     this.#controls.playlist.disabled = !ready;
   }
 
-  renderProgress({ name, status, complete, saving }) {
-    const { title, keep, tools } = this.#controls;
+  renderProgress({ name, status, busy, complete, started }) {
+    const { title, tools, keep, remove } = this.#controls;
     title.textContent = name;
     this.status = status;
     keep.hidden = false;
-    keep.disabled = saving || complete;
-    const label = complete ? 'copy saved' : 'keep a copy';
+    keep.disabled = busy || complete;
+    const label = complete ? 'copy saved' : 'Keep a copy';
     keep.replaceChildren(createIcon('download'), label);
+    remove.hidden = !started;
+    remove.disabled = busy;
     tools.hidden = false;
   }
 
@@ -213,18 +232,15 @@ class WatchView extends globalThis.HTMLElement {
 
 globalThis.customElements.define('xxii-watch', WatchView);
 
-const KEEP_BATCH = 4;
 const view = document.querySelector('xxii-watch');
 view.querySelector('#watch-protection').board = protectionBoard;
 const video = view.player;
-const share = readShare(location.hash);
+const page = parseLink(location.hash) ?? parseChatUrl(location.search);
 const params = new URLSearchParams(location.search);
-const chat = params.get('chat');
-const message = params.get('message');
-let tracksId = '';
+const chat = page?.chat ?? null;
+const message = page?.operation ?? null;
 let releaseTracks = null;
 let posterUrl = '';
-let pendingPoster = null;
 let lastSaved = 0;
 let watched = false;
 const fromUrl = params.get('t');
@@ -232,74 +248,88 @@ let initialTime =
   fromUrl !== null && /^\d+(?:\.\d{1,3})?$/.test(fromUrl)
     ? Number(fromUrl)
     : null;
-let swarm = null;
-let controlled = false;
-let saving = false;
+let viewer = null;
+let swarmLink = null;
+let signals = null;
+let stopProtection = null;
 let notice = '';
+let copyAction = '';
+let copyNotice = '';
 let workerReady = null;
 let personalReady = null;
 const personal = createPersonalHub({ report: console.error });
 const appearance = new Appearance(window, personal);
 
+const nameOf = () => viewer?.details?.name || 'Shared video';
+
+const videoItem = () => {
+  const known = Number.isFinite(video.duration) && video.duration > 0;
+  const duration = known ? video.duration : viewer.details?.duration / 1000;
+  return videoOf(page.blob, hrefOf(location), nameOf(), duration);
+};
+
 const releasePoster = () => {
-  pendingPoster = null;
   if (!posterUrl) return;
   video.removeAttribute('poster');
   URL.revokeObjectURL(posterUrl);
   posterUrl = '';
 };
 
-const showPoster = async (session) => {
+const showPoster = (poster) => {
   releasePoster();
-  pendingPoster = session;
-  const bytes = await session.getPoster();
-  if (!bytes || pendingPoster !== session || session.closed) return;
+  if (!poster) return;
+  const bytes = unb64u(poster);
   posterUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
   video.poster = posterUrl;
 };
 
 const paintLater = () => {
-  view.libraryReady = personal.mode() === 'replica';
-  view.watchLater = inList(personal, LATER, share.id);
+  view.libraryReady = personal.mode() === 'replica' && viewer !== null;
+  view.watchLater = page ? inList(personal, LATER, page.blob) : false;
 };
 
-const paint = (session) => {
-  if (!session) return;
-  const { pieces, links, received, uploaded } = session;
-  const manifest = pieces.manifest;
-  if (!manifest) {
-    view.status = notice || 'Waiting for a peer with this video…';
+const paint = () => {
+  if (!viewer) {
+    view.status = notice || 'Opening the video…';
     return;
   }
-  document.title = `${manifest.name} · xxii.chat`;
-  const count = [...links.values()].filter(({ ready }) => ready).length;
-  const peers = plural(count, 'peer', 'peers');
-  const copies = pieces.persisted.size;
-  const total = manifest.hashes.length;
-  const progress = `${copies} / ${total} pieces saved`;
-  const transfer = `↓ ${sizeText(received)} · ↑ ${sizeText(uploaded)}`;
-  const source = [...links.values()].some(
-    ({ full, indices }) => full || indices.size,
-  );
-  const waiting =
-    !source && copies < total ? 'Waiting for a peer with this video…' : '';
-  const status = [notice || waiting, peers, progress, transfer]
+  const name = nameOf();
+  document.title = `${name} · xxii.chat`;
+  const { node, peers, served } = viewer.swarm.stats;
+  const taken = `↓ ${sizeText(peers)} from viewers, ${sizeText(node)} node`;
+  const given = `↑ ${sizeText(served)}`;
+  const { stored, complete, started } = viewer.copy;
+  const total = viewer.manifest.chunks.length;
+  const saving = copyAction === 'keep';
+  const count = saving || started ? `${stored} / ${total} chunks saved` : '';
+  const progress = saving ? `Saving a copy… ${count}` : count;
+  const status = [copyNotice, progress, notice, taken, given]
     .filter(Boolean)
     .join(' · ');
-  view.renderProgress({
-    name: manifest.name,
-    status,
-    complete: copies === total,
-    saving,
-  });
+  const busy = Boolean(copyAction);
+  view.renderProgress({ name, status, busy, complete, started });
   paintLater();
-  if (!controlled || video.getAttribute('src')) return;
-  if (manifest.details && tracksId !== pieces.id) {
-    tracksId = pieces.id;
-    releaseTracks = view.renderDetails(manifest.details);
-    if (manifest.details.poster) showPoster(session).catch(() => {});
+};
+
+const changeCopy = async (action) => {
+  if (!viewer || copyAction) return;
+  copyAction = action;
+  copyNotice = '';
+  paint();
+  try {
+    await viewer[action]();
+  } catch (error) {
+    if (action === 'remove') {
+      copyNotice = 'Could not remove the copy.';
+    } else if (error.code === 'file/quota') {
+      copyNotice = 'Browser storage is full.';
+    } else {
+      copyNotice = 'Saving stopped. Choose Keep a copy to continue.';
+    }
+  } finally {
+    copyAction = '';
+    paint();
   }
-  view.showPlayer(videoPath(pieces.id), canTranscribe());
 };
 
 view.bindTranscription({
@@ -308,53 +338,13 @@ view.bindTranscription({
   setLanguage: (language) => appearance.set('dictationLanguage', language),
 });
 
-const serve = (port, session) => {
-  const manifest = session.pieces.manifest;
-  let open = true;
-  port.onmessage = async ({ data }) => {
-    if (data.type === 'cancel') {
-      open = false;
-      port.close();
-      return;
-    }
-    try {
-      if (!manifest) throw new Error('Waiting for the video details.');
-      if (data.type === 'stat') {
-        port.postMessage({ size: manifest.size, mime: manifest.mime });
-        return;
-      }
-      if (data.type !== 'read') throw new Error('Invalid video request.');
-      const { index } = data;
-      const bytes = await session.get(index);
-      if (!open) return;
-      const copy = bytes.slice(0);
-      port.postMessage({ bytes: copy }, [copy]);
-      for (
-        let i = index + 1;
-        i <= index + 2 && i < manifest.hashes.length;
-        i++
-      ) {
-        if (!session.pieces.has(i)) session.get(i).catch(() => {});
-      }
-    } catch (error) {
-      if (open) port.postMessage({ error: error.message });
-    }
-  };
-};
-
 const worker = async () => {
   sessionStorage.removeItem('xxii:starting');
   const service = navigator.serviceWorker;
   service.addEventListener('message', (event) => {
-    const { type, id, room } = event.data ?? {};
-    if (
-      type === 'xxii:video-range' &&
-      id === share.id &&
-      room === share.room &&
-      swarm
-    ) {
-      serve(event.ports[0], swarm);
-    }
+    const { type, blob } = event.data ?? {};
+    const isOwn = type === RANGE && blob === page?.blob;
+    if (isOwn && viewer) viewer.serve(event.ports[0]);
   });
   const registration = await service.getRegistration();
   if (!registration?.active) {
@@ -377,11 +367,9 @@ const worker = async () => {
   } catch (error) {
     console.error(error);
   }
+  const url = location.origin.replace(/^http/, 'ws');
+  const client = Metacom.create(url, { worker: service.controller });
   const connectPersonal = async () => {
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const client = Metacom.create(`${protocol}//${location.host}`, {
-      worker: service.controller,
-    });
     const options = { kind: 'ordinary', proxied: true };
     protectionBoard.watch('personal', client, options);
     await client.open();
@@ -389,74 +377,146 @@ const worker = async () => {
     await bindLocalPreferences(client, { watch: true });
     await personal.bind(client.api.personal);
     await personal.refresh('video-history');
-    if (share) paintLater();
+    if (page) paintLater();
   };
   personalReady = connectPersonal().catch(console.error);
-  controlled = true;
-  if (swarm) paint(swarm);
+  return client;
 };
 
-const start = async () => {
-  if (!share) throw new Error('This video link is incomplete.');
-  workerReady ??= worker();
-  await workerReady;
-  swarm = new VideoSwarm({ ...share, update: paint });
-  await swarm.start();
-};
+const SIGN_IN_MS = 5000;
+const SIGN_IN_STEP_MS = 250;
+const SIGNING = ['idle', 'pending', 'closed'];
+let hasAccount = null;
 
-const keepCopy = async () => {
-  if (!swarm || saving) return;
-  saving = true;
-  notice = 'Saving a full copy';
-  paint(swarm);
-  const { pieces } = swarm;
-  try {
-    const total = pieces.manifest.hashes.length;
-    for (let first = 0; first < total; first += KEEP_BATCH) {
-      const batch = [];
-      const end = Math.min(total, first + KEEP_BATCH);
-      for (let index = first; index < end; index++) {
-        if (pieces.persisted.has(index)) continue;
-        batch.push(
-          swarm.get(index).then(async (bytes) => {
-            if (!pieces.persisted.has(index)) await pieces.put(index, bytes);
-            if (!pieces.persisted.has(index)) {
-              throw new Error('Browser storage could not save the whole copy.');
-            }
-          }),
-        );
-      }
-      await Promise.all(batch);
-    }
-    notice = '';
-  } catch (error) {
-    notice = error.message;
-  } finally {
-    saving = false;
-    paint(swarm);
+const pause = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const signedIn = async (identity) => {
+  const until = Date.now() + SIGN_IN_MS;
+  for (;;) {
+    const upstream = await identity.upstream().catch(() => null);
+    if (upstream?.state === 'authenticated') return true;
+    const isSigning = SIGNING.includes(upstream?.state);
+    if (!isSigning || Date.now() >= until) return false;
+    await pause(SIGN_IN_STEP_MS);
   }
 };
 
+const isServedHere = async (client) => {
+  try {
+    await client.load('identity', 'uplink', 'admission');
+    const { identity, uplink, admission } = client.api;
+    hasAccount = Boolean(await identity.identity());
+    if (!hasAccount) return false;
+    const signed = await signedIn(identity);
+    if (!signed) return false;
+    const node = await uplink.state();
+    if (new URL(node.endpoint).origin !== location.origin) return false;
+    const view = await admission?.state();
+    return view?.state === 'accepted';
+  } catch {
+    return false;
+  }
+};
+
+const iceHere = () => {
+  const isLoaded = captureLocalPreferences().active();
+  if (isLoaded && !hasLocalPreferences(null)) return readIce(preferences);
+  if (hasAccount === false) return iceDefaults();
+  return { ...iceDefaults(), forceRelay: true };
+};
+
+const rightOf = ({ token, chat, operation }) =>
+  token ? { token } : { chat, operation };
+
+const joinSwarm = async (workerClient) => {
+  const relayOnly = iceHere().forceRelay === true;
+  if (relayOnly || !globalThis.RTCPeerConnection) return;
+  const url = location.origin.replace(/^http/, 'ws');
+  const client = workerClient ?? Metacom.create(url);
+  signals = client;
+  const proxied = Boolean(workerClient);
+  stopProtection = protectionBoard.watch('signal', client, { proxied });
+  await client.open();
+  await client.load('video');
+  if (signals !== client) return void client.close();
+  if (!client.api.video) throw new Error('The node is not reachable.');
+  swarmLink = createSwarmLink({
+    api: client.api.video,
+    client,
+    room: page.blob,
+    right: rightOf(page),
+    swarm: viewer.swarm,
+    count: viewer.manifest.chunks.length,
+    sizes: viewer.sizes,
+  });
+};
+
+const leave = () => {
+  swarmLink?.close();
+  swarmLink = null;
+  stopProtection?.();
+  stopProtection = null;
+  signals?.close();
+  signals = null;
+  viewer?.close();
+};
+
+const showVideo = () => {
+  const { details } = viewer;
+  if (details) {
+    releaseTracks = view.renderDetails(details);
+    showPoster(details.poster);
+  }
+  view.showPlayer(watchFileUrl(page.blob), canTranscribe());
+  paint();
+};
+
+const start = async () => {
+  if (!page) throw new Error('This video link is incomplete.');
+  workerReady ??= worker();
+  const client = await workerReady;
+  await personalReady;
+  const online = navigator.onLine !== false;
+  const served = online ? await isServedHere(client) : false;
+  viewer ??= await createViewer({
+    page,
+    budget: () => budgetOf(video),
+    give: navigator.connection?.saveData !== true,
+    announce: (sent) => swarmLink?.announce(sent),
+    onDrop: (id) => swarmLink?.drop(id),
+    onProgress: paint,
+  });
+  showVideo();
+  if (!online) return;
+  joinSwarm(served ? client : null).catch(() => {
+    notice = 'Could not connect to other viewers.';
+    paint();
+  });
+};
+
 video.addEventListener('error', () => {
-  notice = 'Playback paused while waiting for video pieces.';
+  notice = 'Playback paused while waiting for the video.';
   view.retryVisible = true;
-  paint(swarm);
+  paint();
 });
 
 video.addEventListener('playing', () => {
   notice = '';
+  watched = true;
   view.retryVisible = false;
-  paint(swarm);
+  paint();
 });
 
+video.addEventListener('progress', paint);
+
 const failed = (error) => {
-  if (swarm?.pieces.manifest && controlled) {
-    notice = error.message;
-    paint(swarm);
-    return;
-  }
-  view.status = error.message;
-  view.retryVisible = Boolean(share);
+  notice = page ? linkMessage(error) : 'This video link is incomplete.';
+  if (viewer) return void paint();
+  view.status = notice;
+  view.retryVisible = Boolean(page);
 };
 
 const retryPlayback = () => {
@@ -467,7 +527,6 @@ const retryPlayback = () => {
     video.load();
     video.play().catch(() => {});
   } else {
-    swarm?.close();
     start().catch(failed);
   }
 };
@@ -486,16 +545,10 @@ const paintDiscuss = () => {
 };
 
 const savePosition = async () => {
-  if (!watched || !swarm?.pieces.manifest) return;
-  const { name } = swarm.pieces.manifest;
+  if (!watched || !viewer) return;
   try {
-    await rememberPosition(
-      personal,
-      share,
-      name,
-      video.currentTime,
-      video.duration,
-    );
+    const item = videoItem();
+    await rememberPosition(personal, item, video.currentTime, video.duration);
   } catch {
     return undefined;
   }
@@ -525,15 +578,15 @@ video.addEventListener('loadedmetadata', () => {
   if (target !== null) {
     seek(target);
   } else {
-    personalReady?.then(() => {
-      if (video.currentTime < 0.5) seek(historyOf(personal, share)?.time);
-    });
+    personalReady
+      ?.then(() => historyOf(personal, page.blob))
+      .then((item) => {
+        if (video.currentTime < 0.5) seek(item?.time);
+      })
+      .catch(console.error);
   }
   view.enableTimeLink();
   paintDiscuss();
-});
-video.addEventListener('playing', () => {
-  watched = true;
 });
 video.addEventListener('timeupdate', () => {
   paintDiscuss();
@@ -545,32 +598,31 @@ video.addEventListener('pause', savePosition);
 video.addEventListener('ended', savePosition);
 const copyTime = async () => {
   try {
-    const url = shareUrlOf(share.room, share.id, { time: currentTime() });
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText(atTime(location.href, currentTime()));
     notice = 'Timestamp link copied.';
   } catch {
     notice = 'Could not copy the timestamp link.';
   }
-  paint(swarm);
+  paint();
 };
 const toggleLater = async () => {
   try {
-    const { name } = swarm.pieces.manifest;
-    await toggleVideo(personal, LATER, videoOf(share, name));
+    await toggleVideo(personal, LATER, videoItem());
     paintLater();
   } catch (error) {
     notice = error.message;
-    paint(swarm);
+    paint();
   }
 };
 const showPlaylists = () => {
-  addToPlaylist(personal, share, swarm.pieces.manifest.name, (label) => {
+  addToPlaylist(personal, videoItem(), (label) => {
     notice = `Saved to ${label}`;
-    paint(swarm);
+    paint();
   });
 };
 const actions = {
-  keep: keepCopy,
+  keep: () => changeCopy('keep'),
+  remove: () => changeCopy('remove'),
   retry: retryPlayback,
   copyTime,
   later: toggleLater,
@@ -578,14 +630,14 @@ const actions = {
 };
 view.addEventListener('xxii-watch-action', ({ detail }) => actions[detail]?.());
 personal.subscribe('video-playlists', () => {
-  if (share) paintLater();
+  if (page) paintLater();
 });
 window.addEventListener('pagehide', () => {
   stopTranscription();
   savePosition();
   releaseTracks?.();
   releasePoster();
-  swarm?.close();
+  leave();
 });
 onCleared(() => location.reload());
 window.addEventListener(PREFERENCES_RESET, () => {

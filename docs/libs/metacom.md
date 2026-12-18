@@ -9,28 +9,37 @@ Full text: [reference/metacom/README.md](reference/metacom/README.md), types:
 
 ## Where XXII.chat uses it
 
-| Class or option                   | Use                                                      | Code                                                          |
-| --------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------- |
-| `Metacom`                         | Tab → worker, worker → node, peer client                 | `application.js`, `worker-runtime.js`, `selected-upstream.js` |
-| `MetacomProxy`                    | The Service Worker as a router between tabs and the node | `worker-runtime.js`                                           |
-| `MetacomPeer`, `RtcConnection`    | Links between devices; media slots of calls              | `mesh.js`, `video-swarm.js`, `call.js`                        |
-| Server in Impress                 | `application/api/<unit>/<method>.js`                     | Impress starts it                                             |
-| `metarhia.metacom.Metacom.create` | A child node connects to its parent                      | `application/domain/node-peer.js`                             |
-| `protection` options              | Node key pin, device keys on peer links                  | `node-trust.js`, `peer-session.js`                            |
-| `exportBinding(label, context)`   | Binds a sign-in to the connection                        | `auth.js`, `application/domain/auth.js`                       |
-| `protect: true`                   | All units on mesh links                                  | `mesh.js`                                                     |
+| Class or option                 | Use                                                      | Code                                                          |
+| ------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------- |
+| `Metacom`                       | Tab → worker, worker → node, peer client                 | `application.js`, `worker-runtime.js`, `selected-upstream.js` |
+| `MetacomProxy`                  | The Service Worker as a router between tabs and the node | `worker-runtime.js`                                           |
+| `MetacomPeer`, `RtcConnection`  | Links between devices; media slots of calls              | `mesh.js`, `call.js`                                          |
+| Server in Impress               | `application/api/<unit>/<method>.js`                     | Impress starts it                                             |
+| `protection` options            | Node key pin, device keys on peer links                  | `node-trust.js`, `peer-session.js`, `device-credential.js`    |
+| `exportBinding(label, context)` | Binds a sign-in to the connection                        | `auth.js`, `application/domain/auth.js`                       |
+| `protect: true`                 | All units on mesh links                                  | `mesh.js`                                                     |
 
-The browser bundle is `application/static/metacom.js`, generated.
+Tabs share the worker's connection to the selected node. The worker opens
+a separate connection to a contact's node for
+[guest access](../../specs/features/chat/two-nodes.md#signing-in-as-a-guest).
+It checks the advertised key and signed node description. A guest session
+belongs to one direct chat. The nodes do not connect to each other.
+
+On a mesh link the WebRTC client and `MetacomPeer` both `register` local
+methods before `open()`. Both use `call(unit, method, args, options)`.
+The host selects the same `peerId` for the call and the protected readable.
+Stream ids are opaque. Metacom prefixes them with `h:` or `c:` according to
+the end that chose the id. A handler writes with `context.createStream`,
+which follows the protection of the call.
+
+The tab's connection to its Service Worker has no client registration.
+The worker sends file requests as events and the tab replies to that worker.
 
 ## The calls you need
 
-```js
-const metacom = Metacom.create('wss://example.org');
-await metacom.open();
-await metacom.load('presence');
-const people = await metacom.api.presence.list();
-metacom.api.presence.on('changed', (data) => {});
-```
+After sign-in a served device can load `presence` and request the
+devices of a scope it may see. The node sends `presence/changed` to
+subscribers.
 
 - `load(...units)` asks the other side for method names, then
   `api.<unit>.<method>(args, { signal })` calls. A call that is cancelled
@@ -44,7 +53,8 @@ metacom.api.presence.on('changed', (data) => {});
 
 - Wire calls time out by `callTimeout`. Cancelling does not undo work that was
   finished: make methods safe to repeat.
-- `protection.endpoint: 'required'` never falls back. `'auto'` may; show it.
+- XXII.chat sets `protection.session` to `'required'` on node and mesh
+  connections. `protection.endpoint` reports the resulting session.
 - Never judge a person by `clientId` or `peerId`: use the session's key or
   the node's sign-in.
 - A worker that restarts loses its streams. Tabs attach their ports again.

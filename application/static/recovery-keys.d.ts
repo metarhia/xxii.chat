@@ -5,11 +5,6 @@ interface RecoveryKeys {
   enc: KeyPair;
 }
 
-interface RecoveryRegistration {
-  sign: Uint8Array;
-  enc: Uint8Array | null;
-}
-
 interface RecoveryPayload {
   sign: string;
   enc: string | null;
@@ -18,10 +13,6 @@ interface RecoveryPayload {
 declare const SECRET_BYTES: number;
 
 declare function deriveKeys(secret: Uint8Array): Promise<RecoveryKeys>;
-declare function registrationOf(
-  keys: RecoveryKeys,
-  withEnc?: boolean,
-): RecoveryRegistration;
 declare function payloadOf(
   keys: RecoveryKeys,
   withEnc?: boolean,
@@ -33,11 +24,9 @@ declare function createCredential(): Promise<{
 
 export {
   RecoveryKeys,
-  RecoveryRegistration,
   RecoveryPayload,
   SECRET_BYTES,
   deriveKeys,
-  registrationOf,
   payloadOf,
   createCredential,
 };

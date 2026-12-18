@@ -349,6 +349,9 @@ test('content disposition has ASCII and UTF-8 names', async () => {
   assert.ok(text.includes('filename="___ _1_ (a).mp4"'));
   assert.ok(text.includes(`filename*=UTF-8${mark}%D1%87`));
   assert.ok(text.includes('%28a%29.mp4'));
+  const slash = dispositionOf('a\\');
+  assert.ok(slash.startsWith('attachment; filename="a_"; '));
+  assert.ok(slash.endsWith(`filename*=UTF-8${mark}a%5C`));
 });
 
 test('types and routes come from the stored names', async () => {

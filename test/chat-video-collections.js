@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const harness = require('./harness.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
 const { fixture } = require('./recording-edit-fixture.js');
 
 const q = JSON.stringify;
@@ -19,10 +20,6 @@ const collectionText = (text) => `
 const savedText = (text) => `
   const { items } = await app.api.personal.query({ entity: 'saved-messages' });
   return items.some(({ value }) => value?.on && value.text === ${q(text)});
-`;
-const generalMessage = (id) => `
-  app.render();
-  return app.chat === 'general' && Boolean(app.itemOf(${q(id)}));
 `;
 const choose = (label, root = 'dialog[open]') => `
   const buttons = document.querySelectorAll(${q(`${root} button`)});
@@ -152,12 +149,14 @@ const audioLanguage = (language) => `
   };
 `;
 
-const open = async (browser, nick, path = '/') => {
-  const context = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = context;
-  const { sessionId } = await harness.openTab(browser, browserContextId);
-  await harness.loadAs(browser, sessionId, nick, harness.ORIGIN + path);
+const open = async (t, browser, nick, path = '') => {
+  const { sessionId } = await harness.openAs(t, browser, nick);
   const isWatch = path.startsWith('/watch.html');
+  if (isWatch) {
+    const url = harness.ORIGIN + path;
+    await browser.request('Page.navigate', { url }, sessionId);
+    await harness.waitHref(browser, sessionId, '/watch.html');
+  }
   const run = (code) => {
     if (!isWatch) return harness.run(browser, sessionId, code);
     return browser.evaluate(sessionId, `(async () => { ${code} })()`);
@@ -179,10 +178,10 @@ const open = async (browser, nick, path = '/') => {
     const detail = JSON.stringify(state);
     throw new Error(`Watch condition timed out: ${code}\n${detail}`);
   };
-  return { sessionId, browserContextId, run, wait };
+  return { sessionId, run, wait };
 };
 
-const identify = async (tab, nick) => {
+const identify = async (tab) => {
   await tab.wait(
     `
     if (!app.recordings || !app.connected || !app.userId || !app.deviceId) {
@@ -193,10 +192,7 @@ const identify = async (tab, nick) => {
   `,
     35000,
   );
-  return tab.run(`
-    app.syncUsername(${q(nick)});
-    return app.userId;
-  `);
+  return tab.run('return app.userId;');
 };
 
 test('captions and chapters follow cuts and speed changes', async () => {
@@ -234,17 +230,173 @@ test('captions and chapters follow cuts and speed changes', async () => {
   assert.deepEqual(captionCues(vttOf(result.cues)), result.cues);
 });
 
+test('four posters at once, skipping removed rows and bad keys', async (t) => {
+  await harness.startCallServer(t);
+  const browser = await harness.launch(t);
+  const tab = await open(t, browser, 'Ada');
+  await tab.wait('return Boolean(app.api?.protectedfiles);');
+  const refused = await tab.run(`
+    return app.api.protectedfiles.details({}).catch((error) => error.message);
+  `);
+  assert.equal(refused, 'files/invalid');
+  await tab.run(`
+    const { renderWatchLibrary } = await import('/watch-library.js');
+    const { createDetails, sealDetails } = await import('/file-details.js');
+    const { newFileKey, fileKeyText } = await import('/file-manifest.js');
+    const { linkUrlOf, newToken } = await import('/file-links.js');
+    const { b64u } = await import('/canonical.js');
+    const canvas = document.createElement('canvas');
+    const jpeg = await new Promise((done) => canvas.toBlob(done, 'image/jpeg'));
+    const poster = b64u(new Uint8Array(await jpeg.arrayBuffer()));
+    const details = createDetails({ name: 'Clip', mime: 'video/mp4', poster });
+    const fileKey = newFileKey();
+    const { id, text } = await sealDetails({ fileKey, details });
+    const token = newToken();
+    const history = Array.from({ length: 6 }, (_, index) => {
+      const blob = String(index).repeat(64);
+      const key = index === 0 ? newToken() : fileKeyText(fileKey);
+      const href = linkUrlOf({ blob, details: id, token, key });
+      return { vid: blob, href, name: 'Clip ' + index };
+    });
+    let account = '';
+    let refresh;
+    const hub = {
+      scope: () => account,
+      read: () => account ? history : [],
+      subscribe: (id, fn) => { refresh = fn; },
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const calls = [];
+    const gate = Promise.withResolvers();
+    const read = async (page) => {
+      calls.push(page);
+      await gate.promise;
+      return text;
+    };
+    renderWatchLibrary(hub, host, 'Continue Watching', { details: read });
+    account = 'Ada';
+    refresh();
+    const rows = host.querySelectorAll('.collection-video');
+    for (const row of rows) row.style.cssText = 'position:fixed;inset:0';
+    window.library = { rows, calls, gate, host, history, read };
+  `);
+  await tab.wait('return library.calls.length >= 4;');
+  const first = await tab.run(`
+    const { rows, calls, gate } = library;
+    rows[4].remove();
+    gate.resolve();
+    return calls.length;
+  `);
+  assert.equal(first, 4);
+  await tab.wait('return library.host.querySelectorAll("img").length === 4;');
+  const result = await tab.run(`
+    const { rows, calls } = library;
+    return {
+      reads: calls.map(({ blob }) => blob[0]),
+      key: calls.some((page) => 'key' in page),
+      icon: Boolean(rows[0].querySelector('[data-icon=play]')),
+      picture: Boolean(rows[0].querySelector('img')),
+    };
+  `);
+  assert.deepEqual(result, {
+    reads: ['0', '1', '2', '3', '5'],
+    key: false,
+    icon: true,
+    picture: false,
+  });
+
+  const switched = await tab.run(`
+    const { renderWatchLibrary } = await import('/watch-library.js');
+    const { history, calls, host, read } = library;
+    const other = { ...history[1], vid: history[2].vid };
+    const items = [other, history[3]];
+    let account = 'Ada';
+    const hub = { scope: () => account, read: () => items, subscribe() {} };
+    const decoded = Promise.withResolvers();
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = async function () {
+      await decode.call(this);
+      account = 'Lin';
+      decoded.resolve();
+    };
+    host.replaceChildren();
+    calls.length = 0;
+    renderWatchLibrary(hub, host, 'Continue Watching', { details: read });
+    const rows = host.querySelectorAll('.collection-video');
+    for (const row of rows) row.style.cssText = 'position:fixed;inset:0';
+    await decoded.promise;
+    await new Promise(requestAnimationFrame);
+    HTMLImageElement.prototype.decode = decode;
+    return {
+      reads: calls.map(({ blob }) => blob[0]),
+      icons: host.querySelectorAll('[data-icon=play]').length,
+      images: host.querySelectorAll('img').length,
+    };
+  `);
+  assert.deepEqual(switched, { reads: ['3'], icons: 2, images: 0 });
+});
+
+test('a sealed recording plays by link until withdrawn', async (t) => {
+  await harness.startCallServer(t);
+  const browser = await harness.launch(t, harness.MEDIA_FLAGS);
+  const owner = await open(t, browser, 'Ada');
+  const digest = await owner.run(`
+    const { RecordingWriter } = await import('/recorder.js');
+    const { sha256Hex } = await import('/hash.js');
+    const mime = 'video/mp4';
+    const clip = await (${fixture})(mime);
+    const writer = new RecordingWriter();
+    try {
+      await writer.open('lesson', {
+        title: 'Lesson', started: Date.now(), mime, extension: 'mp4',
+        imported: true, chat: app.chat, chatName: app.chatName(),
+      });
+      await writer.write('lesson', clip, 4200);
+      await writer.close('lesson', 4200);
+    } finally {
+      writer.stop();
+    }
+    return sha256Hex(await clip.arrayBuffer());
+  `);
+  const share = `return app.api.protectedfiles.share({ recording: 'lesson' });`;
+  assert.equal(await owner.run(share), null);
+  const stored = (entity) => `
+    const { items } = await app.api.personal.query({ entity: ${q(entity)} });
+    return Boolean(items[0]?.value?.file?.blob);
+  `;
+  await owner.wait(stored('recordings'));
+  const { hash, url } = await owner.run(share);
+  assert.match(url, /^\/watch\.html#[a-f0-9]{64}\.[\w-]{43}\.[\w-]{43}\.$/);
+  await owner.wait(stored('shared'));
+  const link = `{ hash: ${q(hash)} }`;
+  const show = `return app.api.protectedfiles.sharedLink(${link});`;
+  assert.deepEqual(await owner.run(show), { hash, url, linked: true });
+  const viewer = await open(t, browser, 'Lin', url);
+  await viewer.wait(
+    `return document.querySelector('#watch-player')?.readyState > 0;`,
+  );
+  const received = await viewer.run(`
+    const { sha256Hex } = await import('/hash.js');
+    const player = document.querySelector('#watch-player');
+    const response = await fetch(player.currentSrc);
+    return sha256Hex(await response.arrayBuffer());
+  `);
+  assert.equal(received, digest);
+  await owner.run(`await app.api.protectedfiles.unshare(${link});`);
+  assert.equal(await owner.run(show), null);
+});
+
 test('regular and circular chat videos can play in full screen', async (t) => {
   await harness.startCallServer(t);
   const browser = await harness.launch(t, harness.MEDIA_FLAGS);
-  const tab = await open(browser, 'Ada');
+  const tab = await open(t, browser, 'Ada');
   await tab.wait('return app.recordings && app.userId;');
   await tab.run(`
-    app.selectChat('general');
     const clip = await (${fixture})('video/mp4');
     const file = (name) => new File([clip], name, { type: 'video/mp4' });
     const circle = file('Circle.mp4');
-    app.noteInfo.set(circle, { data: { presentation: 'circle' } });
+    app.speech.notes.set(circle, { data: { presentation: 'circle' } });
     app.addFiles([file('Rectangle.mp4'), circle]);
   `);
   for (const tag of ['xxii-video-attachment', 'xxii-circle-note']) {
@@ -350,14 +502,16 @@ test(
   async (t) => {
     await harness.startCallServer(t);
     const browser = await harness.launch(t, harness.MEDIA_FLAGS);
-    const ada = await open(browser, 'Ada');
-    const lin = await open(browser, 'Lin');
-    const adaId = await identify(ada, 'Ada');
-    const linId = await identify(lin, 'Lin');
+    const chat = await harness.general();
+    const openChat = (tab) => harness.openChat(browser, tab.sessionId, chat);
+    const ada = await open(t, browser, 'Ada');
+    const lin = await open(t, browser, 'Lin');
+    const adaId = await identify(ada);
+    const linId = await identify(lin);
     const linDevice = await lin.run('return app.deviceId;');
 
     await t.test(
-      'invites open a request that travels over the direct link',
+      'an accepted invite connects the direct chat before the first message',
       async () => {
         const url = await ada.run(`
       document.getElementById('contact-invite').click();
@@ -367,10 +521,9 @@ test(
         await ada.run('document.querySelector("dialog[open]").close();');
         await browser.request('Page.navigate', { url }, lin.sessionId);
         await lin.wait(`return ${modal('Request contact')};`);
-        await ada.wait(
-          `return app.mesh.links.get(${q(linDevice)})?.connected;`,
-          30000,
-        );
+        await lin.wait(harness.READY);
+        await lin.wait(`return app.contactsLoaded() && app.canUsePersonal() &&
+          app.userId === ${q(linId)} && app.deviceId === ${q(linDevice)};`);
         await lin.run(`
           const alias = document.querySelector(
             'dialog[open] [aria-label="Your nickname"]',
@@ -378,6 +531,10 @@ test(
           if (alias) alias.value = 'Lin';
           ${choose('Send request')}
         `);
+        await lin.wait(`return [...app.directList.values()].some(
+          (item) => item.peer === ${q(adaId)} && item.sent);`);
+        await ada.wait(`return [...app.directList.values()].some(
+          (item) => item.peer === ${q(linId)} && item.state === 'incoming');`);
         await ada.run(`app.selectDirect(${q(linId)});`);
         await ada.wait(
           `return app.contactState(app.chat) === 'incoming' &&
@@ -387,31 +544,30 @@ test(
       [...document.querySelector('#contact-request').querySelectorAll('button')]
         .find((button) => button.textContent === 'Accept').click();
     `);
-        await lin.wait('return app.contactState(app.chat) === "";');
+        await lin.wait(`return app.peerOf(app.chat) === ${q(adaId)} &&
+          !app.contactState(app.chat) && app.windowOf(app.chat)?.loaded;`);
+        await ada.wait(
+          `return app.mesh.links.get(${q(linDevice)})?.connected;`,
+          30000,
+        );
         await lin.run(
           `chatComposer.input.value = 'Hello Ada'; await app.sendMessage();`,
         );
         await ada.wait(
           'return app.messageList.textContent.includes("Hello Ada");',
         );
-        await Promise.all([
-          ada.run('app.selectChat("general");'),
-          lin.run('app.selectChat("general");'),
-        ]);
       },
     );
 
     await t.test('mentions, saved messages and followed threads', async () => {
+      await Promise.all([openChat(ada), openChat(lin)]);
       const text = 'A thread with a useful link https://example.com/';
-      const id = await lin.run(`
-        const id = await app.writeMessage('general', ${q(text)}, '', []);
-        await app.api.chat.flush();
-        return id;
-      `);
-      await Promise.all([
-        ada.wait(generalMessage(id)),
-        lin.wait(generalMessage(id)),
-      ]);
+      const id = await lin.run(
+        chatScript(`return chatSend(app.chat, ${q(text)});`),
+      );
+      const shown = `app.render();
+        return app.chat === ${q(chat)} && Boolean(app.itemOf(${q(id)}));`;
+      await Promise.all([ada.wait(shown), lin.wait(shown)]);
       await ada.wait('return app.canUsePersonal();');
       await ada.run(`
         await app.personal.refresh('saved-messages');
@@ -420,8 +576,9 @@ test(
       `);
       await ada.wait(savedText(text));
       await ada.wait(`
-        const target = 'followed-threads:general/' + ${q(id)};
-        const { items } = await app.api.personal.query({ target });
+        const entity = 'followed-threads';
+        const target = entity + ':' + app.chat + '/' + ${q(id)};
+        const { items } = await app.api.personal.query({ entity, target });
         return items[0]?.value?.on === true;
       `);
       await ada.run('app.collections.openSaved();');
@@ -495,20 +652,20 @@ test(
         const link = document.querySelector('.message.mentioned .content a');
         const id = link?.closest('.message').dataset.id;
         return link?.textContent === '@Ada' &&
-          app.replica.get(id)?.replyTo === ${q(id)};
+          app.recordOf(id)?.replyTo === ${q(id)};
       `);
       assert.equal(
         await ada.run(`
           const link = document.querySelector('.message.mentioned .content a');
           const id = link.closest('.message').dataset.id;
-          return app.replica.get(id).content;
+          return app.recordOf(id).content;
         `),
         'A reply for @Ada',
       );
       await ada.run('app.collections.openFollowed();');
       await ada.wait(collectionText('1 new'));
       await ada.run(`
-      app.collections.openMedia();
+      await app.collections.openMedia();
       const category = document.querySelector('#collections-view select');
       category.value = 'Links';
       category.dispatchEvent(new Event('change'));
@@ -522,19 +679,17 @@ test(
     });
 
     await t.test('typed and saved mentions display as @handles', async () => {
-      const [typed, legacy, saved] = await lin.run(`
-          const text = 'Hello @Ada, #Ada, mail@Ada and \`@Ada\`';
-          const plain = await app.writeMessage('general', text, '', []);
-          const old = await app.writeMessage('general',
-            'Legacy [@Ada](/?mention=${adaId})', '', []);
-          const targets = JSON.stringify([['#ada', '${adaId}']]);
-          const saved = await app.writeMessage(
-            'general', 'Saved #Ada', '', [], '', targets);
-          await app.api.chat.flush();
-          return [plain, old, saved];
-        `);
+      const [typed, legacy, saved] = await lin.run(
+        chatScript(`const text = 'Hello @Ada, #Ada, mail@Ada and \`@Ada\`';
+          const plain = await chatSend(app.chat, text);
+          const old = await chatSend(app.chat,
+            'Legacy [@Ada](/?mention=${adaId})');
+          const mentions = [['#ada', '${adaId}']];
+          const saved = await chatSend(app.chat, 'Saved #Ada', { mentions });
+          return [plain, old, saved];`),
+      );
       assert.ok(typeof typed === 'string' && typeof legacy === 'string');
-      await ada.run('app.selectChat("general");');
+      await openChat(ada);
       await ada.wait(`
           app.render();
           const row = app.itemOf(${q(typed)});
@@ -570,8 +725,7 @@ test(
       'inline voice and circle recordings arrive as playable chat media',
       async () => {
         await browser.request('Page.bringToFront', {}, ada.sessionId);
-        await ada.run('app.selectChat("general");');
-        await lin.run('app.selectChat("general");');
+        await Promise.all([openChat(ada), openChat(lin)]);
         await ada.wait(`
           return !document.hidden && chatComposer.input.checkVisibility() &&
             !composerPart('#voice-note').disabled;
@@ -583,6 +737,10 @@ test(
         const toggleFormat = () =>
           ada.run(`document.querySelector('.pending-voice-format').click();`);
         await ada.run(`
+          window.languageCheck = Promise.withResolvers();
+          window.LanguageModel = {
+            availability: () => window.languageCheck.promise,
+          };
           const devices = navigator.mediaDevices;
           window.noteCapture = devices.getUserMedia;
           devices.getUserMedia = async function (options) {
@@ -603,6 +761,7 @@ test(
         await ada.wait(`return window.noteTracks.every((track) =>
           track.readyState === 'ended');`);
         await ada.run(`
+          window.languageCheck.resolve('unavailable');
           const devices = navigator.mediaDevices;
           window.voiceCaptureCalls = 0;
           devices.getUserMedia = async function (options) {
@@ -802,6 +961,7 @@ test(
           } else {
             await lin.wait(`
               const player = document.querySelector('.circle-note video');
+              player?.scrollIntoView({ block: 'center' });
               return player?.readyState > 0 && player.videoWidth > 0;
             `);
             assert.equal(
@@ -1083,6 +1243,7 @@ test(
     await t.test(
       'publish, caption search, timestamp and personal video lists',
       async () => {
+        await Promise.all([openChat(ada), openChat(lin)]);
         await browser.request('Page.bringToFront', {}, ada.sessionId);
         await ada.run(`document.querySelector('#recordings-btn').click();`);
         await ada.wait('return app.recordingsView.isOpen;');
@@ -1118,24 +1279,20 @@ test(
       [...document.querySelectorAll('dialog[open] button')]
         .find((button) => button.textContent === 'Publish').click();
     `);
-        await lin.wait('return document.querySelector("a.video-post");', 25000);
+        await ada.wait('return app.draft.files.length === 1;');
+        await ada.run('await app.sendMessage();');
         await browser.request('Page.bringToFront', {}, lin.sessionId);
-        await lin.run(
-          'document.querySelector("a.video-post").scrollIntoView();',
-        );
-        await lin.wait(
-          `
-          const image = document.querySelector('a.video-post img');
-          return image?.src.startsWith('blob:') && image.naturalWidth > 0;
-        `,
-          25000,
-        );
-        const url = await lin.run(
-          'return document.querySelector("a.video-post").href;',
-        );
+        const selector =
+          'a[href^="/watch.html?"][aria-label^="Watch A lesson"]';
+        const link = `document.querySelector(${q(selector)})`;
+        await lin.wait(`return Boolean(${link});`, 25000);
+        const url = await lin.run(`return ${link}.href;`);
         const watch = new URL(url);
+        assert.equal(watch.searchParams.get('chat'), chat);
+        assert.match(watch.searchParams.get('details'), /^[0-9a-f]{64}$/);
         watch.searchParams.set('t', '1.5');
         const viewer = await open(
+          t,
           browser,
           'Viv',
           watch.pathname + watch.search + watch.hash,
@@ -1144,6 +1301,12 @@ test(
           `return document.querySelector('#watch-player')?.readyState > 0;`,
           25000,
         );
+        await viewer.run(`
+          const image = new Image();
+          image.src = document.querySelector('#watch-player').poster;
+          await image.decode();
+          return true;
+        `);
         await viewer.wait(
           'return document.querySelector("#watch-player").currentTime >= 1.45;',
         );
@@ -1187,15 +1350,22 @@ test(
           'return document.querySelector("#watch-discuss").href;',
         );
         const route = new URL(reply);
-        assert.equal(route.searchParams.get('chat'), 'general');
+        assert.equal(route.searchParams.get('chat'), chat);
+        assert.equal(
+          route.searchParams.get('message'),
+          watch.searchParams.get('message'),
+        );
         assert.ok(Number(route.searchParams.get('at')) >= 2);
         await browser.request('Page.navigate', { url: reply }, lin.sessionId);
         await lin.wait(
-          'return chatComposer.input.value.includes("watch.html?t=");',
+          `const text = chatComposer.input.value;
+          return text.includes(${q(watch.searchParams.get('blob'))}) &&
+            text.includes('&t=');`,
         );
         await viewer.run(`
           ${audioLanguage('ja-JP')}
           window.SpeechRecognition = class {
+            static async available() { return 'available'; }
             start(track) {
               window.transcriptTrack = track.kind;
               window.transcribedLanguage = this.lang;
@@ -1231,6 +1401,7 @@ test(
           const url = protocol + '//' + location.host;
           const client = Metacom.create(url, { worker });
           const { items } = await client.api.personal.query({
+            entity: 'app-settings',
             target: 'app-settings:main',
           });
           const saved = items[0]?.value?.dictationLanguage;

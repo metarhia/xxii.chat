@@ -25,13 +25,11 @@ interface FlowBase {
   exp: number;
   transport: Transport;
   queue: Promise<unknown>;
-  waiter: { resolve(text: string): void } | null;
   sent: number;
   notice: string;
   enrolled: { userId: string } | null;
   material: InviteMaterial | null;
-  resuming?: boolean;
-  marked?: boolean;
+  settling?: boolean;
   from?: string;
   mergeReview?: MergeReview;
   mergeRevision?: number;
@@ -60,7 +58,6 @@ interface FlowView {
   expires: number;
   notice: string;
   enrolled: { userId: string } | null;
-  resuming: boolean;
   status: string;
   error: string;
   material: InviteMaterial | null;
@@ -72,7 +69,7 @@ interface FlowView {
   self?: DeviceLine;
   peer?: DeviceLine | null;
   rev?: number;
-  terms?: { perms: string[]; history: string } | null;
+  terms?: { kind: 'full' | 'storage' } | null;
   policy?: string;
   merge?: MergeCounts;
   mergeRevision?: number;

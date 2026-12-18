@@ -17,6 +17,7 @@ import {
 } from './recording-webm.js';
 
 const BLOCK = 8 * 1024 * 1024;
+const MAX_METADATA = 8 * 1024 * 1024;
 const EBML_MAGIC = [0x1a, 0x45, 0xdf, 0xa3];
 
 class DemuxError extends Error {}
@@ -285,6 +286,7 @@ const webmDemux = async (file, read, signal) => {
         if (item.end < 0 && SEGMENT_CHILDREN.has(child.id)) break;
         check(child.end >= child.start);
         if (child.id === TIMECODE) {
+          check(child.end - child.start <= 8);
           const bytes = await read(child.start, child.end - child.start);
           ticks = unsignedOf(bytes, { start: 0, end: bytes.length });
         } else if (child.id === 0xa3) {
@@ -309,6 +311,7 @@ const webmDemux = async (file, read, signal) => {
     }
     check(item.end >= item.start);
     if (item.id === INFO || item.id === TRACKS) {
+      check(item.end - item.start <= MAX_METADATA);
       const data = await read(item.start, item.end - item.start);
       const items = childrenOf(data, { start: 0, end: data.length });
       check(items);

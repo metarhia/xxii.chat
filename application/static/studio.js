@@ -748,9 +748,5 @@ class Studio {
   }
 }
 
-export {
-  createStageLists,
-  createStudioPanel,
-  stageMove,
-} from './studio-view.js';
+export { createStudioPanel, stageMove } from './studio-view.js';
 export { Studio };

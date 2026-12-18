@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 const { launch, startCallServer, untilLoaded, ORIGIN } = harness;
+const { establishDirect } = harness;
 const { READY } = require('./fixtures/multi-device/pairing-kit.js');
 
 const LABELS = [
@@ -53,7 +54,7 @@ const mountOf = (other) => `
   const page = document.createElement('xxii-settings-devices');
   page.id = 'probe-devices';
   document.body.append(page);
-  page.update(buildDevicesModel(input), [], [], null);
+  page.update(buildDevicesModel(input), [], null);
   return true;
 `;
 
@@ -83,6 +84,7 @@ test(
     const [other, leader] = people;
     const follower = await leader.open();
     const named = `mesh:${other.peer}`;
+    await establishDirect(browser, leader.tab, other.tab);
     await leader.wait(authenticated(other), 60000);
     await other.wait(authenticated(leader), 60000);
     assert.equal(await leader.run(`return app.mesh.isLeader;`), true);
@@ -143,7 +145,7 @@ test(
     });
 
     await t.test('the label goes when the link ends', async () => {
-      await leader.run(`app.mesh.dropDevice('${other.peer}'); return true;`);
+      await leader.run(`app.mesh.acceptScopes('direct', []); return true;`);
       await follower.wait(`return app.protection.state('${named}') === null;`);
       const row = await follower.run(rowOf(other));
       assert.equal(

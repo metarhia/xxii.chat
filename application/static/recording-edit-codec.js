@@ -468,6 +468,7 @@ const runPlan = async (plan, options) => {
   };
   let onVideo = (frame) => frame.close();
   let onAudio = (data) => data.close();
+  let partWindows = [];
   const decoders = new Map();
   const decodersOf = (input) => {
     let pair = decoders.get(input);
@@ -647,6 +648,7 @@ const runPlan = async (plan, options) => {
     const input = inputs.get(part.index);
     const { videoDecoder, audioDecoder } = decodersOf(input);
     const windows = list.map(windowOf);
+    partWindows = windows;
     onVideo = videoHandler(windows);
     onAudio = audioHandler(windows);
     const spans = (spanOf, samples) =>
@@ -713,6 +715,7 @@ const runPlan = async (plan, options) => {
     signal.removeEventListener('abort', onAbort);
     onVideo = (frame) => frame.close();
     onAudio = (data) => data.close();
+    for (const win of partWindows) win.held?.close();
     for (const { videoDecoder, audioDecoder } of decoders.values()) {
       for (const codec of [videoDecoder, audioDecoder]) {
         if (codec && codec.state !== 'closed') codec.close();

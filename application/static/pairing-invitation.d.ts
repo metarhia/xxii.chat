@@ -36,14 +36,8 @@ interface CodeTarget {
   origin: string;
 }
 
-declare const VERSION: number;
+declare const INVITE_VERSION: 1;
 declare const DEFAULT_TTL_MS: number;
-declare const MIN_TTL_MS: number;
-declare const MAX_TTL_MS: number;
-declare const SECRET_BYTES: number;
-declare const METHODS: PairingMethod[];
-declare const SECRET_METHODS: PairingMethod[];
-declare const PRESETS: InvitePreset[];
 
 declare function isSecretMethod(method: string): boolean;
 declare function isOrigin(text: unknown): boolean;
@@ -66,20 +60,14 @@ declare function codeTarget(options: {
 }): CodeTarget;
 
 export {
+  INVITE_VERSION,
   PairingMethod,
   InvitePreset,
   InviteHistory,
   Invitation,
   InvitationOptions,
   CodeTarget,
-  VERSION,
   DEFAULT_TTL_MS,
-  MIN_TTL_MS,
-  MAX_TTL_MS,
-  SECRET_BYTES,
-  METHODS,
-  SECRET_METHODS,
-  PRESETS,
   isSecretMethod,
   isOrigin,
   checkInvitation,

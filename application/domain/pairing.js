@@ -43,7 +43,7 @@ const roleOf = (session, client) => {
     if (state !== undefined) return state;
     state = { failures: 0, ids: new Set() };
     states.set(client, state);
-    client.on('close', () => domain.pairing.release(client));
+    domain.auth.watch(client);
     return state;
   },
 
@@ -88,6 +88,15 @@ const roleOf = (session, client) => {
       if (session) domain.pairing.close(session, 'disconnected', client);
     }
     domain.pairing.states.delete(client);
+  },
+
+  revoke(client) {
+    const state = domain.pairing.states.get(client);
+    if (!state) return;
+    for (const id of [...state.ids]) {
+      const session = domain.pairing.sessions.get(id);
+      if (session?.creator === client) domain.pairing.close(session, 'revoked');
+    }
   },
 
   touch(client) {
@@ -182,7 +191,7 @@ const roleOf = (session, client) => {
       state.ids.add(id);
       return { id, method, code, ttl };
     } catch (error) {
-      return error instanceof DomainError ? error : fail('pairing/invalid');
+      return lib.shared.recover(error, 'pairing/invalid');
     }
   },
 
@@ -222,7 +231,7 @@ const roleOf = (session, client) => {
       const ttl = session.expires - domain.pairing.now();
       return { id: session.id, method, ttl };
     } catch (error) {
-      return error instanceof DomainError ? error : fail('pairing/invalid');
+      return lib.shared.recover(error, 'pairing/invalid');
     }
   },
 
@@ -263,7 +272,7 @@ const roleOf = (session, client) => {
       peer.emit('pairing/message', { id, seq, text });
       return { seq };
     } catch (error) {
-      return error instanceof DomainError ? error : fail('pairing/invalid');
+      return lib.shared.recover(error, 'pairing/invalid');
     }
   },
 
@@ -288,7 +297,7 @@ const roleOf = (session, client) => {
       }
       return { id: session.id, ttl: session.expires - domain.pairing.now() };
     } catch (error) {
-      return error instanceof DomainError ? error : fail('pairing/invalid');
+      return lib.shared.recover(error, 'pairing/invalid');
     }
   },
 
@@ -299,7 +308,7 @@ const roleOf = (session, client) => {
       domain.pairing.close(found.session, 'cancelled', client);
       return { id: found.session.id };
     } catch (error) {
-      return error instanceof DomainError ? error : fail('pairing/invalid');
+      return lib.shared.recover(error, 'pairing/invalid');
     }
   },
 
@@ -314,7 +323,7 @@ const roleOf = (session, client) => {
       const ttl = session.expires - domain.pairing.now();
       return { id: session.id, role, state, ttl, messages: session.messages };
     } catch (error) {
-      return error instanceof DomainError ? error : fail('pairing/invalid');
+      return lib.shared.recover(error, 'pairing/invalid');
     }
   },
 });

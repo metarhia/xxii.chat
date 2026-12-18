@@ -4,8 +4,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
+const { CHAT_READY } = require('./fixtures/chat-tab.js');
 
-const { ORIGIN, MEDIA_FLAGS, launch, startCallServer, script } = harness;
+const { MEDIA_FLAGS, launch, startCallServer, script } = harness;
 const PANEL = '[data-panel="capture"].panel-body';
 const RECORD = `${PANEL} [data-action="record"]`;
 const PAUSE = `${PANEL} [data-action="record-pause"]`;
@@ -36,13 +37,8 @@ const picture = (slots) => `
 test('solo capture', { timeout: 180000 }, async (t) => {
   await startCallServer(t);
   const browser = await launch(t, MEDIA_FLAGS);
-  const { targetId } = await browser.request('Target.createTarget', {
-    url: `${ORIGIN}/`,
-  });
-  const { sessionId } = await browser.request('Target.attachToTarget', {
-    targetId,
-    flatten: true,
-  });
+  const { sessionId } = await harness.openAs(t, browser, 'alex');
+  const general = JSON.stringify(await harness.general());
   await browser.request('Page.bringToFront', {}, sessionId);
   const run = (body) => harness.run(browser, sessionId, body);
   const wait = (body, ms) => harness.wait(browser, sessionId, body, ms);
@@ -63,12 +59,8 @@ test('solo capture', { timeout: 180000 }, async (t) => {
   };
   const recording = `return app.capture?.recorder?.state === 'recording';`;
   const elapsed = (ms) => `return app.capture?.recorder?.activeMs >= ${ms};`;
-  await wait(`return app.connected && navigator.serviceWorker.controller &&
-    app.mesh.peers.has(app.deviceId);`);
-  await run(`const input = document.querySelector('#username-input');
-      input.value = 'alex';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    app.selectChat('general'); return true;`);
+  await wait(harness.READY_SW);
+  await wait(CHAT_READY);
 
   await t.test(
     'session capture previews three layouts and saves locally',
@@ -107,14 +99,11 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       await wait(picture(['screen']));
       await click(CAMERA);
       await wait(picture(['screen', 'camera']));
-      assert.equal(
-        await run(`return app.capture.media.cameraOn === true &&
-      app.capture.media.micOn === true &&
-      app.preferences.settings.recordingScreen === true &&
-      app.preferences.settings.recordingCamera === true &&
-      app.preferences.settings.recordingMic === true;`),
-        true,
-      );
+      const chosen = `const { media } = app.capture;
+        const { settings } = app.preferences;
+        return [media.cameraOn, media.micOn, settings.recordingScreen,
+          settings.recordingCamera, settings.recordingMic];`;
+      assert.deepEqual(await run(chosen), [true, true, true, true, true]);
       await run(`app.preferences.set('recordingScreen', false);
         app.preferences.set('recordingScreenAudio', false); return true;`);
       await click(RECORD);
@@ -157,7 +146,7 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       assert.ok(meta.size > 0);
       assert.equal(Object.hasOwn(meta, 'folder'), false);
       assert.equal(Object.hasOwn(meta, 'segments'), false);
-      const records = `return Array.from(app.replica.keys('recording'));`;
+      const records = `return [...app.windowOf(app.chat).keys('recording')];`;
       assert.deepEqual(await run(records), []);
       assert.equal(
         await run(`
@@ -189,11 +178,11 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       await harness.establishDirect(browser, sessionId, contact);
       await browser.request('Page.bringToFront', {}, sessionId);
       await run(`
-      await app.openDirect('${peer}');
       app.selectDirect('${peer}');
       window.captureConfirms = [];
       return true;
     `);
+      await wait(CHAT_READY);
       await click('#direct-capture-btn');
       await wait(
         `return app.capture.media.cameraTrack?.readyState === 'live';`,
@@ -201,10 +190,7 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       await click(RECORD);
       await wait(recording);
       const id = await run(currentId);
-      const records = `
-        const replica = app.replicaOf(app.chat);
-        return Array.from(replica.keys('recording'));
-      `;
+      const records = `return [...app.windowOf(app.chat).keys('recording')];`;
       assert.deepEqual(await run(records), []);
       assert.equal(
         await run(`return !!document.querySelector('.recording-card');`),
@@ -231,16 +217,18 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       `);
       await wait(closed);
       await wait(`return directCamera.readyState === 'ended';`);
-      const card = `.recording-card[data-id="${id}"]`;
-      await wait(`return !!document.querySelector(
-        '${card} [data-action="watch-recording"]');`);
-      const saved = await run(`const replica = app.replicaOf(app.chat);
+      const card = `const card = [...document.querySelectorAll(
+        '.recording-card')].find((node) => app.localOf(node.dataset.id) ===
+        '${id}');`;
+      await wait(`${card}
+        return !!card?.querySelector('[data-action="watch-recording"]');`);
+      const saved = await run(`${card}
       return {
         chat: app.chat,
-        meta: replica.get('${id}'),
-        text: document.querySelector('${card}').textContent,
+        meta: app.recordOf(card.dataset.id),
+        text: card.textContent,
         confirms: captureConfirms,
-        general: Array.from(app.replica.keys('recording')),
+        general: [...app.windowOf(${general}).keys('recording')],
       };
     `);
       assert.equal(saved.meta.call, '');

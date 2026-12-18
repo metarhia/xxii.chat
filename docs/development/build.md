@@ -6,14 +6,14 @@ dependencies and, after a library update, copying three generated bundles.
 
 ## Requirements
 
-| Tool          | Version                        | Needed for                                               |
-| ------------- | ------------------------------ | -------------------------------------------------------- |
-| Node.js       | 24 or later                    | everything                                               |
-| npm           | 11.21.3 or later on Node.js 25 | installing Git dependencies (`.npmrc`: `allow-git=root`) |
-| Git           | any                            | four dependencies come from GitHub                       |
-| Google Chrome | current                        | browser and media tests                                  |
-| openssl       | any                            | TLS tests and a local certificate                        |
-| FFmpeg        | optional                       | one media test, skipped without it                       |
+| Tool          | Version                       | Needed for                                               |
+| ------------- | ----------------------------- | -------------------------------------------------------- |
+| Node.js       | 24 or later                   | everything                                               |
+| npm           | CI uses 11.21.3 on Node.js 25 | installing Git dependencies (`.npmrc`: `allow-git=root`) |
+| Git           | any                           | four dependencies come from GitHub                       |
+| Google Chrome | current                       | browser and media tests                                  |
+| openssl       | any                           | TLS tests and a local certificate                        |
+| FFmpeg        | optional                      | remux and studio media checks                            |
 
 Linux is tested. Other systems may work.
 
@@ -23,31 +23,31 @@ Linux is tested. Other systems may work.
 git clone https://github.com/metarhia/xxii.chat.git
 cd xxii.chat
 npm ci
-node server
+XXII_BIND_HOST=127.0.0.1 node server
 ```
 
-Open `http://127.0.0.1:8000/`. Expected: the chat with `!general`, and "online"
-in the profile row. Stop with Ctrl+C.
+Open `http://127.0.0.1:8000/`. A new node defaults to private. Copy
+**Person ID** from **Settings → Node access**, stop with Ctrl+C and
+restart with that account listed in `XXII_NODE_ADMINS`. Sign in on the
+managing device. See [first start](../operations/README.md#first-start).
 
-A second person on one computer: another browser profile. A second node:
-
-```sh
-XXII_PORT=8001 XXII_ICE_PORT=3479 XXII_DATA=/tmp/xxii-2 node server
-```
+Use another browser profile for a second account. A second node needs
+different ports and a separate data directory. For a cross-node
+invitation use HTTPS origins. See the setup in `test/two-nodes-browser.js`.
 
 ## Commands
 
-| Command                | What it does                                          | Time     |
-| ---------------------- | ----------------------------------------------------- | -------- |
-| `npm test`             | ESLint, Prettier and TypeScript checks. Runs no tests | a minute |
-| `npm run fix`          | Fix lint and format                                   | a minute |
-| `npm run types`        | TypeScript only                                       | seconds  |
-| `npm run test:unit`    | Logic tests                                           | a minute |
-| `npm run test:backend` | Domain tests inside a real server                     | a minute |
-| `npm run test:smoke`   | Start, install and update in Chrome                   | minutes  |
-| `npm run test:browser` | Chat, calls, devices in Chrome                        | long     |
-| `npm run test:media`   | Recording, editor, studio, video in Chrome            | long     |
-| `npm run static`       | Copy library bundles into `application/static`        | seconds  |
+| Command                | What it does                                          |
+| ---------------------- | ----------------------------------------------------- |
+| `npm test`             | ESLint, Prettier and TypeScript checks. Runs no tests |
+| `npm run fix`          | Fix lint and format                                   |
+| `npm run types`        | TypeScript only                                       |
+| `npm run test:unit`    | Logic tests                                           |
+| `npm run test:backend` | Domain tests inside a real server                     |
+| `npm run test:smoke`   | Start, install and update in Chrome                   |
+| `npm run test:browser` | Chat, calls, devices in Chrome                        |
+| `npm run test:media`   | Recording, editor, studio, video in Chrome            |
+| `npm run static`       | Copy library bundles into `application/static`        |
 
 See [testing.md](testing.md) to run one file.
 
@@ -55,12 +55,13 @@ See [testing.md](testing.md) to run one file.
 
 `.github/workflows/test.yml` runs on each pull request: smoke, then unit and
 `npm test` on Node.js 24 and 25, then backend on both, then four browser and
-two media shards. Browser and media shards stop together when one fails.
+two media shards. A failure cancels the other shards of that same job.
 
 ## Update a library
 
-`metacom`, `impress`, `globalstorage` and `metaice` are Git dependencies. The
-branch is in `package.json`, the exact commit in `package-lock.json`.
+`metacom`, `impress`, `globalstorage`, `metaice` and `metaschema` are Git
+dependencies. The branch is in `package.json`, the exact commit in
+`package-lock.json`.
 
 1. Merge the library change into its main branch first, as a fast-forward, so
    the commit id stays the same.
@@ -73,9 +74,11 @@ branch is in `package.json`, the exact commit in `package-lock.json`.
    `CHANGELOG.md`.
 5. Update the version table and the copies in [libs/](../libs/README.md).
 
-To try a library from a local folder without changing the repository, install
-with `npm install --no-save ../globalstorage` and run `npm run static`; restore
-with `npm ci` and `git checkout application/static`.
+To try local library sources, use a separate copy of the application.
+Install the candidate there and rebuild the browser bundles there.
+Check which packages the application and Impress resolve. A local
+installation and the [reference copies](../libs/README.md) can differ
+from a clean install of the lockfile.
 
 ## Release
 
@@ -96,6 +99,6 @@ server once from a writable copy.
 
 ## What ends up in the browser
 
-All `.js`, `.css`, `.html`, `.png`, `.ico`, `.svg` files of
+Top-level `.js`, `.css`, `.html`, `.png`, `.ico`, `.svg` files of
 `application/static` and `manifest.json`. Type files (`.d.ts`) are served but not part of the
 release. No minification: the code people run is the code in the repository.

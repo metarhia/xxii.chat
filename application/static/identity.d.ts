@@ -3,11 +3,11 @@ import type { IdentityEnv, PersistResult } from './identity-storage.js';
 import type { DeviceKind } from './identity-records.js';
 import type { RuntimeKeys } from './identity-storage.js';
 import type { SuiteReport } from './suite.js';
-import type { MembershipStore } from './membership-store.js';
-import type { MembershipSource } from './membership-storage.js';
+import type { AccountStore } from './account-store.js';
+import type { AccountSource } from './account-storage.js';
+import type { AccountSummary } from './account-view.js';
 import type { Answer, Expect } from './auth.js';
-import type { Credential } from './peer-session.js';
-import type { MembershipView } from './membership-view.js';
+import type { Credential } from './device-credential.js';
 
 type IdentityState =
   | 'starting'
@@ -56,17 +56,14 @@ interface IdentityCapabilities {
   identity: boolean;
 }
 
-type MembershipSummary =
-  | { state: 'off' | 'error'; code: string }
-  | ({ state: 'ready'; code: string } & MembershipView);
-
 interface IdentityApi {
   state(): Promise<IdentitySnapshot>;
   ready(): Promise<IdentitySnapshot>;
   identity(): Promise<PublicIdentity | null>;
   capabilities(): Promise<IdentityCapabilities>;
-  membership(): Promise<MembershipSummary>;
-  credential(): Promise<Credential>;
+  membership(): Promise<AccountSummary>;
+  /** `peer/scope` for an empty scope or one over 256 characters. */
+  credential(args: { scope: string }): Promise<Credential>;
   sign(args: { data: string }): Promise<{ signature: string }>;
   reset(args: { confirm: string }): Promise<IdentitySnapshot>;
 }
@@ -75,7 +72,7 @@ interface RespondOptions {
   challenge: string;
   expect: Expect;
   channel: Uint8Array;
-  withProof?: boolean;
+  withEvents?: boolean;
   judged?: string | null;
 }
 
@@ -85,7 +82,7 @@ interface IdentityServiceOptions {
   kind?: DeviceKind;
   createEnv?: () => IdentityEnv;
   check?: () => Promise<SuiteReport>;
-  createMembership?: MembershipSource;
+  createAccount?: AccountSource;
 }
 
 interface IdentityService {
@@ -93,12 +90,12 @@ interface IdentityService {
   start(): Promise<void>;
   use<T>(task: (keys: RuntimeKeys) => Promise<T> | T): Promise<T>;
   respond(options: RespondOptions): Promise<Answer>;
-  useMembership<T>(
-    task: (store: MembershipStore) => Promise<T> | T,
-  ): Promise<T>;
+  useAccount<T>(task: (store: AccountStore) => Promise<T> | T): Promise<T>;
   enroll(fields: {
     genesis: string;
     events: string[];
+    /** The node's periods of `events`; 1 while unknown. */
+    periods?: number[];
     policy: 'merge' | 'replace';
     id: string;
     expected?: string;
@@ -106,8 +103,6 @@ interface IdentityService {
   }): Promise<{ userId: string; from: string }>;
   snapshot(): IdentitySnapshot;
 }
-
-declare const RESET_CONFIRM: string;
 
 declare function createIdentityService(
   options?: IdentityServiceOptions,
@@ -120,10 +115,8 @@ export {
   PublicIdentity,
   IdentityCapabilities,
   IdentityApi,
-  MembershipSummary,
   RespondOptions,
   IdentityServiceOptions,
   IdentityService,
-  RESET_CONFIRM,
   createIdentityService,
 };

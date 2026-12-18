@@ -3,7 +3,12 @@
 ## Identity
 
 - A call belongs to one chat, or to one direct conversation, and a chat has at
-  most one call. A feed has none.
+  most one call. A feed has none. There is no call without a chat: the tab
+  starts calls only for the open chat, a ring or a link.
+- The header offers the call button to those who may start or join: in a
+  public chat without a call only to an account the node serves, in a
+  group not to a reader unless a call is live. `call/forbidden` at the start
+  says "Only people who may write in this chat start its call".
 - An endpoint starts with the device id of the signed-in device. The node
   refuses an endpoint of another device, and a device without the
   `receive-call` permission.
@@ -46,6 +51,12 @@
 5. The tab sends `call/update` when its state changes, and `call/ping` each
    10 s.
 
+The node checks the rights of the chat again right before an endpoint
+enters, and again when a change of members came while it waited. A
+`call/signal`, `call/update` or `call/ping` of a participant who no
+longer reads the chat, or no longer writes a direct one, ends its place
+with `call/removed` and gives `call/not-joined`.
+
 `call/state` is sent whole after each change, with a growing `version`. A
 client ignores an older one. A call ends when its last participant leaves or an
 admin ends it.
@@ -56,6 +67,26 @@ A direct call rings on all signed-in devices of the other person for 45 s. The
 first answer, a decline or the end of time stops the ring everywhere. The caller
 gets `accepted`, `declined` or `missed`; a call that was not answered leaves a
 card with "call back".
+
+## Direct calls between nodes
+
+The caller signs in as a [guest](../chat/two-nodes.md#calls) on the
+contact's node. `call/start` returns only `{ state }`. It binds the
+caller to this connection, conversation, call and device endpoint.
+`call/join` confirms that endpoint. Only one endpoint per account can
+join. The guest can signal the answering endpoint, update its own
+state, ping, leave or end this call. There is no lobby, invitation
+link, handoff or restoration after disconnect.
+
+The caller keeps the guest call through local `call/active` reloads.
+If both people call, the smaller call id in ASCII order wins. Both
+devices join it, even if the other ring stops while the start reply is
+on its way. The losing caller ends the other card with `peak: 0`.
+A decline or timeout leaves a missed call with `peak: 1`. The caller
+sends the sealed `call` and `end` entries through the direct chat.
+
+Either departure, a lost signaling connection, 30 seconds without an
+endpoint heartbeat or loss of guest access ends the call.
 
 ## Move to another device
 
@@ -79,10 +110,10 @@ gets `call/transferred`.
 
 ## When the node restarts
 
-Links and media continue. The host's tab calls `call/join` with `resume: true`
-and the call's id, chat, host, start time and token; the node creates the call
-again with the default policy, and the others join it. Only the host can restore
-a call.
+On one node links and media continue. The host's tab calls `call/join`
+with `resume: true` and the call's id, chat, host, start time and token.
+The node creates the call again with the default policy and the others
+join it. Only the host can restore a call.
 
 ## Peer messages
 

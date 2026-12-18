@@ -5,16 +5,12 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 const { fixture: capture } = require('./recording-edit-fixture.js');
+const { CHAT_READY } = require('./fixtures/chat-tab.js');
 
-const {
-  ORIGIN,
-  MEDIA_FLAGS,
-  launch,
-  startCallServer,
-  READY_SW: READY,
-} = harness;
+const { MEDIA_FLAGS, launch, startCallServer } = harness;
 
 const ROW = '.recordings-list .recording-item';
+const WATCH = '[data-action="watch-recording"]';
 
 const library = (ids) => `
   const { RecordingWriter } = await import('/recorder.js');
@@ -27,7 +23,8 @@ const library = (ids) => `
     for (const id of ${JSON.stringify(ids)}) {
       const started = Date.now() - 86400000 * day++;
       await writer.open(id, {
-        title: 'Recording ' + id, chatName: '!general', started,
+        title: 'Recording ' + id, started,
+        chat: app.chat, chatName: app.chatName(),
         extension: 'webm', mime, imported: true,
       });
       await writer.write(id, program, 60000);
@@ -40,56 +37,64 @@ const library = (ids) => `
   return { size: program.size, prefix: [...prefix] };
 `;
 
-const records = `
-  const { startCall, endCall, startRecording } = await import('/chat.js');
+const CARDS = `
+  const { randomId } = await import('/ids.js');
+  const send = async (type, body, target = '') => {
+    const args = { chat: app.chat, type, body };
+    if (target) args.target = target;
+    return (await app.api.chat.send(args)).opId;
+  };
+  const end = (target, body) => send('end', body, target);
+  const record = async (call, nick, timestamp, stopped) => {
+    const card = await send('recording', { call, nick, timestamp });
+    await end(card, { at: stopped });
+    return card;
+  };
+`;
+
+const records = `${CARDS}
   const now = Date.now();
-  const mine = app.userId;
-  const calls = ['one', 'two', 'three'];
-  for (const [index, id] of calls.entries()) {
-    await startCall(app.replica, {
-      id: 'call-' + id, chat: 'general', host: mine, nick: 'alex',
-      timestamp: now - 600000 + index * 1000,
-    });
-    await endCall(app.replica, 'call-' + id, {
-      ended: now - 300000 + index * 1000, peak: 2, names: 'alex, sam',
-    });
+  const ids = {};
+  for (const [index, name] of ['one', 'two', 'three'].entries()) {
+    const call = randomId();
+    const timestamp = now - 600000 + index * 1000;
+    await send('call', { call, title: '', nick: 'alex', timestamp });
+    const at = now - 300000 + index * 1000;
+    await end(call, { at, peak: 2, names: 'alex, sam' });
+    ids['call-' + name] = call;
   }
   const recorded = [
-    ['solo', 'call-one', mine, 'alex'],
-    ['pair-a', 'call-two', mine, 'alex'],
-    ['pair-b', 'call-two', mine, 'alex'],
-    ['deleted', 'call-three', mine, 'alex'],
+    ['solo', 'call-one'],
+    ['pair-a', 'call-two'],
+    ['pair-b', 'call-two'],
+    ['deleted', 'call-three'],
   ];
-  for (const [index, [id, call, author, nick]] of recorded.entries()) {
-    await startRecording(app.replica, {
-      id, chat: 'general', call, author, nick,
-      timestamp: now - 590000 + index * 1000,
-      stopped: now - 400000 + index * 1000,
-    });
+  for (const [index, [id, call]] of recorded.entries()) {
+    const timestamp = now - 590000 + index * 1000;
+    const stopped = now - 400000 + index * 1000;
+    const card = await record(ids[call], 'alex', timestamp, stopped);
+    app.rememberRecordingCard(card, id);
+    ids[id] = card;
   }
-  await app.replica.flush();
-  return true;
+  return ids;
 `;
 
-const stranger = `
-  const { startRecording } = await import('/chat.js');
+const stranger = (call) => `${CARDS}
   app.syncUsername('sam');
   const now = Date.now();
-  await startRecording(app.replica, {
-    id: 'stranger', chat: 'general', call: 'call-three', author: app.userId,
-    nick: 'sam', timestamp: now - 587000, stopped: now - 397000,
-  });
-  await app.replica.flush();
-  return app.userId;
+  const card = await record(${JSON.stringify(call)}, 'sam', now - 587000,
+    now - 397000);
+  return { author: app.userId, card };
 `;
 
-const links = `
+const linksOf = (names) => `
+  const names = ${JSON.stringify(names)};
   const read = (element) => Array.from(
     element.querySelectorAll('[data-action="watch-recording"]'),
     (button) => button.textContent);
   const texts = {};
   for (const card of app.messageList.querySelectorAll('.call-card')) {
-    texts[card.dataset.id] = read(card);
+    texts[names[card.dataset.id] ?? card.dataset.id] = read(card);
   }
   return texts;
 `;
@@ -97,14 +102,7 @@ const links = `
 test('recordings from the chat', { timeout: 240000 }, async (t) => {
   await startCallServer(t);
   const browser = await launch(t, MEDIA_FLAGS);
-  const created = await browser.request('Target.createTarget', {
-    url: 'about:blank',
-  });
-  const attach = { targetId: created.targetId, flatten: true };
-  const { sessionId: session } = await browser.request(
-    'Target.attachToTarget',
-    attach,
-  );
+  const { sessionId: session } = await harness.openAs(t, browser, 'alex');
   await browser.request('Page.bringToFront', {}, session);
   const size = {
     width: 1280,
@@ -113,10 +111,7 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
     mobile: false,
   };
   await browser.request('Emulation.setDeviceMetricsOverride', size, session);
-  const init = { source: 'globalThis.__xxiiTestNick = "alex";' };
-  await browser.request('Page.addScriptToEvaluateOnNewDocument', init, session);
-  await browser.request('Page.navigate', { url: `${ORIGIN}/` }, session);
-  await harness.wait(browser, session, READY, 30000);
+  await harness.wait(browser, session, CHAT_READY, 30000);
 
   const run = (body) => harness.run(browser, session, body);
   const wait = (body, ms) => harness.wait(browser, session, body, ms);
@@ -125,15 +120,20 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
     await wait(`return !app.recordingsView.isOpen && app.pops === 0;`);
   };
 
-  await run(`app.selectChat('general'); return true;`);
-  await run(records);
+  const ids = await run(records);
   const guest = await harness.openPerson(t, browser);
-  const author = await harness.run(browser, guest, stranger);
+  await harness.wait(browser, guest, CHAT_READY, 30000);
+  const other = await harness.run(browser, guest, stranger(ids['call-three']));
+  ids.stranger = other.card;
+  const names = Object.fromEntries(
+    Object.entries(ids).map(([name, id]) => [id, name]),
+  );
+  const links = linksOf(names);
   await browser.request('Page.bringToFront', {}, session);
-  const owner = await run(`await app.replica.flush(); return app.userId;`);
-  assert.notEqual(author, owner);
-  await wait(`return app.replica.get('stranger')?.author ===
-    ${JSON.stringify(author)};`);
+  const owner = await run(`return app.userId;`);
+  assert.notEqual(other.author, owner);
+  await wait(`return app.recordOf(${JSON.stringify(other.card)})
+    ?.author === ${JSON.stringify(other.author)};`);
   await wait(`return app.messageList.querySelectorAll('.call-card').length
     >= 8;`);
 
@@ -188,7 +188,7 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
 
   await t.test('a single link opens the screen and plays', async () => {
     await run(`document.querySelector(
-      '.call-card[data-id="solo"] [data-action="watch-recording"]').click();
+      '.call-card[data-id="${ids.solo}"] ${WATCH}').click();
       return true;`);
     await wait(`return app.recordingsView.isOpen &&
       app.recordings.selected === 'solo';`);
@@ -219,8 +219,7 @@ test('recordings from the chat', { timeout: 240000 }, async (t) => {
 
   await t.test('a call with several recordings highlights them', async () => {
     await run(`document.querySelector(
-      '.call-card[data-id="call-two"] [data-action="watch-recording"]')
-      .click();
+      '.call-card[data-id="${ids['call-two']}"] ${WATCH}').click();
       return true;`);
     await wait(`return app.recordingsView.isOpen &&
       document.querySelectorAll('${ROW}').length === 3;`);

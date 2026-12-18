@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, MEDIA_FLAGS, launch, startCallServer } = harness;
+const { MEDIA_FLAGS, launch, startCallServer } = harness;
 const READY = `document.readyState === 'complete' && app.connected &&
   app.mesh.peers.has(app.deviceId) && navigator.serviceWorker.controller`;
 const LIBRARY = '.recordings-list .recording-item';
@@ -31,17 +31,8 @@ test(
   async (t) => {
     await startCallServer(t);
     const browser = await launch(t, MEDIA_FLAGS);
-    const { sessionId } = await harness.openTab(browser);
-    const source = 'globalThis.__xxiiTestNick = "alex";';
-    const init = { source };
-    await browser.request(
-      'Page.addScriptToEvaluateOnNewDocument',
-      init,
-      sessionId,
-    );
-    await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
+    const { sessionId } = await harness.openAs(t, browser, 'alex');
     await browser.request('Page.bringToFront', {}, sessionId);
-    await harness.untilLoaded(browser, sessionId);
     const run = (body) => harness.run(browser, sessionId, body);
     const wait = (body) => harness.wait(browser, sessionId, body);
     const click = (selector) =>
@@ -56,7 +47,7 @@ test(
         note.textContent === 'No recordings yet.';
     `);
     await click('#recordings-close');
-    await run(`await app.startCall('general');`);
+    await run(`await app.startCall(app.chat);`);
     await click('#prejoin [data-action=join]');
     await wait(`return app.callStage?.mode === 'call' &&
       app.callStage.media.cameraTrack?.readyState === 'live';`);
@@ -122,7 +113,7 @@ test(
         storageHidden: document.querySelector('.recordings-storage').hidden,
       };
     `);
-    assert.equal(listed.title, '!general');
+    assert.equal(listed.title, '!Chat');
     assert.match(listed.meta, /^today \d\d:\d\d · [\d.]+ \w+$/);
     assert.match(listed.duration, /^\d\d:\d\d$/);
     assert.equal(listed.poster, `/recordings/${listed.id}/poster.jpg`);
@@ -185,7 +176,7 @@ test(
     assert.match(
       await run(`return document.querySelector('.recording-meta')
         .textContent.trim();`),
-      /^!general · today \d\d:\d\d · [\d.]+ \w+$/,
+      /^!Chat · today \d\d:\d\d · [\d.]+ \w+$/,
     );
     await run(`
       const video = document.querySelector('.recordings-player');

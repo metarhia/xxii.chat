@@ -34,10 +34,7 @@ const setup = async (t, account = NAMES) => {
   const state = { account, admin: account?.deviceId ?? '' };
   const identity = {
     api: { identity: async () => state.account },
-    useMembership: (task) =>
-      task({
-        status: () => ({ mutable: true, state: { admin: state.admin } }),
-      }),
+    useAccount: (task) => task({ state: () => ({ admin: state.admin }) }),
   };
   const base = {
     storage,
@@ -51,7 +48,7 @@ const setup = async (t, account = NAMES) => {
 
 const descriptorOf = (lib, keys, replica = crypto.randomUUID()) => {
   const describe = async ({ endpoint, nonce }) => {
-    const data = { endpoint, parent: null, replica, nonce, sessionId: 's1' };
+    const data = { endpoint, replica, nonce, sessionId: 's1' };
     const publicKey = await lib.gs.exportKey(keys.publicKey, 'pem');
     const label = 'xxii:node:descriptor:1';
     const signature = await lib.gs.sign(keys.privateKey, label, data);
@@ -181,4 +178,66 @@ test('a mismatching session key writes no pin', async (t) => {
   const peer = await peerOf(keys);
   const probe = await ctx.lib.trust.checkNodeKey({ ...ctx.base, peer });
   assert.deepEqual(probe, { accept: true, pinned: '', userId: 'user' });
+});
+
+test('a foreign node proves its home before evidence', async () => {
+  const { gs, trust } = await load();
+  const keys = await gs.generateKeys('sign');
+  const peer = await peerOf(keys);
+  const client = descriptorOf({ gs }, keys);
+  client.protection = { endpoint: { peer } };
+  const nonce = crypto.randomUUID();
+  const reply = await client.api.nodeinfo.describe({
+    endpoint: ENDPOINT,
+    nonce,
+  });
+  const fingerprint = await gs.digest('xxii:node:key:1', reply.publicKey);
+  const home = { endpoint: ENDPOINT, replica: reply.replica, fingerprint };
+  const check = (patch) =>
+    trust.verifyGuestNode({
+      client,
+      home,
+      nonce,
+      sessionId: 's1',
+      reply,
+      ...patch,
+    });
+  assert.equal(await trust.matchesNodeKey(peer, home), true);
+  const other = await gs.generateKeys('sign');
+  assert.equal(await trust.matchesNodeKey(await peerOf(other), home), false);
+  await check({});
+  for (const patch of [
+    { sessionId: 's2' },
+    { nonce: crypto.randomUUID() },
+    { home: { ...home, replica: crypto.randomUUID() } },
+    { home: { ...home, fingerprint: 'a'.repeat(64) } },
+    { home: { ...home, endpoint: 'https://other.example' } },
+    { reply: { ...reply, signature: 'x' } },
+    { reply: { ...reply, replica: crypto.randomUUID() } },
+    { reply: null },
+    { client: {} },
+  ]) {
+    await assert.rejects(check(patch), { code: 'node/key-mismatch' });
+  }
+});
+
+test('a false advertised fingerprint fails', async (t) => {
+  const { lib, base } = await setup(t);
+  const keys = await lib.gs.generateKeys('sign');
+  const peer = await peerOf(keys);
+  const client = descriptorOf(lib, keys);
+  client.protection = { endpoint: { peer } };
+  const { describe } = client.api.nodeinfo;
+  client.api.nodeinfo.describe = async (args) => {
+    const result = await describe(args);
+    return { ...result, fingerprint: '9'.repeat(64) };
+  };
+  await assert.rejects(
+    lib.trust.verifyNodeIdentity({
+      ...base,
+      client,
+      principal: principalOf(),
+    }),
+    { code: 'node/key-mismatch' },
+  );
 });

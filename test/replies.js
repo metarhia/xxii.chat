@@ -130,31 +130,3 @@ test('both thread palettes have 32 colors with readable contrast', async () => {
   check(dark, background);
   check(light, '#ffffff');
 });
-
-test('repliesToMe counts unread replies to my messages', async () => {
-  const { repliesToMe } = await load();
-  const make = (id, author, replyTo, timestamp, chat = 'c') => [
-    id,
-    { author, replyTo, timestamp, chat },
-  ];
-  const list = new Map([
-    make('m1', 'me', undefined, 10),
-    make('o1', 'you', undefined, 11),
-    make('r3', 'you', 'm1', 30),
-    make('r1', 'you', 'm1', 20),
-    make('old', 'you', 'm1', 5),
-    make('own', 'me', 'm1', 25),
-    make('toOther', 'me', 'o1', 26),
-    make('toMine', 'you', 'toOther', 27),
-    make('other', 'you', 'o1', 28),
-    make('x', 'you', 'm1', 40, 'd'),
-    make('stray', 'you', 'missing', 50),
-  ]);
-  const read = new Map([['c', 5]]);
-  const mine = repliesToMe(list, 'me', (chat) => read.get(chat) ?? 100);
-  assert.deepEqual(mine.get('c'), ['r1', 'toMine', 'r3']);
-  assert.equal(mine.has('d'), false);
-  const later = repliesToMe(list, 'me', () => 20);
-  assert.deepEqual(later.get('c'), ['toMine', 'r3']);
-  assert.deepEqual(later.get('d'), ['x']);
-});

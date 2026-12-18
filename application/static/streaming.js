@@ -14,6 +14,9 @@ const NO_BROWSER = 'This browser cannot stream';
 
 const isSupported = () => typeof globalThis.RTCPeerConnection === 'function';
 
+const untoldText = (error) =>
+  `Could not tell the call about the stream: ${error.message}`;
+
 const toggled = (item, id, control) =>
   item.id === id ? { ...item, enabled: control.checked } : item;
 
@@ -23,6 +26,7 @@ class Streaming {
   #draft = null;
   #notice = '';
   #queue = Promise.resolve();
+  #starting = null;
   #isFlagged = false;
   #isHolding = false;
   #isDisposed = false;
@@ -45,6 +49,7 @@ class Streaming {
   }
 
   get isActive() {
+    if (this.#starting) return true;
     for (const stream of this.#streams.values()) {
       if (stream.isActive) return true;
     }
@@ -66,8 +71,8 @@ class Streaming {
   async goLive() {
     if (this.isActive || this.#isDisposed || !this.canGoLive) return;
     const stage = this.#stage;
-    const recording = stage.recording;
-    if (stage.session?.phase !== 'joined' || !recording) {
+    const { session, recording } = stage;
+    if (session?.phase !== 'joined' || !recording) {
       return void this.#warn('Join the call to go live');
     }
     this.#notice = '';
@@ -79,7 +84,29 @@ class Streaming {
       return void this.#warn(`Could not start the program: ${error.message}`);
     }
     this.#isHolding = true;
-    const { call, endpoint } = stage.session;
+    this.#isFlagged = true;
+    const starting = this.#send(true);
+    this.#starting = starting;
+    this.#changed();
+    let failure = null;
+    try {
+      await starting;
+    } catch (error) {
+      failure = error;
+    }
+    if (this.#starting !== starting) return;
+    this.#starting = null;
+    if (failure) {
+      this.#isFlagged = false;
+      this.#warn(untoldText(failure));
+    }
+    if (failure || stage.session !== session) return void this.#changed();
+    this.#begin(program, session);
+  }
+
+  #begin(program, session) {
+    const stage = this.#stage;
+    const { call, endpoint } = session;
     const relay = (args) => stage.hooks.stream({ call, endpoint, ...args });
     const tracks = [program.compositor.track, program.mixer.track];
     const chosen = this.destinations.filter((item) => item.enabled);
@@ -87,7 +114,7 @@ class Streaming {
       const stream = new WhipStream({
         destination,
         tracks,
-        iceServers: () => this.#iceServers(),
+        ice: () => stage.hooks.ice(),
         relay,
         onChange: () => this.#changed(),
         onNotice: (text) => this.#warn(text),
@@ -97,9 +124,11 @@ class Streaming {
     for (const stream of this.#streams.values()) {
       stream.start().catch((error) => stage.hooks.fail(error));
     }
+    this.#changed();
   }
 
   async stop() {
+    this.#starting = null;
     const streams = [...this.#streams.values()];
     await Promise.all(streams.map((stream) => stream.stop()));
     this.#changed();
@@ -107,6 +136,7 @@ class Streaming {
 
   dispose() {
     this.#isDisposed = true;
+    this.#starting = null;
     window.removeEventListener(DESTINATIONS_EVENT, this.#reload);
     window.removeEventListener('storage', this.#onStorage);
     for (const stream of this.#streams.values()) {
@@ -217,15 +247,6 @@ class Streaming {
     stage.recording?.paint();
   }
 
-  async #iceServers() {
-    try {
-      const configuration = await this.#stage.hooks.ice?.();
-      return configuration?.iceServers ?? [];
-    } catch {
-      return [];
-    }
-  }
-
   #warn(text) {
     this.#notice = text;
     const stage = this.#stage;
@@ -236,16 +257,11 @@ class Streaming {
   #changed() {
     if (this.#isDisposed) return;
     const stage = this.#stage;
-    const streams = [...this.#streams.values()];
-    const isActive = streams.some((stream) => stream.isActive);
-    const isLive = streams.some((stream) => stream.state === 'live');
-    if (isLive && !this.#isFlagged) {
-      this.#isFlagged = true;
-      this.#send(true);
-    }
+    const isActive = this.isActive;
     if (!isActive && this.#isFlagged) {
       this.#isFlagged = false;
-      this.#send(false);
+      const warn = (error) => stage.hooks.notice?.(untoldText(error));
+      this.#send(false).catch(warn);
     }
     if (!isActive && this.#isHolding) {
       this.#isHolding = false;
@@ -258,11 +274,9 @@ class Streaming {
   #send(live) {
     const hooks = this.#stage.hooks;
     const update = () => hooks.update({ live });
-    const warn = (error) => {
-      const text = `Could not tell the call about the stream: ${error.message}`;
-      hooks.notice?.(text);
-    };
-    this.#queue = this.#queue.then(update).catch(warn);
+    const sent = this.#queue.then(update);
+    this.#queue = sent.catch(() => undefined);
+    return sent;
   }
 }
 

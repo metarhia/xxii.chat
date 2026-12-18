@@ -11,7 +11,7 @@ const { NOW, ORIGIN } = build;
 const setup = async () => {
   const lib = await build.load();
   const w = await build.world(lib);
-  const { state } = await lib.membership.readStart(w.genesis.text);
+  const state = w.user.state();
   const { a } = w.devices;
   const make = (extra = {}) =>
     lib.invite.createInvitation({

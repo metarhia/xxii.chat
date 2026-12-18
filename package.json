@@ -34,18 +34,17 @@
   },
   "devDependencies": {
     "@types/node": "^25.0.10",
-    "@types/ws": "^8.18.1",
     "eslint": "^9.39.1",
     "eslint-config-metarhia": "^9.1.5",
-    "metarhia-build": "^0.0.0",
     "prettier": "^3.8.1",
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "globalstorage": "git+https://github.com/metarhia/globalstorage.git#master",
-    "impress": "git+https://github.com/metarhia/impress.git#master",
-    "metacom": "git+https://github.com/metarhia/metacom.git#master",
-    "metaice": "git+https://github.com/metarhia/metaice.git#main",
+    "globalstorage": "git+https://github.com/metarhia/globalstorage.git#xxii-unified",
+    "impress": "git+https://github.com/metarhia/impress.git#metacom-4",
+    "metacom": "git+https://github.com/metarhia/metacom.git#xxii-unified",
+    "metaice": "git+https://github.com/metarhia/metaice.git#simplify-codebase",
+    "metaschema": "git+https://github.com/metarhia/metaschema.git#master",
     "metautil": "^5.5.2"
   }
 }

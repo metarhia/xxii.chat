@@ -50,7 +50,7 @@ const createIdentityClient = ({ api, storage = preferences }) => {
     ready: () => api.ready(),
     capabilities: () => api.capabilities(),
     membership: () => api.membership(),
-    credential: () => api.credential(),
+    credential: (args) => api.credential(args),
     sign: (args) => api.sign(args),
     identity: () => api.identity(),
     sync,

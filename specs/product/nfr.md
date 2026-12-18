@@ -24,31 +24,30 @@ it. _Tested_: an automatic test checks it. _Rule_: a review checks it.
 
 ## Capacity limits
 
-| Id     | What                                | Value                                                      | Where                                       |
-| ------ | ----------------------------------- | ---------------------------------------------------------- | ------------------------------------------- |
-| NFR-20 | Call participants, cameras, screens | 8, 6, 2; lobby 20; 3 calls per host                        | `config/call.js`                            |
-| NFR-21 | Text of a message, of a post        | 4 096, 65 536 characters                                   | `static/chat.js`                            |
-| NFR-22 | Chat attachment                     | 10 MB                                                      | `static/chat.js`                            |
-| NFR-23 | Shared video                        | 6 GiB, pieces of 512 KiB, 12 members per room, 4 shares    | `static/video-pieces.js`, `domain/video.js` |
-| NFR-24 | Devices per account                 | 32                                                         | `static/membership.js`                      |
-| NFR-25 | Signed-in connections per node      | 4 096                                                      | `config/auth.js`                            |
-| NFR-26 | Selected channels per installation  | 256                                                        | `domain/hosting.js`                         |
-| NFR-27 | Encrypted records per scope         | 65 536 records, 64 MiB; blobs 16 MiB each, 8 GiB per scope | `config/protected.js`                       |
-| NFR-28 | WebRTC mesh links per installation  | 16                                                         | `static/mesh.js`                            |
-| NFR-29 | Concurrent requests                 | 1 000 running, 2 000 waiting, then 503                     | `config/network.js`                         |
+| Id     | What                                | Value                                                                            | Where                                             |
+| ------ | ----------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------- |
+| NFR-20 | Call participants, cameras, screens | 8, 6, 2; lobby 20; 3 calls per host                                              | `config/call.js`                                  |
+| NFR-21 | Text of a message, of a post        | 4 096, 65 536 characters                                                         | `static/chat.js`                                  |
+| NFR-22 | Chat attachment                     | 10 MB                                                                            | `static/chat.js`                                  |
+| NFR-23 | Shared video                        | 256 GiB, up to 16 384 chunks of 1–16 MiB, 96 MiB cache per swarm, 2 chunks ahead | `static/file-manifest.js`, `static/file-swarm.js` |
+| NFR-24 | Devices per account                 | 32                                                                               | `static/account-list.js`                          |
+| NFR-25 | Signed-in connections per node      | 4 096                                                                            | `config/auth.js`                                  |
+| NFR-26 | Open chats per catalogue page       | 64                                                                               | `domain/catalogue.js`                             |
+| NFR-27 | Entries of a chat, personal records | No limit of entries or bytes; a blob up to 16 MiB                                | `config/blobs.js`                                 |
+| NFR-28 | WebRTC mesh links per installation  | 16                                                                               | `static/mesh.js`                                  |
+| NFR-29 | Concurrent requests                 | 1 000 running, 2 000 waiting, then 503                                           | `config/network.js`                               |
 
 Reaching a limit is an explicit error, never silent loss.
 
 ## Security and privacy
 
-| Id     | Requirement                                                                                                                  | Kind           | Source                                                  |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------- |
-| NFR-30 | No plaintext of direct messages, personal data or protected files on a node                                                  | Tested         | `test/multi-device-chat.js`, `test/personal-browser.js` |
-| NFR-31 | A node keeps no private ciphertext unless the operator turns it on                                                           | Tested         | `domain/protected.test.js`                              |
-| NFR-32 | Private keys never leave the Service Worker or appear in RPC replies and logs                                                | Tested in part | `test/identity-service-logic.js`                        |
-| NFR-33 | A changed node key is refused until the person accepts it                                                                    | Tested         | `test/node-pin.js`                                      |
-| NFR-34 | Every shell file is checked against its SHA-256 before use                                                                   | Tested         | `test/startup.js`                                       |
-| NFR-35 | No analytics. The page asks no third party except Google Fonts for its font; public STUN is off until the person turns it on | Tested in part | `test/ice.js`                                           |
+| Id     | Requirement                                                                                                                                                                                                                                             | Kind           | Source                                |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------- |
+| NFR-30 | No plaintext of direct messages, personal data or protected files on a node                                                                                                                                                                             | Tested in part | `test/multi-device-chat.js`           |
+| NFR-32 | Private keys never leave the Service Worker or appear in RPC replies and logs                                                                                                                                                                           | Tested in part | `test/identity-service-logic.js`      |
+| NFR-33 | A changed node key is refused until the person accepts it                                                                                                                                                                                               | Tested         | `test/node-pin.js`                    |
+| NFR-34 | Every shell file is checked against its SHA-256 before use                                                                                                                                                                                              | Tested         | `test/startup.js`                     |
+| NFR-35 | No analytics. The page asks no third party except Google Fonts for its font; public STUN is off until the person turns it on; audio and text of closed and direct chats reach the browser's speech service only when the person allows it on the device | Tested in part | `test/ice.js`, `test/speech-logic.js` |
 
 Details: [docs/security/README.md](../../docs/security/README.md).
 

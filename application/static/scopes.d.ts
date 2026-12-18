@@ -1,23 +1,11 @@
+/** Scopes without a roster; `chat:` lists are read by `chatOf`. */
 type ParsedScope =
   | { text: string; class: 'personal'; userId: string }
   | { text: string; class: 'direct'; conversation: string };
-
-declare const MAX_SCOPE_LENGTH: number;
 
 declare function personalScope(userId: string): string;
 declare function directScope(conversation: string): string;
 declare function parseScope(text: unknown): ParsedScope;
 declare function isScope(text: unknown): boolean;
-declare function participantsOf(scope: ParsedScope): string[];
-declare function involves(scope: ParsedScope, userId: string): boolean;
 
-export {
-  ParsedScope,
-  MAX_SCOPE_LENGTH,
-  personalScope,
-  directScope,
-  parseScope,
-  isScope,
-  participantsOf,
-  involves,
-};
+export { ParsedScope, personalScope, directScope, parseScope, isScope };

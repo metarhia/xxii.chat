@@ -1,3 +1,6 @@
+const SAVED = 'saved-messages';
+const FOLLOWED = 'followed-threads';
+
 let hub = null;
 let isActive = () => false;
 let blockedPeers = new Set();
@@ -20,36 +23,40 @@ const fieldsOf = (item) => {
   return fields;
 };
 
+const pagedOf = (id) => ({
+  has: (key) => isActive() && hub.lookup(id, key)?.on === true,
+  find: async (key) => isActive() && (await hub.find(id, key))?.on === true,
+  more: async () => isActive() && hub.more(id),
+  hasMore: () => isActive() && hub.hasMore(id),
+  watch: (listener) => hub.subscribe(id, listener),
+});
+
+const saved = pagedOf(SAVED);
+const followed = pagedOf(FOLLOWED);
+
 const readSaved = () => {
   if (!isActive()) return new Map();
-  const list = hub.read('saved-messages').slice();
-  list.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  const list = hub.read(SAVED);
   return new Map(list.map((item) => [item.key, savedOf(item)]));
 };
 
 const writeSaved = (key, item) => {
   if (!isActive()) return false;
-  if (item === null) {
-    return hub.write('saved-messages', { type: 'remove', key });
-  }
+  if (item === null) return hub.write(SAVED, { type: 'remove', key });
   const fields = { ...fieldsOf(item), at: Date.now() };
-  return hub.write('saved-messages', { type: 'put', key, fields });
+  return hub.write(SAVED, { type: 'put', key, fields });
 };
 
 const readFollowed = () => {
   if (!isActive()) return new Map();
-  const list = hub.read('followed-threads').slice();
-  list.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  const list = hub.read(FOLLOWED);
   return new Map(list.map((item) => [item.key, item.at ?? 0]));
 };
 
 const writeFollowed = (key, at) => {
   if (!isActive()) return false;
-  if (at === null) {
-    return hub.write('followed-threads', { type: 'remove', key });
-  }
-  const action = { type: 'put', key, fields: { at } };
-  return hub.write('followed-threads', action);
+  if (at === null) return hub.write(FOLLOWED, { type: 'remove', key });
+  return hub.write(FOLLOWED, { type: 'put', key, fields: { at } });
 };
 
 const isBlocked = (peer) =>
@@ -72,5 +79,5 @@ const connectCollections = (target, canUse, onChange) => {
   });
 };
 
-export { readSaved, writeSaved, readFollowed, writeFollowed };
+export { saved, followed, readSaved, writeSaved, readFollowed, writeFollowed };
 export { isBlocked, setBlocked, connectCollections };

@@ -10,6 +10,9 @@
 - The owner holds a lease of 120 s, renewed every 60 s, and has a generation. Each write checks the generation, so
   an owner that was replaced cannot write any more.
 - Web Locks are never stolen. An expired lease allows an attempt to become the owner, it does not take the lock.
+- A Service Worker that the browser has made redundant, after an update or an unregistration, gives the storage
+  back and never opens it again. The browser may keep such a worker running, for example while DevTools is
+  attached, and its lease would hold the next worker back.
 
 ## Why
 

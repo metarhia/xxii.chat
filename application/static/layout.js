@@ -658,18 +658,9 @@ const layoutFrame = (input, sources, now, held) => {
 };
 
 export { TILE_ASPECT, REFERENCE_HEIGHT, QUALITIES, PEOPLE, SCREENS };
-export { PLACEMENTS, OTHERS, POSITIONS, NO_VIDEO };
-export { CAMERA_SIZES, CAMERA_SHAPES, HORIZONTAL, VERTICAL };
-export {
-  cameraPictureOf,
-  placeCameraPicture,
-  fitRect,
-  besideAspect,
-  pictureBounds,
-  videoAspect,
-};
-export { MIN_SPEAKERS, MAX_SPEAKERS, MAX_GRID, MAX_OTHERS, MAX_SCREENS };
-export { ENTER_MS, LEAVE_MS, RECENT_MS };
-export { choose, flagOf, bounded, countOf };
-export { qualityOf, programOf, gridShape, gridRects };
-export { drawArgsOf, selectSpeakers, onScreenOf, layoutProgram, layoutFrame };
+export { PLACEMENTS, OTHERS, POSITIONS, NO_VIDEO, CAMERA_SIZES, CAMERA_SHAPES };
+export { HORIZONTAL, VERTICAL, cameraPictureOf, placeCameraPicture, fitRect };
+export { besideAspect, videoAspect, MIN_SPEAKERS, MAX_SPEAKERS, MAX_GRID };
+export { MAX_OTHERS, ENTER_MS, LEAVE_MS, RECENT_MS, choose, flagOf, bounded };
+export { countOf, qualityOf, programOf, gridShape, gridRects, drawArgsOf };
+export { selectSpeakers, onScreenOf, layoutProgram, layoutFrame };

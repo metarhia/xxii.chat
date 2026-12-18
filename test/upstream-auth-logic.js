@@ -15,8 +15,7 @@ const load = async () => ({
   service: await import(`${STATIC}identity.js`),
   upstream: await import(`${STATIC}upstream-auth.js`),
   auth: await import(`${STATIC}auth.js`),
-  cache: await import(`${STATIC}membership-cache.js`),
-  store: await import(`${STATIC}membership-store.js`),
+  list: await import(`${STATIC}account-list.js`),
 });
 
 const serviceOf = async (lib) => {
@@ -47,7 +46,15 @@ const sessionOf = () => {
 const serverOf = (lib, options = {}) => {
   const { origin = ORIGIN } = options;
   const table = lib.auth.createChallengeTable();
-  const state = { cache: lib.cache.createMembershipCache() };
+  const state = { accounts: new Map() };
+  const lookup = async (userId, events) => {
+    const known = state.accounts.get(userId);
+    if (known !== undefined) return known;
+    if (events === null) return null;
+    const found = await lib.list.replay(events);
+    state.accounts.set(userId, found);
+    return found;
+  };
   const owner = {};
   const session = options.session ?? sessionOf();
   const seen = { challenges: 0, responses: [], loads: [], principals: [] };
@@ -70,11 +77,10 @@ const serverOf = (lib, options = {}) => {
       const label = lib.auth.AUTH_CHANNEL;
       const channel = await session.exportBinding(label, context);
       const expect = lib.auth.serverExpect(audience, channel);
-      const { cache } = state;
       const done = await lib.auth.verifyResponse({
         text: response,
         issued,
-        cache,
+        lookup,
         expect,
       });
       seen.principals.push(done.principal);
@@ -89,6 +95,12 @@ const serverOf = (lib, options = {}) => {
     exportBinding: (options.client ?? session).exportBinding,
   };
   return { metacom, seen, listeners, state, session };
+};
+
+const admit = async (lib, identity, server) => {
+  const texts = await identity.useAccount(async (store) => store.texts());
+  const state = await lib.list.replay(texts);
+  server.state.accounts.set(state.userId, state);
 };
 
 const setup = async (extra = {}) => {
@@ -116,84 +128,48 @@ test('the worker authenticates its upstream connection', async () => {
   assert.equal(state.sessionId.length, 22);
   assert.deepEqual(server.seen.loads, [['auth']]);
   assert.equal(server.seen.principals[0].deviceId, identity.deviceId);
-  assert.ok(server.seen.responses[0].includes('"proof"'));
+  assert.equal(server.seen.challenges, 2);
+  assert.ok(!server.seen.responses[0].includes('"events"'));
+  assert.ok(server.seen.responses[1].includes('"events"'));
   assert.deepEqual(ctx.upstream.state(), state);
   assert.equal(ctx.reports.length, 0);
 });
 
-test('reauthentication can reuse known membership', async () => {
+test('a known account signs in without events', async () => {
   const ctx = await setup();
   const server = serverOf(ctx.lib);
   const first = await ctx.upstream.restore(server.metacom);
   const again = await ctx.upstream.restore(server.metacom);
   assert.equal(again.state, 'authenticated');
   assert.notEqual(again.sessionId, first.sessionId);
-  assert.equal(server.seen.responses.length, 2);
-  assert.ok(!server.seen.responses[1].includes('"proof"'));
-  assert.equal(server.seen.challenges, 2);
-});
-
-test('reconnect sends membership proof on the first attempt', async () => {
-  const ctx = await setup();
-  const server = serverOf(ctx.lib);
-  await ctx.upstream.restore(server.metacom);
-  const original = server.metacom.api.auth.authenticate;
-  const entered = Promise.withResolvers();
-  const reply = Promise.withResolvers();
-  server.metacom.api.auth.authenticate = () => {
-    entered.resolve();
-    return reply.promise;
-  };
-  const pending = ctx.upstream.restore(server.metacom);
-  await entered.promise;
-  ctx.upstream.disconnect();
-  assert.deepEqual(await pending, { state: 'closed', code: 'disconnected' });
-
-  server.state.cache = ctx.lib.cache.createMembershipCache();
-  server.metacom.api.auth.authenticate = original;
-  const state = await ctx.upstream.restore(server.metacom);
-  assert.equal(state.state, 'authenticated');
-  assert.equal(server.seen.responses.length, 2);
-  assert.ok(server.seen.responses[1].includes('"proof"'));
-  reply.resolve({ sessionId: 'expired' });
-  await new Promise(setImmediate);
-  assert.deepEqual(ctx.upstream.state(), state);
-});
-
-test('a server that forgot the user gets one retry with a proof', async () => {
-  const ctx = await setup();
-  const server = serverOf(ctx.lib);
-  await ctx.upstream.restore(server.metacom);
-  server.state.cache = ctx.lib.cache.createMembershipCache();
-  const state = await ctx.upstream.restore(server.metacom);
-  assert.equal(state.state, 'authenticated');
+  assert.equal(server.seen.responses.length, 3);
+  assert.ok(!server.seen.responses[2].includes('"events"'));
   assert.equal(server.seen.challenges, 3);
-  assert.ok(!server.seen.responses[1].includes('"proof"'));
-  assert.ok(server.seen.responses[2].includes('"proof"'));
 });
 
-test('a warm node can reconnect when the full proof is too large', async () => {
-  const { lib, identity } = await setup();
-  const server = serverOf(lib);
-  let useSmallProof = false;
-  const upstream = lib.upstream.createUpstreamAuth({
-    origin: ORIGIN,
-    identity: {
-      respond(request) {
-        if (useSmallProof && request.withProof) {
-          throw coded('auth/proof-size');
-        }
-        return identity.respond(request);
-      },
-    },
-  });
-  await upstream.restore(server.metacom);
-  upstream.disconnect();
-  useSmallProof = true;
-  const state = await upstream.restore(server.metacom);
+test('a server that forgot the account gets events once', async () => {
+  const ctx = await setup();
+  const server = serverOf(ctx.lib);
+  await ctx.upstream.restore(server.metacom);
+  server.state.accounts.clear();
+  const state = await ctx.upstream.restore(server.metacom);
   assert.equal(state.state, 'authenticated');
-  assert.equal(server.seen.responses.length, 2);
-  assert.ok(!server.seen.responses[1].includes('"proof"'));
+  assert.equal(server.seen.challenges, 4);
+  assert.ok(!server.seen.responses[2].includes('"events"'));
+  assert.ok(server.seen.responses[3].includes('"events"'));
+});
+
+test('an unknown account that is refused again stops', async () => {
+  const ctx = await setup();
+  const server = serverOf(ctx.lib);
+  const refuse = async () => {
+    throw coded('auth/unknown-user');
+  };
+  server.metacom.api.auth.authenticate = refuse;
+  const state = await ctx.upstream.restore(server.metacom);
+  assert.equal(state.state, 'failed');
+  assert.equal(state.code, 'auth/unknown-user');
+  assert.equal(server.seen.challenges, 2);
 });
 
 test('a server without authentication offers no upstream session', async () => {
@@ -258,6 +234,7 @@ test('a server close event ends the session until restore', async () => {
 test('restores run one after another', async () => {
   const ctx = await setup();
   const server = serverOf(ctx.lib);
+  await admit(ctx.lib, ctx.identity, server);
   const results = await Promise.all([
     ctx.upstream.restore(server.metacom),
     ctx.upstream.restore(server.metacom),
@@ -334,7 +311,7 @@ test('node trust rejects replay and non-admin replacement', async (t) => {
     return `sha-256:${hex}`;
   };
   const describe = async ({ endpoint, nonce }) => {
-    const data = { endpoint, parent: null, replica, nonce, sessionId: 'first' };
+    const data = { endpoint, replica, nonce, sessionId: 'first' };
     const publicKey = await exportKey(keys.publicKey, 'pem');
     session = await fingerprintOf(keys.publicKey);
     const signature = await sign(
@@ -347,8 +324,7 @@ test('node trust rejects replay and non-admin replacement', async (t) => {
   };
   const identity = {
     api: { identity: async () => principal },
-    useMembership: (fn) =>
-      fn({ status: () => ({ mutable: true, state: { admin } }) }),
+    useAccount: (fn) => fn({ state: () => ({ admin }) }),
   };
   const client = {
     load: async () => {},
@@ -397,6 +373,7 @@ test('node trust rejects replay and non-admin replacement', async (t) => {
 test('a sign-in names the account it was judged for', async () => {
   const { lib, identity } = await setup();
   const server = serverOf(lib);
+  await admit(lib, identity, server);
   const own = await identity.api.identity();
   const asked = [];
   const upstream = lib.upstream.createUpstreamAuth({
@@ -420,6 +397,7 @@ test('a sign-in names the account it was judged for', async () => {
 test('the response is bound to the session of its own link', async () => {
   const ctx = await setup();
   const server = serverOf(ctx.lib);
+  await admit(ctx.lib, ctx.identity, server);
   const challenges = [];
   const issue = server.metacom.api.auth.challenge;
   server.metacom.api.auth.challenge = async (args) => {

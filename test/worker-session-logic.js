@@ -1,11 +1,9 @@
 'use strict';
 
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { openFiles } = require('globalstorage');
+const { defer, temporary } = require('./harness.js');
 
 const STATIC = '../application/static/';
 const PASSWORD = 'correct horse battery';
@@ -56,16 +54,10 @@ const fakeScope = () => {
   };
 };
 
-const folder = async (t) => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-lock-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
-  return directory;
-};
-
 const worker = async (t, options = {}) => {
   if (!options.path) t.mock.timers.enable({ apis: ['setInterval'] });
   const { rules, createWorkerSession, open, productSchema } = await load();
-  const directory = options.path ? options.path : await folder(t);
+  const directory = options.path ?? temporary(t, 'xxii-lock-');
   const scope = options.scope ?? fakeScope();
   const channel = fakeChannel();
   const clock = options.clock ?? { now: 1_000_000, skew: 0 };
@@ -97,17 +89,17 @@ const worker = async (t, options = {}) => {
     schema: productSchema,
     validateUnlock: () => session.validate(),
   });
-  if (storage.keys.state === 'unprotected') {
-    await Promise.all(
-      DATA_KEYS.map((id) => storage.keys.loadOrCreate(id, 'data')),
-    );
-  }
   let closing = null;
   const close = () => {
     closing ??= storage.close().finally(() => files.close());
     return closing;
   };
-  t.after(close);
+  defer(t, close);
+  if (storage.keys.state === 'unprotected') {
+    await Promise.all(
+      DATA_KEYS.map((id) => storage.keys.loadOrCreate(id, 'data')),
+    );
+  }
   holder = {
     storage,
     keys: storage.keys,

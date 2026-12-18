@@ -14,8 +14,9 @@ const IDLE_LABELS = new Map([
 const STATEMENTS = [
   'The password encrypts the private keys of this device and the data ' +
     'encrypted with them.',
-  'Other content stored on this device is not encrypted at rest: hosted ' +
-    'message records, drafts and local recordings.',
+  'This device stores messages from open chats and ordinary groups, ' +
+    'contacts, saved messages, settings and other personal records, drafts ' +
+    'and local recordings without encryption.',
   'Detection of sleep depends on the browser; it is not enforced by the ' +
     'operating system.',
   'The password cannot be recovered. Without it, the only way back is to ' +

@@ -39,6 +39,7 @@ test(
   'saved call settings and the phone stage',
   { timeout: 120000 },
   async (t) => {
+    const general = JSON.stringify(await harness.general());
     await harness.startCallServer(t);
     const browser = await harness.launch(t, harness.MEDIA_FLAGS);
     const blank = await browser.request('Target.createTarget', {
@@ -97,8 +98,8 @@ test(
       return saved.every((value, index) => value === wanted[index]);`);
     assert.deepEqual(await run(settings), expected);
     await run(
-      `app.closePanel(); app.selectChat('general');
-        await app.startCall('general');`,
+      `app.closePanel(); app.selectChat(${general});
+        await app.startCall(${general});`,
     );
     assert.equal(await run('return app.callStage.media.cameraOn;'), false);
     await run(

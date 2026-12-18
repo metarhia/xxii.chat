@@ -47,8 +47,10 @@ warning through `console`. One server instance owns every socket and timer.
 
 Binding responses carry the client's XOR-MAPPED-ADDRESS, SOFTWARE, and
 FINGERPRINT. Unknown required attributes receive a `420` response with a
-distinct UNKNOWN-ATTRIBUTES list. Unknown optional attributes are ignored;
-malformed packets are dropped.
+distinct UNKNOWN-ATTRIBUTES list and an empty reason phrase. Unknown
+optional attributes are ignored; malformed packets and messages with more
+than 64 attributes are dropped. The source of a UDP request may be forged,
+so a `420` response larger than its UDP request is not sent.
 
 TCP and TLS are streams. Each connection is buffered and cut into frames
 in order: a STUN message is 20 bytes plus its length, and ChannelData is
@@ -61,36 +63,67 @@ Closing the TCP or TLS connection deletes its allocation. TLS reads PEM
 files from `tls.key` and `tls.cert`, relative to the working directory,
 and uses the same framing as TCP.
 
+A TCP or TLS connection beyond `maxConnections` is closed at once. So is
+a connection beyond `connectionsPerAddress` connections without an
+allocation from one IPv4 address or IPv6 /64. A connection stops counting
+against its address while it has an allocation, so people behind one
+shared address can still use every relay. A TLS connection counts from
+the TCP accept, before its handshake. Under impress the limits apply to
+each thread. An idle connection holds about 3 KB of JavaScript heap, under
+12 KB of process memory and one file descriptor, so the default total
+bounds idle connections at about 50 MB.
+
+The server closes a TCP or TLS connection after a frame that is neither
+STUN nor ChannelData. Whatever it sends, a connection without an
+allocation closes 10 seconds after it was accepted or after its latest
+request with valid credentials. A live allocation keeps the connection
+open. A TLS handshake must finish within 5 seconds; under impress, impress
+terminates TLS and the 10 seconds count from the handover.
+
+While more than 256 KiB waits to be sent to the client, packets relayed to
+it are dropped whole and counted in `dropped`, as TURN carries datagrams
+that may be lost. While more than 1 MiB waits, the server stops reading
+the connection until the client has read its replies.
+
 An empty `secret` disables TURN while keeping STUN available. With a
 secret, UDP, TCP, and TLS clients can Allocate and Refresh relays,
 CreatePermission, ChannelBind, send Send indications and ChannelData, and
 receive Data indications or ChannelData. Refresh with a zero lifetime
-deletes the allocation. Byte-identical retransmissions receive the cached
-response for 40 seconds, including while the relay is still opening. A
-transaction ID reused with different request bytes is dropped. The cache
-holds at most 8192 authenticated transactions.
+deletes the allocation. An Allocate repeated with the same transaction ID
+and username receives the first response while the allocation exists,
+including while the relay is still opening. Any other Allocate on the same
+connection or source address receives 437. The server keeps no other
+responses: a repeated Refresh, CreatePermission or ChannelBind is
+processed again. A repeated Refresh with a zero lifetime receives 437,
+which RFC 8656 tells the client to treat as success.
 
-| Option               | Default              | Meaning                                                                                     |
-| -------------------- | -------------------- | ------------------------------------------------------------------------------------------- |
-| `listen`             | `'0.0.0.0'`          | UDP4, TCP, and TLS listener address                                                         |
-| `port`               | `3478`               | Shared UDP and TCP port; zero selects it                                                    |
-| `publicAddress`      | `''`                 | Numeric address advertised for relays; empty selects a public interface, then a private one |
-| `relayPorts`         | `[49160, 49359]`     | Inclusive UDP relay port range                                                              |
-| `realm`              | `'metaice'`          | Long-term authentication realm                                                              |
-| `secret`             | `''`                 | Shared TURN REST secret; empty disables TURN                                                |
-| `software`           | `'metaice'`          | SOFTWARE response attribute                                                                 |
-| `credentialTtl`      | `86400`              | Credential lifetime in seconds                                                              |
-| `allocationsPerPeer` | `10`                 | Simultaneous allocations per credential peer                                                |
-| `allocationLifetime` | `[600, 3600]`        | Default/minimum and maximum allocation lifetime in seconds                                  |
-| `permissionLifetime` | `300`                | Peer IP permission lifetime in seconds                                                      |
-| `channelLifetime`    | `600`                | Channel binding lifetime in seconds                                                         |
-| `relayBitrate`       | `5000000`            | Shared sending/receiving token bucket in bits per second per allocation                     |
-| `allowPrivatePeers`  | `false`              | Permit private and special peer addresses                                                   |
-| `console`            | `globalThis.console` | Logger with log, info, warn, debug, error                                                   |
-| `tlsPort`            | `0`                  | TURN over TLS; zero disables it                                                             |
-| `tls`                | `null`               | `{ key, cert }` PEM paths relative to the working directory; required with `tlsPort`        |
+| Option                  | Default              | Meaning                                                                                     |
+| ----------------------- | -------------------- | ------------------------------------------------------------------------------------------- |
+| `listen`                | `'0.0.0.0'`          | UDP4, TCP, and TLS listener address                                                         |
+| `port`                  | `3478`               | Shared UDP and TCP port; zero selects it                                                    |
+| `publicAddress`         | `''`                 | Numeric address advertised for relays; empty selects a public interface, then a private one |
+| `relayPorts`            | `[49160, 49359]`     | Inclusive UDP relay port range                                                              |
+| `realm`                 | `'metaice'`          | Long-term authentication realm                                                              |
+| `secret`                | `''`                 | Shared TURN REST secret; empty disables TURN                                                |
+| `software`              | `'metaice'`          | SOFTWARE response attribute                                                                 |
+| `credentialTtl`         | `86400`              | Credential lifetime in seconds                                                              |
+| `allocationsPerPeer`    | `10`                 | Simultaneous allocations per credential peer                                                |
+| `allocationLifetime`    | `[600, 3600]`        | Default/minimum and maximum allocation lifetime in seconds                                  |
+| `permissionLifetime`    | `300`                | Peer IP permission lifetime in seconds                                                      |
+| `channelLifetime`       | `600`                | Channel binding lifetime in seconds                                                         |
+| `relayBitrate`          | `5000000`            | Shared sending/receiving token bucket in bits per second per allocation                     |
+| `allowPrivatePeers`     | `false`              | Permit private and special peer addresses                                                   |
+| `maxConnections`        | `4096`               | Simultaneous TCP and TLS connections                                                        |
+| `connectionsPerAddress` | `32`                 | TCP and TLS connections without an allocation from one IPv4 address or IPv6 /64             |
+| `console`               | `globalThis.console` | Logger with log, info, warn, debug, error                                                   |
+| `tlsPort`               | `0`                  | TURN over TLS; zero disables it                                                             |
+| `tls`                   | `null`               | `{ key, cert }` PEM paths relative to the working directory; required with `tlsPort`        |
 
-`host` and `external` from application options are ignored.
+`relayPorts` must be a pair of integers `[first, last]` with
+`1 <= first <= last <= 65535`. The constructor throws for an invalid range.
+
+`host` and `external` from application options are ignored. The server
+keeps a frozen copy of its options; create a new server to change them.
 
 `close()` closes every listener, accepted TCP connection, relay socket and
 timer, and resolves after all close, including pending opens and relays
@@ -98,8 +131,9 @@ already being removed. Repeated calls share the same promise. Use a new
 server instance after closing. `stats()` returns
 `{ allocations, sent, received, dropped }`, summed over current
 allocations. Traffic counts are payload bytes; `dropped` counts rate
-limit and relay send failures. Allocation create/delete logs include the
-peer, client/relay transports, byte counts and duration.
+limit and relay send failures, and packets dropped for a TCP or TLS client
+that does not read. Allocation create/delete logs include the peer,
+client/relay transports, byte counts and duration.
 
 Open `port` for UDP and TCP and `relayPorts` for UDP in the firewall.
 When TLS is enabled, also open `tlsPort` for TCP. Set `publicAddress`
@@ -112,15 +146,34 @@ cannot change server state. Credentials, secrets and packet contents are
 never logged.
 
 By default, relays refuse loopback, private, carrier-grade NAT, link-local,
-unspecified, multicast, reserved IPv4 and mapped IPv6 peers. Permissions
+unspecified, multicast and reserved peers, and IPv6 forms of IPv4 addresses
+that could reach them:
+
+| Peers      | Refused ranges                                                                                                                                                                |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IPv4       | `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, `240.0.0.0/4` |
+| IPv6       | `::/96`, `::ffff:0:0/96`, `64:ff9b:1::/48`, `2002::/16`, `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`                                                                     |
+| NAT64 IPv6 | `64:ff9b::/96` when its last 32 bits are a refused IPv4 address                                                                                                               |
+
+A public IPv4 address in the NAT64 prefix stays reachable, so IPv6-only
+hosts behind NAT64 can relay to it. CreatePermission and ChannelBind apply
+this policy before they grant a permission, and every relayed packet, in
+either direction, needs a live permission for its peer IP. Permissions
 apply to peer IPs, and permission requests are atomic. Channels bind a
 peer IP and port. Expired permissions and channels stop forwarding even
-before the sweep timer runs. Each allocation has a one-second token
-bucket shared by both traffic directions. Enable `allowPrivatePeers`
-only when those peers should be reachable through your TURN server.
-`isPrivate(address)` exports the same policy: it returns `true` for a
-loopback, private, link-local, multicast, reserved, mapped or non-IP string
-and `false` for a public address.
+before the sweep timer runs. CreatePermission and ChannelBind together
+hold at most 1024 peer IPs for an allocation; a request that would add
+more receives 508.
+Relays never carry clients to the listeners of the server itself.
+CreatePermission and ChannelBind receive 403 for a peer at `listen` or at
+the relay address (`publicAddress` when set) with `port` or `tlsPort`, and
+Send indications to it are dropped. Relay ports on the same address stay
+reachable, so two clients of one server can meet through their relays.
+Each allocation has a one-second token bucket shared by both traffic
+directions. Enable `allowPrivatePeers` only when those peers should be
+reachable through your TURN server. `isPrivate(address)` exports the same
+policy: it returns `true` for an address in a refused range or a non-IP
+string and `false` for a public address.
 
 ## CLI
 
@@ -182,8 +235,9 @@ Without `stun.turn` in `context.protocols`, the handler answers Binding
 and does not allocate. Each thread receives a contiguous slice of
 `relayPorts` (default `[49160, 49359]`, 200 ports). Two threads receive
 `[49160, 49259]` and `[49260, 49359]`. The first threads receive one extra
-port when the count does not divide the range. A count above the number of
-ports throws. The sweep timer runs while TURN is on.
+port when the count does not divide the range. Before splitting the range,
+`start` rejects an invalid range or a thread count above the number of
+ports. The sweep timer runs while TURN is on.
 
 Without `context.thread`, `start` keeps the CLI behavior: it calls
 `listen()`, logs `server.ports`, and returns `{ stop }`.
@@ -211,9 +265,13 @@ seconds. `credentialTtl` defaults to 86400 seconds; `now` defaults to
 `Date.now()` in milliseconds. Issue credentials in a trusted application
 and pass only the returned username and credential to the browser.
 
+`peer` must be a string of 1 to 128 characters from `A-Z`, `a-z`, `0-9`,
+`_` and `-`. `credentials` throws for any other value.
+
 `iceServers({ name, port, tlsPort, secret, peer, credentialTtl, now })`
-always returns a STUN entry. With both `secret` and `peer` it adds TURN
-UDP and TCP URLs and credentials. A nonzero `tlsPort` also adds a `turns:`
+returns only a STUN entry when `secret` or `peer` is missing or empty.
+With both set, it adds a TURN entry with UDP and TCP URLs and credentials,
+or throws if `peer` is invalid. A nonzero `tlsPort` also adds a `turns:`
 TCP URL. `port` defaults to 3478 and `tlsPort` to zero. Use a DNS name,
 IPv4 address, or bracketed IPv6 address as `name`. The application chooses
 the name and appends any external ICE entries. Only advertise transports
@@ -246,13 +304,15 @@ if (message) {
 }
 ```
 
-`decode(buffer)` returns `null` for non-STUN or malformed packets. A
-decoded message has `type`, `method`, `kind`, `length`, `transactionId`,
-and `attributes`. `kind` is `request`, `indication`, `success`, or `error`;
-`length` is the body length from the header. Attributes stay in wire order
-as `{ type, value, offset }` records, including duplicates and unknown
-types. `offset` is the attribute header's position in the packet.
-Transaction IDs and attribute values are views into the input buffer.
+`decode(buffer, maxAttributes)` returns `null` for non-STUN or malformed
+packets and for messages with more than `maxAttributes` attributes, which
+are unlimited by default. A decoded message has `type`, `method`, `kind`,
+`length`, `transactionId`, and `attributes`. `kind` is `request`,
+`indication`, `success`, or `error`; `length` is the body length from the
+header. Attributes stay in wire order as `{ type, value, offset }`
+records, including duplicates and unknown types. `offset` is the
+attribute header's position in the packet. Transaction IDs and attribute
+values are views into the input buffer.
 
 `encode(options)` takes `type`, `transactionId`, and an array of
 `{ type, value }` attributes. Values are buffers; the encoder adds zero
@@ -282,7 +342,7 @@ if (message) console.log(stun.verifyIntegrity(packet, message, key));
 | `METHODS`, `ATTRIBUTES`, `CLASSES`                        | Protocol method, attribute, and message class constants  |
 | `typeOf(method, kind)`, `methodOf(type)`, `classOf(type)` | Message type conversions                                 |
 | `isStun(buffer)`                                          | Checks minimum header size, top bits, and magic cookie   |
-| `decode(buffer)`, `encode(options)`                       | Decoded message or `null`, encoded buffer                |
+| `decode(buffer, maxAttributes)`, `encode(options)`        | Decoded message or `null`, encoded buffer                |
 | `find(message, type)`                                     | First matching attribute or `undefined`                  |
 | `attribute(type, value)`                                  | Encoded attribute with header and padding                |
 | `header(type, length, transactionId)`                     | Encoded 20-byte STUN header                              |
@@ -306,22 +366,22 @@ npm install
 npm test
 ```
 
-| Command                           | Checks                                                         |
-| --------------------------------- | -------------------------------------------------------------- |
-| `npm run lint`                    | ESLint and Prettier                                            |
-| `npm run fix`                     | Applies ESLint fixes and Prettier formatting                   |
-| `npm run types`                   | TypeScript declarations                                        |
-| `npm test`                        | Lint, declarations, and Node tests                             |
-| `node --test test/stun.js`        | Codec tests only                                               |
-| `node --test test/binding.js`     | UDP4, UDP6, TCP, and lifecycle tests                           |
-| `node --test test/credentials.js` | REST credentials, nonces and ICE URLs                          |
-| `node --test test/turn.js`        | TURN security, replay, lifetime and rate tests without sockets |
-| `node --test test/turn-udp.js`    | Real UDP TURN protocol, relay and shutdown tests               |
-| `node --test test/turn-tcp.js`    | TCP framing, padding, close, and TLS TURN                      |
-| `node --test test/service.js`     | Service start, stop, and a require that does not listen        |
-| `node --test test/provider.js`    | Provider sockets, relay slices, protocols, and relay shutdown  |
-| `node --test test/cli.js`         | CLI Binding, graceful shutdown, and a taken port exit 1        |
-| `npm run test:browser`            | Chrome relay over TURN UDP, then TCP                           |
+| Command                           | Checks                                                          |
+| --------------------------------- | --------------------------------------------------------------- |
+| `npm run lint`                    | ESLint and Prettier                                             |
+| `npm run fix`                     | Applies ESLint fixes and Prettier formatting                    |
+| `npm run types`                   | TypeScript declarations                                         |
+| `npm test`                        | Lint, declarations, and Node tests                              |
+| `node --test test/stun.js`        | Codec tests only                                                |
+| `node --test test/binding.js`     | UDP4, UDP6, TCP, and lifecycle tests                            |
+| `node --test test/credentials.js` | REST credentials, nonces and ICE URLs                           |
+| `node --test test/turn.js`        | TURN security, replay, lifetime and rate tests without sockets  |
+| `node --test test/turn-udp.js`    | Real UDP TURN protocol, relay and shutdown tests                |
+| `node --test test/turn-tcp.js`    | TCP framing, padding, backlog, deadlines, closing, and TLS TURN |
+| `node --test test/service.js`     | Service start, stop, and a require that does not listen         |
+| `node --test test/provider.js`    | Provider sockets, relay slices, protocols, and relay shutdown   |
+| `node --test test/cli.js`         | CLI Binding, graceful shutdown, and a taken port exit 1         |
+| `npm run test:browser`            | Chrome relay over TURN UDP, then TCP                            |
 
 The codec tests cover RFC 5769 request and IPv4/IPv6 response vectors,
 space padding, unknown attributes, integrity and fingerprints, message
@@ -336,19 +396,26 @@ and await cleanup. Hosts without IPv6 test the listener rejection instead
 of running the round trips.
 
 TURN tests preserve the saved authentication, integrity coverage, private
-address, replay, lifetime and rate cases. They also check pending replays,
-transaction collisions, bounded caching, close races and current allocation
-stats without sockets. UDP tests check real challenge/allocation, Send/Data,
-IP-only permissions, channels in both directions, errors, quotas, occupied
-ports, range exhaustion, Refresh, expiry, relay cleanup and listener failure
-during a pending allocation. TCP tests check the same protocol over a
-stream, ChannelData whose length is not a multiple of 4, padding that is
-not delivered as payload, fragmented and coalesced frames, allocation
-removal when the connection closes, and one Allocate plus ChannelData
+address, replay, lifetime and rate cases. They also check pending and
+repeated Allocate requests, a repeated Refresh with a zero lifetime, a
+flood of requests that leaves other clients answered, the size of the 401
+challenge, the table of refused peer ranges, a private peer refused on
+every relay path, close races and current allocation stats without
+sockets. UDP tests check real challenge/allocation, Send/Data, IP-only
+permissions, channels in both directions, errors, quotas, occupied ports,
+range exhaustion, Refresh, expiry, relay cleanup and listener failure
+during a pending allocation. TCP tests check the same
+protocol over a stream, ChannelData whose length is not a multiple of 4,
+padding that is not delivered as payload, fragmented and coalesced frames,
+allocation removal when the connection closes, a client that reads
+neither relayed data nor replies, the idle timeout with and without an
+allocation, a frame of unknown kind, connection limits per address and in
+total, and one Allocate plus ChannelData
 round trip over TLS with a `node:tls` client. Provider tests drive the
 same Binding, Allocate, and ChannelData path through `connection` and
 `datagram` on TCP, an already-decrypted TLS socket, and UDP, and check
-relay-port slices, disabled TURN, and relay shutdown. `npm run test:browser`
+relay-port slices, disabled TURN, the connection limit per address, and
+relay shutdown. `npm run test:browser`
 serves a page on `127.0.0.1` and checks two relay-only peer connections:
 a data channel message arrives, and the selected pair's local candidate
 is `relay` on both sides, first over TURN UDP and then over TCP. Chrome

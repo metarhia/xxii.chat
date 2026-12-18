@@ -376,6 +376,7 @@ class PairingPanel extends Element {
       const mergeRevision = Number(control.dataset.mergeRevision);
       return proof ? { rev, mergeRevision, ...proof } : null;
     }
+    if (act === 'terms') return { kind: control.value };
     if (act === 'copy-link') return { text: this.#data('link').value };
     if (act === 'copy-code') return { text: control.dataset.text };
     if (act === 'copy-print') return { text: control.dataset.text };

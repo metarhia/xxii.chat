@@ -19,10 +19,14 @@ const seedProduct = async (storage, entity, target, scope, value) => {
 
 const recordFaults = (storage, match = () => true) => {
   let remaining = Infinity;
+  let isHit = false;
   const wrap = (method) => {
     const apply = storage[method].bind(storage);
     storage[method] = async (...args) => {
-      if (match(method, args) && remaining-- === 0) throw new Error('crash');
+      if (match(method, args) && remaining-- === 0) {
+        isHit = true;
+        throw new Error('crash');
+      }
       return apply(...args);
     };
   };
@@ -31,10 +35,12 @@ const recordFaults = (storage, match = () => true) => {
   return {
     arm: (boundary) => {
       remaining = boundary;
+      isHit = false;
     },
     disarm: () => {
       remaining = Infinity;
     },
+    hit: () => isHit,
   };
 };
 

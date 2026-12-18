@@ -3,21 +3,39 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const build = require('./fixtures/multi-device/protected-build.js');
-
 const view = () => import('../application/static/devices-view.js');
 const events = () => import('../application/static/devices-events.js');
-const members = () => import('../application/static/membership-view.js');
 
-const PERMS = [
-  'read-direct',
-  'read-personal',
-  'receive-call',
-  'relay',
-  'send-message',
-  'store-ciphertext',
-  'write-personal',
-];
+const USER = 'u'.repeat(64);
+const idOf = (letter) => letter.repeat(64);
+
+const deviceOf = (letter, kind, since) => ({
+  deviceId: idOf(letter),
+  name: `Device ${letter}`,
+  kind,
+  admin: letter === 'a',
+  since,
+});
+
+const accountOf = (fields = {}) => ({
+  state: 'ready',
+  code: '',
+  userId: USER,
+  head: 'e'.repeat(64),
+  seq: 3,
+  number: 0,
+  admin: idOf('a'),
+  devices: [
+    deviceOf('a', 'full', 1),
+    deviceOf('b', 'full', 2),
+    deviceOf('c', 'storage', 3),
+  ],
+  removed: [],
+  recovery: { registered: false },
+  pending: null,
+  lost: null,
+  ...fields,
+});
 
 const storageOf = () => {
   const map = new Map();
@@ -27,41 +45,29 @@ const storageOf = () => {
   };
 };
 
-const setup = async (label = 'a') => {
-  const lib = await build.load();
-  const alice = await build.createUser(lib, 'dvw');
-  await alice.admit('b', PERMS);
-  await alice.admit('c', ['store-ciphertext'], 'none', 'server');
-  const { viewOf } = await members();
-  const snapshot = async () => viewOf(await alice.store.status());
-  const input = async (extra = {}) => {
-    const device = alice.devices[label];
-    const found = await snapshot();
-    const membership = { state: 'ready', code: '', ...found };
-    const identity = {
-      userId: alice.userId,
-      deviceId: device.deviceId,
-      fingerprints: { user: ['AAAA BBBB', 'CCCC DDDD'], device: [] },
-      enrolled: null,
-    };
-    const personal = { state: 'ready', sync: { state: 'idle', at: 5 } };
-    return { identity, membership, personal, ...extra };
-  };
-  return { alice, input, snapshot };
-};
+const inputOf = (letter = 'a', extra = {}) => ({
+  identity: {
+    userId: USER,
+    deviceId: idOf(letter),
+    fingerprints: { user: ['AAAA BBBB', 'CCCC DDDD'], device: [] },
+    enrolled: null,
+  },
+  membership: accountOf(),
+  personal: { state: 'ready', code: '' },
+  ...extra,
+});
 
 test('the model lists this device, the admin and the others', async () => {
   const { buildDevicesModel } = await view();
-  const { alice, input } = await setup();
-  const model = buildDevicesModel(await input());
+  const model = buildDevicesModel(inputOf());
   assert.equal(model.status, 'ready');
   assert.equal(model.devices.length, 3);
   assert.equal(model.devices[0].isThis, true);
   assert.equal(model.devices[0].isAdmin, true);
-  assert.equal(model.admin.deviceId, alice.devices.a.deviceId);
+  assert.equal(model.admin.deviceId, idOf('a'));
   assert.deepEqual(
-    model.devices.map((row) => row.presetLabel),
-    ['Interactive', 'Interactive', 'Storage'],
+    model.devices.map((row) => row.kindLabel),
+    ['Reads everything', 'Reads everything', 'Keeps encrypted copies'],
   );
   assert.equal(model.profile.current.id, 'full');
   assert.deepEqual(
@@ -73,55 +79,43 @@ test('the model lists this device, the admin and the others', async () => {
   assert.deepEqual(model.fingerprint, ['AAAA BBBB', 'CCCC DDDD']);
 });
 
-test('only the admin gets actions, not on itself', async () => {
+test('only the admin removes devices and hands over to full ones', async () => {
   const { buildDevicesModel } = await view();
-  const { alice, input } = await setup();
-  const admin = buildDevicesModel(await input());
+  const admin = buildDevicesModel(inputOf());
   const [self, second, third] = admin.devices;
-  assert.deepEqual(self.actions.revoke, false);
-  assert.equal(second.actions.revoke, true);
-  assert.equal(second.actions.permissions, true);
-  assert.equal(second.actions.transfer, true);
-  assert.equal(third.actions.transfer, false);
+  assert.deepEqual(self.actions, {
+    rename: true,
+    remove: false,
+    transfer: false,
+  });
+  assert.deepEqual(second.actions, {
+    rename: true,
+    remove: true,
+    transfer: true,
+  });
+  assert.deepEqual(third.actions, {
+    rename: true,
+    remove: true,
+    transfer: false,
+  });
   assert.equal(admin.can.unlink, false);
-  const member = await setup('b');
-  const model = buildDevicesModel(await member.input());
+  const model = buildDevicesModel(inputOf('b'));
   assert.equal(model.can.administer, false);
-  assert.ok(model.devices.every((row) => !row.actions.revoke));
+  assert.ok(model.devices.every((row) => !row.actions.remove));
   assert.equal(model.can.unlink, true);
   assert.equal(model.recovery.canSetup, false);
-  assert.ok(alice);
-});
-
-test('a conflict freezes actions and is explained', async () => {
-  const { buildDevicesModel } = await view();
-  const { input } = await setup();
-  const base = await input();
-  const conflict = { kind: 'fork', at: 'x', gen: 0, events: [], tips: [] };
-  const membership = { ...base.membership, conflict, mutable: false };
-  const model = buildDevicesModel({ ...base, membership });
-  assert.equal(model.conflict.kind, 'fork');
-  assert.match(model.conflict.text, /recover/);
-  assert.ok(model.devices.every((row) => !row.actions.revoke));
-  assert.equal(model.can.administer, false);
 });
 
 test('labels replace names and presence is not sync', async () => {
   const { buildDevicesModel } = await view();
-  const { alice, input } = await setup();
-  const id = alice.devices.b.deviceId;
-  const overview = {
-    labels: { [id]: 'Tablet' },
-    reachable: [id],
-    peers: [],
-  };
-  const model = buildDevicesModel(await input({ overview }));
+  const id = idOf('b');
+  const overview = { labels: { [id]: 'Tablet' }, reachable: [id] };
+  const model = buildDevicesModel(inputOf('a', { overview }));
   const row = model.devices.find((it) => it.deviceId === id);
   assert.equal(row.label, 'Tablet');
   assert.equal(row.isRenamed, true);
   assert.equal(row.isLinked, true);
-  assert.equal(row.lastSync, 0);
-  assert.equal(model.sync.text, 'Last round finished without errors');
+  assert.equal(model.sync.text, 'Personal data is up to date');
 });
 
 test('unavailable membership gives an unavailable model', async () => {
@@ -135,109 +129,127 @@ test('unavailable membership gives an unavailable model', async () => {
   );
 });
 
-test('permission and revoke texts state the limits', async () => {
+test('removing says that a device never comes back', async () => {
   const lib = await view();
-  const lines = lib.permissionsImpact(PERMS, 'storage');
-  assert.ok(lines.some((line) => line.includes('cannot be recalled')));
-  assert.equal(lib.permissionsImpact(['relay'], 'storage').length, 1);
-  const revoke = lib.revokeLines('Phone').join(' ');
-  assert.match(revoke, /nothing is wiped remotely/);
-  assert.match(lib.UNLINK_LINES.join(' '), /revoke this device with one click/);
+  const lines = lib.removeLines('Phone');
+  assert.equal(lines[0], 'Remove Phone?');
+  assert.match(lines[1], /can not come back/);
+  assert.match(lines[1], /fewer rights/);
+  assert.match(lines[2], /nothing is wiped/);
+  assert.match(lib.UNLINK_LINES.join(' '), /remove this device with one click/);
 });
 
-test('membership changes become events once', async () => {
+test('a lost change names what the other device did', async () => {
+  const { lostText } = await view();
+  assert.equal(
+    lostText(['Device b was removed']),
+    'Another device of your account changed the devices first: ' +
+      'Device b was removed; yours was not applied.',
+  );
+  assert.equal(
+    lostText([]),
+    'Another device of your account changed the devices first; ' +
+      'yours was not applied.',
+  );
+});
+
+test('account changes become events once', async () => {
   const { advance, loadSeen, saveSeen } = await events();
-  const { alice, snapshot } = await setup();
   const storage = storageOf();
   let seen = loadSeen(storage);
-  const first = advance(seen, await snapshot(), 1);
+  const first = advance(seen, accountOf(), 1);
   assert.deepEqual(first.fresh, []);
   seen = first.seen;
   saveSeen(storage, seen);
-  const again = advance(loadSeen(storage), await snapshot(), 2);
+  const again = advance(loadSeen(storage), accountOf(), 2);
   assert.deepEqual(again.fresh, []);
-  await alice.admit('d', PERMS);
-  const added = advance(seen, await snapshot(), 3);
+  const devices = [...accountOf().devices, deviceOf('d', 'storage', 4)];
+  const added = advance(seen, accountOf({ devices, head: 'f'.repeat(64) }), 3);
   assert.deepEqual(
-    added.fresh.map((event) => event.type),
-    ['admitted'],
+    added.fresh.map(({ type, text }) => [type, text]),
+    [['added', 'Device d was added']],
   );
-  assert.match(added.fresh[0].text, /was added/);
   seen = added.seen;
-  await alice.revoke('b');
-  const revoked = advance(seen, await snapshot(), 4, {});
+  const left = devices.filter((device) => device.deviceId !== idOf('b'));
+  const removed = [idOf('b')];
+  const after = accountOf({ devices: left, removed, head: '1'.repeat(64) });
+  const gone = advance(seen, after, 4, { [idOf('b')]: 'Tablet' });
   assert.deepEqual(
-    revoked.fresh.map((event) => event.type),
-    ['revoked'],
+    gone.fresh.map(({ type, text }) => [type, text]),
+    [['removed', 'Tablet was removed']],
   );
-  assert.equal(revoked.seen.events.length, 2);
+  assert.equal(gone.seen.events.length, 2);
 });
 
-test('permissions, administration and recovery are reported', async () => {
+test('a hand-over and a recovery are told apart', async () => {
   const { diffSnapshots, snapshotOf } = await events();
-  const { alice, snapshot } = await setup();
-  const before = snapshotOf(await snapshot());
-  const after = JSON.parse(JSON.stringify(before));
-  const second = alice.devices.b.deviceId;
-  after.devices[second].perms = 'store-ciphertext';
-  after.devices[second].preset = 'storage';
-  after.admin = second;
-  const found = diffSnapshots(before, after);
+  const before = snapshotOf(accountOf());
+  const handed = snapshotOf(accountOf({ admin: idOf('b') }));
   assert.deepEqual(
-    found.map((event) => event.type),
-    ['permissions', 'admin'],
+    diffSnapshots(before, handed).map((event) => event.type),
+    ['admin'],
   );
-  after.gen = 1;
-  const kinds = diffSnapshots(before, after).map((event) => event.type);
-  assert.deepEqual(kinds, ['recovered', 'permissions']);
-  assert.deepEqual(diffSnapshots(before, { ...after, userId: 'x' }), []);
+  const devices = [deviceOf('b', 'full', 2), deviceOf('n', 'full', 9)];
+  const removed = [idOf('a'), idOf('c')];
+  const recovered = snapshotOf(
+    accountOf({ admin: idOf('n'), devices, removed }),
+  );
+  assert.deepEqual(
+    diffSnapshots(before, recovered).map((event) => event.type),
+    ['recovered', 'removed', 'removed'],
+  );
+  assert.deepEqual(diffSnapshots(before, { ...handed, userId: 'x' }), []);
 });
 
-test('local profiles cannot widen the signed device role', async () => {
+test('a storage device keeps its profile and manages nothing', async () => {
   const { buildDevicesModel } = await view();
-  const { input } = await setup('c');
-  const storage = buildDevicesModel(
-    await input({
-      files: {
-        state: 'no-access',
-        settings: {
-          profile: 'lightweight',
-          mode: 'on-demand',
-          selected: { kinds: [] },
-          publish: { recordings: false },
-          limits: { total: 0 },
-        },
-      },
-    }),
-  );
+  const files = {
+    state: 'no-access',
+    settings: {
+      profile: 'lightweight',
+      mode: 'on-demand',
+      selected: { kinds: [] },
+      publish: { recordings: false },
+      limits: { total: 0 },
+    },
+  };
+  const storage = buildDevicesModel(inputOf('c', { files }));
   assert.equal(storage.profile.current.id, 'storage');
   assert.deepEqual(storage.profile.choices, []);
   assert.equal(storage.can.administer, false);
-  assert.deepEqual(storage.devices[0].perms, ['store-ciphertext']);
 });
 
-test('a revoked device sees that it left the account', async () => {
+test('a removed device sees that it left the account', async () => {
   const { buildDevicesModel } = await view();
-  const { input } = await setup('b');
-  const base = await input();
+  const base = inputOf('b');
   const strangers = base.membership.devices.filter(
-    (device) => device.deviceId !== base.identity.deviceId,
+    (device) => device.deviceId !== idOf('b'),
   );
   const membership = { ...base.membership, devices: strangers };
   const left = buildDevicesModel({ ...base, membership });
   assert.equal(left.status, 'revoked');
-  const sync = { state: 'blocked', code: 'auth/revoked', at: 1 };
-  const blocked = buildDevicesModel({
-    ...base,
-    personal: { state: 'ready', sync },
-  });
-  assert.equal(blocked.status, 'revoked');
+  const upstream = { state: 'closed', code: 'revoked' };
+  assert.equal(buildDevicesModel({ ...base, upstream }).status, 'revoked');
 });
 
-test('a revoked upstream marks the device removed', async () => {
-  const { buildDevicesModel } = await view();
-  const { input } = await setup('b');
-  const upstream = { state: 'closed', code: 'revoked' };
-  const model = buildDevicesModel(await input({ upstream }));
-  assert.equal(model.status, 'revoked');
+test('recovery is suggested to a lone full device until put off', async () => {
+  const lib = await view();
+  const { buildDevicesModel, needsRecovery, reminderOf, putOff } = lib;
+  const alone = accountOf({ devices: [deviceOf('a', 'full', 1)] });
+  const model = buildDevicesModel({ ...inputOf(), membership: alone });
+  const fresh = reminderOf(null);
+  assert.equal(needsRecovery(model, fresh, 0), false);
+  const started = reminderOf({ started: true });
+  assert.equal(needsRecovery(model, started, 0), true);
+  const day = 24 * 60 * 60 * 1000;
+  const later = putOff(started, 0);
+  assert.equal(needsRecovery(model, later, 6 * day), false);
+  assert.equal(needsRecovery(model, later, 7 * day), true);
+  const third = putOff(putOff(later, 7 * day), 14 * day);
+  assert.equal(needsRecovery(model, third, 100 * day), false);
+  const two = buildDevicesModel(inputOf());
+  assert.equal(needsRecovery(two, started, 0), false);
+  const registered = { ...alone, recovery: { registered: true } };
+  const safe = buildDevicesModel({ ...inputOf(), membership: registered });
+  assert.equal(needsRecovery(safe, started, 0), false);
 });

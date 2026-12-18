@@ -57,7 +57,7 @@ const markup = `
     id="message-input"
     rows="1"
     enterkeyhint="send"
-    placeholder="new message to !general"
+    placeholder="new message"
   ></textarea>
   <div id="composer-media" class="composer-media"></div>
   <div class="composer-bar">

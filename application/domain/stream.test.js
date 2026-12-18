@@ -23,14 +23,21 @@
       return { on, emit, close };
     };
 
+    const root = process.cwd();
+    const fixture = 'test/fixtures/multi-device/fake-accounts.js';
+    const path = node.path.join(root, fixture);
+    const { createFakes } = node.module.createRequire(path)(path);
+    const fakes = createFakes(domain);
+
     const person = (clients, peer) => {
+      fakes.admit(peer, peer);
       const client = createClient();
       clients.push(client);
       const auth = domain.auth.stateOf(client);
       domain.auth.attach(client, auth, {
         userId: peer,
         deviceId: peer,
-        perms: ['send-message', 'receive-call'],
+        kind: 'full',
       });
       domain.presence.announce(client, { peer, nick: peer });
       return client;
@@ -50,15 +57,27 @@
       node.assert.strictEqual(error.code, code);
     };
 
+    // A call of an open chat, which every account the node serves writes in
+    const opened = async (room) => {
+      const digest = node.crypto.hash('sha256', room, 'buffer');
+      const scope = `chat:open:${digest.subarray(0, 16).toString('base64url')}`;
+      const founding = { mode: 'open', writers: 'all' };
+      const group = { about: null, roster: 1, founding };
+      const { products } = db.globalstorage;
+      await products.set('chat-group', scope, scope, group, { sync: 'local' });
+      return scope;
+    };
+
     const joined = async (clients, peer) => {
       const client = person(clients, peer);
       const endpoint = `${peer}:1`;
-      const opened = await domain.call.open(client, {
-        chat: `room-${peer}`,
+      const chat = await opened(`room-${peer}`);
+      const started = await domain.call.open(client, {
+        chat,
         endpoint,
         nick: peer,
       });
-      return { client, endpoint, call: opened.state.call };
+      return { client, endpoint, call: started.state.call };
     };
 
     const serve = async (handler) => {
@@ -382,7 +401,7 @@
       }
     });
 
-    await t.test('Requests are limited per endpoint', async () => {
+    await t.test('Requests are limited per account', async () => {
       const clients = [];
       const endpoint = await serve(answer);
       try {
@@ -408,10 +427,10 @@
         node.assert.strictEqual(endpoint.seen.length, 30);
         const other = await offerOf(bob, url);
         node.assert.strictEqual(other.status, 201);
-        const times = domain.stream.windows.get(ada.endpoint);
+        const times = domain.stream.windows.get('st-lee');
         const old = Date.now() - 61000;
         domain.stream.windows.set(
-          ada.endpoint,
+          'st-lee',
           times.map(() => old),
         );
         const again = await offerOf(ada, url);
@@ -453,5 +472,7 @@
         await done(clients);
       }
     });
+
+    fakes.restore();
   },
 });

@@ -199,6 +199,11 @@ const createRow = (cells, tag, align) => {
   const row = createNode('tr');
   const items = cells.map((cell, index) => createCell(tag, cell, align[index]));
   row.append(...items);
+  const missing = align.length - cells.length;
+  if (missing === 0) return row;
+  const rest = createNode(tag);
+  rest.colSpan = missing;
+  row.append(rest);
   return row;
 };
 

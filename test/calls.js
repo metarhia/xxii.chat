@@ -5,8 +5,9 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
+const { CHAT_READY } = require('./fixtures/chat-tab.js');
 
-const { ORIGIN, launch } = harness;
+const { launch } = harness;
 
 test('network settings for ICE servers', { timeout: 120000 }, async (t) => {
   await harness.startCallServer(t);
@@ -14,16 +15,8 @@ test('network settings for ICE servers', { timeout: 120000 }, async (t) => {
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body) => harness.wait(browser, session, body);
 
-  const openApp = async () => {
-    const url = `${ORIGIN}/`;
-    const { sessionId } = await harness.openTab(browser, undefined, url);
-    await harness.untilLoaded(browser, sessionId);
-    const ready = 'return Boolean(app.replica?.get("general"));';
-    await wait(sessionId, ready);
-    return sessionId;
-  };
-
-  const session = await openApp();
+  const session = await harness.openPerson(t, browser);
+  await wait(session, CHAT_READY);
   const rejected = await run(
     session,
     `document.getElementById('settings-btn').click();
@@ -84,8 +77,7 @@ test('network settings for ICE servers', { timeout: 120000 }, async (t) => {
     await delay(50);
   }
   assert.equal(isReloaded, true);
-  const ready = 'return Boolean(app.replica?.get("general"));';
-  await wait(session, ready);
+  await wait(session, CHAT_READY);
   const kept = await run(
     session,
     `const listed = document.getElementById('ice-servers').textContent;

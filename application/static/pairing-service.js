@@ -1,8 +1,8 @@
-import { canonicalText, coded } from './canonical.js';
+import { coded } from './canonical.js';
 import { canonical } from './globalstorage.js';
 import { isRandomId, isDeviceId, fingerprintRows } from './ids.js';
 import { DEFAULT_TTL_MS, createInvitation } from './pairing-invitation.js';
-import { codeTarget, parseCode } from './pairing-invitation.js';
+import { codeTarget } from './pairing-invitation.js';
 import {
   createAdminSession,
   createJoinSession,
@@ -13,10 +13,12 @@ import {
   cancel,
   expire,
   advance,
+  checkAdmission,
 } from './pairing-session.js';
 import { createRequest, openRequest } from './pairing-forward.js';
 import { readNotes } from './mesh-notes.js';
 import { POLICIES, isTerminal } from './pairing.js';
+import { deviceOf as entryOf } from './account-list.js';
 import { isStale } from './pairing-journal.js';
 import {
   isDone,
@@ -29,13 +31,19 @@ import {
 import { queueLock } from './queue-lock.js';
 
 const METHODS = ['qr', 'link', 'code'];
-const ASK_MS = 20000;
 const TICK_MS = 1000;
 const NOTES_MS = 30000;
 const RETRY_GAP_MS = 1000;
 const RETRY_KEEP = 64;
 const MESH = 'mesh';
 const SERVER = 'server';
+const REFUSED = [
+  'pairing/user',
+  'pairing/terms',
+  'pairing/descriptor',
+  'pairing/event',
+  'pairing/head',
+];
 
 const createPairingService = (options) => {
   const { identity, relay, journal, origin } = options;
@@ -43,7 +51,7 @@ const createPairingService = (options) => {
   const { onEnrolled = async () => {}, send: meshSend = null } = options;
   const { onAdmitted = async () => {} } = options;
   const { merge = null } = options;
-  const { ttl = DEFAULT_TTL_MS, askMs = ASK_MS } = options;
+  const { ttl = DEFAULT_TTL_MS, writer = null, readList = null } = options;
   let flow = null;
   let incoming = null;
   let reported = { at: 0, devices: [], notes: [], noted: 0 };
@@ -82,26 +90,20 @@ const createPairingService = (options) => {
     lapse = null;
   };
 
-  const markerOf = (target, extra) => ({
+  const joinRecord = (target, state, extra) => ({
     t: 'join',
     id: target.id,
-    state: 'pending',
+    state,
     user: target.session.user,
+    admin: target.session.offer.device.deviceId,
+    kind: target.session.terms.kind,
+    from: target.from,
     origin: target.origin,
     policy: target.session.policy,
-    method: target.method,
     exp: target.exp,
     at: now(),
     ...extra,
   });
-
-  const mark = async (target) => {
-    const known = target.session.user !== '';
-    if (target.role !== 'join' || target.marked || !known) return;
-    target.marked = true;
-    const from = target.from;
-    await journal.put(markerOf(target, { from }));
-  };
 
   const expireFlow = (target, t) => {
     if (target.role === 'relay') {
@@ -116,12 +118,23 @@ const createPairingService = (options) => {
     return true;
   };
 
+  const isWaiting = (target) =>
+    target.role === 'join' && target.session.status === 'confirmed';
+
   const tick = async (t = now()) => {
     if (isDone(flow)) {
       stopTimer();
       return;
     }
-    const isExpired = expireFlow(flow, t);
+    const target = flow;
+    const isLate = isWaiting(target) && t >= target.exp;
+    if (isLate && target.settling) return;
+    if (isLate) {
+      target.settling = true;
+      const isSettled = await target.queue(() => settle(target));
+      if (isSettled || flow !== target) return;
+    }
+    const isExpired = expireFlow(target, t);
     if (!isExpired) return;
     await relay.cancel({ id: flow.id }).catch(() => {});
     publish();
@@ -133,7 +146,10 @@ const createPairingService = (options) => {
     timer.unref?.();
   };
 
-  const members = () => identity.useMembership((store) => store);
+  const accountState = () => identity.useAccount((store) => store.state());
+
+  const presentOf = (state) =>
+    state.devices.filter((device) => device.removed === 0);
 
   const deviceOf = async () => {
     const published = await identity.api.identity();
@@ -182,84 +198,26 @@ const createPairingService = (options) => {
     publish();
   };
 
-  const persistAdmission = async (target, result, store) => {
-    const { admission, completion } = result;
-    const base = {
-      t: 'admin',
-      id: target.id,
-      user: completion.user,
-      deviceId: completion.deviceId,
-      exp: target.exp,
-      at: now(),
-      completion,
-    };
-    await journal.put({ ...base, state: 'prepared' });
-    const submitted = store.submit(admission.text, { local: true });
-    const added = await submitted.catch(async (error) => {
-      await journal.drop('admin', target.id);
-      throw error;
-    });
-    const isKept = ['accepted', 'duplicate'].includes(added.status);
-    if (!isKept) {
-      await journal.drop('admin', target.id);
-      throw coded('pairing/stale-head');
-    }
-    await journal.put({ ...base, state: 'committed' });
+  const addOn = async (args) => {
+    if (writer === null) throw coded('pairing/writer');
+    const { eventId } = await writer.add(args);
+    const { head, seq } = await accountState();
+    return { eventId, head, seq };
   };
 
-  const askVia = (target) => (text) =>
-    new Promise((resolve, reject) => {
-      const pending = {};
-      const clear = () => clearTimeout(pending.id);
-      pending.id = setTimeout(() => {
-        target.waiter = null;
-        reject(coded('pairing/timeout'));
-      }, askMs);
-      target.waiter = {
-        resolve: (reply) => {
-          clear();
-          resolve(reply);
-        },
-      };
-      sendOn(target, [text]).catch((error) => {
-        clear();
-        target.waiter = null;
-        reject(error);
-      });
-    });
-
   const commitAdmission = async (target) => {
-    const store = await members();
-    const published = await identity.api.identity();
-    const current = async () => {
-      const status = await store.status();
-      const events = await store.historyTo(status.head);
-      return { state: status.state, genesis: published.genesis, events };
-    };
     const t = now();
-    const ask = askVia(target);
-    const result = await admit(target.session, {
-      current,
-      ask,
-      time: t,
-      now: t,
-    });
+    const result = await admit(target.session, { add: addOn, now: t });
     target.session = result.session;
     if (result.error) {
       await sendOn(target, result.out).catch(() => {});
       publish();
       return;
     }
-    try {
-      await persistAdmission(target, result, store);
-    } catch (error) {
-      await failFlow(target, error);
-      return;
-    }
     if (target.transport.kind === SERVER) {
       await relay.confirm({ id: target.id }).catch(() => {});
     }
-    const admitted = { deviceId: result.completion.deviceId };
+    const admitted = { deviceId: result.admitted.deviceId };
     await (async () => onAdmitted(admitted))().catch(() => {});
     target.session = advance(target.session, 'synchronizing');
     target.session = advance(target.session, 'ready');
@@ -278,12 +236,6 @@ const createPairingService = (options) => {
       await commitAdmission(target);
     } else if (target.role === 'join' && session.status === 'admitted') {
       await finishEnrollment(target);
-    } else if (target.role === 'join') {
-      await mark(target);
-    }
-    if (target.resuming && target.session.status === 'admitted') {
-      target.session = advance(target.session, 'synchronizing');
-      target.session = advance(target.session, 'ready');
     }
     if (isTerminal(target.session.status)) {
       await closeRemote(target);
@@ -304,7 +256,7 @@ const createPairingService = (options) => {
     if (selectCode(target)) {
       const before = target.session;
       const dev = await deviceOf();
-      const { state } = await (await members()).status();
+      const state = await accountState();
       const session = await createAdminSession({
         ...dev,
         invite: target.invite,
@@ -320,23 +272,26 @@ const createPairingService = (options) => {
     await afterStep(target);
   };
 
-  const proofOwn = (admitted, descriptor) => {
-    const body = { ...descriptor };
-    delete body.sig;
-    const entry = admitted.state.devices.get(descriptor.deviceId);
-    if (entry === undefined) throw coded('enroll/not-member');
-    if (canonicalText(entry.descriptor) !== canonicalText(body)) {
-      throw coded('enroll/descriptor');
-    }
-  };
-
   const keepOrDrop = async (id, error) => {
     const code = error?.code ?? '';
-    if (code.startsWith('enroll/')) await journal.drop('join', id);
+    const isFinal = code.startsWith('enroll/') || REFUSED.includes(code);
+    if (isFinal) await journal.drop('join', id);
+  };
+
+  const resultOf = (record) => {
+    if (record.state !== 'received') return {};
+    const { eventId, head, seq } = record;
+    return { eventId, head, seq };
   };
 
   const completeEnrollment = async (record) => {
-    const { genesis, events, policy, id } = record;
+    const { user, kind, admin, policy, id } = record;
+    if (readList === null) throw coded('pairing/reader');
+    const { descriptor } = await deviceOf();
+    const { texts, periods } = await readList(user);
+    const result = resultOf(record);
+    const expect = { user, descriptor, kind, admin, result };
+    await checkAdmission({ texts, periods, ...expect });
     if (policy === 'merge') {
       if (!merge) throw coded('pairing/merge-unavailable');
       const own = await identity.api.identity();
@@ -349,8 +304,9 @@ const createPairingService = (options) => {
     }
     try {
       await identity.enroll({
-        genesis,
-        events,
+        genesis: texts[0],
+        events: texts.slice(1),
+        periods: periods.slice(1),
         policy,
         id,
         expected: record.from,
@@ -367,26 +323,23 @@ const createPairingService = (options) => {
         throw error;
       }
     }
-    const done = { ...record, state: 'done', genesis: '', events: [] };
-    await journal.put({ ...done, at: now() });
+    await journal.put({ ...record, state: 'done', at: now() });
+  };
+
+  const enrolledFlow = async (target) => {
+    target.session = advance(target.session, 'synchronizing');
+    target.session = advance(target.session, 'ready');
+    target.enrolled = { userId: target.session.user };
+    publish();
+    await onEnrolled(target.enrolled);
   };
 
   async function finishEnrollment(target) {
     const { admitted } = target.session;
-    const { descriptor } = await deviceOf();
     try {
-      proofOwn(admitted, descriptor);
-      const marker = await journal.get('join', target.id);
-      const { genesis, events } = admitted;
-      const base = marker ?? markerOf(target, { from: target.from });
-      const record = {
-        ...base,
-        user: admitted.userId,
-        state: 'received',
-        genesis,
-        events,
-        at: now(),
-      };
+      const approved = await journal.get('join', target.id);
+      const base = approved ?? joinRecord(target, 'approved');
+      const record = { ...base, ...admitted, state: 'received', at: now() };
       await journal.put(record);
       await completeEnrollment(record);
     } catch (error) {
@@ -394,12 +347,22 @@ const createPairingService = (options) => {
       await failFlow(target, error);
       return;
     }
-    target.session = advance(target.session, 'synchronizing');
-    target.session = advance(target.session, 'ready');
-    target.enrolled = { userId: admitted.userId };
-    target.marked = false;
-    publish();
-    await onEnrolled(target.enrolled);
+    await enrolledFlow(target);
+  }
+
+  async function settle(target) {
+    if (flow !== target || !isWaiting(target)) return false;
+    try {
+      const record = await journal.get('join', target.id);
+      if (record === null) return false;
+      await completeEnrollment(record);
+    } catch (error) {
+      await keepOrDrop(target.id, error).catch(() => {});
+      return false;
+    }
+    target.session = advance(target.session, 'admitted');
+    await enrolledFlow(target);
+    return true;
   }
 
   const idle = () => {
@@ -415,7 +378,6 @@ const createPairingService = (options) => {
     exp: invite.exp,
     transport,
     queue: queueLock(),
-    waiter: null,
     sent: 0,
     notice: '',
     enrolled: null,
@@ -469,14 +431,13 @@ const createPairingService = (options) => {
     if (!isReachable || meshSend === null) {
       throw coded('pairing/admin-unreachable');
     }
-    const entry = state.devices.get(adminId);
     const created = await reserve(invite, withCode, now());
     const transport = { kind: SERVER };
     const target = baseFlow('relay', invite, transport, {
       invite,
       status: 'created',
       error: '',
-      admin: entry.descriptor,
+      admin: entryOf(state, adminId),
       adminLeg: { kind: MESH, device: adminId },
       first: false,
       via: dev.published.deviceId,
@@ -493,8 +454,7 @@ const createPairingService = (options) => {
       args.withCode === true && method === 'link' && kind === SERVER;
     if (!METHODS.includes(method)) throw coded('pairing/method');
     const dev = await deviceOf();
-    const store = await members();
-    const { state } = await store.status();
+    const state = await accountState();
     const isAdmin = state.admin === dev.published.deviceId;
     const isMesh = kind === MESH;
     const isListed = peerList(now()).some((peer) => peer.deviceId === device);
@@ -529,9 +489,8 @@ const createPairingService = (options) => {
   };
 
   const singleOwner = async () => {
-    const store = await members();
-    const { state } = await store.status();
-    if (state.devices.size > 1) throw coded('pairing/multi-device');
+    const state = await accountState();
+    if (presentOf(state).length > 1) throw coded('pairing/multi-device');
   };
 
   const policyOf = (args) => {
@@ -577,7 +536,6 @@ const createPairingService = (options) => {
       session: made.session,
       from: dev.published.userId,
       mergeReview,
-      marked: false,
     });
     flow = next;
     startTimer();
@@ -642,15 +600,10 @@ const createPairingService = (options) => {
   };
 
   const stageMerge = async (target, session, addresses) => {
-    const { id, from, mergeReview: review } = target;
+    const { id, mergeReview: review } = target;
     const { user: to, terms } = session;
-    if (target.resuming) {
-      const { deviceId } = (await deviceOf()).published;
-      await merge.verify({ id, from, to, deviceId });
-      return true;
-    }
     try {
-      await merge.stage({ id, to, review, perms: terms.perms, addresses });
+      await merge.stage({ id, to, review, kind: terms.kind, addresses });
       return true;
     } catch (error) {
       if (error?.code !== 'pairing/merge-changed') throw error;
@@ -695,6 +648,10 @@ const createPairingService = (options) => {
         if (target.notice === 'pairing/merge-updated') target.notice = '';
       }
       target.session = result.session;
+      const isApproved = session.approved === rev && result.out.length > 0;
+      if (target.role === 'join' && isApproved) {
+        await journal.put(joinRecord(target, 'approved'));
+      }
       await sendOn(target, result.out).catch(() => {});
       await afterStep(target);
     });
@@ -703,7 +660,7 @@ const createPairingService = (options) => {
 
   const termsFlow = async (args = {}) => {
     const target = requireFlow('admin');
-    const choice = { perms: args.perms, history: args.history };
+    const choice = { kind: args.kind };
     await target.queue(async () => {
       const result = await setTerms(target.session, choice, now());
       target.session = result.session;
@@ -737,99 +694,6 @@ const createPairingService = (options) => {
     if (!isDone(flow)) throw coded('pairing/busy');
     flow = null;
     stopTimer();
-    publish();
-    return view();
-  };
-
-  const resume = async (args = {}) => {
-    const { id } = args;
-    if (!isRandomId(id)) throw coded('pairing/id');
-    idle();
-    const record = await journal.get('admin', id);
-    if (record === null || record.state !== 'committed') {
-      throw coded('pairing/unknown');
-    }
-    const dev = await deviceOf();
-    const t = now();
-    const { completion } = record;
-    const created = createInvitation({
-      method: 'code',
-      user: completion.user,
-      admin: dev.published.deviceId,
-      head: completion.head,
-      origin,
-      ttl,
-      now: t,
-      id,
-    });
-    const { descriptor, signPrivate, encKeys } = dev;
-    const input = { invite: created, descriptor, signPrivate, encKeys };
-    const session = await createAdminSession({ ...input, completion, now: t });
-    const server = await relay.create({
-      id,
-      method: 'code',
-      ttl: created.exp - t,
-    });
-    const transport = { kind: SERVER };
-    const target = baseFlow('admin', created, transport, { session });
-    target.material = materialOf(created, server.code);
-    target.resuming = true;
-    return begin(target);
-  };
-
-  const resumeJoin = async (args = {}) => {
-    const { id } = args;
-    if (!isRandomId(id)) throw coded('pairing/id');
-    idle();
-    const marker = await journal.get('join', id);
-    if (marker === null || marker.state !== 'pending') {
-      throw coded('pairing/unknown');
-    }
-    const dev = await deviceOf();
-    if (marker.policy === 'merge') {
-      if (!merge) throw coded('pairing/merge-unavailable');
-      await merge.verify({
-        id,
-        from: marker.from,
-        to: marker.user,
-        deviceId: dev.published.deviceId,
-      });
-    }
-    const code = parseCode(String(args.code ?? ''));
-    const joined = await relay.join({ code });
-    if (joined.id !== id) throw coded('pairing/id');
-    const target = codeTarget({ origin: marker.origin });
-    const input = {
-      target,
-      descriptor: dev.descriptor,
-      signPrivate: dev.signPrivate,
-      encKeys: dev.encKeys,
-      policy: marker.policy,
-      resume: { user: marker.user },
-      id,
-      now: now(),
-    };
-    const made = await createJoinSession(input);
-    const fields = {
-      id,
-      method: 'code',
-      origin: marker.origin,
-      exp: made.session.exp,
-    };
-    const next = baseFlow(
-      'join',
-      fields,
-      { kind: SERVER },
-      {
-        session: made.session,
-        from: marker.from,
-        marked: true,
-        resuming: true,
-      },
-    );
-    flow = next;
-    startTimer();
-    await sendOn(next, made.out);
     publish();
     return view();
   };
@@ -884,11 +748,6 @@ const createPairingService = (options) => {
     const { transport } = target;
     if (via.kind !== transport.kind) return;
     if (via.kind === MESH && via.device !== transport.device) return;
-    if (target.waiter !== null) {
-      const { waiter } = target;
-      target.waiter = null;
-      return void waiter.resolve(text);
-    }
     target
       .queue(() => step(target, text))
       .catch((error) => failFlow(target, error));
@@ -902,20 +761,24 @@ const createPairingService = (options) => {
       publish();
       return;
     }
-    const isAdmitted = ['admitted', 'synchronizing', 'ready'].includes(
-      target.session.status,
-    );
-    if (isAdmitted) return;
-    const next = cancel(target.session, 'error');
-    target.session = next.session;
-    publish();
+    await target.queue(async () => {
+      const { status } = target.session;
+      const isAdmitted = ['admitted', 'synchronizing', 'ready'].includes(
+        status,
+      );
+      if (isAdmitted) return;
+      const isSettled = await settle(target);
+      if (isSettled) return;
+      const next = cancel(target.session, 'error');
+      target.session = next.session;
+      publish();
+    });
   };
 
   const openForwarded = async (from, id, text) => {
     idle();
     const dev = await deviceOf();
-    const store = await members();
-    const { state } = await store.status();
+    const state = await accountState();
     const opened = await openRequest({
       text,
       state,
@@ -1034,23 +897,10 @@ const createPairingService = (options) => {
     return { sent: true };
   };
 
-  const finalizeAdmin = async (store, record) => {
-    const text = canonicalText(record.completion.events.at(-1));
-    try {
-      const added = await store.submit(text, { local: true });
-      const isKept = ['accepted', 'duplicate'].includes(added.status);
-      if (!isKept) throw coded('pairing/stale-head');
-      await journal.put({ ...record, state: 'committed' });
-    } catch {
-      await journal.drop('admin', record.id);
-    }
-  };
-
   const recover = async () => {
     await identity.start();
     const published = await identity.api.identity();
     if (published === null) return;
-    const store = await members().catch(() => null);
     const t = now();
     for (const entry of await journal.entries()) {
       const record = await journal.get(entry.kind, entry.id);
@@ -1058,9 +908,7 @@ const createPairingService = (options) => {
         await journal.drop(entry.kind, entry.id);
         continue;
       }
-      if (record.t === 'admin' && record.state === 'prepared' && store) {
-        await finalizeAdmin(store, record);
-      } else if (record.t === 'join' && record.state === 'received') {
+      if (record.state !== 'done') {
         try {
           await completeEnrollment(record);
           if (published.userId !== record.user) {
@@ -1071,6 +919,11 @@ const createPairingService = (options) => {
         }
       }
     }
+    const entries = await journal.entries();
+    const joins = entries.filter(({ kind }) => kind === 'join');
+    const kept = new Set(joins.map(({ id }) => id));
+    if (flow !== null) kept.add(flow.id);
+    await merge?.sweep(kept);
   };
 
   const api = {
@@ -1086,8 +939,6 @@ const createPairingService = (options) => {
     terms: termsFlow,
     cancel: cancelFlow,
     dismiss,
-    resume,
-    resumeJoin,
     peers,
     retryLink,
     inbound,

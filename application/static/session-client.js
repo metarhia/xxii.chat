@@ -134,10 +134,8 @@ class SessionClient extends EventTarget {
     this.dispatchEvent(new CustomEvent('error', { detail: error }));
   }
 
-  async status() {
-    const status = await this.#call('status');
-    this.#policy = { ...status.policy };
-    return status;
+  status() {
+    return this.#call('status');
   }
 
   async #opening(retried = false) {
@@ -153,6 +151,7 @@ class SessionClient extends EventTarget {
 
   async open() {
     const status = await this.#opening();
+    if (status.policy) this.setPolicy(status.policy);
     if (status.state === 'unprotected') {
       this.#state = 'unprotected';
       return true;
@@ -377,4 +376,4 @@ class SessionClient extends EventTarget {
 
 const createSessionClient = (options) => new SessionClient(options);
 
-export { createSessionClient, SessionClient, isLocking };
+export { createSessionClient, isLocking };

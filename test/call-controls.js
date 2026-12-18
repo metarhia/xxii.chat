@@ -95,6 +95,7 @@ test(
   'call control bar: toolbar, menus, share, react, leave',
   { timeout: 240000 },
   async (t) => {
+    const general = JSON.stringify(await harness.general());
     await startCallServer(t);
     const browser = await launch(t, CALL_FLAGS);
     const run = (session, body) => harness.run(browser, session, body);
@@ -102,15 +103,15 @@ test(
     const right = await openPerson(t, browser, 'kim');
     const host = await run(
       left,
-      `app.selectChat('general');
-      await app.startCall('general');
+      `app.selectChat(${general});
+      await app.startCall(${general});
       return { endpoint: app.callSession.endpoint, token: app.callToken };`,
     );
     await run(left, JOIN);
     await run(
       right,
-      `app.selectChat('general');
-      await app.startCall('general', { token: ${JSON.stringify(host.token)} });
+      `app.selectChat(${general});
+      await app.startCall(${general}, { token: ${JSON.stringify(host.token)} });
       return true;`,
     );
     await run(right, JOIN);

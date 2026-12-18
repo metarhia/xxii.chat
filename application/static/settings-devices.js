@@ -1,8 +1,7 @@
 import { element as create, emit, dateOf } from './view.js';
-import { CHANGEABLE, HELD_NOTE } from './devices-view.js';
-import { presetLabel } from './devices-view.js';
 import { protectionBoard } from './protection-board.js';
 import { describeRetry } from './transport-protection.js';
+import { kindLabel } from './devices-view.js';
 
 const FILE_TYPES = [
   ['file', 'Files'],
@@ -16,8 +15,19 @@ const MIB = 1024 * 1024;
 const SAVE_NOTE =
   'Save this secret offline. Anyone with it can take over your account.';
 
-const REVOKED_TEXT =
-  'This device keeps its downloaded data and has lost access to new data.';
+const REMOVED_TEXT =
+  'It keeps what it downloaded and gets nothing new. It can not come back ' +
+  'to this account: start over to use it again.';
+
+const KEEP_NOTE =
+  'A device that stays keeps its access and gives this device the keys ' +
+  'of the earlier history. Never keep a lost or stolen device.';
+
+const STALE_NOTE =
+  'The server could not be asked, so this list comes from the backup: ' +
+  'devices added after it are not shown.';
+
+const ADMIN_NOTE = 'Managing now; if it stays, it becomes an ordinary device.';
 
 const markup = `
   <div class="linked-devices-heading">
@@ -76,7 +86,6 @@ const stamp = (time, none) => (time > 0 ? dateOf(time) : none);
 
 const deviceStatus = (device) => {
   if (device.isLinked) return 'Connected';
-  if (device.lastSync > 0) return `Last sync ${dateOf(device.lastSync)}`;
   return 'No recent sync';
 };
 
@@ -106,22 +115,48 @@ const switchOf = (id, name, checked) => {
   return input;
 };
 
-const revokedBox = () => {
+const shortId = (deviceId) => `${deviceId.slice(0, 8)}…`;
+
+const isUnnamed = (device) => device.name === 'This device';
+
+const backupLabel = (device) =>
+  isUnnamed(device) ? `Device ${shortId(device.deviceId)}` : device.name;
+
+const keepItem = (device) => {
+  const item = create('label', 'devices-keep-item');
+  const check = create('input');
+  check.type = 'checkbox';
+  check.value = device.deviceId;
+  const text = create('span', 'row-text');
+  const kind = kindLabel(device.kind);
+  const id = shortId(device.deviceId);
+  const about = isUnnamed(device) ? kind : `${kind} · ${id}`;
+  text.append(
+    create('span', 'row-label', backupLabel(device)),
+    create('span', 'row-note', about),
+  );
+  if (device.isAdmin) text.append(create('span', 'row-note', ADMIN_NOTE));
+  item.append(check, text);
+  return item;
+};
+
+const restoreLabel = (devices, kept) => {
+  if (devices === null) return 'Recover';
+  const removed = devices.length - kept;
+  if (removed === 0) return 'Recover, all devices stay';
+  if (removed === 1) return 'Recover and remove 1 device';
+  return `Recover and remove ${removed} devices`;
+};
+
+const removedBox = () => {
   const box = create('div', 'danger-zone devices-revoked');
   box.dataset.part = 'revoked';
   box.setAttribute('role', 'alert');
   box.append(
-    create('strong', '', 'This device is no longer a member'),
-    create('p', '', REVOKED_TEXT),
+    create('strong', '', 'This device was removed from the account'),
+    create('p', '', REMOVED_TEXT),
     button('Start over with a new identity', 'unlink'),
   );
-  return box;
-};
-
-const conflictBox = ({ title, text }) => {
-  const box = create('div', 'danger-zone devices-conflict');
-  box.setAttribute('role', 'alert');
-  box.append(create('strong', '', title), create('p', '', text));
   return box;
 };
 
@@ -137,7 +172,7 @@ const accountGroup = (model) => {
     const text = model.head.join('').replaceAll(' ', '');
     rows.push(
       row(
-        'Membership fingerprint',
+        'Device list fingerprint',
         [model.head.join(' ')],
         [button('Copy', 'copy', { text })],
       ),
@@ -167,7 +202,7 @@ const leavesGroup = (model) => {
       `${item.label || item.deviceId.slice(0, 8)} asked to leave`,
       [`Signed request, ${stamp(item.time, 'time unknown')}`],
       [
-        button('Revoke', 'revoke', { device: item.deviceId }),
+        button('Remove', 'remove', { device: item.deviceId }),
         button('Dismiss', 'leave-dismiss', { device: item.deviceId }),
       ],
     ),
@@ -209,7 +244,6 @@ const radioGroup = (items, value, { name, act, prefix, label, disabled }) => {
 class SettingsDevices extends globalThis.HTMLElement {
   #model = null;
   #events = [];
-  #drafts = [];
   #flow = null;
   #editing = '';
   #notice = null;
@@ -217,7 +251,7 @@ class SettingsDevices extends globalThis.HTMLElement {
   #content = null;
   #pairActions = null;
   #restore = null;
-  #heldDetail = null;
+  #showBackup = null;
   #secretShown = false;
 
   connectedCallback() {
@@ -260,32 +294,22 @@ class SettingsDevices extends globalThis.HTMLElement {
     }
   };
 
-  update(model, events, drafts, flow) {
-    if (this.#model?.userId !== model?.userId) {
-      this.#heldDetail = null;
-      this.#restore.reset();
-    }
+  update(model, events, flow) {
+    if (this.#model?.userId !== model?.userId) this.#restore.reset();
     this.#model = model;
     this.#events = events;
-    this.#drafts = drafts;
     if (this.#flow?.package !== flow?.package) this.#secretShown = false;
     this.#flow = flow;
-    this.paint();
-  }
-
-  set drafts(value) {
-    this.#drafts = value;
-    this.paint();
-  }
-
-  set heldDetail(value) {
-    this.#heldDetail = value;
     this.paint();
   }
 
   set notice(value) {
     this.#notice = value;
     this.paint();
+  }
+
+  set backup(value) {
+    this.#showBackup?.(value);
   }
 
   paint() {
@@ -302,7 +326,7 @@ class SettingsDevices extends globalThis.HTMLElement {
     const nodes = [];
     if (this.#notice) nodes.push(this.#noticeBox());
     if (model?.status === 'revoked') {
-      nodes.push(revokedBox());
+      nodes.push(removedBox());
     } else if (model === null || model.status !== 'ready') {
       const code = model?.status ?? 'off';
       nodes.push(create('p', 'muted', unavailable[code] ?? unavailable.off));
@@ -319,47 +343,23 @@ class SettingsDevices extends globalThis.HTMLElement {
   }
 
   #noticeBox() {
-    const { text, kind } = this.#notice;
+    const { text, kind, retry } = this.#notice;
     const box = create('p', `devices-notice ${kind}`, text);
     box.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+    if (retry) box.append(' ', button('Try again', 'retry'));
     return box;
   }
 
   #sections(model) {
     const list = [];
-    if (model.conflict) list.push(conflictBox(model.conflict));
     list.push(this.#devices(model));
-    if (this.#drafts.length > 0) list.push(this.#conflicts(model));
     list.push(this.#recovery(model));
     list.push(this.#sync(model), accountGroup(model));
     if (this.#events.length > 0) list.push(this.#changes());
     if (model.leaves.length > 0) list.push(leavesGroup(model));
-    if (model.quarantine.items.length > 0) list.push(this.#held(model));
     if (model.can.unlink) list.push(unlinkGroup());
     if (model.unlinkNote !== '') list.push(unlinkNoteGroup(model));
     return list;
-  }
-
-  #conflicts(model) {
-    const names = new Map(model.devices.map((it) => [it.deviceId, it.label]));
-    const rows = [];
-    for (const { chat, versions } of this.#drafts) {
-      const notes = ['Two devices changed this draft. Pick the one to keep.'];
-      const items = versions.map((version, index) => {
-        const who = names.get(version.device) ?? 'Another device';
-        const when = stamp(version.at, '');
-        const preview = version.text.slice(0, 120);
-        const text = create('span', 'row-note', `${who} ${when}: ${preview}`);
-        const use = button('Use this', 'draft-use', { chat, index });
-        return [text, use];
-      });
-      const merge = button('Keep both', 'draft-merge', { chat });
-      const controls = [...items.flat(), merge];
-      rows.push(row(`Draft in ${chat}`, notes, controls));
-    }
-    const box = group('DRAFT CONFLICTS', ...rows);
-    box.dataset.part = 'draft-conflicts';
-    return box;
   }
 
   #changes() {
@@ -385,7 +385,7 @@ class SettingsDevices extends globalThis.HTMLElement {
   }
 
   #device(device, model) {
-    const role = device.isAdmin ? 'Manager' : device.presetLabel;
+    const role = device.isAdmin ? 'Manager' : device.kindLabel;
     const notes = [`${role} · ${deviceStatus(device)}`];
     notes.push(...linkNotes(device));
     if (device.isLeaving) notes.push('Asked to leave');
@@ -404,47 +404,16 @@ class SettingsDevices extends globalThis.HTMLElement {
     }
     const extra = { device: id, key: `rename-${id}` };
     if (device.actions.rename) list.push(button('Rename', 'rename', extra));
-    if (device.actions.permissions) list.push(this.#roles(device));
     if (device.actions.transfer) {
       list.push(button('Make manager', 'transfer', { device: id }));
     }
-    if (device.actions.revoke) {
-      list.push(button('Revoke', 'revoke', { device: id }));
+    if (device.actions.remove) {
+      list.push(button('Remove', 'remove', { device: id }));
     }
     if (model.transfer?.outgoing?.to === id) {
       list.push(button('Cancel hand-over', 'transfer-cancel'));
     }
     return list;
-  }
-
-  #roles(device) {
-    const key = `role-${device.deviceId}`;
-    const previous = this.querySelector(`select[data-key="${key}"]`);
-    const select = create('select');
-    select.dataset.device = device.deviceId;
-    select.dataset.key = key;
-    select.setAttribute('aria-label', `Role of ${device.label}`);
-    const known = CHANGEABLE.includes(device.preset);
-    if (!known) {
-      const custom = create('option', '', presetLabel(device.preset));
-      custom.value = '';
-      custom.defaultSelected = true;
-      select.append(custom);
-    }
-    for (const name of CHANGEABLE) {
-      const option = create('option', '', presetLabel(name));
-      option.value = name;
-      option.defaultSelected = name === device.preset;
-      select.append(option);
-    }
-    const priorRole = previous?.querySelector('option[selected]')?.value;
-    if (previous && priorRole === select.value) select.value = previous.value;
-    const apply = button('Change role', 'permissions', {
-      device: device.deviceId,
-    });
-    const box = create('span', 'row-field');
-    box.append(select, apply);
-    return box;
   }
 
   #renameFields(device) {
@@ -472,11 +441,7 @@ class SettingsDevices extends globalThis.HTMLElement {
   #focusedOnce = '';
 
   #sync(model) {
-    const { text, at } = model.sync;
-    const time =
-      at > 0 ? create('time', 'row-value sync-date', dateOf(at)) : null;
-    if (time) time.dateTime = new Date(at).toISOString();
-    const rows = [row('Synchronization', [text], time ? [time] : [])];
+    const rows = [row('Synchronization', [model.sync.text], [])];
     const { current, choices } = model.profile;
     if (current !== null) {
       const title = choices.length > 0 ? 'Device profile' : current.label;
@@ -572,40 +537,97 @@ class SettingsDevices extends globalThis.HTMLElement {
     form.innerHTML = `
       <h4>Recover account</h4>
       <div class="devices-restore-controls">
-        <button class="link-btn" type="button" data-p="choose-backup"
-          aria-label="Choose membership backup">Choose file</button>
-        <input type="file" name="bundle" data-key="recovery-file"
-          accept=".json,application/json" hidden />
         <input type="password" name="credential" data-key="recovery-secret"
           aria-label="Recovery secret" placeholder="Recovery secret"
           autocomplete="off" required />
-        <button class="link-btn" type="submit" disabled>Review recovery</button>
+        <input type="text" name="account" data-key="recovery-account"
+          aria-label="Account ID" placeholder="Account ID"
+          autocomplete="off" spellcheck="false" />
+        <button class="link-btn" type="button" data-p="choose-backup"
+          aria-label="Choose account backup">or a backup file</button>
+        <input type="file" name="bundle" data-key="recovery-file"
+          accept=".json,application/json" hidden />
+        <button class="link-btn" type="button" data-p="review" disabled>
+          Show devices
+        </button>
       </div>
       <p class="row-note" data-p="backup-name" role="status" hidden></p>
+      <fieldset class="devices-keep" hidden>
+        <legend>Devices that stay</legend>
+        <p class="row-note" data-p="keep-note"></p>
+        <p class="row-note" data-p="stale-note" hidden></p>
+        <div class="devices-keep-list" data-p="keep-list"></div>
+      </fieldset>
+      <button class="link-btn devices-restore-submit" type="submit" disabled>
+        Recover
+      </button>
     `;
     const file = form.elements.namedItem('bundle');
     const secret = form.elements.namedItem('credential');
+    const account = form.elements.namedItem('account');
     const choose = form.querySelector('[data-p="choose-backup"]');
+    const review = form.querySelector('[data-p="review"]');
     const name = form.querySelector('[data-p="backup-name"]');
-    const review = form.querySelector('button[type="submit"]');
+    const keep = form.querySelector('.devices-keep');
+    const stale = form.querySelector('[data-p="stale-note"]');
+    const list = form.querySelector('[data-p="keep-list"]');
+    const submit = form.querySelector('button[type="submit"]');
+    form.querySelector('[data-p="keep-note"]').textContent = KEEP_NOTE;
+    stale.textContent = STALE_NOTE;
+    let asked = null;
+    let found = null;
+    const keptIds = () =>
+      Array.from(list.querySelectorAll('input:checked'), (item) => item.value);
+    const request = () => ({
+      bundle: file.files[0] ?? null,
+      userId: account.value.trim(),
+      credential: secret.value.trim(),
+    });
     const paint = () => {
-      const bundle = file.files[0];
+      const { bundle, userId, credential } = request();
       name.textContent = bundle?.name ?? '';
       name.hidden = !bundle;
-      review.disabled = !bundle || !secret.value.trim();
+      review.disabled = !credential || (!bundle && !userId);
+      keep.hidden = found === null;
+      stale.hidden = found?.fresh !== false;
+      const devices = found?.devices ?? null;
+      submit.textContent = restoreLabel(devices, keptIds().length);
+      submit.disabled = found === null || !credential;
+    };
+    const clear = () => {
+      asked = null;
+      found = null;
+      list.replaceChildren();
+      paint();
+    };
+    this.#showBackup = (backup) => {
+      if (backup.request !== asked) return;
+      found = backup;
+      list.replaceChildren(...found.devices.map(keepItem));
+      paint();
     };
     choose.addEventListener('click', () => file.click());
-    file.addEventListener('change', paint);
-    secret.addEventListener('input', paint);
-    form.addEventListener('reset', () => queueMicrotask(paint));
+    review.addEventListener('click', () => {
+      clear();
+      asked = request();
+      emit(this, 'xxii-devices-recovery-review', asked);
+    });
+    for (const input of [file, secret, account]) {
+      input.addEventListener(input === file ? 'change' : 'input', clear);
+    }
+    list.addEventListener('change', paint);
+    form.addEventListener('reset', () => queueMicrotask(clear));
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      const bundle = file.files[0];
-      const credential = secret.value.trim();
-      if (!bundle || !credential) return;
+      const { bundle, credential } = request();
+      if (!credential || found === null) return;
+      const kept = keptIds();
+      const removed = found.devices.length - kept.length;
+      const { userId } = found;
       secret.value = '';
-      paint();
-      emit(this, 'xxii-devices-recovery-restore', { bundle, credential });
+      clear();
+      const detail = { bundle, userId, credential, keep: kept, removed };
+      emit(this, 'xxii-devices-recovery-restore', detail);
     });
     return form;
   }
@@ -670,39 +692,6 @@ class SettingsDevices extends globalThis.HTMLElement {
     return row('Check recovery secret', [], [input, check]);
   }
 
-  #held(model) {
-    const note = row('About held records', [HELD_NOTE]);
-    const current = model.devices.find((item) => item.isThis);
-    const rows = model.quarantine.items.flatMap((it) => {
-      const { provenance = {}, id } = it;
-      const { scope, userId } = provenance;
-      const name = String(provenance.deviceId ?? '').slice(0, 8);
-      const args = scope ? { id, scope } : { id };
-      const controls = [
-        button('Inspect', 'held-inspect', args),
-        button('Discard', 'held-discard', args),
-      ];
-      const isDirect = scope?.startsWith('direct:') === true;
-      const canReapply = isDirect
-        ? userId === model.userId && current?.perms.includes('send-message')
-        : model.can.isAdmin;
-      if (canReapply) controls.push(button('Reapply', 'held-reapply', args));
-      const notes = [`${it.size} bytes, ${provenance.code ?? 'held'}`];
-      const found = row(
-        `Held record from ${name || 'another device'}`,
-        notes,
-        controls,
-      );
-      const detail = this.#heldDetail;
-      if (detail?.id !== id) return [found];
-      return [
-        found,
-        row('Record details', detail.lines, [button('Hide', 'held-hide')]),
-      ];
-    });
-    return group('HELD RECORDS', note, ...rows);
-  }
-
   #click = ({ target }) => {
     const control = target.closest?.('[data-act]');
     if (
@@ -725,24 +714,12 @@ class SettingsDevices extends globalThis.HTMLElement {
         return void panel.close();
       }
     }
-    if (act === 'held-hide') {
-      this.heldDetail = null;
-      return;
-    }
     if (act === 'link-retry') {
       return void protectionBoard.retry(`failed:${device}`);
     }
     if (act === 'rename') return void this.#startRename(device);
     if (act === 'rename-cancel') return void this.#stopRename();
     if (act === 'rename-save') return void this.#saveRename(device);
-    if (act === 'permissions') {
-      const select = this.querySelector(`select[data-device="${device}"]`);
-      if (select.value === '') return;
-      return void emit(this, 'xxii-devices-permissions', {
-        deviceId: device,
-        preset: select.value,
-      });
-    }
     const detail = { ...control.dataset };
     delete detail.act;
     delete detail.key;

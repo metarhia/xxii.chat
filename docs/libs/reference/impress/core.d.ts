@@ -1,14 +1,10 @@
 import { EventEmitter } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import type {
-  EndpointIdentity,
-  EndpointIdentitySource,
-  EndpointKey,
-  Protection,
-} from 'metacom';
+import type { Context, ProtectionPolicy, ServerHandler } from 'metacom';
+import type { Access, CallTarget } from './procedure';
 
-import { Access } from './procedure';
-
+export type { Context, Client } from 'metacom';
 export * from './procedure';
 
 export interface Task {
@@ -18,10 +14,14 @@ export interface Task {
   run: string;
 }
 
+// A one-time task refused by the queue or worker pool stays due across
+// retries and restarts. An interval task waits for the next interval
 export interface Scheduler {
+  // The task id, or an empty string if scheduling or saving failed
   add(task: Task): Promise<string>;
-  remove(id: string): void;
-  stop(name: string): void;
+  // Also cancels a task waiting for a queue slot or a worker
+  remove(id: string): Promise<void>;
+  stop(name?: string): Promise<void>;
 }
 
 export interface InvokeTarget {
@@ -43,10 +43,9 @@ export interface Static {
   name: string;
   path: string;
   files: Map<string, StaticFile>;
-  get(name: string): unknown;
-  compress(filePath: string): Promise<Buffer>;
+  get(name: string): StaticFile | undefined;
   find(path: string, code?: number): StaticFindResult;
-  serve(url: string, transport: object): Promise<void>;
+  serve(url: string, req: IncomingMessage, res: ServerResponse): Promise<void>;
   load(targetPath?: string): Promise<void>;
   delete(filePath: string): void;
   change(filePath: string): Promise<void>;
@@ -64,45 +63,28 @@ export interface Listener {
   (...args: Array<unknown>): void;
 }
 
-export interface Context {
-  client: Client;
-  signal: AbortSignal;
-  // Protection of the connection of the call. Authorize by
-  // protection.endpoint.peer only calls with sealed true
-  protection: Protection;
-  // The call arrived sealed in the endpoint session of its connection
-  sealed: boolean;
-  // Bytes bound to the endpoint session of the connection of the call, see
-  // Metacom exportBinding. Rejects with EPROTECTION without a session and
-  // for a context without a client
-  exportBinding(label: string, context?: Uint8Array): Promise<Uint8Array>;
-  token?: string;
-  session?: object;
-}
-
-export interface Client {
-  ip: string;
-  session?: object;
-  // The same as context.exportBinding, for the connection of the client
-  exportBinding(label: string, context?: Uint8Array): Promise<Uint8Array>;
-  emit(name: string, data: object): void;
-}
-
-export type ServiceMethod = (args: any, context: Context) => unknown;
+export type ServiceMethod = ServerHandler;
 
 export interface ServiceOptions {
   access?: Access;
   protect?: boolean;
 }
 
-// Keys and callbacks of the endpoint session of the application server
-export interface ProtectionKeys {
-  // An identity with a privateKey is checked against its publicKey, whose
-  // key must be extractable; a function is asked at every handshake
-  identity?: EndpointIdentity | EndpointIdentitySource | null;
-  trusted?: ReadonlyArray<string | CryptoKey>;
-  verify?: (peer: EndpointKey) => boolean | Promise<boolean>;
-}
+// A non-empty key is used as given. Otherwise calls count by IPv4 address
+// (including IPv4-mapped IPv6) or by IPv6 /64
+export type LimitKey = (context: Context) => string | undefined;
+
+// Decides whether a call of a client may run: nothing lets it run, an error
+// is its answer. Runs after admission, before the arguments are checked
+export type Guard = (
+  context: Context,
+  target: CallTarget,
+  args: unknown,
+) => Error | null | undefined | Promise<Error | null | undefined>;
+
+export type ProtectionKeys = Pick<ProtectionPolicy, 'trusted' | 'verify'> & {
+  identity?: NonNullable<ProtectionPolicy['identity']>;
+};
 
 export interface Application extends EventEmitter {
   // server: this thread serves the application, so register and
@@ -112,8 +94,9 @@ export interface Application extends EventEmitter {
   resources: Static;
   schemas: Schemas;
   scheduler: Scheduler;
-  mode: string;
+  // An unversioned unit uses its highest version with methods
   introspect: (units: Array<string>) => Promise<object>;
+  // Rejects with ENOTHREAD if the pool cannot supply a worker
   invoke: (target: InvokeTarget) => Promise<unknown>;
   register(
     unit: string,
@@ -122,6 +105,9 @@ export interface Application extends EventEmitter {
   ): () => void;
   // Only in a start hook, before the application server exists
   setProtection(keys: ProtectionKeys): void;
+  setLimitKey(keyOf: LimitKey): void;
+  // One guard per application, a second call throws
+  setGuard(guard: Guard): void;
   on(event: 'loading', listener: Listener): this;
   once(event: 'loading', listener: Listener): this;
   on(event: 'loaded', listener: Listener): this;

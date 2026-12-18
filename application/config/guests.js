@@ -1,0 +1,15 @@
+({
+  account: 4,
+  destination: 32,
+  total: 1024,
+  introductions: 64,
+  waiting: 1024,
+  window: 60 * 1000,
+  signals: 256,
+  signalWindow: 10 * 1000,
+  append: 128,
+  have: 128,
+  mark: 128,
+  rings: 3,
+  multiplier: 8,
+});

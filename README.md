@@ -28,16 +28,21 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   `XXII_API_TLS=1` enables direct TLS for the API, with names supplied by
   `XXII_API_DOMAINS`.
 - `XXII_STORAGE_CACHE` controls the size of the lazy record cache.
-  The synchronization journal uses
+  The storage journal uses
   `XXII_STORAGE_RECENT_SEGMENTS`, `XXII_STORAGE_SEGMENT_BYTES` and
   `XXII_STORAGE_RECENT_AGE_MS` to set its count, per-segment size and age.
 - The Service Worker owns the browser database and Metacom connection. Tabs
   submit commands over local ports. Authoritative data lives in async OPFS
   and IndexedDB holds derived indexes. Use a fresh XXII_DATA directory when
   evaluating this local-first storage format.
-- Set `XXII_PERSIST_PRIVATE_CIPHERTEXT=1` to let a node retain encrypted
-  private data for offline delivery. By default, private data stays on
-  authorized devices and waits locally when recipients are unreachable.
+- A node keeps the encrypted lists of direct chats of the accounts it
+  accepted, so a message reaches a contact who is offline.
+- A [contact from another node](specs/features/chat/two-nodes.md) signs
+  in as a guest for one conversation. Each node keeps its own list.
+  Guests can submit their account's signed entries, check which exact
+  texts arrived and mark how far they read. They can open a direct
+  device link or ring their contact without access to history, presence
+  lists or chat notifications.
 - `npm run static` copies browser builds of metacom, globalstorage, and
   metautil into `application/static`
 
@@ -46,32 +51,62 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
 - Contacts use account IDs. Each installation has its own device ID and
   keys. Presence is grouped by account, and direct conversations synchronize
   between authorized devices.
-- Profile photos use the native file store. Linked devices can retrieve the
-  personal copy. With personal sync enabled, choosing a photo also makes it
-  available in selected channels where this installation can publish.
-- Chats and feeds appear in the node catalogue. Select a channel to sync it
-  on this installation. The hosted `!general` chat is available on each node.
+- Linked devices can open your profile photo and synced recordings from
+  the node even while the original device is offline.
+- The node catalogue lists open chats and feeds chosen by an administrator.
+  Click a name to read the chat or feed, or **Follow** to keep it in the
+  sidebar on all your devices. Open chats keep receiving messages when
+  you link another device.
+- You can leave a chat open while waiting for an administrator to accept
+  your account. When access starts, the chat catches up and receives new
+  messages without a reload.
+- When you open older messages or pins, the device checks the path back
+  from the latest entry without downloading every message along the path.
+  **Check this message** works even if the node changed its signing key
+  while you were away. **Node history** warns if the node omits a key
+  version your device has already verified.
+- If an administrator restores the node from a backup, check with them
+  before choosing **Trust the history as it is now** in **Node history**.
+  This device checks its chats and personal list against the restored node
+  and sends its own missing entries again with their original signatures.
+  Messages from other people may disappear until their devices resend them.
 - Feeds: `#feed` timelines of posts, the first line of a post is its title
   (`Ctrl+Enter` publishes), cards show author, date, excerpt, replies, and
   reactions, a card opens the full post in place with an outline from
-  `#`, `##`, `###` headings and its replies under it
+  `#`, `##`, `###` headings and its replies under it. Feed owners and admins
+  can choose **Delete** on a card or in the open post. The card marks the
+  post as deleted and still opens its comments
 - Pin contacts, feeds, and chats from their row menu to keep them at the top
   of their section. Pins are personal and shared across tabs in this browser.
   Each section shows up to ten items until you choose to show more
 - The sidebar's Collections section opens Saved Messages, Followed threads,
   Playlists, Watch Later, and Continue Watching directly
-- Hide a chat or feed, or remove a contact from the row
-  menu (`⋯` on hover, right click, or long press) or from the `⋯` button
-  of the open chat's top bar. This hides
-  the item in this browser only (`xxii:hidden`, synced between tabs): it
-  leaves the sidebar, and its unread count, title badge,
-  message notifications, and direct call rings stop. A toast offers
-  `undo` for 5 seconds. `Ctrl+K` still finds hidden items with a `hidden`
-  mark and opening one brings it back; a removed contact also returns when
-  they send a new direct message. Hiding the open chat opens `!general`.
-  Use **Sync settings** to change the channel subscription.
-- Channel names may start with an emoji icon (`📣 news`), owners edit the
-  description by clicking it in the top bar
+- Hide a chat or feed from its row menu or the open chat's `⋯` menu.
+  This browser hides its row, unread counts and notifications. Choose
+  **Undo** within five seconds or find it with `Ctrl+K` and open it again
+- **Remove contact** keeps the history. Your earlier links stop working
+  for that person. Invite them again or open a valid link they sent you,
+  even before you removed them. If they moved, use a link from their new
+  server. Choose **Send request** and have the person who made the link
+  **Accept** in the same chat. Unblock before removing or restoring a contact
+- If someone cancels just as you accept, your chat can show that the
+  other server hasn't confirmed your acceptance. Either of you can make
+  a new invitation. Open the new link and accept the request as usual
+- Channel names may start with an emoji icon (`📣 news`). Owners and admins
+  can click the description in the top bar and press `Enter` to save. The
+  editor opens locally. A save can replace a change made while it was open.
+- Groups: **New group** in the sidebar asks for a name, an optional
+  description and picture, and the mode, which never changes. An ordinary
+  group is read by its members and the server, a closed one only by its
+  members, and newcomers do not see its earlier messages. The members panel
+  of every chat starts with who can read it; in a group it lists the
+  members with their roles and offers what the own role allows: adding a
+  contact or a person by id, changing roles, removing, leaving. A group
+  added by somebody who is not a contact waits as a request with
+  **Accept** and **Leave**, silent and without unread counts. Accepting opens
+  the group's available history immediately. Leaving a request removes it
+  from this device once the node confirms the change. If you leave a group
+  you already joined, you keep its history until you delete it
 - Replies stay in the chat in time order. A thread contains a root message
   and all its replies. Each thread uses one of 32 colors for author nicks
   and the stripe at the left of each row. The root shows a right-pointing
@@ -99,9 +134,20 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   default. Click a member of the selected thread to reply to it. Thread
   selection keeps the composer clear of quote previews. Use `Quote` to
   include quoted text and the thread bar's `✕` to leave the thread.
-- Pinned messages, clickable links, message search, older messages by pages
-  of 50; consecutive messages of one author are grouped, days have sticky
-  labels
+- Every full device downloads and checks the entire history of each direct
+  chat in the background, including chats you have never opened. Search
+  covers the messages already here, even offline. Storage devices keep
+  encrypted copies. File downloads follow your file settings. **Storage**
+  shows how many chats are complete. If space runs low, free space and
+  choose **Retry** there.
+- Direct messages and call and recording cards appear in the order of
+  their signed times. A late message can appear higher up. Waiting messages
+  keep their place when confirmed. Read marks follow your node’s positions.
+- Chats support pins, clickable links and search on this device. Opening
+  a chat or jumping to a message loads a page of 100 entries. The tab
+  keeps up to 500 entries. The newest page keeps updating while missing
+  messages load. Consecutive messages of one author are grouped and days
+  have sticky labels
 - The search bar closes itself and clears its filter when focus leaves it
   (except into the found messages), on `Esc`, when the chat changes, and when
   a panel, settings, recordings, a menu, or a call opens. A click on a found
@@ -124,6 +170,7 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   `←`/`→` move inside a row of choices. Disabled items are skipped and say
   why in a muted line. `Esc` closes the menu and returns focus to its
   button, `Tab` closes it and moves on, and only one menu is open at a time.
+  Closing a pointer menu with no item focused restores the previous focus.
   A menu next to a button opens above or below it, whichever has room,
   and closes on a click outside, a scroll of the list behind it, or a
   resize. On a phone every menu is a bottom sheet over a dimmed screen: a
@@ -136,7 +183,10 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
 - Edit opens an editor in the message row. `Save` or `Enter` saves, and
   `Cancel` or `Esc` closes the editor. `Shift`+`Enter` inserts a line break.
   The main composer keeps its draft, and the message shows `edited` after
-  saving. Delete asks first and clears the text. A deleted message
+  saving. Delete asks first and cancels an unsent message or post. If
+  sending has already started, the worker queues a deletion even while
+  the tab is waiting for confirmation. It waits seven seconds before
+  sending the deletion so you can undo it. A deleted message
   without replies disappears, one with replies stays as `message deleted`
   so its thread keeps its shape and color
 - Select starts picking messages: a click toggles one, `Shift`+click adds a
@@ -161,11 +211,15 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
 - Replies to me: `↩ N` next to the unread count in the chat header and the
   chat list counts unread replies to your messages. Click it to select the
   thread of the next unread reply and jump to it
-- Unread: per chat read time kept in the browser, badges, a `new messages`
-  line, a jump-to-latest button with the count, unread total in the tab
-  title and on the installed app icon
-- Attach, drop, or paste files up to 10 MB into hosted messages and posts.
-  The native store deduplicates identical bytes within an authorized scope.
+- Unread: per chat read position kept by the node for the account, badges
+  (with `@` when you are mentioned), a `new messages` line, a jump-to-latest
+  button with the count, unread total in the tab title and on the installed
+  app icon. Opening the dashboard, settings, recordings or a collection
+  leaves messages in the chat underneath unread
+- Attach, drop, or paste files of up to 256 GiB into messages and posts.
+  The node stores identical bytes once and checks access for each use.
+  After a node restart, the same device can resume an interrupted upload
+  from the parts the node still holds. The percentage counts file bytes.
   Downloads use a local copy, the selected node, or an authorized peer.
   Images show previews sized before loading and open in a viewer with
   arrows and swipe.
@@ -173,11 +227,15 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   from that conversation. Use **Bookmark** in a message's menu, or open
   **Collections > Saved Messages** to write a private note. Bookmarks and
   notes are kept in this browser.
+- Dictation, transcription and reading aloud use speech on the device when
+  available. In closed groups and direct chats, the browser's speech service
+  needs your permission. Change your choice in **Settings > Media**.
 - Use the microphone or circle in the composer to record a voice or video
-  message up to 60 seconds. Use the same button again to stop and attach the
-  recording. Use **×** to remove it before sending. Voice messages play
-  inline with a waveform and playback speed. Regular and circular videos show
-  Play/Pause, a seek bar, Stop and a full-screen button along the bottom edge
+  message up to 60 seconds. Press the same button to cancel while waiting
+  for permission, or to stop and attach a recording in progress. Use **×**
+  to remove it before sending. Voice messages play inline with a waveform
+  and playback speed. Regular and circular videos show Play/Pause, a seek
+  bar, Stop and a full-screen button along the bottom edge
   of the player. Rectangular videos show file size, elapsed time and duration
   in the upper-left corner. These details fade with the controls over three
   seconds. Move the pointer over the video or use the keyboard to bring them
@@ -187,15 +245,33 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   **Collections > Followed threads**. Type a contact's nickname with `@`
   or choose the contact from the **@** button in the composer. The reply
   notification setting also covers followed threads and mentions.
-- **Invite contact** copies a profile link. Opening it lets the other person
-  send a message request. Accept or decline in the direct chat. Blocking
-  hides the direct conversation, unread counts and call rings in this browser.
-  Existing direct conversations continue to open normally.
+- In **Invite contact**, choose **Create invitation** to share a link
+  or QR code with someone on another node. It works once for seven days.
+  **Withdraw** cancels an unused invitation. For someone on this node,
+  **Copy link** still gives the short profile link
+- To use an invitation on your own node, paste the link in **Invite
+  contact**, scan the code or open its image. Check the contact and node
+  before choosing **Send request**. The other person can **Accept** or
+  **Decline**. You can **Cancel** while waiting. If you both send a request
+  to each other, the chat opens automatically
+- If a contact's server key changes, the chat shows a warning and keeps
+  your messages queued. Check with your contact before using a new invitation
+- Blocking pauses a conversation immediately. Offline changes reach your
+  node when you reconnect. Unblocking resumes waiting messages
 - Composer grows with the text, keeps a draft per chat, typing anywhere
   focuses it
-- Authorized devices exchange signed, encrypted direct messages and files.
-  A node with private persistence enabled can hold opaque ciphertext for
-  authorized offline delivery.
+- Direct messages, edits, reactions and votes go immediately to
+  linked devices of the contact and your other linked devices. The message
+  shows **delivered directly** when the contact's device confirms it.
+  You can open files received directly before your node confirms the message.
+  Choose **Download** in the file menu to save it under its original name
+- For a contact on another node, your device sends the same signed,
+  encrypted entry to both nodes. While only one server has the message or
+  file, the note names the server that has it. Your full devices retry
+  automatically. **Copy failed** means a permanent refusal. Each node
+  tracks the last message you saw by its own position in the chat
+- Between nodes, **Undo** lasts five seconds. The device waits at least
+  seven seconds before sending a deletion. Once sent, it is final
 - Existing authenticated WebRTC links can exchange their permitted content
   during a node outage. The service worker caches the app and commits offline
   work to its OPFS database. Pending updates reconcile when an eligible peer
@@ -223,8 +299,8 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
 - The profile row at the bottom of the sidebar shows the avatar, nick, and
   connection status. The Recordings button turns red during a recording.
   In Settings > Profile, hover over the avatar to choose or remove a photo.
-  On touchscreens the controls stay visible. Once you set a nick,
-  other peers see the photo in their contacts and members lists.
+  On touchscreens the controls stay visible. Your next message in each chat
+  shares your saved photo or tells the other people you removed it.
   The version appears below the Settings gear. Hover over the connection
   status for the mesh role and peer count. In an installed desktop window,
   the title bar shows the logo and xxii.chat name. In fullscreen, both
@@ -241,10 +317,15 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   feeds, chats, and collections (a hidden sidebar shows for that time), and the
   center shows the section. Sections: Profile (nickname, conference title,
   Person ID), Appearance, Notifications, Audio & video, Network, Recordings
-  defaults, Streaming destinations, Storage, Keyboard shortcuts, and About
-  (version, update, install, connection, diagnostics log). Opening a chat
-  with `Ctrl+K` closes settings. On a phone the list is the sidebar sheet
-  and comes first, and Back closes the section, then the screen
+  defaults, Streaming destinations, Storage, Security, Keyboard shortcuts,
+  and About (version, update, install, connection, diagnostics log).
+  Opening a chat with `Ctrl+K` closes settings. On a phone the list is the
+  sidebar sheet and comes first, and Back closes the section, then the screen
+- In **Settings > Security**, protect this device with a password and
+  choose when to lock it. The idle time defaults to 15 minutes. A new
+  choice takes effect in the current tab as soon as you select it.
+- **Clear all data** in **Settings > Storage** erases this installation.
+  Open chat tabs restart together with a new device identity.
 - Appearance (Settings > Appearance, saved in `xxii:settings`): theme
   `system`, `dark` (default), or `light`, message text size S, M, L, or XL
   (12, 13, 15, 17 px for messages, posts, articles, Markdown, and the
@@ -266,14 +347,15 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   opens the message
 - Settings > Storage measures this site's local files in OPFS and shows the
   browser's estimate of available space. A switch asks the browser to keep
-  this site's data when space is low. The danger zone has three actions,
-  each behind a confirmation dialog. The `clear` action empties local
-  messages and files (they come back from the server and online peers).
+  this site's data when space is low. Each action in the danger zone asks
+  for confirmation. The `clear` action empties local messages and files
+  (they come back from the server and online peers).
   The `delete` action removes every recording from browser storage
-  (exported copies stay; not
-  available while a recording runs), and `reset` returns the settings of
-  this browser to their defaults in every open tab while keeping the nick,
-  Person ID, drafts, read marks, sidebar pins, and streaming destinations
+  when no recording is running. Exported copies stay. **Reset settings**
+  restores this browser's defaults. **Reset settings on all devices** also
+  resets shared preferences and participant volumes. Both keep your nick,
+  Person ID, drafts, sidebar pins, and streaming destinations. If the worker
+  refuses, you keep your settings and see `Could not reset settings`
 - Recordings screen in the main area (profile row button, the `Recordings`
   command, the call's `more` menu, or Settings > Recordings): a grid of cards
   with poster, title, one line with the chat, date, and size, icon actions,
@@ -297,6 +379,13 @@ missed-call card with call back. Notification permission is requested once
 when starting, joining, or accepting a call, while permission is undecided.
 The prompt does not hold up the call. A notification click focuses the tab
 that rang, a recent app window, or opens the app; answer in the call toast.
+
+For contacts on different nodes, the caller signs in to the other person's
+node for that conversation. Each device uses its own network settings.
+If both people call at once they join the same call, without a missed
+call for the other ring. Losing the signaling connection, blocking or
+removing the contact ends the call. These calls have no invitation link,
+lobby, handoff or relay through a third person.
 
 Answer a ring with **Audio** or **Video**. On a live call card, tap
 **Join audio** or **Join video**. One tap joins or sends an admission
@@ -552,28 +641,35 @@ select the original file or its parts. Add multiple parts to one timeline from
 Importing leaves the original files in place. A card's menu shows
 **Properties** for the format, dimensions, duration, size, bitrate, and audio
 track. **Attach to chat** adds the file to the current chat's composer for
-review and sending. Attachments use the existing 10 MB limit. A video in a
+review and sending. A video in a
 chat can be downloaded or saved to the browser library with **save video**.
 
-Choose **Share video** from a recording's menu to copy an unlisted watch
-link. Anyone with the link can open the player without a chat account.
-Viewers request and verify pieces over WebRTC and can upload pieces they
-already have. **Keep a copy** saves the remaining pieces in browser storage.
-The preview image uses the same link and is verified before display.
-Keep a sharing or watch tab open to serve pieces. A viewer with a saved copy
-can reopen the link and share the video after the publisher leaves. Playback
-requires an online peer with the requested pieces. Select **Stop seeding
-here** to disconnect your own publishing tab. Each link supports up to 12
-peers and one video of up to 6 GiB. Total browser storage is limited by the
-browser’s site quota and available disk space.
+Choose **Share video** from a recording's menu, then **Make a new link**.
+Leave the dialog open while the recording uploads. **Copy link** gives
+the full address. Open **Share video** on any linked full device to copy
+the same link again or withdraw it. Each new link has its own token.
+An account can have up to 512 links.
 
-**Publish to chat or feed** in a recording's menu, or **Save and publish**
-in the editor, creates a video card with a title, poster and duration.
-Publishing uses the same unlisted watch links. The chat post carries the
-link and the video streams from peers. Reopen Recordings and choose
-**Resume seeding published video** to put the published link back online
-from its source. Viewers can copy a link at the current time or open a
-timestamped reply in the original conversation.
+On a public node anyone with the link can watch and keep a copy without
+an account, even when all your devices are offline. A private node
+requires an accepted account. The player checks each chunk it gets from
+the node or another viewer. Withdrawal stops new visits once the node
+receives it. Anyone who already saved a copy keeps it.
+
+Choose **Keep a copy** and leave the tab open until it says **copy saved**.
+Reopen the same link in this browser to watch offline. Keep the link safe.
+It contains the key for a sealed video. If saving stops, choose **Keep a
+copy** again to fetch only the missing chunks. If browser storage is full,
+free some space first. **Remove copy** clears a full or partial copy on
+this device. The file cache keeps saved copies when it makes room for
+other files.
+
+Choose **Publish to chat or feed** in a recording's menu or **Save and
+publish** in the editor. Add a title, chapters or captions, then
+choose **Publish** to put the video in the message box. Review it and send
+the message. In an open chat or feed, the watch link points to that entry.
+Viewers can copy a link at the current time or open a timestamped reply
+in the original conversation.
 
 Add chapters by timestamp when publishing or add them at the editor
 playhead. The editor adjusts chapter times for edits to the video.
@@ -581,9 +677,13 @@ Import WebVTT or SRT captions when publishing to enable closed captions and
 a searchable transcript that seeks to each matching line.
 
 **Watch Later** and named playlists save video links. **Continue Watching**
-restores playback progress. These collections stay in the browser. Use
-**Keep a copy** on the player when you also want to download the video pieces
-to browser storage and seed them.
+restores playback progress. A row shows how far you got when the duration
+is known. As rows come into view, the library loads up to four posters at
+a time. It checks the copy on this device first, so saved posters also
+work offline. The play icon stays in place until a poster for that file
+and account is ready.
+Your library follows your account across devices. Choose **Keep a copy**
+separately on each device for offline use.
 
 Use **new capture** on the Recordings screen, the **New capture** command of
 `Ctrl+K`, or a direct chat to record without a call; it opens in the right
@@ -663,7 +763,7 @@ Settings > Network still holds public STUN, user servers, and force relay.
 
 Set the displayed version in `application/static/manifest.json` for each
 release. Start `node server` from a complete application checkout. It writes
-`application/static/.release-v8.json` with the release ID and a SHA-256 digest
+`application/static/.release-v9.json` with the release ID and a SHA-256 digest
 for each shell asset before starting Impress. A deployment that ships the
 descriptor for its worker contract can use a read-only static directory.
 
@@ -680,29 +780,30 @@ descriptor for its worker contract can use a read-only static directory.
   and its cached release. Close every XXII tab and installed app window for
   that origin, then open XXII again to use the new worker.
 - An idle tab can restart when an update is ready. Calls and streaming, media
-  recording, file transfers, active editors, and unsent attachments postpone
-  restart. Chat drafts are saved locally. The version button below Settings
-  applies a ready release or checks for updates.
+  recording, file transfers, active editors, open dialogs and unsent attachments
+  postpone restart. Chat drafts are saved locally. The version button below
+  Settings applies a ready release or checks for updates.
 
 ## Sync
 
-The Service Worker owns one Globalstorage database in OPFS. Tabs query its
-materialized data and submit commands to it. Each node opens one native
-Storage for the hosted records and binaries it is authorized to retain. The
-browser stores private operations after verification and exchanges their
-signed encrypted envelopes with authorized devices. The node's opt-in
-mailbox retains opaque ciphertext.
+The Service Worker owns one GlobalStorage database in OPFS. Tabs read
+from it and submit commands to it. The node keeps each chat as a list of
+signed entries. A device checks the pages it reads against the list head
+and keeps a local copy. It can fetch attachments on demand.
 
-Open **Chats** or **Feeds** to inspect the selected node's catalogue. Each
-installation chooses which hosted channels to synchronize. A child node may
-offer read-only mirrors of scopes approved at both nodes. Attachments download
-on demand and can be read locally when their effective policy permits.
+Open, ordinary and closed chats use the same list format. An ordinary
+chat restricts reading to its members. A closed chat also seals the
+content for them. In a feed, only owners and administrators publish posts.
 
 In **Settings → Network**, the managing device can approve a new upstream.
-The current device keeps one storage uplink. To reach an already authorized
-contact or linked device on a different node, connect to its known endpoint
-using the exact verified device ID. This signaling link does not change the
-storage uplink.
+The device keeps its storage uplink. For a contact on another node,
+the worker opens a connection per conversation, checks the identity
+and store from the invitation and closes idle connections first. A
+transfer to one contact can run while a call uses the same node.
+A changed identity stops delivery and leaves waiting items in place.
+After a restart with your node offline, the worker can still reach a
+contact through the verified invitation. If your node withdraws service,
+the worker closes guest connections and remembers the withdrawal offline.
 
 Each authenticated browser connection verifies the node's signature on a
 fresh challenge bound to the endpoint, the session and the storage replica.
@@ -741,91 +842,60 @@ Membership permissions and administrative authority come from the signed
 membership chain.
 
 The tab holding the `xxii:mesh` lock announces its authenticated device ID and
-handles WebRTC links. The Service Worker authorizes each binary reference
-and verifies incoming ranges. The tab forwards Metacom streams for hosted
-attachments, protected ciphertext and shared video pieces. A recording can
-be published to a permitted personal scope through a reference to its
-finalized local bytes.
+handles WebRTC links. Either device can call the other and download
+attachments over sealed Metacom streams. Both can download at once and
+cancel independently. The Service Worker authorizes each binary reference
+and verifies incoming ranges. A ranged `HEAD` request returns the range
+headers without starting a download. The watch page exchanges verified file
+chunks with other viewers over a separate WebRTC data channel.
 
-### Node hosting
+### Node access
 
-The default node offers `!general`. Creating a channel also selects it on
-the creating installation. This requires either an approved resource scope
-or a device listed as a hosting operator. Operators can create new
-channels and enable or disable hosting for specific channels. `XXII_HOSTED`
-accepts comma-separated scopes such as `hosted:chat:general` or
-`hosted:feed:news`.
+An account is created freely on a device, but a node serves it only after an
+administrator of the node accepts it. The person asks for access with a
+short note in **Settings → Node access** and sees the state of the request.
+Administrators see requests and accounts in the same section and accept,
+refuse or withdraw service. A decision reaches the person without a reload.
+After a withdrawal the account can download its own data for 30 days, without
+writing, calls or the relay.
 
-To create chats and feeds on your local node, copy the full Device ID under
-**Settings → Profile → Device ID** and add it to `operatorDeviceIds` in
-`application/config/hosting.js`. Each linked device has its own ID. Restart
-the node with the same ports, URL and data directory. When the list is empty,
-the node reads `XXII_HOSTING_OPERATORS` for existing deployments.
+`XXII_NODE_ACCESS=public` lets signed-in accounts read open chats and feeds
+before acceptance. Anyone with a valid video link can watch on a public
+node even when the person who made the link is offline. A private node,
+the default, shows only the request and its state before acceptance.
+Administrators are the accounts in `XXII_NODE_ADMINS`.
+They are always accepted, and decide from the device that manages their
+account. **Settings → Node access** shows the Person ID to put there. The node
+warns in its log when it is private and has no administrators.
 
-A parent admits a child from its `XXII_NODE_PEERS` configuration. It maps
-exact HTTPS origins to objects with a `token` and an array of permitted
-`scopes`. The child supplies its `XXII_NODE_ORIGIN`, the parent URL in
-`XXII_PARENT_ORIGIN`, the matching `XXII_PARENT_TOKEN`, and comma-separated
-`XXII_PARENT_SCOPES`. The configured scope lists must intersect before
-metadata can flow. Read-through attachment retrieval uses the selected parent's
-existing authorized copy. Loopback HTTP is available for local development.
-
-An operator can also pin the child's checkpoint issuer in the corresponding
-`XXII_NODE_PEERS` entry's `checkpoint` field. The child pins the parent's
-issuer with `XXII_PARENT_CHECKPOINT`. Both values contain `chain`, `signer`
-and the PEM public key in `publicKey`. After a parent seals the accepting
-period, the child verifies and retains the signed inclusion receipt.
-
-A child automatically reconciles a restored parent database when its configured
-endpoint and admission still verify. With checkpoint pins enabled, it also
-checks the signed history against the last accepted parent checkpoint, including
-when its permitted scopes change. A conflicting signed history suspends the
-mirror. The child log records the reason, endpoint, replica and fingerprints of
-the previous and presented checkpoints. It keeps local data and the signed
-headers in its local `selected-uplink` records under `local:node-parent`.
-
-To approve a replacement trust boundary, independently verify the intended
-parent origin, replica, signing key and checkpoint against a trusted copy. For
-a changed issuer, update `XXII_PARENT_CHECKPOINT` to its verified pin. Compute
-the fingerprint of a complete signed checkpoint JSON file with the installed
-Globalstorage package:
-
-```sh
-node -e "const h=JSON.parse(require('node:fs').readFileSync(process.argv[1])); require('globalstorage').digest('xxii:parent-checkpoint:1',h).then(console.log)" checkpoint.json
-```
-
-Set `XXII_PARENT_RECOVERY` on the **child** to a JSON object containing the
-exact `endpoint`, `replica`, `previous` and `candidate` values. `previous`
-identifies the independently retained signed checkpoint and `candidate`
-identifies the independently approved signed replacement. Restart the child
-with its existing data directory. It verifies the decision, preserves the old
-header and requests a fresh grant. Remove the approval from the environment
-after reconciliation. A missing checkpoint or invalid signature cannot serve
-as an approval target. The ordinary hosting-operator device list controls
-resource admission and grants no authority over these node trust decisions.
+An administrator can show or hide an open chat or feed in the catalogue
+with `chats/list`. Listing changes what people find through
+`chats/catalogue`. The chat's mode, writers and roster determine access
+along with the account's standing on the node.
 
 ### Mesh and worker interfaces
 
 | Call                                             | Handled by | Description                                                        |
 | ------------------------------------------------ | ---------- | ------------------------------------------------------------------ |
-| `globalstorage/exportPage`, `importPage`         | server     | Authorized record and revision exchange                            |
+| `chats/append`, `read`, `heads`                  | server     | Append signed entries, read pages and check list heads             |
+| `blob/transfer`, `files/linked`                  | server     | Grant access to one file through an entry or a link                |
 | `presence/announce`, `list`                      | server     | Peer coordinates and presence                                      |
 | `signal/send`                                    | server     | WebRTC signaling to a peer by id                                   |
-| `video/announce`, `leave`                        | server     | Unlisted video swarm membership                                    |
+| `video/announce`, `leave`                        | server     | Join or leave a group of viewers of one file                       |
 | `video/signal`                                   | server     | WebRTC signaling between members of the same video swarm           |
 | `globalstorage/prepare`, `writeRanges`, `finish` | server     | Authorized resumable binary publication                            |
 | `globalstorage/manifest`, `readRanges`           | server     | Authorized attachment range download                               |
-| `chat/query`, `read`, `assign`                   | worker     | Tab reads records and submits commands                             |
-| `direct/query`, `mutate`                         | worker     | Read and write authorized direct conversations                     |
-| `chat/clear`                                     | worker     | Clear local public chat, tabs follow                               |
+| `chat/page`, `send`                              | worker     | Read the local list and queue outgoing entries                     |
+| `direct/list`, `request`, `accept`, `invite`     | worker     | Read and write authorized direct conversations                     |
 | `xxii:client`, `xxii:ring`                       | worker     | Notification source identity and incoming ring fallback            |
 | `xxii:notify`                                    | worker     | Message notification; the click answers a tab with `xxii:open`     |
 | `cache/check`                                    | worker     | Check and install a new version                                    |
 | `sync/deliver`                                   | peer       | Protected peer state delivery                                      |
 | `peerfiles/have`                                 | peer       | Check availability of permitted ciphertext objects                 |
-| `peertransfer/request`, `reply`                  | peer       | Forward authorized manifest and range calls across a WebRTC link   |
+| `peertransfer/open`, `release`                   | peer       | Obtain or release a grant for one blob                             |
+| `peertransfer/manifest`, `readRanges`            | peer       | Read its manifest and stream authorized ranges                     |
 | `peerbinary/manifest`, `readRanges`              | worker     | Verify the grant and stream a bounded range from local storage     |
-| `swarm/hello`, `update`                          | peer       | Authenticate a watch link and exchange video piece availability    |
+| `xxii:file:1` data channel                       | peer       | Exchange chunk availability, requests and bytes                    |
 | `CallSession` event `stats`                      | call tab   | Per-link RTT, loss, streams and candidates sampled once per second |
 | `call/update`                                    | server     | Updates endpoint mic, camera, screen, hand, and lower-third title  |
 | `call/host`                                      | server     | Admin actions including `stage` and `joinBackstage`                |
@@ -837,6 +907,9 @@ resource admission and grants no authority over these node trust decisions.
 
 ## Testing
 
+- The unit, smoke, browser and media suites give each file 15 minutes.
+  If a file times out, the runner names it, stops its processes and
+  continues with the next file. The suite reports failure.
 - The tests need Node.js 24 too. Node.js 22 ends
   `test/worker-session-logic.js` early, because its test runner does not wait
   for a pending `AbortSignal.timeout()`; the application is not affected.
@@ -847,6 +920,9 @@ resource admission and grants no authority over these node trust decisions.
 - `node --test test/ice.js`: STUN and TURN URL checks. Calls network
   settings keep public STUN off by default, store user servers, and can
   force relay
+- `node --test test/mesh-auth.js` checks authenticated links and
+  attachments on one and two nodes. It checks direct receipts, audio
+  both ways, simultaneous calls, decline, blocking and disconnection
 - `npm run test:browser`: the chat scenarios and `test:calls`; tabs, chats,
   menu reactions that toggle, quoted replies, thread selection, message
   toolbar, edit, delete, forward, copy link, picking, pins, feeds opened
@@ -855,7 +931,7 @@ resource admission and grants no authority over these node trust decisions.
   offline writes, OPFS,
   automatic WebRTC links, direct messages, files through the server and
   peer to peer, image previews and viewer, group sync and relayed
-  reconnection without server, clear database, and an automatic update to
+  reconnection without server, clearing device data and an automatic update to
   a new version and back in headless Chrome;
   `test/call-scenarios.js` runs the Chrome call scenarios (media both ways,
   mute and camera, a third participant, liveness, and resume after restart);

@@ -6,11 +6,13 @@ const INSTALL = new Map([
   ['xxii:storage-persist', 16],
   ['xxii:device', 64],
   ['xxii:lock', 64],
+  ['xxii:cloud-speech', 8],
 ]);
 const ACCOUNT = new Map([
   ['xxii:settings', 4 * KB],
   ['xxii:call-settings', 4 * KB],
   ['xxii:devices-seen', 64 * KB],
+  ['xxii:recovery-reminder', 128],
 ]);
 const PRIVATE = new Map([
   ['xxii:ice', 64 * KB],
@@ -23,7 +25,6 @@ const PREFIXES = [
   ['xxii:drafts:', 'account', 128 * KB, 384],
   ['xxii:mention-drafts:', 'account', 64 * KB, 384],
   ['xxii:contact-trust:', 'private', 16 * KB, 64],
-  ['xxii:video-share:', 'private', 1024, 384],
   ['xxii:published-recordings:', 'private', 512 * KB, 128],
 ];
 const HEX64 = /^[0-9a-f]{64}$/;

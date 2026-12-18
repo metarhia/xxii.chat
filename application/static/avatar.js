@@ -1,5 +1,6 @@
-import { isRandomId } from './ids.js';
 import { fileUrlOf } from './file-playback.js';
+import { isFileItem } from './personal-registry.js';
+import { personalScope } from './scopes.js';
 
 const hueOf = (id) => {
   let hash = 0;
@@ -34,7 +35,7 @@ const PHOTO_SIDE = 128;
 const MAX_IMPORT = 10 * 1024 * 1024;
 const MAX_PHOTO = 18 * 1024;
 const JPEG = 'image/jpeg';
-const PROFILE_PHOTO = /^\/protected-files\/([^/]+)\/profile\.jpg$/;
+const PROFILE_PHOTO = /^\/protected-files\/[0-9a-f]{64}\/profile\.jpg$/;
 const PHOTO_TYPES = [
   JPEG,
   'image/png',
@@ -74,13 +75,23 @@ const avatarOf = async (file) => {
   }
 };
 
-const avatarUrlOf = (fileId) =>
-  isRandomId(fileId) ? fileUrlOf(fileId, PHOTO_NAME) : '';
+const avatarUrlOf = (avatar, userId, operation) => {
+  if (!isFileItem(avatar)) return '';
+  const scope = personalScope(userId);
+  const { blob, size } = avatar;
+  return fileUrlOf(blob, PHOTO_NAME, scope, JPEG, size, operation);
+};
+
+const isPersonalPhoto = (url, origin) => {
+  if (!origin || !url.startsWith('/protected-files/')) return false;
+  const parsed = URL.parse(url, origin);
+  return parsed !== null && PROFILE_PHOTO.test(parsed.pathname);
+};
 
 const showPhoto = (element, url) => {
   if (typeof url !== 'string') return false;
-  const personal = isRandomId(PROFILE_PHOTO.exec(url)?.[1]);
   const origin = globalThis.location?.origin;
+  const personal = isPersonalPhoto(url, origin);
   const hosted = origin && url.startsWith(`blob:${origin}/`);
   if (!personal && !hosted) return false;
   if (element.firstElementChild?.getAttribute('src') === url) return true;

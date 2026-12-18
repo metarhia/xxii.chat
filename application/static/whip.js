@@ -302,6 +302,9 @@ const gathered = (connection, signal) =>
     advance();
   });
 
+const sameOrigin = (first, second) =>
+  new URL(first).origin === new URL(second).origin;
+
 const headersOf = (token, extra = {}) => {
   const headers = { ...extra };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -363,12 +366,13 @@ const limitSender = async (sender, bitrate) => {
 class WhipStream {
   #destination = null;
   #tracks = null;
-  #iceServers = null;
+  #ice = null;
   #onChange = null;
   #onNotice = null;
   #relay = null;
   #connection = null;
   #location = '';
+  #sessionToken = '';
   #links = [];
   #failures = 0;
   #run = 0;
@@ -382,10 +386,10 @@ class WhipStream {
   #isRelayed = false;
   #isStopped = false;
 
-  constructor({ destination, tracks, iceServers, ...hooks }) {
+  constructor({ destination, tracks, ice, ...hooks }) {
     this.#destination = destination;
     this.#tracks = tracks;
-    this.#iceServers = iceServers;
+    this.#ice = ice;
     this.#onChange = hooks.onChange;
     this.#onNotice = hooks.onNotice;
     this.#relay = hooks.relay ?? null;
@@ -417,9 +421,8 @@ class WhipStream {
     if (this.#isStopped) return;
     this.#isStopped = true;
     this.#run++;
-    const { token } = this.#destination;
     if (this.#location && !this.#isRelayed) {
-      const headers = headersOf(token);
+      const headers = headersOf(this.#sessionToken);
       const options = { method: 'DELETE', headers, keepalive: true };
       fetch(this.#location, options).catch(() => undefined);
     }
@@ -456,9 +459,9 @@ class WhipStream {
     this.#connection?.close();
     this.#connection = null;
     const location = this.#location;
+    const token = this.#sessionToken;
     this.#location = '';
     if (!location) return Promise.resolve();
-    const { token } = this.#destination;
     if (this.#isRelayed) {
       const request = this.#relay({ action: 'delete', location, token });
       return within(request, DELETE_MS)
@@ -476,11 +479,11 @@ class WhipStream {
     const run = ++this.#run;
     this.#set('connecting', 'connecting');
     try {
-      const servers = await this.#iceServers();
+      const configuration = await this.#ice();
       if (!this.#isCurrent(run)) return;
       const Connection = globalThis.RTCPeerConnection;
-      const iceServers = servers.concat(this.#links);
-      const connection = new Connection({ iceServers });
+      const iceServers = configuration.iceServers.concat(this.#links);
+      const connection = new Connection({ ...configuration, iceServers });
       this.#connection = connection;
       connection.addEventListener('connectionstatechange', () => {
         this.#onState(run, connection);
@@ -524,7 +527,6 @@ class WhipStream {
   }
 
   async #post(offer) {
-    const { url } = this.#destination;
     const reply = this.#isRelayed
       ? await this.#relayOffer(offer)
       : await this.#directOffer(offer);
@@ -532,7 +534,9 @@ class WhipStream {
       const { status, statusText } = reply;
       throw new WhipError(`HTTP ${status}`, status, statusText);
     }
-    this.#location = locationOf(reply.location, url);
+    const { url, token } = this.#destination;
+    this.#location = locationOf(reply.location, reply.url);
+    this.#sessionToken = sameOrigin(reply.url, url) ? token : '';
     this.#links = iceServersOf(reply.links);
     if (!reply.sdp.trim()) throw new WhipError('empty answer');
     return reply.sdp;
@@ -553,10 +557,11 @@ class WhipStream {
       return this.#relayOffer(offer);
     }
     const { status, statusText } = response;
+    const answered = response.url || url;
     const location = response.headers.get('Location');
     const links = response.headers.get('Link');
     const sdp = status === 201 ? await response.text() : '';
-    return { status, statusText, location, links, sdp };
+    return { status, statusText, url: answered, location, links, sdp };
   }
 
   async #relayOffer(offer) {
@@ -569,7 +574,8 @@ class WhipStream {
     }
     const { status, location } = reply;
     const links = (reply.links ?? []).join(', ');
-    return { status, statusText: '', location, links, sdp: reply.sdp ?? '' };
+    const sdp = reply.sdp ?? '';
+    return { status, statusText: '', url, location, links, sdp };
   }
 
   #onState(run, connection = this.#connection) {

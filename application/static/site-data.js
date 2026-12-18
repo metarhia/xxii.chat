@@ -125,6 +125,8 @@ const announceCleared = () => {
 };
 
 const onCleared = (run) => {
+  const untilClosed = () => new Promise(() => {});
+  navigator.locks.request(CLEARED_CHANNEL, { mode: 'shared' }, untilClosed);
   const channel = new BroadcastChannel(CLEARED_CHANNEL);
   channel.addEventListener('message', () => run());
 };

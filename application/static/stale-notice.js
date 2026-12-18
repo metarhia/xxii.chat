@@ -72,5 +72,4 @@ const watchStale = (storage, { stale, recovered }) => {
   };
 };
 
-export { staleLines, staleText, sameStale, watchStale };
-export { createStaleAnnouncer, QUIET_PERIOD };
+export { staleLines, sameStale, watchStale, createStaleAnnouncer };

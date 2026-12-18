@@ -4,8 +4,6 @@ type TextInspection =
   | { kind: 'invalid'; code: string }
   | { kind: 'invite'; origin: string; isHere: boolean; expires: number };
 
-declare const PAIR_KEY: string;
-
 declare function takePairFragment(
   where?: Pick<Location, 'hash' | 'pathname' | 'search'>,
   past?: Pick<History, 'replaceState' | 'state'>,
@@ -16,4 +14,4 @@ declare function inspectText(
   now?: number,
 ): TextInspection;
 
-export { TextInspection, PAIR_KEY, takePairFragment, inspectText };
+export { TextInspection, takePairFragment, inspectText };

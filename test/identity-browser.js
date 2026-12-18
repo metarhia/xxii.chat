@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
 
 const { ORIGIN, launch, startCallServer, untilLoaded, wait, run } = harness;
 const { newContext } = harness;
@@ -311,13 +312,6 @@ test(
     }
     assert.equal(generic.removed, true);
 
-    await run(browser, first, `return await app.api.chat.clear();`);
-    const afterClear = await browser.evaluate(first, LISTING);
-    assert.deepEqual(afterClear.identity.sort(), listing.identity.sort());
-    const kept = await identityOf(first);
-    assert.equal(kept.deviceId, one.deviceId);
-    assert.equal(kept.userId, one.userId);
-
     await browser.request('ServiceWorker.enable', {}, second);
     await browser.request('ServiceWorker.stopAllWorkers', {}, second);
     await browser.request('Page.reload', {}, second);
@@ -413,51 +407,48 @@ test('the worker authenticates to the selected node', async (t) => {
   await browser.evaluate(probe, REGISTER);
   const tab = await openTab(t, browser, context, `${ORIGIN}/`);
   await wait(browser, tab, READY, 60000);
-  const authenticated = `return (await app.api.identity.upstream()).state ===
-    'authenticated';`;
-  await wait(browser, tab, authenticated, 30000);
-  const { state, identity } = await run(
+  await harness.acceptPerson(browser, tab);
+  await harness.openChat(browser, tab, await harness.general());
+  const { state, identity, hidden, endpoint } = await run(
     browser,
     tab,
-    `return {
+    `await app.metacom.load('auth', 'presence');
+    return {
       state: await app.api.identity.upstream(),
       identity: await app.identity.identity(),
+      hidden: app.api.auth === undefined,
+      endpoint: (await app.api.uplink.state()).endpoint,
     };`,
   );
+  assert.equal(hidden, true);
+  assert.equal(endpoint, ORIGIN);
+  assert.equal(state.state, 'authenticated');
+  const { isRandomId } = await import('../application/static/ids.js');
+  assert.ok(isRandomId(state.sessionId));
+  assert.match(state.node.fingerprint, /^[0-9a-f]{64}$/);
   assert.equal(state.deviceId, identity.deviceId);
   assert.equal(state.userId, identity.userId);
-  const session = await run(
-    browser,
-    tab,
-    `await app.metacom.load('auth');
-    return await app.metacom.api.auth.session();`,
-  );
-  assert.equal(session.authenticated, true);
-  assert.equal(session.deviceId, identity.deviceId);
-  assert.equal(session.sessionId, state.sessionId);
-  assert.ok(session.perms.includes('send-message'));
   await wait(
     browser,
     tab,
-    `await app.metacom.load('presence');
-    const entries = await app.metacom.api.presence.list();
-    return entries.some(({ peer }) => peer === '${identity.deviceId}');`,
-    30000,
+    `const scope = 'account:' + app.userId;
+    const { devices } = await app.api.presence.list({ scope });
+    return devices.some(({ peer, userId }) =>
+      peer === app.deviceId && userId === app.userId);`,
   );
+  const send = chatScript(`return chatSend(app.chat, 'signed in');`);
+  await run(browser, tab, send);
+  await wait(browser, tab, chatScript(`return chatConfirmed('signed in');`));
+  const upstream = 'return app.api.identity.upstream();';
+  const session = await run(browser, tab, upstream);
+  assert.equal(session.sessionId, state.sessionId);
 });
 
 test('the managing device verifies a replacement node key', async (t) => {
-  const fs = require('node:fs/promises');
-  const os = require('node:os');
   const path = require('node:path');
   const { openFiles, KeyStore, digest } = require('globalstorage');
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-node-key-'));
-  let server = null;
-  t.after(async () => {
-    if (server) await harness.stopServer(server);
-    await fs.rm(directory, { recursive: true, force: true });
-  });
-  server = await harness.startServer(directory);
+  const server = await startCallServer(t);
+  const directory = server.xxiiData;
   const browser = await launch(t, []);
   const context = await newContext(t, browser);
   const tab = await openTab(t, browser, context, `${ORIGIN}/`);
@@ -465,7 +456,6 @@ test('the managing device verifies a replacement node key', async (t) => {
   const before = await run(browser, tab, 'return app.api.identity.upstream();');
   assert.match(before.node.fingerprint, /^[0-9a-f]{64}$/);
   await harness.stopServer(server);
-  server = null;
   const files = await openFiles(path.join(directory, 'globalstorage'));
   const keys = new KeyStore(files);
   let replacement;
@@ -477,7 +467,7 @@ test('the managing device verifies a replacement node key', async (t) => {
     await files.close();
   }
   assert.notEqual(replacement, before.node.fingerprint);
-  server = await harness.startServer(directory);
+  await startCallServer(t, {}, directory);
   const review = 'return Boolean((await app.api.uplink.state()).review);';
   await wait(browser, tab, review, 60000);
   const details = await run(browser, tab, 'return app.api.uplink.state();');

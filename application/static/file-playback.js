@@ -1,7 +1,7 @@
 import { rangeOf, typeOf, dispositionOf } from './recording-files.js';
 
 const PREFIX = '/protected-files/';
-const ROUTE = /^\/protected-files\/([A-Za-z0-9_-]{22})(?:\/[^/]*)?$/;
+const ROUTE = /^\/protected-files\/([0-9a-f]{64})(?:\/([^/]*))?$/;
 const INLINE =
   /^(audio|video)\/[a-z0-9.+-]+$|^image\/(png|jpeg|gif|webp|avif)$/;
 
@@ -14,9 +14,23 @@ const text = (status, body, extra = {}) =>
 const isProtectedFileUrl = (url, origin = globalThis.location?.origin) =>
   url.origin === origin && url.pathname.startsWith(PREFIX);
 
-const routeOf = (pathname) => {
-  const found = ROUTE.exec(pathname);
-  return found === null ? null : { fileId: found[1] };
+const nameOf = (text = '') => {
+  try {
+    return decodeURIComponent(text) || 'file';
+  } catch {
+    return 'file';
+  }
+};
+
+const routeOf = (url) => {
+  const found = ROUTE.exec(url.pathname);
+  const chat = url.searchParams.get('chat');
+  if (found === null || !chat) return null;
+  const mime = url.searchParams.get('type') ?? '';
+  const size = Number(url.searchParams.get('size') ?? 0);
+  const operation = url.searchParams.get('op') ?? '';
+  const name = nameOf(found[2]);
+  return { chat, blob: found[1], name, mime, size, operation };
 };
 
 const headersOf = (view, url) => {
@@ -85,17 +99,17 @@ const serveProtectedFile = async (
   service,
   { waitUntil } = {},
 ) => {
-  const route = routeOf(url.pathname);
+  const route = routeOf(url);
   if (route === null || service === null) return text(404, 'Not found');
   let view;
   try {
-    ({ view } = await service.describe(route.fileId));
+    view = await service.describe(route);
   } catch {
     return text(404, 'Not found');
   }
   const headers = headersOf(view, url);
   try {
-    const local = await service.serveLocal?.(route.fileId, request, {
+    const local = await service.serveLocal?.(route, request, {
       contentType: headers.get('Content-Type'),
       waitUntil,
     });
@@ -121,7 +135,7 @@ const serveProtectedFile = async (
     return new Response(null, { status: range.status, headers });
   }
   const iterator = service.range(
-    route.fileId,
+    route,
     range.start,
     range.end + 1,
     request.signal,
@@ -139,10 +153,12 @@ const serveProtectedFile = async (
   }
 };
 
-const fileUrlOf = (fileId, name = 'file', conversation) => {
-  const pathname = `${PREFIX}${fileId}/${encodeURIComponent(name)}`;
-  if (conversation === undefined) return pathname;
-  return `${pathname}?conversation=${encodeURIComponent(conversation)}`;
+const fileUrlOf = (blob, name, chat, mime, size = 0, operation = '') => {
+  const pathname = `${PREFIX}${blob}/${encodeURIComponent(name || 'file')}`;
+  const query = new URLSearchParams({ chat, type: mime });
+  if (size > 0) query.set('size', String(size));
+  if (operation) query.set('op', operation);
+  return `${pathname}?${query}`;
 };
 
-export { PREFIX, isProtectedFileUrl, routeOf, serveProtectedFile, fileUrlOf };
+export { isProtectedFileUrl, routeOf, serveProtectedFile, fileUrlOf };

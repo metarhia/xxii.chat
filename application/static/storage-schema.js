@@ -1,49 +1,30 @@
 import { compoundId } from './globalstorage.js';
 
-const HOSTED = [
-  'author',
-  'chat',
-  'feed',
-  'message',
-  'post',
-  'call',
-  'recording',
-  'file',
-  'vote',
-  'reaction',
-  'profile-photo',
-  'folder',
-  'entry',
-  'contactRequest',
-];
+const HOSTED = ['author', 'chat', 'feed', 'profile-photo'];
 const LOCAL = [
   'local-preference',
   'local-private-preference',
   'enrollment-merge',
   'installation',
   'storage-maintenance',
-  'membership',
-  'scope-key',
+  'account-event',
+  'account-state',
+  'list-key',
   'scope-state',
   'pairing-journal',
   'file-state',
   'recording-publication',
-  'recording-publisher',
   'selected-uplink',
-  'hosted-selection',
-  'hosted-access',
-  'hosting',
-  'opaque-scope',
+  'admission',
   'local-recording',
   'local-recording-poster',
   'local-studio-asset',
   'local-studio-settings',
   'local-file',
-  'local-video',
-  'local-video-poster',
-  'protected-binary',
-  'protected-manifest',
-  'attachment',
+  'file-cache',
+  'file-use',
+  'file-hold',
+  'file-unlink',
   'profile',
   'app-settings',
   'call-settings',
@@ -51,22 +32,98 @@ const LOCAL = [
   'contacts',
   'device-labels',
   'admin-transfers',
-  'checkpoint-sets',
   'leave-requests',
   'subscriptions',
   'saved-messages',
   'followed-threads',
   'blocked-contacts',
+  'accepted-groups',
+  'direct-pairs',
   'hidden',
   'sidebar-pins',
   'video-playlists',
   'playlist-items',
-  'receipt',
   'video-history',
-  'read-marks',
   'drafts',
+  'shared',
+  'recordings',
+  'period-check',
+  'period-node',
+  'period-finding',
 ];
-const IMMUTABLE = ['attachment-bytes', 'opaque-blob', 'opaque-envelope'];
+const CHAT_RECORDS = [
+  'chat-state',
+  'chat-order',
+  'chat-history',
+  'chat-change',
+  'chat-meta',
+  'chat-read',
+  'chat-key',
+  'chat-commit',
+  'chat-member',
+  'chat-group',
+  'chat-author',
+  'chat-head',
+  'key-position',
+  'chat-outbox',
+  'blob-ref',
+  'erase-due',
+  'personal-record',
+  'personal-name',
+  'personal-dead',
+  'personal-sweep',
+  'file-link',
+  'chat-listed',
+  'account-record',
+  'account-founding',
+  'account-marker',
+];
+const LOGS = ['chat-entry', 'chat-files', 'period-confirmation'];
+// Lists whose entries are never erased: each append names its head
+const LEDGERS = ['account-entry'];
+const PROTECTED = [
+  'scope-state',
+  'pairing-journal',
+  'list-key',
+  'chat-outbox',
+  'file-hold',
+];
+const INDEXES = new Map([
+  ['blob-ref', [{ fields: ['digest', 'staged'] }, 'operation']],
+  ['chat-member', ['role']],
+  ['key-position', ['commit']],
+  ['personal-record', ['queued']],
+  ['file-cache', ['used', 'digest', 'room']],
+  ['file-use', ['blob', 'room']],
+]);
+const ORDERED = new Map([
+  ['chat-state', { pin: 'number' }],
+  ['chat-change', { change: 'string' }],
+  [
+    'chat-order',
+    {
+      oldest: 'string',
+      newest: 'string',
+      mention: 'number',
+      reply: 'number',
+      parent: 'string',
+    },
+  ],
+  ['blob-ref', { staged: 'number' }],
+  ['erase-due', { due: 'number' }],
+  ['key-position', { seq: 'number', choice: '?string' }],
+  ['chat-member', { userId: 'string', account: 'string' }],
+  ['personal-name', { name: 'string' }],
+  ['personal-dead', { seq: 'number' }],
+  ['personal-sweep', { due: 'number' }],
+  ['file-link', { account: 'string', use: 'string' }],
+  ['chat-listed', { chat: 'string' }],
+  ['saved-messages', { newest: 'string' }],
+  ['followed-threads', { newest: 'string' }],
+  ['shared', { newest: 'string' }],
+  ['recordings', { newest: 'string' }],
+  ['video-history', { newest: 'string' }],
+]);
 
 const KEEPS = new Set([
   ...HOSTED,
@@ -80,21 +137,17 @@ const productEntity = (name, strategy, sync) => {
   const keeps = keepsExternalId(name);
   const fields = keeps ? { externalId: 'string' } : {};
   const indexes = keeps ? ['externalId'] : [];
-  if (name === 'message' || name === 'post') {
-    fields.content = { type: 'string', text: true };
-  }
-  if (name === 'file' || name === 'profile-photo') indexes.push('checksum');
-  if (name === 'hosted-access') indexes.push('allowed');
-  if (name === 'recording-publication') indexes.push('fileId');
-  if (name === 'opaque-blob') {
-    indexes.push({ fields: ['binary.namespace', 'binary.digest'] });
+  if (name === 'profile-photo') indexes.push('checksum');
+  const listed = INDEXES.get(name) ?? [];
+  indexes.push(...listed);
+  for (const [field, type] of Object.entries(ORDERED.get(name) ?? {})) {
+    fields[field] = type;
+    indexes.push(field);
   }
   let encrypt = '';
   if (name === 'local-private-preference') encrypt = 'xxii-preferences';
   if (name === 'enrollment-merge') encrypt = 'xxii-enrollment';
-  if (['scope-key', 'scope-state', 'pairing-journal'].includes(name)) {
-    encrypt = 'xxii-protected-state';
-  }
+  if (PROTECTED.includes(name)) encrypt = 'xxii-protected-state';
   return { fields, indexes, strategy, sync, encrypt };
 };
 
@@ -102,19 +155,15 @@ const productSchema = {
   entities: Object.fromEntries([
     ...HOSTED.map((name) => [name, productEntity(name, 'mutable', 'snapshot')]),
     ...LOCAL.map((name) => [name, productEntity(name, 'mutable', 'local')]),
-    ...IMMUTABLE.map((name) => [
+    ...CHAT_RECORDS.map((name) => [
       name,
-      productEntity(name, 'immutable', 'snapshot'),
+      productEntity(name, 'mutable', 'local'),
     ]),
-    ['opaque-operation', productEntity('opaque-operation', 'mutable', 'local')],
-    [
-      'membership-event',
-      productEntity('membership-event', 'immutable', 'local'),
-    ],
-    [
-      'membership-genesis',
-      productEntity('membership-genesis', 'immutable', 'local'),
-    ],
+    ...LOGS.map((name) => [name, productEntity(name, 'log', 'local')]),
+    ...LEDGERS.map((name) => [
+      name,
+      { ...productEntity(name, 'log', 'local'), ledger: true },
+    ]),
     [
       'conversation-evidence',
       productEntity('conversation-evidence', 'versioned', 'local'),

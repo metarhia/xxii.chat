@@ -12,12 +12,15 @@ const ME = 'a'.repeat(64);
 const OTHER = 'b'.repeat(64);
 const PAIR = `${ME}_${OTHER}`;
 const ON = { notifyDirect: true, notifyReplies: true, notifyText: true };
-const names = { nick: (peer) => `nick-${peer}`, chat: (chat) => `!${chat}` };
+const names = {
+  nick: (peer, nick) => nick || `nick-${peer}`,
+  chat: (chat) => `!${chat}`,
+};
 
 const input = (record, extra = {}) => ({
   id: 'm1',
   record: { author: OTHER, nick: 'alex', timestamp: 1, ...record },
-  parent: null,
+  isReply: false,
   me: ME,
   settings: ON,
   names,
@@ -67,8 +70,7 @@ test('a hidden chat sends no notice', async () => {
 test('a reply in a group names the chat', async () => {
   const { noticeOf } = await notice;
   const record = { chat: 'general', replyTo: 'm0', content: 'agreed' };
-  const parent = { author: ME, chat: 'general' };
-  const result = noticeOf(input(record, { parent }));
+  const result = noticeOf(input(record, { isReply: true }));
   assert.equal(result.title, '@alex replied in !general');
   assert.equal(result.body, 'agreed');
   assert.equal(result.chat, 'general');
@@ -77,9 +79,22 @@ test('a reply in a group names the chat', async () => {
 test('a post reply uses the feed label', async () => {
   const { noticeOf } = await notice;
   const record = { feed: 'news', replyTo: 'm0', content: 'nice' };
-  const parent = { author: ME, feed: 'news' };
-  const result = noticeOf(input(record, { parent }));
+  const result = noticeOf(input(record, { isReply: true }));
   assert.equal(result.title, '@alex replied in !news');
+});
+
+test('a followed thread and a mention notify too', async () => {
+  const { noticeOf } = await notice;
+  const record = { chat: 'general', replyTo: 'm0', content: 'more' };
+  const isFollowed = (chat, root) => chat === 'general' && root === 'm0';
+  const followed = noticeOf(input(record, { isFollowed }));
+  assert.equal(followed.title, '@alex replied in !general');
+  const isMention = () => true;
+  const plain = { chat: 'general', content: '@me look' };
+  const mention = noticeOf(input(plain, { isMention }));
+  assert.equal(mention.title, '@alex mentioned you in !general');
+  const quiet = { ...ON, notifyReplies: false };
+  assert.equal(noticeOf(input(plain, { isMention, settings: quiet })), null);
 });
 
 test('notifyText off hides the text', async () => {
@@ -108,13 +123,13 @@ test('settings and authors decide whether to notify', async () => {
   const { noticeOf } = await notice;
   const direct = { chat: PAIR, content: 'hi' };
   const reply = { chat: 'general', replyTo: 'm0', content: 'hi' };
-  const parent = { author: ME };
+  const isReply = true;
   const plain = { chat: 'general', content: 'hi' };
   const off = { ...ON, notifyDirect: false, notifyReplies: false };
   assert.equal(noticeOf(input(direct, { settings: off })), null);
-  assert.equal(noticeOf(input(reply, { parent, settings: off })), null);
+  assert.equal(noticeOf(input(reply, { isReply, settings: off })), null);
   assert.equal(noticeOf(input(plain)), null);
-  assert.equal(noticeOf(input(reply, { parent: { author: OTHER } })), null);
+  assert.equal(noticeOf(input(reply)), null);
   assert.equal(noticeOf(input({ ...direct, author: ME })), null);
   assert.equal(noticeOf(input({ ...direct, deleted: 5 })), null);
   assert.equal(noticeOf(input({ content: 'no chat' })), null);
@@ -124,7 +139,7 @@ test('settings and authors decide whether to notify', async () => {
   );
   const onlyReplies = { ...ON, notifyDirect: false };
   const inDirect = { ...direct, replyTo: 'm0' };
-  const result = noticeOf(input(inDirect, { parent, settings: onlyReplies }));
+  const result = noticeOf(input(inDirect, { isReply, settings: onlyReplies }));
   assert.equal(result.title, '@alex');
 });
 
@@ -134,14 +149,19 @@ test('the nick falls back to the contact list', async () => {
   assert.equal(noticeOf(input(record)).title, `@nick-${OTHER}`);
 });
 
-const createReplica = (records) => {
-  const listeners = new Map();
-  return {
-    on: (name, listener) => listeners.set(name, listener),
-    emit: (name, event) => listeners.get(name)?.(event),
-    get: (id) => records.get(id),
+test('the title names the account, not the nick of the entry', async () => {
+  const { noticeOf } = await notice;
+  const asked = [];
+  const nick = (...args) => {
+    asked.push(args);
+    return 'Mallory ·bbbbbb';
   };
-};
+  const account = { ...names, nick };
+  const record = { chat: PAIR, nick: 'Alice', content: 'hi' };
+  const result = noticeOf(input(record, { names: account }));
+  assert.equal(result.title, '@Mallory ·bbbbbb');
+  assert.deepEqual(asked, [[OTHER, 'Alice', PAIR]]);
+});
 
 const stubGlobals = (t, { hidden = true, posted = [] } = {}) => {
   const values = {
@@ -161,47 +181,155 @@ const stubGlobals = (t, { hidden = true, posted = [] } = {}) => {
   return posted;
 };
 
-test('only live messages are posted, once each', async (t) => {
-  const posted = stubGlobals(t);
+const DIRECT = `direct:${PAIR}`;
+
+const itemOf = (seq, type = 'message', userId = OTHER) => ({
+  chat: DIRECT,
+  seq,
+  period: 0,
+  opId: `op${seq}`,
+  type,
+  target: type === 'message' ? '' : 'op1',
+  userId,
+  deviceId: 'device',
+  body: { nick: 'alex', content: `text ${seq}`, mentions: [], timestamp: seq },
+  status: 'confirmed',
+  code: '',
+});
+
+const summaryOf = (last, extra = {}) => ({
+  chat: DIRECT,
+  head: { seq: last?.seq ?? 0, shown: last?.seq ?? 0 },
+  last,
+  unread: 0,
+  mentions: 0,
+  replies: 0,
+  ...extra,
+});
+
+const noticesOf = async () => {
   const { MessageNotices } = await notice;
-  const now = Date.now();
-  const records = new Map([
-    ['old', { author: OTHER, nick: 'alex', chat: PAIR, timestamp: now - 5000 }],
-    ['new', { author: OTHER, nick: 'alex', chat: PAIR, timestamp: now + 5000 }],
-  ]);
-  const replica = createReplica(records);
-  const notices = new MessageNotices({
+  return new MessageNotices({
     me: () => ME,
     names,
     preferences: () => ON,
   });
-  notices.watch(replica);
-  const delta = (target) => ({ entity: 'message', target, data: {} });
-  replica.emit('log', { deltas: [delta('old'), delta('new')] });
-  replica.emit('log', { deltas: [delta('new')] });
+};
+
+test('only fresh messages are posted, once each', async (t) => {
+  const posted = stubGlobals(t);
+  const notices = await noticesOf();
+  const first = summaryOf(itemOf(1));
+  notices.update(undefined, first);
+  const second = summaryOf(itemOf(2));
+  notices.update(first, second);
+  notices.update(second, second);
+  notices.update(second, summaryOf(itemOf(3, 'react')));
+  notices.update(second, summaryOf(itemOf(2, 'message', ME)));
+  notices.update(second, summaryOf(itemOf(3, 'message', ME)));
   await flush();
   assert.equal(posted.length, 1);
-  assert.equal(posted[0].message, 'new');
-  replica.emit('clear');
-  records.set('after', { ...records.get('new'), timestamp: now });
-  replica.emit('log', { deltas: [delta('after')] });
+  assert.equal(posted[0].message, 'op2');
+  assert.equal(posted[0].chat, PAIR);
+  assert.equal(posted[0].title, '@alex');
+  assert.equal(posted[0].body, 'text 2');
+});
+
+test('a head that moved before its entry still notifies', async (t) => {
+  const posted = stubGlobals(t);
+  const notices = await noticesOf();
+  const read = { read: { seq: 0, shown: 0 } };
+  const ahead = { ...summaryOf(null, read), head: { seq: 2, shown: 1 } };
+  const arrived = summaryOf(itemOf(2), read);
+  notices.update(summaryOf(itemOf(1), read), ahead);
+  notices.update(ahead, arrived);
+  notices.update(arrived, arrived);
   await flush();
-  assert.equal(posted.length, 1);
+  assert.deepEqual(
+    posted.map(({ message }) => message),
+    ['op2'],
+  );
+});
+
+test('counts that moved before their entry still mention', async (t) => {
+  const posted = stubGlobals(t);
+  const { MessageNotices } = await notice;
+  const preferences = () => ({ ...ON, notifyDirect: false });
+  const notices = new MessageNotices({ me: () => ME, names, preferences });
+  const read = { read: { seq: 0, shown: 0 } };
+  const first = summaryOf(itemOf(1), read);
+  const counted = { ...read, mentions: 1 };
+  const ahead = { ...summaryOf(null, counted), head: { seq: 2, shown: 1 } };
+  const arrived = summaryOf(itemOf(2), counted);
+  notices.update(undefined, first);
+  notices.update(first, ahead);
+  notices.update(ahead, arrived);
+  await flush();
+  assert.deepEqual(
+    posted.map(({ title }) => title),
+    [`@alex mentioned you in !${PAIR}`],
+  );
+});
+
+test('a chat first seen after the list counts from its read', async (t) => {
+  const posted = stubGlobals(t);
+  const notices = await noticesOf();
+  const unread = { read: { seq: 0, shown: 0 } };
+  notices.update(undefined, summaryOf(itemOf(1), unread));
+  notices.listed();
+  notices.update(undefined, summaryOf(itemOf(2), unread));
+  const read = { read: { seq: 3, shown: 3 } };
+  notices.update(undefined, summaryOf(itemOf(3), read));
+  await flush();
+  assert.deepEqual(
+    posted.map(({ message }) => message),
+    ['op2'],
+  );
+});
+
+test('an unknown followed thread waits and keeps the order', async (t) => {
+  const posted = stubGlobals(t);
+  const { MessageNotices } = await notice;
+  const answers = [];
+  const isFollowed = (chat, root) => {
+    if (root !== 'old') return root === 'new';
+    return new Promise((resolve) => void answers.push(resolve));
+  };
+  const hooks = { me: () => ME, names, preferences: () => ON, isFollowed };
+  const notices = new MessageNotices(hooks);
+  const GENERAL = 'chat:open:GeneralGeneralGeneralA';
+  const reply = (seq, replyTo) => {
+    const item = itemOf(seq);
+    const last = { ...item, chat: GENERAL, body: { ...item.body, replyTo } };
+    return summaryOf(last, { chat: GENERAL });
+  };
+  const start = summaryOf({ ...itemOf(1), chat: GENERAL }, { chat: GENERAL });
+  const older = reply(2, 'old');
+  const newer = reply(3, 'new');
+  notices.update(start, older);
+  notices.update(older, newer);
+  await flush();
+  assert.deepEqual(posted, []);
+  answers[0](true);
+  await flush();
+  assert.deepEqual(
+    posted.map(({ message, title }) => [message, title]),
+    [
+      ['op2', `@alex replied in !${GENERAL}`],
+      ['op3', `@alex replied in !${GENERAL}`],
+    ],
+  );
+  notices.update(newer, reply(4, 'old'));
+  notices.update(reply(4, 'old'), reply(5, 'other'));
+  answers[1](false);
+  await flush();
+  assert.equal(posted.length, 2);
 });
 
 test('a visible page posts nothing', async (t) => {
   const posted = stubGlobals(t, { hidden: false });
-  const { MessageNotices } = await notice;
-  const record = { author: OTHER, chat: PAIR, timestamp: Date.now() + 5000 };
-  const replica = createReplica(new Map([['m', record]]));
-  const notices = new MessageNotices({
-    me: () => ME,
-    names,
-    preferences: () => ON,
-  });
-  notices.watch(replica);
-  const deltas = [{ entity: 'message', target: 'm', data: {} }];
-  replica.emit('log', { deltas });
+  const notices = await noticesOf();
+  notices.update(summaryOf(itemOf(1)), summaryOf(itemOf(2)));
   await flush();
   assert.equal(posted.length, 0);
 });

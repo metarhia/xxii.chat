@@ -1,885 +1,1501 @@
-import { fail } from './canonical.js';
-import { collectCandidates } from './binary-io.js';
+import { fail, hasExactKeys, isB64u, utf8 } from './canonical.js';
 import {
-  createTombstone,
-  chunkLength,
-  entryOf,
+  draftKey,
+  binaryNamespace,
+  readBlocks,
+  readBytes,
+  readChunks,
+  readRange,
+  stopStream,
+  writeBytes,
+} from './binary-io.js';
+import { isChat } from './chat-entry.js';
+import { createCatalog } from './file-catalog.js';
+import { openChunk, sealChunk } from './file-chunks.js';
+import { createDetails, sealDetails } from './file-details.js';
+import { TOKEN_BYTES } from './file-links.js';
+import {
+  MAX_CHUNK,
   MAX_LENGTH,
   TAG_BYTES,
+  chunkLength,
+  chunkSizeOf,
+  createManifest,
+  entryOf,
+  fileKeyText,
+  isSealedScope,
+  newFileKey,
+  readFileKey,
+  sealManifest,
 } from './file-manifest.js';
-import {
-  planDelete,
-  planEviction,
-  planCollect,
-  tombstoneStatus,
-} from './file-retention.js';
+import { PINNED, cacheLimit, planEviction } from './file-retention.js';
+import { DEFAULTS, isWanted, normalizeSettings } from './file-settings.js';
+import { PEER_WAIT_MS, createSources } from './file-sources.js';
 import { readFile } from './file-stream.js';
-import { createProtectedFileBodies } from './protected-file-bodies.js';
-import { createProtectedFileManifests } from './protected-file-manifests.js';
-import { openChunk, sealChunk } from './file-chunks.js';
-import { createCatalog, chunkEntries } from './file-catalog.js';
-import { createFetcher } from './file-fetch.js';
-import { createUploader } from './file-upload.js';
-import { serverSource, meshSource } from './file-sources.js';
-import { ingest, publish } from './file-ingest.js';
-import { DEFAULTS, normalizeSettings, planWanted } from './file-settings.js';
+import { readWatchBlob } from './file-watch.js';
+import { serveMedia } from './globalstorage.js';
 import { sha256Hex } from './hash.js';
-import { findProductRecord, productData, productId } from './storage-schema.js';
+import { isHex64, isRandomId, isUserId, randomId } from './ids.js';
+import { queueLock } from './queue-lock.js';
+import { isScope, parseScope } from './scopes.js';
+import {
+  findProductRecord,
+  productData,
+  productId,
+  productRecord,
+} from './storage-schema.js';
 
+const CACHE = 'file-cache';
+const USE = 'file-use';
+const HOLD = 'file-hold';
 const STATE = 'file-state';
+const STATE_ID = 'state';
+const HOUR = 60 * 60 * 1000;
+const HOLD_MS = 24 * HOUR;
+const TOUCH_MS = 60_000;
 const PROGRESS_MS = 250;
-const MAX_UPLOADS = 4096;
-const CHUNK_INDEX_LIMIT = 65_536;
-const NATIVE_WRITE_BYTES = 4 * 1024 * 1024;
+const PAGE = 32;
+const COPY_PAGE = 512;
+const MAX_WAITING = 256;
+const MAX_OPENED = 64;
+const MAX_BLOB = MAX_CHUNK + TAG_BYTES;
+const META = [
+  'name',
+  'mime',
+  'size',
+  'width',
+  'height',
+  'duration',
+  'presentation',
+  'waveform',
+];
 
-const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
-const stateIdOf = async (scope, userId) => {
-  const digest = await sha256Hex(
-    encoder.encode(JSON.stringify([scope, userId])),
+const isDetailsRequest = (page) => {
+  if (!isHex64(page?.blob) || !isHex64(page.details)) return false;
+  if (hasExactKeys(page, ['blob', 'details', 'token'])) {
+    return isB64u(page.token, TOKEN_BYTES);
+  }
+  return (
+    hasExactKeys(page, ['blob', 'details', 'chat', 'operation']) &&
+    isChat(page.chat) &&
+    isRandomId(page.operation)
   );
-  return `${STATE}:${digest}`;
 };
 
-const readFileSettings = async (storage, scope, userId) => {
-  const id = await stateIdOf(scope, userId);
-  const record = await findProductRecord(storage, id, {
-    entity: STATE,
-    scope: `local:${id}`,
-  });
-  return record?.scope === `local:${id}` && record.data.settings
-    ? normalizeSettings(record.data.settings)
-    : DEFAULTS;
+const isPersonalOf = (scope, userId) => {
+  if (!isScope(scope)) return false;
+  const parsed = parseScope(scope);
+  return parsed.class === 'personal' && parsed.userId === userId;
 };
-const cipherView = (manifests, bodies, keyring, signal) => {
-  const indexes = new Map();
 
-  const indexManifest = (id, manifest) => {
-    if (!bodies.has(id)) return;
-    for (let index = 0; index < manifest.chunks.length; index++) {
-      const { id: chunk } = entryOf(manifest, index);
-      indexes.delete(chunk);
-      indexes.set(chunk, { id, manifest, index });
-    }
-    while (indexes.size > CHUNK_INDEX_LIMIT) {
-      indexes.delete(indexes.keys().next().value);
-    }
-  };
+const isFileScope = (lease, scope) =>
+  isChat(scope) || isPersonalOf(scope, lease.userId);
 
-  const read = async (id) => {
-    signal?.throwIfAborted();
-    if (manifests.has(id)) return manifests.read(id);
-    const found = indexes.get(id);
-    if (!found || !bodies.has(found.id)) return null;
-    const { manifest, index } = found;
-    const length = chunkLength(manifest, index);
-    const offset = index * manifest.chunkSize;
-    const plain = new Uint8Array(length);
-    let at = 0;
-    for await (const bytes of bodies.read(found.id, offset, length, signal)) {
-      plain.set(bytes, at);
-      at += bytes.length;
-    }
-    if (at !== length) return null;
-    const sealed = await sealChunk({
-      keyring,
-      file: manifest,
-      index,
-      plaintext: plain,
-    });
-    signal?.throwIfAborted();
-    return sealed.id === id ? sealed.bytes : null;
-  };
+const checkScope = (lease, scope) => {
+  if (!isFileScope(lease, scope)) fail('files/scope');
+};
 
-  const has = (id) => {
-    const cached = indexes.get(id);
-    return manifests.has(id) || Boolean(cached && bodies.has(cached.id));
-  };
-  return {
-    ...manifests,
-    has,
-    read,
-    indexManifest,
-    count: () => manifests.stored().size,
-  };
+const checkRoute = (lease, { chat, blob, operation }) => {
+  checkScope(lease, chat);
+  if (!isHex64(blob)) fail('files/blob');
+  if (!isRandomId(operation)) fail('files/operation');
+};
+
+const isLength = (size) =>
+  Number.isSafeInteger(size) && size > 0 && size <= MAX_LENGTH;
+
+const metaOf = (file) => {
+  const meta = {};
+  for (const name of META) {
+    if (file[name] !== undefined) meta[name] = file[name];
+  }
+  return meta;
+};
+
+const settingsOf = (value) => {
+  try {
+    return normalizeSettings(value ?? {});
+  } catch {
+    return DEFAULTS;
+  }
+};
+
+const outcomeOf = (error, signal, report) => {
+  if (signal.aborted) return { state: 'cancelled', code: 'file/cancelled' };
+  if (error?.name === 'QuotaExceededError') {
+    return { state: 'quota', code: 'file/quota' };
+  }
+  const code = typeof error?.code === 'string' ? error.code : 'file/failed';
+  const isAway = [
+    'file/unavailable',
+    'file/no-key',
+    'file/too-large',
+    'sync/offline',
+  ];
+  if (isAway.includes(code)) return { state: 'unavailable', code };
+  report(error);
+  return { state: 'failed', code };
 };
 
 const createFileService = (options) => {
-  const { scope: scopeOf, storage, remote = null, mesh = null } = options;
-  const { broadcast = () => {}, report = () => {}, now = Date.now } = options;
-  const { devices = () => [] } = options;
+  const { storage, account, keyOf, nodeBlobs = null } = options;
+  const { peers = () => [], broadcast = () => {} } = options;
+  const { report = () => {}, now = Date.now } = options;
+  const { binary } = storage;
+  const catalog = createCatalog();
   const jobs = new Map();
-  const outcomes = new Map();
-  let settings = DEFAULTS;
-  const { profile: profileOf = () => settings.profile } = options;
-  let uploads = new Set();
-  let expired = new Set();
-  let session = null;
-  let building = null;
-  let running = null;
-  let isAgain = false;
-  let cache = null;
+  const uploads = new Set();
+  const busy = new Map();
+  const editCopy = queueLock();
+  const waiting = { now: [], later: [] };
+  let running = 0;
+  let width = DEFAULTS.transfers.window;
+  let current = null;
+  let trimming = null;
+  let swept = 0;
 
-  const writeState = async (s, fields) => {
-    s.signal.throwIfAborted();
-    const id = productId(STATE, s.stateScope, s.stateId);
-    const options = {
-      entity: STATE,
-      scope: s.stateScope,
+  const owner = async (allowGuest = false) => {
+    const signal = account.signal?.();
+    const own = await account();
+    signal?.throwIfAborted();
+    const guest = allowGuest && (own === null || own === undefined);
+    if (!guest && !isUserId(own?.userId)) fail('files/no-access');
+    const { userId, deviceId } = own ?? { userId: 'guest' };
+    const scope = `local:files:${userId}`;
+    const namespace = `protected-${await binaryNamespace(scope)}`;
+    return { userId, deviceId, scope, namespace, signal };
+  };
+
+  const recordOf = (lease, entity, key) =>
+    findProductRecord(storage, key, { entity, scope: lease.scope });
+
+  const write = async (lease, entity, key, data) => {
+    const id = productId(entity, lease.scope, key);
+    const { scope, signal } = lease;
+    const options = { entity, scope, sync: 'local', signal };
+    const fields = productData(entity, key, data);
+    const revision = await storage.set(id, fields, options);
+    if (!revision) fail('files/changed');
+    return revision;
+  };
+
+  const remove = (lease, record) =>
+    storage.delete(record.recordId, {
+      entity: record.entity,
+      scope: lease.scope,
+      revision: record.revision,
       sync: 'local',
-      signal: s.signal,
-    };
-    if (await storage.has(id)) return storage.update(id, fields, options);
-    return storage.insert(productData(STATE, s.stateId, fields), {
-      ...options,
-      id,
+      signal: lease.signal,
     });
-  };
 
-  const saveUploads = (s) =>
-    writeState(s, { uploads: [...uploads].slice(0, MAX_UPLOADS) });
-
-  const build = async (info) => {
-    const { scope, store, keyring, userId } = info;
-    const lifetime = new AbortController();
-    const signal = AbortSignal.any(
-      [info.signal, lifetime.signal].filter(Boolean),
-    );
-    const stateId = await stateIdOf(scope, userId);
-    const stateScope = `local:${stateId}`;
-    const record = await findProductRecord(storage, stateId, {
-      entity: STATE,
-      scope: stateScope,
-    });
-    const saved = record?.scope === stateScope ? record.data : null;
-    const physical = { storage, scope, userId, signal };
-    const bodies = createProtectedFileBodies(physical);
-    const manifests = createProtectedFileManifests(physical);
-    await Promise.all([bodies.open(), manifests.open()]);
-    const blobs = cipherView(manifests, bodies, keyring, signal);
-    const catalog = createCatalog({
-      scope,
-      blobs,
-      keyring,
-      query: (args) => store.query(args),
-      skip: () => expired,
-      onManifest: blobs.indexManifest,
-      hasBody: bodies.has,
-    });
-    const server = remote === null ? null : serverSource({ remote, scope });
-    const peers = new Map();
-    const sources = () => {
-      if (settings.profile === 'local') return [];
-      const list = server === null ? [] : [server];
-      for (const device of mesh?.devices() ?? []) {
-        if (!peers.has(device)) {
-          const peer = mesh.peer;
-          peers.set(device, meshSource({ peer, device, scope }));
-        }
-        list.push(peers.get(device));
+  const eachRecord = async (lease, entity, where, use) => {
+    let cursor;
+    do {
+      const query = { entity, scope: lease.scope, where, limit: PAGE };
+      if (cursor) query.cursor = cursor;
+      const page = await storage.query(query);
+      for (const item of page.items) {
+        const record = productRecord(item);
+        if (record) await use(record);
       }
-      return list;
-    };
-    const fetcher = createFetcher({
-      blobs,
-      sources,
-      limits: () => settings.transfers,
-      report,
+      cursor = page.cursor;
+    } while (cursor);
+  };
+
+  const firstOf = async (lease, entity, where) => {
+    const query = { entity, scope: lease.scope, where, limit: 1 };
+    const { items } = await storage.query(query);
+    return items.length > 0 ? productRecord(items[0]) : null;
+  };
+
+  const readState = async (lease) => {
+    const record = await recordOf(lease, STATE, STATE_ID);
+    const { settings, bytes } = record?.data ?? {};
+    const isBytes = Number.isSafeInteger(bytes) && bytes > 0;
+    return { settings: settingsOf(settings), bytes: isBytes ? bytes : 0 };
+  };
+
+  const stateOf = (lease) => {
+    if (current?.userId === lease.userId) return current;
+    for (const job of jobs.values()) job.controller.abort();
+    const own = { userId: lease.userId, ready: null, tail: Promise.resolve() };
+    own.ready = readState(lease).catch((error) => {
+      if (current === own) current = null;
+      throw error;
     });
-    const uploader =
-      remote === null
-        ? null
-        : createUploader({
-            blobs,
-            remote,
-            report,
-            concurrency: settings.transfers.uploads,
-          });
-    return {
-      ...info,
-      signal,
-      lifetime,
-      stateId,
-      stateScope,
-      saved,
-      bodies,
-      blobs,
-      indexManifest: blobs.indexManifest,
-      catalog,
-      fetcher,
-      uploader,
-      server,
-      sources,
+    current = own;
+    return own;
+  };
+
+  const serial = (lease, task) => {
+    const own = stateOf(lease);
+    const run = own.tail.then(task);
+    own.tail = run.catch(() => {});
+    return run;
+  };
+
+  const saveState = (lease, state) =>
+    write(lease, STATE, STATE_ID, {
+      settings: state.settings,
+      bytes: state.bytes,
+    });
+
+  const changeBytes = async (lease, delta) => {
+    const state = await stateOf(lease).ready;
+    state.bytes = Math.max(0, state.bytes + delta);
+    await saveState(lease, state);
+  };
+
+  const addBytes = (lease, delta) =>
+    serial(lease, () => changeBytes(lease, delta));
+
+  const quiet = (error) => {
+    if (error?.code !== 'EBUSY') report(error);
+  };
+
+  const settingsNow = async (lease) => (await stateOf(lease).ready).settings;
+
+  const hashOf = (lease, ...parts) =>
+    sha256Hex(utf8(JSON.stringify([lease.userId, ...parts])));
+
+  const cacheKey = (lease, blob) => hashOf(lease, 'cache', blob);
+
+  const roomOf = (lease, chat) => hashOf(lease, chat);
+
+  const cachedOf = async (lease, blob) =>
+    recordOf(lease, CACHE, await cacheKey(lease, blob));
+
+  const bodyKey = (lease, key) =>
+    draftKey(lease.scope, key, { namespace: lease.namespace });
+
+  const enter = (key) => busy.set(key, (busy.get(key) ?? 0) + 1);
+
+  const leave = (key) => {
+    const left = busy.get(key) - 1;
+    if (left > 0) busy.set(key, left);
+    else busy.delete(key);
+  };
+
+  const readAll = (ref, signal) =>
+    readBytes(readRange(binary, ref, { signal }), ref.size);
+
+  const sealBytes = async (lease, bytes, digest, published) => {
+    const { namespace, signal } = lease;
+    const draft = await binary.open({ namespace, size: bytes.length, signal });
+    try {
+      await writeBytes(draft, bytes, 0, { signal });
+      const authorize = (ref) => digest === null || ref.digest === digest;
+      return await draft.seal({ signal, authorize, published });
+    } finally {
+      await draft.close();
+      await binary.discard({ namespace, id: draft.id }).catch(() => {});
+    }
+  };
+
+  const sealStream = async (lease, source, size, published) => {
+    const { namespace, signal } = lease;
+    const draft = await binary.open({ namespace, size, signal });
+    const stop = () => stopStream(source);
+    signal?.addEventListener('abort', stop, { once: true });
+    let writer = null;
+    try {
+      writer = draft.writer({ signal }).getWriter();
+      for await (const bytes of readChunks(source, size)) {
+        await writer.write(bytes);
+      }
+      await writer.close();
+      return await draft.seal({ signal, published });
+    } catch (error) {
+      await writer?.abort(error).catch(() => {});
+      throw error;
+    } finally {
+      writer?.releaseLock();
+      signal?.removeEventListener('abort', stop);
+      await draft.close();
+      await binary.discard({ namespace, id: draft.id }).catch(() => {});
+    }
+  };
+
+  const isReferenced = async (lease, digest) => {
+    for (const entity of [CACHE, HOLD]) {
+      const found = await firstOf(lease, entity, { digest });
+      if (found) return true;
+    }
+    const file = await cachedOf(lease, digest);
+    return file?.data.manifest?.digest === digest;
+  };
+
+  const dropBody = (lease, ref) =>
+    serial(lease, async () => {
+      if (await isReferenced(lease, ref.digest)) return;
+      await binary.remove(ref).catch(quiet);
+    });
+
+  const dropCache = async (lease, record) => {
+    const { body, manifest, size } = record.data;
+    const removed = await remove(lease, record);
+    if (!removed) return;
+    catalog.forget(record.data.blob);
+    await addBytes(lease, -size);
+    if (manifest) await dropBody(lease, manifest);
+    if (body) await dropBody(lease, body);
+    else await binary.discard(await bodyKey(lease, record.id)).catch(report);
+  };
+
+  const isLost = async (lease, record) => {
+    const { body, manifest } = record.data;
+    for (const ref of [body, manifest].filter(Boolean)) {
+      const isKept = await binary.has(ref);
+      if (isKept) continue;
+      await dropCache(lease, record);
+      return true;
+    }
+    return false;
+  };
+
+  const useOf = async (lease, chat, blob) => {
+    const key = await hashOf(lease, 'use', chat, blob);
+    const record = await recordOf(lease, USE, key);
+    if (record) return record;
+    const room = await roomOf(lease, chat);
+    await write(lease, USE, key, { room, blob });
+    return null;
+  };
+
+  const dropUnused = async (lease, blob) => {
+    const other = await firstOf(lease, USE, { blob });
+    if (other) return;
+    const cached = await cachedOf(lease, blob);
+    const isFree = cached && cached.data.used !== PINNED;
+    if (isFree && !busy.has(cached.id)) await dropCache(lease, cached);
+  };
+
+  const dropUse = async (lease, record) => {
+    const removed = await remove(lease, record);
+    if (removed) await dropUnused(lease, record.data.blob);
+  };
+
+  const limitOf = async (lease) => {
+    const state = await stateOf(lease).ready;
+    const estimate = await binary.estimate().catch(() => null);
+    return cacheLimit(state.settings.limits.total, estimate);
+  };
+
+  const evict = async (lease) => {
+    const state = await stateOf(lease).ready;
+    const limit = await limitOf(lease);
+    while (state.bytes > limit) {
+      const query = { entity: CACHE, scope: lease.scope, sort: 'used' };
+      const { items } = await storage.query({ ...query, limit: PAGE });
+      if (items.length === 0) {
+        await addBytes(lease, -state.bytes);
+        return;
+      }
+      const records = items.map(productRecord).filter(Boolean);
+      const candidates = records.map((record) => {
+        const { used, size } = record.data;
+        return { record, used, size };
+      });
+      const isBusy = ({ record }) => busy.has(record.id);
+      const need = state.bytes - limit;
+      const planned = planEviction(candidates, need, isBusy);
+      if (planned.evict.length === 0) return;
+      for (const { record } of planned.evict) await dropCache(lease, record);
+    }
+  };
+
+  const trim = (lease) => {
+    trimming ??= evict(lease).finally(() => {
+      trimming = null;
+    });
+    return trimming;
+  };
+
+  const touch = async (lease, record) => {
+    const { used } = record.data;
+    if (used === PINNED || now() - used < TOUCH_MS) return;
+    await write(lease, CACHE, record.id, { ...record.data, used: now() });
+  };
+
+  const keep = async (lease, chat, blob, fields) => {
+    const key = await cacheKey(lease, blob);
+    const found = await recordOf(lease, CACHE, key);
+    await useOf(lease, chat, blob);
+    await write(lease, CACHE, key, { blob, ...fields, used: PINNED });
+    const added = fields.size - (found?.data.size ?? 0);
+    if (added !== 0) await addBytes(lease, added);
+    if (found && !found.data.body) {
+      await binary.discard(await bodyKey(lease, key)).catch(report);
+    }
+  };
+
+  const watch = async ({ blob, details, token, chat, operation }) => {
+    const lease = await owner(true);
+    const right = token ?? [chat, operation];
+    const group = await hashOf(lease, 'watch', blob, details, right);
+    const room = await roomOf(lease, group);
+    const part = (id) => `watch:${id}`;
+    const read = async (id) => {
+      const key = await hashOf(lease, 'use', group, part(id));
+      const use = await recordOf(lease, USE, key);
+      if (!use) return null;
+      const record = await cachedOf(lease, part(id));
+      if (!record) return null;
+      if (await isLost(lease, record)) return null;
+      return readAll(record.data.body, lease.signal);
     };
+    const saved = async () => {
+      const ids = [];
+      await eachRecord(lease, USE, { room }, async ({ data }) => {
+        const record = await cachedOf(lease, data.blob);
+        if (!record) return;
+        if (await binary.has(record.data.body)) ids.push(record.data.blob);
+      });
+      lease.signal?.throwIfAborted();
+      return ids;
+    };
+    const pin = (id, bytes) =>
+      editCopy(async () => {
+        const published = (body) =>
+          keep(lease, group, part(id), {
+            blob: id,
+            digest: id,
+            size: body.size,
+            body,
+          });
+        await sealBytes(lease, bytes, id, published);
+        trim(lease).catch(report);
+      });
+    const clear = () =>
+      editCopy(() =>
+        eachRecord(lease, USE, { room }, async (use) => {
+          const { blob } = use.data;
+          await remove(lease, use);
+          if (await firstOf(lease, USE, { blob })) return;
+          const record = await cachedOf(lease, blob);
+          if (record) await dropCache(lease, record);
+        }),
+      );
+    return { read, saved, keep: pin, remove: clear };
   };
 
-  const isCurrent = ({ store }) => scopeOf()?.store === store;
-
-  const ensureCurrent = (s) => {
-    if (!isCurrent(s)) fail('files/no-access');
+  const unpin = async (lease, blob) => {
+    const record = await cachedOf(lease, blob);
+    if (record?.data.used !== PINNED) return;
+    await write(lease, CACHE, record.id, { ...record.data, used: now() });
   };
 
-  const current = async () => {
-    const info = scopeOf();
-    if (info === null) {
-      session?.lifetime.abort();
-      session = null;
-      settings = DEFAULTS;
+  const dropHold = async (lease, record) => {
+    const removed = await remove(lease, record);
+    if (!removed) return;
+    const { blob, body } = record.data;
+    const other = blob ? await firstOf(lease, HOLD, { blob }) : null;
+    if (blob && !other) await unpin(lease, blob);
+    if (body) await dropBody(lease, body);
+  };
+
+  const collectDrafts = async (lease, draftsBefore) => {
+    const options = { references: [], draftsBefore };
+    await storage.collectBinary(lease.namespace, options).catch(report);
+    await nodeBlobs?.collect(draftsBefore).catch(report);
+  };
+
+  const sweep = async (lease) => {
+    if (now() - swept < HOUR) return;
+    swept = now();
+    const before = now() - HOLD_MS;
+    await eachRecord(lease, HOLD, { opId: '' }, async (record) => {
+      if (record.data.at < before) await dropHold(lease, record);
+    });
+    await collectDrafts(lease, before);
+  };
+
+  const holdOf = async (lease, chat, file) => {
+    const { local, size } = file ?? {};
+    const record = isRandomId(local)
+      ? await recordOf(lease, HOLD, local)
+      : null;
+    const data = record?.data;
+    const isOwn = data?.chat === chat && data.size === size;
+    if (isOwn && data.from) return record;
+    const isKept = isOwn && data.body ? await binary.has(data.body) : false;
+    if (!isKept) fail('files/unknown');
+    return record;
+  };
+
+  const mark = async (lease, key, patch) => {
+    const record = await recordOf(lease, HOLD, key);
+    if (!record) fail('files/unknown');
+    const data = { ...record.data, ...patch };
+    await write(lease, HOLD, key, data);
+    return { ...record, data };
+  };
+
+  const holdData = (chat, size, fields) => ({
+    chat,
+    size,
+    at: now(),
+    opId: '',
+    plan: null,
+    blob: '',
+    details: '',
+    detailsText: '',
+    sent: '',
+    from: null,
+    digest: '',
+    body: null,
+    ...fields,
+  });
+
+  const hold = async ({ chat, size } = {}, source) => {
+    try {
+      const lease = await owner();
+      checkScope(lease, chat);
+      if (!isLength(size)) fail('files/size');
+      if (source.size !== undefined && source.size !== size) {
+        fail('files/size');
+      }
+      const local = randomId();
+      const data = holdData(chat, size, {});
+      const published = (body) =>
+        serial(lease, () =>
+          write(lease, HOLD, local, { ...data, digest: body.digest, body }),
+        );
+      await sealStream(lease, source, size, published);
+      sweep(lease).catch(report);
+      return { local };
+    } catch (error) {
+      await stopStream(source);
+      throw error;
+    }
+  };
+
+  const claim = async (chat, opId, files = []) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    if (!isRandomId(opId)) fail('files/operation');
+    const records = [];
+    for (const file of files) {
+      const record = await holdOf(lease, chat, file);
+      const owned = record.data.opId;
+      if (owned !== '' && owned !== opId) fail('files/claimed');
+      const isMarked = owned === opId;
+      const marked = isMarked ? record : await mark(lease, record.id, { opId });
+      records.push(marked);
+    }
+    return records;
+  };
+
+  // A message sent again under a new id keeps the files it holds
+  const rebind = async (chat, from, to, files = []) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    if (!isRandomId(to)) fail('files/operation');
+    for (const { local } of files) {
+      const record = isRandomId(local)
+        ? await recordOf(lease, HOLD, local)
+        : null;
+      const isOwn = record?.data.chat === chat && record.data.opId === from;
+      if (isOwn) await mark(lease, record.id, { opId: to });
+    }
+  };
+
+  const keyText = (record) => record.data.plan?.key ?? record.data.key ?? '';
+
+  const ownKey = async (lease, route) => {
+    const { chat, operation, blob } = route;
+    let found = null;
+    await eachRecord(lease, HOLD, { opId: operation }, (record) => {
+      if (record.data.chat === chat && record.data.blob === blob) {
+        found = record;
+      }
+    });
+    return found ? { key: readFileKey(keyText(found)) } : null;
+  };
+
+  const keyFor = async (lease, route) => {
+    const own = await ownKey(lease, route);
+    if (own) return own.key;
+    const { chat, operation, blob } = route;
+    const key = await keyOf(chat, operation, blob);
+    if (!(key instanceof Uint8Array)) fail('file/no-key');
+    return key.length === 0 ? null : key;
+  };
+
+  const planOf = async (lease, record) => {
+    if (record.data.plan) return record;
+    const isSealed = isSealedScope(record.data.chat);
+    const key = isSealed ? fileKeyText(newFileKey()) : '';
+    const plan = { key, at: now() };
+    return mark(lease, record.id, { plan, blob: '', details: '', sent: '' });
+  };
+
+  const sealedChunks = async function* (lease, record) {
+    const { body, plan } = record.data;
+    const fileKey = readFileKey(plan.key);
+    const source = readRange(binary, body, { signal: lease.signal });
+    const blockSize = chunkSizeOf(body.size);
+    const blocks = readBlocks(source, body.size, { blockSize });
+    let index = 0;
+    for await (const plaintext of blocks) {
+      yield await sealChunk({ fileKey, index, plaintext });
+      index++;
+    }
+  };
+
+  const advance = (upload, bytes, status) => {
+    const { progress } = upload;
+    progress.done += bytes;
+    const time = now();
+    const isLast = progress.done >= progress.size;
+    if (!isLast && status === 'duplicate' && !upload.shown) return;
+    if (!isLast && time - upload.shown < PROGRESS_MS) return;
+    upload.shown = time;
+    broadcast('protectedfiles/sending', { chat: upload.chat, ...progress });
+  };
+
+  const detailsOf = async (record, file) => {
+    if (!file.details) return { details: '', detailsText: '' };
+    const fileKey = readFileKey(record.data.plan.key);
+    const details = createDetails(file.details);
+    const sealed = await sealDetails({ fileKey, details });
+    return { details: sealed.id, detailsText: sealed.text };
+  };
+
+  const sealFile = async (lease, upload, record, file) => {
+    const { chat, body, plan } = record.data;
+    const chunks = [];
+    for await (const sealed of sealedChunks(lease, record)) {
+      chunks.push({ id: sealed.id, plain: sealed.plain });
+      advance(upload, sealed.length);
+    }
+    const manifest = createManifest({ length: body.size, chunks });
+    const fileKey = readFileKey(plan.key);
+    const done = await sealManifest({ fileKey, manifest });
+    const text = utf8(done.text);
+    const size = body.size + text.length;
+    const fields = { size, digest: body.digest, body };
+    const published = (stored) =>
+      keep(lease, chat, done.id, { ...fields, manifest: stored });
+    await sealBytes(lease, text, done.id, published);
+    catalog.forget(done.id);
+    const shown = await detailsOf(record, file);
+    return { blob: done.id, ...shown };
+  };
+
+  const itemOf = (file, record) => ({
+    ...metaOf(file),
+    blob: record.data.blob,
+    key: keyText(record),
+    details: record.data.details,
+  });
+
+  const sealOne = async (lease, upload, record, file) => {
+    if (record.data.from || record.data.blob) {
+      advance(upload, record.data.size);
+      return record;
+    }
+    const planned = await planOf(lease, record);
+    const sealed = await sealFile(lease, upload, planned, file);
+    return mark(lease, record.id, sealed);
+  };
+
+  const withUpload = async (item, task) => {
+    const { chat, opId, records, state } = item;
+    const owned = await owner();
+    const held = records.reduce((sum, record) => sum + record.data.size, 0);
+    const size = item.size ?? held;
+    const progress = { opId, state, size, done: 0 };
+    const controller = new AbortController();
+    const upload = { chat, controller, progress, shown: 0 };
+    const signals = [controller.signal, owned.signal].filter(Boolean);
+    const lease = { ...owned, signal: AbortSignal.any(signals) };
+    uploads.add(upload);
+    try {
+      return await task(lease, upload);
+    } catch (error) {
+      const stopped = { chat, ...progress, state: 'stopped' };
+      broadcast('protectedfiles/sending', stopped);
+      throw error;
+    } finally {
+      uploads.delete(upload);
+    }
+  };
+
+  const blobsOf = (items) => {
+    const named = items.flatMap(({ blob, details }) => [blob, details]);
+    return [...new Set(named.filter(Boolean))].sort();
+  };
+
+  const nodeOf = (route, id, options) => {
+    if (!nodeBlobs?.available()) return null;
+    const { chat, operation } = route;
+    const { signal, onWait } = options;
+    const asked = { operation, limit: MAX_BLOB, signal, onWait };
+    return nodeBlobs.get(chat, id, asked);
+  };
+
+  const getBlob = createSources({ node: nodeOf, peers });
+
+  const storedOf = async (lease, record, signal) => {
+    try {
+      return await readAll(record.data.manifest, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const isGone = await isLost(lease, record);
+      if (!isGone) throw error;
       return null;
     }
-    if (session?.store === info.store) return session;
-    if (building?.store === info.store) return building.ready;
-    session?.lifetime.abort();
-    session = null;
-    const pending = { store: info.store, ready: null };
-    building = pending;
-    pending.ready = build(info)
-      .then((made) => {
-        if (building !== pending || !isCurrent(info)) {
-          made.lifetime.abort();
-          return null;
-        }
-        const saved = made.saved;
-        settings = saved?.settings
-          ? normalizeSettings(saved.settings)
-          : DEFAULTS;
-        uploads = new Set(Array.isArray(saved?.uploads) ? saved.uploads : []);
-        expired = new Set(Array.isArray(saved?.expired) ? saved.expired : []);
-        cache = null;
-        session = made;
-        return made;
-      })
-      .finally(() => {
-        if (building === pending) building = null;
-      });
-    return pending.ready;
   };
 
-  const need = async () => {
-    const found = await current();
-    if (found === null) fail('files/no-access');
-    return found;
+  const manifestOf = async (lease, route, signal, wait = 0) => {
+    const { blob } = route;
+    const fileKey = await keyFor(lease, route);
+    const known = catalog.get(blob, fileKey);
+    if (known) return known;
+    const record = await cachedOf(lease, blob);
+    let bytes = record?.data.manifest
+      ? await storedOf(lease, record, signal)
+      : null;
+    bytes ??= await getBlob(route, blob, { signal, wait });
+    return catalog.open(blob, decoder.decode(bytes), fileKey);
   };
 
-  const index = async (s) => {
-    s.signal?.throwIfAborted();
-    if (cache !== null) return cache;
-    const loaded = await s.catalog.files();
-    s.signal?.throwIfAborted();
-    cache ??= loaded;
-    return cache;
+  const idsOf = (opened, route) => {
+    const { manifest } = opened;
+    const ids = manifest.chunks.map((entry) => entry.slice(0, 64));
+    return [route.blob, route.details, ...ids].filter(Boolean);
   };
 
-  const settle = async (s, manifest) => {
-    const text = await s.fetcher.manifestBytes(manifest, s.signal);
-    return text !== null;
+  const partsOf = async (lease, record) => {
+    const { chat, opId, blob, details, from } = record.data;
+    const route = from ? { ...from, blob } : { chat, operation: opId, blob };
+    const opened = await manifestOf(lease, route, lease.signal);
+    return idsOf(opened, { blob, details });
   };
 
-  const lookup = async (s, fileId) => {
-    let loaded = await index(s);
-    let view = loaded.files.find((item) => item.fileId === fileId);
-    if (view === undefined) {
-      const pending = loaded.pending.filter((item) => item.fileId === fileId);
-      for (const { manifest } of pending) await settle(s, manifest);
-      if (pending.length > 0) {
-        loaded = await s.catalog.files();
-        s.signal?.throwIfAborted();
-        cache = loaded;
-        view = loaded.files.find((item) => item.fileId === fileId);
+  const seal = async (chat, opId, files = []) => {
+    const records = await claim(chat, opId, files);
+    const item = { chat, opId, records, state: 'sealing' };
+    return withUpload(item, async (lease, upload) => {
+      const items = [];
+      const parts = new Set();
+      for (let at = 0; at < files.length; at++) {
+        const sealed = await sealOne(lease, upload, records[at], files[at]);
+        const ids = await partsOf(lease, sealed);
+        for (const id of ids) parts.add(id);
+        items.push(itemOf(files[at], sealed));
       }
-    }
-    if (view === undefined) fail('files/unknown');
-    const found = loaded.items.find((item) => item.id === view.manifestId);
-    return { ...found, view };
-  };
-
-  const statusOf = (view) => {
-    if (jobs.has(view.manifestId)) return 'fetching';
-    if (view.complete) return 'complete';
-    const status = outcomes.get(view.manifestId)?.state;
-    if (status === 'quota' || status === 'unavailable') return status;
-    return view.present > 0 ? 'partial' : 'remote';
-  };
-
-  const list = async (args = {}) => {
-    const s = await current();
-    if (s === null) return { items: [], pending: 0 };
-    const loaded = await s.catalog.files();
-    s.signal?.throwIfAborted();
-    cache = loaded;
-    const { kind, limit = 256 } = args;
-    const wanted = loaded.files.filter((v) => !kind || v.kind === kind);
-    const items = wanted.slice(0, limit).map((view) => {
-      const job = jobs.get(view.manifestId);
-      const progress = job?.progress ?? null;
-      return { ...view, status: statusOf(view), progress };
+      return { files: items, blobs: blobsOf(items), parts: parts.size };
     });
-    return { items, pending: loaded.pending.length };
   };
 
-  const throttle = (task) => {
+  const uploadFile = async (lease, upload, record) => {
+    const { chat, opId, blob, details, detailsText } = record.data;
+    const { signal } = lease;
+    const route = { chat, operation: opId, blob };
+    const opened = await manifestOf(lease, route, signal);
+    const kept = await cachedOf(lease, blob);
+    if (!kept?.data.manifest) fail('files/unsealed');
+    const text = await readAll(kept.data.manifest, signal);
+    let index = 0;
+    for await (const sealed of sealedChunks(lease, record)) {
+      const { id } = entryOf(opened.manifest, index);
+      if (sealed.id !== id) fail('file/chunk-hash');
+      const { bytes } = sealed;
+      const status = await nodeBlobs.putBytes(chat, opId, id, bytes, {
+        signal,
+      });
+      advance(upload, sealed.length, status);
+      index++;
+    }
+    if (details) {
+      await nodeBlobs.putBytes(chat, opId, details, utf8(detailsText), {
+        signal,
+      });
+    }
+    await nodeBlobs.putBytes(chat, opId, blob, text, { signal });
+  };
+
+  const copyFile = async (lease, upload, record) => {
+    const { chat, opId, blob, details, from } = record.data;
+    const { signal } = lease;
+    const source = { ...from, blob };
+    const opened = await manifestOf(lease, source, signal, 0);
+    const ids = idsOf(opened, { blob, details });
+    for (let at = 0; at < ids.length; at += COPY_PAGE) {
+      const page = ids.slice(at, at + COPY_PAGE);
+      await nodeBlobs
+        .copy(chat, opId, from, page, { signal })
+        .catch((error) => {
+          if (error?.code === 'protected/missing') fail('files/unavailable');
+          throw error;
+        });
+    }
+    advance(upload, record.data.size);
+  };
+
+  const stageOne = async (lease, upload, record) => {
+    const { chat, opId, blob, details, sent, from } = record.data;
+    if (!blob) fail('files/unsealed');
+    const route = from ? { ...from, blob } : { chat, operation: opId, blob };
+    if (sent !== blob) {
+      if (!nodeBlobs?.available()) fail('sync/offline');
+      try {
+        if (from) await copyFile(lease, upload, record);
+        else await uploadFile(lease, upload, record);
+      } catch (error) {
+        if (error?.code !== 'blob/sent') throw error;
+      }
+      await mark(lease, record.id, { sent: blob });
+    } else {
+      advance(upload, record.data.size, 'duplicate');
+    }
+    const opened = await manifestOf(lease, route, lease.signal);
+    return idsOf(opened, { blob, details });
+  };
+
+  const heldOf = async (lease, chat, opId) => {
+    const records = [];
+    await eachRecord(lease, HOLD, { opId }, (record) => {
+      if (record.data.chat === chat) records.push(record);
+    });
+    return records;
+  };
+
+  const stage = async (chat, opId) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    if (!isRandomId(opId)) fail('files/operation');
+    const records = await heldOf(lease, chat, opId);
+    const item = { chat, opId, records, state: 'uploading' };
+    return withUpload(item, async (owned, upload) => {
+      const parts = new Set();
+      const items = [];
+      for (const record of records) {
+        const ids = await stageOne(owned, upload, record);
+        for (const id of ids) parts.add(id);
+        items.push(record.data);
+      }
+      return { blobs: blobsOf(items), parts: parts.size };
+    });
+  };
+
+  const release = async (chat, opId, files = []) => {
+    const lease = await owner();
+    for (const upload of uploads) {
+      const isOwn = upload.chat === chat && upload.progress.opId === opId;
+      if (isOwn) upload.controller.abort();
+    }
+    for (const { local } of files) {
+      const record = isRandomId(local)
+        ? await recordOf(lease, HOLD, local)
+        : null;
+      const isOwn = record?.data.chat === chat && record.data.opId === opId;
+      if (isOwn) await dropHold(lease, record);
+    }
+    sweep(lease).catch(report);
+    trim(lease).catch(report);
+  };
+
+  const waitingOf = (onProgress) => () => onProgress({ state: 'waiting' });
+
+  const reserve = async (lease, route, bytes) => {
+    const { chat, blob } = route;
+    const size = bytes.length;
+    const published = async (manifest) => {
+      const data = { blob, size, used: now(), digest: '', body: null };
+      await write(lease, CACHE, await cacheKey(lease, blob), {
+        ...data,
+        manifest,
+      });
+      await useOf(lease, chat, blob);
+      await addBytes(lease, size);
+    };
+    await sealBytes(lease, bytes, null, published);
+  };
+
+  const settle = (lease, key, body) =>
+    serial(lease, async () => {
+      const record = await recordOf(lease, CACHE, key);
+      if (!record) return false;
+      const size = record.data.size + body.size;
+      const data = { ...record.data, size, digest: body.digest, body };
+      await write(lease, CACHE, key, data);
+      await changeBytes(lease, body.size);
+      return true;
+    });
+
+  const fetchChunks = async (lease, job, key, signal, onProgress) => {
+    const { blob } = job;
+    const onWait = waitingOf(onProgress);
+    const reserved = await recordOf(lease, CACHE, key);
+    const options = { signal, onWait };
+    const first = { ...options, wait: job.urgent ? 0 : PEER_WAIT_MS };
+    const bytes = reserved ? null : await getBlob(job, blob, first);
+    const fileKey = await keyFor(lease, job);
+    const opened = bytes
+      ? await catalog.open(blob, decoder.decode(bytes), fileKey)
+      : await manifestOf(lease, job, signal);
+    const { manifest } = opened;
+    if (manifest.length !== job.size) fail('file/size');
+    if (bytes) await reserve(lease, job, bytes);
+    const count = manifest.chunks.length;
+    const where = await bodyKey(lease, key);
+    const size = manifest.length;
+    const draft = await binary.open({ ...where, size, signal });
+    let kept = false;
+    let body;
+    try {
+      const { length } = await draft.progress();
+      const first = Math.floor(length / manifest.chunkSize);
+      for (let index = first; index < count; index++) {
+        const { id } = entryOf(manifest, index);
+        const asked = index === 0 ? first : options;
+        const chunk = await getBlob(job, id, asked);
+        const args = { fileKey: opened.fileKey, manifest, index, bytes: chunk };
+        const plaintext = await openChunk(args);
+        const offset = index * manifest.chunkSize;
+        await writeBytes(draft, plaintext, offset, { signal, overwrite: true });
+        onProgress({ state: 'running', count, stored: index + 1 });
+      }
+      body = await draft.seal({
+        signal,
+        authorize: (ref) => ref.size === manifest.length,
+        published: async (ref) => {
+          kept = await settle(lease, key, ref);
+        },
+      });
+    } finally {
+      await draft.close();
+    }
+    if (!kept) await dropBody(lease, body);
+    await binary.discard(where).catch(() => {});
+    onProgress({ state: 'complete', count, stored: count });
+  };
+
+  const download = async (lease, job, signal, onProgress) => {
+    const key = await cacheKey(lease, job.blob);
+    enter(key);
+    try {
+      await keyFor(lease, job);
+      const found = await recordOf(lease, CACHE, key);
+      const isGone = found ? await isLost(lease, found) : true;
+      const body = isGone ? null : found.data.body;
+      if (body) await manifestOf(lease, job, signal);
+      if (body && body.size !== job.size) fail('file/size');
+      if (body) {
+        await useOf(lease, job.chat, job.blob);
+        await touch(lease, found);
+        return;
+      }
+      const limit = await limitOf(lease);
+      if (job.size > limit) fail('file/too-large');
+      await fetchChunks(lease, job, key, signal, onProgress);
+      await useOf(lease, job.chat, job.blob);
+    } finally {
+      leave(key);
+      if (signal.aborted) await dropUnused(lease, job.blob).catch(report);
+      trim(lease).catch(report);
+      sweep(lease).catch(report);
+    }
+  };
+
+  const progressOf = (job) => {
     let last = 0;
     return (progress) => {
-      if (task.signal?.aborted) return;
       const time = now();
-      if (time - last < PROGRESS_MS && progress.state === 'running') return;
+      if (progress.state === 'running' && time - last < PROGRESS_MS) return;
       last = time;
-      task.progress = progress;
-      broadcast('files/progress', { manifest: task.id, ...progress });
+      job.progress = progress;
+      const { chat, blob } = job;
+      broadcast('protectedfiles/progress', { chat, blob, ...progress });
     };
   };
 
-  const downloadBody = async (s, id, manifest, signal, onProgress) => {
-    if (s.bodies.has(id)) return { state: 'complete' };
-    let offset = await s.bodies.begin(id);
-    const count = manifest.chunks.length;
-    const first = Math.floor(offset / manifest.chunkSize);
-    for (let index = first; index < count; index++) {
-      const start = index * manifest.chunkSize;
-      if (offset >= start + chunkLength(manifest, index)) continue;
-      signal.throwIfAborted();
-      const sealed = await s.fetcher.chunk(manifest, index, signal);
-      const plain = await openChunk({
-        keyring: s.keyring,
-        manifest,
-        index,
-        bytes: sealed,
-      });
-      for (
-        let at = offset - start;
-        at < plain.length;
-        at += NATIVE_WRITE_BYTES
-      ) {
-        signal.throwIfAborted();
-        const part = plain.subarray(at, at + NATIVE_WRITE_BYTES);
-        offset = await s.bodies.append(id, part, { offset });
-      }
-      onProgress({
-        state: 'running',
-        count,
-        stored: index + 1,
-        storedBytes: offset,
-      });
+  const admit = () => {
+    while (running < width) {
+      const job = waiting.now.shift() ?? waiting.later.shift();
+      if (!job) return;
+      running++;
+      job.start();
     }
-    signal.throwIfAborted();
-    await s.bodies.complete(id, manifest);
-    s.indexManifest(id, manifest);
-    onProgress({
-      state: 'complete',
-      count,
-      stored: count,
-      storedBytes: offset,
-    });
-    return { state: 'complete' };
   };
 
-  const download = async (s, found, requested) => {
-    const { manifest, id } = found;
+  const unqueue = (job) => {
+    for (const list of [waiting.now, waiting.later]) {
+      const at = list.indexOf(job);
+      if (at !== -1) list.splice(at, 1);
+    }
+  };
+
+  const turn = (job, signal) =>
+    new Promise((resolve, reject) => {
+      const quit = () => {
+        unqueue(job);
+        reject(signal.reason);
+      };
+      if (signal.aborted) return void quit();
+      job.start = () => {
+        signal.removeEventListener('abort', quit);
+        resolve();
+      };
+      signal.addEventListener('abort', quit, { once: true });
+      waiting[job.urgent ? 'now' : 'later'].push(job);
+      admit();
+    });
+
+  const runJob = async (lease, job, signal) => {
+    await turn(job, signal);
+    try {
+      await download(lease, job, signal, progressOf(job));
+    } finally {
+      running--;
+      admit();
+    }
+  };
+
+  const promote = (job) => {
+    if (job.urgent) return;
+    job.urgent = true;
+    const at = waiting.later.indexOf(job);
+    if (at === -1) return;
+    waiting.later.splice(at, 1);
+    waiting.now.push(job);
+  };
+
+  const fetchFile = async (route = {}, urgent = true) => {
+    const { chat, blob, size, operation } = route;
+    const lease = await owner();
+    checkRoute(lease, route);
+    if (!isLength(size)) fail('files/size');
+    const { transfers } = await settingsNow(lease);
+    width = transfers.window;
+    const id = `${chat}\n${blob}`;
     const known = jobs.get(id);
-    if (known && !known.signal?.aborted) return known.promise;
-    if (jobs.size >= settings.transfers.window) {
+    if (known) {
+      if (urgent) promote(known);
+      return known.promise;
+    }
+    const queue = urgent ? waiting.now : waiting.later;
+    if (queue.length >= MAX_WAITING) {
       return { state: 'unavailable', code: 'file/busy' };
     }
     const controller = new AbortController();
-    const task = {
-      id,
+    const signals = [controller.signal, lease.signal].filter(Boolean);
+    const signal = AbortSignal.any(signals);
+    const job = {
+      chat,
+      blob,
+      size,
+      operation,
+      urgent,
       controller,
-      signal: s.signal,
-      progress: null,
+      progress: { state: 'waiting' },
+      start: null,
       promise: null,
     };
-    const onProgress = throttle(task);
-    const signal = AbortSignal.any(
-      [controller.signal, s.signal, requested].filter(Boolean),
-    );
-    task.promise = downloadBody(s, id, manifest, signal, onProgress)
+    job.promise = runJob(lease, job, signal)
       .then(
-        (result) => {
-          if (!s.signal?.aborted) outcomes.set(id, result);
-          return result;
-        },
-        (error) => {
-          const code = error.code;
-          let state = 'failed';
-          if (signal.aborted) {
-            state = 'cancelled';
-          } else if (
-            code === 'file/quota' ||
-            error.name === 'QuotaExceededError'
-          ) {
-            state = 'quota';
-          } else if (code === 'file/unavailable' || code === 'file/busy') {
-            state = 'unavailable';
-          } else {
-            report(error);
-          }
-          const result = { state, code };
-          if (!s.signal?.aborted) outcomes.set(id, result);
-          return result;
-        },
+        () => ({ state: 'complete' }),
+        (error) => outcomeOf(error, signal, report),
       )
       .finally(() => {
-        if (jobs.get(id) === task) jobs.delete(id);
-        if (!s.signal?.aborted) {
-          cache = null;
-          broadcast('files/changed', { manifest: id });
-        }
+        jobs.delete(id);
+        broadcast('protectedfiles/changed', { chat, blob });
       });
-    jobs.set(id, task);
-    return task.promise;
+    jobs.set(id, job);
+    return job.promise;
   };
 
-  const uploadPass = async (s, { items }) => {
-    if (settings.profile === 'local' || !s.uploader || !uploads.size) return;
-    const byId = new Map(items.map((item) => [item.id, item]));
-    for (const id of [...uploads]) {
-      if (settings.profile === 'local') break;
-      s.signal?.throwIfAborted();
-      const found = byId.get(id);
-      if (found === undefined) {
-        const isKnown = s.blobs.has(id);
-        if (!isKnown) uploads.delete(id);
-        continue;
-      }
-      const { manifest } = found;
-      const task = {
-        scope: s.scope,
-        manifest,
-        manifestId: id,
-        signal: s.signal,
-      };
-      const result = await s.uploader.push(task).catch((error) => {
-        if (!s.signal?.aborted) report(error);
-        return { state: 'failed' };
-      });
-      if (result.state === 'complete') uploads.delete(id);
-      if (result.state === 'quota' || result.state === 'busy') break;
-    }
-    await saveUploads(s);
-  };
-
-  const downloadPass = async (s, loaded) => {
-    const items = loaded.files.map((view) => ({ ...view }));
-    const profile = await profileOf();
-    const wanted = planWanted(items, { ...settings, profile });
-    const byId = new Map(loaded.items.map((item) => [item.id, item]));
-    for (const id of wanted) {
-      s.signal?.throwIfAborted();
-      const state = outcomes.get(id)?.state;
-      const paused = ['unavailable', 'quota', 'cancelled'].includes(state);
-      const job = jobs.get(id);
-      if (paused || (job && !job.signal?.aborted)) continue;
-      await download(s, byId.get(id));
-    }
-  };
-
-  const pass = async () => {
-    const s = await current();
-    if (s === null) return;
-    let loaded = await s.catalog.files();
-    let learned = 0;
-    for (const ref of loaded.pending) {
-      if (await settle(s, ref.manifest).catch(() => false)) learned++;
-    }
-    if (learned > 0) loaded = await s.catalog.files();
-    s.signal?.throwIfAborted();
-    cache = loaded;
-    await uploadPass(s, loaded);
-    await downloadPass(s, loaded);
-    if (!s.signal?.aborted) broadcast('files/changed', {});
-  };
-
-  const reconcile = () => {
-    if (running !== null) {
-      isAgain = true;
-      return running;
-    }
-    running = (async () => {
-      do {
-        isAgain = false;
-        await pass().catch((error) => {
-          if (error.name !== 'AbortError') report(error);
-        });
-      } while (isAgain);
-    })().finally(() => {
-      running = null;
-    });
-    return running;
-  };
-
-  const published = async (s, manifestId, data) => {
-    uploads.add(manifestId);
-    await saveUploads(s);
-    cache = null;
-    broadcast('files/changed', data);
-    reconcile();
-  };
-
-  const kick = () => {
-    outcomes.clear();
-    session?.fetcher.unban();
-    cache = null;
-    return reconcile();
-  };
-
-  const add = async (args) => {
-    const s = await need();
-    const {
-      source,
-      signal: requested,
-      expected,
-      link,
-      publication,
-      ...input
-    } = args;
-    if (
-      expected &&
-      (expected.userId !== s.userId || expected.deviceId !== s.deviceId)
-    ) {
-      fail('files/account-changed');
-    }
-    const signal = AbortSignal.any([s.signal, requested].filter(Boolean));
-    if (!source) fail('files/source');
-    if (publication) {
-      const { entries, pending } = await s.catalog.files();
-      const known = entries.find(({ fileId }) => fileId === publication);
-      const waiting = pending.find(({ fileId }) => fileId === publication);
-      if (known || waiting) {
-        signal.throwIfAborted();
-        return {
-          fileId: publication,
-          rev: (known ?? waiting).rev,
-          length: known?.length ?? input.size,
-          manifestId: known?.manifestId ?? waiting.manifest,
-        };
-      }
-    }
-    const task = { progress: null, id: '', signal: s.signal };
-    const onProgress = throttle(task);
-    const done = await ingest({
-      session: s,
-      blobs: s.blobs,
-      source,
-      input,
-      signal,
-      link,
-      publication,
-      chunkSize: args.chunkSize,
-      onProgress: ({ count, bytes }) =>
-        onProgress({
-          state: 'running',
-          count,
-          stored: count,
-          storedBytes: bytes,
-        }),
-    });
-    await published(s, done.manifestId, { manifest: done.manifestId });
-    const { fileId, rev } = done.manifest;
-    const { length } = done.manifest;
-    return { fileId, rev, length, manifestId: done.manifestId };
-  };
-
-  const fetchFile = async ({ fileId, signal } = {}) => {
-    const s = await need();
-    const found = await lookup(s, fileId);
-    outcomes.delete(found.id);
-    return download(s, found, signal);
-  };
-
-  const cancel = async ({ fileId } = {}) => {
-    const s = await need();
-    const found = await lookup(s, fileId);
-    const job = jobs.get(found.id);
+  const cancel = ({ chat, blob } = {}) => {
+    const job = jobs.get(`${chat}\n${blob}`);
     job?.controller.abort();
     return { cancelled: job !== undefined };
   };
 
-  const rangeOf = async function* (fileId, start, end, requested) {
-    const s = await need();
-    const { manifest, id } = await lookup(s, fileId);
-    const signal = AbortSignal.any([s.signal, requested].filter(Boolean));
-    if (s.bodies.has(id)) {
-      const length = (end ?? manifest.length) - start;
-      for await (const bytes of s.bodies.read(id, start, length, signal)) {
-        ensureCurrent(s);
-        yield bytes;
-      }
+  const want = async (chat, files = []) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    const settings = await settingsNow(lease);
+    for (const file of files) {
+      if (!isHex64(file?.blob) || !isWanted(file, settings)) continue;
+      const { blob, size, operation } = file;
+      fetchFile({ chat, blob, size, operation }, false).catch(report);
+    }
+  };
+
+  const copyOf = async (lease, chat, file, source) => {
+    const route = { ...source, blob: file.blob, size: file.size };
+    const result = await fetchFile(route);
+    if (result.state !== 'complete') fail(result.code ?? 'file/unavailable');
+    const record = await cachedOf(lease, file.blob);
+    const body = record?.data.body;
+    if (!body) fail('file/unavailable');
+    return holdData(chat, body.size, { digest: body.digest, body });
+  };
+
+  const copy = async (chat, file = {}) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    const source = file.from ?? { chat, operation: file.operation };
+    const route = { ...source, blob: file.blob };
+    checkRoute(lease, route);
+    if (!isLength(file.size)) fail('files/size');
+    const { fileKey: key } = await manifestOf(lease, route, lease.signal);
+    const isSame = isSealedScope(chat) === (key !== null);
+    const { details = '' } = file;
+    const data = isSame
+      ? holdData(chat, file.size, {
+          from: source,
+          blob: file.blob,
+          key: fileKeyText(key),
+          details,
+        })
+      : await copyOf(lease, chat, file, source);
+    const local = randomId();
+    await serial(lease, async () => {
+      const isKept = data.body ? await binary.has(data.body) : true;
+      if (!isKept) fail('file/unavailable');
+      await write(lease, HOLD, local, data);
+    });
+    return { ...metaOf(file), local };
+  };
+
+  // The address of a sealed file's bytes opened, as an open list holds
+  // them; kept by the sealed blob
+  const opened = new Map();
+
+  const openedBlobOf = async (lease, file, source) => {
+    const known = opened.get(file.blob);
+    if (known !== undefined) return known;
+    const { body } = await copyOf(lease, source.chat, file, source);
+    const record = { data: { body, plan: { key: '' } } };
+    const chunks = [];
+    for await (const sealed of sealedChunks(lease, record)) {
+      chunks.push({ id: sealed.id, plain: sealed.plain });
+    }
+    const manifest = createManifest({ length: body.size, chunks });
+    const { id } = await sealManifest({ manifest });
+    if (opened.size >= MAX_OPENED) opened.delete(opened.keys().next().value);
+    opened.set(file.blob, id);
+    return id;
+  };
+
+  // The blob a file of `from` gets when copied into `chat`: the same
+  // between two sealed or two open lists, the opened address from a
+  // sealed into an open one, '' into a sealed one, where its key is new
+  const blobOf = async (chat, file = {}) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    const source = file.from ?? { chat, operation: file.operation };
+    checkRoute(lease, { ...source, blob: file.blob });
+    if (!isLength(file.size)) fail('files/size');
+    const isSealed = isSealedScope(chat);
+    if (isSealed === isSealedScope(source.chat)) return file.blob;
+    if (isSealed) return '';
+    return openedBlobOf(lease, file, source);
+  };
+
+  const unuse = async (chat, blob) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    const key = await hashOf(lease, 'use', chat, blob);
+    const record = await recordOf(lease, USE, key);
+    if (record) await dropUse(lease, record);
+  };
+
+  const forget = async (chat) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    for (const upload of uploads) {
+      if (upload.chat === chat) upload.controller.abort();
+    }
+    for (const job of jobs.values()) {
+      if (job.chat === chat) job.controller.abort();
+    }
+    await eachRecord(lease, HOLD, { chat }, (record) =>
+      dropHold(lease, record),
+    );
+    const room = await roomOf(lease, chat);
+    await eachRecord(lease, USE, { room }, (record) => dropUse(lease, record));
+  };
+
+  const evictOne = async ({ chat, blob } = {}) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    if (!isHex64(blob)) fail('files/blob');
+    const record = await cachedOf(lease, blob);
+    const isFree = record && record.data.used !== PINNED;
+    if (!isFree || busy.has(record.id)) return { evicted: false };
+    await dropCache(lease, record);
+    broadcast('protectedfiles/changed', { chat, blob });
+    return { evicted: true };
+  };
+
+  const describe = async (route) => {
+    const lease = await owner();
+    checkRoute(lease, route);
+    const { manifest } = await manifestOf(lease, route, lease.signal);
+    const isOther = route.size > 0 && route.size !== manifest.length;
+    if (isOther) fail('file/size');
+    const { name, mime } = route;
+    return { name, mime, length: manifest.length };
+  };
+
+  const serveCached = async (lease, key, record, request, options) => {
+    enter(key);
+    touch(lease, record).catch(report);
+    let held = false;
+    const waitUntil = (lifetime) => {
+      held = true;
+      options.waitUntil?.(lifetime.finally(() => leave(key)));
+    };
+    let response = null;
+    try {
+      response = await serveMedia(binary, request, record.data.body, {
+        signal: lease.signal,
+        contentType: options.contentType,
+        waitUntil,
+      });
+    } catch (error) {
+      if (request.signal.aborted) throw error;
+      const isGone = await isLost(lease, record);
+      if (!isGone) throw error;
+    } finally {
+      if (!held) leave(key);
+    }
+    if (response?.status !== 404) return response;
+    const isGone = await isLost(lease, record);
+    return isGone ? null : response;
+  };
+
+  const serveLocal = async (route, request, options = {}) => {
+    const lease = await owner();
+    checkRoute(lease, route);
+    await keyFor(lease, route);
+    const key = await cacheKey(lease, route.blob);
+    const record = await recordOf(lease, CACHE, key);
+    const isKept = Boolean(record?.data.body);
+    if (isKept) await manifestOf(lease, route, lease.signal);
+    const response = isKept
+      ? await serveCached(lease, key, record, request, options)
+      : null;
+    if (response || request.method === 'HEAD') return response;
+    const { profile } = await settingsNow(lease);
+    const isAsked = profile === 'full' || record;
+    if (isAsked && isLength(route.size)) fetchFile(route).catch(report);
+    return null;
+  };
+
+  const range = async function* (route, start, end, requested) {
+    const lease = await owner();
+    checkRoute(lease, route);
+    const signals = [lease.signal, requested].filter(Boolean);
+    const signal = AbortSignal.any(signals);
+    const opened = await manifestOf(lease, route, signal);
+    const record = await cachedOf(lease, route.blob);
+    const isGone = record?.data.body ? await isLost(lease, record) : true;
+    if (!isGone) {
+      const options = { offset: start, length: end - start, signal };
+      yield* readRange(binary, record.data.body, options);
       return;
     }
-    const fetch = (position) => s.fetcher.chunk(manifest, position, signal);
-    const keyring = s.keyring;
-    for await (const bytes of readFile({
-      keyring,
-      manifest,
-      start,
-      end,
-      fetch,
+    const { manifest, fileKey } = opened;
+    const first = Math.floor(start / manifest.chunkSize);
+    const waitOf = (index) => (index === first ? 0 : PEER_WAIT_MS);
+    const fetch = (index, id) =>
+      getBlob(route, id, { signal, wait: waitOf(index) });
+    const args = { fileKey, manifest, start, end, fetch, signal };
+    yield* readFile({ ...args, ahead: 0 });
+  };
+
+  const servable = async (route, id) => {
+    const lease = await owner();
+    const isKnown = isHex64(id) && isFileScope(lease, route.chat);
+    if (!isKnown || !isHex64(route.blob)) return null;
+    if (!isRandomId(route.operation)) return null;
+    const record = await cachedOf(lease, route.blob);
+    if (!record?.data.manifest) return null;
+    const opened = await manifestOf(lease, route, lease.signal);
+    if (id === route.blob) return { lease, record, opened, index: -1 };
+    const found = catalog.chunk(id);
+    const isOwn = found?.blob === route.blob && record.data.body;
+    return isOwn ? { lease, record, opened, index: found.index } : null;
+  };
+
+  const has = async (route, id) => {
+    try {
+      const found = await servable(route, id);
+      return found !== null;
+    } catch {
+      return false;
+    }
+  };
+
+  const isPending = async (route) => {
+    const lease = await owner();
+    if (!isRandomId(route.operation)) return false;
+    const own = await ownKey(lease, route).catch(() => null);
+    return own !== null;
+  };
+
+  const chunkOf = async (served) => {
+    const { lease, record, opened, index } = served;
+    const { manifest, fileKey } = opened;
+    const length = chunkLength(manifest, index);
+    const offset = index * manifest.chunkSize;
+    const { signal } = lease;
+    const source = readRange(binary, record.data.body, {
+      offset,
+      length,
       signal,
-      ahead: 0,
-    })) {
-      signal.throwIfAborted();
-      ensureCurrent(s);
-      yield bytes;
-    }
+    });
+    const plaintext = await readBytes(source, length);
+    const sealed = await sealChunk({ fileKey, index, plaintext });
+    const { id } = entryOf(manifest, index);
+    return sealed.id === id ? sealed.bytes : null;
   };
 
-  const describe = async (fileId) => {
-    const s = await need();
-    const { manifest, view } = await lookup(s, fileId);
-    return { manifest, view };
+  const read = async (route, id) => {
+    const served = await servable(route, id).catch(() => null);
+    if (!served) return null;
+    if (served.index !== -1) return chunkOf(served);
+    return readAll(served.record.data.manifest, served.lease.signal);
   };
 
-  const serveLocal = async (fileId, request, options = {}) => {
-    const s = await need();
-    const { view } = await lookup(s, fileId);
-    return s.bodies.serve(view.manifestId, request, {
-      ...options,
-      authorize: () => isCurrent(s),
+  // The order on a node: chunks, details, the manifest last
+  const orderOf = (opened, { blob, details }) => {
+    const chunks = opened.manifest.chunks.map((entry) => entry.slice(0, 64));
+    return chunks.concat(details || [], blob);
+  };
+
+  const heldDetails = async (lease, route, id) => {
+    const held = await heldOf(lease, route.chat, route.operation);
+    const record = held.find(({ data }) => data.details === id);
+    return record ? utf8(record.data.detailsText) : null;
+  };
+
+  // A part from this device, else from the own node or the contact's
+  // devices; never the whole file
+  const partOf = async (lease, route, id) => {
+    const cached = await read(route, id);
+    if (cached) return cached;
+    const held = await heldDetails(lease, route, id);
+    if (held) return held;
+    return getBlob(route, id, { signal: lease.signal, wait: 0 });
+  };
+
+  // The files of an entry on a node that lacks them: the contact's node as
+  // guest, or the own node for the contact's entry; `op` is the signed
+  // entry. A part the node has from this device goes on from its ranges;
+  // `blob/sent` means the entry is there
+  const place = async ({ chat, op, opId, files = [] }, target) => {
+    const lease = await owner();
+    checkScope(lease, chat);
+    if (!isRandomId(opId)) fail('files/operation');
+    const size = files.reduce((sum, file) => sum + file.size, 0);
+    const item = { chat, opId, records: [], size, state: 'uploading' };
+    return withUpload(item, async (owned, upload) => {
+      const { signal } = owned;
+      const parts = new Set();
+      for (const file of files) {
+        const route = { chat, operation: opId, blob: file.blob };
+        const opened = await manifestOf(owned, route, signal);
+        const { manifest } = opened;
+        for (const [index, id] of orderOf(opened, file).entries()) {
+          let status = 'duplicate';
+          if (!parts.has(id)) {
+            const bytes = await partOf(owned, route, id);
+            const options = { signal, op };
+            status = await target.putBytes(chat, opId, id, bytes, options);
+            parts.add(id);
+          }
+          if (index < manifest.chunks.length) {
+            advance(upload, chunkLength(manifest, index), status);
+          }
+        }
+      }
+      return { blobs: blobsOf(files), parts: parts.size };
     });
   };
 
-  const remove = async ({ fileId } = {}) => {
-    const s = await need();
-    const { entries, items } = await s.catalog.files();
-    const plan = planDelete(entries, fileId);
-    const prior = items.find((item) => item.id === plan.parent);
-    const options = { parent: plan.parent, rev: plan.rev };
-    const tombstone = await createTombstone(prior.manifest, options);
-    const manifestId = await publish(s, s.blobs, tombstone);
-    await s.blobs.flush();
-    await published(s, manifestId, { fileId });
-    return { fileId, rev: plan.rev, manifestId };
-  };
-
-  const holdersOf = async (s, ids) => {
-    const holders = [];
-    if (s.server !== null) {
-      await s.server.refresh(ids, true).catch((error) => {
-        for (const id of ids) s.server.forget(id);
-        report(error);
-      });
-      holders.push({
-        id: 'server',
-        persistent: true,
-        authorized: true,
-        has: (id) => s.server.has(id) === true,
-      });
-    }
-    return holders;
-  };
-
-  const evict = async ({ fileId, explicit = false } = {}) => {
-    const s = await need();
-    const { manifest, view } = await lookup(s, fileId);
-    const { entries } = await index(s);
-    const holders = await holdersOf(s, chunkEntries(manifest));
-    const pinned = settings.selected.fileIds.includes(fileId);
-    const local = new Map();
-    let bytes = 0;
-    manifest.chunks.forEach((entry, index) => {
-      const id = entry.slice(0, 64);
-      if (!s.bodies.has(view.manifestId) || local.has(id)) return;
-      const size = chunkLength(manifest, index) + TAG_BYTES;
-      local.set(id, { size, pinned });
-      bytes += size;
-    });
-    const plan = planEviction({
-      local,
-      entries,
-      holders,
-      self: 'local',
-      need: bytes,
-      explicit,
-      now: now(),
-    });
-    const refused = plan.refused;
-    const needsConfirmation = refused.some(
-      (item) => item.reason === 'only-copy',
-    );
-    if (needsConfirmation && !explicit) {
-      return { evicted: 0, refused, needsConfirmation: true, warnings: [] };
-    }
-    if (plan.evict.length !== local.size || plan.evict.length === 0) {
-      return {
-        evicted: 0,
-        refused,
-        needsConfirmation,
-        warnings: plan.warnings,
-      };
-    }
-    ensureCurrent(s);
-    const removed = await s.bodies.evict(view.manifestId);
-
-    outcomes.delete(view.manifestId);
-    cache = null;
-    broadcast('files/changed', { fileId });
-    const { warnings } = plan;
-    return {
-      evicted: removed ? plan.evict.length : 0,
-      refused,
-      needsConfirmation: false,
-      warnings,
-    };
-  };
-
-  const BATCH = 256;
-
-  const removeRemote = async (s, ids) => {
-    if (remote === null) return 0;
-    let removed = 0;
-    for (let at = 0; at < ids.length; at += BATCH) {
-      const batch = ids.slice(at, at + BATCH);
-      try {
-        if (!isCurrent(s)) break;
-        const done = await remote.remove(s.scope, batch);
-        removed += done?.removed ?? 0;
-      } catch (error) {
-        report(error);
-        break;
-      }
-    }
-    return removed;
-  };
-
-  const collect = async () => {
-    const s = await need();
-    const loaded = await s.catalog.load();
-    const { minRetention, maxOffline, grace } = settings.retention;
-    const known = devices();
-    const time = now();
-    const filesToExpire = new Set();
-    let ready = 0;
-    let waiting = 0;
-    let { entries } = loaded;
-    for (const entry of entries) {
-      if (entry.state !== 'deleted') continue;
-      const status = tombstoneStatus({
-        entry,
-        devices: known,
-        now: time,
-        minRetention,
-        maxOffline,
-      });
-      if (status.ready && known.length > 0) {
-        filesToExpire.add(entry.fileId);
-        ready++;
-      } else {
-        waiting++;
-      }
-    }
-    ensureCurrent(s);
-    if (ready > 0) {
-      for (const { fileId, manifestId } of entries) {
-        if (filesToExpire.has(fileId)) expired.add(manifestId);
-      }
-      await writeState(s, { expired: [...expired] });
-      entries = (await s.catalog.load()).entries;
-    }
-    const staged = new Set();
-    for (const job of jobs.values()) staged.add(job.id);
-    const stored = new Map();
-    for (const [id, { at }] of s.blobs.stored()) {
-      stored.set(id, { at, staged: staged.has(id) });
-    }
-    const plan = planCollect({ stored, entries, now: time, grace });
-    const candidates = new Map();
-    for (const id of plan.remove) {
-      ensureCurrent(s);
-      await s.bodies.evict(id, candidates);
-      await s.blobs.remove(id, candidates);
-    }
-    await s.blobs.flush();
-    await collectCandidates(storage, candidates, s.signal);
-    const remoteRemoved = await removeRemote(s, plan.remove);
-    cache = null;
-    return {
-      removed: plan.remove.length,
-      remoteRemoved,
-      kept: plan.kept,
-      tombstones: { ready, waiting },
-    };
+  const stateApi = async () => {
+    const lease = await owner().catch(() => null);
+    if (!lease) return { state: 'no-access', settings: DEFAULTS };
+    const state = await stateOf(lease).ready;
+    const estimate = await binary.estimate().catch(() => null);
+    const limit = cacheLimit(state.settings.limits.total, estimate);
+    const active = [...jobs.values()].map(({ chat, blob, progress }) => ({
+      chat,
+      blob,
+      ...progress,
+    }));
+    const sending = [...uploads]
+      .filter((upload) => upload.shown)
+      .map(({ chat, progress }) => ({ chat, ...progress }));
+    const { settings, bytes } = state;
+    return { state: 'ready', settings, bytes, limit, active, sending };
   };
 
   const configure = async (patch = {}) => {
-    const s = await need();
-    const next = normalizeSettings(patch, settings);
-    await writeState(s, { settings: next });
-    settings = next;
-    broadcast('files/state', { settings });
-    kick();
+    const lease = await owner();
+    const state = await stateOf(lease).ready;
+    const settings = normalizeSettings(patch, state.settings);
+    await serial(lease, () => {
+      state.settings = settings;
+      return saveState(lease, state);
+    });
+    width = settings.transfers.window;
+    admit();
+    broadcast('protectedfiles/state', { settings });
+    trim(lease).catch(report);
     return settings;
   };
 
-  const state = async () => {
-    const s = await current();
-    const profile = await profileOf();
-    const base = {
-      settings: { ...settings, profile },
-      blobs: s?.blobs.count() ?? 0,
-      pending: uploads.size,
-    };
-    const active = [...jobs.values()]
-      .filter((job) => !job.signal?.aborted)
-      .map((job) => ({ manifest: job.id, ...job.progress }));
-    if (s === null) return { ...base, state: 'no-access', active };
-    const loaded = await index(s);
-    const done = loaded.files.filter((file) => file.complete).length;
-    const total = loaded.files.length;
-    const files = { total, complete: done, pending: loaded.pending.length };
-    return { ...base, state: 'ready', files, active };
-  };
-
-  const referenced = async () => {
-    const s = await current();
-    if (s === null) return null;
-    const { items } = await index(s);
-    const ids = new Set();
-    for (const { manifest, id } of items) {
-      ids.add(id);
-      for (const chunk of chunkEntries(manifest)) ids.add(chunk);
-    }
-    return { scope: s.scope, ids };
-  };
-
-  const notify = (reset = false) => {
-    if (reset) {
-      session?.lifetime.abort();
-      session = null;
-      settings = DEFAULTS;
-      uploads = new Set();
-      expired = new Set();
-      outcomes.clear();
-    }
-    cache = null;
-    return reconcile();
+  const api = {
+    hold: ({ stream, chat, size } = {}, context) =>
+      hold({ chat, size }, context.getStream(stream)),
+    fetch: (args) => fetchFile(args),
+    details: async (page, { signal } = {}) => {
+      if (!isDetailsRequest(page)) fail('files/invalid');
+      const cache = await watch(page);
+      const id = page.details;
+      const bytes = await readWatchBlob(page, id, nodeBlobs, cache, signal);
+      return bytes ? decoder.decode(bytes) : null;
+    },
+    cancel: (args) => cancel(args),
+    evict: (args) => evictOne(args),
+    state: () => stateApi(),
+    configure: (patch) => configure(patch),
+    settings: async () => settingsNow(await owner()),
   };
 
   return {
-    get blobs() {
-      return session?.blobs ?? { has: () => false, read: async () => null };
+    api,
+    watch,
+    blobs: { has, read, isPending },
+    hold,
+    copy,
+    blobOf,
+    claim: async (chat, opId, files) => {
+      await claim(chat, opId, files);
     },
-    open: current,
-    state,
-    list,
-    add,
+    seal,
+    stage,
+    place,
+    release,
+    rebind,
+    unuse,
+    forget,
+    want,
     fetch: fetchFile,
-    cancel,
-    range: rangeOf,
     describe,
     serveLocal,
-    remove,
-    evict,
-    collect,
-    configure,
-    settings: () => settings,
-    referenced,
-    notify,
-    kick,
-    reconcile,
-    current,
-    pass,
-    maxLength: MAX_LENGTH,
+    range,
   };
 };
 
-export { createFileService, readFileSettings };
+export { createFileService };

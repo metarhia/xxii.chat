@@ -80,7 +80,9 @@ const runsOf = function* (fileSize, bytes, fragment, defaults, audio) {
         if (options & 0x0400) field();
         const composition =
           options & 0x0800 ? field(4, Boolean(options >>> 24)) : 0;
-        if (!size || at < 0 || at + size > fileSize) throw invalid();
+        audio.left -= size;
+        const isInside = size > 0 && at >= 0 && at + size <= fileSize;
+        if (!isInside || audio.left < 0) throw invalid();
         if (match) {
           if (!span) throw invalid();
           const { scale, edit, ticks } = audio;
@@ -136,7 +138,7 @@ const fragmentSamples = async function* (
   defaults,
   track,
 ) {
-  const audio = { ...track, ticks: 0, dataEnd: 0 };
+  const audio = { ...track, ticks: 0, dataEnd: 0, left: fileSize };
   let at = start;
   while (at < fileSize) {
     const box = await fileBoxAt(read, fileSize, at);

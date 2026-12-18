@@ -1,5 +1,5 @@
 import { fail } from './canonical.js';
-import { checkId, isConversationId, isUserId, peersOf } from './ids.js';
+import { checkId, isConversationId, isUserId } from './ids.js';
 
 const MAX_SCOPE_LENGTH = 136;
 
@@ -32,20 +32,4 @@ const isScope = (text) => {
   }
 };
 
-const participantsOf = (scope) => {
-  if (scope.class !== 'direct') return [scope.userId];
-  const { low, high } = peersOf(scope.conversation);
-  return [low, high];
-};
-
-const involves = (scope, userId) => participantsOf(scope).includes(userId);
-
-export {
-  MAX_SCOPE_LENGTH,
-  personalScope,
-  directScope,
-  parseScope,
-  isScope,
-  participantsOf,
-  involves,
-};
+export { personalScope, directScope, parseScope, isScope };

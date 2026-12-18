@@ -9,7 +9,7 @@ const TOOLS = [
   ['members', 'people', 'Members'],
   ['pin-chat', 'pin', 'Pin'],
   ['shared-media', 'media', 'Shared media'],
-  ['sync-settings', 'sync', 'Sync settings'],
+  ['follow', 'bell', 'Follow'],
 ];
 
 const toolButton = ([id, , label]) => `
@@ -20,7 +20,7 @@ const toolButton = ([id, , label]) => `
 const markup = `
 <header class="topbar">
   <div class="context">
-    <span id="chat-title" class="chat-title">!general</span>
+    <span id="chat-title" class="chat-title"></span>
     <button
       id="mine-btn"
       class="link-btn mine hidden"
@@ -37,9 +37,8 @@ const markup = `
         placeholder="description, Enter to save"
       />
     </form>
-    <span id="topic-note" class="row-note hidden" role="status"></span>
   </div>
-  <nav class="actions" aria-label="Conversation actions">
+  <nav id="chat-actions" class="actions" aria-label="Conversation actions">
     ${TOOLS.map(toolButton).join('')}
   </nav>
 </header>
@@ -171,12 +170,6 @@ class ChatHeader extends globalThis.HTMLElement {
     input.focus();
   }
 
-  set topicNote(lines) {
-    const note = this.#parts['topic-note'];
-    note.textContent = lines.join('. ');
-    note.classList.toggle('hidden', lines.length === 0);
-  }
-
   set panel(name) {
     for (const panel of ['pins', 'members']) {
       const button = this.#parts[`${panel}-btn`];
@@ -185,8 +178,19 @@ class ChatHeader extends globalThis.HTMLElement {
     }
   }
 
-  paint({ chat, title, info, article, editable, replies, call, pinned, sync }) {
+  paint({
+    chat,
+    title,
+    info,
+    article,
+    editable,
+    replies,
+    call,
+    pinned,
+    follow,
+  }) {
     const parts = this.#parts;
+    parts['chat-actions'].hidden = chat === '';
     parts['chat-title'].textContent = title;
     parts['chat-title'].classList.toggle('crumb', article);
     parts['chat-info'].textContent = info;
@@ -209,7 +213,12 @@ class ChatHeader extends globalThis.HTMLElement {
     pin.setAttribute('aria-label', pin.title);
     pin.setAttribute('aria-pressed', String(pinned));
     pin.classList.toggle('active', pinned);
-    parts['sync-settings-btn'].hidden = !sync;
+    const following = parts['follow-btn'];
+    following.hidden = follow === null;
+    following.title = follow ? 'Stop following' : 'Follow';
+    following.setAttribute('aria-label', following.title);
+    following.setAttribute('aria-pressed', String(Boolean(follow)));
+    following.classList.toggle('active', Boolean(follow));
   }
 
   paintCapture({ hidden, active, disabled, title }) {

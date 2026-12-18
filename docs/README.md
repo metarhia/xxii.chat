@@ -4,8 +4,14 @@ How XXII.chat works, how to run it and how to change it, with the libraries
 under it. What it must do and why it was decided so is in
 [specs/](../specs/README.md).
 
-The code is the source of truth: where a document and the code differ, the
-code wins and the document has a defect. The pages describe the current state only; what changed between versions is in [CHANGELOG.md](../CHANGELOG.md).
+Groups, channels and feeds each use one node. A direct chat has a full
+history on both nodes and all devices of both people. Online devices
+exchange messages directly. Devices outside the chat never forward them.
+See [two-node chats](../specs/features/chat/two-nodes.md) for invitations,
+guest access and delivery.
+
+For a new installation, [sign in the configured administrators](operations/README.md#first-start)
+before opening the node to other people.
 
 ## Modules
 
@@ -14,7 +20,7 @@ code wins and the document has a defect. The pages describe the current state on
 | [architecture/](architecture/README.md) | Processes and flows, data model, project structure, file index, glossary |
 | [development/](development/README.md)   | Build, tests, troubleshooting, guide for AI agents                       |
 | [operations/](operations/README.md)     | Deploy, data, TURN, monitoring, backup, configuration                    |
-| [security/](security/README.md)         | Trust, keys, checks, known limits                                        |
+| [security/](security/README.md)         | Trust, keys, guest access, node checklist                                |
 | [project/](project/README.md)           | Versions, licences, known defects                                        |
 | [libs/](libs/README.md)                 | Metarhia libraries: how the app uses them, copies of their documents     |
 

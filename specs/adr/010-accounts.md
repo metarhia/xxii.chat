@@ -21,5 +21,5 @@ node can search, moderate and show them to newcomers.
 ## Consequences
 
 - A lost managing device without a recovery code cannot be replaced.
-- There is no forward secrecy: a key for an epoch opens all data of that epoch.
+- There is no forward secrecy: a chat key opens every entry sealed with it, an account key the account keys before it.
 - The interface says which conversations the node can read.

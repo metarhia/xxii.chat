@@ -298,15 +298,8 @@ test('a direct conversation says its encryption is end-to-end', async (t) => {
   const wait = (body) => harness.wait(browser, sessionId, body, 60000);
   await wait(READY);
   const info = await run(`
-    const { pairFor } = await import('/pair.js');
-    const peer = 'f'.repeat(64);
-    const chat = app.chat;
-    app.chat = pairFor(app.userId, peer);
-    try {
-      return app.chatDescription([]);
-    } finally {
-      app.chat = chat;
-    }
+    app.selectDirect('f'.repeat(64));
+    return document.querySelector('#chat-info').textContent;
   `);
   assert.equal(info, 'End-to-end encrypted; the server stores ciphertext');
 });

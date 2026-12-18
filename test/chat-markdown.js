@@ -3,16 +3,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const harness = require('./harness.js');
-const {
-  hostedEnvironment,
-  createHostedChannel,
-} = require('./fixtures/hosted-channel.js');
+const { CHAT_READY, chatScript } = require('./fixtures/chat-tab.js');
+const { foundChat } = require('./fixtures/chat-found.js');
 
 const { launch } = harness;
 
 const DESKTOP = { width: 1200, height: 800 };
 const PHONE = { width: 390, height: 800 };
-const NOTES = { entity: 'feed', id: 'notes', name: 'notes', icon: '📣' };
 const CODE = 'const x = 1; // note';
 const WIDE_CODE = `const wide = '${'w'.repeat(220)}';`;
 const WIDE_CELLS = Array.from({ length: 8 }, () => 'x'.repeat(24));
@@ -52,7 +49,7 @@ const RICH = [
 ].join('\n');
 
 test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
-  await harness.startCallServer(t, hostedEnvironment(NOTES));
+  await harness.startCallServer(t);
   const browser = await launch(t);
 
   const run = (session, body) => harness.run(browser, session, body);
@@ -66,13 +63,10 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     );
 
   const open = async (nick) => {
-    const created = await browser.request('Target.createBrowserContext');
-    const { browserContextId } = created;
-    const { sessionId } = await harness.openTab(browser, browserContextId);
-    await harness.loadAs(browser, sessionId, nick);
+    const { sessionId } = await harness.openAs(t, browser, nick);
     await browser.request('Page.bringToFront', {}, sessionId);
     await resize(sessionId, DESKTOP);
-    await wait(sessionId, 'return Boolean(app.replica?.get("general"));');
+    await wait(sessionId, CHAT_READY);
     await run(
       sessionId,
       `navigator.clipboard.writeText = async (text) => {
@@ -86,18 +80,13 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   const write = (session, nick, content) =>
     run(
       session,
-      `app.username = ${JSON.stringify(nick)};
-      const content = ${JSON.stringify(content)};
-      await app.writeMessage(app.chat, content, undefined, []);
-      return true;`,
+      chatScript(`app.username = ${JSON.stringify(nick)};
+      await chatSend(app.chat, ${JSON.stringify(content)});
+      return true;`),
     );
 
   const idOf = (session, content) =>
-    run(
-      session,
-      `return [...app.replica.keys('message')].find((id) =>
-        app.replica.get(id).content === ${JSON.stringify(content)});`,
-    );
+    run(session, chatScript(`return chatFind(${JSON.stringify(content)});`));
 
   const rowOf = (id) =>
     `app.messageList.querySelector('.message[data-id="${id}"]')`;
@@ -105,11 +94,10 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   const waitMessage = async (session, content) => {
     await wait(
       session,
-      `app.render();
-      const id = [...app.replica.keys('message')].find((key) =>
-        app.replica.get(key).content === ${JSON.stringify(content)});
+      chatScript(`app.render();
+      const id = chatFind(${JSON.stringify(content)});
       return Boolean(id && app.messageList.querySelector(
-        '.message[data-id="' + id + '"]'));`,
+        '.message[data-id="' + id + '"]'));`),
     );
     return idOf(session, content);
   };
@@ -196,7 +184,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
         keyword: q('pre .tok-keyword')?.textContent,
         number: q('pre .tok-number')?.textContent,
         comment: q('pre .tok-comment')?.textContent,
-        raw: app.replica.get(${JSON.stringify(richId)}).content,
+        raw: app.recordOf(${JSON.stringify(richId)}).content,
       };`,
     );
     assert.equal(found.isDiv, true);
@@ -342,16 +330,18 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
 
   await t.test('copy, links, and checkboxes do not select', async () => {
     const hint = await run(bob, 'return chatComposer.input.placeholder;');
-    const state = `return [app.selection === null, app.picked === null,
+    const state = `return [app.selection === null, app.room.picked === null,
       chatComposer.input.placeholder === ${JSON.stringify(hint)}];`;
     const row = `.message[data-id="${richId}"]`;
     await run(
       bob,
-      `app.username = 'bob';
-      app.writeMessage(app.chat, 'rich reply', ${JSON.stringify(richId)}, []);
-      return true;`,
+      chatScript(`app.username = 'bob';
+      const replyTo = ${JSON.stringify(richId)};
+      await chatSend(app.chat, 'rich reply', { replyTo });
+      return true;`),
     );
     await waitMessage(bob, 'rich reply');
+    await wait(bob, chatScript(`return chatConfirmed('rich reply');`));
     await click(bob, `${row} .code-copy`);
     await wait(bob, `return window.copied === ${JSON.stringify(CODE)};`);
     const label = await run(
@@ -446,7 +436,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     const open = await run(
       ada,
       `const input = document.querySelector('.message-editor textarea');
-      return [app.editing, input.value];`,
+      return [app.room.editing, input.value];`,
     );
     assert.deepEqual(open, [id, '```\nx\n']);
     await run(
@@ -457,11 +447,11 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       return true;`,
     );
     await pressEnter(ada);
-    await wait(ada, `return app.editing === '';`);
+    await wait(ada, `return app.room.editing === '';`);
     await wait(
       ada,
-      `return app.replica.get(${JSON.stringify(id)})
-      .content === '\`\`\`\\nx\\n\`\`\`';`,
+      `return app.recordOf(${JSON.stringify(id)})
+      ?.content === '\`\`\`\\nx\\n\`\`\`';`,
     );
   });
 
@@ -529,7 +519,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
     assert.equal(label, 'bold and code link');
     await waitMessage(ada, source);
     await run(ada, `app.togglePin(${JSON.stringify(id)});`);
-    await wait(bob, `return app.replica.get(${JSON.stringify(id)})?.pinned;`);
+    await wait(bob, `return app.recordOf(${JSON.stringify(id)})?.pinned;`);
     await run(bob, `app.togglePanel('pins');`);
     await wait(
       bob,
@@ -606,8 +596,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   });
 
   await t.test('a post shows Markdown in the article only', async () => {
-    await createHostedChannel(browser, ada, NOTES);
-    await run(ada, `app.selectChat('${NOTES.id}');`);
+    await foundChat(browser, ada, { kind: 'feed', name: 'notes' });
     const body = [
       '## Intro',
       '**bold** and [site](https://example.com)',
@@ -676,9 +665,9 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
   await t.test('a feed author can edit a vote in the article', async () => {
     const id = await run(
       ada,
-      `
-      return app.writePost(app.chat, 'Lunch\\n- [ ] Soup\\n- [ ] Salad', []);
-    `,
+      chatScript(`
+      return chatPublish(app.chat, 'Lunch\\n- [ ] Soup\\n- [ ] Salad');
+    `),
     );
     await wait(ada, `return app.view.records.has(${JSON.stringify(id)});`);
     await run(ada, `app.openArticle(${JSON.stringify(id)});`);
@@ -731,6 +720,6 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       app.closeArticle();
     `,
     );
-    await wait(ada, 'return !app.article && !app.editing;');
+    await wait(ada, 'return !app.room.article && !app.room.editing;');
   });
 });

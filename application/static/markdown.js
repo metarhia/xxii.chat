@@ -22,9 +22,9 @@ const DELIMITER_ROW =
   /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const TASK = /^\[([ xX])\](?:[ \t]+|$)/;
 const DEFINITION = new RegExp(
-  '^ {0,3}\\[((?:[^\\\\\\[\\]]|\\\\.){1,999})\\]:[ \\t]*\\n?[ \\t]*' +
+  '^ {0,3}\\[((?:[^\\\\\\[\\]]|\\\\.){1,999})\\]:(?:[ \\t]*\\n)?[ \\t]*' +
     '(<[^<>\\n]*>|[^\\s<]\\S*)' +
-    '(?:[ \\t]*\\n?[ \\t]*("(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'' +
+    '(?:(?:[ \\t]*\\n)?[ \\t]*("(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'' +
     '|\\((?:[^()\\\\]|\\\\.)*\\)))?[ \\t]*(?:\\n|$)',
 );
 const ENTITY = /&(?:#[xX]([0-9a-fA-F]{1,6})|#(\d{1,7})|(\w{2,6}));/y;
@@ -95,6 +95,8 @@ const createState = (source, refs) => ({
   dhead: null,
   dtail: null,
   brackets: [],
+  inactive: 0,
+  deep: 0,
   runs: new Map(),
   scanned: 0,
 });
@@ -428,9 +430,10 @@ const findLink = (state, opener, pos) => {
   return findReference(state, opener, pos);
 };
 
-const buildLink = (state, opener, found) => {
+const buildLink = (state, opener, found, isDeep) => {
   const { token } = opener;
   processEmphasis(state, opener.bottom);
+  if (isDeep) return false;
   const first = token.next;
   const depth = first ? depthOf(first) : 1;
   if (depth > MAX_INLINE_DEPTH) return false;
@@ -443,20 +446,26 @@ const buildLink = (state, opener, found) => {
   return true;
 };
 
+// The openers below `inactive` are inside a link; those below `deep` hold
+// a token too deep to nest, so their content is not walked again
 const closeBracket = (state, pos) => {
   const opener = state.brackets.pop();
-  if (!opener || !opener.active) {
+  const index = state.brackets.length;
+  const isActive = opener !== undefined && index >= state.inactive;
+  const isDeep = index < state.deep;
+  state.inactive = Math.min(state.inactive, index);
+  state.deep = Math.min(state.deep, index);
+  if (!isActive) {
     appendText(state, ']');
     return pos + 1;
   }
   const found = findLink(state, opener, pos);
-  if (!found || !buildLink(state, opener, found)) {
+  if (!found || !buildLink(state, opener, found, isDeep)) {
+    if (found) state.deep = index;
     appendText(state, ']');
     return pos + 1;
   }
-  if (!opener.image) {
-    for (const bracket of state.brackets) bracket.active = false;
-  }
+  if (!opener.image) state.inactive = index;
   return found.end;
 };
 
@@ -467,7 +476,7 @@ const openBracket = (state, pos) => {
   const token = appendToken(state, { type: 'text', text, depth: 0 });
   const bottom = state.dtail;
   const start = pos + text.length;
-  state.brackets.push({ token, image, active: true, bottom, pos: start });
+  state.brackets.push({ token, image, bottom, pos: start });
   return start;
 };
 
@@ -504,16 +513,22 @@ const readPointedLink = (state, pos) => {
   return pos + match[0].length;
 };
 
+const countOf = (text, char) => {
+  let count = 0;
+  for (const item of text) if (item === char) count++;
+  return count;
+};
+
 const trimUrl = (url) => {
+  const opened = countOf(url, '(');
+  let closed = countOf(url, ')');
   let end = url.length;
   while (end > 0) {
     const char = url[end - 1];
-    const body = url.slice(0, end);
-    const isOpen = body.split('(').length - 1;
-    const isClosed = body.split(')').length - 1;
     const isEdge = URL_END.includes(char) || char === ']';
-    const isExtra = char === ')' && isClosed > isOpen;
+    const isExtra = char === ')' && closed > opened;
     if (!isEdge && !isExtra) break;
+    if (char === ')') closed--;
     end--;
   }
   return url.slice(0, end);
@@ -798,7 +813,8 @@ const readFence = (state) => {
 const readHeading = (state) => {
   const match = ATX.exec(state.lines[state.i]);
   if (!match) return false;
-  const body = (match[2] ?? '').replace(/(?:^|[ \t]+)#+[ \t]*$/, '').trim();
+  const text = (match[2] ?? '').trimEnd();
+  const body = text.replace(/(?:^|(?<=[ \t]))#+$/, '').trim();
   addBlock(state, { type: 'heading', level: match[1].length, raw: body });
   state.i++;
   return true;
@@ -947,9 +963,6 @@ const alignOf = (cell) => {
   return ALIGNS[key] ?? '';
 };
 
-const fitRow = (cells, size) =>
-  Array.from({ length: size }, (_, index) => cells[index] ?? '');
-
 const readTable = (state) => {
   const { lines, depth } = state;
   const head = lines[state.i];
@@ -963,7 +976,7 @@ const readTable = (state) => {
   let i = state.i + 2;
   while (i < lines.length && !isBlank(lines[i])) {
     if (startsBlock(lines[i], depth) && !itemOf(lines[i])) break;
-    rows.push(fitRow(splitRow(lines[i]), titles.length));
+    rows.push(splitRow(lines[i]).slice(0, titles.length));
     i++;
   }
   const align = marks.map(alignOf);

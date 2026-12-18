@@ -30,9 +30,13 @@ const link = async (admin, b, before, count) => {
   return { admin, joiner };
 };
 
+const keyNumber = `const own = await app.identity.identity();
+  const args = { userId: own.userId, head: '', seq: 0 };
+  return (await app.api.accounts.state(args)).number;`;
+
 const unseen = (side, target) =>
   side.run(`const read = await app.api.personal.query({
-    target: ${JSON.stringify(noteId(target))} });
+    entity: 'saved-messages', target: ${JSON.stringify(noteId(target))} });
   return read.items[0]?.value?.text ?? null;`);
 
 const installation = async (t, browser) => {
@@ -115,22 +119,19 @@ test(
     });
 
     await t.test('a revoked device stops receiving new records', async () => {
-      const epoch = await first.admin.run(
-        `return (await app.api.personal.state()).keys.epoch;`,
-      );
+      const number = await first.admin.run(keyNumber);
       const revoked = await first.admin.run(`return app.api.link.revoke({
         deviceId: '${second.deviceId}', reason: 'lost' });`);
-      assert.equal(revoked.status, 'accepted');
+      assert.equal(typeof revoked.eventId, 'string');
+      assert.notEqual(revoked.eventId, '');
       await first.admin.wait(devicesAre(2), 60000);
       await third.joiner.wait(devicesAre(2), 90000);
       await note(first.admin, 'n3', 'after the revocation');
       await third.joiner.wait(seen('n3', 'after the revocation'), 90000);
       await delay(5000);
       assert.equal(await unseen(back, 'n3'), null);
-      const after = await first.admin.run(
-        `return (await app.api.personal.state()).keys.epoch;`,
-      );
-      assert.ok(after > epoch, `${epoch} ${after}`);
+      const after = await first.admin.run(keyNumber);
+      assert.ok(after > number, `${number} ${after}`);
     });
   },
 );

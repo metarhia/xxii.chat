@@ -1,17 +1,3 @@
-import type { Principal, Proof } from './auth.js';
-import type { DeviceRecord } from './identity-records.js';
-import type { MembershipCache } from './membership-cache.js';
-import type { MembershipStore } from './membership-store.js';
-
-interface Credential {
-  v: number;
-  descriptor: DeviceRecord;
-  head: string;
-  gen: number;
-  seq: number;
-  proof: Proof;
-}
-
 type SessionRole = 'initiator' | 'responder';
 
 interface HandshakePeer {
@@ -30,72 +16,43 @@ interface HandshakeEndpoint {
   peer?: { fingerprint: string; verified: boolean } | null;
 }
 
-interface HandshakeSource {
-  credential(): Promise<Credential>;
-  sign(args: { data: string }): Promise<{ signature: string }>;
-}
-
-interface HandshakeIdentity {
-  publicKey: CryptoKey;
-  sign(data: Uint8Array): Promise<Uint8Array>;
-  credential: Credential;
-}
-
-interface PeerExpected {
-  deviceId?: string;
-  userId?: string;
-}
-
 interface PeerVerifier {
   verify(peer: HandshakePeer): Promise<boolean>;
-  take(endpoint: HandshakeEndpoint | null | undefined): Principal | null;
+  take(
+    endpoint: HandshakeEndpoint | null | undefined,
+  ): Readonly<Record<string, unknown>> | null;
   reset(): void;
 }
 
-declare const VERSION: number;
-declare const CREDENTIAL_MAX_BYTES: number;
 declare const SIGN_LABELS: string[];
 declare const HASH_BYTES: number;
 declare const VERIFY_MS: number;
+declare const ALGORITHM: string;
 
 declare function isHandshakeInput(bytes: unknown): boolean;
-declare function createCredential(options: {
-  store: MembershipStore;
-  deviceId: string;
-  descriptor: DeviceRecord;
-  genesis: string;
-}): Promise<Credential>;
-declare function readCredential(value: unknown): Credential;
-declare function handshakeIdentity(
-  source: HandshakeSource,
-): () => Promise<HandshakeIdentity>;
+/**
+ * Checks the role, audience, DTLS binding and key algorithm of a peer, then
+ * asks `check` with the raw public key of the session; what `check` returns
+ * becomes the principal of the established session, with its `sessionId`.
+ */
 declare function createPeerVerifier(options: {
   deviceId: string;
   remote: string;
   role: SessionRole;
-  cache: MembershipCache;
-  expected: () => PeerExpected | Promise<PeerExpected>;
+  check: (peer: HandshakePeer, key: string) => Promise<object>;
   timeout?: number;
   report?: (error: Error) => void;
 }): PeerVerifier;
 
 export {
-  Credential,
   SessionRole,
   HandshakePeer,
   HandshakeEndpoint,
-  HandshakeSource,
-  HandshakeIdentity,
-  PeerExpected,
   PeerVerifier,
-  VERSION,
-  CREDENTIAL_MAX_BYTES,
   SIGN_LABELS,
   HASH_BYTES,
   VERIFY_MS,
+  ALGORITHM,
   isHandshakeInput,
-  createCredential,
-  readCredential,
-  handshakeIdentity,
   createPeerVerifier,
 };

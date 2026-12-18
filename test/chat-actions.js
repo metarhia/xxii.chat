@@ -2,17 +2,18 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
 const harness = require('./harness.js');
+const {
+  HOVER_SETTINGS,
+  CHAT_READY,
+  chatScript,
+} = require('./fixtures/chat-tab.js');
+const { foundChat } = require('./fixtures/chat-found.js');
 
 const { ORIGIN, launch } = harness;
 
 const DESKTOP = { width: 1200, height: 800 };
-const HOVER_SETTINGS = [
-  'primaryHoverType=2',
-  'availableHoverTypes=2',
-  'primaryPointerType=4',
-  'availablePointerTypes=4',
-].join(',');
 const SHOW_TOOLS = `.message-tools, .message-tools .more {
   display: flex !important;
   visibility: visible !important;
@@ -55,27 +56,26 @@ const REACTIONS = [
   '🧠',
   '🤖',
 ];
-const DEV = 'test-dev';
+const CALL = 'PillCallPillCallPillCA';
+const SENT_AFTER_MS = 9000;
 
 test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
-  const server = await harness.startCallServer(t, {
-    XXII_HOSTED: `hosted:chat:general,hosted:chat:${DEV}`,
-  });
+  const server = await harness.startCallServer(t);
   const browser = await launch(t, [`--blink-settings=${HOVER_SETTINGS}`]);
 
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body) => harness.wait(browser, session, body);
 
-  const open = async (nick, url = `${ORIGIN}/`) => {
-    const created = await browser.request('Target.createBrowserContext');
-    const { browserContextId } = created;
-    const { sessionId } = await harness.openTab(browser, browserContextId);
+  const open = async (nick, url = '') => {
+    const { sessionId } = await harness.openAs(t, browser, nick);
     const metrics = { ...DESKTOP, deviceScaleFactor: 1, mobile: false };
     const emulate = 'Emulation.setDeviceMetricsOverride';
     await browser.request(emulate, metrics, sessionId);
-    await harness.loadAs(browser, sessionId, nick, url);
-    await harness.untilLoaded(browser, sessionId);
-    await wait(sessionId, 'return Boolean(app.replica?.get("general"));');
+    if (url) {
+      await browser.request('Page.navigate', { url }, sessionId);
+      await harness.untilLoaded(browser, sessionId);
+    }
+    await wait(sessionId, CHAT_READY);
     await run(
       sessionId,
       `navigator.clipboard.writeText = async (text) => {
@@ -90,27 +90,33 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     `[...app.messageList.querySelectorAll('.message')].find((row) =>
       row.querySelector('.content').textContent === ${JSON.stringify(text)})`;
 
-  const write = (session, nick, content, replyTo = '') =>
-    run(
+  const write = async (session, nick, content, replyTo = '') => {
+    await run(
       session,
-      `app.username = ${JSON.stringify(nick)};
+      chatScript(`app.username = ${JSON.stringify(nick)};
       const target = ${JSON.stringify(replyTo)};
-      const find = (text) => [...app.replica.keys('message')].find((id) =>
-        app.replica.get(id).content === text);
-      const to = target === '' ? undefined : find(target);
-      app.writeMessage(app.chat, ${JSON.stringify(content)}, to, []);
-      return true;`,
+      const to = target === '' ? '' : chatFind(target);
+      await chatSend(app.chat, ${JSON.stringify(content)}, { replyTo: to });
+      return true;`),
     );
+
+    await wait(
+      session,
+      chatScript(`return chatConfirmed(${JSON.stringify(content)});`),
+    );
+  };
+
+  const deleted = (id) => `app.render();
+    const row = app.itemOf('${id}');
+    return row?.classList.contains('deleted') &&
+      row.querySelector('.content').textContent === '' &&
+      !row.querySelector('[data-action="restore"]').hidden;`;
 
   const shown = (session, text) =>
     wait(session, `app.render(); return Boolean(${rowOf(text)});`);
 
   const idOf = (session, text) =>
-    run(
-      session,
-      `return [...app.replica.keys('message')].find((id) =>
-        app.replica.get(id).content === ${JSON.stringify(text)});`,
-    );
+    run(session, chatScript(`return chatFind(${JSON.stringify(text)});`));
 
   const press = (session, key, target = 'document.activeElement') =>
     run(
@@ -353,6 +359,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       'Bookmark',
       'Follow thread',
       'Copy text',
+      'Check this message',
       'Read aloud',
     ]);
     assert.equal(menu.icons, true);
@@ -363,17 +370,17 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
   await t.test('a call record is a pill with the host nick', async () => {
     await run(
       bob,
-      `const chat = await import('/chat.js');
-      const id = 'pill-call';
+      `const chat = app.scopeOf(app.chat);
+      const call = '${CALL}';
       const timestamp = Date.now();
-      chat.startCall(app.replica, {
-        id, chat: app.chat, host: app.userId, nick: 'bob', timestamp,
-      });
-      const ended = timestamp + 3 * 60 * 1000;
-      chat.endCall(app.replica, id, { ended, peak: 2, names: 'bob, ada' });
+      const body = { call, title: '', nick: 'bob', timestamp };
+      await app.api.chat.send({ chat, type: 'call', body });
+      const at = timestamp + 3 * 60 * 1000;
+      const end = { at, peak: 2, names: 'bob, ada' };
+      await app.api.chat.send({ chat, type: 'end', target: call, body: end });
       return true;`,
     );
-    const card = `app.messageList.querySelector('[data-id="pill-call"]')`;
+    const card = `app.messageList.querySelector('[data-id="${CALL}"]')`;
     const ended = `app.render(); return ${card}?.textContent.includes('min');`;
     await wait(ada, ended);
     const info = await run(
@@ -398,7 +405,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       app.startEdit('${other}');
       return true;`,
       );
-      assert.equal(await run(ada, 'return app.editing;'), '');
+      assert.equal(await run(ada, 'return app.room.editing;'), '');
       await run(ada, `app.selectById('${id}', false); return true;`);
       await press(ada, 'e');
       const state = await run(
@@ -406,14 +413,14 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         `const row = app.itemOf('${id}');
       const editor = row.querySelector('.message-editor textarea');
       const visible = getComputedStyle(row.querySelector('.content')).display;
-      return [app.editing, chatComposer.input.value, editor.value,
+      return [app.room.editing, chatComposer.input.value, editor.value,
         editor === document.activeElement, visible];`,
       );
       assert.deepEqual(state, [id, 'draft text', 'my own line', true, 'none']);
       await press(ada, 'Escape');
       const restored = await run(
         ada,
-        `return [app.editing, chatComposer.input.value,
+        `return [app.room.editing, chatComposer.input.value,
         app.itemOf('${id}').querySelector('.message-editor') === null];`,
       );
       assert.deepEqual(restored, ['', 'draft text', true]);
@@ -434,13 +441,13 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       await press(ada, 'Enter');
       await wait(
         ada,
-        `return app.replica.get('${id}')?.content === 'my edited line';`,
+        `return app.recordOf('${id}')?.content === 'my edited line';`,
       );
       const saved = await run(
         ada,
-        `const record = app.replica.get('${id}');
+        `const record = app.recordOf('${id}');
       return [record.content, typeof record.edited, chatComposer.input.value,
-        app.drafts.get(app.chat)];`,
+        app.drafts.get(app.chat).text];`,
       );
       assert.deepEqual(saved, [
         'my edited line',
@@ -476,13 +483,34 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       false,
     );
     await tool(ada, 'gone soon', 'delete');
-    await wait(bob, `app.render(); return !app.itemOf('${gone}');`);
+    await wait(ada, deleted(gone));
     await run(
       ada,
       `const pending = app.deleteMessages(['${root}']);
       document.querySelector('xxii-confirm .confirm-action')?.click();
       return pending;`,
     );
+    await wait(ada, deleted(root));
+    try {
+      await wait(bob, `app.render(); return !app.itemOf('${gone}');`);
+      await wait(
+        ada,
+        `return ['${gone}', '${root}'].every(
+          (id) => app.recordOf(id)?.markStatus === 'confirmed');`,
+      );
+    } catch (error) {
+      for (const session of [ada, bob]) {
+        const state = await run(
+          session,
+          `return ['${gone}', '${root}'].map((id) => {
+          const record = app.recordOf(id);
+          return [record?.markStatus, record?.deleted, record?.content];
+        });`,
+        );
+        t.diagnostic(JSON.stringify(state));
+      }
+      throw error;
+    }
     await wait(
       bob,
       `app.render();
@@ -503,6 +531,30 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     assert.equal(thread[0], thread[1]);
     assert.equal(thread[2], '');
     assert.equal(thread[3], false);
+  });
+
+  await t.test('Undo keeps a deleted message for everybody', async () => {
+    await write(ada, 'ada', 'undo me');
+    await shown(bob, 'undo me');
+    const id = await idOf(ada, 'undo me');
+    await tool(ada, 'undo me', 'delete');
+    await wait(ada, deleted(id));
+    const toast = `document.querySelector('#undo-toast')`;
+    await wait(ada, `return !${toast}.matches('.hidden');`);
+    const notice = await run(
+      ada,
+      `return [${toast}.matches('.hidden'),
+        document.querySelector('#undo-text').textContent];`,
+    );
+    assert.deepEqual(notice, [false, 'Deleted 1 message']);
+    await run(ada, `document.querySelector('#undo-btn').click(); return 1;`);
+    const kept = `app.render();
+      return app.itemOf('${id}') === ${rowOf('undo me')};`;
+    await wait(ada, kept);
+    assert.equal(await run(ada, `return ${toast}.matches('.hidden');`), true);
+    await delay(SENT_AFTER_MS);
+    assert.equal(await run(bob, kept), true);
+    assert.equal(await run(ada, kept), true);
   });
 
   await t.test(
@@ -546,7 +598,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     await wait(
       carol,
       `return app.chat === ${JSON.stringify(general)} &&
-        app.linked === '' && location.search === '' &&
+        app.room.linked === '' && location.search === '' &&
         app.itemOf('${id}') !== null;`,
     );
   });
@@ -554,15 +606,8 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
   await t.test(
     'forward a message to another chat with its origin',
     async () => {
-      const dev = await run(
-        ada,
-        `const id = ${JSON.stringify(DEV)};
-      await app.replica.assign('chat', id, {
-        owner: app.userId, name: 'dev', created: Date.now()
-      });
-      return id;`,
-      );
-      await run(ada, `app.selectChat(${JSON.stringify(general)}); return 1;`);
+      const dev = await foundChat(browser, ada, { name: 'dev' });
+      await harness.openChat(browser, ada, general);
       await shown(ada, 'a line from bob');
       const original = await idOf(ada, 'a line from bob');
       assert.equal(original, await idOf(bob, 'a line from bob'));
@@ -576,25 +621,21 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       );
       assert.equal(picker[0], true);
       assert.equal(picker[1], 'Forward 1 message to');
-      assert.ok(picker[2].includes('!dev'));
-      assert.ok(!picker[2].includes('!general'));
+      assert.deepEqual(picker[2], ['dev']);
       await run(
         ada,
         `[...document.querySelectorAll('#switcher li')]
-        .find((item) => item.querySelector('.name')?.textContent === '!dev')
+        .find((item) => item.querySelector('.name')?.textContent === 'dev')
         .click();
       return true;`,
       );
-      await wait(
-        ada,
-        `return [...app.replica.keys('message')].some((id) =>
-        app.replica.get(id)?.chat === '${dev}');`,
-      );
+      const copies = `const opened = app.windowOf('${dev}');
+        const [id] = opened?.keys('message') ?? [];`;
+      await wait(ada, `${copies} return Boolean(id);`);
       const [id, ...copy] = await run(
         ada,
-        `const id = [...app.replica.keys('message')].find((id) =>
-        app.replica.get(id).chat === '${dev}');
-      const copy = app.replica.get(id);
+        `${copies}
+      const copy = opened.get(id);
       return [id, app.switcher.isOpen, app.chat, copy.content, copy.forwarded,
         copy.origin, copy.author === app.userId, copy.nick];`,
       );
@@ -613,7 +654,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         ada,
         `app.render();
       return ${rowOf('a line from bob')}
-        ?.querySelector('.origin').textContent === 'from @bob';`,
+        ?.querySelector('.origin').textContent === 'from @bob, says @ada';`,
       );
       await run(
         ada,
@@ -622,12 +663,14 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       );
       await wait(
         ada,
-        `return app.chat === ${JSON.stringify(general)} && app.linked === '';`,
+        `return app.chat === ${JSON.stringify(general)} &&
+          app.room.linked === '';`,
       );
     },
   );
 
-  await t.test('pick messages to copy, forward, or delete', async () => {
+  await t.test('pick messages to copy, forward, or delete', async (t) => {
+    t.after(() => run(ada, 'if (app.room.picked) app.closePicking();'));
     const state = () =>
       run(
         ada,
@@ -673,8 +716,8 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     const id = await idOf(ada, 'my edited line');
     await run(ada, `app.startPicking('${id}'); return true;`);
     await press(ada, 'Escape', 'document');
-    await wait(ada, 'return app.picked === null;');
-    assert.equal(await run(ada, 'return app.picked;'), null);
+    await wait(ada, 'return app.room.picked === null;');
+    assert.equal(await run(ada, 'return app.room.picked;'), null);
     await wait(ada, 'return app.pops === 0;');
     await run(ada, `app.startPicking('${id}'); return true;`);
     await click('a line from bob');
@@ -686,7 +729,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     const forward = await run(
       ada,
       `const input = document.querySelector('#switcher input');
-      return [app.picked, input.placeholder, app.forwarding.length];`,
+      return [app.room.picked, input.placeholder, app.forwarding.length];`,
     );
     assert.deepEqual(forward, [null, 'Forward 2 messages to', 2]);
     await press(ada, 'Escape', 'document');
@@ -699,8 +742,8 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       document.querySelector('xxii-confirm .confirm-action')?.click();
       return true;`,
     );
-    await wait(ada, `app.render(); return !app.itemOf('${id}');`);
-    assert.equal(await run(ada, 'return app.picked;'), null);
+    await wait(ada, deleted(id));
+    assert.equal(await run(ada, 'return app.room.picked;'), null);
   });
 
   await t.test('speech settings handle an invalid locale', async () => {
@@ -772,11 +815,11 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         [{ transcript: ' чернетка' }]] });`,
       );
       await click();
-      const draft = await run(ada, 'return app.drafts.get(app.chat);');
+      const draft = await run(ada, 'return app.drafts.get(app.chat).text;');
       assert.equal(draft, 'Before Привіт світе after');
 
       await click();
-      await wait(ada, 'return Boolean(app.dictation);');
+      await wait(ada, 'return app.speech.dictating;');
       await press(ada, 'Escape');
       await wait(ada, 'return window.recognitionAborted === true;');
     },
@@ -854,7 +897,10 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         const id = row.querySelector('[data-attachment]')?.dataset.attachment;
         const file = app.recordOf(id);
         if (!file || !row.querySelector('.speech-tool')) return false;
-        return Boolean(await app.loadFile(file));`,
+        const { scope: chat, message: operation, blob, size } = file;
+        const args = { chat, operation, blob, size };
+        const result = await app.api.protectedfiles.fetch(args);
+        return result.state === 'complete';`,
       );
       const opened = await run(
         bob,
@@ -912,7 +958,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         const calls = server
           .xxiiLog()
           .split('\n')
-          .filter((line) => /files\/(missing|upload|download)/.test(line))
+          .filter((line) => /blob\/|globalstorage\//.test(line))
           .slice(-12);
         const report = [JSON.stringify(state), ...calls].join('\n');
         throw new Error(`Received audio transcription stalled\n${report}`, {

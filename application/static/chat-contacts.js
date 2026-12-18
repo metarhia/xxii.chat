@@ -2,6 +2,9 @@ import { userName } from './names.js';
 import { markdownLinks, parseMarkdown } from './markdown.js';
 import { MAX_MENTION_TARGETS, readMentionTargets } from './chat.js';
 import { openCollection } from './collection-dialog.js';
+import { invitationQr, readInvitationImage } from './invitation-qr.js';
+import { qrSvg } from './qr.js';
+import { canScan, scanPhoto, startScan } from './pairing-scan.js';
 import { button, element } from './view.js';
 
 const PEER = /^[a-z0-9-]{1,64}$/i;
@@ -111,6 +114,147 @@ const contactLink = () => {
   return isContactPeer(peer) ? peer : '';
 };
 
+const linkField = (name, value = '') => {
+  const field = element('input');
+  field.setAttribute('aria-label', name);
+  field.value = value;
+  field.readOnly = !!value;
+  field.autocomplete = 'off';
+  field.spellcheck = false;
+  return field;
+};
+
+const section = (label) => {
+  const box = element('div', 'pairing-rows');
+  box.append(element('p', '', label));
+  return box;
+};
+
+const largeInvitation = async (file) => {
+  const image = await createImageBitmap(file);
+  try {
+    const { width, height } = image;
+    const scale = Math.min(1, 1280 / Math.max(width, height));
+    const canvas = element('canvas');
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    return readInvitationImage(pixels);
+  } finally {
+    image.close();
+  }
+};
+
+const shareContact = ({ api, expected, copy, open }) => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const dialog = openCollection('Invite contact', (body, close) => {
+    const note = element('p', 'hint');
+    const warn = (error) => {
+      if (signal.aborted) return;
+      note.textContent =
+        error?.code === 'conversation/quota'
+          ? 'Withdraw an invitation first.'
+          : 'Could not open the invitation. Try again.';
+    };
+    const local = section('On this node');
+    const url = inviteUrl(expected.userId);
+    local.append(
+      linkField('Contact link', url),
+      button('Copy link', () => {
+        copy(url);
+        close();
+      }),
+    );
+    const share = section('On another node');
+    const list = element('div');
+    const row = ({ hash, expires, link }) => {
+      const line = element('div');
+      if (link) {
+        const image = element('img', 'pairing-qr');
+        image.alt = 'Contact invitation QR code';
+        const svg = qrSvg(invitationQr(link));
+        image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+        line.append(
+          image,
+          linkField('Your invitation', link),
+          button('Copy invitation', () => copy(link)),
+        );
+      }
+      const time = new Date(expires).toLocaleString();
+      const until = element('span', '', `Expires ${time}`);
+      const withdraw = button('Withdraw', async () => {
+        try {
+          await api.withdraw({ hash, expected });
+          line.remove();
+          note.textContent = 'Withdrawal saved.';
+        } catch (error) {
+          warn(error);
+        }
+      });
+      line.append(until, withdraw);
+      return line;
+    };
+    const make = button('Create invitation', async () => {
+      make.disabled = true;
+      try {
+        const result = await api.invite({ expected });
+        if (!signal.aborted) list.prepend(row(result));
+      } catch (error) {
+        warn(error);
+      } finally {
+        make.disabled = false;
+      }
+    });
+    share.append(element('p', '', 'One use. Valid for 7 days.'), make, list);
+    api
+      .invitations({ expected })
+      .then((items) => {
+        if (!signal.aborted) list.append(...items.map(row));
+      })
+      .catch(warn);
+    const use = section('Use an invitation');
+    const field = linkField('Invitation link');
+    field.placeholder = 'Paste the link';
+    const take = (link) => {
+      if (signal.aborted) return;
+      if (!link) return void warn();
+      close();
+      open(link);
+    };
+    use.append(
+      field,
+      button('Open link', () => take(field.value.trim())),
+    );
+    if (canScan()) {
+      const scan = button('Scan QR code', () => {
+        const video = element('video', 'pairing-qr');
+        video.muted = true;
+        video.playsInline = true;
+        scan.replaceWith(video);
+        startScan(video, take, signal).catch(warn);
+      });
+      use.append(scan);
+    }
+    const photo = element('input');
+    photo.type = 'file';
+    photo.accept = 'image/*';
+    photo.onchange = () => {
+      const [file] = photo.files;
+      if (!file) return;
+      scanPhoto(file)
+        .then((link) => link ?? largeInvitation(file))
+        .then(take)
+        .catch(warn);
+    };
+    use.append(button('Open QR image', () => photo.click()));
+    body.append(share, local, use, note);
+  });
+  dialog.addEventListener('close', () => controller.abort(), { once: true });
+};
+
 const chooseMention = (contacts, insert) => {
   openCollection('Mention someone', (body, close) => {
     const select = element('select');
@@ -140,7 +284,7 @@ const chooseMention = (contacts, insert) => {
 
 export {
   isContactPeer,
-  inviteUrl,
+  shareContact,
   contactLink,
   mentions,
   markMentions,

@@ -9,13 +9,21 @@
       const path = node.path.join(root, file);
       return node.module.createRequire(path)(path);
     };
-    const build = open('test/fixtures/multi-device/membership-build.js');
-    const lib = await build.addStore(await build.load());
+    const build = open('test/fixtures/multi-device/account-build.js');
+    const lib = await build.load();
     const protocol = open('application/static/auth.js');
     const session = open('test/fixtures/multi-device/session-client.js');
-    const chain = await build.chain(lib);
-    const { w, events } = chain;
-    const { b } = w.devices;
+    const w = await build.createUser(lib, 'pairing');
+    const b = await w.add('b');
+    const descriptor = await session.descriptorOf(b);
+    const logins = session.createLogin({
+      domain,
+      protocol,
+      origin: ORIGIN,
+      network: '10.0.7',
+      isRefused: (value) => value instanceof DomainError,
+    });
+    await logins.accept(w);
 
     const createClient = (source = '10.0.0.1') => {
       const seen = [];
@@ -28,11 +36,6 @@
       const bound = session.createSession();
       return { events: seen, source, on, emit, close, ...bound };
     };
-
-    const backend = lib.store.createMemoryBackend();
-    await lib.store.initStore({ backend, genesis: w.genesis.text });
-    const store = await lib.store.openStore({ backend });
-    for (const text of events) await store.submit(text);
 
     const isCode = (error, code) => {
       node.assert.ok(error instanceof DomainError);
@@ -71,9 +74,9 @@
         challenge: issued.challenge,
         channel,
         keys,
-        descriptor: b.record,
-        genesis: w.genesis.text,
-        store,
+        descriptor,
+        userId: w.userId,
+        events: w.texts(),
       });
       const principal = await domain.auth.authenticate(client, {
         response: given.text,
@@ -96,16 +99,11 @@
       node.assert.strictEqual(domain.pairing.sessions.size, 0);
       node.assert.strictEqual(domain.pairing.codes.size, 0);
       domain.pairing.sources.clear();
-      lib.cache?.forget?.(w.genesis.userId);
     };
 
     const names = (client) => client.events.map(({ name }) => name);
 
-    const section = (name, run) =>
-      t.test(name, async () => {
-        domain.auth.shared().cache.forget(w.genesis.userId);
-        await run();
-      });
+    const section = (name, run) => t.test(name, run);
 
     await section(
       'Only an authenticated device creates a session',
@@ -450,7 +448,7 @@
       clean([owner, guest, third]);
     });
 
-    await section('A revoked creator cannot keep relaying', async () => {
+    await section('A revoked creator ends its pairing at once', async () => {
       const owner = createClient();
       const guest = createClient('10.0.0.2');
       await login(owner);
@@ -458,11 +456,15 @@
       await domain.pairing.create(owner, { id, method: 'qr' });
       await domain.pairing.join(guest, { id });
       domain.auth.close(owner, 'revoked');
+      node.assert.strictEqual(domain.pairing.sessions.size, 0);
       isCode(
         await domain.pairing.exchange(owner, { id, seq: 1, text: 'x' }),
-        'auth/required',
+        'pairing/unavailable',
       );
-      node.assert.strictEqual(domain.pairing.sessions.size, 0);
+      isCode(
+        await domain.pairing.exchange(guest, { id, seq: 1, text: 'x' }),
+        'pairing/unavailable',
+      );
       clean([owner, guest]);
     });
   },

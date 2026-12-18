@@ -366,14 +366,5 @@ const renderTracks = (video, body, details) => {
   };
 };
 
-export {
-  MAX_DETAILS,
-  MAX_POSTER,
-  detailsOf,
-  captionCues,
-  vttOf,
-  remapTracks,
-  editChapters,
-  publishDetails,
-  renderTracks,
-};
+export { MAX_POSTER, detailsOf, captionCues, vttOf, remapTracks, editChapters };
+export { publishDetails, renderTracks };

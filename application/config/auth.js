@@ -3,6 +3,7 @@
   ttl: 30000,
   challenges: 256,
   perConnection: 4,
+  perSource: 8,
   attempts: 16,
   failures: 8,
   inflight: 8,

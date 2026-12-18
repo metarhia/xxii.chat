@@ -26,14 +26,14 @@ const identityEnvironment = async (options = {}, open = {}) => {
   const files = options.files ?? createMemoryFiles();
   const storage = await productStorage({ files, ...open });
   const locks = createLocks();
-  const { createMembershipSource } =
-    await import('../../application/static/membership-storage.js');
-  const membership = createMembershipSource({ storage, locks });
+  const { createAccountSource } =
+    await import('../../application/static/account-storage.js');
+  const account = createAccountSource({ storage, locks });
   return {
     storage,
     files,
     locks,
-    membership,
+    account,
     persist: async () => true,
     ...options,
   };

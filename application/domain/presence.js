@@ -1,16 +1,19 @@
 const DEVICE = /^[0-9a-f]{64}$/;
+const ACCOUNT = /^account:([0-9a-f]{64})$/;
 const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const MEDIA_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-const PRIVATE_TTL = 30_000;
-const RETIRED_TTL = 120_000;
+const MESH_KINDS = ['knock', 'refuse'];
+const MAX_CODE = 32;
 const RATE_WINDOW = 10_000;
 const MAX_RATE = 256;
-const MAX_ROUTES = 256;
-const MAX_ROUTES_PER_CLIENT = 16;
-const MAX_RETIRED = 2048;
-const MAX_FRAMES = 512;
 const MAX_SDP_BYTES = 65_536;
 const MAX_ICE_BYTES = 2_048;
+const PAGE = 256;
+const MEMBER_PAGES = 4;
+const MAX_WATCHED = 256;
+const CHANGED_MS = 1000;
+
+const { fail } = lib.shared;
 
 const matches = (value, pattern) =>
   typeof value === 'string' && pattern.test(value);
@@ -22,16 +25,14 @@ const bounded = (value, limit) =>
 
 const provided = (value) => value !== null && value !== undefined;
 
-const mediaFrame = (frame) =>
-  Boolean(frame.media) ||
-  /(?:^|\n)m=(?:audio|video)\s/i.test(frame.description?.sdp ?? '');
-
-const privateFrame = (message, source) => {
+// A Metacom RTC frame from `source` to `target`, as the node relays it
+const rtcFrame = (message, source, to) => {
   const { target, generation, protocol, version } = message ?? {};
   if (
     protocol !== 'metacom:rtc' ||
     version !== 1 ||
     message.source !== source ||
+    target !== to ||
     !matches(target, DEVICE) ||
     target === source ||
     !matches(generation, GENERATION)
@@ -95,72 +96,211 @@ const privateFrame = (message, source) => {
   return frame;
 };
 
-const sameSession = (left, right) =>
-  left?.deviceId === right.deviceId && left.sessionId === right.sessionId;
-
-const endpointsOf = (route, source) =>
-  route.source.principal.deviceId === source
-    ? [route.source, route.target]
-    : [route.target, route.source];
-
-const directScope = (left, right) => {
-  const [low, high] = left < right ? [left, right] : [right, left];
-  return { class: 'direct', conversation: `${low}_${high}` };
+// A knock, or a refusal with its code
+const meshFrame = (message) => {
+  const { protocol, kind, code } = message ?? {};
+  if (protocol !== 'xxii:mesh' || !MESH_KINDS.includes(kind)) return null;
+  if (kind === 'knock') return { protocol, kind };
+  const isCode = typeof code === 'string' && code.length <= MAX_CODE;
+  return isCode ? { protocol, kind, code } : null;
 };
 
+const publicOf = ({ peer, userId, nick, status }) => ({
+  peer,
+  userId,
+  nick,
+  status,
+});
+
+const frameOf = (data, source, to) =>
+  data?.protocol === 'xxii:mesh' ? meshFrame(data) : rtcFrame(data, source, to);
+const SHARED = ['direct', 'chat'];
+
+const unavailable = () => fail('guest/unavailable');
+
+const routes = new WeakMap();
+
+const bind = (client, device, route) => {
+  const own = routes.get(client) ?? new Map();
+  routes.set(client, own);
+  own.set(route.scope + device, route);
+};
+
+const unbind = (route) => {
+  const { guest, local, scope, from, to } = route;
+  routes.get(guest)?.delete(scope + to);
+  routes.get(local)?.delete(scope + from);
+};
+
+const forget = (client) => {
+  for (const route of routes.get(client)?.values() ?? []) unbind(route);
+};
+
+const announced = (client, peer, device) => {
+  const principal = domain.auth.principal(client);
+  if (
+    principal?.kind !== 'full' ||
+    principal.userId !== peer ||
+    principal.deviceId !== device ||
+    domain.presence.clients.get(device) !== client ||
+    !domain.admission.serves(principal)
+  ) {
+    return null;
+  }
+  return principal;
+};
+
+const knock = (guest, access, scope, data) => {
+  const { peer, deviceId: from, userId, sessionId } = access;
+  const { clients, byUser } = domain.presence;
+  let sent = 0;
+  forget(guest);
+  for (const to of byUser.get(peer) ?? []) {
+    const local = clients.get(to);
+    const owner = announced(local, peer, to);
+    if (!owner || from === to) continue;
+    const known = routes.get(local)?.get(scope + from);
+    if (known) continue;
+    if (!domain.guests.access(guest, 'signal/send', scope, sessionId)) {
+      return unavailable();
+    }
+    const route = {
+      guest,
+      local,
+      peer,
+      scope,
+      from,
+      to,
+      sessionId,
+      owner: owner.sessionId,
+      generation: '',
+    };
+    bind(guest, to, route);
+    bind(local, from, route);
+    local.emit('signal/message', { scope, from, userId, data });
+    if (++sent === 2) break;
+  }
+  return sent ? true : fail('signal/offline');
+};
+
+const forward = (route, sender, from, userId, data) => {
+  const { guest, local, peer, scope, sessionId } = route;
+  const outgoing = sender === guest;
+  const refused = () => (outgoing ? unavailable() : fail('signal/offline'));
+  const owner = announced(local, peer, route.to);
+  const access = domain.guests.access(guest, 'signal/send', scope, sessionId);
+  if (
+    !access ||
+    !owner ||
+    owner.sessionId !== route.owner ||
+    access.deviceId !== route.from ||
+    access.peer !== peer ||
+    from !== (outgoing ? route.from : route.to)
+  ) {
+    unbind(route);
+    return refused();
+  }
+  if (data.kind === 'refuse') {
+    unbind(route);
+  } else if (data.kind === 'knock') {
+    if (outgoing || route.generation || from > route.from) return refused();
+  } else {
+    const type = data.description?.type;
+    const expected = from > data.target ? 'offer' : 'answer';
+    if (type && type !== expected) return refused();
+    if (!route.generation) {
+      if (type !== 'offer') return refused();
+      route.generation = data.generation;
+    }
+    if (route.generation !== data.generation) return refused();
+  }
+  const receiver = outgoing ? local : guest;
+  receiver.emit('signal/message', { scope, from, userId, data });
+  return true;
+};
+
+// Online devices of a scope that both accounts share (S1): the own
+// account, an established direct chat, a chat with a roster of both
 ({
-  peers: new Map(),
+  errors: {
+    'guest/unavailable': 'Guest access is unavailable',
+    'auth/required': 'Authentication is required',
+    'presence/scope': 'Not a scope of this account',
+    'presence/invalid': 'Invalid request',
+    'signal/scope': 'The devices share no such scope',
+    'signal/offline': 'The device is not online',
+    'signal/invalid': 'Invalid signal',
+    'signal/rate': 'Too many signals',
+  },
+
+  devices: new Map(),
   clients: new Map(),
   owners: new WeakMap(),
-  watched: new WeakSet(),
-  privateRates: new WeakMap(),
-  privateRoutes: new Map(),
-  privateMembers: new WeakMap(),
-  privateRetired: new Map(),
+  byUser: new Map(),
+  watchers: new Map(),
+  watching: new WeakMap(),
+  rates: new WeakMap(),
+  pending: new Set(),
+  timer: null,
 
   announce(client, { peer, nick, status }) {
-    const { peers, clients, owners, watched } = domain.presence;
+    const presence = domain.presence;
     const principal = domain.auth.principal(client);
-    if (
-      principal === null ||
-      peer !== principal.deviceId ||
-      !principal.perms.includes('send-message') ||
-      typeof nick !== 'string'
-    ) {
-      return false;
-    }
-    const previous = owners.get(client);
-    if (previous && previous !== peer) domain.presence.leave(client);
-    owners.set(client, peer);
-    clients.set(peer, client);
-    const state = status === 'away' ? 'away' : 'online';
-    peers.set(peer, {
+    const isOwn =
+      principal !== null &&
+      peer === principal.deviceId &&
+      principal.kind === 'full' &&
+      typeof nick === 'string';
+    if (!isOwn) return false;
+    const previous = presence.owners.get(client);
+    if (previous && previous !== peer) presence.leave(client);
+    const entry = {
       peer,
       userId: principal.userId,
       nick: nick.slice(0, 32),
-      status: state,
-      seen: Date.now(),
-    });
-    if (!watched.has(client)) {
-      watched.add(client);
-      client.on('close', () => domain.presence.leave(client));
-    }
-    return domain.presence.publish();
+      status: status === 'away' ? 'away' : 'online',
+    };
+    const known = presence.devices.get(peer);
+    const isSame =
+      presence.clients.get(peer) === client &&
+      known?.nick === entry.nick &&
+      known.status === entry.status;
+    if (isSame) return true;
+    const other = presence.clients.get(peer);
+    if (other !== undefined && other !== client) presence.leave(other);
+    presence.owners.set(client, peer);
+    presence.clients.set(peer, client);
+    presence.devices.set(peer, entry);
+    const own = presence.byUser.get(principal.userId) ?? new Set();
+    presence.byUser.set(principal.userId, own.add(peer));
+    domain.auth.watch(client);
+    presence.touch(principal.userId);
+    return true;
   },
 
   leave(client) {
-    const { peers, clients, owners } = domain.presence;
-    const peer = owners.get(client);
+    forget(client);
+    const presence = domain.presence;
+    const peer = presence.owners.get(client);
     if (!peer) return;
-    owners.delete(client);
-    if (clients.get(peer) !== client) return;
-    clients.delete(peer);
-    const entry = peers.get(peer);
-    if (entry) {
-      entry.status = 'offline';
-      entry.seen = Date.now();
+    presence.owners.delete(client);
+    if (presence.clients.get(peer) !== client) return;
+    presence.clients.delete(peer);
+    const { userId } = presence.devices.get(peer);
+    presence.devices.delete(peer);
+    const own = presence.byUser.get(userId);
+    own?.delete(peer);
+    if (own?.size === 0) presence.byUser.delete(userId);
+    presence.touch(userId);
+  },
+
+  release(client) {
+    const presence = domain.presence;
+    presence.leave(client);
+    for (const scope of presence.watching.get(client) ?? []) {
+      presence.unwatch(client, scope);
     }
-    domain.presence.publish();
+    presence.watching.delete(client);
   },
 
   peerOf(client) {
@@ -168,42 +308,166 @@ const directScope = (left, right) => {
     return typeof peer === 'string' ? peer : '';
   },
 
-  list() {
-    return Array.from(domain.presence.peers.values());
-  },
+  // Scopes
 
-  publish() {
-    const peers = domain.presence.list();
-    const data = Object.freeze({ peers });
-    for (const client of domain.presence.clients.values()) {
-      client.emit('presence/update', data);
+  async shares(principal, scope) {
+    if (principal === null || typeof scope !== 'string') return false;
+    const account = ACCOUNT.exec(scope);
+    if (account !== null) {
+      const reads = domain.admission.permits(principal, 'read');
+      return reads && account[1] === principal.userId;
     }
-    return peers;
+    const chat = domain.chats.chatOf(scope);
+    const isRoster = SHARED.includes(chat?.kind) && chat.mode !== 'open';
+    if (!isRoster) return false;
+    const { read } = await domain.chats.rights(principal, chat);
+    return read;
   },
 
-  signal(sender, message) {
-    const source = domain.presence.peerOf(sender);
-    const isRtc = message?.protocol === 'metacom:rtc';
-    const principal = domain.auth.principal(sender);
-    if (
-      !isRtc ||
-      !source ||
-      message.source !== source ||
-      principal?.deviceId !== source
-    ) {
-      return false;
+  // Accounts of a scope from `after`, a page of member records at a time
+  async accountsOf(scope, after) {
+    const account = ACCOUNT.exec(scope);
+    if (account !== null) return { users: [account[1]], next: null };
+    const chat = domain.chats.chatOf(scope);
+    if (chat.kind === 'direct') {
+      const { low, high } = domain.chats.library().ids.peersOf(chat.id);
+      return { users: [low, high], next: null };
     }
-    const client = domain.presence.clients.get(message.target);
-    if (!client) return false;
-    client.emit('signal/message', message);
-    return true;
+    const { storage, productRecord } = db.globalstorage;
+    const where = { userId: { gt: after } };
+    const query = { entity: 'chat-member', scope, where, sort: 'userId' };
+    const { items } = await storage.query({ ...query, limit: PAGE });
+    const users = items.map((item) => productRecord(item).data.userId);
+    return { users, next: items.length < PAGE ? null : users.at(-1) };
   },
 
-  privateRate(client, now) {
-    const { privateRates } = domain.presence;
-    const current = privateRates.get(client);
+  async list(client, args) {
+    const presence = domain.presence;
+    try {
+      const { scope, after = '', limit = PAGE } = args ?? {};
+      const isLimit = Number.isSafeInteger(limit) && limit > 0;
+      const isAfter = after === '' || matches(after, DEVICE);
+      if (!isLimit || limit > PAGE || !isAfter || typeof scope !== 'string') {
+        return fail('presence/invalid');
+      }
+      const principal = domain.auth.principal(client);
+      if (principal === null) return fail('auth/required');
+      const may = await presence.shares(principal, scope);
+      if (!may) return fail('presence/scope');
+      const devices = [];
+      let from = after;
+      for (let round = 0; round < MEMBER_PAGES; round++) {
+        const { users, next } = await presence.accountsOf(scope, from);
+        for (const userId of users) {
+          if (userId <= after) continue;
+          const own = presence.byUser.get(userId) ?? [];
+          const found = [...own].map((peer) => presence.devices.get(peer));
+          if (devices.length > 0 && devices.length + found.length > limit) {
+            return { devices, next: from };
+          }
+          devices.push(...found.map(publicOf));
+          from = userId;
+        }
+        if (next === null) {
+          presence.watch(client, scope);
+          return { devices, next: null };
+        }
+      }
+      return { devices, next: from };
+    } catch (error) {
+      return lib.shared.recover(error, 'presence/invalid');
+    }
+  },
+
+  // `presence/changed` goes to the devices that listed a scope
+
+  watch(client, scope) {
+    const presence = domain.presence;
+    const mine = presence.watching.get(client) ?? new Set();
+    presence.watching.set(client, mine);
+    if (!mine.has(scope) && mine.size >= MAX_WATCHED) {
+      presence.unwatch(client, mine.values().next().value);
+    }
+    mine.add(scope);
+    const clients = presence.watchers.get(scope) ?? new Set();
+    presence.watchers.set(scope, clients.add(client));
+    domain.auth.watch(client);
+  },
+
+  unwatch(client, scope) {
+    const presence = domain.presence;
+    presence.watching.get(client)?.delete(scope);
+    const clients = presence.watchers.get(scope);
+    clients?.delete(client);
+    if (clients?.size === 0) presence.watchers.delete(scope);
+  },
+
+  touch(userId) {
+    const presence = domain.presence;
+    presence.pending.add(userId);
+    if (presence.timer !== null) return;
+    presence.timer = setTimeout(() => {
+      presence.timer = null;
+      presence.flush().catch((error) => console.error(error));
+    }, CHANGED_MS);
+    presence.timer.unref?.();
+  },
+
+  // The watched scopes of the accounts whose devices came or went
+  async flush() {
+    const presence = domain.presence;
+    const users = [...presence.pending];
+    presence.pending.clear();
+    const scopes = new Set();
+    for (const userId of users) {
+      for (const scope of await presence.scopesOf(userId)) scopes.add(scope);
+    }
+    const data = new Map();
+    for (const scope of scopes) {
+      const clients = presence.watchers.get(scope) ?? new Set();
+      for (const client of [...clients]) {
+        const principal = domain.auth.principal(client);
+        const may = await presence.shares(principal, scope);
+        if (!may) {
+          presence.unwatch(client, scope);
+          continue;
+        }
+        if (!data.has(scope)) data.set(scope, Object.freeze({ scope }));
+        client.emit('presence/changed', data.get(scope));
+      }
+    }
+  },
+
+  // The own account and every chat with a member record of the account
+  async scopesOf(userId) {
+    const { watchers } = domain.presence;
+    const found = [];
+    const own = `account:${userId}`;
+    if (watchers.has(own)) found.push(own);
+    const { storage, productRecord } = db.globalstorage;
+    const prefix = `${userId} `;
+    let after = prefix;
+    for (;;) {
+      const where = { account: { gt: after, lt: `${userId}!` } };
+      const query = { entity: 'chat-member', where, sort: 'account' };
+      const { items } = await storage.query({ ...query, limit: PAGE });
+      for (const item of items) {
+        const { account } = productRecord(item).data;
+        const scope = account.slice(prefix.length);
+        if (watchers.has(scope)) found.push(scope);
+        after = account;
+      }
+      if (items.length < PAGE) return found;
+    }
+  },
+
+  // Signals
+
+  rate(client, now) {
+    const { rates } = domain.presence;
+    const current = rates.get(client);
     if (!current || now - current.start >= RATE_WINDOW) {
-      privateRates.set(client, { start: now, used: 1 });
+      rates.set(client, { start: now, used: 1 });
       return true;
     }
     if (current.used >= MAX_RATE) return false;
@@ -211,179 +475,56 @@ const directScope = (left, right) => {
     return true;
   },
 
-  retirePrivate(key, now) {
-    const { privateRoutes, privateMembers, privateRetired } = domain.presence;
-    const route = privateRoutes.get(key);
-    if (!route) return;
-    privateRoutes.delete(key);
-    privateMembers.get(route.source.client)?.delete(key);
-    privateMembers.get(route.target.client)?.delete(key);
-    privateRetired.set(key, now + RETIRED_TTL);
-    if (privateRetired.size <= MAX_RETIRED) return;
-    privateRetired.delete(privateRetired.keys().next().value);
-  },
-
-  sweepPrivate(now) {
+  async signal(sender, args) {
     const presence = domain.presence;
-    for (const [key, route] of presence.privateRoutes) {
-      if (route.expires <= now) presence.retirePrivate(key, now);
-    }
-    for (const [key, expires] of presence.privateRetired) {
-      if (expires > now) break;
-      presence.privateRetired.delete(key);
-    }
-  },
-
-  async maySignal(source, target, media) {
-    const { require } = domain.auth;
-    const left = source.principal.userId;
-    const right = target.principal.userId;
-    let checks;
-    if (left === right) {
-      const scope = { class: 'personal', userId: left };
-      checks = [
-        require(source.client, 'read-personal', scope),
-        require(target.client, 'read-personal', scope),
-      ];
-    } else {
-      const scope = directScope(left, right);
-      const conversations = domain.conversation;
-      await conversations.load();
-      if (
-        !conversations.established(scope.conversation) ||
-        !conversations.involves(scope.conversation, left) ||
-        !conversations.involves(scope.conversation, right)
-      ) {
-        return false;
+    try {
+      const { scope, to, data } = args ?? {};
+      if (domain.auth.states.get(sender)?.guest) {
+        const access = domain.guests.access(sender, 'signal/send', scope);
+        if (!access) return unavailable();
+        const { deviceId, userId, peer } = access;
+        const frame = frameOf(data, deviceId, to);
+        if (!frame) return fail('signal/invalid');
+        if (frame.kind === 'knock') {
+          return to === peer
+            ? knock(sender, access, scope, frame)
+            : unavailable();
+        }
+        const route = routes.get(sender)?.get(scope + to);
+        if (!route) return unavailable();
+        return forward(route, sender, deviceId, userId, frame);
       }
-      checks = [
-        require(source.client, 'send-message', scope),
-        require(target.client, 'read-direct', scope),
-      ];
-    }
-    if (media) {
-      checks.push(
-        require(source.client, 'receive-call'),
-        require(target.client, 'receive-call'),
-      );
-    }
-    const allowed = await Promise.all(checks);
-    return allowed.every((result) => !(result instanceof DomainError));
-  },
-
-  trackPrivate(client, key) {
-    const { privateMembers } = domain.presence;
-    let armed = privateMembers.get(client);
-    if (!armed) {
-      armed = new Set();
-      privateMembers.set(client, armed);
-      client.on('close', () => {
-        const now = Date.now();
-        for (const route of armed) domain.presence.retirePrivate(route, now);
-      });
-    }
-    armed.add(key);
-  },
-
-  openPrivate(key, source, target, now) {
-    const presence = domain.presence;
-    const { privateRoutes, privateMembers, privateRetired } = presence;
-    if (
-      privateRetired.has(key) ||
-      privateRoutes.size >= MAX_ROUTES ||
-      privateMembers.get(source.client)?.size >= MAX_ROUTES_PER_CLIENT ||
-      privateMembers.get(target.client)?.size >= MAX_ROUTES_PER_CLIENT
-    ) {
-      return null;
-    }
-    const route = {
-      source,
-      target,
-      expires: now + PRIVATE_TTL,
-      offer: '',
-      answer: '',
-      media: false,
-      seen: new Set(),
-    };
-    privateRoutes.set(key, route);
-    presence.trackPrivate(source.client, key);
-    presence.trackPrivate(target.client, key);
-    return route;
-  },
-
-  relayPrivate(route, target, frame) {
-    const { source, description } = frame;
-    const hash = node.crypto.hash('sha256', JSON.stringify(frame));
-    if (route.seen.has(hash)) return true;
-    if (route.seen.size >= MAX_FRAMES) return false;
-    if (description?.type === 'offer') {
-      if (route.offer) return false;
-      route.offer = source;
-    }
-    if (description?.type === 'answer') {
-      if (!route.offer || route.offer === source || route.answer) return false;
-      route.answer = source;
-    }
-    if (mediaFrame(frame)) route.media = true;
-    target.client.emit('signal/privateMessage', frame);
-    route.seen.add(hash);
-    return true;
-  },
-
-  async private(sender, message) {
-    const presence = domain.presence;
-    const principal = domain.auth.principal(sender);
-    if (!principal || !presence.privateRate(sender, Date.now())) return false;
-    const frame = privateFrame(message, principal.deviceId);
-    if (!frame) return false;
-    const { source, target, generation } = frame;
-    const [low, high] = source < target ? [source, target] : [target, source];
-    const key = `${low}/${high}/${generation}`;
-    const now = Date.now();
-    presence.sweepPrivate(now);
-    const known = presence.privateRoutes.get(key);
-    const bound = known ? endpointsOf(known, source) : null;
-    if (bound && !sameSession(principal, bound[0].principal)) return false;
-    if (bound && bound[0].client !== sender) return false;
-    if (
-      !bound &&
-      (frame.description?.type === 'answer' || presence.privateRetired.has(key))
-    ) {
-      return false;
-    }
-    const receiver = bound?.[1].client ?? presence.clients.get(target);
-    if (!receiver || receiver === sender) return false;
-    const destination = domain.auth.principal(receiver);
-    if (destination?.deviceId !== target) return false;
-    if (bound && !sameSession(destination, bound[1].principal)) return false;
-    const from = { client: sender, principal };
-    const to = { client: receiver, principal: destination };
-    const media = known?.media || mediaFrame(frame);
-    const permitted = await presence.maySignal(from, to, media);
-    if (!permitted) return false;
-    if (
-      !sameSession(domain.auth.principal(sender), principal) ||
-      !sameSession(domain.auth.principal(receiver), destination)
-    ) {
-      return false;
-    }
-    const current = presence.privateRoutes.get(key);
-    if (current) {
-      const [left, right] = endpointsOf(current, source);
-      if (
-        current.expires <= Date.now() ||
-        (current.media && !media) ||
-        left.client !== sender ||
-        right.client !== receiver ||
-        !sameSession(principal, left.principal) ||
-        !sameSession(destination, right.principal)
-      ) {
-        return false;
+      const principal = domain.auth.principal(sender);
+      if (principal === null) return fail('auth/required');
+      const source = presence.peerOf(sender);
+      if (source !== principal.deviceId) return fail('signal/offline');
+      const frame = frameOf(data, source, to);
+      const isScope = typeof scope === 'string';
+      if (!isScope || !matches(to, DEVICE) || frame === null) {
+        return fail('signal/invalid');
       }
-      return presence.relayPrivate(current, to, frame);
+      if (!presence.rate(sender, Date.now())) return fail('signal/rate');
+      const route = routes.get(sender)?.get(scope + to);
+      if (route) return forward(route, sender, source, principal.userId, frame);
+      // The sender's scope first; a target outside it reads as offline
+      const { serves } = domain.admission;
+      const isOwn = await presence.shares(principal, scope);
+      if (!serves(principal) || !isOwn) return fail('signal/scope');
+      const receiver = presence.clients.get(to);
+      const target = receiver ? domain.auth.principal(receiver) : null;
+      const isOnline = target?.deviceId === to && serves(target);
+      const isThere = isOnline ? await presence.shares(target, scope) : false;
+      if (!isThere) return fail('signal/offline');
+      const isSame =
+        domain.auth.principal(sender)?.sessionId === principal.sessionId &&
+        presence.clients.get(to) === receiver;
+      if (!isSame) return fail('signal/offline');
+      const { userId } = principal;
+      const message = { scope, from: source, userId, data: frame };
+      receiver.emit('signal/message', message);
+      return true;
+    } catch (error) {
+      return lib.shared.recover(error, 'signal/invalid');
     }
-    if (presence.clients.get(target) !== receiver) return false;
-    const route = presence.openPrivate(key, from, to, Date.now());
-    return route ? presence.relayPrivate(route, to, frame) : false;
   },
 });

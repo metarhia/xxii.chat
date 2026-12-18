@@ -4,16 +4,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const os = require('node:os');
 
 const harness = require('./harness.js');
 const kit = require('./fixtures/multi-device/pairing-kit.js');
 const { DEFAULT_CHUNK } = require('../application/static/file-manifest.js');
-const {
-  hostedEnvironment,
-  createHostedChannel,
-  selectHostedChannel,
-} = require('./fixtures/hosted-channel.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
 
 const { ORIGIN, launch, startCallServer } = harness;
 const { READY, PERSONAL_READY, installation, linkByUrl, userOf } = kit;
@@ -30,12 +25,6 @@ const FILE_LENGTH = Number(process.env.XXII_ATTACHMENT_MB ?? 50) * 1024 ** 2;
 const LARGE_ATTACHMENT = FILE_LENGTH > 1024 ** 3;
 const FILE_MARKER = 'private attachment bytes';
 const FILE_NAME = 'protected-sample.txt';
-const FEED = {
-  entity: 'feed',
-  id: 'authorship-feed',
-  name: 'Authorship feed',
-  icon: '',
-};
 
 const link = async (admin, b, before) => {
   await admin.wait(PERSONAL_READY, 60000);
@@ -44,16 +33,10 @@ const link = async (admin, b, before) => {
   return { admin, joiner };
 };
 
-const withChat = (pair, body) =>
-  `const PAIR = ${JSON.stringify(pair)};
-  const replica = () => app.directs.get(PAIR)?.replica;\n${body}`;
-
 const hasMessage = (pair, id, test) =>
-  withChat(
-    pair,
-    `const record = replica()?.get(${JSON.stringify(id)});
-    return Boolean(record) && (${test})(record);`,
-  );
+  chatScript(`const record = chatEntries('message', '${pair}')
+    .find((item) => item.id === '${id}');
+    return Boolean(record) && (${test})(record);`);
 
 const send = (pair, text) => `
   const chat = ${JSON.stringify(pair)};
@@ -65,12 +48,7 @@ const send = (pair, text) => `
 
 const write = async (side, pair, text, timeout) => {
   await side.run(send(pair, text));
-  const find = withChat(
-    pair,
-    `const view = replica();
-    return [...(view?.keys('message') ?? [])].find((id) =>
-      view.get(id).content === ${JSON.stringify(text)}) ?? '';`,
-  );
+  const find = chatScript(`return chatFind(${JSON.stringify(text)});`);
   await side.wait(find, timeout);
   return side.run(find);
 };
@@ -80,11 +58,13 @@ const everywhere = async (sides, body, ms = WAIT) => {
 };
 
 const SNAPSHOT = `const list = (items) => items.map((item) =>
-    [item.state, item.keys, item.sync, item.code, item.blocked]);
+    [item.state, item.sent, item.blocked]);
   return { ui: list([...app.directList.values()]),
     worker: list(await app.api.direct.list()),
-    directs: app.directs.size, device: app.deviceId.slice(0, 6),
-    bridge: Boolean(app.directChat) };`;
+    last: (await app.api.direct.state()).last, chat: app.chat,
+    messages: [...(app.loadedWindow(app.chat)?.keys('message') ?? [])]
+      .map((id) => [id, app.recordOf(id)?.status, app.recordOf(id)?.code]),
+    windows: app.windows.size, device: app.deviceId.slice(0, 6) };`;
 
 const explain = async (sides, task) => {
   try {
@@ -109,10 +89,8 @@ test(
   'two users with two devices each share one logical conversation',
   { timeout: 1500000 },
   async (t) => {
-    const server = await startCallServer(t, {
-      ...hostedEnvironment(FEED),
-      XXII_PERSIST_PRIVATE_CIPHERTEXT: '1',
-    });
+    const server = await startCallServer(t);
+    const home = await harness.general();
     const browser = await launch(t, []);
     const allowLargeFile = async (side) => {
       if (!LARGE_ATTACHMENT) return;
@@ -127,28 +105,22 @@ test(
       installs.push(await installation(t, browser, peer));
     }
     const [laptopA, phoneA, laptopB, phoneB, laptopE] = installs;
-    const startA = await laptopA.open(`${ORIGIN}/`);
-    await startA.wait(READY, 60000);
+    const startA = await laptopA.openMember();
     const alice = await userOf(startA);
-    const startB = await laptopB.open(`${ORIGIN}/`);
-    await startB.wait(READY, 60000);
+    const startB = await laptopB.openMember();
     const bob = await userOf(startB);
     const pairA = await link(startA, phoneA, alice);
     const pairB = await link(startB, phoneB, bob);
     const [al, bl, bp] = [pairA.admin, pairB.admin, pairB.joiner];
     const ap = pairA.joiner;
     const sides = [al, ap, bl, bp];
+    for (const side of sides) await harness.openChat(browser, side.tab, home);
     const alices = [al, ap];
     const bobs = [bl, bp];
     for (const side of alices) await side.run(`app.syncUsername('Alice');`);
     for (const side of bobs) await side.run(`app.syncUsername('Bob');`);
     const pair = [alice.userId, bob.userId].sort().join('_');
     const state = { pair };
-    let publicMessage = '';
-
-    const publicRecord = (id) => `app.replica.get('${id}')`;
-    const authorMarker = (id) =>
-      `app.messageList.querySelector('[data-id="${id}"] .author')`;
 
     await t.test('the app runs as the logical user', async () => {
       for (const [side, who] of [
@@ -166,59 +138,37 @@ test(
       }
     });
 
-    await t.test(
-      'unknown private chats stay out of public storage',
-      async () => {
-        const result = await al.run(`
-        const { pairOf } = await import('/pair.js');
-        const own = pairOf(app.userId, 'f'.repeat(64));
-        const other = pairOf('c'.repeat(64), 'd'.repeat(64));
-        const denials = await Promise.all([own, other].map(async (chat) => {
-          try {
-            await app.writeMessage(chat, 'do not publish', '', []);
-            return false;
-          } catch {
-            return app.replicaOf(chat) === null;
-          }
-        }));
-        const leaked = [...app.replica.keys('message')]
-          .some((id) => app.replica.get(id).content === 'do not publish');
-        return { refused: denials.every(Boolean), leaked };`);
-        assert.deepEqual(result, { refused: true, leaked: false });
-      },
-    );
-
-    await t.test('public authorship waits for known membership', async () => {
-      publicMessage = await ap.run(
-        `return app.writeMessage('general', 'public hello', '', []);`,
+    await t.test('a public message names the user everywhere', async () => {
+      const id = await ap.run(
+        chatScript(`return chatSend(app.chat, 'public hello');`),
       );
-      await ap.wait(`return Boolean(${publicRecord(publicMessage)}?.proof);`);
-      await ap.run('await app.api.chat.flush();');
-      await bl.run('await app.api.chat.flush();');
-      await bl.wait(`return Boolean(${publicRecord(publicMessage)}?.proof);`);
-      await bl.run(`app.selectChat('general'); return true;`);
-      await bl.wait(
-        `return ${authorMarker(publicMessage)}?.matches('.unverified');`,
+      await explain(sides, () =>
+        everywhere(
+          sides,
+          hasMessage(
+            home,
+            id,
+            `(record) => record.author === '${alice.userId}'`,
+          ),
+        ),
       );
-      const claim = await bl.run(
-        `return app.trustOf({
-          id: crypto.randomUUID(), chat: 'general', author: app.userId });`,
-      );
-      assert.equal(claim, 'unverified');
     });
 
     await t.test('a request from one device opens it on all four', async () => {
       await al.run(
         `app.selectDirect('${bob.userId}');
-        await app.updateContactRequest('requested');`,
+        await app.updateContactRequest('requested', '${bob.userId}');`,
       );
-      await bp.wait(
-        `return app.directList.get('${pair}')?.state === 'incoming';`,
-        WAIT,
+      await explain(sides, () =>
+        bp.wait(
+          `const item = app.directList.get('${pair}');
+          return item?.state === 'incoming' && !item.blocked;`,
+          WAIT,
+        ),
       );
       await bp.run(
         `app.selectDirect('${alice.userId}');
-        await app.updateContactRequest('accepted');`,
+        await app.updateContactRequest('accepted', '${alice.userId}');`,
       );
       await explain(sides, () =>
         everywhere(
@@ -226,8 +176,7 @@ test(
           `const items = await app.api.direct.list();
           const item = items[0];
           return items.length === 1 && item.conversation === '${pair}' &&
-            item.state === 'open' && item.keys >= 2 &&
-            app.directs.size === 1 && app.directs.has('${pair}') &&
+            item.state === 'open' && item.sent &&
             app.directList.size === 1 &&
             app.directList.get('${pair}')?.state === 'open';`,
         ),
@@ -248,7 +197,7 @@ test(
             devices: list.filter((item) => item.peer === app.deviceId ||
               item.peer === app.userId ||
               ${JSON.stringify(PEERS)}.includes(item.peer)).length,
-            chats: [...app.directs.keys()],
+            chats: [...app.directList.keys()],
             list: app.directList.size };`,
         );
         assert.equal(found.remote, 1);
@@ -272,11 +221,8 @@ test(
         ),
       );
       await ap.wait(
-        withChat(
-          state.pair,
-          `return ['delivered', 'read'].includes(
-            app.directChat.deliveryOf(PAIR, '${state.id}'));`,
-        ),
+        `return ['sent', 'read'].includes(
+          app.statusOf(app.recordOf('${state.id}')));`,
         WAIT,
       );
       await bl.run(`app.selectChat('${state.pair}'); return true;`);
@@ -287,27 +233,28 @@ test(
       );
     });
 
-    await t.test('the server files hold no message plaintext', async () => {
+    const checkPrivate = async (content) => {
       const names = await fs.readdir(server.xxiiData, { recursive: true });
-      let sealed = 0;
       for (const name of names) {
         const file = path.join(server.xxiiData, name);
         if (!(await fs.stat(file)).isFile()) continue;
         const text = await fs.readFile(file, 'latin1');
-        assert.equal(text.includes('hello from the phone'), false, file);
-        if (text.includes('"opaque-operation"')) sealed++;
+        assert.equal(text.includes(content), false, file);
       }
-      assert.ok(sealed > 0, 'direct operations are sealed at rest');
+    };
+
+    await t.test('the server files hold no message plaintext', async () => {
+      await checkPrivate('hello from the phone');
     });
 
     await t.test('a failed durable send keeps the composer draft', async () => {
       const draft = 'keep this until the worker accepts it';
       await ap.run(`
-        const unit = app.api.direct;
-        const post = unit.post;
+        const unit = app.api.chat;
+        const send = unit.send;
         const failure = Promise.withResolvers();
-        unit.post = (...args) => {
-          unit.post = post;
+        unit.send = (...args) => {
+          unit.send = send;
           window.testFailedSend = failure.reject;
           return failure.promise;
         };
@@ -315,21 +262,17 @@ test(
       await ap.run(send(state.pair, draft));
       await ap.wait(`return Boolean(window.testFailedSend);`);
       const pending = await ap.run(
-        withChat(
-          state.pair,
-          `
-        return { draft: chatComposer.input.value, visible:
-          [...replica().keys('message')].some((id) =>
-            replica().get(id).content === ${JSON.stringify(draft)}) };`,
-        ),
+        chatScript(`return { draft: chatComposer.input.value,
+          visible: Boolean(chatFind(${JSON.stringify(draft)})) };`),
       );
-      assert.deepEqual(pending, { draft, visible: false });
+      assert.deepEqual(pending, { draft: '', visible: false });
       await ap.run(`
         window.testFailedSend(new Error('simulated storage failure'));
         delete window.testFailedSend;
         return true;`);
-      await ap.wait(`return !app.sending.has('${state.pair}');`);
-      assert.equal(await ap.run('return chatComposer.input.value;'), draft);
+      await ap.wait(
+        `return chatComposer.input.value === ${JSON.stringify(draft)};`,
+      );
       await write(ap, state.pair, draft);
       await ap.wait(`return chatComposer.input.value === '';`);
     });
@@ -368,21 +311,23 @@ test(
           `(r) => r.content === 'edited on the laptop'`,
         ),
       );
-      const forged = await bp.run(
-        `try {
-          await app.api.direct.edit({ peer: '${alice.userId}',
-            id: '${state.id}', fields: { content: 'hijacked' } });
-          return 'accepted';
-        } catch (error) { return error.message; }`,
+      await bp.run(
+        `const chat = app.scopeOf('${state.pair}');
+        const body = { content: 'hijacked', edited: Date.now() };
+        const target = '${state.id}';
+        await app.api.chat.send({ chat, type: 'edit', target, body })
+          .catch(() => null);
+        return true;`,
       );
-      assert.equal(forged, 'personal/invalid');
-      await quiet(1500);
-      await al.wait(
+      await quiet(3000);
+      await everywhere(
+        sides,
         hasMessage(
           state.pair,
           state.id,
           `(r) => r.content === 'edited on the laptop'`,
         ),
+        5000,
       );
     });
 
@@ -401,7 +346,7 @@ test(
       await cast(al);
       await cast(bl);
       const tally = (count) => `const { votesOf } = await import('/voting.js');
-        const replica = app.directs.get('${state.pair}').replica;
+        const replica = app.windowOf('${state.pair}');
         const votes = votesOf(replica, '${state.pair}', app.userId);
         const found = votes.get('${state.poll}') ?? [];
         const pizza = found.find((item) => item.label === 'Pizza');
@@ -410,9 +355,8 @@ test(
       await quiet(2000);
       await everywhere(sides, tally(2), 5000);
       const active = await ap.run(
-        `const replica = app.directs.get('${state.pair}').replica;
-        return [...replica.keys('vote')].filter(
-          (id) => replica.get(id).active === true).length;`,
+        chatScript(`return chatEntries('vote')
+          .filter((item) => item.active === true).length;`),
       );
       assert.equal(active, 2);
       await cast(bl, false);
@@ -425,109 +369,31 @@ test(
       await everywhere(
         sides,
         `const chat = await import('/chat.js');
-        const replica = app.directs.get('${state.pair}').replica;
+        const replica = app.windowOf('${state.pair}');
         const found = chat.reactionsOf(replica, '${state.pair}');
         return found.get('${state.id}')?.get('like')?.size === 2;`,
       );
     });
 
-    await t.test('public records carry verifiable authorship', async () => {
-      const id = publicMessage;
-      await bl.run(`app.selectChat('general'); return true;`);
-      await bl.wait(
-        `return ${authorMarker(id)}?.matches('.unverified') === false;`,
-      );
-      const verify = (side) =>
-        side.run(
-          `const record = app.replica.get('${id}');
-          const found = await app.api.authorship.verify({
-            proof: record.proof, entity: 'message', id: '${id}', record });
-          return { trust: found.trust, user: found.userId ?? '' };`,
-        );
-      await everywhere(sides, `return Boolean(${publicRecord(id)}?.proof);`);
-      for (const side of sides) {
-        const found = await verify(side);
-        assert.equal(found.trust, 'verified');
-        assert.equal(found.user, alice.userId);
-      }
-      const forged = await bl.run(
-        `const record = { ...app.replica.get('${id}'), author: app.userId };
-        const found = await app.api.authorship.verify({
-          proof: record.proof, entity: 'message', id: '${id}', record });
-        const before = app.replica.get('${id}').author;
-        let mutation = '';
-        try {
-          await app.api.chat.assign({ entity: 'message', target: '${id}',
-            fields: { author: app.userId } });
-        } catch (error) {
-          mutation = error.message;
-        }
-        const { items } = await app.api.chat.read({ targets: ['${id}'] });
-        return { trust: found.trust, kept: items[0]?.value?.author,
-          mutation, before };`,
-      );
-      assert.equal(forged.trust, 'unverified');
-      assert.equal(forged.mutation, 'hosting/mutation');
-      assert.equal(forged.kept, alice.userId);
-      assert.equal(forged.before, alice.userId);
-    });
-
-    await t.test(
-      'feed articles and forwarded messages acquire proofs',
-      async () => {
-        const feed = FEED.id;
-        await createHostedChannel(browser, ap.tab, FEED);
-        await selectHostedChannel(browser, bl.tab, FEED);
-        const records = await ap.run(
-          `const feed = '${feed}';
-        app.prove(app.replica, 'feed', feed);
-        const post = await app.writePost(feed, 'Proven article', []);
-        const source = app.replica.get('${publicMessage}');
-        const forward = await app.forwardOne(app.replica, 'general',
-          { ...source, id: '${publicMessage}' }, []);
-        return { post, forward };`,
-        );
-        const { post, forward } = records;
-        for (const id of [feed, post, forward]) {
-          assert.equal(typeof id, 'string');
-          await bl.wait(`return Boolean(${publicRecord(id)}?.proof);`);
-        }
-        await bl.run(`app.selectChat('${feed}'); return true;`);
-        const card = `app.messageList.querySelector(
-          '[data-id="${post}"] .nick')`;
-        await bl.wait(`return ${card}?.matches('.unverified') === false;`);
-        await bl.run(`app.openArticle('${post}'); return true;`);
-        const article = `app.messageList.querySelector('.post-article .nick')`;
-        await bl.wait(`return ${article}?.matches('.unverified') === false;`);
-      },
-    );
-
     await t.test('read state follows the user across devices', async () => {
-      for (const side of bobs) await side.run(`app.selectChat('general');`);
+      for (const side of bobs) await harness.openChat(browser, side.tab, home);
       const id = await write(ap, state.pair, 'read on the other phone');
       await everywhere(bobs, hasMessage(state.pair, id, '() => true'));
+      const unread = `app.unreadOf('${state.pair}')`;
+      await bl.wait(`return ${unread} > 0;`, WAIT);
       await browser.request('Page.bringToFront', {}, bp.tab);
       await bp.run(`
         const selector = '.nav-item[data-peer="${alice.userId}"]';
         const row = document.querySelector(selector);
         row.click(); return true;`);
       await bp.wait(`return !document.hidden && Boolean(app.itemOf('${id}'));`);
-      const delivery = `app.directChat.deliveryOf('${state.pair}',
-        '${id}') === 'read'`;
-      try {
-        await al.wait(`return ${delivery};`, WAIT);
-      } catch (error) {
-        const found = await al.run(
-          `const view = app.directs.get('${state.pair}')?.view;
-          return [...view?.delivery ?? []];`,
-        );
-        error.message += JSON.stringify(found);
-        throw error;
-      }
-      await bl.wait(
-        `return (app.readAt.get('${state.pair}') ?? 0) > app.since;`,
-        WAIT,
-      );
+      const status = `app.statusOf(app.recordOf('${id}'))`;
+      await al.wait(`return ${status} === 'read';`, WAIT);
+      const failed = await al.run(`
+        const message = app.recordOf('${id}');
+        return app.statusOf({ ...message, code: 'chat/copy' });`);
+      assert.equal(failed, 'read · copy failed');
+      await bl.wait(`return ${unread} === 0;`, WAIT);
     });
 
     await t.test('the author deletes on another device', async () => {
@@ -562,8 +428,7 @@ test(
         for (const side of bobs) await navigate(side, 'about:blank');
         await quiet(1500);
         await ap.run(`app.selectChat('${state.pair}');`);
-        const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-attach-'));
-        t.after(() => fs.rm(folder, { recursive: true, force: true }));
+        const folder = harness.temporary(t, 'xxii-attach-');
         const name = path.join(folder, FILE_NAME);
         const file = await fs.open(name, 'w');
         try {
@@ -588,11 +453,12 @@ test(
           WAIT,
         );
         await ap.wait(
-          `
-        const state = await app.api.protectedfiles.state({
-          conversation: '${state.pair}',
-        });
-        return state.files?.complete === 1 && state.pending === 0;`,
+          chatScript(`const { sending } = await app.api.protectedfiles.state();
+          const files = chatEntries('file').filter((file) =>
+            file.message === '${id}' && file.blob &&
+            file.size === ${FILE_LENGTH});
+          return chatConfirmed('sent while you were away') &&
+            files.length === 1 && sending.length === 0;`),
           WAIT,
         );
         await navigate(ap, 'about:blank');
@@ -613,15 +479,15 @@ test(
           .includes('${FILE_NAME}');`);
         }
         const result = await state.back[0].run(`
+        const { fileUrlOf } = await import('/file-playback.js');
         const file = app.view.attachments.get('${id}')[0];
-        const { url } = await app.api.protectedfiles.url({
-          conversation: '${state.pair}', fileId: file.fileId,
-        });
+        const { blob, name, scope, mime, size, message } = file;
+        const url = fileUrlOf(blob, name, scope, mime, size, message);
         const reply = await fetch(url, {
           headers: { Range: 'bytes=0-${FILE_MARKER.length - 1}' },
         });
         const wrong = new URL(url, location.origin);
-        wrong.searchParams.delete('conversation');
+        wrong.searchParams.delete('chat');
         const personal = await fetch(wrong);
         const expected = reply.headers.get('Content-Range');
         return { url, status: reply.status, text: await reply.text(),
@@ -665,7 +531,7 @@ test(
         const blobs = names.filter((name) => {
           const [namespace, folder, body] = name.split(path.sep);
           return (
-            /^opaque-[a-f0-9]{64}$/.test(namespace) &&
+            namespace === 'files' &&
             folder === 'bodies' &&
             /^[a-f0-9-]{36}\.bin$/.test(body)
           );
@@ -684,27 +550,31 @@ test(
     );
 
     await t.test('a third user cannot join the conversation', async () => {
-      const eveSide = await laptopE.open(`${ORIGIN}/`);
-      await eveSide.wait(READY, 60000);
+      const eveSide = await laptopE.openMember();
       const eve = await userOf(eveSide);
       assert.equal(new Set([alice.userId, bob.userId, eve.userId]).size, 3);
       const found = await eveSide.run(
         `const list = await app.api.direct.list();
-        let code = '';
-        try {
-          await app.api.direct.query({ peer: '${alice.userId}' });
-        } catch (error) { code = error.message; }
-        let other = '';
-        try {
-          await app.api.direct.query({ conversation: '${state.pair}' });
-        } catch (error) { other = error.message; }
-        return { count: list.length, code, other,
-          chats: app.directs.size };`,
+        const { pairOf } = await import('/pair.js');
+        const denied = async (pair) => {
+          try {
+            const chat = 'direct:' + pair;
+            await app.api.chat.page({ chat, around: '${state.id}' });
+            return '';
+          } catch (error) {
+            return error.message;
+          }
+        };
+        const own = await denied(pairOf(app.userId, '${alice.userId}'));
+        const other = await denied('${state.pair}');
+        return { count: list.length, own, other,
+          chats: app.directList.size };`,
       );
       const detail = JSON.stringify(found);
       assert.equal(found.count, 0, detail);
-      assert.equal(found.code, 'direct/closed', detail);
-      assert.equal(found.other, 'direct/closed', detail);
+      const refusal = 'Not a chat of this account';
+      assert.equal(found.own, refusal, detail);
+      assert.equal(found.other, refusal, detail);
       assert.equal(found.chats, 0, detail);
       const served = await eveSide.run(`return (await fetch(
         ${JSON.stringify(state.file)})).status;`);
@@ -723,12 +593,102 @@ test(
       await quiet(6000);
       for (const side of state.back) {
         const seen = await side.run(
-          `const replica = app.directs.get('${state.pair}').replica;
-          return [...replica.keys('message')].some(
-            (id) => replica.get(id).content === 'after the block');`,
+          chatScript(`return chatEntries('message', '${state.pair}')
+            .some((record) => record.content === 'after the block');`),
         );
         assert.equal(seen, false);
       }
     });
+
+    await t.test(
+      'unknown private chats stay out of public storage',
+      async () => {
+        await harness.openChat(browser, al.tab, home);
+        const result = await al.run(
+          chatScript(`const { pairOf } = await import('/pair.js');
+        const own = pairOf(app.userId, 'f'.repeat(64));
+        const other = pairOf('c'.repeat(64), 'd'.repeat(64));
+        const body = { content: 'do not publish', nick: 'Alice', timestamp: 1 };
+        const denials = await Promise.all([own, other].map(async (pair) => {
+          try {
+            const chat = 'direct:' + pair;
+            await app.api.chat.send({ chat, type: 'message', body });
+            return false;
+          } catch {
+            return app.loadedWindow(pair) === null;
+          }
+        }));
+        const leaked = Boolean(chatFind('do not publish'));
+        return { refused: denials.every(Boolean), leaked };`),
+        );
+        await checkPrivate('do not publish');
+        assert.deepEqual(result, { refused: true, leaked: false });
+      },
+    );
+  },
+);
+
+test(
+  'a linked full device shows the whole direct chat offline',
+  { timeout: 240000 },
+  async (t) => {
+    const server = await startCallServer(t);
+    const browser = await launch(t, []);
+    const first = await installation(t, browser, PEERS[0]);
+    const second = await installation(t, browser, PEERS[1]);
+    const linked = await installation(t, browser, PEERS[2]);
+    const alice = await first.openMember();
+    const bob = await second.openMember();
+    const a = await userOf(alice);
+    const b = await userOf(bob);
+    const pair = await harness.establishDirect(browser, alice.tab, bob.tab);
+    const scope = `direct:${pair}`;
+    await alice.run(`
+    for (let i = 1; i <= 101; i++) {
+      const timestamp = i === 101 ? 1 : 86400000 + i;
+      const body = { nick: 'alice', content: 'line ' + i, timestamp };
+      await app.api.chat.send({ chat: '${scope}', type: 'message', body });
+    }
+    return true;`);
+    await bob.wait(
+      `const { items } = await app.api.chat.summary({ chats: ['${scope}'] });
+    return items[0]?.head.shown === 101;`,
+      WAIT,
+    );
+    const { joiner } = await link(bob, linked, b);
+    await joiner.wait(
+      `return app.directList.get('${pair}')?.state === 'open';`,
+    );
+    await joiner.run(`app.openSettings('storage'); return true;`);
+    await joiner.wait(`return !app.settings.storage.isCounting;`);
+    const progress = '1 of 1 direct chats complete';
+    await joiner.wait(
+      `return app.settings.storage.textContent.includes('${progress}');`,
+      60000,
+    );
+    await harness.stopServer(server);
+    await joiner.wait(
+      `return (await app.api.identity.upstream()).state !== 'authenticated';`,
+    );
+    await joiner.run(
+      `app.closeSettings(); app.selectDirect('${a.userId}'); return true;`,
+    );
+    await joiner.wait(`return app.loadedWindow('${pair}')?.more.before;`);
+    assert.equal(await joiner.run('return app.loadOlder();'), true);
+    const rows = await joiner.run(`
+    return [...document.querySelectorAll('.message .content')].map(
+      (node) => node.textContent.trim());
+  `);
+    const ordered = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`);
+    assert.deepEqual(rows, ['line 101', ...ordered]);
+    const days = await joiner.run(
+      `return app.chatMessages.querySelectorAll('.day-label').length;`,
+    );
+    assert.equal(days, 2);
+    const found = await joiner.run(`
+    const query = { chat: '${scope}', text: 'line 101' };
+    const result = await app.api.chat.search(query);
+    return result.items.map((item) => item.body.content);`);
+    assert.deepEqual(found, ['line 101']);
   },
 );

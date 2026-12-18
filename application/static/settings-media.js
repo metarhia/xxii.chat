@@ -1,8 +1,9 @@
 import { canRecognize, canSpeak, canTranscribe } from './speech.js';
 import { audioLanguageStatus, canDetectAudioLanguage } from './speech.js';
 import { enableAudioLanguageDetection } from './speech.js';
+import { cloudSpeech, setCloudSpeech } from './speech.js';
 import { languageOptions } from './speech-controls.js';
-import { createRow } from './settings-rows.js';
+import { createRow, createSwitch } from './settings-rows.js';
 import {
   mountCallFields,
   callFieldChange,
@@ -33,11 +34,13 @@ class SettingsMedia extends globalThis.HTMLElement {
   #languages = new Map();
   #settings = null;
   #download = null;
+  #cloud = null;
   #connection = null;
 
   connectedCallback() {
     if (this.#connection) return;
     if (!this.#audio) this.#mount();
+    if (this.#cloud) this.#cloud.checked = cloudSpeech() === 'on';
     this.#connection = new AbortController();
     const { signal } = this.#connection;
     this.addEventListener('change', this.#change, { signal });
@@ -78,9 +81,24 @@ class SettingsMedia extends globalThis.HTMLElement {
       });
       if (canDetectAudioLanguage()) this.#model();
     }
+    if (canSpeak() || canRecognize()) this.#cloudSwitch();
+  }
+
+  #cloudSwitch() {
+    const control = createSwitch('cloudSpeech', 'device');
+    control.id = 'cloud-speech';
+    this.#cloud = control;
+    const row = createRow(
+      'Browser speech service in closed chats',
+      'When this device has no speech of its own, the audio or text of ' +
+        'closed and direct chats goes to the company that makes the browser',
+      control,
+    );
+    this.#audio.append(row);
   }
 
   #change = ({ target }) => {
+    if (target === this.#cloud) return void setCloudSpeech(target.checked);
     const name = target.dataset.language;
     if (name) emit(this, 'xxii-speech-setting', { name, value: target.value });
     else callFieldChange(this, target);

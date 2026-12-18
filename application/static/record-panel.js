@@ -466,8 +466,8 @@ const paintRecordControl = (root, view) => {
   paintIndicator(root, view);
 };
 
-export { CAMERA_FIELDS, FIELDS, PROGRAM_FIELDS, defaultsOf, labelOf, valueOf };
-export { createSceneFields, paintSceneFields };
-export { createRecordPanel, paintRecordControl };
-export { createProgramControls, createRecordFields, createField };
+export { CAMERA_FIELDS, PROGRAM_FIELDS, defaultsOf, labelOf, valueOf };
+export { createSceneFields, paintSceneFields, createRecordPanel };
+export { paintRecordControl };
+
 export { createButton, paintCaptureHeader };

@@ -3,10 +3,6 @@ import { entitiesOf } from './personal-merge.js';
 
 const FALLBACK_DEVICE = 'local';
 
-const matches = (backend, key) =>
-  key === null ||
-  backend.keys.some((name) => key === name || key.startsWith(name));
-
 const createPersonalHub = (options = {}) => {
   const { report = () => {} } = options;
   const { onFail = () => {} } = options;
@@ -64,12 +60,6 @@ const createPersonalHub = (options = {}) => {
     };
   };
 
-  const onStorage = ({ key }) => {
-    for (const [id, backend] of backends) {
-      if (matches(backend, key)) personal.refresh(id).catch(report);
-    }
-  };
-
   const write = (id, action) => {
     try {
       if (personal.mode() === 'local') {
@@ -87,18 +77,15 @@ const createPersonalHub = (options = {}) => {
     }
   };
 
-  const bind = async (target, win = null) => {
+  const bind = async (target) => {
     if (unit !== null) return;
     unit = target;
     offs = [
+      events.on('personal/refused', ({ code }) => onFail(new Error(code))),
       events.on('personal/state', (next) => {
         view = next;
       }),
     ];
-    win?.addEventListener('storage', onStorage);
-    if (win !== null) {
-      offs.push(() => win.removeEventListener('storage', onStorage));
-    }
     const initial = await api.state().catch(() => null);
     view ??= initial;
     await personal.start();
@@ -121,6 +108,10 @@ const createPersonalHub = (options = {}) => {
     enabled: isEnabled,
     subscribe: (id, listener) => personal.subscribe(id, listener),
     refresh: (id) => personal.refresh(id),
+    more: (id) => personal.more(id),
+    hasMore: (id) => personal.hasMore(id),
+    lookup: (id, key) => personal.lookup(id, key),
+    find: (id, key) => personal.find(id, key),
     mode: personal.mode,
     scope,
     device: () => view?.deviceId ?? FALLBACK_DEVICE,

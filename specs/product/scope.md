@@ -2,20 +2,20 @@
 
 ## In scope
 
-| Area              | What is included                                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Chats and feeds   | Hosted channels, replies, threads by colour, quotes, edit, delete, pins, reactions, votes, Markdown, search, drafts |
-| Direct messages   | Requests, accept, decline, block; signed and encrypted; delivery states; all devices of both sides                  |
-| Contacts          | Invite links, presence by account, mentions, profile photos, verification of contact identity                       |
-| Files             | Attachments up to 10 MB in chats, protected files between own devices, previews, shared media view                  |
-| Calls             | Group and direct calls, lobby, roles, screen sharing, own STUN and TURN, relay by a participant                     |
-| Recording         | Local recording with layouts, consent and opt-out, library, editor, export, recovery of interrupted files           |
-| Studio and stream | Scenes, overlays, backstage, live streaming over WHIP, sharing a video by a watch link                              |
-| Account           | Device linking by QR, link, code or fingerprint; permissions; revocation; admin transfer; offline recovery package  |
-| Storage           | OPFS and IndexedDB, conflict handling, edit registrations, usage report, clear and reset                            |
-| Protection        | Password lock, endpoint sessions with a pinned node key, protection labels                                          |
-| Nodes             | Hosting selected channels, catalogue, optional ciphertext store, parent and child nodes, audit checkpoints          |
-| App               | Installable PWA with verified offline releases, themes, notifications, keyboard control, phone layout               |
+| Area              | What is included                                                                                                                    |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Chats and feeds   | Open, ordinary and closed chats, replies, threads by colour, quotes, edit, delete, pins, reactions, votes, Markdown, search, drafts |
+| Direct messages   | Requests, accept, decline, block; signed and encrypted; delivery states; all devices of both sides                                  |
+| Contacts          | Invite links, presence by account, mentions, profile photos, verification of contact identity                                       |
+| Files             | Attachments up to 10 MB in chats, protected files between own devices, previews, shared media view                                  |
+| Calls             | Group and direct calls, lobby, roles, screen sharing, own STUN and TURN, relay by a participant                                     |
+| Recording         | Local recording with layouts, consent and opt-out, library, editor, export, recovery of interrupted files                           |
+| Studio and stream | Scenes, overlays, backstage, live streaming over WHIP, sharing a video by a watch link                                              |
+| Account           | Device linking by QR, link, code or fingerprint; full or storage devices; removal; admin transfer; recovery package                 |
+| Storage           | OPFS and IndexedDB, conflict handling, usage report, clear and reset                                                                |
+| Protection        | Password lock, endpoint sessions with a pinned node key, protection labels                                                          |
+| Nodes             | Account admission, catalogue of open chats and feeds, file transfers and signed history                                             |
+| App               | Installable PWA with verified offline releases, themes, notifications, keyboard control, phone layout                               |
 
 ## Out of scope
 

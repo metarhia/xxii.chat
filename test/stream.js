@@ -2,14 +2,12 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
 const http = require('node:http');
-const os = require('node:os');
-const path = require('node:path');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
+const { joinCall: join } = require('./fixtures/media-call.js');
 
 const { CALL_FLAGS } = harness;
 const STREAM_FLAGS = CALL_FLAGS.concat([
@@ -28,7 +26,6 @@ const STUDIO_DESTINATIONS = '.call-studio [data-studio-section=destinations]';
 const TOKEN = 'test-token';
 const NAME = 'Local WHIP';
 const FRAMES = 30;
-const STARTUP_MS = 35000;
 
 const quote = JSON.stringify;
 
@@ -47,28 +44,8 @@ const storedDestination = `const unit = app.api.localprefs;
   const text = items.find(([key]) => key === 'xxii:destinations')?.[1];
   const saved = text ? JSON.parse(text)[0] : null;`;
 
-const openPage = async (t, browser, url, nick = '') => {
-  const browserContextId = await harness.newContext(t, browser);
-  const target = await browser.request('Target.createTarget', {
-    browserContextId,
-    url: 'about:blank',
-  });
-  const { sessionId } = await browser.request('Target.attachToTarget', {
-    ...target,
-    flatten: true,
-  });
-  const request = (method, params = {}) =>
-    browser.request(method, params, sessionId);
-  await request('Runtime.enable');
-  await request('Page.enable');
-  if (nick) {
-    await request('Page.addScriptToEvaluateOnNewDocument', {
-      source: `globalThis.__xxiiTestNick = ${quote(nick)};`,
-    });
-  }
-  await request('Page.navigate', { url });
-  await request('Page.bringToFront');
-  const front = () => request('Page.bringToFront');
+const pageOf = (browser, sessionId) => {
+  const front = () => browser.request('Page.bringToFront', {}, sessionId);
   const evaluate = (body) =>
     withContext(
       body,
@@ -104,11 +81,18 @@ const openPage = async (t, browser, url, nick = '') => {
   return { sessionId, front, evaluate, inspect, run, wait, click };
 };
 
+const openReceiver = async (t, browser) => {
+  const context = await harness.newContext(t, browser);
+  const url = `${harness.ORIGIN}/manifest.json`;
+  const { sessionId } = await harness.openTab(browser, context, url);
+  const page = pageOf(browser, sessionId);
+  await page.front();
+  return page;
+};
+
 const openPerson = async (t, browser, nick) => {
-  const page = await openPage(t, browser, harness.ORIGIN, nick);
-  const ready = `return app.connected && app.mesh.peers.has(app.deviceId) &&
-    Boolean(globalThis.__xxiiHostedSetup);`;
-  await harness.wait(browser, page.sessionId, ready, STARTUP_MS);
+  const { sessionId } = await harness.openAs(t, browser, nick);
+  const page = pageOf(browser, sessionId);
   await harness.run(
     browser,
     page.sessionId,
@@ -121,16 +105,6 @@ const openPerson = async (t, browser, nick) => {
     return true;`,
   );
   return page;
-};
-
-const join = async (page, token = '') => {
-  await page.front();
-  const joined = await page.run(`app.selectChat('general');
-    await app.startCall('general', { token: ${quote(token)} });
-    return { token: app.callToken, endpoint: app.callSession.endpoint };`);
-  await page.click('#prejoin [data-action=join]');
-  await page.wait(`return app.callStage?.mode === 'call';`);
-  return joined;
 };
 
 const receiverCode = (offer) => `
@@ -331,10 +305,7 @@ const startEndpoint = async (t, receiver, isCors = true) => {
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
+  harness.defer(t, () => server[Symbol.asyncDispose](), 'servers');
   const { port } = server.address();
   const of = (method) => requests.filter((item) => item.method === method);
   return { url: `http://127.0.0.1:${port}/whip`, requests, plan, of, receiver };
@@ -438,20 +409,11 @@ const waitLive = async (host, endpoint) => {
   }
 };
 
-const startRelayServer = async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  const environment = {
+const startRelayServer = (t) =>
+  harness.startCallServer(t, {
     XXII_STREAM_ALLOW_HTTP: 'true',
     XXII_STREAM_ALLOW_PRIVATE: 'true',
-  };
-  const server = await harness.startServer(dataPath, environment);
-  t.after(async () => {
-    await harness.stopServer(server);
-    const options = { recursive: true, force: true, maxRetries: 5 };
-    await fs.rm(dataPath, { ...options, retryDelay: 100 });
   });
-  return server;
-};
 
 test(
   'scenario 21: WHIP over the direct path',
@@ -459,11 +421,7 @@ test(
   async (t) => {
     await harness.startCallServer(t);
     const browser = await harness.launch(t, STREAM_FLAGS);
-    const receiver = await openPage(
-      t,
-      browser,
-      `${harness.ORIGIN}/manifest.json`,
-    );
+    const receiver = await openReceiver(t, browser);
     const host = await openPerson(t, browser, 'alex');
     const endpoint = await startEndpoint(t, receiver);
     const { token } = await join(host);
@@ -627,11 +585,7 @@ test(
   async (t) => {
     await startRelayServer(t);
     const browser = await harness.launch(t, STREAM_FLAGS);
-    const receiver = await openPage(
-      t,
-      browser,
-      `${harness.ORIGIN}/manifest.json`,
-    );
+    const receiver = await openReceiver(t, browser);
     const host = await openPerson(t, browser, 'alex');
     const endpoint = await startEndpoint(t, receiver, false);
     const { token } = await join(host);

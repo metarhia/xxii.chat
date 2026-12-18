@@ -1,42 +1,61 @@
 # Security
 
-How to report a problem: `SECURITY.md` in the repository root. Threats and
+Report problems as described in [SECURITY.md](../../SECURITY.md). Threats and
 adversaries in detail: [specs/features/accounts/threat-model.md](../../specs/features/accounts/threat-model.md).
 Calls, TURN and recording: [specs/features/calls/security.md](../../specs/features/calls/security.md).
 
-XXII.chat is a prototype. It had internal design and code reviews, and no
-external audit. Do not rely on it where a leak would endanger someone.
+## Who can read what
 
-## Whom you trust with what
+The site serves the code that runs in the browser. Use a site you trust.
+Each open chat, ordinary group and feed has one node that can read its
+entries. Closed groups belong to one node too. Devices seal the contents
+of closed groups, direct chats and personal lists before sending them.
 
-| Party                                  | Can read                                                              | Cannot                                                  |
-| -------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------- |
-| Node operator                          | Channels it hosts, who is online, who writes to whom and when, sizes  | Read direct messages, personal data or protected files  |
-| TURN server                            | Addresses and amounts of traffic                                      | Read media or data                                      |
-| Own linked device                      | Everything its permissions allow                                      | Change the account, unless it is the managing device    |
-| Contact                                | What you send to them                                                 | Your other conversations                                |
-| Someone with your open browser profile | Channel messages, drafts, recordings; keys too, if no password is set | Keys, while the app is locked by a password             |
-| The site that serves the app           | Everything: it delivers the code                                      | Change the code unnoticed by a reader of the repository |
+In a [direct chat](../../specs/features/chat/two-nodes.md) each person's
+node stores the signed entries and sealed files. Both nodes see the
+participants, devices, timing, sizes, operation types, targets, file
+digests and read progress. The callee's node handles call signaling.
+TURN relays packets and sees addresses and traffic volume.
 
-The last row matters most: whoever controls the node's files controls the
-app people run from it. Use a node you trust, or your own.
+A full device opens the account's keys and earlier chat history. A storage
+device holds sealed copies. Only the managing device signs ordinary
+account changes. The recovery key can replace it.
+
+## Guest access
+
+The invitation binds a contact to an HTTPS origin, node key fingerprint
+and storage replica. A full device checks the remote key at the handshake
+and verifies the signed description against the challenge. A mismatch
+stops delivery and leaves pending entries on the device. Confirm changes
+with the contact before using another invitation.
+
+The remote node checks signed account events and both parties' consent.
+It keeps foreign evidence separate from the accounts it serves. Guest
+access is limited to one direct conversation, even on a public node.
+A guest can deliver, check exact copies, mark messages read, upload files,
+signal and call. History and downloads come from the person's own node.
+
+A block pauses local delivery. Each node ends affected sessions, grants
+and routes when it learns of a block, removal or loss of service. Unblocking
+resumes waiting work. Removal keeps history. Both parties must remove the
+old contact before making a fresh pair.
 
 ## Mechanisms
 
-| Purpose            | How                                                                                                         | Code                                         |
-| ------------------ | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| Identity           | Ed25519 signature key and X25519 encryption key per device; ids are key hashes                              | `suite.js`, `identity-records.js`            |
-| Membership         | Hash-linked signed events; one managing device; forks stop changes until recovery                           | `membership.js`                              |
-| Encrypted data     | AES-256-GCM, key per scope and epoch, derived per operation; keys given to each device by HPKE (RFC 9180)   | `protected-operation.js`, `key-envelopes.js` |
-| Exact encoding     | One canonical JSON form; a domain prefix in each hash and signature                                         | `canonical.js`                               |
-| Sign-in            | Single-use challenge of 30 s, bound to the node and the connection's session                                | `auth.js`, `domain/auth.js`                  |
-| Node identity      | Key pinned at first use; a change is refused until a person reviews it                                      | `node-trust.js`, `selected-upstream.js`      |
-| Connection         | TLS or DTLS, and above it a Metacom endpoint session with authenticated encryption                          | Metacom                                      |
-| Access on the node | Grants with explicit read, write and delete rights per entity and scope, revocable                          | `domain/hosting.js`, `hosted-sync.js`        |
-| Public authorship  | Channel records carry a signature of the writing device                                                     | `authorship.js`                              |
-| Release integrity  | SHA-256 of each shell file; the release id is the hash of the list                                          | `worker.js`, `release-assets.js`             |
-| Local lock         | PBKDF2-HMAC-SHA-256 with 600 000 iterations protects the keys; lock after 15 minutes of inactivity or sleep | `session-rules.js`, `worker-session.js`      |
-| Untrusted content  | Text nodes only, no HTML from messages, checked link schemes, no remote images                              | `markdown.js`, `markdown-view.js`            |
+| Purpose            | How                                                                                                                     | Code                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Identity           | Ed25519 signature key and X25519 encryption key per device; the signing key determines the device id                    | `suite.js`, `ids.js`, `account-list.js`                                |
+| Account list       | Hash-linked signed events of one managing device; the recovery code replaces it                                         | `account-list.js`                                                      |
+| Encrypted data     | AES-256-GCM per entry; a closed chat key sealed by HPKE (RFC 9180) to the account keys, personal keys derived from them | `chat-entry.js`, `list-keys.js`, `account-keys.js`, `personal-list.js` |
+| Exact encoding     | One canonical JSON form; a domain prefix in each hash and signature                                                     | `canonical.js`                                                         |
+| Sign-in            | Single-use challenge of 30 s, bound to the node and the connection's session                                            | `auth.js`, `domain/auth.js`                                            |
+| Node identity      | Key pinned at first use; a change is refused until a person reviews it                                                  | `node-trust.js`, `selected-upstream.js`                                |
+| Connection         | Required Metacom sessions on node and mesh links. Mesh RPCs use `protect: true`                                         | Metacom                                                                |
+| Access on the node | Admission for each method, chat rights and revocable grants for individual files                                        | `domain/admission.js`, `domain/chats.js`, `domain/blobs.js`            |
+| History            | Each node signs its own chain of five-minute periods with entries. Devices verify key versions and proofs               | `domain/periods.js`, `node-history.js`                                 |
+| Release integrity  | SHA-256 of each shell file; the release id is the hash of the list                                                      | `worker.js`, `release-assets.js`                                       |
+| Local lock         | PBKDF2-HMAC-SHA-256 with 600 000 iterations protects the keys; default lock after 15 minutes idle or on sleep           | `session-rules.js`, `worker-session.js`                                |
+| Untrusted content  | Text nodes only, no HTML from messages, checked link schemes, no remote images                                          | `markdown.js`, `markdown-view.js`                                      |
 
 ## Invariants
 
@@ -48,40 +67,43 @@ A change that breaks one of these is refused in review.
    missing value or a closed connection denies.
 3. The caller is taken from the connection, never from an argument.
 4. Permissions are checked again after each wait and right before a write.
-5. A replaced storage owner cannot write: every write checks the generation.
-   Locks are never stolen.
+5. The Service Worker holds the browser storage lease. The node assigns
+   one API thread to the storage directory.
 6. No code waits for a lock of another context while it holds one.
-7. Edit reservations are advice and never block a write.
+7. The node accepts an `about` entry only from a chat owner or admin.
 8. Protection never goes down silently: the connection fails or the person
    sees it.
-9. Private key bytes never appear in RPC, logs, exports or errors.
+9. Keep private signing keys out of RPC payloads, logs and errors.
 10. Input from outside is limited in size and shape before any signature
     work.
-11. No security decision uses the sender's clock.
+11. Check membership at the node's period. A message timestamp determines
+    display order.
 
 ## Node checklist
 
 - [ ] HTTPS with a valid certificate for every public name
 - [ ] `auth.origins` in `application/config/auth.js` lists the public origins
-- [ ] `operatorDeviceIds` in `application/config/hosting.js` lists only your own
-      devices
+- [ ] `XXII_NODE_ADMINS` lists only accounts you trust to accept people and
+      to manage the catalogue of open chats
+- [ ] All listed administrators have [signed in](../operations/README.md#first-start)
+      on their managing devices before general access
+- [ ] `XXII_NODE_ACCESS` is `public` only if open chats and feeds may be read
+      by any signed-in account, and people with file links may use them without signing in
 - [ ] `XXII_TURN_SECRET` is long and random, `XXII_TURN_PRIVATE_PEERS` is off
 - [ ] `XXII_STREAM_ALLOW_*` are not set
+- [ ] Behind a reverse proxy, `XXII_TRUSTED_PROXIES` lists exactly its
+      addresses, so that limits count visitors and not the proxy
 - [ ] The process runs as its own user; only it can read the data directory
 - [ ] Backups of the data directory are protected like the server: they
       contain the node's identity key
-- [ ] Child node tokens are different per child
 
-## Limits of the design
+## Local data and history
 
-| Limit                                                                | Consequence                                                                |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Trust on first use for node keys                                     | The first connection can be attacked; compare fingerprints when it matters |
-| No forward secrecy                                                   | A stolen device key opens all earlier data wrapped for it                  |
-| Revocation spreads with synchronization                              | A device that is offline trusts a revoked one until it learns              |
-| Revoked devices keep what they already have                          | Revocation is not remote deletion                                          |
-| OPFS is readable by anything that controls the origin or the profile | The password protects keys, not the clear text of channels                 |
-| Recording opt-out is honoured by clients, not enforced               | A changed client can ignore it                                             |
+A password locks local keys. Protect the browser profile and node backups
+as well. Compare the node fingerprint before accepting an identity change.
+A change in signed history has a [separate review](../../specs/features/chat/signed-history.md#trusting-the-history-again).
+An administrator can restart signing. Each affected person decides
+whether to trust the restored history on their device.
 
 ## Reviewing a change for security
 

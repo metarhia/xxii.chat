@@ -1,6 +1,8 @@
 import type { IdentityService } from './identity.js';
+import type { AccountWriter } from './account-writer.js';
 import type { PairingRelay } from './pairing-relay.js';
 import type { Journal } from './pairing-journal.js';
+import type { AccountState } from './account-list.js';
 import type { MeshNote } from './mesh-notes.js';
 import type { FlowView } from './pairing-view.js';
 import type {
@@ -33,6 +35,16 @@ interface MeshMessage {
 
 interface PairingOptions {
   identity: IdentityService;
+  /** Appends the `add` of an admitted device; `pairing/writer` without. */
+  writer?: AccountWriter | null;
+  /** Reads the whole list of an account from the node. */
+  readList?:
+    | ((userId: string) => Promise<{
+        texts: string[];
+        periods: number[];
+        state: AccountState;
+      }>)
+    | null;
   relay: PairingRelay;
   journal: Journal;
   origin: string;
@@ -42,7 +54,6 @@ interface PairingOptions {
   onAdmitted?: (result: { deviceId: string }) => Promise<void> | void;
   send?: ((message: MeshMessage) => void) | null;
   ttl?: number;
-  askMs?: number;
   merge?: EnrollmentMerge | null;
 }
 
@@ -77,14 +88,9 @@ interface PairingApi {
     fingerprint?: string;
     addresses?: MergeAddresses;
   }): Promise<LinkView>;
-  terms(args: {
-    perms?: string[];
-    history?: 'full' | 'none';
-  }): Promise<LinkView>;
+  terms(args: { kind?: 'full' | 'storage' }): Promise<LinkView>;
   cancel(): Promise<LinkView>;
   dismiss(): Promise<LinkView>;
-  resume(args: { id: string }): Promise<LinkView>;
-  resumeJoin(args: { id: string; code: string }): Promise<LinkView>;
   peers(
     args: {
       devices: Array<{ deviceId: string; name?: string; userId?: string }>;

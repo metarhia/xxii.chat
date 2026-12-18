@@ -60,13 +60,18 @@ A destination has a name, an `https:` address (`http:` only for this computer), 
 token and a bitrate from 1 to 20 Mbit/s, 6 by default. It is kept on this
 installation; the token never goes to other people in the call.
 
-1. An own WebRTC connection per destination, sending one video and one audio track.
-   H.264 and Opus are preferred.
-2. The offer is sent after ICE gathering with `POST` and the token. There is no
+1. The call is told first. If that fails, the stream does not start and the
+   person sees why.
+2. An own WebRTC connection per destination, sending one video and one audio track.
+   H.264 and Opus are preferred. It uses the ICE servers and Force relay of the
+   call ([network.md](network.md)).
+3. The offer is sent after ICE gathering with `POST` and the token. There is no
    trickle ICE.
-3. The answer comes with the address of the session. At the end it gets `DELETE`,
-   also when the call ends or the page closes.
-4. If the browser cannot reach the server because it has no CORS headers, the
+4. The answer comes with the address of the session, relative to the address
+   that answered after redirects. At the end it gets `DELETE`, also when the call
+   ends or the page closes. The token goes with it, unless a redirect to another
+   origin answered the offer.
+5. If the browser cannot reach the server because it has no CORS headers, the
    signaling goes through `stream/whip` on the node for the rest of the stream.
    Media still goes directly. A stream of this kind cannot be deleted when the page
    closes; the media server notices that the connection ended.

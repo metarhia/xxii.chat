@@ -88,3 +88,27 @@ test('a lost personal scope refuses contact blocks', async () => {
   assert.equal(collections.isBlocked('p3'), false);
   hub.dispose();
 });
+
+test('saved items beyond the first page are found by key', async () => {
+  const lib = await fx.load();
+  const { collections, hub } = await setup();
+  const unit = fx.createUnit(lib);
+  await hub.bind(unit);
+  for (let i = 0; i < 300; i++) {
+    const key = `general/m${i}`;
+    const target = lib.merge.targetOf('saved-messages', key);
+    const fields = { on: true, key, chat: 'general', id: `m${i}`, at: i + 1 };
+    unit.device.replica.assign('saved-messages', target, fields);
+  }
+  await hub.refresh('saved-messages');
+  const { saved } = collections;
+  assert.equal(collections.readSaved().size, 256);
+  assert.equal(saved.hasMore(), true);
+  assert.equal(saved.has('general/m299'), true);
+  assert.equal(saved.has('general/m1'), false);
+  assert.equal(await saved.find('general/m1'), true);
+  assert.equal(saved.has('general/m1'), true);
+  assert.equal(await saved.more(), false);
+  assert.equal(collections.readSaved().size, 300);
+  hub.dispose();
+});

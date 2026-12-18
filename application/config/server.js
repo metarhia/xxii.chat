@@ -1,15 +1,12 @@
 const { XXII_BIND_HOST: host, XXII_API_TLS: secure } = process.env;
 const bind = (address) => (address ? { host: address } : {});
-const tls =
-  secure === '1'
-    ? {
-        tls: true,
-        domains: (process.env.XXII_API_DOMAINS ?? 'localhost')
-          .split(',')
-          .map((name) => name.trim())
-          .filter(Boolean),
-      }
-    : {};
+const listOf = (text = '') =>
+  text
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+const domains = listOf(process.env.XXII_API_DOMAINS ?? 'localhost');
+const tls = secure === '1' ? { tls: true, domains } : {};
 
 ({
   api: {
@@ -18,6 +15,7 @@ const tls =
     ports: [Number(process.env.XXII_PORT ?? 8000)],
     protocols: ['http/1.1'],
     cors: { origin: '*' },
+    trustedProxies: listOf(process.env.XXII_TRUSTED_PROXIES),
     ...tls,
   },
   rtc: {

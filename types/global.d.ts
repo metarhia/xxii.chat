@@ -10,7 +10,25 @@ declare global {
 
   namespace lib {}
 
-  namespace domain {}
+  namespace domain {
+    namespace guests {
+      interface Access {
+        userId: string;
+        deviceId: string;
+        peer: string;
+        sessionId: string;
+        signal: AbortSignal;
+        record: import('../application/static/account-list.js').AccountState;
+      }
+
+      function access(
+        client: object,
+        method: string,
+        chat: string,
+        sessionId?: string,
+      ): Access | null;
+    }
+  }
 
   namespace db {}
 }

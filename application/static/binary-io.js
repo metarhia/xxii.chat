@@ -50,21 +50,6 @@ const withDraft = async (binary, scope, id, use, options = {}) => {
 
 const binaryId = ({ hash, digest }) => `${hash}-${digest}`;
 
-const markCandidate = (candidates, ref) => {
-  const refs = candidates.get(ref.namespace) ?? new Map();
-  refs.set(binaryId(ref), ref);
-  candidates.set(ref.namespace, refs);
-};
-
-const collectCandidates = async (storage, candidates, signal) => {
-  for (const [namespace, refs] of candidates) {
-    await storage.collectBinary(namespace, {
-      references: refs.values(),
-      signal,
-    });
-  }
-};
-
 const readRange = async function* (binary, reference, options = {}) {
   const { offset, length, pending, signal } = options;
   signal?.throwIfAborted();
@@ -290,23 +275,7 @@ const leasedBinarySources = (binary, report) => {
   return acquire;
 };
 
-export {
-  WRITE_BLOCK,
-  binaryNamespace,
-  bodyKeyOf,
-  draftKey,
-  withDraft,
-  binaryId,
-  markCandidate,
-  collectCandidates,
-  readRange,
-  readChunks,
-  readBlocks,
-  readBytes,
-  writeBytes,
-  stopStream,
-  sendBytes,
-  waitForBinary,
-  binaryReaders,
-  leasedBinarySources,
-};
+export { binaryNamespace, bodyKeyOf, draftKey, withDraft, binaryId };
+export { readRange, readChunks, readBlocks };
+export { readBytes, writeBytes, stopStream, sendBytes, waitForBinary };
+export { binaryReaders, leasedBinarySources };

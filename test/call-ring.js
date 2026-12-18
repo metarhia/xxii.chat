@@ -2,26 +2,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
+const { JOIN } = require('./fixtures/media-call.js');
 
-const {
-  MEDIA_FLAGS,
-  ORIGIN,
-  launch,
-  startServer,
-  stopServer,
-  untilLoaded,
-  front,
-  waitFront,
-} = harness;
+const { CALL_FLAGS, ORIGIN, launch, front, waitFront } = harness;
 
-const EXTRA = '--disable-features=WebRtcHideLocalIpsWithMdns';
-const FLAGS = MEDIA_FLAGS.concat([EXTRA]);
 const NICK = 'ada';
 const READY = `const connected = app.connected === true;
   const mesh = app.mesh;
@@ -45,7 +32,10 @@ const openTab = async (browser, browserContextId, nick, source = '') => {
     );
   }
   await harness.loadAs(browser, sessionId, nick);
-  await untilLoaded(browser, sessionId);
+  await harness.untilLoaded(browser, sessionId);
+  await harness.acceptPerson(browser, sessionId);
+  await harness.wait(browser, sessionId, harness.READY);
+  await harness.openChat(browser, sessionId, await harness.general());
   return { browserContextId, targetId, sessionId };
 };
 
@@ -87,19 +77,11 @@ const dispose = (browser, browserContextId) =>
     .catch(() => undefined);
 
 const boot = async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath);
-  t.after(() => stopServer(server));
-  const browser = await launch(t, FLAGS);
-  const callerContext = await browser.request('Target.createBrowserContext');
-  const calleeContext = await browser.request('Target.createBrowserContext');
-  const callerId = callerContext.browserContextId;
-  const calleeId = calleeContext.browserContextId;
-  t.after(() => dispose(browser, callerId));
-  t.after(() => dispose(browser, calleeId));
+  await harness.startCallServer(t);
+  const browser = await launch(t, CALL_FLAGS);
+  const caller = await harness.openAs(t, browser, NICK);
+  const calleeId = await harness.newContext(t, browser);
   const grant = await grantNotes(browser, calleeId);
-  const caller = await openTab(browser, callerId, NICK);
   const frontTab = await openTab(browser, calleeId, 'bea');
   const backTab = await openTab(browser, calleeId, 'bea');
   const run = (session, body) => harness.run(browser, session, body);
@@ -123,21 +105,9 @@ const boot = async (t) => {
   };
 };
 
-const directOf = (peer) => {
-  const id = JSON.stringify(peer);
-  return `await app.openDirect(${id});
-    app.selectDirect(${id});
-    return true;`;
-};
-
-const startOf = (peer) => {
-  const id = JSON.stringify(peer);
-  return `app.syncUsername('${NICK}');
-    await app.openDirect(${id});
-    app.selectDirect(${id});
-    await app.startCall(app.chat);
-    return app.chat;`;
-};
+const START = `app.syncUsername('${NICK}');
+  await app.startCall(app.chat);
+  return app.chat;`;
 
 const toastOf = () => `app.render();
   const toast = document.getElementById('incoming-call');
@@ -207,21 +177,24 @@ const VIDEO = `const button = document.querySelector(
   button.click();
   return true;`;
 
-const JOIN = `const button = document.querySelector(
-  '#prejoin [data-action="join"]');
-  if (!button || button.disabled) return false;
-  button.click();
-  return true;`;
-
 const hiddenIs = (value) => `return document.hidden === ${value};`;
 
 const prepare = async (t) => {
   const room = await boot(t);
   const { browser, run, caller, frontTab, backTab } = room;
   await harness.establishDirect(browser, caller.sessionId, frontTab.sessionId);
-  await run(caller.sessionId, directOf(room.calleePeer));
-  await run(frontTab.sessionId, directOf(room.callerPeer));
-  await run(backTab.sessionId, directOf(room.callerPeer));
+  const select = async ({ sessionId }, peer) => {
+    await run(sessionId, `app.selectDirect(${JSON.stringify(peer)});`);
+    await waitFor(
+      browser,
+      sessionId,
+      `return app.peerOf(app.chat) === ${JSON.stringify(peer)} &&
+        !app.contactState(app.chat) && app.windowOf(app.chat)?.loaded;`,
+    );
+  };
+  await select(caller, room.calleePeer);
+  await select(frontTab, room.callerPeer);
+  await select(backTab, room.callerPeer);
   await front(browser, frontTab.sessionId);
   await waitFor(browser, frontTab.sessionId, hiddenIs(false));
   await waitFor(browser, backTab.sessionId, hiddenIs(true));
@@ -249,10 +222,7 @@ test(
     const again = await grantNotes(browser, contextId);
     const permission = await readPermission(browser, backTab.sessionId);
     const noteTry = `${grant}; ${again}; permission=${permission}`;
-    const logs = path.join(os.tmpdir(), 'xxii-calls');
-    await fs.mkdir(logs, { recursive: true });
-    await fs.writeFile(path.join(logs, 'grant.txt'), noteTry);
-    await run(caller.sessionId, startOf(room.calleePeer));
+    await run(caller.sessionId, START);
     await waitFront(browser, frontTab.sessionId, toastOf());
     await waitFront(browser, frontTab.sessionId, TONE);
     if (permission === 'granted') {
@@ -275,7 +245,7 @@ test(
   async (t) => {
     const room = await prepare(t);
     const { browser, run, caller, frontTab, backTab } = room;
-    await run(caller.sessionId, startOf(room.calleePeer));
+    await run(caller.sessionId, START);
     await waitFront(browser, frontTab.sessionId, toastOf());
     await waitFront(browser, backTab.sessionId, toastOf());
     await front(browser, frontTab.sessionId);
@@ -296,46 +266,6 @@ test(
       harness.mediaFlow(from),
       20000,
     );
-  },
-);
-
-test(
-  'a private call route is closed when the call is declined',
-  { timeout: 180000 },
-  async (t) => {
-    const room = await prepare(t);
-    const { browser, run, caller, frontTab, calleePeer } = room;
-    const session = caller.sessionId;
-    await run(
-      session,
-      `window.routes = [];
-      app.mesh.callRoute = async () => {
-        if (routes.some(({ isOpen }) => isOpen)) throw new Error('in use');
-        const route = { call: app.api.call, isOpen: true };
-        route.close = async () => { route.isOpen = false; };
-        routes.push(route);
-        return route;
-      };
-      ${startOf(calleePeer)}`,
-    );
-    await run(session, harness.JOIN);
-    await waitFor(browser, session, harness.JOINED);
-    const call = await run(session, 'return app.callSession.call;');
-    await run(
-      frontTab.sessionId,
-      `return app.api.call.decline({ call: ${JSON.stringify(call)} });`,
-    );
-    await waitFor(
-      browser,
-      session,
-      'return !app.callSession && routes[0].isOpen === false;',
-    );
-    const count = await run(
-      session,
-      `await app.startCall(app.chat);
-      return routes.length;`,
-    );
-    assert.equal(count, 2);
   },
 );
 
@@ -362,7 +292,13 @@ const realClick = async (browser, session, selector) => {
     if (!button) throw new Error('missing ' + ${quoted});
     button.scrollIntoView({ block: 'center' });
     const box = button.getBoundingClientRect();
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };`,
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const target = document.elementFromPoint(x, y);
+    if (!button.contains(target)) {
+      throw new Error([button.id, x, y, target?.outerHTML.slice(0, 200)]);
+    }
+    return { x, y };`,
   );
   for (const type of ['mousePressed', 'mouseReleased']) {
     const params = { ...point, type, button: 'left', clickCount: 1 };
@@ -427,11 +363,8 @@ test(
   'call gestures request notification permission once before call work',
   { timeout: 180000 },
   async (t) => {
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
-    const browser = await launch(t, FLAGS);
+    await harness.startCallServer(t);
+    const browser = await launch(t, [...CALL_FLAGS, '--window-size=1200,800']);
     const entries = [
       'topbar',
       'join-call',
@@ -465,6 +398,7 @@ test(
           assert.deepEqual(before, []);
           if (entry === 'enter') {
             await front(browser, session);
+            await harness.run(browser, session, 'chatComposer.input.blur();');
             await browser.request(
               'Input.dispatchKeyEvent',
               { type: 'keyDown', key: 'Enter', code: 'Enter' },

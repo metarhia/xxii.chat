@@ -8,8 +8,6 @@ const harness = require('./harness.js');
 
 const { launch, front, CALL_FLAGS, JOIN, JOINED } = harness;
 
-const CHAT = JSON.stringify('general');
-
 const CTRL = 2;
 const ALT = 1;
 const CODES = {
@@ -73,12 +71,13 @@ test(
   'call keyboard: shortcuts and push to talk',
   { timeout: 240000 },
   async (t) => {
+    const general = JSON.stringify(await harness.general());
     await harness.startCallServer(t);
     const browser = await launch(t, CALL_FLAGS);
     const session = await harness.openPerson(t, browser, 'alex');
     const run = (body) => harness.run(browser, session, body);
     const check = (expected) => until(browser, session, expected);
-    await run(`app.selectChat(${CHAT}); await app.startCall(${CHAT});
+    await run(`app.selectChat(${general}); await app.startCall(${general});
       return true;`);
     await front(browser, session);
     await run(JOIN);

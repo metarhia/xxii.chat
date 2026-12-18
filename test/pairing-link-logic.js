@@ -12,7 +12,7 @@ const load = () => import('../application/static/pairing-link.js');
 const invitation = async (method = 'link', origin = ORIGIN) => {
   const lib = await build.load();
   const w = await build.world(lib);
-  const { state } = await lib.membership.readStart(w.genesis.text);
+  const state = w.user.state();
   const invite = lib.invite.createInvitation({
     method,
     user: state.userId,

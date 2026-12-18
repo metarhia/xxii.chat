@@ -7,6 +7,8 @@ const SECTIONS = [
   ['notifications', 'bell', 'Notifications'],
   ['media', 'av', 'Audio & video'],
   ['network', 'network', 'Network'],
+  ['access', 'people', 'Node access'],
+  ['periods', 'clock', 'Node history'],
   ['recordings', 'recordings', 'Recordings'],
   ['streaming', 'studio', 'Streaming'],
   ['storage', 'storage', 'Storage'],

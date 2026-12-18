@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
+const { joinCall: join } = require('./fixtures/media-call.js');
 
 const { CALL_FLAGS } = harness;
 
@@ -16,23 +17,25 @@ const STAGE = 'You are on stage';
 
 const quote = JSON.stringify;
 
+const withoutRecorder = async (t, browser, nick) => {
+  const source = `${harness.nickScript(nick)}
+    globalThis.MediaRecorder = undefined;`;
+  const tab = await harness.openAt(browser, harness.ORIGIN, source);
+  harness.keep(t, browser, tab);
+  await harness.acceptPerson(browser, tab.sessionId);
+  await harness.wait(browser, tab.sessionId, harness.READY, 25000);
+  await harness.openChat(browser, tab.sessionId, await harness.general());
+  return tab;
+};
+
 const openPerson = async (t, browser, nick, options = {}) => {
-  const browserContextId = await harness.newContext(t, browser);
-  const target = await browser.request('Target.createTarget', {
-    browserContextId,
-    url: 'about:blank',
-  });
-  const { sessionId } = await browser.request('Target.attachToTarget', {
-    ...target,
-    flatten: true,
-  });
+  const open = options.noRecorder ? withoutRecorder : harness.openAs;
+  const { sessionId } = await open(t, browser, nick);
   const request = (method, params = {}) =>
     browser.request(method, params, sessionId);
   const run = (body) => harness.run(browser, sessionId, body);
   const wait = (body) => harness.wait(browser, sessionId, body, 25000);
   const front = () => request('Page.bringToFront');
-  await request('Runtime.enable');
-  await request('Page.enable');
   if (options.phone) {
     await request('Emulation.setDeviceMetricsOverride', {
       width: 390,
@@ -41,13 +44,6 @@ const openPerson = async (t, browser, nick, options = {}) => {
       deviceScaleFactor: 2,
     });
   }
-  await request('Page.addScriptToEvaluateOnNewDocument', {
-    source: `globalThis.__xxiiTestNick = ${quote(nick)};
-      ${options.noRecorder ? 'globalThis.MediaRecorder = undefined;' : ''}`,
-  });
-  await request('Page.navigate', { url: harness.ORIGIN });
-  await front();
-  await wait('return app.connected && app.mesh.peers.has(app.deviceId);');
   const confirmAction = 'xxii-confirm .confirm-action';
   const click = async (selector) => {
     const active = 'return app.callStage?.recording?.isActive === true;';
@@ -62,16 +58,6 @@ const openPerson = async (t, browser, nick, options = {}) => {
     }
   };
   return { run, wait, front, click };
-};
-
-const join = async (page, token = '') => {
-  await page.front();
-  const joined = await page.run(`app.selectChat('general');
-    await app.startCall('general', { token: ${quote(token)} });
-    return { token: app.callToken, endpoint: app.callSession.endpoint };`);
-  await page.click('#prejoin [data-action=join]');
-  await page.wait(`return app.callStage?.mode === 'call';`);
-  return joined;
 };
 
 const personRow = (panel, endpoint) =>
@@ -199,7 +185,7 @@ test('scenario 20: stage and backstage', { timeout: 240000 }, async (t) => {
   await waitForStage(guest, false);
   await host.front();
   await host.click('[data-studio=enabled]');
-  assert.equal(await host.run('return app.callStage.studio.enabled;'), true);
+  await host.wait('return app.callStage.studio.enabled;');
   assert.equal(
     await host.run(`
       const panel = document.querySelector('xxii-studio-panel');

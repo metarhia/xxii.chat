@@ -26,11 +26,6 @@ const deriveKeys = async (secret) => {
   return { sign: signing, enc: agreement };
 };
 
-const registrationOf = (keys, withEnc = true) => ({
-  sign: keys.sign.publicKey,
-  enc: withEnc ? keys.enc.publicKey : null,
-});
-
 const payloadOf = (keys, withEnc = true) => ({
   sign: b64u(keys.sign.publicKey),
   enc: withEnc ? b64u(keys.enc.publicKey) : null,
@@ -42,10 +37,4 @@ const createCredential = async () => {
   return { secret, keys };
 };
 
-export {
-  SECRET_BYTES,
-  deriveKeys,
-  registrationOf,
-  payloadOf,
-  createCredential,
-};
+export { SECRET_BYTES, deriveKeys, payloadOf, createCredential };

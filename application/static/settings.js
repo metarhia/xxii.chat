@@ -7,6 +7,8 @@ import './settings-devices.js';
 import './settings-profile.js';
 import './settings-media.js';
 import './settings-network.js';
+import './settings-access.js';
+import './settings-periods.js';
 import './settings-recordings.js';
 import './settings-conflicts.js';
 import './settings-security.js';
@@ -164,6 +166,7 @@ class SettingsView {
   syncStorage() {
     const isShown = this.isOpen && !this.isHidden;
     this.storage.visible = this.section === 'storage' && isShown;
+    this.hooks.periods?.(this.section === 'periods' && isShown);
   }
 
   choose(section) {

@@ -21,14 +21,10 @@ const stateOfView = (list) => {
   return state;
 };
 
-const isReturning = (replica, pair, me, at) => {
-  for (const id of replica.keys('message')) {
-    const record = replica.get(id);
-    const isNew = record.timestamp > at;
-    const isTheirs = record.chat === pair && record.author !== me;
-    if (isNew && isTheirs && typeof record.deleted !== 'number') return true;
-  }
-  return false;
+const isReturning = (summary, me, at) => {
+  const last = summary?.last;
+  if (!last || last.type !== 'message' || last.userId === me) return false;
+  return (last.body?.timestamp ?? last.period) > at;
 };
 
 class Hidden {
@@ -55,6 +51,11 @@ class Hidden {
 
   has(kind, id) {
     return this.#view()[kind].has(id);
+  }
+
+  showsContact(peer, entry) {
+    if (entry?.state === 'incoming' && !entry.blocked) return true;
+    return !this.has('contacts', peer);
   }
 
   size(kind) {

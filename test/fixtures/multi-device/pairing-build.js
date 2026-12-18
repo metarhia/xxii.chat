@@ -1,20 +1,71 @@
 'use strict';
 
-const build = require('./membership-build.js');
+const build = require('./account-build.js');
 
 const STATIC = '../../../application/static/';
 const NOW = 1700000100000;
 const ORIGIN = 'https://chat.example';
 
 const load = async () => {
-  const lib = await build.addStore(await build.load());
+  const lib = await build.load();
+  lib.records = await import(`${STATIC}identity-records.js`);
   lib.invite = await import(`${STATIC}pairing-invitation.js`);
   lib.pairing = await import(`${STATIC}pairing.js`);
   lib.pairKeys = await import(`${STATIC}pairing-keys.js`);
   lib.session = await import(`${STATIC}pairing-session.js`);
   lib.forward = await import(`${STATIC}pairing-forward.js`);
-  lib.ids = await import(`${STATIC}ids.js`);
   return lib;
+};
+
+const idOf = async (lib, label) =>
+  lib.canonical.b64u((await build.seedOf(lib, label)).slice(0, 16));
+
+const signed = async (lib, device) => {
+  const { descriptor, keys } = device;
+  const record = await lib.records.signDescriptor(descriptor, keys.signPrivate);
+  return { ...device, record, body: descriptor };
+};
+
+const world = async (lib) => {
+  const user = await build.createUser(lib, 'pair');
+  const devices = { a: await signed(lib, user.devices.a) };
+  for (const label of ['b', 'c', 'd']) {
+    const name = `Pair ${label}`;
+    const device = await build.deviceOf(lib, `pair-${label}`, name);
+    devices[label] = await signed(lib, device);
+  }
+  const [text] = user.texts();
+  const genesis = { text, userId: user.userId };
+  return { user, devices, genesis };
+};
+
+const accountOf = (lib, w) => {
+  const { user } = w;
+  const texts = user.texts();
+  const periods = user.periods();
+  let state = user.state();
+  const admin = w.devices.a;
+  const add = async ({ device, pop }) => {
+    const made = await lib.list.createAdd({
+      state,
+      issuer: admin.deviceId,
+      signPrivate: admin.keys.signPrivate,
+      device,
+      pop,
+      seed: user.seed(),
+    });
+    texts.push(made.text);
+    periods.push(periods.at(-1) + 1);
+    state = made.state;
+    const { head, seq } = state;
+    return { eventId: made.eventId, head, seq };
+  };
+  return {
+    add,
+    state: () => state,
+    texts: () => texts.slice(),
+    periods: () => periods.slice(),
+  };
 };
 
 const side = (device, session) => ({ device, session, seen: [] });
@@ -43,21 +94,14 @@ const relay = (lib, a, b, now = NOW) => {
       if (r.toA.length > 0) await r.step(r.a, r.toA.shift(), 'a');
     }
   };
-  r.ask = async (text) => {
-    const result = await lib.session.receive(r.b.session, text, now);
-    r.b.session = result.session;
-    return result.out[0];
-  };
   return r;
 };
 
-const chainOf = (w, events) => ({ genesis: w.genesis.text, events });
-
 const setup = async () => {
   const lib = await load();
-  const w = await build.world(lib);
-  const start = await lib.membership.readStart(w.genesis.text);
-  return { lib, w, state: start.state, events: [] };
+  const w = await world(lib);
+  const account = accountOf(lib, w);
+  return { lib, w, account, state: account.state() };
 };
 
 const inviteFor = (ctx, method, state, admin, extra = {}) =>
@@ -91,7 +135,7 @@ const joinOf = (ctx, target, device, extra = {}) =>
     ...extra,
   });
 
-const start = async (ctx, method, state, admin, device, events = []) => {
+const start = async (ctx, method, state, admin, device) => {
   const { lib } = ctx;
   const invite = inviteFor(ctx, method, state, admin);
   const session = await adminOf(ctx, invite, state, admin);
@@ -106,10 +150,7 @@ const start = async (ctx, method, state, admin, device, events = []) => {
   const r = relay(lib, a, b);
   r.sendB(made.out);
   await r.pump();
-  const w = ctx.w;
-  const chain = chainOf(w, events);
-  const current = async () => ({ state, ...chain });
-  return { r, a, b, invite, current };
+  return { r, a, b, invite, add: ctx.account.add };
 };
 
 const finish = async (ctx, run, sas) => {
@@ -130,12 +171,8 @@ const finish = async (ctx, run, sas) => {
 const admit = async (ctx, run) => {
   const { lib } = ctx;
   const { r, a } = run;
-  const done = await lib.session.admit(a.session, {
-    current: run.current,
-    ask: r.ask,
-    time: NOW + 10,
-    now: NOW,
-  });
+  const add = run.add ?? ctx.account.add;
+  const done = await lib.session.admit(a.session, { add, now: NOW });
   a.session = done.session;
   r.sendA(done.out);
   await r.pump();
@@ -147,9 +184,12 @@ module.exports = {
   NOW,
   ORIGIN,
   load,
+  idOf,
+  signed,
+  world,
+  accountOf,
   side,
   relay,
-  chainOf,
   setup,
   inviteFor,
   adminOf,

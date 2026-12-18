@@ -3,30 +3,33 @@ import { Emitter } from './metautil.js';
 import { protectionBoard } from './protection-board.js';
 import { MAX_NOTES, readNote } from './mesh-notes.js';
 import { createMirror } from './mesh-mirror.js';
-import { isDeviceId } from './ids.js';
-import { authorizeSync, pin, SYNC_TEXT_MAX } from './mesh-rules.js';
-import { VERIFY_MS } from './peer-session.js';
-import { createPeerVerifier, handshakeIdentity } from './peer-session.js';
-import { createMembershipCache } from './membership-cache.js';
+import { isDeviceId, isUserId } from './ids.js';
+import { SYNC_TEXT_MAX, LIMITS, LINK_LIMIT } from './mesh-rules.js';
+import { meshScope, accountScope, admits, canConnect } from './mesh-rules.js';
+import { planLinks, reasonOf, refusalOf } from './mesh-rules.js';
+import { VERIFY_MS, createPeerVerifier } from './peer-session.js';
+import { deviceCheck, handshakeIdentity } from './device-credential.js';
 import { bindWorker } from './personal-mesh.js';
-import { createKnownCall } from './known-call.js';
 import { createPeerFileLink } from './peer-file-link.js';
-import { createHostedPeerLink } from './hosted-peer-link.js';
-import { TRANSFER_MS } from './hosted-peer-files.js';
 import { CONTROL, createPeerTransferLink } from './peer-transfer-link.js';
 
-const ICE = { iceServers: [] };
 const LOCK = 'xxii:mesh';
-const PROTOCOL = 'metacom:rtc';
-const LINK_UNITS = ['pairing', 'sync', 'peerfiles', 'hostedpeer', CONTROL];
+const RTC = 'metacom:rtc';
+const MESH = 'xxii:mesh';
+const LINK_UNITS = ['pairing', 'sync', 'peerfiles', CONTROL];
 const SESSION_ROLES = { answerer: 'responder', offerer: 'initiator' };
 const PAIRING_KINDS = ['offer', 'message', 'request', 'closed'];
 const PAIRING_TEXT_MAX = 20000;
+const CODE_MAX = 32;
 const HANDSHAKE_MS = { answerer: 15000, offerer: 10000 };
 const HOLD_MS = 5000;
 const HOLD_LIMIT = 64;
-const CACHE_USERS = 64;
-const LINK_LIMIT = 16;
+const IDLE_MS = 60_000;
+const SWEEP_MS = 15_000;
+const KNOCK_MS = 30_000;
+const LIST_PAGES = 4;
+const LIST_LIMIT = 256;
+const MEMBERS_LIMIT = 1024;
 const RETRY_MS = 30_000;
 const RETRY_MAX_MS = 600_000;
 
@@ -44,91 +47,134 @@ const isPairing = (message) =>
 const isSync = (message) =>
   typeof message?.text === 'string' && message.text.length <= SYNC_TEXT_MAX;
 
+const isCode = (code) =>
+  typeof code === 'string' && code !== '' && code.length <= CODE_MAX;
+
 const addListener = (emitter, name, listener) => {
   if (!emitter || emitter.listeners(name).includes(listener)) return;
   emitter.on(name, listener);
 };
 
+const once = (times, key) => {
+  const now = Date.now();
+  if (now - (times.get(key) ?? 0) < KNOCK_MS) return false;
+  if (times.size >= HOLD_LIMIT) {
+    for (const [name, time] of times) {
+      if (now - time >= KNOCK_MS) times.delete(name);
+    }
+  }
+  times.set(key, now);
+  return true;
+};
+
+const coded = (code) => Object.assign(new Error(code), { code });
+
 class PeerLink extends Emitter {
   #mesh = null;
-  #host = null;
-  #client = null;
-  #onPairing = (message) => this.#takePairing(message);
-  #onSync = (message) => this.#takeSync(message);
+  #peer;
   #closed = false;
   #failed = false;
   #entry = null;
   #verifier = null;
   #principal = null;
   #fileLink;
-  #hostedLink;
   #transfer;
 
-  constructor(mesh, remote, role) {
+  constructor(mesh, remote, { scope, reason, role, configuration, guest }) {
     super();
     this.#mesh = mesh;
     this.remote = remote;
-    this.#fileLink = createPeerFileLink({
-      principal: () => this.principal,
-      browser: () => mesh.browserConnection(),
-      report: (error) => this.emit('error', error),
-    });
-    this.#hostedLink = createHostedPeerLink({
-      principal: () => this.principal,
-      browser: () => mesh.browserConnection(),
-      report: (error) => this.emit('error', error),
-    });
-    this.#transfer = createPeerTransferLink({
-      principal: () => this.principal,
-      browser: () => mesh.browserConnection(),
-      report: (error) => this.emit('error', error),
-    });
-    this.role = role ?? (mesh.deviceId < remote ? 'answerer' : 'offerer');
+    this.guest = guest;
+    this.scope = scope;
+    this.reason = reason;
+    this.role = role;
+    this.used = Date.now();
     this.connected = false;
     const entry = { protection: null, connected: false, kind: 'mesh' };
     this.#entry = mesh.board.track(`mesh:${remote}`, entry);
     this.#verifier = createPeerVerifier({
       deviceId: mesh.deviceId,
       remote,
-      role: SESSION_ROLES[this.role],
-      cache: mesh.cache,
-      expected: () => mesh.expected(remote),
+      role: SESSION_ROLES[role],
+      check: deviceCheck({
+        remote,
+        scope,
+        accounts: (args) => mesh.accountState(args),
+        admits: async (userId) => {
+          const member = await mesh.memberOf(scope, userId);
+          return admits(scope, mesh.local, userId, member);
+        },
+      }),
       report: (error) => this.emit('error', error),
       timeout: mesh.timing.verify,
     });
     const rtc = {
       localId: mesh.deviceId,
       peerId: remote,
-      role: this.role,
-      signaling: mesh.signaling(remote),
-      configuration: ICE,
-      handshakeTimeout: HANDSHAKE_MS[this.role],
+      role,
+      signaling: mesh.signaling(this),
+      configuration,
+      handshakeTimeout: HANDSHAKE_MS[role],
     };
     const protection = {
       session: 'required',
-      identity: mesh.handshake,
+      identity: mesh.handshakeFor(scope),
       verify: (peer) => this.#verifier.verify(peer),
       protect: LINK_UNITS,
     };
-    if (this.role === 'answerer') {
-      const names = [`rtc:${mesh.deviceId}`];
-      this.#serve(rtc, { ...protection, requireKey: true, names });
-    } else {
-      this.#join(rtc, protection);
+    this.#open(rtc, protection);
+  }
+
+  #open(rtc, protection) {
+    const host = this.role === 'answerer';
+    if (host) {
+      protection.requireKey = true;
+      protection.names = [`rtc:${rtc.localId}`];
     }
+    const peer = host
+      ? new MetacomPeer({ rtc, protection })
+      : Metacom.create(this.remote, { transport: 'webrtc', rtc, protection });
+    this.#peer = peer;
+    const link = {
+      peer,
+      principal: () => this.principal,
+      browser: () => this.#mesh.browserConnection(),
+    };
+    this.#fileLink = createPeerFileLink(link);
+    this.#transfer = createPeerTransferLink(link);
+    this.#register('pairing', {
+      deliver: (message) => this.#takePairing(message),
+    });
+    this.#register('sync', { deliver: (message) => this.#takeSync(message) });
+    this.#register('peerfiles', { have: this.#fileLink.have });
+    this.#register(CONTROL, this.#transfer.methods);
+    peer.on(host ? 'connect' : 'open', () => this.#established());
+    peer.on(host ? 'disconnect' : 'close', () => {
+      this.#ended();
+      this.#setConnected(false);
+    });
+    peer.on('protection', () => this.#paint());
+    peer.on('error', (error) => this.#fail(error, this.protection?.endpoint));
+    peer.open().catch((error) => this.emit('error', error));
   }
 
   get principal() {
     return this.#principal;
   }
 
-  get remoteApi() {
-    return this.#client?.api ?? null;
+  get protection() {
+    if (this.role === 'answerer') return this.#peer.protection(this.remote);
+    return this.#peer.protection;
   }
 
-  get protection() {
-    if (this.#host) return this.#host.protection(this.remote) ?? null;
-    return this.#client?.protection ?? null;
+  get isOwn() {
+    const { principal } = this;
+    return principal !== null && principal.userId === this.#mesh.local?.userId;
+  }
+
+  retag({ scope, reason }) {
+    this.scope = scope;
+    this.reason = reason;
   }
 
   #paint() {
@@ -138,16 +184,14 @@ class PeerLink extends Emitter {
     this.#entry?.update(facts);
   }
 
-  #established(endpoint) {
-    if (this.#closed) return false;
-    const principal = this.#verifier.take(endpoint);
-    this.#principal = principal;
-    if (principal === null) {
+  #established() {
+    if (this.#closed) return;
+    this.#principal = this.#verifier.take(this.protection?.endpoint);
+    if (this.#principal === null) {
       this.emit('error', new Error('peer/unverified'));
-      return false;
+      return;
     }
-    pin(this.#mesh.pins, this.remote, principal);
-    return true;
+    this.#setConnected(true);
   }
 
   #fail(error, endpoint) {
@@ -160,7 +204,6 @@ class PeerLink extends Emitter {
   #ended() {
     this.#verifier.reset();
     this.#principal = null;
-    this.#hostedLink.reset();
     this.#transfer.close();
     this.#paint();
   }
@@ -168,79 +211,38 @@ class PeerLink extends Emitter {
   #admits(context) {
     const { principal } = this;
     if (principal === null || context?.sealed !== true) return false;
-    return context.protection?.endpoint?.id === principal.sessionId;
+    return (
+      context.peerId === principal.deviceId &&
+      context.protection?.endpoint?.id === principal.sessionId
+    );
   }
 
-  #guard(methods) {
+  #register(unit, methods) {
     const guarded = {};
     for (const [name, method] of Object.entries(methods)) {
       guarded[name] = (args, context) => {
         if (!this.#admits(context)) throw new Error('peer/unverified');
+        this.used = Date.now();
         return method(args, context);
       };
     }
-    return guarded;
-  }
-
-  #serve(rtc, protection) {
-    const host = new MetacomPeer({ rtc, protection });
-    const sealed = {
-      register: (unit, methods) =>
-        host.register(unit, this.#guard(methods), { protect: true }),
-      broadcast: (name, data) => host.broadcast(name, data),
-    };
-    sealed.register('pairing', this.#pairingApi());
-    sealed.register('sync', this.#syncApi());
-    this.#fileLink.serve(sealed);
-    this.#hostedLink.serve(sealed);
-    this.#transfer.serve(sealed);
-    host.on('connect', () => {
-      const endpoint = host.protection(this.remote)?.endpoint;
-      if (!this.#established(endpoint)) return;
-      this.#setConnected(true);
-      this.#hostedLink.kick();
-    });
-    host.on('disconnect', () => {
-      this.#ended();
-      this.#setConnected(false);
-    });
-    host.on('protection', ({ peerId }) => {
-      if (peerId === this.remote) this.#paint();
-    });
-    host.on('error', (error) => {
-      this.#fail(error, host.protection(this.remote)?.endpoint);
-    });
-    this.#host = host;
-    host.open().catch((error) => this.emit('error', error));
-  }
-
-  #pairingApi() {
-    return { deliver: async (message) => this.#takePairing(message) };
-  }
-
-  #syncApi() {
-    return { deliver: async (message) => this.#takeSync(message) };
+    this.#peer.register(unit, guarded, { protect: true });
   }
 
   #takeSync(message) {
     const { principal } = this;
-    if (principal === null || !isSync(message)) return false;
-    const { local } = this.#mesh;
-    const text = message.text;
-    if (!authorizeSync({ text, local, principal })) return false;
+    if (!isSync(message)) return false;
     this.#mesh.emit('sync', { from: principal.deviceId, text: message.text });
     return true;
   }
 
   #deliver(unit, message) {
     if (!this.connected || this.principal === null) return false;
-    if (this.#host) {
-      this.#host.broadcast(`${unit}/message`, message);
-      return true;
-    }
-    const deliver = this.#client.api[unit]?.deliver;
-    if (!deliver) return false;
-    deliver(message).catch((error) => this.emit('error', error));
+    this.used = Date.now();
+    const options = { peerId: this.remote };
+    this.#peer
+      .call(unit, 'deliver', message, options)
+      .catch((error) => this.emit('error', error));
     return true;
   }
 
@@ -250,65 +252,31 @@ class PeerLink extends Emitter {
 
   #takePairing(message) {
     const { principal } = this;
-    if (principal === null || !isPairing(message)) return false;
+    if (!this.isOwn || !isPairing(message)) return false;
     const { kind, id, text } = message;
     this.#mesh.emit('pairing', { from: principal.deviceId, kind, id, text });
     return true;
   }
 
   deliverPairing(message) {
-    return this.#deliver('pairing', message);
-  }
-
-  #join(rtc, protection) {
-    const client = Metacom.create(this.remote, {
-      transport: 'webrtc',
-      rtc,
-      protection,
-    });
-    this.#client = client;
-    client.on('open', () => {
-      if (!this.#established(client.protection?.endpoint)) return;
-      this.#joined().catch((error) => this.emit('error', error));
-    });
-    client.on('close', () => {
-      this.#ended();
-      this.#setConnected(false);
-    });
-    client.on('protection', () => this.#paint());
-    client.on('error', (error) => {
-      this.#fail(error, client.protection?.endpoint);
-    });
-    client.open().catch(() => {});
-  }
-
-  async #joined() {
-    const client = this.#client;
-    const { principal } = this;
-    await client.load(...LINK_UNITS);
-    if (this.#closed || this.principal !== principal) return;
-    const { pairing, sync } = client.api;
-    addListener(pairing, 'message', this.#onPairing);
-    addListener(sync, 'message', this.#onSync);
-    this.#fileLink.join(client);
-    this.#hostedLink.join(client);
-    this.#transfer.join(client);
-    this.#setConnected(true);
-    this.#hostedLink.kick();
+    return this.isOwn && this.#deliver('pairing', message);
   }
 
   #setConnected(connected) {
     if (this.#closed || this.connected === connected) return;
     this.connected = connected;
+    this.used = Date.now();
     this.#paint();
     this.emit('state', connected);
   }
 
   protectedFile(frame) {
+    this.used = Date.now();
     return this.#fileLink.request(frame);
   }
 
   binaryTransfer(frame) {
+    this.used = Date.now();
     return this.#transfer.request(frame);
   }
 
@@ -316,49 +284,26 @@ class PeerLink extends Emitter {
     return this.#transfer.cancel(frame);
   }
 
-  hostedFile(file, signal) {
-    return this.#hostedLink.file(file, signal);
-  }
-
   close() {
     this.#closed = true;
-    this.#fileLink.close();
-    this.#hostedLink.close();
-    this.#transfer.close();
-    const api = this.#client?.api;
-    api?.pairing?.off('message', this.#onPairing);
-    api?.sync?.off('message', this.#onSync);
-    this.#verifier.reset();
-    this.#principal = null;
-    this.#host?.close();
-    this.#client?.close();
+    this.#ended();
+    this.#peer.close();
     this.connected = false;
     this.#entry?.release();
     this.#entry = null;
+    this.emit('closed');
   }
 }
 
 class Mesh extends Emitter {
   #app = null;
   #links = new Map();
-  #pending = new Set();
+  #pending = new Map();
   #listeners = new Map();
   #held = new Map();
   #release = null;
-  #onUpdate = null;
+  #onChanged = null;
   #onSignal = null;
-  #routes = new Map();
-  #known = new Map();
-  #onPrivate = (message) => {
-    this.#receivePrivate(message, 'selected').catch((error) =>
-      this.emit('error', error),
-    );
-  };
-  #onKnownSignal = (message) => {
-    this.#receivePrivate(message, 'known').catch((error) =>
-      this.emit('error', error),
-    );
-  };
   #lifetime = null;
   #upstream = null;
   #unbindWorker = null;
@@ -366,6 +311,20 @@ class Mesh extends Emitter {
   #notices = new Map();
   #mirror = null;
   #blocked = new Map();
+  #lists = new Map();
+  #members = new Map();
+  #asking = new Map();
+  #learning = new Set();
+  #plan = new Map();
+  #screen = [];
+  #recent = null;
+  #accepted = { direct: [], group: [] };
+  #demand = new Map();
+  #refusals = new Map();
+  #knocks = new Map();
+  #answers = new Map();
+  #losses = new Map();
+  #sweeper = null;
 
   constructor(app, options = {}) {
     super();
@@ -374,20 +333,16 @@ class Mesh extends Emitter {
       retry: options.retry ?? RETRY_MS,
       retryMax: options.retryMax ?? RETRY_MAX_MS,
       verify: options.verify ?? VERIFY_MS,
+      idle: options.idle ?? IDLE_MS,
+      sweep: options.sweep ?? SWEEP_MS,
     };
     this.board = options.board ?? protectionBoard;
     this.cooldowns = new Map();
     this.failures = new Map();
     this.local = null;
-    this.pins = new Map();
-    this.cache = createMembershipCache({ max: CACHE_USERS });
     this.peers = new Map();
     this.isLeader = false;
-    this.handshake = handshakeIdentity({
-      credential: () => app.identity.credential(),
-      sign: (args) => app.identity.sign(args),
-    });
-    this.#onUpdate = ({ peers }) => this.update(peers);
+    this.#onChanged = ({ scope }) => this.#changed(scope);
     this.#onSignal = (message) => this.receive(message);
   }
 
@@ -409,11 +364,16 @@ class Mesh extends Emitter {
     return count;
   }
 
+  get plan() {
+    return this.#plan;
+  }
+
   start() {
     if (this.#lifetime) return;
     const controller = new AbortController();
     this.#lifetime = controller;
     const { signal } = controller;
+    this.#sweeper = setInterval(() => this.#sweep(), this.timing.sweep);
     const { locks } = navigator;
     if (!locks) return void this.#lead();
     this.#follow();
@@ -451,77 +411,94 @@ class Mesh extends Emitter {
     return this.#app.metacom;
   }
 
+  handshakeFor(scope) {
+    const { identity } = this.#app;
+    const source = {
+      credential: (args) => identity.credential(args),
+      sign: (args) => identity.sign(args),
+    };
+    return handshakeIdentity(source, scope);
+  }
+
+  async accountState(args) {
+    const accounts = this.#app.api?.accounts;
+    if (!accounts?.state) throw coded('account/missing');
+    return accounts.state(args);
+  }
+
+  // The roster this device verified: links of a group reach only members
+  async memberOf(scope, userId) {
+    const lists = this.#app.api?.chat;
+    if (meshScope(scope)?.kind !== 'group' || !lists?.member) return null;
+    return lists.member({ chat: scope, userId }).catch(() => null);
+  }
+
+  async iceConfiguration() {
+    const actions = this.#app.deviceActions;
+    if (!actions?.iceConfiguration) return { iceServers: [] };
+    return actions.iceConfiguration();
+  }
+
+  #linkFor(device) {
+    const link = this.#links.get(device);
+    const isReady = link?.connected && link.principal?.deviceId === device;
+    return isReady ? link : null;
+  }
+
   protectedFile(frame) {
-    const link = this.#links.get(frame.device);
-    if (!link?.connected || link.principal === null) return false;
-    return link.protectedFile(frame);
+    return this.#linkFor(frame.device)?.protectedFile(frame) ?? false;
   }
 
   binaryTransfer(frame) {
-    return this.#links.get(frame.device)?.binaryTransfer(frame);
+    return this.#linkFor(frame.device)?.binaryTransfer(frame) ?? false;
   }
 
   cancelTransfer(frame) {
     return this.#links.get(frame.device)?.cancelTransfer(frame);
   }
 
-  async hostedFile(file, signal) {
-    if (!this.isLeader) return null;
-    const timeout = AbortSignal.timeout(TRANSFER_MS);
-    const transfer = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    let tried = 0;
-    for (const [device, link] of this.#links) {
-      if (transfer.aborted || tried >= 2) break;
-      if (!link.connected || !link.principal || !this.peers.has(device)) {
-        continue;
-      }
-      tried++;
-      const available = await link.hostedFile(file, transfer).catch(() => null);
-      signal?.throwIfAborted();
-      if (available) return available;
-    }
-    return null;
-  }
-
   bindWorker() {
     const { link, api } = this.#app;
     if (!this.isLeader || !link || this.#unbindWorker) return;
-    const peersync = api?.peersync?.devices ? api.peersync : null;
+    const peerchat = api?.peerchat?.devices ? api.peerchat : null;
     const peerfiles = api?.peerfiles;
-    const { peertransfer } = api ?? {};
-    this.#unbindWorker = bindWorker({
+    const { peertransfer, direct } = api ?? {};
+    const receive = (message) => this.receive(message, true);
+    direct?.on('signal', receive);
+    const unbind = bindWorker({
       mesh: this,
       link,
-      peersync,
+      peerchat,
       peerfiles,
       peertransfer,
+      direct,
     });
+    this.#unbindWorker = () => {
+      direct?.off('signal', receive);
+      unbind();
+    };
   }
 
   async listen() {
     const lifetime = this.#lifetime;
     const { metacom } = this.#app;
     if (!lifetime || !metacom || !this.connected) return null;
-    await metacom.load('presence', 'signal', 'peersignal');
+    await metacom.load('presence', 'signal');
     if (lifetime.signal.aborted || this.#app.metacom !== metacom) return null;
     const api = metacom.api;
     if (this.#upstream !== api) {
       this.#unlisten();
       this.#upstream = api;
     }
-    const { presence, signal, peersignal } = api;
-    addListener(presence, 'update', this.#onUpdate);
+    const { presence, signal } = api;
+    addListener(presence, 'changed', this.#onChanged);
     addListener(signal, 'message', this.#onSignal);
-    addListener(signal, 'privateMessage', this.#onPrivate);
-    addListener(peersignal, 'message', this.#onKnownSignal);
     return api;
   }
 
   #unlisten() {
-    this.#upstream?.presence?.off('update', this.#onUpdate);
+    this.#upstream?.presence?.off('changed', this.#onChanged);
     this.#upstream?.signal?.off('message', this.#onSignal);
-    this.#upstream?.signal?.off('privateMessage', this.#onPrivate);
-    this.#upstream?.peersignal?.off('message', this.#onKnownSignal);
     this.#upstream = null;
   }
 
@@ -529,20 +506,14 @@ class Mesh extends Emitter {
     const lifetime = this.#lifetime;
     const api = await this.listen();
     if (!api) return;
-    const presence = api.presence;
-    const list = this.isLeader ? await this.announce() : await presence.list();
-    if (!lifetime.signal.aborted) this.update(list);
+    await this.identify();
+    if (this.isLeader) await this.announce();
+    if (!lifetime.signal.aborted) await this.#listAll();
   }
 
   async greet() {
-    const lifetime = this.#lifetime;
     const api = await this.listen();
-    if (!api || !this.isLeader) return;
-    const list = await this.announce();
-    if (lifetime.signal.aborted || !Array.isArray(list)) return;
-    this.peers = new Map(list.map((entry) => [entry.peer, entry]));
-    this.#refreshNotices();
-    this.emit('peers');
+    if (api && this.isLeader) await this.announce();
   }
 
   async announce() {
@@ -555,66 +526,372 @@ class Mesh extends Emitter {
     return presence.announce({ peer, nick, status });
   }
 
-  update(list) {
-    if (!Array.isArray(list)) return;
-    this.peers = new Map(list.map((entry) => [entry.peer, entry]));
+  #followed() {
+    const own = this.local ? [accountScope(this.local.userId)] : [];
+    const demand = [...this.#demand.keys()];
+    return [...new Set([...own, ...this.#screen, ...this.#kept(), ...demand])];
+  }
+
+  #kept() {
+    const accepted = this.#accepted.direct;
+    const recent = this.#recent ?? [];
+    const first = recent.filter((scope) => accepted.includes(scope));
+    return [...new Set([...first, ...accepted])].slice(0, LIMITS.accounts);
+  }
+
+  async #listAll(scopes = this.#followed()) {
+    for (const scope of scopes) await this.#list(scope);
+    this.#settle();
+  }
+
+  async #list(scope) {
+    const presence = this.#app.api?.presence;
+    if (!this.connected || !presence?.list) return;
+    const devices = [];
+    let after = '';
+    for (let page = 0; page < LIST_PAGES; page++) {
+      const args = { scope, after, limit: LIST_LIMIT };
+      const found = await presence.list(args).catch(() => null);
+      if (!Array.isArray(found?.devices)) return;
+      devices.push(...found.devices);
+      if (!found.next) break;
+      after = found.next;
+    }
+    await this.#verifyMembers(scope, devices);
+    this.#lists.set(scope, devices);
+  }
+
+  async #verifyMembers(scope, devices) {
+    if (meshScope(scope)?.kind !== 'group') return;
+    const found = new Map();
+    for (const userId of new Set(devices.map((device) => device.userId))) {
+      found.set(userId, await this.memberOf(scope, userId));
+    }
+    this.#members.set(scope, found);
+  }
+
+  #memberHint(scope, userId) {
+    return this.#members.get(scope)?.get(userId) ?? null;
+  }
+
+  async #noteMember(scope, userId) {
+    const member = await this.memberOf(scope, userId);
+    const found = this.#members.get(scope) ?? new Map();
+    if (found.size >= MEMBERS_LIMIT) found.delete(found.keys().next().value);
+    found.set(userId, member);
+    this.#members.set(scope, found);
+  }
+
+  // A message of a group not listed yet waits for the roster this device
+  // verified, then is taken again; messages of one account keep order
+  #waitsForMember(scope, userId, retry) {
+    if (meshScope(scope)?.kind !== 'group' || !isUserId(userId)) return false;
+    if (this.#members.get(scope)?.has(userId)) return false;
+    const key = `${scope} ${userId}`;
+    const before = this.#asking.get(key) ?? this.#noteMember(scope, userId);
+    const after = before.then(retry);
+    this.#asking.set(key, after);
+    const done = () => {
+      if (this.#asking.get(key) === after) this.#asking.delete(key);
+    };
+    after.then(done, (error) => {
+      done();
+      this.emit('error', error);
+    });
+    return true;
+  }
+
+  #verifiedMembers() {
+    const members = new Map();
+    for (const [scope, found] of this.#members) {
+      const names = new Set();
+      for (const [userId, member] of found) {
+        if (member !== null) names.add(userId);
+      }
+      members.set(scope, names);
+    }
+    return members;
+  }
+
+  #changed(scope) {
+    if (!this.#followed().includes(scope)) return;
+    this.#list(scope)
+      .then(() => this.#settle())
+      .catch((error) => this.emit('error', error));
+  }
+
+  #learn(scope) {
+    if (this.#lists.has(scope) || this.#learning.has(scope)) return;
+    if (!this.#followed().includes(scope)) return;
+    this.#learning.add(scope);
+    this.#list(scope)
+      .then(() => this.#settle())
+      .catch((error) => this.emit('error', error))
+      .finally(() => this.#learning.delete(scope));
+  }
+
+  #settle() {
+    this.peers = new Map();
+    for (const devices of this.#lists.values()) {
+      for (const entry of devices) this.peers.set(entry.peer, entry);
+    }
     if (this.isLeader) this.#reconcile();
     this.#refreshNotices();
     this.emit('peers');
   }
 
-  #reconcile() {
+  focus({ screen, recent } = {}) {
+    if (Array.isArray(screen)) this.#screen = screen.slice(0, LIMITS.accounts);
+    if (Array.isArray(recent)) this.#recent = recent.slice();
+    this.#refocus();
+  }
+
+  acceptScopes(kind, scopes) {
+    if (!Object.hasOwn(this.#accepted, kind)) return;
+    this.#accepted[kind] = scopes.filter((scope) => {
+      const found = meshScope(scope);
+      return found !== null && found.kind === kind;
+    });
+    this.#refusals.clear();
+    if (this.local) this.#replan();
+    for (const link of [...this.#links.values()]) {
+      const isOwn = link.reason === 'account';
+      if (!isOwn && !this.#isAccepted(link.scope)) this.#drop(link);
+    }
+    this.emit('links');
+    this.#refocus();
+  }
+
+  reach(scope) {
+    const found = meshScope(scope);
+    if (found === null || found.kind === 'account') return false;
+    if (!this.#isAccepted(scope)) return false;
+    this.#demand.set(scope, Date.now() + this.timing.idle);
+    this.#refocus();
+    return true;
+  }
+
+  #refocus() {
+    if (!this.isLeader || !this.#lifetime) return;
+    this.#listAll().catch((error) => this.emit('error', error));
+  }
+
+  #isAccepted(scope) {
+    const { direct, group } = this.#accepted;
+    return direct.includes(scope) || group.includes(scope);
+  }
+
+  #accepting() {
+    return new Set([...this.#accepted.direct, ...this.#accepted.group]);
+  }
+
+  #replan() {
+    const now = Date.now();
+    for (const [scope, until] of this.#demand) {
+      if (until <= now) this.#demand.delete(scope);
+    }
+    const screen = this.#screen.filter((scope) => this.#isAccepted(scope));
+    const recent = this.#kept().filter((scope) => this.#isAccepted(scope));
+    const linked = new Set();
     for (const link of this.#links.values()) {
-      const entry = this.peers.get(link.remote);
-      const isGone = !entry || !isOnline(entry);
-      if (!isGone || link.connected || this.#routes.has(link.remote)) continue;
-      link.close();
-      this.#links.delete(link.remote);
+      if (link.connected) linked.add(link.remote);
+    }
+    this.#plan = planLinks({
+      local: this.local,
+      screen,
+      recent,
+      demand: [...this.#demand.keys()],
+      lists: this.#lists,
+      members: this.#verifiedMembers(),
+      linked,
+    });
+    for (const link of this.#links.values()) {
+      const planned = this.#plan.get(link.remote);
+      const isMoved = planned !== undefined && planned.scope !== link.scope;
+      const isSame = planned?.userId === link.principal?.userId;
+      if (link.connected && isMoved && isSame) link.retag(planned);
+    }
+  }
+
+  #reconcile() {
+    if (!this.local) return;
+    this.#replan();
+    if (!this.connected) return;
+    for (const link of [...this.#links.values()]) {
+      const listed = this.#lists.get(link.scope);
+      const entry = listed?.find((device) => device.peer === link.remote);
+      const isGone = listed !== undefined && (!entry || !isOnline(entry));
+      if (!isGone || link.connected) continue;
+      if (this.#isAccepted(link.scope) && link.scope.startsWith('direct:')) {
+        continue;
+      }
+      this.#drop(link);
       this.#showFailure(link.remote);
     }
-    for (const entry of this.peers.values()) {
-      const isSelf = entry.peer === this.deviceId;
-      if (isSelf || !isOnline(entry)) continue;
-      this.#connect(entry.peer).catch((error) => this.emit('error', error));
+    for (const scope of this.#followed()) this.#knock(scope);
+    for (const [remote, { scope, reason }] of this.#plan) {
+      if (this.#isRefused(remote, scope)) continue;
+      this.#open(remote, scope, reason);
     }
   }
 
-  pairingOut({ device, kind, id, text }) {
-    for (const link of this.#links.values()) {
-      const isTarget = link.principal?.deviceId === device;
-      if (isTarget && link.deliverPairing({ kind, id, text })) return true;
+  #knock(scope, retry = false) {
+    const direct = this.#app.api?.direct;
+    if (
+      !direct?.signal ||
+      !scope.startsWith('direct:') ||
+      !this.#isAccepted(scope)
+    ) {
+      return;
     }
-    return false;
+    const to = meshScope(scope)?.users.find((id) => id !== this.local.userId);
+    if (!to || this.#lists.get(scope)?.some((item) => item.userId === to)) {
+      return;
+    }
+    if (retry) {
+      this.#knocks.delete(scope);
+    } else if ([...this.#links.values()].some((link) => link.scope === scope)) {
+      return;
+    }
+    if (!once(this.#knocks, scope)) return;
+    const data = { protocol: MESH, kind: 'knock' };
+    direct
+      .signal({ scope, to, data })
+      .then((sent) => {
+        if (!sent) this.#knocks.delete(scope);
+      })
+      .catch((error) => {
+        if (error.code !== 'signal/offline') this.emit('error', error);
+      });
   }
 
-  syncOut({ device, text }) {
-    for (const link of this.#links.values()) {
-      const isTarget = link.principal?.deviceId === device;
-      if (isTarget && link.deliverSync(text)) return true;
+  #open(remote, scope, reason) {
+    if (this.#links.has(remote) || this.#pending.has(remote)) return;
+    if (this.#retries.has(remote)) return;
+    if (this.deviceId > remote) {
+      this.#connect(remote, { scope, reason, role: 'offerer' }).catch((error) =>
+        this.emit('error', error),
+      );
+      return;
     }
-    return false;
+    const held = this.#held.get(remote);
+    const isOffered = held?.scope === scope;
+    if (isOffered && Date.now() - held.time < HOLD_MS) {
+      const options = { scope, reason, role: 'answerer' };
+      this.#connect(remote, options).catch((error) =>
+        this.emit('error', error),
+      );
+      return;
+    }
+    if (!once(this.#knocks, remote)) return;
+    const knock = { protocol: MESH, kind: 'knock' };
+    this.#signal(scope, remote, knock).catch(() => {});
   }
 
-  dropDevice(device) {
-    for (const [remote, link] of [...this.#links]) {
-      if (link.principal?.deviceId !== device) continue;
-      link.close();
-      this.#links.delete(remote);
+  #counts(scope) {
+    const counts = { account: 0, direct: 0, group: 0, demand: 0, devices: 0 };
+    const links = [...this.#links.values(), ...this.#pending.values()];
+    for (const link of links) {
+      counts[link.reason]++;
+      if (link.scope === scope) counts.devices++;
     }
-    this.#forget(device);
+    return counts;
+  }
+
+  #refusal(scope, userId) {
+    if (this.#links.size + this.#pending.size >= LINK_LIMIT) {
+      return 'mesh/limit';
+    }
+    const kept = [...this.#screen, ...this.#kept()];
+    return refusalOf({
+      scope,
+      local: this.local,
+      userId,
+      member: this.#memberHint(scope, userId),
+      accepted: this.#accepting(),
+      kept,
+      counts: this.#counts(scope),
+    });
+  }
+
+  #reasonOf(scope) {
+    return reasonOf(scope, [...this.#screen, ...this.#kept()]);
+  }
+
+  #isRefused(remote, scope) {
+    const refused = this.#refusals.get(remote);
+    if (refused === undefined || refused.scope !== scope) return false;
+    return Date.now() < refused.until;
+  }
+
+  #refusedBy(remote, scope, code, guest) {
+    const link = this.#links.get(remote);
+    if (link) {
+      if (link.scope !== scope || link.guest !== guest) return;
+      if (!link.connected) this.#drop(link);
+    } else if (guest || this.#plan.get(remote)?.scope !== scope) {
+      return;
+    }
+    const previous = this.#refusals.get(remote);
+    const isLimit = code === 'mesh/limit';
+    const delay = isLimit
+      ? this.timing.retry
+      : nextRetry(previous?.delay ?? 0, this.timing);
+    const until = Date.now() + delay;
+    this.#refusals.delete(remote);
+    this.#refusals.set(remote, { scope, code, until, delay });
+    if (this.#refusals.size > HOLD_LIMIT) {
+      this.#refusals.delete(this.#refusals.keys().next().value);
+    }
     this.emit('links');
   }
 
+  #drop(link) {
+    if (this.#links.get(link.remote) === link) {
+      this.#links.delete(link.remote);
+    }
+    link.close();
+  }
+
+  #sweep() {
+    if (!this.isLeader || !this.connected) return;
+    const now = Date.now();
+    let isChanged = false;
+    for (const link of [...this.#links.values()]) {
+      const isPlanned =
+        this.#plan.has(link.remote) ||
+        (link.scope.startsWith('direct:') &&
+          this.#followed().includes(link.scope));
+      if (isPlanned || now - link.used < this.timing.idle) continue;
+      this.#drop(link);
+      isChanged = true;
+    }
+    if (isChanged) this.emit('links');
+    const unlisted = this.#followed().filter(
+      (scope) => !this.#lists.has(scope),
+    );
+    if (unlisted.length === 0) return void this.#reconcile();
+    this.#listAll(unlisted).catch((error) => this.emit('error', error));
+  }
+
+  pairingOut({ device, kind, id, text }) {
+    return this.#linkFor(device)?.deliverPairing({ kind, id, text }) ?? false;
+  }
+
+  syncOut({ device, text }) {
+    return this.#linkFor(device)?.deliverSync(text) ?? false;
+  }
+
   reachable() {
-    const found = new Map();
+    const found = [];
     for (const link of this.#links.values()) {
       const { principal } = link;
       if (!link.connected || principal === null) continue;
       const { deviceId, userId } = principal;
       const nick = this.peers.get(link.remote)?.nick ?? '';
-      found.set(deviceId, { deviceId, userId, name: nick });
+      found.push({ deviceId, userId, name: nick });
     }
-    return [...found.values()];
+    return found;
   }
 
   async identify() {
@@ -625,47 +902,15 @@ class Mesh extends Emitter {
     this.local = { userId: found.userId, deviceId: found.deviceId };
   }
 
-  async expected(remote) {
-    const expected = { deviceId: remote };
-    const userId = this.pins.get(remote);
-    if (userId === undefined) return expected;
-    expected.userId = userId;
-    const { local } = this;
-    if (!local || userId === local.userId || this.#routes.has(remote)) {
-      return expected;
-    }
-    const lifetime = this.#lifetime;
-    const membership = await this.#app.identity.membership().catch(() => null);
-    if (
-      lifetime !== this.#lifetime ||
-      local !== this.local ||
-      this.pins.get(remote) !== userId ||
-      this.#routes.has(remote)
-    ) {
-      throw new Error('peer/changed');
-    }
-    const isAdmitted =
-      membership?.state === 'ready' &&
-      membership.userId === local.userId &&
-      membership.conflict === null &&
-      membership.devices.some((entry) => entry.deviceId === remote);
-    if (isAdmitted) {
-      expected.userId = local.userId;
-      this.pins.set(remote, local.userId);
-    }
-    return expected;
-  }
-
   #failed(remote, link, code) {
     if (this.#links.get(remote) !== link) return;
-    const { role, protection } = link;
-    link.close();
-    this.#links.delete(remote);
+    const { role, scope, reason, protection } = link;
+    this.#drop(link);
     const previous = this.cooldowns.get(remote)?.delay ?? 0;
     const delay = nextRetry(previous, this.timing);
     const until = Date.now() + delay;
     this.cooldowns.set(remote, { until, delay });
-    const failure = { code: code || 'EHANDSHAKE', role, until };
+    const failure = { code: code || 'EHANDSHAKE', role, scope, reason, until };
     this.#notify(remote, failure, protection);
     clearTimeout(this.#retries.get(remote));
     const retry = () => {
@@ -750,11 +995,22 @@ class Mesh extends Emitter {
   }
 
   #settled(remote, link) {
-    if (link.connected && link.principal !== null) {
+    if (!link.connected) return void this.#lost(remote, link);
+    if (link.principal !== null) {
       this.cooldowns.delete(remote);
+      this.#answers.delete(remote);
+      this.#refusals.delete(remote);
       this.#forget(remote);
     }
     this.emit('links');
+  }
+
+  #lost(remote, link) {
+    if (this.#links.get(remote) !== link) return;
+    this.#drop(link);
+    this.emit('links');
+    const isLive = this.isLeader && this.#lifetime !== null;
+    if (isLive && once(this.#losses, remote)) this.#reconcile();
   }
 
   #again(remote) {
@@ -765,27 +1021,38 @@ class Mesh extends Emitter {
     const failure = this.failures.get(remote);
     if (!failure || !this.isLeader || !this.#lifetime) return false;
     if (this.#links.has(remote) || this.#pending.has(remote)) return false;
+    if (!this.connected) return false;
     clearTimeout(this.#retries.get(remote));
     this.#retries.delete(remote);
-    await this.#connect(remote, failure.role);
+    const { scope, reason, role } = failure;
+    if (scope.startsWith('direct:') && !this.#plan.has(remote)) {
+      this.#knock(scope, true);
+    } else {
+      await this.#connect(remote, { scope, reason, role });
+    }
     return true;
   }
 
-  async #connect(remote, role) {
+  async #connect(remote, { scope, reason, role, guest = false }) {
     if (!isDeviceId(remote) || remote === this.deviceId) return;
     if (this.#links.has(remote) || this.#pending.has(remote)) return;
-    if (this.#retries.has(remote)) return;
     if (this.#links.size + this.#pending.size >= LINK_LIMIT) return;
+    if (!this.connected) return;
     const pending = this.#pending;
     const lifetime = this.#lifetime;
-    pending.add(remote);
+    pending.set(remote, { scope, reason });
     try {
       await this.identify();
+      const configuration = await this.iceConfiguration().catch(() => null);
+      if (!canConnect(configuration)) return;
+      if (reason !== 'account' && !this.#isAccepted(scope)) return;
       if (lifetime.signal.aborted || !this.local) return;
-      const link = new PeerLink(this, remote, role);
+      const options = { scope, reason, role, configuration, guest };
+      const link = new PeerLink(this, remote, options);
       link.on('state', () => this.#settled(remote, link));
       link.on('error', (error) => this.emit('error', error));
       link.on('failed', (code) => this.#failed(remote, link, code));
+      link.on('closed', () => this.#lost(remote, link));
       this.#links.set(remote, link);
       if (this.failures.has(remote)) this.#showConnecting(remote);
       this.emit('links');
@@ -801,143 +1068,180 @@ class Mesh extends Emitter {
     }
   }
 
-  signaling(remote) {
+  signaling(link) {
     return {
-      send: (message) => this.route(message),
-      subscribe: (listener) => this.#listen(remote, listener),
+      send: (message) =>
+        this.#signal(link.scope, link.remote, message, link.guest),
+      subscribe: (listener) => this.#listen(link, listener),
       close: () => {},
     };
   }
 
-  #listen(remote, listener) {
+  async #signal(scope, to, data, guest = false) {
+    if (!this.connected) return false;
+    const { signal, direct } = this.#app.api;
+    try {
+      if (guest) return await direct.signal({ scope, to, data });
+      if (!signal?.send) return false;
+      return await signal.send({ scope, to, data });
+    } catch (error) {
+      const code = error?.code ?? error?.message;
+      const isRefused = typeof code === 'string' && code.startsWith('signal/');
+      if (isRefused) this.#refusedBy(to, scope, code, guest);
+      throw error;
+    }
+  }
+
+  #listen(link, listener) {
+    const { remote } = link;
     const listeners = this.#listeners.get(remote) ?? new Set();
-    listeners.add(listener);
+    const entry = { link, listener };
+    listeners.add(entry);
     this.#listeners.set(remote, listeners);
-    this.#replay(remote, listener);
-    return () => listeners.delete(listener);
+    this.#replay(remote, entry);
+    return () => listeners.delete(entry);
   }
 
   #hold(message) {
-    const { source, generation } = message;
-    const held = this.#held.get(source);
-    const isSame = held?.generation === generation;
+    const { scope, from, data, guest } = message;
+    if (this.#held.size >= HOLD_LIMIT) this.#sweepHeld();
+    const held = this.#held.get(from);
+    const isSame =
+      held?.generation === data.generation &&
+      held.scope === scope &&
+      held.guest === guest;
     const isFull = !held && this.#held.size >= HOLD_LIMIT;
     if (isFull) return false;
-    const entry = isSame ? held : { generation, messages: [], time: 0 };
+    const generation = data.generation;
+    const entry = isSame
+      ? held
+      : { generation, scope, guest, messages: [], time: 0 };
     if (entry.messages.length >= HOLD_LIMIT) return false;
-    entry.messages.push(message);
+    entry.messages.push(data);
     entry.time = Date.now();
-    this.#held.set(source, entry);
+    this.#held.set(from, entry);
     return true;
   }
 
-  #replay(remote, listener) {
+  #sweepHeld() {
+    const now = Date.now();
+    for (const [source, held] of this.#held) {
+      if (now - held.time >= HOLD_MS) this.#held.delete(source);
+    }
+  }
+
+  #replay(remote, entry) {
     const held = this.#held.get(remote);
-    if (!held) return;
+    if (
+      !held ||
+      held.scope !== entry.link.scope ||
+      held.guest !== entry.link.guest
+    ) {
+      return;
+    }
     this.#held.delete(remote);
     const isFresh = Date.now() - held.time < HOLD_MS;
     if (!isFresh) return;
     queueMicrotask(() => {
-      if (!this.#listeners.get(remote)?.has(listener)) return;
-      for (const message of held.messages) listener(message);
+      if (!this.#listeners.get(remote)?.has(entry)) return;
+      for (const message of held.messages) entry.listener(message);
     });
   }
 
-  async connectKnown({ device, endpoint }) {
-    if (!this.isLeader || !this.#lifetime) {
-      throw new Error('Open the tab handling peer connections');
-    }
-    if (this.#links.get(device)?.connected) return;
-    const api = this.#app.api?.peersignal;
-    if (!api?.open) throw new Error('Private signaling is unavailable');
-    const result = await api.open({ device, endpoint });
-    if (result.deviceId !== device || !this.isLeader) {
-      await api.close({ device });
-      throw new Error('Private signaling changed during connection');
-    }
-    this.#links.get(device)?.close();
-    this.#links.delete(device);
-    this.#forget(device);
-    clearTimeout(this.#retries.get(device));
-    this.#retries.delete(device);
-    this.#routes.set(device, 'known');
-    this.pins.set(device, result.userId);
-    this.#known.set(result.userId, { device, endpoint });
-    await this.#connect(device, 'offerer');
-  }
-
-  async callRoute(userId, chat) {
-    const found = this.#known.get(userId);
-    if (!found) return null;
-    const api = this.#app.api.peersignal;
-    const { token } = await api.openCall({ ...found, chat });
-    return createKnownCall(api, token);
-  }
-
-  async #receivePrivate(message, route) {
-    const source = message?.source;
-    if (
-      !this.isLeader ||
-      !isDeviceId(source) ||
-      message.target !== this.deviceId ||
-      message.protocol !== PROTOCOL
-    ) {
+  receive(message, guest = false) {
+    const { scope, from, userId, data } = message ?? {};
+    const incoming = { scope, from, userId, data, guest };
+    if (!this.isLeader || !isDeviceId(from) || meshScope(scope) === null) {
       return false;
     }
-    if (this.#routes.get(source) === route && this.#links.has(source)) {
-      return this.receive(message);
+    const retry = () => void this.receive(message, guest);
+    if (this.#waitsForMember(scope, userId, retry)) return true;
+    const member = this.#memberHint(scope, userId);
+    const isAdmitted = admits(scope, this.local, userId, member);
+    if (guest && (!this.#isAccepted(scope) || !isAdmitted)) return false;
+    this.#learn(scope);
+    if (data?.protocol === MESH) return this.#meshFrame(incoming);
+    if (data?.protocol !== RTC || data.target !== this.deviceId) return false;
+    if (data.source !== from) return false;
+    const listeners = this.#listeners.get(from) ?? new Set();
+    const matching = [...listeners].filter(
+      ({ link }) =>
+        link.guest === guest && (link.scope === scope || link.connected),
+    );
+    if (matching.length > 0) {
+      for (const entry of matching) entry.listener(data);
+      return true;
     }
-    if (route === 'known' || this.#links.get(source)?.connected) return false;
-    const lifetime = this.#lifetime;
-    const userId = await this.#app.api.peersignal.verify({ device: source });
-    if (!userId || !lifetime || lifetime.signal.aborted) return false;
-    if (this.#routes.get(source) === route && this.#links.has(source)) {
-      return this.receive(message);
+    return this.#offered(incoming);
+  }
+
+  #offered(incoming) {
+    const { scope, from, userId, data, guest } = incoming;
+    if (this.deviceId > from) return false;
+    if (data.description?.type !== 'offer') {
+      const held = this.#held.get(from);
+      const isHeld =
+        held?.generation === data.generation && held.guest === guest;
+      return isHeld && held.scope === scope && this.#hold(incoming);
     }
-    this.#links.get(source)?.close();
-    this.#links.delete(source);
-    this.#routes.set(source, route);
-    this.pins.set(source, userId);
-    if (!this.#hold(message)) return false;
-    await this.#connect(source, 'answerer');
+    const stale = this.#links.get(from);
+    if (stale) this.#drop(stale);
+    const code = this.#refusal(scope, userId);
+    if (code !== '') {
+      this.#refuse(scope, from, code, guest);
+      return false;
+    }
+    if (!this.#hold(incoming)) return false;
+    if (this.#retries.has(from)) return true;
+    const reason = this.#reasonOf(scope);
+    const options = { scope, reason, role: 'answerer', guest };
+    this.#connect(from, options).catch((error) => this.emit('error', error));
     return true;
   }
 
-  async route(message) {
-    const { signal, peersignal } = this.#app.api ?? {};
-    const route = this.#routes.get(message.target);
-    if (route === 'known') return peersignal?.send({ message });
-    if (route === 'selected') return signal?.private({ message });
-    if (this.connected && signal?.send) return signal.send({ message });
-    return false;
+  #refuse(scope, to, code, guest) {
+    if (!once(this.#answers, to)) return;
+    const refusal = { protocol: MESH, kind: 'refuse', code };
+    this.#signal(scope, to, refusal, guest).catch(() => {});
   }
 
-  receive(message) {
-    if (message?.protocol !== PROTOCOL || message.target !== this.deviceId) {
+  #meshFrame({ scope, from, userId, data, guest }) {
+    if (data.kind === 'refuse' && isCode(data.code)) {
+      this.#refusedBy(from, scope, data.code, guest);
+      return true;
+    }
+    if (data.kind !== 'knock' || this.deviceId === from) return false;
+    if (this.#links.has(from) || this.#pending.has(from)) return false;
+    if (this.#retries.has(from)) return false;
+    const code = this.#refusal(scope, userId);
+    if (code !== '') {
+      this.#refuse(scope, from, code, guest);
       return false;
     }
-    const { source } = message;
-    const listeners = this.#listeners.get(source);
-    const isWaiting = !listeners || listeners.size === 0;
-    if (isWaiting) {
-      const isHeld = this.isLeader && this.#hold(message);
-      if (isHeld) this.#revive(source);
-      return isHeld;
+    const reason = this.#reasonOf(scope);
+    if (this.deviceId < from) {
+      if (guest || !scope.startsWith('direct:') || !once(this.#answers, from)) {
+        return false;
+      }
+      this.#signal(scope, from, data).catch(() => {});
+      return true;
     }
-    for (const listener of listeners) listener(message);
+    const options = { scope, reason, role: 'offerer', guest };
+    this.#connect(from, options).catch((error) => this.emit('error', error));
     return true;
-  }
-
-  #revive(remote) {
-    const entry = this.peers.get(remote);
-    if (!entry || !isOnline(entry) || this.#routes.has(remote)) return;
-    this.#connect(remote).catch((error) => this.emit('error', error));
   }
 
   stop() {
     for (const timer of this.#retries.values()) clearTimeout(timer);
     this.#retries.clear();
+    clearInterval(this.#sweeper);
+    this.#sweeper = null;
     this.cooldowns.clear();
+    this.#refusals.clear();
+    this.#knocks.clear();
+    this.#answers.clear();
+    this.#losses.clear();
+    this.#demand.clear();
     for (const remote of [...this.failures.keys()]) this.#forget(remote);
     this.#mirror?.stop();
     this.#lifetime?.abort();
@@ -946,19 +1250,16 @@ class Mesh extends Emitter {
     this.#unbindWorker?.();
     this.#unbindWorker = null;
     this.#unlisten();
-    for (const [device, route] of this.#routes) {
-      if (route === 'known') {
-        this.#app.api?.peersignal?.close({ device }).catch(() => {});
-      }
-    }
-    this.#routes.clear();
-    this.#known.clear();
     for (const link of this.#links.values()) link.close();
     this.#links.clear();
-    this.#pending = new Set();
+    this.#pending = new Map();
     this.#listeners.clear();
     this.#held.clear();
-    this.pins.clear();
+    this.#lists.clear();
+    this.#members.clear();
+    this.#asking.clear();
+    this.#learning.clear();
+    this.#plan = new Map();
     this.peers.clear();
     this.local = null;
     this.#release?.();
@@ -966,4 +1267,5 @@ class Mesh extends Emitter {
   }
 }
 
-export { LINK_LIMIT, HANDSHAKE_MS, RETRY_MS, RETRY_MAX_MS, nextRetry, Mesh };
+export { LINK_LIMIT, HANDSHAKE_MS, RETRY_MS, RETRY_MAX_MS };
+export { nextRetry, Mesh };

@@ -39,4 +39,4 @@ const inspectText = (input, origin, now = Date.now()) => {
   }
 };
 
-export { PAIR_KEY, takePairFragment, inspectText };
+export { takePairFragment, inspectText };

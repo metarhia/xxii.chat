@@ -37,6 +37,12 @@ const markup = `
     <xxii-settings-network class="settings-page" data-page="network">
     </xxii-settings-network>
 
+    <xxii-settings-access class="settings-page" data-page="access">
+    </xxii-settings-access>
+
+    <xxii-settings-periods class="settings-page" data-page="periods">
+    </xxii-settings-periods>
+
     <xxii-settings-recordings class="settings-page" data-page="recordings">
     </xxii-settings-recordings>
 

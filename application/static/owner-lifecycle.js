@@ -1,6 +1,20 @@
+const NODE_UNITS = new Set([
+  'admission',
+  'call',
+  'ice',
+  'presence',
+  'signal',
+  'stream',
+  'video',
+]);
+
+const retiredOwner = () =>
+  Object.assign(new Error('Storage owner retired'), { code: 'ECLOSED' });
+
 const createOwnerLifecycle = ({ install, open, resume, report }) => {
   let current = null;
   let replacing = null;
+  let retired = false;
 
   function begin() {
     const incarnation = { owner: null, services: null };
@@ -23,6 +37,7 @@ const createOwnerLifecycle = ({ install, open, resume, report }) => {
   async function replace(ended) {
     await ended.owner.close().catch(report);
     replacing = null;
+    if (retired) return;
     current ??= begin();
     if (ended.services) ready().then(resume).catch(report);
   }
@@ -32,6 +47,7 @@ const createOwnerLifecycle = ({ install, open, resume, report }) => {
       await replacing;
       return ready();
     }
+    if (retired) throw retiredOwner();
     current ??= begin();
     const incarnation = current;
     await incarnation.owner.ready();
@@ -39,10 +55,18 @@ const createOwnerLifecycle = ({ install, open, resume, report }) => {
   }
 
   const start = () => {
-    if (!replacing) current ??= begin();
+    if (!replacing && !retired) current ??= begin();
   };
 
-  return { ready, start };
+  const retire = async () => {
+    retired = true;
+    const ended = current;
+    current = null;
+    await replacing;
+    await ended?.owner.close();
+  };
+
+  return { ready, start, retire };
 };
 
 const recordingHost = (proxy, removers) => ({
@@ -61,7 +85,7 @@ const recordingHost = (proxy, removers) => ({
 const closeServices = (owned) => {
   let closing = null;
   const close = async () => {
-    const { transfer, removers, stops, lifetime } = owned;
+    const { host, transfer, removers, stops, lifetime } = owned;
     const errors = [];
     const attempt = async (task) => {
       try {
@@ -71,6 +95,7 @@ const closeServices = (owned) => {
       }
     };
     lifetime.abort();
+    await attempt(() => host?.server?.close());
     await attempt(() => transfer?.close());
     while (removers.length > 0) removers.pop()();
     while (stops.length > 0) await attempt(stops.pop());
@@ -134,4 +159,4 @@ const unsupportedStorage = () => {
 };
 
 export { createOwnerLifecycle, closeServices, composeServices, recordingHost };
-export { unsupportedStorage };
+export { NODE_UNITS, unsupportedStorage };

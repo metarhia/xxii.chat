@@ -9,10 +9,7 @@ const PURPOSES = new Set([
   'admit-pop',
   'operation',
   'op-key',
-  'envelope',
-  'envelope-info',
   'conversation',
-  'authorship',
   'auth',
   'auth-id',
   'invite',
@@ -27,17 +24,23 @@ const PURPOSES = new Set([
   'recover-pop',
   'recovery-key',
   'recovery-package',
-  'recovery-archive',
-  'archive',
-  'snapshot-ops',
-  'snapshot-state',
   'file-manifest',
   'file-manifest-key',
   'file-chunk',
   'file-chunk-key',
   'file-plain',
-  'file-root',
+  'file-details',
+  'file-details-key',
   'leave-request',
+  'device-pop',
+  'account-read',
+  'account-key',
+  'chat-key',
+  'chat-key-commit',
+  'chat-id',
+  'personal-key',
+  'personal-name',
+  'personal-live',
 ]);
 
 const KEY = /^[a-z][A-Za-z0-9]{0,31}$/;
@@ -270,27 +273,6 @@ const hasExactKeys = (value, names) => {
   );
 };
 
-export {
-  PURPOSES,
-  MAX_DEPTH,
-  coded,
-  fail,
-  utf8,
-  concat,
-  b64u,
-  unb64u,
-  hex,
-  unhex,
-  isB64u,
-  isHex,
-  canonicalText,
-  canonical,
-  parseCanonical,
-  prefix,
-  domainBytes,
-  signedBytes,
-  isUserText,
-  isPlainObject,
-  hasExactKeys,
-  isCount,
-};
+export { coded, fail, utf8, concat, b64u, unb64u, hex, unhex, isB64u, isHex };
+export { canonicalText, canonical, parseCanonical, prefix, domainBytes };
+export { signedBytes, isUserText, isPlainObject, hasExactKeys, isCount };

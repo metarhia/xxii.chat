@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
-const { launch, startCallServer, openPerson } = harness;
+const { launch, startCallServer, openPerson, establishDirect } = harness;
 const { READY } = require('./fixtures/multi-device/pairing-kit.js');
 
 const LABELS = [
@@ -44,7 +44,7 @@ const mountOf = (other) => `
   page.id = 'probe-devices';
   document.body.append(page);
   const model = buildDevicesModel(globalThis.mounted);
-  page.update(model, [], [], null);
+  page.update(model, [], null);
   return model.devices.length;
 `;
 
@@ -66,6 +66,7 @@ test(
     const people = [await person(t, browser), await person(t, browser)];
     people.sort((left, right) => left.peer.localeCompare(right.peer));
     const [first, second] = people;
+    await establishDirect(browser, first.tab, second.tab);
     await first.wait(authenticated(second), 60000);
     await second.wait(authenticated(first), 60000);
     const watching = `return app.protection.state('mesh:${first.peer}')
@@ -94,13 +95,37 @@ test(
     });
 
     await t.test(
-      'a failed link shows its code, when it retries, Retry',
+      'a failed link cancels a call and shows its code and Retry',
       async () => {
+        await second.run(`
+        const worker = app.metacom;
+        const call = worker.call;
+        worker.call = function(unit, method, args, options) {
+          if (unit !== 'peerfiles' || method !== 'serveHave') {
+            return call.apply(this, arguments);
+          }
+          delete worker.call;
+          globalThis.checking = args.device;
+          return new Promise((resolve) => {
+            options.signal.addEventListener('abort', () => {
+              globalThis.cancelled = true;
+              resolve({ ids: [] });
+            });
+          });
+        };`);
+        await first.run(`
+          const device = '${second.peer}';
+          const link = app.mesh.links.get(device);
+          const frame = { device, scope: link.scope, ids: [] };
+          window.inventory = link.protectedFile(frame).catch(e => e.code);`);
+        await second.wait(`return globalThis.checking === '${first.peer}';`);
         await second.run(`
         globalThis.failedLink = app.mesh.links.get('${first.peer}');
         globalThis.failedLink.emit('failed', 'EUNTRUSTED');
         return true;`);
         await second.wait(`return !app.mesh.links.has('${first.peer}');`);
+        await second.wait('return globalThis.cancelled;');
+        assert.equal(await first.run('return window.inventory;'), 'ECONNRESET');
         await second.wait(
           `return document.querySelector('#probe-devices')
           .textContent.includes('Connection blocked (EUNTRUSTED)');`,

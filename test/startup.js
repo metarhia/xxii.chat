@@ -2,14 +2,86 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { existsSync } = require('node:fs');
 const fs = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
+const { ChildProcess, spawnSync } = require('node:child_process');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, launch, startServer, stopServer, untilLoaded } = harness;
+const { ORIGIN, launch, stopServer, untilLoaded } = harness;
 const { RELEASE_CACHE, RELEASE_URL } = harness;
+
+test('a hanging file frees its child’s port for the next file', async (t) => {
+  const dir = harness.temporary(t, 'xxii-run-');
+  const port = path.join(dir, 'port');
+  const hung = path.join(dir, 'hung.js');
+  const next = path.join(dir, 'next.js');
+  const listen = `const net = require('node:net');
+    const fs = require('node:fs');
+    const file = ${JSON.stringify(port)};
+    const server = net.createServer();`;
+  const child = `${listen}
+    setTimeout(() => process.exit(1), 10000);
+    server.listen(0, '127.0.0.1', () =>
+      fs.writeFileSync(file, String(server.address().port)));`;
+  await fs.writeFile(
+    hung,
+    `require('node:test')('passes', () => {
+    require('node:child_process').spawn(process.execPath,
+      ['-e', ${JSON.stringify(child)}], { stdio: 'ignore' });
+  });`,
+  );
+  await fs.writeFile(
+    next,
+    `${listen}
+    server.listen(Number(fs.readFileSync(file)), '127.0.0.1', () => {
+      server.close();
+      console.log('port released');
+    });`,
+  );
+  const run = `require('./test/run.js').runList(process.argv.slice(1), 1, 2000)
+    .then(code => process.exitCode = code);`;
+  const args = ['-e', run, hung, next];
+  const options = { timeout: 15000, encoding: 'utf8' };
+  const result = spawnSync(process.execPath, args, options);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /hung\.js.*timed out/);
+  assert.match(result.stdout, /port released/);
+});
+
+test('the node stops even if closing the browser fails', async (t) => {
+  const scope = { after: (fn) => t.after(() => assert.rejects(fn(), /close/)) };
+  const server = await harness.startCallServer(scope);
+  const browser = await launch(scope);
+  const order = [];
+  server.once('exit', () => {
+    order.push(existsSync(server.xxiiData) ? 'server' : 'missing data');
+  });
+  const close = browser.close.bind(browser);
+  browser.close = () => {
+    close();
+    order.push('browser');
+    throw new Error('failed to close');
+  };
+  t.after(async () => {
+    assert.deepEqual(order, ['browser', 'server']);
+    await assert.rejects(fs.stat(server.xxiiData), { code: 'ENOENT' });
+  });
+});
+
+test('a failed DevTools handshake leaves no Chrome or pipe', async (t) => {
+  const spawn = t.mock.method(ChildProcess.prototype, 'spawn');
+  t.mock.method(WebSocket.prototype, 'send', () => {
+    throw new Error('handshake failed');
+  });
+  await assert.rejects(launch(t), /handshake/);
+  const chrome = spawn.mock.calls[0].this;
+  t.after(() => {
+    assert.ok(chrome.signalCode || chrome.exitCode !== null);
+    assert.equal(chrome.stderr.destroyed, true);
+  });
+});
 
 const NAMES = [
   'xxii-app',
@@ -26,21 +98,19 @@ const NAMES = [
   'xxii-toast',
 ];
 
-const openPage = async (browser, path = '/') => {
+const openPage = async (browser, context, path = '/') => {
   const url = `${ORIGIN}${path}`;
-  const blank = { url: 'about:blank' };
-  const created = await browser.request('Target.createTarget', blank);
-  const targetId = created.targetId;
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const sessionId = target.sessionId;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
+  const { sessionId } = await harness.openTab(browser, context);
   const navigation = await browser.request('Page.navigate', { url }, sessionId);
   assert.equal(navigation.errorText, undefined);
   await harness.waitHref(browser, sessionId, url);
   await untilLoaded(browser, sessionId);
   return sessionId;
+};
+
+const accepted = async (browser, session) => {
+  await harness.acceptPerson(browser, session);
+  await harness.wait(browser, session, harness.READY);
 };
 
 const attachWorker = async (browser) => {
@@ -88,6 +158,24 @@ const startupClock = `
   window.expireStartup = () => clock.abort();
 `;
 
+const replaceAsset = async (t, browser, file, reply) => {
+  browser.on('Fetch.requestPaused', ({ requestId }, session) => {
+    if (session !== undefined) return;
+    const fulfill = { requestId, ...reply };
+    browser.request('Fetch.fulfillRequest', fulfill).catch(() => {});
+  });
+  const patterns = [{ urlPattern: `*${file}` }];
+  await browser.request('Fetch.enable', { patterns });
+  harness.defer(t, () => browser.request('Fetch.disable').catch(() => {}));
+};
+
+const failureOf = async (browser, page) => {
+  await page.navigate();
+  const error = await untilLoaded(browser, page.sessionId).catch((e) => e);
+  assert.ok(error instanceof Error);
+  return error.message;
+};
+
 const startupFailure = `(() => {
   const status = document.querySelector('[role="status"]');
   return status.textContent.includes('Could not start XXII Chat') &&
@@ -101,10 +189,7 @@ test(
     timeout: 60000,
   },
   async (t) => {
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-boot-'));
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
+    await harness.startCallServer(t);
     const browser = await launch(t);
 
     await t.test(
@@ -149,7 +234,7 @@ test(
           document.querySelector('main button').click();
         `);
         await untilLoaded(browser, page.sessionId);
-        await harness.wait(browser, page.sessionId, harness.READY);
+        await accepted(browser, page.sessionId);
       },
     );
 
@@ -245,6 +330,49 @@ test(
         assert.equal(await page.evaluate('location.hash'), '#startup');
       },
     );
+
+    await t.test('a failed start names its error and stack', async (t) => {
+      const page = await startupPage(
+        t,
+        browser,
+        `navigator.serviceWorker.getRegistration = async () => {
+          const error = new Error('no registration lookup');
+          throw Object.assign(error, { code: 'E_LOOKUP' });
+        };`,
+      );
+      const failure = await failureOf(browser, page);
+      const lookup = 'no registration lookup';
+      const head = `XXII Chat could not start: Error [E_LOOKUP]: ${lookup}`;
+      assert.ok(failure.includes(`Console: ${head}\nError: ${lookup}\n`));
+      assert.match(failure, /\n\s+at start \(\S+\/bootstrap\.js:\d+/);
+    });
+
+    await t.test(
+      'a worker module that throws at import is named',
+      async (t) => {
+        const file = path.join(__dirname, '../application/static/hash.js');
+        const source = await fs.readFile(file, 'utf8');
+        const body = `throw new Error('broken hash module');\n${source}`;
+        await replaceAsset(t, browser, '/hash.js', {
+          responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }],
+          body: Buffer.from(body).toString('base64'),
+        });
+        const page = await startupPage(t, browser, '');
+        const failure = await failureOf(browser, page);
+        assert.match(failure, /Console: XXII Chat could not start: TypeError/);
+        assert.match(failure, /Error: broken hash module\n\s+at \S+\/hash\.js/);
+      },
+    );
+
+    await t.test('a worker that cannot install says why', async (t) => {
+      await replaceAsset(t, browser, RELEASE_URL, { responseCode: 500 });
+      const page = await startupPage(t, browser, '');
+      const failure = await failureOf(browser, page);
+      const installed = 'The service worker could not be installed.';
+      assert.match(failure, new RegExp(`could not start: Error: ${installed}`));
+      assert.match(failure, /Service Worker: Release check: HTTP 500/);
+    });
   },
 );
 
@@ -252,19 +380,11 @@ test(
   'application starts and joins the mesh',
   { timeout: 120000 },
   async (t) => {
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-startup-'));
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
+    const server = await harness.startCallServer(t);
     const browser = await launch(t);
-    const session = await openPage(browser);
-    await harness.wait(browser, session, harness.READY);
-    await harness.wait(
-      browser,
-      session,
-      `return Boolean(app.replica?.get('general'));`,
-      30000,
-    );
+    const tab = await harness.openAs(t, browser, 'ada');
+    const { sessionId: session, browserContextId: context } = tab;
+    const general = await harness.general();
     const names = JSON.stringify(NAMES);
     const state = await harness.run(
       browser,
@@ -277,7 +397,7 @@ test(
       connected: app.connected === true,
       peer: app.mesh.peers.has(app.deviceId),
       controller: Boolean(navigator.serviceWorker.controller),
-      source: Boolean(app.replica?.get('general')),
+      source: app.chat === '${general}' && app.windowOf(app.chat)?.loaded,
     };`,
     );
     assert.equal(state.defined, true);
@@ -343,7 +463,7 @@ test(
       async () => {
         await run(session, 'app.callOpening = true;');
         await harness.mockRelease(browser, worker, first);
-        previous = await openPage(browser);
+        previous = await openPage(browser, context);
         assert.deepEqual(await releaseOf(previous), expected(first));
         await harness.wait(
           browser,
@@ -405,7 +525,7 @@ test(
         );
         await run(previous, 'app.callOpening = true;');
         try {
-          updated = await openPage(browser);
+          updated = await openPage(browser, context);
           assert.deepEqual(await releaseOf(updated), expected(first));
         } finally {
           download.resolve();
@@ -454,7 +574,7 @@ test(
           !app.connected && app.version === '${next}';`;
           await harness.wait(browser, updated, ready);
           assert.deepEqual(await releaseOf(updated), expected(next));
-          const linked = await openPage(browser, '/?offline=1');
+          const linked = await openPage(browser, context, '/?offline=1');
           await harness.wait(browser, linked, ready);
           assert.equal(
             await browser.evaluate(linked, 'location.search'),
@@ -480,13 +600,9 @@ test(
   'a check asked while another runs reads the release manifest anew',
   { timeout: 120000 },
   async (t) => {
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-check-'));
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
+    await harness.startCallServer(t);
     const browser = await launch(t);
-    const page = await openPage(browser);
-    await harness.wait(browser, page, harness.READY);
+    const { sessionId: page } = await harness.openAs(t, browser, 'ada');
     const run = (body) => harness.run(browser, page, body);
     await run('app.callOpening = true; await app.api.cache.check();');
     const worker = await attachWorker(browser);
@@ -526,11 +642,12 @@ test(
   'the previous release stays active until its client leaves',
   { timeout: 180000 },
   async (t) => {
-    const legacyCache = 'xxii-previous-release';
+    const legacyContract = 8;
+    const prefix = `xxii.release.v${legacyContract}`;
+    const legacyCache = `${prefix}-previous`;
     const legacyPath = '/legacy-shell';
-    const legacyMeta = 'xxii.release.meta';
+    const legacyMeta = `${prefix}.meta`;
     const legacyRelease = '/release';
-    const legacyContract = 5;
     const previousWorker = `
       self.addEventListener('install', (event) => {
         const install = async () => {
@@ -553,10 +670,7 @@ test(
         }
       });
     `;
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-migrate-'));
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
+    await harness.startCallServer(t);
     const browser = await launch(t);
     const page = await startupPage(t, browser, '');
     let mode = 'previous';
@@ -661,7 +775,7 @@ test(
       if (!navigator.serviceWorker.controller) return false;
       const names = await caches.keys();
       return {
-        legacy: names.some((name) => name.startsWith('xxii-')),
+        legacy: names.includes('${legacyCache}'),
         release: names.some((name) => name.startsWith('${RELEASE_CACHE}-')),
       };
     })()`;
@@ -675,7 +789,7 @@ test(
       const names = await caches.keys();
       return {
         release: names.some((name) => name.startsWith('${RELEASE_CACHE}-')),
-        legacy: names.some((name) => name.startsWith('xxii-')),
+        legacy: names.includes('${legacyCache}'),
         waiting: Boolean(reg.waiting),
       };
     })()`;
@@ -747,6 +861,7 @@ test(
       90000,
     );
     assert.equal(ready, true);
+    await harness.acceptPerson(browser, page.sessionId);
     const pairAction = 'xxii-settings-devices button[data-mode="link"]';
     await harness.run(browser, page.sessionId, 'app.openSettings("profile");');
     await harness.wait(

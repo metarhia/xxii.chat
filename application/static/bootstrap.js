@@ -1,4 +1,5 @@
 const BOOT_KEY = 'xxii:starting';
+const FAILED = 'XXII Chat could not start';
 
 const waitForActivation = (service, registration, signal) => {
   signal.throwIfAborted();
@@ -69,6 +70,41 @@ const waitForUpdate = (registration, signal) =>
     }, finish);
   });
 
+const untilRedundant = (worker, signal) =>
+  new Promise((resolve, reject) => {
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const finish = (error) => {
+      listeners.abort();
+      if (error) reject(error);
+      else resolve();
+    };
+    const check = () => {
+      if (worker.state === 'redundant') finish();
+    };
+    signal.addEventListener('abort', () => finish(signal.reason), options);
+    worker.addEventListener('statechange', check, options);
+    check();
+  });
+
+const hasWorker = (registration) =>
+  Boolean(
+    registration?.active || registration?.waiting || registration?.installing,
+  );
+
+const registerNew = async (service, signal) => {
+  const options = { type: 'module', updateViaCache: 'none' };
+  for (;;) {
+    const found = await service.getRegistration();
+    if (hasWorker(found)) return found;
+    const registration = await service.register('/worker.js', options);
+    const { active } = registration;
+    if (!active) return registration;
+    await registration.unregister();
+    await untilRedundant(active, signal);
+  }
+};
+
 const start = async (signal) => {
   signal.throwIfAborted();
   if (sessionStorage.getItem(BOOT_KEY) === location.href) {
@@ -77,15 +113,10 @@ const start = async (signal) => {
   const service = navigator.serviceWorker;
   let registration = await service.getRegistration();
   signal.throwIfAborted();
-  if (
-    !registration?.active &&
-    !registration?.waiting &&
-    !registration?.installing
-  ) {
-    registration = await service.register('/worker.js', {
-      type: 'module',
-      updateViaCache: 'none',
-    });
+  if (!hasWorker(registration)) {
+    const register = () => registerNew(service, signal);
+    const lock = 'xxii:site-data-cleared';
+    registration = await navigator.locks.request(lock, { signal }, register);
   } else if (service.controller) {
     await waitForUpdate(registration, signal);
     signal.throwIfAborted();
@@ -96,9 +127,17 @@ const start = async (signal) => {
   location.reload();
 };
 
+const reasonOf = (error) => {
+  if (typeof error?.message !== 'string') return String(error);
+  const code = typeof error.code === 'string' ? ` [${error.code}]` : '';
+  const head = `${error.name}${code}: ${error.message}`;
+  return error.stack ? `${head}\n${error.stack}` : head;
+};
+
 const page = document.currentScript.startup;
+if (page) page.running = true;
 const deadline = page?.deadline ?? AbortSignal.timeout(35000);
-const failed =
+const show =
   page?.failed ??
   (() => {
     const status = document.querySelector('[role="status"]');
@@ -110,5 +149,14 @@ const failed =
       location.reload();
     };
   });
-if (!page) deadline.addEventListener('abort', failed, { once: true });
+let isReported = false;
+const failed = (error) => {
+  show();
+  if (isReported) return;
+  isReported = true;
+  console.error(`${FAILED}: ${reasonOf(error)}`);
+};
+deadline.addEventListener('abort', () => failed(deadline.reason), {
+  once: true,
+});
 start(deadline).catch(failed);

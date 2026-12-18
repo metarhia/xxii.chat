@@ -1,84 +1,51 @@
-const MAX_PENDING = 8;
+const MAX_ACTIVE = 8;
 const TRANSFER_MS = 20_000;
 
-const createPeerFileLink = ({ principal, browser, report }) => {
-  const pending = new Map();
-  let host = null;
-  let client = null;
+const fieldsOf = ({ scope, operation, blob }) => ({ scope, operation, blob });
 
-  const device = () => principal()?.deviceId ?? null;
-  const local = () => browser()?.api?.peerfiles;
-  const have = (scope, ids) => {
-    const target = device();
-    if (!target || !local()) return { ids: [] };
-    return local().serveHave({ device: target, scope, ids });
-  };
+const fileLease = ({ principal, browser, peer }) => {
+  const owner = principal();
+  const worker = browser();
+  if (!owner || !worker?.active || !peer.active) return null;
+  const current = () =>
+    principal() === owner &&
+    browser() === worker &&
+    worker.active &&
+    peer.active;
+  const { deviceId: device, userId, sessionId: session } = owner;
+  return { worker, device, userId, session, current };
+};
 
-  const onRequest = async ({ request, scope, ids }) => {
-    const target = device();
-    const remote = client?.api.peerfiles;
-    if (!remote || !target) return;
-    try {
-      const result = await have(scope, ids);
-      if (device() === target) {
-        await remote.replyHave({ request, scope, ids: result.ids });
-      }
-    } catch (error) {
-      report(error);
-    }
-  };
+const createPeerFileLink = (link) => {
+  const active = new Set();
 
-  const serve = (server) => {
-    host = server;
-    host.register('peerfiles', {
-      have: ({ scope, ids }) => have(scope, ids),
-      replyHave: ({ request, scope, ids }) => {
-        const frame = pending.get(request);
-        if (!frame || frame.device !== device() || frame.scope !== scope) {
-          return false;
-        }
-        pending.delete(request);
-        clearTimeout(frame.timer);
-        return local().replyHave({ request, device: frame.device, scope, ids });
-      },
-    });
-  };
-
-  const join = (connection) => {
-    client?.api.peerfiles.off('request', onRequest);
-    client = connection;
-    client.api.peerfiles.on('request', onRequest);
+  const have = async (args, { signal }) => {
+    const lease = fileLease(link);
+    if (!lease) return { ids: [] };
+    const { worker, device, current } = lease;
+    const input = { device, ...fieldsOf(args), ids: args.ids };
+    const options = { signal, timeout: TRANSFER_MS };
+    const result = await worker.call('peerfiles', 'serveHave', input, options);
+    return current() ? result : { ids: [] };
   };
 
   const request = async (frame) => {
-    const { request, scope, ids, device: target } = frame;
-    if (target !== device() || !local()) return false;
-    if (host) {
-      if (pending.size >= MAX_PENDING || pending.has(request)) return false;
-      const timer = setTimeout(() => pending.delete(request), TRANSFER_MS);
-      pending.set(request, { ...frame, timer });
-      host.broadcast('peerfiles/request', { request, scope, ids });
-      return true;
+    const { request, device, ids } = frame;
+    const lease = fileLease(link);
+    if (!lease || lease.device !== device) return false;
+    if (active.size >= MAX_ACTIVE || active.has(request)) return false;
+    const options = { peerId: device, timeout: TRANSFER_MS };
+    active.add(request);
+    try {
+      const args = { ...fieldsOf(frame), ids };
+      const result = await link.peer.call('peerfiles', 'have', args, options);
+      return lease.current() ? result?.ids : false;
+    } finally {
+      active.delete(request);
     }
-    const remote = client?.api.peerfiles;
-    if (!remote) return false;
-    const result = await remote.have({ scope, ids });
-    if (target !== device()) return false;
-    return local().replyHave({
-      request,
-      device: target,
-      scope,
-      ids: result.ids,
-    });
   };
 
-  const close = () => {
-    client?.api.peerfiles.off('request', onRequest);
-    for (const { timer } of pending.values()) clearTimeout(timer);
-    pending.clear();
-  };
-
-  return { serve, join, request, close };
+  return { have, request };
 };
 
-export { createPeerFileLink };
+export { createPeerFileLink, fileLease, TRANSFER_MS };

@@ -41,6 +41,8 @@ panel.innerHTML = `
     <div id="pin-list" class="pin-list"></div>
   </section>
   <section class="panel-body" data-panel="members">
+    <p id="panel-mode" class="panel-mode"></p>
+    <div id="group-view" hidden></div>
     <ul id="member-list" class="member-list"></ul>
   </section>
   <xxii-capture-panel
@@ -54,6 +56,8 @@ class ChatPanel extends globalThis.HTMLElement {
   #heading = null;
   #pins = null;
   #members = null;
+  #mode = null;
+  #group = null;
 
   connectedCallback() {
     if (!this.#heading) {
@@ -61,6 +65,8 @@ class ChatPanel extends globalThis.HTMLElement {
       this.#heading = this.querySelector('#panel-title');
       this.#pins = this.querySelector('#pin-list');
       this.#members = this.querySelector('#member-list');
+      this.#mode = this.querySelector('#panel-mode');
+      this.#group = this.querySelector('#group-view');
     }
     this.addEventListener('click', this.#click);
     protectionBoard.on('update', this.#linkChanged);
@@ -90,6 +96,20 @@ class ChatPanel extends globalThis.HTMLElement {
     this.#heading.classList.toggle('caption', isCaption);
   }
 
+  set mode(text) {
+    this.#mode.textContent = text;
+    this.#mode.hidden = text === '';
+  }
+
+  get groupView() {
+    return this.#group;
+  }
+
+  set group(isGroup) {
+    this.#group.hidden = !isGroup;
+    this.#members.hidden = isGroup;
+  }
+
   get capturePanel() {
     return this.querySelector('xxii-capture-panel');
   }
@@ -98,7 +118,7 @@ class ChatPanel extends globalThis.HTMLElement {
     this.querySelector('#panel-close-btn').focus();
   }
 
-  paintPins(messages) {
+  paintPins(messages, hasMore = false) {
     const items = messages.map((message) => {
       const item = rows.content.firstElementChild.cloneNode(true);
       const time = timeOf(message.timestamp);
@@ -114,6 +134,13 @@ class ChatPanel extends globalThis.HTMLElement {
       empty.className = 'empty';
       empty.textContent = 'No pinned messages in this chat';
       items.push(empty);
+    }
+    if (hasMore) {
+      const more = this.ownerDocument.createElement('button');
+      more.type = 'button';
+      more.className = 'link-btn load-more pins-more';
+      more.textContent = 'more pinned messages';
+      items.push(more);
     }
     this.#pins.replaceChildren(...items);
   }
@@ -147,6 +174,10 @@ class ChatPanel extends globalThis.HTMLElement {
     if (member && this.#members.contains(member)) {
       const detail = member.dataset.peer;
       this.dispatchEvent(new CustomEvent('xxii-panel-member', { detail }));
+      return;
+    }
+    if (target.closest('.pins-more')) {
+      this.dispatchEvent(new Event('xxii-panel-more-pins'));
       return;
     }
     const pin = target.closest('.pin-item');

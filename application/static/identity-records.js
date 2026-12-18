@@ -12,7 +12,8 @@ import {
   isPlainObject,
   hasExactKeys,
 } from './canonical.js';
-import { SUITE, randomBytes, isSmallOrder, sign, verify } from './suite.js';
+import { SUITE, randomBytes, sign, verify } from './suite.js';
+import { isSmallOrder, isAgreementPublic } from './suite.js';
 import { sealBase, openBase } from './hpke.js';
 import { deviceIdOf, userIdOf } from './ids.js';
 
@@ -21,7 +22,25 @@ const DESCRIPTOR_MAX_BYTES = 512;
 const GENESIS_MAX_BYTES = 1024;
 const NAME_MAX_BYTES = 64;
 const NAME_MAX_POINTS = 32;
-const DEVICE_KINDS = ['desktop', 'mobile', 'tablet', 'server'];
+const ACCOUNT_KINDS = ['full', 'storage'];
+const BROWSERS = [
+  ['Edge', /\bEdg(?:e|A|iOS)?\//],
+  ['Opera', /\b(?:OPR|OPT)\//],
+  ['Samsung Internet', /\bSamsungBrowser\//],
+  ['Firefox', /\b(?:Firefox|FxiOS)\//],
+  ['Chrome', /\b(?:Chrome|CriOS)\//],
+  ['Safari', /\bVersion\/[\d.]+ .*\bSafari\//],
+];
+const SYSTEMS = [
+  ['Android', /\bAndroid\b/],
+  ['iOS', /\b(?:iPhone|iPad|iPod)\b/],
+  ['ChromeOS', /\bCrOS\b/],
+  ['Windows', /\bWindows\b/],
+  ['macOS', /\bMacintosh\b/],
+  ['Linux', /\bLinux\b/],
+];
+const OLD_KINDS = ['desktop', 'mobile', 'tablet', 'server'];
+const DEVICE_KINDS = [...ACCOUNT_KINDS, ...OLD_KINDS];
 
 const INTERACTIVE_PERMS = [
   'read-direct',
@@ -64,10 +83,15 @@ const checkPublicKey = (text, label) => {
   if (isSmallOrder(unb64u(text))) fail(`${label}/small-order`);
 };
 
+const checkAgreementKey = (text, label) => {
+  if (!isB64u(text, 32)) fail(`${label}/key`);
+  if (!isAgreementPublic(unb64u(text))) fail(`${label}/small-order`);
+};
+
 const checkDescriptorBody = async (body, keys, label) => {
   checkShape(body, keys, label);
   if (!isB64u(body.sign, 32)) fail(`${label}/sign`);
-  checkPublicKey(body.enc, `${label}/enc`);
+  checkAgreementKey(body.enc, `${label}/enc`);
   const isName = isUserText(body.name, NAME_MAX_BYTES, NAME_MAX_POINTS);
   if (!isName) fail(`${label}/name`);
   if (!DEVICE_KINDS.includes(body.kind)) fail(`${label}/kind`);
@@ -125,7 +149,7 @@ const checkRecovery = (recovery) => {
   if (!hasKeys) fail('genesis/recovery');
   checkPublicKey(recovery.sign, 'genesis/recovery-sign');
   const hasEnc = recovery.enc !== null;
-  if (hasEnc) checkPublicKey(recovery.enc, 'genesis/recovery-enc');
+  if (hasEnc) checkAgreementKey(recovery.enc, 'genesis/recovery-enc');
   if (recovery.serial !== 0) fail('genesis/recovery-serial');
 };
 
@@ -230,21 +254,18 @@ const proveEncPossession = async (encKeys) => {
   if (!isSame) fail('descriptor/enc-possession');
 };
 
-export {
-  VERSION,
-  DESCRIPTOR_MAX_BYTES,
-  GENESIS_MAX_BYTES,
-  DEVICE_KINDS,
-  INTERACTIVE_PERMS,
-  toRecord,
-  checkPublicKey,
-  bodyOf,
-  describeDevice,
-  signDescriptor,
-  readDescriptor,
-  createGenesis,
-  readGenesis,
-  challengeEnc,
-  answerEnc,
-  proveEncPossession,
+export { INTERACTIVE_PERMS, toRecord };
+// A neutral name every reader of the account list may see; the person's
+// own label of a device stays in the personal list
+const deviceName = (userAgent = '') => {
+  const foundIn = (list) =>
+    list.find((item) => item[1].test(userAgent))?.[0] ?? '';
+  const browser = foundIn(BROWSERS) || 'Browser';
+  const system = foundIn(SYSTEMS);
+  const name = system === '' ? browser : `${browser} on ${system}`;
+  return Array.from(name).slice(0, NAME_MAX_POINTS).join('');
 };
+
+export { bodyOf, describeDevice, deviceName };
+export { signDescriptor, readDescriptor, createGenesis, readGenesis };
+export { challengeEnc, answerEnc, proveEncPossession };

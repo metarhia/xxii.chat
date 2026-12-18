@@ -1,78 +1,64 @@
-interface FileSource {
-  id: string;
-  kind: string;
-  cost: number;
-  authorized: boolean;
-  has(id: string): boolean | undefined;
-  get(id: string, signal?: AbortSignal): Promise<Uint8Array | null>;
-  refresh(ids: string[], isForced?: boolean): Promise<void>;
-  forget?(id: string): boolean;
-}
+import type { FileEntry } from './file-service.js';
 
-interface BlobRemote {
-  have(scope: string, ids: string[]): Promise<string[]>;
+declare const PEER_WAIT_MS: number;
+
+/** A named file of an entry, or a file by link token. */
+type SourceRoute = Partial<FileEntry> & { token?: string };
+
+interface SourcePeer {
   get(
-    scope: string,
+    route: SourceRoute,
     id: string,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<Uint8Array | null>;
-  put(
-    scope: string,
-    id: string,
-    bytes: Uint8Array,
-    signal?: AbortSignal,
-  ): Promise<unknown>;
-  list?(
-    scope: string,
-    after?: string,
-  ): Promise<{
-    ids: string[];
-    next: string | null;
-  }>;
-  remove?(scope: string, ids: string[]): Promise<unknown>;
+  refuse?(route: SourceRoute, id: string): void;
 }
 
-interface BlobPeer {
-  have(device: string, scope: string, ids: string[]): Promise<string[]>;
-  get(
-    device: string,
-    scope: string,
-    id: string,
-    signal?: AbortSignal,
-  ): Promise<Uint8Array | null>;
+interface SharedRequest<D, T> {
+  key: unknown;
+  data: D;
+  controller: AbortController;
+  count: number;
+  promise: Promise<T>;
 }
 
-declare const MESH_COST: number;
-declare const SERVER_COST: number;
-declare const INVENTORY_BATCH: number;
+/**
+ * Requests under way by key. Each caller joins with its own signal; the
+ * task stops only when the last one leaves, and is forgotten then, so a
+ * later caller starts it again.
+ */
+interface SharedRequests<K, D, T> {
+  get(key: K): SharedRequest<D, T> | null;
+  start(
+    key: K,
+    data: D,
+    task: (signal: AbortSignal, data: D) => Promise<T>,
+  ): SharedRequest<D, T>;
+  join(request: SharedRequest<D, T>, signal?: AbortSignal): Promise<T>;
+}
 
-declare function remoteSource(options: {
-  id: string;
-  kind: string;
-  cost: number;
-  have(ids: string[]): Promise<string[]>;
-  get(id: string, signal?: AbortSignal): Promise<Uint8Array | null>;
-  authorized?: boolean;
-}): FileSource;
-declare function serverSource(options: {
-  remote: BlobRemote;
-  scope: string;
-}): FileSource;
-declare function meshSource(options: {
-  peer: BlobPeer;
-  device: string;
-  scope: string;
-  authorized?: boolean;
-}): FileSource;
+declare function createShared<K, D, T>(): SharedRequests<K, D, T>;
 
-export {
-  FileSource,
-  BlobRemote,
-  BlobPeer,
-  MESH_COST,
-  SERVER_COST,
-  INVENTORY_BATCH,
-  remoteSource,
-  serverSource,
-  meshSource,
-};
+/**
+ * One function that gives a blob checked by its digest. With `wait` 0
+ * (start, seeking, short buffer) the node first, then peers; else peers
+ * for up to `wait`, then the node. Busy, limited or missing on the node
+ * still asks the peers before its error is given. Requests under way are
+ * shared by id: only the bytes, never a refusal of another route, and
+ * the last caller who leaves stops it.
+ */
+declare function createSources(options: {
+  node(
+    route: SourceRoute,
+    id: string,
+    options: { signal: AbortSignal; onWait?(): void },
+  ): Promise<Uint8Array | null>;
+  peers?(route: SourceRoute): SourcePeer[];
+}): (
+  route: SourceRoute,
+  id: string,
+  options?: { signal?: AbortSignal; wait?: number; onWait?(): void },
+) => Promise<Uint8Array>;
+
+export { PEER_WAIT_MS, SourceRoute, SourcePeer, createSources };
+export { SharedRequest, SharedRequests, createShared };

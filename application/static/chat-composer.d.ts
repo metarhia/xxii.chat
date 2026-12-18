@@ -46,6 +46,7 @@ interface ChatComposer extends HTMLElement {
   readonly input: HTMLTextAreaElement;
   readonly mediaHost: HTMLElement;
   readonly readButton: HTMLButtonElement;
+  // A second press cancels pending access or stops and attaches the recording.
   noteButton(kind: 'voice' | 'circle'): HTMLButtonElement;
   set unavailable(value: boolean);
   resize(): void;

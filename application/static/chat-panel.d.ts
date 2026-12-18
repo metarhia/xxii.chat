@@ -21,9 +21,15 @@ interface PanelPin {
 
 interface ChatPanel extends HTMLElement {
   heading: string;
+  /** Who can read the chat, in words, above the members. */
+  mode: string;
+  /** The group's members in place of the people of the chat. */
+  group: boolean;
+  readonly groupView: HTMLElement;
   readonly capturePanel: HTMLElementTagNameMap['xxii-capture-panel'];
   focusClose(): void;
-  paintPins(messages: PanelMessage[]): void;
+  /** With `hasMore`, a button asks for the next page of pins. */
+  paintPins(messages: PanelMessage[], hasMore?: boolean): void;
   paintMembers(members: PanelMember[]): void;
 }
 
@@ -36,6 +42,7 @@ declare global {
     'xxii-panel-close': Event;
     'xxii-panel-member': CustomEvent<string>;
     'xxii-panel-pin': CustomEvent<PanelPin>;
+    'xxii-panel-more-pins': Event;
   }
 }
 

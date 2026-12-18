@@ -2,7 +2,6 @@ import type { PersonalState } from './personal-state.js';
 import type { Item, PersonalOp } from './personal-merge.js';
 
 interface HubBackend {
-  keys: string[];
   items(entity: string): Item[];
   act(id: string, action: any, ops: PersonalOp[]): void;
 }
@@ -28,13 +27,7 @@ interface HubOptions {
 
 interface PersonalHub {
   register(id: string, backend: HubBackend): () => void;
-  bind(
-    unit: HubUnit,
-    win?: {
-      addEventListener(name: string, listener: (event: any) => void): void;
-      removeEventListener(name: string, listener: (event: any) => void): void;
-    } | null,
-  ): Promise<void>;
+  bind(unit: HubUnit): Promise<void>;
   dispose(): void;
   personal: PersonalState;
   read(id: string): any;
@@ -43,6 +36,10 @@ interface PersonalHub {
   enabled(id?: string): boolean;
   subscribe: PersonalState['subscribe'];
   refresh(id: string): Promise<boolean>;
+  more: PersonalState['more'];
+  hasMore: PersonalState['hasMore'];
+  lookup: PersonalState['lookup'];
+  find: PersonalState['find'];
   mode(id?: string): 'replica' | 'local';
   scope(): string;
   device(): string;

@@ -68,8 +68,7 @@ const setup = async (t, extra = {}) => {
         return current;
       },
     },
-    useMembership: (task) =>
-      task({ status: () => ({ mutable: true, state: { admin: 'phone' } }) }),
+    useAccount: (task) => task({ state: () => ({ admin: 'phone' }) }),
   };
   const options = { storage, identity, proxy, report: assert.ifError };
   const upstream = createSelectedUpstream({
@@ -81,7 +80,7 @@ const setup = async (t, extra = {}) => {
   const peer = await peerOf(keys);
   const pin = async (as = OWNER, signing = keys, print = peer) => {
     const describe = async ({ endpoint, nonce }) => {
-      const data = { endpoint, parent: null, nonce, sessionId: 's1' };
+      const data = { endpoint, nonce, sessionId: 's1' };
       const replica = crypto.randomUUID();
       const proof = { ...data, replica };
       const label = 'xxii:node:descriptor:1';
@@ -234,7 +233,7 @@ test('a changed review of the sign-in forgets the matched pin', async (t) => {
   const second = await ctx.gs.generateKeys('sign');
   const print = await peerOf(second);
   const describe = async ({ endpoint, nonce }) => {
-    const data = { endpoint, parent: null, nonce, sessionId: 's1' };
+    const data = { endpoint, nonce, sessionId: 's1' };
     const proof = { ...data, replica: crypto.randomUUID() };
     const label = 'xxii:node:descriptor:1';
     const signature = await ctx.gs.sign(second.privateKey, label, proof);

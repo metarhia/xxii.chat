@@ -1,5 +1,13 @@
 'use strict';
 
+// Vectors of pairing wire v2: the offer has no gen and seq, the hello has
+// no resume, the terms are { kind, admission }, the device pop signs the
+// whole descriptor, and the admission names only the place of the add. The
+// keys, nonces and secrets come from fixed seeds; the genesis seals K(0)
+// with random HPKE keys, so a check replays the genesis kept in the file.
+// Run this file to write pairing.json again after a deliberate change of
+// the pairing format; it makes a new genesis.
+
 const fs = require('node:fs');
 const path = require('node:path');
 const build = require('./pairing-build.js');
@@ -71,15 +79,16 @@ const runOf = async (lib, w, state, method) => {
   };
 };
 
-const vectors = async (lib) => {
+const vectors = async (lib, genesis = null) => {
   const w = await build.world(lib);
-  const { state } = await lib.membership.readStart(w.genesis.text);
+  const text = genesis ?? w.genesis.text;
+  const state = await lib.list.replay([text]);
   const secret = await runOf(lib, w, state, 'qr');
   const sas = await runOf(lib, w, state, 'code');
   return {
     note: 'Test keys only. Ephemeral keys, nonces and secrets are seeded.',
-    userId: w.genesis.userId,
-    genesis: w.genesis.text,
+    userId: state.userId,
+    genesis: text,
     devices: { admin: w.devices.a.record, join: w.devices.b.record },
     secret: { ...secret, terms: undefined },
     sas: { ...sas, terms: undefined },

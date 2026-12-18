@@ -3,6 +3,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
 const { productStorage } = require('./fixtures/storage.js');
 
 const loadLifecycle = () => import('../application/static/owner-lifecycle.js');
@@ -148,6 +150,24 @@ test('an incarnation that never opened is installed again lazily', async () => {
   assert.deepEqual(resumed, []);
   assert.equal(owners[1].opened, 0);
   assert.equal(await created.ready(), services[0]);
+});
+
+test('a retired lifecycle gives its storage back for good', async () => {
+  const lifecycle = await loadLifecycle();
+  const resumed = [];
+  const resume = async (services) => resumed.push(services);
+  const { created, owners, services } = lifecycleOf(lifecycle, { resume });
+  await created.ready();
+  await created.retire();
+  assert.equal(owners[0].signal.aborted, true);
+  assert.equal(services[0].closed, 1);
+  await assert.rejects(created.ready(), { code: 'ECLOSED' });
+  created.start();
+  owners[0].end(stale());
+  await settle();
+  assert.equal(owners.length, 1);
+  assert.equal(owners[0].opened, 1);
+  assert.deepEqual(resumed, []);
 });
 
 test('a successor after a slow teardown gets the executor', async () => {
@@ -313,7 +333,10 @@ test('a composition returns services that close as one', async () => {
   const { composeServices } = await loadLifecycle();
   const steps = [];
   const storage = { close: async () => steps.push('storage') };
-  const proxy = { register: () => () => steps.push('unit') };
+  const proxy = {
+    register: () => () => steps.push('unit'),
+    server: { close: () => steps.push('node') },
+  };
   const services = await composeServices({
     storage,
     proxy,
@@ -328,44 +351,24 @@ test('a composition returns services that close as one', async () => {
   assert.equal(services.lifetime.signal.aborted, false);
   await services.close();
   assert.equal(services.lifetime.signal.aborted, true);
-  assert.deepEqual(steps, ['transfer', 'unit', 'stop']);
+  assert.deepEqual(steps, ['node', 'transfer', 'unit', 'stop']);
 });
 
 test('a closed protected relay stops delivering events', async () => {
   const { createProtectedRelay } =
     await import('../application/static/protected-relay.js');
   const api = new EventEmitter();
+  api.conversations = async () => ({ items: [], total: 0 });
   const server = { active: true, api: {}, on() {}, load: async () => {} };
   server.api.protected = api;
   const relay = createProtectedRelay(() => server);
-  const heads = [];
-  relay.onHead((data) => heads.push(data));
-  assert.equal(await relay.storageEnabled(), true);
-  api.emit('head', 1);
+  const seen = [];
+  relay.onConversation((data) => seen.push(data));
+  assert.deepEqual(await relay.conversations({}), { items: [], total: 0 });
+  api.emit('conversation', 1);
   relay.close();
-  api.emit('head', 2);
-  assert.deepEqual(heads, [1]);
-});
-
-test('a closed hosting service retires its write leases', async () => {
-  const { createHosting } =
-    await import('../application/static/hosted-service.js');
-  const storage = await productStorage();
-  try {
-    const hosting = createHosting({
-      storage,
-      proxy: { register() {}, broadcast: assert.fail },
-      account: async () => null,
-      connection: () => null,
-      onChange: assert.fail,
-    });
-    const { signal } = hosting.lease({ forWrite: true });
-    assert.equal(signal.aborted, false);
-    hosting.close();
-    assert.equal(signal.aborted, true);
-  } finally {
-    await storage.close();
-  }
+  api.emit('conversation', 2);
+  assert.deepEqual(seen, [1]);
 });
 
 const FENCE = 'test/fence';
@@ -624,4 +627,127 @@ test('teardown removes the units that every module registered', async (t) => {
   assert.equal(refused.error.code, 503);
   const control = await call('peertransfer/reply', {});
   assert.equal(control.error.code, 503);
+});
+
+const fakeNode = () => {
+  const node = {
+    relayed: [],
+    closed: 0,
+    active: true,
+    protection: null,
+    setProxy() {},
+    on() {},
+    off() {},
+    once() {},
+    relay(packet, data) {
+      node.relayed.push(data);
+      return false;
+    },
+    pending: () => false,
+    queued: () => false,
+    cancel() {},
+    close() {
+      node.closed++;
+    },
+    open: async () => {},
+  };
+  return node;
+};
+
+const tabPort = (port) => {
+  const packets = [];
+  const waiting = new Map();
+  let sequence = 0;
+  port.onmessage = ({ data }) => {
+    const packet = JSON.parse(data);
+    packets.push(packet);
+    waiting.get(packet.id)?.(packet);
+    waiting.delete(packet.id);
+  };
+  const post = (packet) => port.postMessage(JSON.stringify(packet));
+  const call = (method, args) => {
+    const id = String(++sequence);
+    const { promise, resolve } = Promise.withResolvers();
+    waiting.set(id, resolve);
+    post({ type: 'call', id, method, args });
+    return promise;
+  };
+  return { packets, post, call };
+};
+
+const limitedRouter = async (t) => {
+  const { MetacomRouter } = require('metacom/lib/router.js');
+  const { NODE_UNITS } = await loadLifecycle();
+  const node = fakeNode();
+  const forwards = (unit) => NODE_UNITS.has(unit);
+  const options = { upstream: node, localStreams: true, forwards };
+  const router = new MetacomRouter(options);
+  t.after(() => router.close());
+  const { port1, port2 } = new MessageChannel();
+  t.after(() => port2.close());
+  router.attach(port1, { id: 'tab' });
+  return { node, router, port: port2, tab: tabPort(port2) };
+};
+
+test('the worker forwards only units of the node API', async () => {
+  const { NODE_UNITS } = await loadLifecycle();
+  const api = path.join(__dirname, '../application/api');
+  const units = fs.readdirSync(api);
+  for (const unit of NODE_UNITS) assert.ok(units.includes(unit), unit);
+  assert.equal(NODE_UNITS.has('personal'), false);
+  assert.equal(NODE_UNITS.has('hosting'), false);
+});
+
+test('worker calls stay local at start, in use and after close', async (t) => {
+  const { composeServices } = await loadLifecycle();
+  const { node, router, tab } = await limitedRouter(t);
+  const secret = { chat: 'group:closed:a', body: { content: 'secret' } };
+  const starting = await tab.call('chat/send', secret);
+  assert.equal(starting.error.code, 503);
+  const sent = [];
+  const services = await composeServices({
+    storage: {},
+    proxy: router,
+    report: assert.fail,
+    transfer: () => null,
+    compose: async ({ host }) => {
+      host.register('chat', { send: async (args) => sent.push(args) });
+      return {};
+    },
+  });
+  assert.equal((await tab.call('chat/send', secret)).result, 1);
+  assert.equal((await tab.call('chat/other', secret)).error.code, 503);
+  assert.equal((await tab.call('personal/put', secret)).error.code, 503);
+  await tab.call('presence/list', {});
+  assert.equal(node.relayed.length, 1);
+  assert.match(node.relayed[0], /presence\/list/);
+  await services.close();
+  assert.equal(node.closed, 1);
+  const locked = await tab.call('chat/send', secret);
+  assert.equal(locked.error.code, 503);
+  const draft = await tab.call('personal/mutate', secret);
+  assert.equal(draft.error.code, 503);
+  assert.equal(node.relayed.length, 1);
+  assert.deepEqual(sent, [secret]);
+});
+
+test('an upload for the worker never goes to the node', async (t) => {
+  const { chunkEncode } = require('metacom/lib/chunks-node.js');
+  const { node, port, tab } = await limitedRouter(t);
+  const stream = 'upload-1';
+  tab.post({ type: 'stream', id: stream, name: 'photo.jpg', size: 3 });
+  const reply = await tab.call('protectedfiles/hold', { stream, size: 3 });
+  assert.equal(reply.error.code, 503);
+  port.postMessage(chunkEncode(stream, new Uint8Array([1, 2, 3])));
+  tab.post({ type: 'stream', id: stream, status: 'end' });
+  await settle(10);
+  assert.deepEqual(node.relayed, []);
+  const ended = tab.packets.find((packet) => packet.id === stream);
+  assert.equal(ended.status, 'terminate');
+  const unnamed = 'upload-2';
+  tab.post({ type: 'stream', id: unnamed, name: 'draft.txt', size: 3 });
+  port.postMessage(chunkEncode(unnamed, new Uint8Array([4, 5, 6])));
+  await tab.call('presence/list', {});
+  assert.equal(node.relayed.length, 1);
+  assert.match(node.relayed[0], /presence\/list/);
 });

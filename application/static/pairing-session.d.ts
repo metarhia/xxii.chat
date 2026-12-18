@@ -1,30 +1,19 @@
 import type { KeyPair } from './suite.js';
 import type { DeviceRecord } from './identity-records.js';
-import type { MembershipState } from './membership.js';
+import type { AccountState, AccountDevice } from './account-list.js';
 import type { PairingStatus, PairingMode } from './pairing.js';
 import type { Invitation, CodeTarget } from './pairing-invitation.js';
 import type { PairingKeys, Terms } from './pairing-keys.js';
 
-interface Completion {
-  v: number;
-  id: string;
-  user: string;
-  deviceId: string;
-  admission: string;
+/** Where the `add` of the new device stands in the list on the node. */
+interface Placed {
+  eventId: string;
   head: string;
-  gen: number;
   seq: number;
-  genesis: Record<string, unknown>;
-  events: Record<string, unknown>[];
 }
 
-interface Admitted {
-  state: MembershipState;
-  userId: string;
-  eventId: string;
-  admission: string;
-  genesis: string;
-  events: string[];
+interface Admitted extends Placed {
+  deviceId?: string;
 }
 
 interface PairingSession {
@@ -39,13 +28,10 @@ interface PairingSession {
   exp: number;
   user: string;
   head: string;
-  gen: number;
-  seq: number;
   keys: PairingKeys | null;
   rev: number;
   terms: Terms | null;
   admitted: Admitted | null;
-  completion: Completion | null;
   [name: string]: unknown;
 }
 
@@ -98,8 +84,7 @@ interface Review {
 declare function createAdminSession(
   options: DeviceOptions & {
     invite: Invitation;
-    state?: MembershipState;
-    completion?: Completion | null;
+    state: AccountState;
   },
 ): Promise<PairingSession>;
 declare function createJoinSession(
@@ -107,7 +92,6 @@ declare function createJoinSession(
     target: Invitation | CodeTarget;
     id?: string;
     policy?: 'merge' | 'replace';
-    resume?: { user: string } | null;
     ttl?: number;
   },
 ): Promise<{ session: PairingSession; out: string[] }>;
@@ -118,7 +102,7 @@ declare function receive(
 ): Promise<Step>;
 declare function setTerms(
   session: PairingSession,
-  choice: { perms?: string[]; history?: 'full' | 'none' },
+  choice: { kind?: 'full' | 'storage' },
   now?: number,
 ): Promise<Step>;
 declare function approve(
@@ -129,36 +113,36 @@ declare function approve(
 declare function admit(
   session: PairingSession,
   options: {
-    current: () => Promise<{
-      state: MembershipState;
-      genesis: string | Record<string, unknown>;
-      events: Array<string | Record<string, unknown>>;
-    }>;
-    ask: (text: string) => Promise<string>;
-    time?: number;
+    /** Appends the `add` event; resolves with its place on the node. */
+    add: (args: { device: AccountDevice; pop: string }) => Promise<Placed>;
     now?: number;
   },
-): Promise<
-  Step & {
-    admission?: {
-      text: string;
-      state: MembershipState;
-      eventId: string;
-      record: Record<string, unknown>;
-    };
-    completion?: Completion;
-  }
->;
+): Promise<Step & { admitted?: Admitted & { deviceId: string } }>;
 declare function cancel(session: PairingSession, reason?: string): Step;
 declare function expire(session: PairingSession, now?: number): PairingSession;
+/** A joining device moves to `admitted` when it found itself on the node. */
 declare function advance(
   session: PairingSession,
-  status: 'synchronizing' | 'ready',
+  status: 'admitted' | 'synchronizing' | 'ready',
 ): PairingSession;
 declare function review(session: PairingSession): Review;
+/**
+ * Checks the list a joining device read from the node: the account,
+ * its own descriptor with the agreed kind, the issuer of its `add`
+ * and, when known, the place the managing device sent.
+ */
+declare function checkAdmission(options: {
+  texts: string[];
+  periods: number[];
+  user: string;
+  descriptor: DeviceRecord;
+  kind: 'full' | 'storage';
+  admin: string;
+  result?: Partial<Placed>;
+}): Promise<{ state: AccountState; eventId: string }>;
 
 export {
-  Completion,
+  Placed,
   Admitted,
   PairingSession,
   Step,
@@ -174,4 +158,5 @@ export {
   expire,
   advance,
   review,
+  checkAdmission,
 };

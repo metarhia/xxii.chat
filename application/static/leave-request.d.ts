@@ -1,7 +1,4 @@
-import type { MembershipStore } from './membership-store.js';
-
-declare const VERSION: number;
-declare const PURPOSE: string;
+import type { AccountState } from './account-list.js';
 
 declare function createLeave(options: {
   userId: string;
@@ -12,7 +9,7 @@ declare function createLeave(options: {
 }): Promise<string>;
 declare function readLeave(options: {
   text: string;
-  store: MembershipStore;
+  state: AccountState;
 }): Promise<{ deviceId: string; userId: string; time: number }>;
 
-export { VERSION, PURPOSE, createLeave, readLeave };
+export { createLeave, readLeave };

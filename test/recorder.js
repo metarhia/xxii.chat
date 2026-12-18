@@ -142,8 +142,8 @@ const createSetup = async (supported, extra = {}) => {
 const info = {
   id: 'r-1',
   title: 'title',
-  chat: 'general',
-  chatName: '!general',
+  chat: 'chat:open:RoomOneRoomOneRoomOneA',
+  chatName: '!Room',
   call: 'call-1',
   started: 1000,
   options: {},

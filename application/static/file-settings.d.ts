@@ -2,25 +2,19 @@ type StorageMode = 'on-demand' | 'selected' | 'full';
 type InteractiveProfile = 'full' | 'lightweight' | 'local';
 type FileKind = 'file' | 'image' | 'video' | 'audio' | 'recording';
 
+/**
+ * `mode`: which files of newly loaded entries this device fetches by
+ * itself. `limits.total`: bytes of the cache, 0 for a quarter of the
+ * storage quota.
+ */
 interface FileSettings {
   v: number;
   profile: InteractiveProfile;
   mode: StorageMode;
-  selected: { kinds: FileKind[]; fileIds: string[] };
-  limits: { total: number; kinds: Record<FileKind, number> };
-  transfers: { window: number; perSource: number; uploads: number };
+  selected: { kinds: FileKind[] };
+  limits: { total: number };
+  transfers: { window: number };
   publish: { recordings: boolean; media: boolean };
-  retention: { minRetention: number; maxOffline: number; grace: number };
-}
-
-interface FileItem {
-  fileId: string;
-  manifestId: string;
-  kind: string;
-  length: number;
-  at: number;
-  state: string;
-  complete: boolean;
 }
 
 type SettingsPatch = {
@@ -29,40 +23,26 @@ type SettingsPatch = {
     : FileSettings[K];
 };
 
-declare const VERSION: number;
-declare const PROFILES: InteractiveProfile[];
-declare const MODES: StorageMode[];
-declare const KINDS: FileKind[];
-declare const MAX_SELECTED: number;
 declare const DEFAULTS: FileSettings;
 
 declare function normalizeSettings(
   patch?: SettingsPatch | Record<string, unknown>,
   base?: FileSettings,
 ): FileSettings;
+declare function kindOf(mime: string): FileKind;
 declare function isWanted(
-  item: { fileId: string; kind: string },
+  file: { mime: string },
   settings: FileSettings,
 ): boolean;
-declare function planWanted(
-  items: FileItem[],
-  settings: FileSettings,
-): string[];
 
 export {
   StorageMode,
   InteractiveProfile,
   FileKind,
   FileSettings,
-  FileItem,
   SettingsPatch,
-  VERSION,
-  PROFILES,
-  MODES,
-  KINDS,
-  MAX_SELECTED,
   DEFAULTS,
   normalizeSettings,
+  kindOf,
   isWanted,
-  planWanted,
 };

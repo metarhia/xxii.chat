@@ -1,5 +1,5 @@
 import type { Storage } from 'globalstorage';
-import type { MembershipSource } from './membership-storage.js';
+import type { AccountSource } from './account-storage.js';
 
 interface RuntimeKeys {
   deviceId: string;
@@ -13,7 +13,7 @@ interface IdentityEnv {
   storage: Storage;
   locks: Pick<LockManager, 'request'>;
   persist?: () => Promise<boolean>;
-  membership?: MembershipSource;
+  account?: AccountSource;
 }
 
 type GenesisMaker = (keys: RuntimeKeys) => Promise<string>;
@@ -39,7 +39,6 @@ interface Enrollment {
   at: number;
 }
 
-declare function deny(code: string, reason: string, cause?: unknown): never;
 declare function openIdentity(
   env: IdentityEnv,
   make: GenesisMaker,
@@ -59,7 +58,6 @@ export {
   Enrollment,
   OpenedIdentity,
   GenesisMaker,
-  deny,
   openIdentity,
   resetIdentity,
   saveEnrollment,

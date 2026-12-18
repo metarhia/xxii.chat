@@ -1,77 +1,35 @@
-import type { BlobStore } from './protected-file-manifests.js';
-import type { FileRef } from './file-operation.js';
 import type { FileManifest } from './file-manifest.js';
-import type { FileEntry } from './file-retention.js';
-import type { KeyLookup } from './file-manifest.js';
 
 interface OpenedManifest {
   manifest: FileManifest;
-  id: string;
+  /** The key of this one file; `null` for an open file. */
+  fileKey: Uint8Array | null;
+  /** Length of the stored text, counted against the bound of 8 MiB. */
+  bytes: number;
 }
 
-interface FileView {
-  fileId: string;
-  rev: number;
-  manifestId: string;
-  state: string;
-  name: string;
-  mime: string;
-  kind: string;
-  width?: number;
-  height?: number;
-  duration?: number;
-  length: number;
-  at: number;
-  chunks: number;
-  present: number;
-  complete: boolean;
-}
-
+/**
+ * Opened manifests by digest, the least used dropped past 8 MiB of their
+ * text, and one index from chunk digest to file, bounded in number. It
+ * keeps no rights: the caller checks the chat and entry first.
+ */
 interface FileCatalog {
-  refs(): Promise<FileRef[]>;
-  open(ref: FileRef): Promise<OpenedManifest | null>;
-  load(): Promise<{
-    items: OpenedManifest[];
-    pending: FileRef[];
-    entries: FileEntry[];
-  }>;
-  files(): Promise<{
-    files: FileView[];
-    pending: FileRef[];
-    entries: FileEntry[];
-    items: OpenedManifest[];
-  }>;
-  presence(manifest: FileManifest): {
-    chunks: number;
-    present: number;
-    bytes: number;
-  };
-  viewOf(manifest: FileManifest, manifestId: string): FileView;
+  /**
+   * A manifest opened before, only with the key it was opened with:
+   * another key, or none for a sealed one, fails `file/no-key`.
+   */
+  get(blob: string, fileKey?: Uint8Array | null): OpenedManifest | null;
+  /** `file/no-key` when the key does not open a sealed manifest. */
+  open(
+    blob: string,
+    text: string,
+    fileKey?: Uint8Array | null,
+  ): Promise<OpenedManifest>;
+  /** The file and index of a chunk of a manifest opened before. */
+  chunk(id: string): { blob: string; index: number } | null;
+  forget(blob: string): void;
 }
 
-declare const PAGE: number;
-declare const MAX_REFS: number;
+declare function createCatalog(): FileCatalog;
 
-declare function chunkEntries(manifest: FileManifest): string[];
-declare function createCatalog(options: {
-  scope: string;
-  query(args: { entity: string; limit: number; after?: string }): Promise<{
-    items: Array<{ id: string; value: unknown }>;
-    next?: string | null;
-  }>;
-  blobs: BlobStore;
-  keyring: KeyLookup;
-  hasBody(id: string): boolean;
-  onManifest?(id: string, manifest: FileManifest): void;
-  skip?(): Set<string>;
-}): FileCatalog;
-
-export {
-  OpenedManifest,
-  FileView,
-  FileCatalog,
-  PAGE,
-  MAX_REFS,
-  chunkEntries,
-  createCatalog,
-};
+export { OpenedManifest, FileCatalog, createCatalog };

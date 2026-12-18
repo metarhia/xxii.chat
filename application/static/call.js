@@ -3,6 +3,8 @@ import { RtcConnection, emitError } from './metacom.js';
 import { CODECS, LinkMediaPolicy, validateHint } from './media.js';
 import { RELAY_SLOTS } from './relay-logic.js';
 import { PeerRelay } from './call-relay.js';
+import { canConnect, hasTurn } from './mesh-rules.js';
+import { scopeOf } from './chat-window.js';
 
 const CALL_SLOTS = [
   { slot: 'mic', kind: 'audio' },
@@ -325,7 +327,7 @@ class CallSession extends Emitter {
     this.call = call;
     this.chat = chat ?? '';
     this.phase = 'idle';
-    this.router = new SignalRouter();
+    this.router = api.router ?? new SignalRouter();
     this.#ice = ice;
     this.#schedule = schedule ?? defaultSchedule;
     const create = () => new RtcConnection();
@@ -423,9 +425,7 @@ class CallSession extends Emitter {
     const pc = this.#links.get(endpoint)?.peerConnection;
     if (!pc) return '';
     const { iceServers, iceTransportPolicy } = pc.getConfiguration();
-    const turn = iceServers.some(({ urls }) =>
-      [urls].flat().some((url) => /^turns?:/i.test(url)),
-    );
+    const turn = hasTurn(iceServers);
     const policy = iceTransportPolicy === 'relay' ? ' · relay only' : '';
     const relay = turn ? 'TURN configured' : 'No TURN server';
     return `ICE ${pc.iceConnectionState}\n${relay}${policy}`;
@@ -608,7 +608,7 @@ class CallSession extends Emitter {
       nick,
       token,
       resume,
-      chat,
+      chat: scopeOf(chat),
       host,
       started,
       handoff,
@@ -739,6 +739,7 @@ class CallSession extends Emitter {
   }
 
   #open(remote, role, configuration) {
+    if (!canConnect(configuration)) return;
     const endpoint = remote.endpoint;
     if (this.#blocked.has(endpoint)) {
       this.#linkFailed(endpoint, role, true);

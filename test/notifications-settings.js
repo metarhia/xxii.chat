@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
-const { selectHostedChannel } = require('./fixtures/hosted-channel.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
 
 const {
   ORIGIN,
@@ -17,8 +17,6 @@ const {
   JOIN,
   JOINED,
 } = harness;
-
-const GENERAL = JSON.stringify('general');
 
 const SPY = `if (window.__spy) return true;
   const Real = window.AudioContext;
@@ -55,32 +53,18 @@ const setPermission = (browser, browserContextId, setting) =>
     setting,
   });
 
-const createPeer = async (t, browser, options = {}) => {
-  const browserContextId = await harness.newContext(t, browser);
-  const tabs = [];
-  const open = async (url = `${ORIGIN}/`) => {
-    const { sessionId } = await harness.openTab(browser, browserContextId);
-    if (options.nick) {
-      const source = harness.nickScript(options.nick);
-      await browser.request(
-        'Page.addScriptToEvaluateOnNewDocument',
-        { source },
-        sessionId,
-      );
-    }
-    await browser.request('Page.bringToFront', {}, sessionId);
-    if (options.phone) {
-      const metrics = { width: 390, height: 844, mobile: true };
-      await browser.request(
-        'Emulation.setDeviceMetricsOverride',
-        { deviceScaleFactor: 1, ...metrics },
-        sessionId,
-      );
-    }
-    await browser.request('Page.navigate', { url }, sessionId);
-    await harness.wait(browser, sessionId, READY, 30000);
-    tabs.push(sessionId);
-    return sessionId;
+const createPeer = async (t, browser, nick = '') => {
+  const { sessionId, browserContextId } = await harness.openAs(
+    t,
+    browser,
+    nick,
+  );
+  const open = async () => {
+    const tab = await harness.openTab(browser, browserContextId);
+    await harness.loadAs(browser, tab.sessionId, nick);
+    await harness.acceptPerson(browser, tab.sessionId);
+    await harness.openChat(browser, tab.sessionId, await harness.general());
+    return tab.sessionId;
   };
   const away = async () => {
     const params = { url: 'about:blank', browserContextId };
@@ -89,7 +73,7 @@ const createPeer = async (t, browser, options = {}) => {
     const target = await browser.request('Target.attachToTarget', attach);
     return target.sessionId;
   };
-  return { browserContextId, open, away, tabs };
+  return { browserContextId, session: sessionId, open, away };
 };
 
 const settingsOf = (browser, session) =>
@@ -111,7 +95,7 @@ test('notification settings', { timeout: 240000 }, async (t) => {
   const browser = await launch(t, CALL_FLAGS);
   const peer = await createPeer(t, browser);
   const id = peer.browserContextId;
-  const session = await peer.open();
+  const { session } = peer;
   const run = (body) => harness.run(browser, session, body);
   const wait = (body, ms) => harness.wait(browser, session, body, ms);
   const toggle = (name) => run(`${switchOf(name)}.click(); return true;`);
@@ -318,6 +302,7 @@ test('notification settings', { timeout: 240000 }, async (t) => {
     };
     await wait(`
       const { items } = await app.api.personal.query({
+        entity: 'app-settings',
         target: 'app-settings:main',
       });
       const saved = items[0]?.value;
@@ -388,7 +373,7 @@ test('notification settings', { timeout: 240000 }, async (t) => {
   });
 
   await t.test('an incoming call rings at the saved volume', async () => {
-    const ring = `app.ring.show({ call: 'c1', chat: 'x', nick: 'kim',
+    const ring = `app.ring.show({ call: 'c1', chat: app.chat, nick: 'kim',
       tab: 't' }); return true;`;
     const stop = `app.ring.stop(); return true;`;
     const settle = () => delay(400);
@@ -435,9 +420,9 @@ test(
     const browser = await launch(t, CALL_FLAGS);
     const peer = await createPeer(t, browser);
     await setPermission(browser, peer.browserContextId, 'granted');
-    const session = await peer.open();
+    const { session } = peer;
     const run = (body) => harness.run(browser, session, body);
-    const ring = `app.ring.show({ call: 'c1', chat: 'x', nick: 'kim',
+    const ring = `app.ring.show({ call: 'c1', chat: app.chat, nick: 'kim',
     tab: 'tab' }); return true;`;
     const notes = () =>
       run(`const registration = await navigator.serviceWorker.ready;
@@ -476,11 +461,12 @@ test(
   async (t) => {
     await startCallServer(t);
     const browser = await launch(t, CALL_FLAGS);
-    const ann = await createPeer(t, browser, { nick: 'ann' });
-    const bob = await createPeer(t, browser, { nick: 'bob' });
+    const general = await harness.general();
+    const ann = await createPeer(t, browser, 'ann');
+    const bob = await createPeer(t, browser, 'bob');
     await setPermission(browser, ann.browserContextId, 'granted');
-    const bobTab = await bob.open();
-    const annTab = await ann.open();
+    const bobTab = bob.session;
+    const annTab = ann.session;
     const annBack = await ann.open();
     const runIn = (session, body) => harness.run(browser, session, body);
     const waitIn = (session, body, ms = 15000) =>
@@ -489,19 +475,10 @@ test(
     const bobPeer = await runIn(bobTab, 'return app.userId;');
     assert.notEqual(annPeer, bobPeer);
     const pair = await harness.establishDirect(browser, bobTab, annTab);
-    for (const [session, peer] of [
-      [annTab, bobPeer],
-      [annBack, bobPeer],
-      [bobTab, annPeer],
-    ]) {
+    for (const session of [annTab, annBack, bobTab]) {
       await waitIn(
         session,
         `return app.directList.get('${pair}')?.state === 'open';`,
-      );
-      await runIn(
-        session,
-        `await app.openDirect(${JSON.stringify(peer)});
-      return true;`,
       );
     }
     await runIn(
@@ -544,15 +521,13 @@ test(
         `chatComposer.input.value = ${value};
         await app.sendMessage(); return true;`,
       );
-      const find = `const replica = app.replicaOf(app.chat);
-        return [...replica.keys('message')]
-          .find((id) => replica.get(id)?.content === ${value});`;
+      const find = chatScript(`return chatFind(${value});`);
       await waitIn(bobTab, find);
       return runIn(bobTab, find);
     };
-    const arrived = (text) => `return [...app.directs.values()].some((direct) =>
-    direct.replica.keys('message').some((id) =>
-    direct.replica.get(id).content === ${JSON.stringify(text)}));`;
+    const arrived = (text) =>
+      chatScript(`return chatEntries('message', '${pair}')
+        .some((record) => record.content === ${JSON.stringify(text)});`);
     const waitNote = (session, title, count = 1) =>
       waitIn(
         session,
@@ -583,7 +558,7 @@ test(
         assert.equal(notes[0].body, 'hello from bob');
         assert.equal(notes[0].tag, `message:${id}`);
         assert.equal(notes[0].data.message, id);
-        assert.match(notes[0].data.chat, /_/);
+        assert.equal(notes[0].data.chat, pair);
         directRoute = notes[0].data;
       },
     );
@@ -654,26 +629,22 @@ test(
     );
 
     await t.test('a reply to my message in a group notifies', async () => {
-      const general = { entity: 'chat', id: 'general', name: 'general' };
-      await Promise.all(
-        [annTab, bobTab].map((tab) =>
-          selectHostedChannel(browser, tab, general),
-        ),
-      );
       await front(browser, annTab);
-      const question = await runIn(
+      await harness.openChat(browser, annTab, general);
+      await runIn(
         annTab,
-        `app.selectChat(${GENERAL});
-      chatComposer.input.value = 'question for bob';
+        `chatComposer.input.value = 'question for bob';
       await app.sendMessage();
-      return app.replica.keys('message').find((id) =>
-        app.replica.get(id).content === 'question for bob');`,
+      return true;`,
       );
+      const findQuestion = chatScript(`return chatFind('question for bob');`);
+      await waitIn(annTab, findQuestion);
+      const question = await runIn(annTab, findQuestion);
       assert.ok(question);
-      await runIn(bobTab, `app.selectChat(${GENERAL}); return true;`);
+      await harness.openChat(browser, bobTab, general);
       await waitIn(
         bobTab,
-        `return app.replica.get(${JSON.stringify(question)})?.author ===
+        `return app.recordOf(${JSON.stringify(question)})?.author ===
         ${JSON.stringify(annPeer)};`,
       );
       await hide();
@@ -685,10 +656,10 @@ test(
       );
       const answer = await runIn(
         bobTab,
-        `return app.writeMessage(${GENERAL}, 'answer for ann',
-        ${JSON.stringify(question)}, []);`,
+        chatScript(`const replyTo = ${JSON.stringify(question)};
+        return chatSend(app.chat, 'answer for ann', { replyTo });`),
       );
-      await waitNote(annTab, '@bob replied in !general');
+      await waitNote(annTab, '@bob replied in !Chat');
       await delay(1500);
       const notes = (await notesIn(annTab)).filter(
         ({ tag }) => !previous.has(tag),
@@ -711,7 +682,7 @@ test(
         return targets.get('@ann') === ${JSON.stringify(annPeer)};`,
       );
       const id = await send(text);
-      const title = '@bob mentioned you in !general';
+      const title = '@bob mentioned you in !Chat';
       await waitNote(annTab, title);
       const notice = (await notesIn(annTab)).find(
         (note) => note.title === title,
@@ -724,7 +695,7 @@ test(
       'opening a notification route reveals the message',
       async () => {
         await front(browser, annTab);
-        await runIn(annTab, `app.selectChat(${GENERAL}); return true;`);
+        await harness.openChat(browser, annTab, general);
         assert.ok(directRoute);
         await runIn(
           annTab,
@@ -736,7 +707,7 @@ test(
         await waitIn(
           annTab,
           `return app.chat === ${JSON.stringify(directRoute.chat)} &&
-          app.linked === '';`,
+          app.room.linked === '';`,
         );
       },
     );
@@ -765,7 +736,7 @@ test(
     };
     const enter = async (nick, token) => {
       const peer = await createPeer(t, browser);
-      const session = await peer.open();
+      const { session } = peer;
       const run = (body) => harness.run(browser, session, body);
       await run(`const input = document.querySelector('#username-input');
       input.value = ${JSON.stringify(nick)};
@@ -773,8 +744,7 @@ test(
       return true;`);
       const options = token ? `, { token: ${JSON.stringify(token)} }` : '';
       const started = await run(
-        `app.selectChat(${GENERAL});
-      await app.startCall(${GENERAL}${options});
+        `await app.startCall(app.chat${options});
       return app.callToken;`,
       );
       await front(browser, session);

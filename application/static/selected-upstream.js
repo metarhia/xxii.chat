@@ -1,7 +1,6 @@
 import { Metacom } from './metacom.js';
-import { originOf } from './known-signaling.js';
 import { createUpstreamAuth } from './upstream-auth.js';
-import { checkNodeKey, verifyNodeIdentity } from './node-trust.js';
+import { checkNodeKey, originOf, verifyNodeIdentity } from './node-trust.js';
 import { findProductRecord, productData, productId } from './storage-schema.js';
 import { sameStale } from './stale-notice.js';
 
@@ -20,9 +19,10 @@ const sameOwner = (left, right) =>
 const createSelectedUpstream = (options) => {
   const { storage, proxy, identity, install, report, onDesired } = options;
   const { onAuthenticated, open = null, release = null } = options;
+  const { onClosed = null } = options;
   const matched = new Map();
   const judged = new Set();
-  let state = { endpoint: ROOT, parent: null, status: 'local' };
+  let state = { endpoint: ROOT, status: 'local' };
   let pending = null;
   let review = null;
   let stale = null;
@@ -130,6 +130,7 @@ const createSelectedUpstream = (options) => {
       origin: endpoint,
       report,
       verifyNode: verifyCandidate,
+      onClosed,
     });
     const firstLogin = Promise.withResolvers();
     const client = Metacom.create(endpoint.replace(/^http/, 'ws'), {
@@ -159,8 +160,7 @@ const createSelectedUpstream = (options) => {
       if (session.state !== 'authenticated' || !sameOwner(session, owner)) {
         throw new Error('The node declined this account');
       }
-      const { parent } = session.node;
-      return { client, auth, endpoint, parent };
+      return { client, auth, endpoint };
     } catch (error) {
       candidates.delete(client);
       client.close();
@@ -180,10 +180,7 @@ const createSelectedUpstream = (options) => {
         const existing = await selected(owner);
         const { id: target, scope } = selectionOf(owner);
         const id = productId(ENTITY, scope, target);
-        const data = productData(ENTITY, target, {
-          endpoint,
-          parent: candidate.parent,
-        });
+        const data = productData(ENTITY, target, { endpoint });
         const options = {
           entity: ENTITY,
           scope,
@@ -201,7 +198,7 @@ const createSelectedUpstream = (options) => {
       await install(candidate);
       activated = true;
       review = null;
-      return notify({ endpoint, parent: candidate.parent, status: 'ready' });
+      return notify({ endpoint, status: 'ready' });
     } catch (error) {
       if (proxy.server !== candidate.client) candidate.client.close();
       notify(current);
@@ -241,13 +238,12 @@ const createSelectedUpstream = (options) => {
       const record = await selected(owner);
       const endpoint = record ? originOf(record.data.endpoint) : ROOT;
       if (endpoint === ROOT && state.endpoint === ROOT) return state;
-      const parent = record?.data?.parent ?? null;
-      notify({ endpoint, parent, status: 'connecting' });
+      notify({ endpoint, status: 'connecting' });
       try {
         return await activate(endpoint, owner, false);
       } catch (error) {
         report(error);
-        return notify({ endpoint, parent, status: 'offline' });
+        return notify({ endpoint, status: 'offline' });
       }
     });
 

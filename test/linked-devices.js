@@ -20,7 +20,6 @@ const part = (name) => `${PAGE}.querySelector('[data-part="${name}"]')`;
 const act = (name) => `${PAGE}.querySelector('[data-act="${name}"]')`;
 const pairAction = (mode) =>
   `${PAGE}.querySelector('[data-act="pair"][data-mode="${mode}"]')`;
-const selectOf = (id) => `${PAGE}.querySelector('select[data-device="${id}"]')`;
 const SHOWN = `return Boolean(${PAGE}?.getClientRects().length);`;
 
 const link = async (a, b, before) => {
@@ -198,35 +197,16 @@ test(
       `);
     });
 
-    await t.test(
-      'the admin changes the second preset after confirming',
-      async () => {
-        await admin.run(`
-        const select = ${selectOf(second.deviceId)};
-        select.value = 'storage'; return true;`);
-        await admin.run(`await app.devicesController.refresh(); return true;`);
-        assert.equal(
-          await admin.run(`return ${selectOf(second.deviceId)}.value;`),
-          'storage',
-        );
-        await admin.run(
-          `${actOf(second.deviceId, 'permissions')}.click(); return true;`,
-        );
-        await admin.wait(`return Boolean(document.querySelector(
-        'xxii-confirm .confirm-body'));`);
-        const body = await admin.run(`return document.querySelector(
-        'xxii-confirm .confirm-body').textContent;`);
-        assert.match(body, /cannot be recalled/);
-        await confirm(admin);
-        await admin.wait(`return (await app.identity.membership())
-        .devices.find((d) => d.deviceId === '${second.deviceId}')
-        .preset === 'storage';`);
-        await admin.run('await app.devicesController.refresh();');
-        await admin.wait(
-          `return ${rowOf(second.deviceId)}.textContent.includes('Storage');`,
-        );
-      },
-    );
+    await t.test('the second device reads everything', async () => {
+      await admin.wait(
+        `return ${rowOf(second.deviceId)}?.textContent
+        .includes('Reads everything');`,
+      );
+      const selects = await admin.run(
+        `return ${PAGE}.querySelectorAll('select[data-device]').length;`,
+      );
+      assert.equal(selects, 0);
+    });
 
     await t.test('narrow screens do not overflow horizontally', async () => {
       await browser.request(
@@ -299,7 +279,7 @@ test(
         const layout = await admin.run(`
           const field = ${PAGE}.querySelector('[data-p="verify"]');
           const controls = ${PAGE}.querySelector('.devices-restore-controls');
-          const [choose, , secret, review] = controls.children;
+          const [secret, account, choose, , review] = controls.children;
           const onLine = (a, b) => {
             const center = (node) => {
               const { top, height } = node.getBoundingClientRect();
@@ -311,7 +291,7 @@ test(
           const className = (node) => node.classList.contains('link-btn');
           return {
             checkInline: onLine(field, check),
-            restoreInline: onLine(choose, secret) && onLine(choose, review),
+            restoreInline: onLine(secret, account) && onLine(choose, review),
             uniformButtons: [choose, review, check].every(className),
           };
         `);
@@ -336,16 +316,17 @@ test(
     );
 
     await t.test(
-      'revoking needs confirmation and cuts the device off',
+      'removing warns that the device never comes back',
       async () => {
         await admin.run(
-          `${actOf(second.deviceId, 'revoke')}.click(); return true;`,
+          `${actOf(second.deviceId, 'remove')}.click(); return true;`,
         );
         await admin.wait(`return Boolean(document.querySelector(
         'xxii-confirm .confirm-body'));`);
         const body = await admin.run(`return document.querySelector(
         'xxii-confirm .confirm-body').textContent;`);
-        assert.match(body, /nothing is wiped remotely/);
+        assert.match(body, /can not come back/);
+        assert.match(body, /nothing is wiped/);
         assert.equal(
           await admin.run(
             `return (await app.identity.membership()).devices.length;`,

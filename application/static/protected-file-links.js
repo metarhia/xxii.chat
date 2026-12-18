@@ -1,7 +1,7 @@
 import { coded } from './canonical.js';
 import { MAX_CHUNK, TAG_BYTES, blobIdOf } from './file-manifest.js';
-import { isBlobId } from './file-operation.js';
-import { isDeviceId } from './ids.js';
+import { isChat } from './chat-entry.js';
+import { isDeviceId, isHex64, isRandomId, isUserId } from './ids.js';
 import { isScope } from './scopes.js';
 import {
   binaryNamespace,
@@ -22,16 +22,26 @@ const MAX_BLOB = MAX_CHUNK + TAG_BYTES;
 const validIds = (ids) =>
   Array.isArray(ids) &&
   ids.length <= MAX_IDS &&
-  ids.every(isBlobId) &&
+  ids.every(isHex64) &&
   new Set(ids).size === ids.length;
 
 const validSize = (size) =>
   Number.isSafeInteger(size) && size > 0 && size <= MAX_BLOB;
 
+const isFileScope = (scope) => isScope(scope) || isChat(scope);
+
+const isLinked = (item) => isDeviceId(item?.deviceId) && isUserId(item.userId);
+
+const isEntry = (entry) =>
+  isFileScope(entry?.scope) &&
+  isRandomId(entry.operation) &&
+  isHex64(entry.blob);
+
+const entryOf = ({ scope, operation, blob }) => ({ scope, operation, blob });
+
 const createFileLinks = ({
   proxy,
   authorize,
-  referenced,
   blobs,
   storage,
   transfer,
@@ -40,7 +50,7 @@ const createFileLinks = ({
   const pending = new Map();
   const outgoing = new Set();
   const watched = new WeakSet();
-  let reachable = new Set();
+  let reachable = new Map();
   let leader = null;
   const acquire = leasedBinarySources(storage.binary, report);
   let inventories = 0;
@@ -48,10 +58,12 @@ const createFileLinks = ({
   const reachableFrom = (client, device) =>
     client !== null && leader === client && reachable.has(device);
 
-  const allowed = async (client, device, scope) => {
+  const allowed = async (client, device, entry) => {
     if (!reachableFrom(client, device)) return false;
-    const verified = await authorize(device, scope);
-    return verified === true && reachableFrom(client, device);
+    const userId = reachable.get(device);
+    const verified = await authorize({ device, userId, ...entry });
+    const isSame = reachable.get(device) === userId;
+    return verified === true && isSame && reachableFrom(client, device);
   };
 
   const settle = (entry, result) => {
@@ -83,24 +95,25 @@ const createFileLinks = ({
       return;
     }
     leader = client;
-    reachable = new Set(devices.slice(0, MAX_REACHABLE).filter(isDeviceId));
+    const linked = devices.slice(0, MAX_REACHABLE).filter(isLinked);
+    reachable = new Map(linked.map((item) => [item.deviceId, item.userId]));
     if (!watched.has(client)) {
       watched.add(client);
       client.on('close', () => {
         if (leader !== client) return;
         leader = null;
-        reachable = new Set();
+        reachable = new Map();
         drop();
       });
     }
     drop();
   };
 
-  const request = async (device, scope, fields, signal) => {
+  const request = async (device, entry, fields, signal) => {
     signal?.throwIfAborted();
     const client = leader;
-    if (!isDeviceId(device) || !isScope(scope)) throw coded('file/scope');
-    const verified = await allowed(client, device, scope);
+    if (!isDeviceId(device) || !isEntry(entry)) throw coded('file/scope');
+    const verified = await allowed(client, device, entry);
     signal?.throwIfAborted();
     if (!verified) throw coded('file/peer-gone');
     let count = 0;
@@ -111,7 +124,7 @@ const createFileLinks = ({
       throw coded('file/peer-busy');
     }
     const request = crypto.randomUUID();
-    const message = { request, device, scope, ...fields };
+    const message = { request, device, ...entryOf(entry), ...fields };
     return new Promise((resolve, reject) => {
       const entry = {
         ...message,
@@ -143,13 +156,15 @@ const createFileLinks = ({
   };
 
   const match = (input, context) => {
-    const { request, device, scope } = input ?? {};
+    const { request, device, scope, operation, blob } = input ?? {};
     const entry = pending.get(request);
     if (
       !entry ||
       entry.client !== context?.client ||
       entry.device !== device ||
       entry.scope !== scope ||
+      entry.operation !== operation ||
+      entry.blob !== blob ||
       !reachableFrom(entry.client, device)
     ) {
       return null;
@@ -159,7 +174,8 @@ const createFileLinks = ({
 
   const check = async (entry) => {
     if (pending.get(entry.request) !== entry) throw coded('file/peer-gone');
-    const verified = await allowed(entry.client, entry.device, entry.scope);
+    const target = entryOf(entry);
+    const verified = await allowed(entry.client, entry.device, target);
     if (!verified || pending.get(entry.request) !== entry) {
       throw coded('file/peer-gone');
     }
@@ -179,25 +195,34 @@ const createFileLinks = ({
     }
   };
 
-  const references = async (client, device, scope) => {
-    if (!isDeviceId(device) || !isScope(scope)) return null;
-    const permitted = await allowed(client, device, scope);
-    if (!permitted) return null;
-    const own = await referenced(scope);
-    if (own?.scope !== scope || !own.ids) return null;
-    const verified = await allowed(client, device, scope);
-    return verified ? own.ids : null;
-  };
+  const permits = (client, device, entry) =>
+    isDeviceId(device) && isEntry(entry)
+      ? allowed(client, device, entryOf(entry))
+      : false;
+
+  const routeOf = ({ scope, operation, blob }) => ({
+    chat: scope,
+    operation,
+    blob,
+  });
 
   const serveHave = async (input, context) => {
-    const { device, scope, ids } = input ?? {};
+    const { device, ids } = input ?? {};
     if (!validIds(ids) || inventories >= MAX_INVENTORIES) return { ids: [] };
     inventories++;
     try {
-      const own = await references(context?.client, device, scope);
-      if (!own) return { ids: [] };
-      const present = ids.filter((id) => own.has(id) && blobs.has(id, scope));
-      return { ids: present };
+      const { client, signal } = context ?? {};
+      const isAllowed = await permits(client, device, input);
+      if (!isAllowed) return { ids: [] };
+      const present = [];
+      for (const id of ids) {
+        signal?.throwIfAborted();
+        const isHeld = await blobs.has(routeOf(input), id);
+        if (isHeld) present.push(id);
+      }
+      const verified = await permits(client, device, input);
+      signal?.throwIfAborted();
+      return { ids: verified ? present : [] };
     } finally {
       inventories--;
     }
@@ -216,22 +241,26 @@ const createFileLinks = ({
 
   const openTransfer = async (input, context) => {
     const { device, scope, id } = input ?? {};
-    if (!isBlobId(id) || outgoing.size >= MAX_TRANSFERS) return null;
+    if (!isHex64(id) || outgoing.size >= MAX_TRANSFERS) return null;
+    if (!isEntry(input)) return null;
+    const route = routeOf(input);
     const { client } = context;
     const controller = new AbortController();
     const cancel = () => controller.abort(coded('file/peer-gone'));
     const task = { client, device, cancel };
-    const signal = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(TIMEOUT),
-    ]);
+    const timeout = AbortSignal.timeout(TIMEOUT);
+    const signals = [controller.signal, timeout, context.signal];
+    const signal = AbortSignal.any(signals.filter(Boolean));
     outgoing.add(task);
     let done = false;
     let source;
     const authorize = async () => {
       signal.throwIfAborted();
-      const ids = await references(client, device, scope);
-      return ids?.has(id) === true && blobs.has(id, scope);
+      const permitted = await permits(client, device, input);
+      if (!permitted) return false;
+      const present = await blobs.has(route, id);
+      signal.throwIfAborted();
+      return present;
     };
     const dispose = () => {
       outgoing.delete(task);
@@ -240,7 +269,7 @@ const createFileLinks = ({
     try {
       const permitted = await authorize();
       if (!permitted) return null;
-      const bytes = await blobs.read(id, { verify: false }, scope);
+      const bytes = await blobs.read(route, id);
       if (!(bytes instanceof Uint8Array) || !validSize(bytes.length)) {
         return null;
       }
@@ -262,8 +291,10 @@ const createFileLinks = ({
     }
   };
 
-  const get = async (device, scope, id, requested) => {
-    if (!isScope(scope) || !isBlobId(id)) throw coded('file/blob-id');
+  const get = async (device, route, id, requested) => {
+    const entry = { scope: route.chat, ...route };
+    if (!isEntry(entry) || !isHex64(id)) throw coded('file/blob-id');
+    const { scope } = entry;
     const client = leader;
     const controller = new AbortController();
     const cancel = () => controller.abort(coded('file/peer-gone'));
@@ -271,7 +302,7 @@ const createFileLinks = ({
     const signal = requested
       ? AbortSignal.any([requested, controller.signal])
       : controller.signal;
-    const authorize = () => allowed(client, device, scope);
+    const authorize = () => allowed(client, device, entryOf(entry));
     const check = async () => {
       const permitted = await authorize();
       if (!permitted) throw coded('file/peer-gone');
@@ -303,7 +334,7 @@ const createFileLinks = ({
         authorize,
         published,
         retainPartial: false,
-        resource: { kind: 'protected', scope, id },
+        resource: { kind: 'protected', ...entryOf(entry), id },
         destination: (reference) => {
           if (!validSize(reference.size)) throw coded('file/peer-size');
           target = { ...reference, namespace };
@@ -319,9 +350,10 @@ const createFileLinks = ({
   };
 
   const peer = {
-    have: (device, scope, ids) => {
+    have: (device, route, ids) => {
       if (!validIds(ids)) throw coded('file/peer-ids');
-      return request(device, scope, { ids: ids.slice() });
+      const entry = { scope: route.chat, ...route };
+      return request(device, entry, { ids: ids.slice() });
     },
     get,
   };
@@ -329,11 +361,13 @@ const createFileLinks = ({
   proxy.register('peerfiles', { replyHave, serveHave, openTransfer });
   const close = () => {
     leader = null;
-    reachable = new Set();
+    reachable = new Map();
     drop();
   };
 
-  return { peer, devices: () => [...reachable], setReachable, close };
+  const devices = () => [...reachable.keys()];
+
+  return { peer, devices, setReachable, close };
 };
 
 export { createFileLinks };

@@ -1,6 +1,7 @@
 import type { KeyPair } from './suite.js';
 
-type DeviceKind = 'desktop' | 'mobile' | 'tablet' | 'server';
+type DeviceKind =
+  'full' | 'storage' | 'desktop' | 'mobile' | 'tablet' | 'server';
 
 interface DeviceBody {
   v: number;
@@ -76,16 +77,14 @@ interface EncChallenge {
   ct: Uint8Array;
 }
 
-declare const VERSION: number;
-declare const DESCRIPTOR_MAX_BYTES: number;
-declare const GENESIS_MAX_BYTES: number;
-declare const DEVICE_KINDS: DeviceKind[];
 declare const INTERACTIVE_PERMS: string[];
 declare function bodyOf(
   record: Record<string, unknown>,
 ): Record<string, unknown>;
 
 declare function describeDevice(input: DeviceInput): Promise<DeviceBody>;
+/** "Firefox on Linux" from a user agent, for the account list. */
+declare function deviceName(userAgent?: string): string;
 declare function signDescriptor(
   body: DeviceBody,
   signPrivate: CryptoKey,
@@ -97,7 +96,6 @@ declare function toRecord(
   input: string | Uint8Array | object,
   maxBytes: number,
 ): object;
-declare function checkPublicKey(text: string, label: string): void;
 declare function createGenesis(options: GenesisOptions): Promise<{
   text: string;
   record: GenesisRecord;
@@ -133,15 +131,11 @@ export {
   DeviceInput,
   GenesisOptions,
   EncChallenge,
-  VERSION,
-  DESCRIPTOR_MAX_BYTES,
-  GENESIS_MAX_BYTES,
-  DEVICE_KINDS,
   INTERACTIVE_PERMS,
   toRecord,
-  checkPublicKey,
   bodyOf,
   describeDevice,
+  deviceName,
   signDescriptor,
   readDescriptor,
   createGenesis,

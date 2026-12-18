@@ -1,13 +1,7 @@
-import { buildDevicesModel } from './devices-view.js';
-import {
-  permissionsImpact,
-  revokeLines,
-  REVOKE_REASONS,
-  UNLINK_LINES,
-  heldLines,
-  isDestructiveKind,
-} from './devices-view.js';
+import { buildDevicesModel, lostText } from './devices-view.js';
+import { removeLines, UNLINK_LINES } from './devices-view.js';
 import { advance, loadSeen, saveSeen, dismissAll } from './devices-events.js';
+import { diffSnapshots } from './devices-events.js';
 import { MAX_SIZE } from './account-recovery.js';
 import { element } from './view.js';
 import { preferencesFor } from './preferences.js';
@@ -25,24 +19,60 @@ const EVENTS = [
 
 const ERRORS = new Map([
   ['admin/not-admin', 'Only the managing device can do this.'],
-  ['admin/blocked', 'The device list has a conflict. Recover first.'],
+  ['account/admin', 'Hand management over before removing this device.'],
+  ['account/known-device', 'A removed device can not come back.'],
   ['device/name', 'Use a name of 1 to 32 characters.'],
-  ['device/unknown', 'That device is not a member any more.'],
+  ['device/unknown', 'That device was removed already.'],
+  ['admin/self', 'This device can not remove itself here.'],
+  ['admin/unknown', 'That device is not in this account.'],
+  ['account/busy', 'Another change of devices is running. Try again.'],
   ['transfer/head-moved', 'The device list changed. Start again.'],
-  ['transfer/perms', 'That device cannot manage the account.'],
+  ['transfer/kind', 'Only a full device can manage the account.'],
+  ['transfer/stale', 'That offer no longer comes from the managing device.'],
   ['package/checksum', 'Check the spelling of the recovery secret.'],
   ['package/length', 'The recovery secret is incomplete.'],
   ['package/label', 'Enter a recovery secret beginning with XXII-RC1.'],
-  ['store/conflict', 'The device list has a conflict. Recover first.'],
-  ['recovery/admin-required', 'Only the managing device can reapply it.'],
-  ['recovery/unconfirmed', 'Confirm the reapply first.'],
-  ['recovery/device-state', 'Per-device state is never reapplied.'],
-  ['recovery/closed', 'That record was already handled.'],
-  ['recovery/unsupported', 'That kind of record cannot be reapplied yet.'],
+  ['recover/limit', 'Keep at most 31 devices.'],
+  ['recover/keep', 'Choose devices from this backup.'],
+  ['recover/user', 'Enter the account ID or choose a backup file.'],
+  ['account/denied', 'The recovery secret does not fit that account.'],
+  ['account/audience', 'The server could not prove its address. Try again.'],
+  ['recover/credential', 'The recovery secret does not open this backup.'],
+  ['recover/bundle', 'This file is not a backup of an account.'],
+  ['recover/already-linked', 'This device already belongs to the account.'],
+  ['recover/unavailable', 'Set up recovery before downloading a backup.'],
 ]);
 
+const removedText = (removed) => {
+  if (removed === 0) return 'All devices stay.';
+  if (removed === 1) return 'One device loses access.';
+  return `${removed} devices lose access.`;
+};
+
+const recoveryArgs = async ({ bundle, userId, credential }) => {
+  const args = { credential };
+  if (bundle) args.bundle = await bundle.text();
+  if (userId) args.userId = userId;
+  return args;
+};
+
+const restoreLines = (kept, removed) => {
+  const history =
+    kept > 0
+      ? 'The earlier encrypted history opens after a device that stays ' +
+        'has been online.'
+      : 'No device stays, so the earlier encrypted history stays closed.';
+  return [
+    `This device becomes the manager. ${removedText(removed)}`,
+    history,
+    'Open chats and messages from contacts stay readable.',
+  ];
+};
+
+const codeOf = (error) => error?.code ?? error?.message ?? 'error';
+
 const errorText = (error) => {
-  const code = error?.code ?? error?.message ?? 'error';
+  const code = codeOf(error);
   return ERRORS.get(code) ?? `Could not do that (${code})`;
 };
 
@@ -50,12 +80,13 @@ const createDevicesController = (options) => {
   const { api, identity, copy, notify, ask, openPairing } = options;
   const { resetIdentity, storage } = options;
   const { now = Date.now } = options;
-  const drafts = options.drafts ?? { list: () => [], resolve: () => false };
   let page = null;
   let profile = null;
   let model = null;
   let seen = loadSeen(storage);
   let flow = null;
+  let labels = {};
+  let retry = null;
   let preparingRecovery = false;
   let running = null;
   let again = false;
@@ -65,30 +96,14 @@ const createDevicesController = (options) => {
 
   const paint = () => {
     if (page === null) return;
-    page.update(model, seen.events, drafts.list(), flow);
+    page.update(model, seen.events, flow);
     const own = model?.devices?.find((device) => device.isThis) ?? null;
     profile?.paintDeviceName(own);
   };
 
-  const paintDrafts = () => {
-    if (page !== null) page.drafts = drafts.list();
-  };
-
-  const conflictOf = (chat) =>
-    drafts.list().find((item) => item.chat === chat) ?? null;
-
-  const mergedOf = (versions) => {
-    const [first] = versions;
-    const text = versions.map((one) => one.text).join('\n\n');
-    const mentions = new Map();
-    for (const one of versions) {
-      for (const [tag, peer] of one.mentions) mentions.set(tag, peer);
-    }
-    return { ...first, text, mentions: [...mentions] };
-  };
-
-  const say = (text, kind = 'info') => {
-    if (page !== null) page.notice = { text, kind };
+  const say = (text, kind = 'info', again = null) => {
+    retry = again;
+    if (page !== null) page.notice = { text, kind, retry: again !== null };
   };
 
   const peersOf = async () => {
@@ -126,7 +141,7 @@ const createDevicesController = (options) => {
     const owner = input.identity?.userId;
     if (owner !== input.membership.userId) return;
     const current = storageFor(owner);
-    const labels = input.overview.labels ?? {};
+    labels = input.overview.labels ?? {};
     const next = advance(loadSeen(current), input.membership, now(), labels);
     seen = next.seen;
     saveSeen(current, seen);
@@ -148,6 +163,7 @@ const createDevicesController = (options) => {
     if (model?.userId !== next.userId) flow = null;
     model = next;
     paint();
+    options.changed?.(model);
     return model;
   };
 
@@ -167,17 +183,26 @@ const createDevicesController = (options) => {
     return running;
   };
 
+  const lose = (before, again) => {
+    const changes = diffSnapshots(before, seen.snapshot, labels);
+    const texts = changes.map((change) => change.text);
+    say(lostText(texts), 'error', again);
+  };
+
   const act = async (task, done) => {
-    let isDone = true;
+    const before = seen.snapshot;
     try {
       await task();
       if (done) say(done);
+      await refresh();
+      return true;
     } catch (error) {
-      isDone = false;
-      say(errorText(error), 'error');
+      await refresh();
+      const isLost = codeOf(error) === 'entry/prior';
+      if (isLost) lose(before, () => act(task, done));
+      else say(errorText(error), 'error');
+      return false;
     }
-    await refresh();
-    return isDone;
   };
 
   const find = (deviceId) =>
@@ -190,71 +215,17 @@ const createDevicesController = (options) => {
     pair: ({ mode }) => openPairing(mode),
     rename: ({ deviceId, name }) =>
       act(() => api.devices.rename({ deviceId, name }), 'Name saved'),
-    permissions: async ({ deviceId, preset }) => {
+    remove: async ({ device: deviceId }) => {
       const device = find(deviceId);
-      const lines = permissionsImpact(device.perms, preset);
-      const title = `Change the role of ${device.label}?`;
-      const isOk = await confirmed(title, lines, 'Change role');
+      const lines = removeLines(device.label);
+      const isOk = await confirmed('Remove device?', lines, 'Remove');
       if (!isOk) return;
-      await act(
-        () => api.devices.permissions({ deviceId, preset }),
-        'Role changed',
-      );
+      await act(() => api.link.revoke({ deviceId }), 'Device removed');
     },
-    revoke: async ({ device: deviceId }) => {
-      const device = find(deviceId);
-      const lines = revokeLines(device.label);
-      const value = device.isLeaving ? 'retired' : 'lost';
-      const choices = { items: REVOKE_REASONS, value };
-      const reason = await ask({
-        title: 'Revoke device?',
-        lines,
-        action: 'Revoke',
-        choices,
-      });
-      if (!reason) return;
-      const args = { deviceId, reason };
-      await act(() => api.link.revoke(args), 'Device revoked');
-    },
-    'held-inspect': async ({ id, scope }) => {
-      try {
-        const found = await api.devices.heldInspect({ id, scope });
-        if (found.ok === false) throw Object.assign(new Error(), found);
-        if (page) page.heldDetail = { id, lines: heldLines(found) };
-      } catch (error) {
-        say(errorText(error), 'error');
-      }
-    },
-    'held-discard': async ({ id, scope }) => {
-      const lines = ['The record is dropped from this list for good.'];
-      const isOk = await confirmed('Discard held record?', lines, 'Discard');
-      if (!isOk) return;
-      await act(
-        () => api.devices.heldDiscard({ id, scope }),
-        'Record discarded',
-      );
-    },
-    'held-reapply': async ({ id, scope }) => {
-      let found;
-      try {
-        found = await api.devices.heldInspect({ id, scope });
-        if (found.ok === false) throw Object.assign(new Error(), found);
-      } catch (error) {
-        say(errorText(error), 'error');
-        return;
-      }
-      const lines = [
-        ...heldLines(found),
-        'Reapplying writes a new record from this device. The original ' +
-          'stays marked as recovered.',
-      ];
-      const isOk = await confirmed('Reapply held record?', lines, 'Reapply');
-      if (!isOk) return;
-      const destructive = isDestructiveKind(found.kind);
-      await act(
-        () => api.devices.heldReapply({ id, scope, destructive }),
-        'Record reapplied',
-      );
+    retry: () => {
+      const again = retry;
+      say('');
+      again?.();
     },
     'leave-dismiss': ({ device: deviceId }) =>
       act(() => api.devices.leaveDismiss({ deviceId })),
@@ -262,7 +233,7 @@ const createDevicesController = (options) => {
       const device = find(deviceId);
       const lines = [
         `${device.label} must accept on its own screen first.`,
-        'It then manages the account: adding, revoking and recovering ' +
+        'It then manages the account: adding, removing and recovering ' +
           'devices. This device stops managing it.',
       ];
       const isOk = await confirmed('Hand over management?', lines, 'Offer');
@@ -304,23 +275,6 @@ const createDevicesController = (options) => {
         () => api.protectedfiles.configure(patch),
         'File storage settings saved',
       ),
-    'draft-use': ({ chat, index }) => {
-      const found = conflictOf(chat);
-      const version = found?.versions[Number(index)];
-      if (version === undefined) return;
-      if (!drafts.resolve(chat, version)) {
-        say('The draft could not be saved', 'error');
-      }
-      paint();
-    },
-    'draft-merge': ({ chat }) => {
-      const found = conflictOf(chat);
-      if (found === null) return;
-      if (!drafts.resolve(chat, mergedOf(found.versions))) {
-        say('The draft could not be saved', 'error');
-      }
-      paint();
-    },
     'recovery-start': async () => {
       if (preparingRecovery || flow !== null) return;
       preparingRecovery = true;
@@ -355,7 +309,7 @@ const createDevicesController = (options) => {
       const pending = { ...flow, busy: true };
       flow = pending;
       paint();
-      const done = 'Recovery enabled. Download your membership backup.';
+      const done = 'Recovery enabled. Download your account backup.';
       const isDone = await act(task, done);
       if (flow !== pending) return;
       flow = isDone ? null : { ...pending, busy: false };
@@ -367,7 +321,7 @@ const createDevicesController = (options) => {
         const file = new Blob([text], { type: 'application/json' });
         const url = URL.createObjectURL(file);
         const link = element('a');
-        link.download = 'xxii-membership.json';
+        link.download = 'xxii-account.json';
         link.href = url;
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -375,32 +329,35 @@ const createDevicesController = (options) => {
         say(errorText(error), 'error');
       }
     },
-    'recovery-restore': async ({ bundle, credential }) => {
-      if (bundle.size > MAX_SIZE) {
-        say('The membership backup is too large.', 'error');
+    'recovery-review': async (request) => {
+      if (request.bundle?.size > MAX_SIZE) {
+        say('The account backup is too large.', 'error');
         return;
       }
+      try {
+        const args = await recoveryArgs(request);
+        const found = await api.devices.recoveryReview(args);
+        if (page !== null) page.backup = { request, ...found };
+      } catch (error) {
+        say(errorText(error), 'error');
+      }
+    },
+    'recovery-restore': async ({ keep, removed, ...request }) => {
       const own = await identity.identity();
       if (!own) return;
-      const lines = [
-        'This device becomes the manager. Devices in the backup lose access.',
-        'Message history requires its encrypted data and keys.',
-      ];
+      const lines = restoreLines(keep.length, removed);
       const accepted = await confirmed(
         'Recover this account?',
         lines,
         'Recover',
       );
       if (!accepted) return;
-      await act(
-        async () =>
-          api.devices.recoveryRestore({
-            bundle: await bundle.text(),
-            credential,
-            expected: own.userId,
-          }),
-        'Account recovered. Set up a new recovery secret.',
-      );
+      const restore = async () => {
+        const args = await recoveryArgs(request);
+        const expected = own.userId;
+        return api.devices.recoveryRestore({ ...args, expected, keep });
+      };
+      await act(restore, 'Account recovered. Set up a new recovery secret.');
     },
     'recovery-verify': async ({ package: text }) => {
       try {
@@ -449,7 +406,7 @@ const createDevicesController = (options) => {
     refresh();
   };
 
-  return { start, show, refresh, paintDrafts, model: () => model };
+  return { start, show, refresh, model: () => model };
 };
 
-export { EVENTS, errorText, createDevicesController };
+export { createDevicesController };

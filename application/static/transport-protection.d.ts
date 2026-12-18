@@ -34,7 +34,6 @@ interface TransportDescription {
 }
 
 declare const DEVELOPMENT: DevelopmentConfig;
-declare const LEVELS: readonly TransportLevel[];
 declare function describeTransport(
   protection: unknown,
   options?: TransportOptions,
@@ -56,7 +55,6 @@ export {
   TransportOptions,
   TransportDescription,
   DEVELOPMENT,
-  LEVELS,
   describeTransport,
   describeApplication,
   describeRelayedMedia,

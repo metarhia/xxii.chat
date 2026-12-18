@@ -34,6 +34,7 @@ test(
     timeout: 180000,
   },
   async (t) => {
+    const general = JSON.stringify(await harness.general());
     await startCallServer(t);
     const browser = await launch(t, CALL_FLAGS);
     const run = (session, body) => harness.run(browser, session, body);
@@ -42,8 +43,8 @@ test(
     people.push(left);
     const host = await run(
       left,
-      `app.selectChat('general');
-    await app.startCall('general');
+      `app.selectChat(${general});
+    await app.startCall(${general});
     return { endpoint: app.callSession.endpoint, token: app.callToken };`,
     );
     await run(left, JOIN);
@@ -53,8 +54,8 @@ test(
       people.push(session);
       await run(
         session,
-        `app.selectChat('general');
-      await app.startCall('general', { token: ${JSON.stringify(host.token)} });
+        `app.selectChat(${general});
+      await app.startCall(${general}, { token: ${JSON.stringify(host.token)} });
       return true;`,
       );
       await run(session, JOIN);

@@ -10,7 +10,7 @@
 
 ## Codebase Layout
 
-- `application/config/` - App configs for server, ports, cache, log, scale, sessions, etc.
+- `application/config/` - App configs for server, ports, cache, log, sessions, etc.
 - `application/domain/` - Business logic; object-literal modules, accessed as `domain.<name>.<method>`
 - `application/schemas/` - Metarhia schema definitions (entities, types in `.types.js`)
 - `application/static/` - Frontend: ES modules

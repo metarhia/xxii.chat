@@ -4,23 +4,21 @@ const LINK_NAMES = ['mesh:', 'failed:', 'connecting:'];
 const bindWorker = ({
   mesh,
   link,
-  peersync,
+  peerchat,
   peerfiles,
   peertransfer,
+  direct,
   interval = REPORT_MS,
 }) => {
   const report = () => {
     const reachable = mesh.reachable();
     link.peers({ devices: reachable, notes: mesh.notes() }).catch(() => {});
-    if (!peersync) return;
-    const own = mesh.local?.userId;
-    const devices = [];
-    const others = [];
-    for (const { userId, deviceId } of reachable) {
-      if (userId === own) devices.push(deviceId);
-      else others.push(deviceId);
-    }
-    peersync.devices({ devices, others }).catch(() => {});
+    if (!peerchat) return;
+    const devices = reachable.map(({ deviceId, userId }) => ({
+      deviceId,
+      userId,
+    }));
+    peerchat.devices({ devices }).catch(() => {});
   };
 
   let isQueued = false;
@@ -40,32 +38,44 @@ const bindWorker = ({
 
   const inbound = (message) => link.inbound(message).catch(() => {});
   const outbound = (message) => mesh.pairingOut(message);
-  const frame = (message) => peersync.frame(message).catch(() => {});
+  const frame = (message) => peerchat.frame(message).catch(() => {});
   const send = (message) => mesh.syncOut(message);
-  const denied = ({ device }) => mesh.dropDevice(device);
+  const reach = (message) => mesh.reach(message?.scope);
   const file = (frame) =>
     Promise.resolve()
       .then(() => mesh.protectedFile(frame))
+      .then((ids) => ids && peerfiles.replyHave({ ...frame, ids }))
       .catch(() => {});
   const transfer = (frame) =>
     Promise.resolve()
       .then(() => mesh.binaryTransfer(frame))
       .catch(() => {});
   const cancel = (frame) => mesh.cancelTransfer(frame);
+  const contacts = (view) => {
+    const open = (view?.conversations ?? []).filter(
+      (entry) => entry.state === 'open' && !entry.blocked,
+    );
+    mesh.acceptScopes(
+      'direct',
+      open.map((entry) => entry.chat),
+    );
+  };
 
   mesh.on('pairing', inbound);
   link.on('outbound', outbound);
   mesh.on('links', report);
   mesh.board.on('update', changed);
   link.on('retry', retry);
-  if (peersync) {
+  if (peerchat) {
     mesh.on('sync', frame);
-    peersync.on('outbound', send);
-    peersync.on('denied', denied);
+    peerchat.on('outbound', send);
+    peerchat.on('reach', reach);
   }
   peerfiles?.on('request', file);
   peertransfer?.on('request', transfer);
   peertransfer?.on('cancel', cancel);
+  direct?.on('state', contacts);
+  direct?.state?.().then(contacts, () => {});
   const timer = setInterval(report, interval);
   report();
 
@@ -77,12 +87,13 @@ const bindWorker = ({
     peerfiles?.off('request', file);
     peertransfer?.off('request', transfer);
     peertransfer?.off('cancel', cancel);
+    direct?.off('state', contacts);
     mesh.off('pairing', inbound);
     link.off('outbound', outbound);
-    if (!peersync) return;
+    if (!peerchat) return;
     mesh.off('sync', frame);
-    peersync.off('outbound', send);
-    peersync.off('denied', denied);
+    peerchat.off('outbound', send);
+    peerchat.off('reach', reach);
   };
 };
 

@@ -8,7 +8,7 @@ is edited together with the code.
 | ------------------------------- | --------------------------------------------------------- |
 | [001](001-responsibilities.md)  | Who does what: GlobalStorage, Metacom, Impress, XXII.chat |
 | [002](002-storage-ownership.md) | One owner of a storage, protected by generations          |
-| [003](003-records.md)           | Identity and strategies of records, retention             |
+| [003](003-records.md)           | Identity and strategies of records                        |
 | [004](004-synchronization.md)   | Policies, conflicts, editing together                     |
 | [005](005-authorization.md)     | Named categories and rights, callbacks that fail closed   |
 | [006](006-transport.md)         | Negotiated protection that is never lowered silently      |

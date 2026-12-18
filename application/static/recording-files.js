@@ -36,7 +36,7 @@ const ROUTE = /^\/recordings\/([\w-]+)\/([\w.-]+)$/;
 const UNSAFE_NAME = /[\\/:*?"<>|]/;
 const RFC5987 = /['()*]/g;
 const NON_ASCII = /[^\x20-\x7e]/g;
-const QUOTE = /"/g;
+const QUOTE = /["\\]/g;
 
 const TYPES = {
   mp4: 'video/mp4',

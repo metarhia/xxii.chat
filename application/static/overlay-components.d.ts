@@ -25,6 +25,8 @@ interface SwitchEntry {
   unread?: number;
   time?: number;
   hidden?: boolean;
+  /** A group where the account does not write: not a forward target. */
+  locked?: boolean;
   searchOnly?: boolean;
 }
 
