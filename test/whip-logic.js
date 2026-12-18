@@ -409,7 +409,7 @@ const makeStream = async (relay) => {
   return new WhipStream({
     destination: valid,
     tracks: [{ kind: 'video' }, { kind: 'audio' }],
-    iceServers: async () => [],
+    ice: async () => ({ iceServers: [] }),
     relay,
   });
 };

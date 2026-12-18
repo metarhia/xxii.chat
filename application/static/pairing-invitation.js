@@ -8,7 +8,7 @@ import {
   randomId,
 } from './ids.js';
 
-const VERSION = 1;
+const INVITE_VERSION = 1;
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 const MIN_TTL_MS = 60 * 1000;
 const MAX_TTL_MS = 30 * 60 * 1000;
@@ -53,7 +53,7 @@ const checkTtl = (ttl) => {
 
 const checkInvitation = (invite, now) => {
   const isSecret = isSecretMethod(invite.method);
-  if (invite.v !== VERSION) fail('invite/version');
+  if (invite.v !== INVITE_VERSION) fail('invite/version');
   if (!METHODS.includes(invite.method)) fail('invite/method');
   if (!isRandomId(invite.id)) fail('invite/id');
   if (!isUserId(invite.user)) fail('invite/user');
@@ -80,7 +80,7 @@ const createInvitation = (options) => {
   const secret = isSecret ? b64u(random(SECRET_BYTES)) : null;
   const exp = now + ttl;
   const invite = {
-    v: VERSION,
+    v: INVITE_VERSION,
     method,
     id,
     user,
@@ -100,7 +100,7 @@ const encodeBinary = (invite) => {
   const origin = utf8(invite.origin);
   const head = new Uint8Array(HEADER_BYTES);
   const view = new DataView(head.buffer);
-  head[0] = VERSION;
+  head[0] = INVITE_VERSION;
   head[1] = SECRET_METHODS.indexOf(invite.method);
   head[2] = PRESETS.indexOf(invite.preset);
   head[3] = HISTORIES.indexOf(invite.history);
@@ -127,12 +127,12 @@ const decodeBinary = (bytes) => {
   if (isShort || bytes.length !== HEADER_BYTES + bytes[140]) {
     fail('invite/length');
   }
-  if (bytes[0] !== VERSION) fail('invite/version');
+  if (bytes[0] !== INVITE_VERSION) fail('invite/version');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   const exp = Number(view.getBigUint64(132));
   const origin = decodeOrigin(bytes.subarray(HEADER_BYTES));
   return {
-    v: VERSION,
+    v: INVITE_VERSION,
     method: SECRET_METHODS[bytes[1]],
     id: b64u(bytes.subarray(4, 20)),
     user: hex(bytes.subarray(36, 68)),
@@ -210,29 +210,11 @@ const codeTarget = ({ origin, method = 'code' }) => {
   if (isSecretMethod(method) || !METHODS.includes(method)) {
     fail('invite/method');
   }
-  return { v: VERSION, method, origin };
+  return { v: INVITE_VERSION, method, origin };
 };
 
-export {
-  VERSION,
-  DEFAULT_TTL_MS,
-  MIN_TTL_MS,
-  MAX_TTL_MS,
-  SECRET_BYTES,
-  METHODS,
-  SECRET_METHODS,
-  PRESETS,
-  isSecretMethod,
-  isOrigin,
-  checkInvitation,
-  createInvitation,
-  encodeInvitation,
-  parseInvitation,
-  invitationLink,
-  parseInvitationLink,
-  linkFragment,
-  formatCode,
-  isCode,
-  parseCode,
-  codeTarget,
-};
+export { INVITE_VERSION, DEFAULT_TTL_MS, isSecretMethod, isOrigin };
+export { checkInvitation };
+export { createInvitation, encodeInvitation, parseInvitation, invitationLink };
+export { parseInvitationLink, linkFragment, formatCode, isCode, parseCode };
+export { codeTarget };

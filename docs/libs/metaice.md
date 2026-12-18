@@ -17,23 +17,30 @@ calls: [specs/features/calls/network.md](../../specs/features/calls/network.md).
 
 ## How it behaves
 
-- STUN always answers. TURN works only with a `secret`.
-- Credentials: user name `<expiry>:<peer>`, password HMAC of it with the
-  secret. The server stores nothing.
-- Relays use UDP ports 49160 to 49359; behind NAT set the public address.
-- Limits: 10 allocations for a peer, 5 Mbit/s for each, lifetime 10 to 60
-  minutes.
-- Relay to private addresses is refused, unless `allowPrivatePeers` is set
-  for tests.
+Impress supplies UDP datagrams and TCP connections to the `stun.turn`
+provider. The optional `turnTls` listener accepts TLS on loopback.
+MetaIce uses UDP for the relay leg. The configured relay range is
+49160–49359. The listeners share that range.
 
-## Rules
+`video/announce` supplies ICE servers to a new member of a video room
+after checking a file link or an open chat entry. It uses the room peer id.
 
-- A credential costs the operator bandwidth: give it to signed-in devices.
-- Change the secret to cancel all credentials at once.
-- TURN sees addresses and volume, never media.
+`ice/servers` is for accounts the node serves. It uses `metaice.host` or a
+valid host supplied by the browser, then adds `external` servers. Without
+a host it returns just the external list. STUN needs no credential.
+Built-in TURN requires both a secret and a peer id. The username
+contains the expiry and peer id. Its password is an HMAC of that name.
+The credential lasts 24 hours. Each person in a call across nodes asks
+their own node for ICE servers.
+
+XXII.chat sets a limit of 10 allocations per peer. Each allocation lasts
+10 to 60 minutes per grant or refresh and shares 5 Mbit/s between the two
+directions. The provider checks the peer address before granting a TURN
+permission. Leave `allowPrivatePeers` off outside tests.
+
+See [deployment and verification](../operations/README.md#verify-turn).
 
 ## Work on it
 
-Repository `metarhia/metaice`, branch `main`, Node.js 22 or later. The browser
-tests of XXII.chat use certificates from its test fixtures, so CI clones it
-beside the checkout.
+Repository `metarhia/metaice`, Node.js 22 or later. The application uses the
+provider installed by npm. Browser CI also fetches the MetaIce repository.

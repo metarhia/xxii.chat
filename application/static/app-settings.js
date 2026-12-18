@@ -65,7 +65,6 @@ const read = (storage) => {
 };
 
 const backendOf = (storage) => ({
-  keys: [SETTINGS_KEY],
   items: () => [itemOfSettings('app-settings', read(storage))],
   act: (id, action, ops) => {
     const merged = { ...read(storage) };

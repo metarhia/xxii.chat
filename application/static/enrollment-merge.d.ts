@@ -1,5 +1,5 @@
 import type { IdentityService } from './identity.js';
-import type { PersonalService } from './personal-service.js';
+import type { PersonalSync } from './personal-sync.js';
 
 interface MergeCounts {
   app: number;
@@ -50,11 +50,12 @@ interface EnrollmentMerge {
     id: string;
     to: string;
     review: MergeReview;
-    perms: string[];
+    kind: 'full' | 'storage';
     addresses?: MergeAddresses;
   }): Promise<void>;
   verify(binding: MergeBinding): Promise<void>;
   resume(): Promise<MergeStatus>;
+  sweep(kept: Set<string>): Promise<void>;
   state(): Promise<MergeStatus>;
 }
 
@@ -71,11 +72,11 @@ declare function createEnrollmentMerge(options: {
       entity: string,
       id: string,
       fields: Record<string, unknown>,
-      options: { scope: string; sync: false; expectedRevision: string | null },
+      options: { scope: string; sync: false; revision: string | null },
     ): Promise<unknown>;
   };
   identity: IdentityService;
-  personal: Pick<PersonalService, 'fillMissing' | 'state'>;
+  personal: Pick<PersonalSync, 'fillMissing' | 'state'>;
 }): EnrollmentMerge;
 
 export {

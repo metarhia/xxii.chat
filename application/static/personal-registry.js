@@ -1,12 +1,18 @@
-import { DEVICE, isDraftSeed, isVersion } from './drafts-merge.js';
-import { isRandomId } from './ids.js';
+import { isConversationId, isHex64, isRandomId } from './ids.js';
 import { isHashObject } from './metautil.js';
-import { isCount } from './canonical.js';
+import { isB64u, isCount } from './canonical.js';
 
 const MAX_TARGET = 128;
 const MAX_CHAT_ID = 129;
 const MAX_KEY = 256;
 const MAX_COUNTER = 2 ** 31;
+const NEWEST_SPAN = 2 ** 53;
+const MAX_DRAFT = 20000;
+const MAX_MENTIONS = 64;
+const MAX_DRAFT_FILES = 16;
+const MAX_NAME = 256;
+const DEVICE = /^[A-Za-z0-9_-]{1,64}$/;
+const WATCH_HREF = /^\/watch\.html[?#][\x21-\x7e]{1,1000}$/;
 
 const bool = (fallback) => ({ type: 'bool', default: fallback });
 const option = (options, fallback) => ({
@@ -23,13 +29,41 @@ const int = (min, max, fallback) => ({
 const text = (max, fallback = '') => ({ type: 'text', max, default: fallback });
 
 const LANGUAGE = /^([A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*)?$/;
+const GROUP_SCOPE = /^chat:(ordinary|closed):/;
 const language = () => ({ ...text(35), pattern: LANGUAGE });
+
+const MEDIA_NAMES = ['name', 'mime', 'size', 'width', 'height', 'duration'];
+const FILE_NAMES = new Set([...MEDIA_NAMES, 'blob', 'key', 'details']);
+const OUTGOING_NAMES = new Set([...MEDIA_NAMES, 'local']);
+const FILE_KEY_BYTES = 32;
+
+const FILE_TYPES = ['file', 'avatar'];
+
+const isMedia = (value, names) =>
+  isHashObject(value) &&
+  Object.keys(value).every((name) => names.has(name)) &&
+  typeof value.name === 'string' &&
+  value.name.length <= 255 &&
+  typeof value.mime === 'string' &&
+  value.mime.length <= 255 &&
+  isCount(value.size) &&
+  ['width', 'height', 'duration'].every(
+    (name) => value[name] === undefined || isCount(value[name]),
+  );
+
+const isFileItem = (value) =>
+  isMedia(value, FILE_NAMES) &&
+  isHex64(value.blob) &&
+  isB64u(value.key, FILE_KEY_BYTES) &&
+  (value.details === '' || isHex64(value.details));
 
 const checkField = (spec, value) => {
   const { type } = spec;
   if (type === 'bool') return typeof value === 'boolean';
   if (type === 'enum') return spec.options.includes(value);
-  if (type === 'avatar') return value === '' || isRandomId(value);
+  if (type === 'avatar') return value === '' || isFileItem(value);
+  if (type === 'file') return isFileItem(value);
+  if (type === 'check') return spec.check(value);
   if (type === 'int') {
     return (
       Number.isSafeInteger(value) && value >= spec.min && value <= spec.max
@@ -76,6 +110,12 @@ const CALL_SETTINGS = {
 
 const ITEM = { on: bool(false), key: text(MAX_KEY) };
 
+const atOf = (value) => value?.at;
+
+const isToken = (value) => isB64u(value, 32);
+
+const watchedAt = (value) => value?.p?.at;
+
 const category = (id, rest) => ({
   id,
   entity: id,
@@ -83,6 +123,39 @@ const category = (id, rest) => ({
   reset: { synced: 'none' },
   ...rest,
 });
+
+const check = (test) => ({ type: 'check', check: test });
+
+const isShortText = (value, max) =>
+  typeof value === 'string' && value.length <= max;
+
+const isMention = (item) =>
+  Array.isArray(item) &&
+  item.length === 2 &&
+  isShortText(item[0], MAX_TARGET) &&
+  isShortText(item[1], MAX_NAME);
+
+const isMentions = (value) =>
+  Array.isArray(value) &&
+  value.length <= MAX_MENTIONS &&
+  value.every(isMention);
+
+// Files a draft names on the device, not sent yet
+const isDraftFile = (item) =>
+  isHashObject(item) &&
+  Object.keys(item).every((name) => name === 'id' || name === 'name') &&
+  isShortText(item.id, MAX_TARGET) &&
+  isShortText(item.name ?? '', MAX_NAME);
+
+const isDraftFiles = (value) =>
+  Array.isArray(value) &&
+  value.length <= MAX_DRAFT_FILES &&
+  value.every(isDraftFile);
+
+const isGroupScope = (value) =>
+  typeof value === 'string' &&
+  GROUP_SCOPE.test(value) &&
+  isRandomId(value.slice(value.lastIndexOf(':') + 1));
 
 const CATEGORIES = [
   category('profile', {
@@ -116,15 +189,6 @@ const CATEGORIES = [
     merge: 'set',
     fields: { ...ITEM, offer: text(1024), accept: text(256) },
   }),
-  category('checkpoint-sets', {
-    merge: 'set',
-    fields: {
-      ...ITEM,
-      event: text(64),
-      part: int(0, 1023, 0),
-      leaves: text(40000),
-    },
-  }),
   category('leave-requests', {
     merge: 'set',
     fields: { ...ITEM, request: text(2048) },
@@ -135,6 +199,7 @@ const CATEGORIES = [
   }),
   category('saved-messages', {
     merge: 'set',
+    newest: atOf,
     fields: {
       ...ITEM,
       chat: text(MAX_CHAT_ID),
@@ -147,10 +212,29 @@ const CATEGORIES = [
   }),
   category('followed-threads', {
     merge: 'set',
+    newest: atOf,
     fields: { ...ITEM, at: int(0, 2 ** 53, 0) },
   }),
   category('blocked-contacts', {
     merge: 'block',
+  }),
+  category('accepted-groups', {
+    merge: 'set',
+    fields: {
+      on: bool(false),
+      key: check(isGroupScope),
+      since: int(1, Number.MAX_SAFE_INTEGER, 1),
+    },
+  }),
+  category('direct-pairs', {
+    merge: 'set',
+    fields: {
+      on: bool(false),
+      key: check(isConversationId),
+      request: check(isHex64),
+      accept: check(isHex64),
+      policy: check((value) => value === '' || isHex64(value)),
+    },
   }),
   category('hidden', {
     merge: 'set',
@@ -170,11 +254,38 @@ const CATEGORIES = [
   category('playlist-items', { merge: 'playlist-item' }),
   category('video-history', {
     merge: 'progress',
+    newest: watchedAt,
     reset: { synced: 'tombstone' },
   }),
-  category('read-marks', { merge: 'read' }),
   category('drafts', {
     merge: 'draft',
+    fields: {
+      text: text(MAX_DRAFT),
+      mentions: check(isMentions),
+      files: check(isDraftFiles),
+      seen: int(0, NEWEST_SPAN, 0),
+    },
+  }),
+  category('shared', {
+    merge: 'set',
+    newest: atOf,
+    fields: {
+      ...ITEM,
+      token: check(isToken),
+      file: { type: 'file' },
+      at: int(0, 2 ** 53, 0),
+    },
+  }),
+  category('recordings', {
+    merge: 'fields',
+    newest: atOf,
+    fields: {
+      name: text(160),
+      kind: option(['recording', 'video'], 'recording'),
+      file: { type: 'file' },
+      duration: int(0, 2 ** 31, 0),
+      at: int(0, 2 ** 53, 0),
+    },
   }),
 ];
 
@@ -199,7 +310,6 @@ const STORAGE = [
     'secret',
     true,
   ),
-  storage('private', 'xxii:video-share:', 'device-state', 'secret', true),
   storage('replica', 'xxii:settings', 'app-settings', 'device'),
   storage('replica', 'xxii:call-settings', 'call-settings', 'device'),
   storage('replica', 'xxii:devices', 'capture-devices', 'device'),
@@ -222,22 +332,13 @@ const STORAGE = [
     true,
   ),
   storage('opfs', 'identity', 'identity-keys', 'never'),
-  storage('opfs', 'membership', 'membership', 'never'),
-  storage('opfs', 'protected', 'protected-log', 'device'),
-  storage('opfs', 'personal', 'personal-replica', 'device'),
-  storage('opfs', 'chat', 'public-replica', 'device'),
-  storage('opfs', 'dm', 'direct-replicas', 'device'),
   storage('opfs', 'files', 'file-cache', 'device'),
   storage('opfs', 'recordings', 'recordings', 'device'),
   storage('replica', 'local:studio:', 'studio-assets', 'device', true),
-  storage('opfs', 'shared-videos', 'video-cache', 'device'),
   storage('opfs', 'pairing', 'pairing-journal', 'device'),
 ];
 
 const byId = new Map(CATEGORIES.map((one) => [one.id, one]));
-const byEntity = new Map(
-  CATEGORIES.filter((one) => one.entity !== '').map((one) => [one.entity, one]),
-);
 
 const categoryOf = (id) => byId.get(id) ?? null;
 
@@ -279,12 +380,13 @@ const isPosition = (value) => Number.isFinite(value) && Math.abs(value) <= 1e12;
 
 const isVideo = (value) =>
   isHashObject(value) &&
-  typeof value.room === 'string' &&
-  value.room.length <= MAX_CHAT_ID &&
-  typeof value.id === 'string' &&
-  value.id.length <= 128 &&
+  isHex64(value.vid) &&
+  typeof value.href === 'string' &&
+  WATCH_HREF.test(value.href) &&
   typeof value.name === 'string' &&
-  value.name.length <= 200;
+  value.name.length <= 200 &&
+  (!Object.hasOwn(value, 'duration') ||
+    (Number.isFinite(value.duration) && value.duration > 0));
 
 const isProgress = (value) =>
   isVideo(value) &&
@@ -292,9 +394,6 @@ const isProgress = (value) =>
   value.time >= 0 &&
   isCount(value.at) &&
   typeof value.gone === 'boolean';
-
-const isMark = (value) =>
-  isHashObject(value) && isCount(value.t) && isCount(value.at);
 
 const isSeenMap = (value) =>
   isHashObject(value) &&
@@ -334,39 +433,59 @@ const checkers = {
     return name === 'pos' && isPosition(value);
   },
   progress: (one, name, value) => name === 'p' && isProgress(value),
-  read: (one, name, value) => {
-    if (name === 'key') return isSafeName(value, MAX_KEY);
-    return deviceOf(name, 'w-') !== '' && isMark(value);
-  },
   draft: (one, name, value) => {
     if (name === 'key') return isSafeName(value, MAX_KEY);
-    if (name === 'seed') return isDraftSeed(value);
-    return deviceOf(name, 'd-') !== '' && isVersion(value);
+    return specOk(one.fields, name, value);
   },
 };
 
-const checkValue = (id, name, value) => {
+const checkStored = (id, name, value) => {
   const one = categoryOf(id);
-  if (one === null || one.scope !== 'portable') return false;
-  const check = checkers[one.merge];
+  const check = checkers[one?.merge];
   return check !== undefined && check(one, name, value);
 };
 
-const validateDelta = ({ delta }) => {
-  const one = byEntity.get(delta.entity);
-  if (one === undefined) return 'entity';
-  const { target, data } = delta;
-  const isTarget =
-    target.startsWith(`${one.entity}:`) && target.length <= MAX_TARGET;
-  if (!isTarget) return 'target';
-  for (const name of Object.keys(data)) {
-    const register = data[name]?.$lww;
-    if (register === undefined) return 'field';
-    if (!checkValue(one.id, name, register.value)) return `field/${name}`;
-  }
-  return true;
+const isOutgoingFile = (value) =>
+  isMedia(value, OUTGOING_NAMES) && isRandomId(value.local);
+
+const isFileField = (id, name) =>
+  FILE_TYPES.includes(categoryOf(id)?.fields?.[name]?.type);
+
+const checkValue = (id, name, value) => {
+  if (categoryOf(id)?.scope !== 'portable') return false;
+  if (checkStored(id, name, value)) return true;
+  return isFileField(id, name) && isOutgoingFile(value);
 };
 
-export { MAX_TARGET, MAX_KEY, CATEGORIES, STORAGE };
-export { categoryOf, classify, portableFields, defaultsOf, checkField };
-export { checkValue, validateDelta };
+const isPaged = (id) => categoryOf(id)?.newest !== undefined;
+
+const newestOf = (entity, id, value) => {
+  const at = categoryOf(entity).newest(value);
+  const time = Number.isSafeInteger(at) && at > 0 ? at : 0;
+  const rank = NEWEST_SPAN - Math.min(time, NEWEST_SPAN);
+  return `${String(rank).padStart(16, '0')}:${id}`;
+};
+
+// The file items a record of the collection names
+const filesOf = (id, value) => {
+  const fields = categoryOf(id)?.fields ?? {};
+  const files = [];
+  for (const name of Object.keys(fields)) {
+    const isFile = FILE_TYPES.includes(fields[name].type);
+    if (isFile && isFileItem(value?.[name])) files.push(value[name]);
+  }
+  return files;
+};
+
+const blobsOf = (id, value) => {
+  const blobs = new Set();
+  for (const file of filesOf(id, value)) {
+    blobs.add(file.blob);
+    if (file.details !== '') blobs.add(file.details);
+  }
+  return [...blobs].sort();
+};
+
+export { MAX_TARGET, CATEGORIES, categoryOf, classify, portableFields };
+export { defaultsOf, isFileItem, isOutgoingFile, checkStored, checkValue };
+export { blobsOf, filesOf, isFileField, isPaged, newestOf };

@@ -82,21 +82,25 @@ test('a query that stays busy fails after the last retry', async () => {
   assert.equal(storage.calls.length, BUSY_RETRIES + 1);
 });
 
-test('an abort or a closed storage stops the retries', async () => {
+test('an abort or a closed storage stops the retries', async (t) => {
   const { forEachPage } = await loadPages();
   const controller = new AbortController();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const waiting = Promise.withResolvers();
+  const { signal } = controller;
+  const listen = signal.addEventListener.bind(signal);
+  t.mock.method(signal, 'addEventListener', (...args) => {
+    listen(...args);
+    if (args[0] === 'abort') waiting.resolve();
+  });
   const busy = fakeStorage(() => {
-    setTimeout(() => controller.abort(new Error('stopped')), 10);
     throw coded('EBUSY');
   });
   const visit = () => assert.fail('no page');
-  const { signal } = controller;
-  const started = Date.now();
-  await assert.rejects(
-    forEachPage(busy, { entity: 'x' }, { signal }, visit),
-    /stopped/,
-  );
-  assert.ok(Date.now() - started < 45);
+  const pending = forEachPage(busy, { entity: 'x' }, { signal }, visit);
+  await waiting.promise;
+  controller.abort(new Error('stopped'));
+  await assert.rejects(pending, /stopped/);
   assert.equal(busy.calls.length, 1);
   const closed = fakeStorage(() => {
     throw coded('ECLOSED');

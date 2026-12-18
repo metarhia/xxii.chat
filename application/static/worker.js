@@ -7,15 +7,14 @@ import {
 } from './release-contract.js';
 import { onNotificationMessage, onNotificationClick } from './notifications.js';
 import { isRecordingUrl } from './recording-route.js';
-import { isSharedVideo, sendRange } from './video-range.js';
 import { isStudioAssetUrl } from './studio-store.js';
 import { isProtectedFileUrl } from './file-playback.js';
+import { isWatchFileUrl } from './file-watch.js';
 import { sha256Hex } from './hash.js';
 import {
   registerCache,
   appearance as readAppearance,
   serveLocal,
-  serveVideo,
   report,
   onSessionMessage,
   isLocked,
@@ -324,12 +323,13 @@ class CacheManager {
   handleFetch(event) {
     const { request } = event;
     const { method } = request;
-    if (method !== 'GET' && method !== 'HEAD') return;
     if (request.destination === 'serviceworker') return;
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) return;
+    if (method !== 'GET' && method !== 'HEAD' && !isWatchFileUrl(url)) return;
     if (
       isProtectedFileUrl(url) ||
+      isWatchFileUrl(url) ||
       isRecordingUrl(url) ||
       isStudioAssetUrl(url)
     ) {
@@ -339,9 +339,6 @@ class CacheManager {
           waitUntil: (task) => event.waitUntil(task),
         }),
       );
-    }
-    if (isSharedVideo(url)) {
-      return void event.respondWith(sendRange(event, url, serveVideo));
     }
     if (method !== 'GET') return;
     if (request.mode === 'navigate' && PAGES.has(url.pathname)) {

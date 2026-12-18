@@ -186,7 +186,6 @@ const readElement = async (read, at, limit) => {
   return storedElementAt(part, at, limit);
 };
 
-export { encodeSize, durationSlotOf, durationBytesOf };
-export { EBML_HEADER, SEGMENT, INFO, CLUSTER, TRACKS, TIMECODE };
-export { SEGMENT_CHILDREN, storedElementAt, childrenOf, unsignedOf };
-export { scaleOf, readElement, readSize };
+export { encodeSize, durationSlotOf, durationBytesOf, EBML_HEADER, SEGMENT };
+export { INFO, CLUSTER, TRACKS, TIMECODE, SEGMENT_CHILDREN, childrenOf };
+export { unsignedOf, scaleOf, readElement, readSize };

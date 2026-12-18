@@ -1,13 +1,16 @@
 # Chat
 
-Messages in channels and direct conversations, posts in feeds, threads, message
-actions and Markdown.
+Messages in chats, groups and direct conversations, posts in feeds,
+threads, message actions and Markdown.
 
-| Page                       | Contents                                                      |
-| -------------------------- | ------------------------------------------------------------- |
-| [messages.md](messages.md) | Message rows, actions, deletion, forwarding, reactions, votes |
-| [threads.md](threads.md)   | Replies, threads by colour, selection of a thread, quotes     |
-| [markdown.md](markdown.md) | Blocks, inlines, highlighted code, limits and safety          |
+| Page                                   | Contents                                                         |
+| -------------------------------------- | ---------------------------------------------------------------- |
+| [messages.md](messages.md)             | Message rows, actions, deletion, forwarding, reactions, votes    |
+| [two-nodes.md](two-nodes.md)           | Direct chats on two nodes, invitations and guest access          |
+| [threads.md](threads.md)               | Replies, threads by colour, selection of a thread, quotes        |
+| [groups.md](groups.md)                 | Chats, groups and feeds: founding, following, catalogue, members |
+| [markdown.md](markdown.md)             | Blocks, inlines, highlighted code, limits and safety             |
+| [signed-history.md](signed-history.md) | Records of periods the node signs, findings, checking a message  |
 
 What a user sees is described in the [README](../../../README.md#features).
 Entities, scopes and where records are kept:

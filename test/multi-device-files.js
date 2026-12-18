@@ -8,16 +8,19 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 const harness = require('./harness.js');
+const { fixture } = require('./recording-edit-fixture.js');
 const kit = require('./fixtures/multi-device/pairing-kit.js');
+const { fileUrlOf } = require('../application/static/file-playback.js');
 
 const { ORIGIN, launch, startCallServer } = harness;
 const { PEERS, READY, PERSONAL_READY, installation, linkByUrl, userOf } = kit;
-const { DEFAULT_CHUNK } = require('../application/static/file-manifest.js');
 
 const MARKER = 'PLAINTEXT-MARKER-of-a-private-clip';
 const LENGTH = 50 * 1024 * 1024 + 4321;
 const RECORDING = 3 * 1024 * 1024 + 99;
 const FILES = 'app.api.protectedfiles';
+const NAME = 'clip.mp4';
+const TARGET = 'recordings:clip-50m';
 
 const generate = (seed, length) => {
   const out = new Uint8Array(length);
@@ -48,9 +51,8 @@ const filesOf = async (directory) => {
 };
 
 const scan = async (file) => {
-  const needles = [Buffer.from(MARKER), Buffer.from('clip.mp4')];
+  const needles = [Buffer.from(MARKER), Buffer.from(NAME)];
   const overlap = Math.max(...needles.map(({ length }) => length)) - 1;
-  const hash = crypto.createHash('sha256');
   let tail = Buffer.alloc(0);
   let size = 0;
   try {
@@ -59,58 +61,20 @@ const scan = async (file) => {
       for (const needle of needles) {
         assert.equal(bytes.includes(needle), false, file);
       }
-      hash.update(chunk);
       size += chunk.length;
       tail = bytes.subarray(Math.max(0, bytes.length - overlap));
     }
-    return { digest: hash.digest('hex'), size };
+    return size;
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    if (error.code === 'ENOENT') return 0;
     throw error;
   }
 };
 
 const checkServer = async (directory) => {
-  const files = await filesOf(directory);
-  const root = path.join(directory, 'globalstorage');
-  const records = path.join(root, 'records') + path.sep;
-  const scanned = new Map();
-  for (const file of files) scanned.set(file, await scan(file));
   let total = 0;
-  const blobs = new Set();
-  for (const file of files) {
-    if (
-      !file.startsWith(records) ||
-      !/^[a-f0-9]{64}\.json$/.test(path.basename(file))
-    ) {
-      continue;
-    }
-    const { meta, state } = JSON.parse(await fs.readFile(file, 'utf8'));
-    if (meta.entity !== 'opaque-blob' || meta.deleted) {
-      continue;
-    }
-    assert.deepEqual(Object.keys(state), ['binary']);
-    const { binary } = state;
-    const { digest, namespace, size } = binary;
-    assert.match(meta.scope, /^local:opaque-blobs:[a-f0-9]{64}$/);
-    assert.equal(namespace, `opaque-${meta.scope.split(':').at(-1)}`);
-    assert.equal(meta.sync, 'local');
-    const folder = path.join(root, 'binaries', namespace);
-    const sealed = path.join(folder, 'sealed', `sha256-${digest}.json`);
-    const description = JSON.parse(await fs.readFile(sealed, 'utf8'));
-    assert.equal(description.manifest.digest, digest);
-    assert.equal(description.manifest.size, size);
-    const stored = path.join(folder, 'bodies', `${description.body}.bin`);
-    assert.deepEqual(scanned.get(stored), { size, digest }, stored);
-    if (blobs.has(stored)) continue;
-    blobs.add(stored);
-    total += size;
-  }
-  assert.ok(
-    blobs.size >= Math.ceil(LENGTH / DEFAULT_CHUNK),
-    `${blobs.size} blobs`,
-  );
-  assert.ok(total >= LENGTH, `${total} ciphertext bytes`);
+  for (const file of await filesOf(directory)) total += await scan(file);
+  assert.ok(total >= LENGTH, `${total} bytes on the node`);
 };
 
 const resultOf = async (tab, body, timeout) => {
@@ -163,15 +127,170 @@ const rangeOf = (url, start, end) => `
 const clickAt = (selector) =>
   `document.querySelector(${JSON.stringify(selector)}).click(); return true;`;
 
-const itemOf = (fileId) => `(await ${FILES}.list()).items.find(
-  (item) => item.fileId === ${JSON.stringify(fileId)})`;
+const recordOf = (target) => `(await app.api.personal.query({
+  entity: 'recordings', target: ${JSON.stringify(target)},
+})).items[0]?.value`;
+
+const recordingsNamed = (name, size) => `const { items } =
+  await app.api.personal.query({ entity: 'recordings', limit: 64 });
+  return items.some(({ value }) => value?.name === ${JSON.stringify(name)} &&
+    value.file?.size === ${size} && value.file.blob && value.operation);`;
+
+const lesson = `
+  const { RecordingWriter } = await import('/recorder.js');
+  const { sha256Hex } = await import('/hash.js');
+  const mime = 'video/mp4';
+  const clip = await (${fixture})(mime);
+  const writer = new RecordingWriter();
+  try {
+    await writer.open('lesson', {
+      title: 'Lesson', started: Date.now(), mime, extension: 'mp4',
+      imported: true, chat: app.chat, chatName: app.chatName(),
+    });
+    await writer.write('lesson', clip, 4200);
+    await writer.close('lesson', 4200);
+  } finally {
+    writer.stop();
+  }
+  return sha256Hex(await clip.arrayBuffer());`;
+
+const visit = async (browser, url) => {
+  const { sessionId } = await harness.openAt(browser, url);
+  try {
+    return await browser.evaluate(
+      sessionId,
+      `(async () => {
+        const { sha256Hex } = await import('/hash.js');
+        const video = document.querySelector('#watch-player');
+        const retry = document.querySelector('#watch-retry');
+        const deadline = AbortSignal.timeout(20000);
+        while (!video.readyState && retry.hidden) {
+          deadline.throwIfAborted();
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (video.hidden || video.error) {
+          return document.querySelector('#watch-status').textContent;
+        }
+        await video.play();
+        const { Metacom } = await import('/metacom.js');
+        const worker = navigator.serviceWorker.controller;
+        const client = Metacom.create(location.origin.replace(/^http/, 'ws'),
+          { worker });
+        const admission = await client.api.admission.state();
+        if (admission.state === 'accepted') throw new Error('Expected a guest');
+        const response = await fetch(video.currentSrc);
+        return sha256Hex(await response.arrayBuffer());
+      })()`,
+    );
+  } finally {
+    await disconnect(browser, sessionId);
+  }
+};
+
+const shareMenu = async (side, id) => {
+  await side.run(clickAt('#recordings-btn'));
+  const more = `.recording-item[data-id="${id}"] .recording-more`;
+  await side.wait(`return Boolean(document.querySelector('${more}'));`);
+  await side.run(clickAt(more));
+  const items = `document.querySelectorAll('.recording-menu .menu-item')`;
+  const found = await side.run(`
+    const actions = [...${items}];
+    const share = actions.find((item) => item.textContent === 'Share video');
+    share?.click();
+    return Boolean(share);`);
+  assert.ok(found, 'Share video in the recording menu');
+};
+
+test(
+  'a recording shared by link on two devices',
+  { timeout: 180000 },
+  async (t) => {
+    await startCallServer(t, { XXII_NODE_ACCESS: 'public' });
+    const browser = await launch(t, harness.MEDIA_FLAGS);
+    const a = await installation(t, browser, PEERS[0]);
+    const admin = await a.openMember();
+    await admin.wait(PERSONAL_READY);
+    await t.test('a missing recording is not an upload', async () => {
+      const message = await admin.run(`
+        const { linkMessage } = await import('/file-links.js');
+        return ${FILES}.share({ recording: 'missing' }).catch(linkMessage);`);
+      assert.equal(message, 'This video is unavailable.');
+    });
+    const digest = await admin.run(lesson);
+    const list = `${FILES}.sharedLinks({ recording: 'lesson' })`;
+    const status = `document.querySelector('dialog[open] [role=status]')`;
+    const make = 'dialog[open] .collection-toolbar button';
+    const input = `document.querySelector('dialog[open] .share-url input')`;
+    await shareMenu(admin, 'lesson');
+    await admin.wait(`return ${status}?.textContent === 'No links yet.';`);
+    await admin.run(clickAt(make));
+    await admin.wait(`return ${status}.textContent.includes('Uploading');`);
+    assert.deepEqual(await admin.run(`return ${list};`), []);
+    await t.test('one request waits for the upload and the link', async () => {
+      await admin.wait(`return ${status}.textContent === 'Link made.';`);
+    });
+    await admin.wait(`return (await ${list}).length === 1;`);
+    const [made] = await admin.run(`return ${list};`);
+    const { hash, url } = made;
+    const address = ORIGIN + url;
+    const show = `return ${FILES}.sharedLink({ hash: '${hash}' });`;
+    await t.test('the dialog gives a complete working address', async () => {
+      assert.equal(await admin.run(`return ${input}.value;`), address);
+      const copied = await admin.run(`
+        let result;
+        navigator.clipboard.writeText = async (text) => { result = text; };
+        document.querySelector('dialog[open] .share-url button').click();
+        return result;`);
+      assert.equal(copied, address);
+      assert.equal(await visit(browser, address), digest);
+    });
+    assert.deepEqual(await admin.run(show), { hash, url, linked: true });
+    assert.deepEqual(await admin.run(show), { hash, url, linked: true });
+    await admin.run(`document.querySelector('dialog[open]').close();`);
+    const b = await installation(t, browser, PEERS[1]);
+    const { userId } = await userOf(admin);
+    const joiner = await linkByUrl(admin, b, userId);
+    await joiner.wait(PERSONAL_READY);
+    await joiner.wait(`return (await ${list}).length === 1;`);
+    assert.deepEqual(await joiner.run(`return ${list};`), [made]);
+    assert.deepEqual(await joiner.run(show), { hash, url, linked: true });
+    await disconnect(browser, admin.tab);
+    await t.test('a visitor opens the link without an account', async () => {
+      assert.equal(await visit(browser, address), digest);
+    });
+    await t.test(
+      'the other device has the same link in Recordings',
+      async () => {
+        await shareMenu(joiner, 'remote-lesson');
+        await joiner.wait(`return Boolean(${input});`);
+        assert.equal(await joiner.run(`return ${input}.value;`), address);
+      },
+    );
+    await joiner.run(clickAt('dialog[open] .collection-row > button'));
+    await joiner.wait(`return ${status}.textContent.includes('no longer');`);
+    assert.equal(await joiner.run(`return ${input};`), null);
+    assert.deepEqual(await joiner.run(`return ${list};`), []);
+    assert.equal(await joiner.run(show), null);
+    await t.test('a new visitor cannot use the withdrawn link', async () => {
+      assert.equal(await visit(browser, address), 'This video is unavailable.');
+    });
+    await joiner.run(clickAt(make));
+    await joiner.wait(`return ${status}.textContent === 'Link made.';`);
+    const [again] = await joiner.run(`return ${list};`);
+    assert.notEqual(again.hash, hash);
+    assert.notEqual(again.url, url);
+    assert.equal(await joiner.run(show), null);
+    await disconnect(browser, joiner.tab);
+    assert.equal(await visit(browser, ORIGIN + again.url), digest);
+    assert.equal(await visit(browser, address), 'This video is unavailable.');
+  },
+);
 
 test(
   'protected files move between devices without the creator online',
   { timeout: 900000 },
   async (t) => {
-    const environment = { XXII_PERSIST_PRIVATE_CIPHERTEXT: '1' };
-    const server = await startCallServer(t, environment);
+    const server = await startCallServer(t);
     const browser = await launch(t, []);
     const a = await installation(t, browser, PEERS[0]);
     const b = await installation(t, browser, PEERS[1]);
@@ -184,36 +303,36 @@ test(
     let added = null;
 
     await t.test('a 50 MiB file is sealed and uploaded', async () => {
-      added = await resultOf(
+      const chat = await resultOf(
         admin,
         `${PAGE_GENERATE}
-        const { addProtectedFile } = await import('/file-client.js');
+        const { holdFile } = await import('/file-client.js');
         const bytes = generate(7, ${LENGTH});
         const blob = new Blob([bytes], { type: 'video/mp4' });
-        return addProtectedFile(app.metacom, blob,
-          { name: 'clip.mp4', kind: 'video', mime: 'video/mp4' });`,
+        const chat = 'personal:' + app.userId;
+        const meta = { chat, name: ${JSON.stringify(NAME)}, mime: 'video/mp4' };
+        const file = await holdFile(app.metacom, blob, meta);
+        await app.api.personal.mutate({
+          entity: 'recordings', target: ${JSON.stringify(TARGET)},
+          fields: { name: ${JSON.stringify(NAME)}, kind: 'video', file,
+            duration: 1000, at: Date.now() },
+        });
+        return chat;`,
         180000,
       );
-      assert.equal(added.length, LENGTH);
-      try {
-        await admin.wait(
-          `const state = await ${FILES}.state();
-          const p = await app.api.personal.state();
-          return state.pending === 0 && state.active.length === 0 &&
-            p.outbox.committed === 0 && p.outbox.queued === 0;`,
-          180000,
-        );
-      } catch (error) {
-        const seen = await admin.run(`return {
-          files: await ${FILES}.state(),
-          personal: await app.api.personal.state() };`);
-        error.message += ` ${JSON.stringify(seen)}`;
-        throw error;
-      }
-      const local = await admin.run(`return (await ${FILES}.list()).items;`);
-      assert.equal(
-        local.find(({ fileId }) => fileId === added.fileId).status,
-        'complete',
+      const record = recordOf(TARGET);
+      await admin.wait(`return Boolean(${record}?.file?.blob);`, 180000);
+      const { file, operation } = await admin.run(`return ${record};`);
+      added = { chat, file, operation };
+      assert.equal(added.file.size, LENGTH);
+      assert.match(added.file.blob, /^[0-9a-f]{64}$/);
+      assert.match(operation, /^[A-Za-z0-9_-]{22}$/);
+      assert.equal('local' in added.file, false);
+      await admin.wait(
+        `const state = await ${FILES}.state();
+        return !state.sending.length && !state.active.length &&
+          state.bytes >= ${LENGTH};`,
+        180000,
       );
     });
     if (!added) return;
@@ -250,16 +369,12 @@ test(
         );
         await admin.run(clickAt(toggle));
         await admin.wait(
-          `const { items } = await ${FILES}.list({ kind: 'recording' });
-          return items.some((item) => item.name === 'Standup recording' &&
-            item.status === 'complete' && item.length === ${RECORDING});`,
+          recordingsNamed('Standup recording', RECORDING),
           120000,
         );
         await admin.wait(
           `const state = await ${FILES}.state();
-        const p = await app.api.personal.state();
-        return state.pending === 0 && state.active.length === 0 &&
-          p.outbox.committed === 0 && p.outbox.queued === 0;`,
+          return !state.sending.length && !state.active.length;`,
           120000,
         );
         published = true;
@@ -270,9 +385,9 @@ test(
     await t.test(
       'another device reads a range with the creator closed',
       async () => {
-        const wanted = itemOf(added.fileId);
+        const wanted = `return ${recordOf(TARGET)};`;
         try {
-          await joiner.wait(`return Boolean(${wanted});`, 60000);
+          await joiner.wait(`return Boolean(${recordOf(TARGET)}?.file);`);
         } catch (error) {
           const probe = (name, call) =>
             joiner
@@ -281,47 +396,45 @@ test(
               .catch((e) => ({ [name]: `failed ${e.message}` }));
           const seen = await Promise.all([
             probe('files', `${FILES}.state()`),
-            probe('refs', `app.api.personal.query({ entity: 'file' })`),
             probe('personal', `app.api.personal.state()`),
           ]);
           error.message += ` ${JSON.stringify(seen)}`;
           throw error;
         }
-        const item = await joiner.run(`return ${wanted};`);
-        assert.equal(item.name, 'clip.mp4');
-        assert.equal(item.status, 'remote');
-        assert.equal(item.present, 0);
-        const link = await joiner.run(
-          `return ${FILES}.url({ fileId: ${JSON.stringify(item.fileId)} });`,
-        );
+        const { file, operation } = await joiner.run(wanted);
+        assert.deepEqual(file, added.file);
+        assert.equal(operation, added.operation);
+        const before = await joiner.run(`return ${FILES}.state();`);
+        assert.equal(before.bytes, 0);
+        const { chat } = added;
+        const { blob, name, mime, size } = file;
+        const url = fileUrlOf(blob, name, chat, mime, size, operation);
         const start = 7 * 1024 * 1024 + 123;
         const end = start + 4095;
-        const part = await joiner.run(rangeOf(link.url, start, end));
+        const part = await joiner.run(rangeOf(url, start, end));
         assert.equal(part.status, 206);
         assert.equal(part.range, `bytes ${start}-${end}/${LENGTH}`);
         const expected = Buffer.from(bytes.subarray(start, end + 1));
         assert.deepEqual(Buffer.from(part.base64, 'base64'), expected);
-        const after = await joiner.run(`return ${wanted};`);
-        assert.equal(after.status, 'remote');
-        assert.equal(after.present, 0);
+        const route = JSON.stringify({ chat, blob, size, operation });
         const retained = await resultOf(
           joiner,
-          `return ${FILES}.fetch({ fileId: ${JSON.stringify(item.fileId)} });`,
+          `return ${FILES}.fetch(${route});`,
           240000,
         );
         assert.equal(retained.state, 'complete', JSON.stringify(retained));
-        const done = await joiner.run(`return ${wanted};`);
-        assert.equal(done.status, 'complete');
-        assert.equal(done.present, done.chunks);
+        const after = await joiner.run(`return ${FILES}.state();`);
+        assert.ok(after.bytes >= LENGTH, JSON.stringify(after));
         const downloaded = await resultOf(
           joiner,
           `
-          const reply = await fetch(${JSON.stringify(link.url)});
+          const reply = await fetch(${JSON.stringify(url)});
           const data = await reply.arrayBuffer();
           const digest = await crypto.subtle.digest('SHA-256', data);
           const hash = Array.from(new Uint8Array(digest),
             (byte) => byte.toString(16).padStart(2, '0')).join('');
-          return { status: reply.status, size: data.byteLength, hash };
+          return { status: reply.status, size: data.byteLength, hash,
+            type: reply.headers.get('Content-Type') };
         `,
           240000,
         );
@@ -329,6 +442,7 @@ test(
           status: 200,
           size: LENGTH,
           hash: sha(bytes),
+          type: 'video/mp4',
         });
       },
     );
@@ -338,12 +452,11 @@ test(
       'the linked library opens a completed recording on demand',
       async () => {
         await joiner.wait(
-          `const reply = await ${FILES}.recordings();
-        return reply.items.some((item) => item.name === 'Standup recording');`,
+          recordingsNamed('Standup recording', RECORDING),
           180000,
         );
         await joiner.run(clickAt('#recordings-btn'));
-        const row = `.recordings-list .recording-item[data-id^="remote-"]`;
+        const row = '.recordings-list [data-id="remote-rec-sync"]';
         await joiner.wait(
           `return Boolean(document.querySelector(${JSON.stringify(row)}));`,
           60000,
@@ -357,7 +470,7 @@ test(
           `return document.querySelector(${JSON.stringify(row)} +
           ' .recording-source').title;`,
         );
-        assert.match(mark, /On another device/);
+        assert.match(mark, /From another device/);
         await joiner.run(
           `document.querySelector(${JSON.stringify(row)} +
           ' .recording-poster-play').click(); return true;`,

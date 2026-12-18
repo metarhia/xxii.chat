@@ -846,3 +846,40 @@ test('stage restores retained receivers after partial resume', async (t) => {
   stage.levels.stop();
   stage.volume.stop();
 });
+
+test('forced relay without TURN opens no media link', async (t) => {
+  const { CallSession } = await load();
+  const links = createConnections([]);
+  const call = 'relay';
+  const ice = async () => ({
+    iceTransportPolicy: 'relay',
+    iceServers: [{ urls: 'stun:127.0.0.1' }],
+  });
+  const session = new CallSession({
+    api: createApi(),
+    call,
+    endpoint: 'ada',
+    ice,
+    connection: links.connection,
+  });
+  t.after(() => session.close());
+  session.receive(
+    'state',
+    stateOf(call, 1, [person('ada', 5), person('bob', 1)]),
+  );
+  await flush();
+  assert.equal(links.connections.length, 0);
+});
+
+test('local reload keeps guest calls and the smaller id wins', async () => {
+  const { LiveCalls } = await import('../application/static/live-calls.js');
+  const live = new LiveCalls();
+  const chat = `${'a'.repeat(64)}_${'b'.repeat(64)}`;
+  const remote = { call: 'Z', chat: `direct:${chat}`, count: 1 };
+  live.update({ ...remote, call: 'a' });
+  live.update(remote, true);
+  assert.equal(live.inChat(chat).call, 'Z');
+  assert.deepEqual((await live.reload(async () => [])).gone, ['a']);
+  live.end('Z');
+  assert.equal(live.inChat(chat).call, 'a');
+});

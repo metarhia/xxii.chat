@@ -22,7 +22,7 @@ const isDone = (flow) => {
 
 const termsView = (terms) => {
   if (terms === null) return null;
-  return { perms: terms.perms.slice(), history: terms.history };
+  return { kind: terms.kind };
 };
 
 const needsOf = (session) => {
@@ -40,7 +40,6 @@ const flowView = (flow) => {
     expires: flow.exp,
     notice: flow.notice,
     enrolled: flow.enrolled,
-    resuming: flow.resuming === true,
   };
   if (flow.role === 'relay') {
     const { status, error } = flow;

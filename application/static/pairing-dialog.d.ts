@@ -26,6 +26,7 @@ interface PairingEvents {
     sas?: string;
     fingerprint?: string;
   }>;
+  'xxii-pairing-terms': CustomEvent<{ kind: 'full' | 'storage' }>;
   'xxii-pairing-copy-link': CustomEvent<{ text: string }>;
   'xxii-pairing-copy-code': CustomEvent<{ text: string }>;
   'xxii-pairing-copy-print': CustomEvent<{ text: string }>;

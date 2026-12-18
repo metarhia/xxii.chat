@@ -241,4 +241,4 @@ const createConflictDialog = () => {
   return new Dialog();
 };
 
-export { createConflictDialog, valueText, needsVersion };
+export { createConflictDialog };

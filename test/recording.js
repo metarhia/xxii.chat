@@ -6,15 +6,11 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const {
-  MEDIA_FLAGS,
-  launch,
-  startCallServer,
-  openAs,
-  openPage,
-  stopRecording,
-  CALL_FLAGS,
-} = harness;
+const { startCall, waitFor } = require('./fixtures/media-call.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
+
+const { MEDIA_FLAGS, launch, startCallServer, stopRecording, CALL_FLAGS } =
+  harness;
 
 const RECORD_MS = 5000;
 const DURATION_SLACK_MS = 1000;
@@ -38,41 +34,6 @@ const FIELDS = [
   'background',
   'image',
 ];
-
-const waitFor = (browser, session, body, timeoutMs = 20000) =>
-  harness.waitUntil(browser, session, body, { timeoutMs, front: true });
-
-const startCall = async (t, browser) => {
-  const run = (session, body) => harness.run(browser, session, body);
-  const first = await openAs(t, browser, 'alex');
-  const second = await openAs(t, browser, 'bob');
-  const left = first.sessionId;
-  const right = second.sessionId;
-  await run(
-    left,
-    `app.selectChat('general');
-    await app.startCall('general');
-    return true;`,
-  );
-  const token = await run(left, 'return app.callToken;');
-  await run(
-    right,
-    `app.selectChat('general');
-    await app.startCall('general', { token: ${JSON.stringify(token)} });
-    return true;`,
-  );
-  const join = `const button = document.querySelector(
-    '#prejoin [data-action=join]');
-    if (!button || button.disabled) return false;
-    button.click();
-    return true;`;
-  await waitFor(browser, left, join);
-  await waitFor(browser, right, join);
-  const linked = 'return app.callSession?.linkCount === 1;';
-  await waitFor(browser, left, linked);
-  await waitFor(browser, right, linked);
-  return { left, right, first, second };
-};
 
 const storedScript = (wanted = '') => `
   const { items } = await app.api.recordingstore.list();
@@ -325,8 +286,9 @@ test(
     assert.equal(stored.meta.mime, chosen);
     assert.ok(chosen.startsWith('video/'), chosen);
     assert.equal(stored.meta.id, stored.ids[0]);
-    assert.equal(stored.meta.chat, 'general');
-    assert.equal(stored.meta.chatName, '!general');
+    const general = await harness.general();
+    assert.equal(stored.meta.chat, general);
+    assert.equal(stored.meta.chatName, '!Chat');
     assert.equal(stored.meta.call, await run('return app.callSession.call;'));
     assert.ok(stored.meta.stopped >= stored.meta.started + RECORD_MS);
     assert.ok(stored.meta.duration >= RECORD_MS);
@@ -338,7 +300,7 @@ test(
     assert.equal(stored.meta.options.quality, '720p30');
     assert.equal(stored.meta.options.people, 'grid');
     assert.equal(stored.meta.folder, undefined);
-    assert.ok(stored.meta.title.startsWith('!general 20'));
+    assert.ok(stored.meta.title.startsWith('!Chat 20'));
     assert.deepEqual(stored.jpeg, [0xff, 0xd8]);
     assert.ok(stored.poster > 0);
     t.diagnostic(
@@ -383,13 +345,15 @@ test(
     assert.equal(fetched.missing, 404);
     assert.ok(fetched.disposition.startsWith('attachment; filename="a.mp4"'));
 
+    const stopped = chatScript(`const cards = chatEntries('recording');
+      return cards.length === 1 && typeof cards[0].stopped === 'number';`);
+    await waitFor(browser, left, stopped);
     const record = await run(
-      `const ids = Array.from(app.replica.keys('recording'));
-      const record = app.replica.get(ids[0]);
-      return { count: ids.length, ...record, peer: app.userId };`,
+      chatScript(`const cards = chatEntries('recording');
+      return { count: cards.length, ...cards[0], peer: app.userId };`),
     );
     assert.equal(record.count, 1);
-    assert.equal(record.chat, 'general');
+    assert.equal(record.chat, general);
     assert.equal(record.nick, 'alex');
     assert.equal(record.author, record.peer);
     assert.equal(record.call, await run('return app.callSession.call;'));
@@ -401,13 +365,7 @@ test(
         .some((card) =>
           /^● @alex recorded \\d+ min▶ watch$/.test(card.textContent));`,
     );
-    await waitFor(
-      browser,
-      right,
-      `const ids = Array.from(app.replica.keys('recording'));
-      return ids.length === 1 &&
-        typeof app.replica.get(ids[0]).stopped === 'number';`,
-    );
+    await waitFor(browser, right, stopped);
     assert.deepEqual(browser.errors, []);
   },
 );
@@ -453,7 +411,7 @@ const SETUP = `
     });
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     await recorder.start({
-      id, title: 'test', chat: 'general', chatName: '!general', call: '',
+      id, title: 'test', chat: app.chat, chatName: app.chatName(), call: '',
       started: Date.now(), options, people: ['ada'],
     });
     const started = performance.now();
@@ -481,7 +439,7 @@ for (const extension of ['mp4', 'webm']) {
     async (t) => {
       await startCallServer(t);
       const browser = await launch(t, MEDIA_FLAGS);
-      const session = await openPage(browser);
+      const session = await harness.openPerson(t, browser, 'ada');
       const run = (body) => harness.run(browser, session, body);
       await harness.wait(
         browser,

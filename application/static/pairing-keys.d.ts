@@ -7,8 +7,7 @@ interface PairingKeys {
 }
 
 interface Terms {
-  perms: string[];
-  history: string;
+  kind: 'full' | 'storage';
   admission: string;
 }
 
@@ -19,7 +18,6 @@ declare function termsTranscript(
   rev: number,
 ): Promise<Uint8Array>;
 declare function commitOf(fields: unknown): Promise<Uint8Array>;
-declare function sasOf(bytes: Uint8Array): string;
 declare function deriveKeys(options: {
   privateKey: CryptoKey;
   peerPublic: Uint8Array;
@@ -44,12 +42,6 @@ declare function verifyApproveMac(
   terms: Uint8Array,
   mac: Uint8Array,
 ): Promise<boolean>;
-declare function nonceOf(counter: number): Uint8Array;
-declare function aadOf(
-  id: string,
-  direction: string,
-  counter: number,
-): Uint8Array;
 declare function sealInner(
   key: Uint8Array,
   id: string,
@@ -69,14 +61,11 @@ export {
   transcriptOf,
   termsTranscript,
   commitOf,
-  sasOf,
   deriveKeys,
   proofMac,
   verifyProofMac,
   approveMac,
   verifyApproveMac,
-  nonceOf,
-  aadOf,
   sealInner,
   openInner,
 };

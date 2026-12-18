@@ -1,6 +1,6 @@
 import { b64u } from './canonical.js';
 import { productId, productData } from './storage-schema.js';
-import { readGenesis } from './identity-records.js';
+import { eventIdOf, startState } from './account-list.js';
 import { deviceIdOf, isUserId, isRandomId } from './ids.js';
 
 const ENTITY = 'installation';
@@ -28,6 +28,7 @@ const saveInstallation = async (store, data, revision) => {
 };
 
 const validEnrollment = async (value) => {
+  const userId = await eventIdOf(value?.genesis).catch(() => '');
   if (
     !value ||
     !['merge', 'replace'].includes(value.policy) ||
@@ -35,7 +36,7 @@ const validEnrollment = async (value) => {
     !isUserId(value.from) ||
     !Number.isSafeInteger(value.at) ||
     value.at < 0 ||
-    (await readGenesis(value.genesis)).userId !== value.userId
+    userId !== value.userId
   ) {
     deny('identity/corrupt', 'enrollment');
   }
@@ -152,12 +153,13 @@ const openLocked = async (env, makeGenesis, reset) => {
     await saveInstallation(storage, state, revision);
   }
   const { genesisText, enrollment, persisted, createdAt } = state;
-  const own = await readGenesis(genesisText);
+  const own = await startState(genesisText);
+  const [device] = own.state.devices;
   if (
-    keys.deviceId !== own.device.deviceId ||
+    keys.deviceId !== device.deviceId ||
     keys.deviceId !== state.deviceId ||
-    b64u(keys.encPublic) !== own.device.enc ||
-    b64u(keys.signPublic) !== own.device.sign
+    b64u(keys.encPublic) !== device.enc ||
+    b64u(keys.signPublic) !== device.sign
   ) {
     deny('identity/corrupt', 'genesis key mismatch');
   }
@@ -169,7 +171,8 @@ const openLocked = async (env, makeGenesis, reset) => {
     createdAt,
     genesisText,
     enrollment,
-    userId: own.userId,
+    userId: own.eventId,
+    name: device.name,
   };
 };
 
@@ -187,7 +190,7 @@ const withInstallation = async (env, make, reset) => {
     if (
       error.code === 'ECORRUPT' ||
       error.code === 'EKEY' ||
-      error.code?.startsWith('genesis/') ||
+      error.code?.startsWith('account/') ||
       error.code?.startsWith('canonical/')
     ) {
       deny('identity/corrupt', 'installation', error);
@@ -204,12 +207,12 @@ const saveEnrollment = (env, fields) =>
     const found = await env.storage.readRecord(installationId());
     if (found?.data.phase !== 'ready') deny('identity/lost', 'installation');
     const { data, revision } = found;
-    const current =
-      data.enrollment?.userId ?? (await readGenesis(data.genesisText)).userId;
+    const own = await eventIdOf(data.genesisText);
+    const current = data.enrollment?.userId ?? own;
     if (current !== fields.from) deny('identity/changed', 'enrollment source');
     const enrollment = await validEnrollment({ ...fields, at: Date.now() });
     await saveInstallation(env.storage, { ...data, enrollment }, revision);
     return enrollment;
   });
 
-export { deny, openIdentity, resetIdentity, saveEnrollment };
+export { openIdentity, resetIdentity, saveEnrollment };

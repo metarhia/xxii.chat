@@ -392,6 +392,7 @@ class Menu {
 
   #teardown(shouldRelease) {
     if (!this.#isOpen) return;
+    this.#listen(false);
     this.#returnFocus();
     this.#markTrigger('false');
     this.#hideBackdrop();
@@ -407,7 +408,6 @@ class Menu {
     this.isLifted = false;
     this.#element.classList.add('hidden');
     this.#element.classList.remove('lifted', 'sheet');
-    this.#listen(false);
     if (current === this) current = null;
     if (shouldRelease) this.#syncLayer(false);
   }

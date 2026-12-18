@@ -102,15 +102,18 @@ const stopTranscription = (root) => {
   return true;
 };
 
-const transcribeMedia = async (load, language, signal) => {
+const transcribeMedia = async (load, language, signal, cloud) => {
   const source = await load(signal);
   signal.throwIfAborted();
   if (!source) throw new Error('Media is unavailable');
-  return transcribe(source, { language, signal });
+  return transcribe(source, { language, signal, cloud });
 };
+
+const localOnly = (run) => run(false);
 
 const bindTranscript = (toggle, output, options) => {
   const { load, language, setLanguage, prepare, name } = options;
+  const speech = options.speech ?? localOnly;
   const hasIcon = Boolean(toggle.firstElementChild);
   let transcript = '';
   let lastLanguage = '';
@@ -140,10 +143,10 @@ const bindTranscript = (toggle, output, options) => {
     const controller = new AbortController();
     const request = { output, status, controller };
     active = request;
-    const result = await transcribeMedia(load, lang, controller.signal).then(
-      transcriptResult,
-      transcriptFailure,
-    );
+    const { signal } = controller;
+    const result = await speech((cloud) =>
+      transcribeMedia(load, lang, signal, cloud),
+    ).then(transcriptResult, transcriptFailure);
     if (active !== request) return;
     active = null;
     transcript = result.transcript;

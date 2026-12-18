@@ -100,4 +100,4 @@ const openSession = async (doc, client) => {
   await showLockScreen(doc, client);
 };
 
-export { showLockScreen, openSession };
+export { openSession };

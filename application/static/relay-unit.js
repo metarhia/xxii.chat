@@ -10,9 +10,10 @@ const createRelayUnit = (name, offline, configure) => {
   let current = null;
   let loading = null;
 
+  // A unit the connection has keeps it: a guest may not ask again
   const load = async (server) => {
     if (!server?.active) throw coded(offline);
-    await server.load(name);
+    if (!server.api?.[name]) await server.load(name);
     const api = server.api[name];
     return configure ? configure(api, server) : api;
   };

@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { Metacom, Server } = require('metacom');
 const { open, Permissions, registerStorage } = require('globalstorage');
+const { defer } = require('../harness.js');
 
 const noop = () => {};
 const logger = { log: noop, info: noop, warn: noop, error: noop, debug: noop };
@@ -19,6 +20,7 @@ const ROUTES = [
 const createHub = async (t, options = {}) => {
   const { schema, rules = WRITE, routes = ROUTES, ...limits } = options;
   const storage = await open({ memory: true, schema, ...limits });
+  defer(t, () => storage.close());
   const permissions = new Permissions();
   const server = new Server(
     { console: logger },
@@ -31,6 +33,7 @@ const createHub = async (t, options = {}) => {
     },
   );
   await server.listen();
+  defer(t, () => server.close());
   const grants = new Map();
   server.register('hubSession', {
     open({ replica, selection = rules }, { client }) {
@@ -43,11 +46,11 @@ const createHub = async (t, options = {}) => {
   });
   const methods = Object.fromEntries(routes.map((name) => [name, 'public']));
   const service = registerStorage(server, storage, { permissions, methods });
-  const connections = [];
+  defer(t, () => service.close());
   const address = `ws://127.0.0.1:${server.httpServer.address().port}/`;
   const attach = async (local, replica, selection = rules) => {
     const connection = await Metacom.connect(address);
-    connections.push(connection);
+    defer(t, () => connection.close());
     await connection.load('hubSession', 'globalstorage');
     const grant = await connection.api.hubSession.open({ replica, selection });
     const access = Permissions.local(selection);
@@ -55,13 +58,7 @@ const createHub = async (t, options = {}) => {
     await local.sync.attach(connection, attached);
     return connection;
   };
-  t.after(async () => {
-    for (const connection of connections) connection.close();
-    service.close();
-    await server.close();
-    await storage.close();
-  });
   return { storage, permissions, server, attach };
 };
 
-module.exports = { createHub, WRITE };
+module.exports = { createHub };

@@ -16,6 +16,8 @@ interface AppShell extends HTMLElement {
   readonly thread: ShellTag<'xxii-thread-bar'>;
   readonly pick: ShellTag<'xxii-pick-bar'>;
   readonly request: ShellTag<'xxii-contact-request'>;
+  readonly access: ShellTag<'xxii-access-notice'>;
+  readonly recovery: ShellTag<'xxii-recovery-notice'>;
   readonly palette: ShellTag<'xxii-emoji-palette'>;
   readonly menu: ShellTag<'xxii-menu'>;
   readonly navMenu: ShellTag<'xxii-menu'>;

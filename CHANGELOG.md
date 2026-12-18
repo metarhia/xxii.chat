@@ -4,68 +4,121 @@
 
 To be released as 0.2.0. Changes since 0.1.74.
 
-Breaking:
+### Upgrading from 0.1.74
 
-- Storage, identity and network formats are new. There is no migration: start
-  a node with an empty `XXII_DATA` folder and clear the site data in browsers
-- Contacts and direct conversations use account and device keys instead of a
-  random peer ID
+- The storage, identity and network formats have changed. There is no
+  migration. Start the node with an empty `XXII_DATA` directory and clear
+  the site's data in each browser. Contacts now use account ids.
+- Set `XXII_NODE_ADMINS` to the account ids of the node administrators.
+  Only the device that manages an administrator's account can decide
+  requests for service.
+- Remove overrides for `config/scale.js`, `sid`, `regenerate`, `persistent`
+  and `limits` in `config/sessions.js` and `size` in `config/cache.js`.
+  Impress rejects those settings.
 
-Accounts and devices:
+### Accounts and devices
 
-- An account is a set of linked devices with their own keys. Link a device by
-  QR code, link, code or text and compare the digits on both screens
-- Device permissions, revocation, transfer of the managing device, recovery
-  file and review of data held after a revocation
-- Personal data (contacts, drafts, read marks, collections, settings) is
-  synchronized between own devices in encrypted form
-- Optional password protects local keys, the application locks after
-  inactivity and sleep
-- "Reset device" in settings
+- Link a device by QR code, link, code or text. Compare the digits on
+  both screens and choose a full device to read and send messages or a
+  storage device to keep encrypted copies.
+- Manage devices, transfer control of the account and set up recovery
+  in Settings. A recovery code opens earlier history. If the node is
+  unreachable, use the backup file to review which devices to keep.
+- Protect the keys on this device with a password and lock the app after
+  inactivity or sleep. Checking the lock status keeps the idle time you
+  just chose. **Reset device** lets you start over.
+- After **Clear all data**, open chat tabs start with a fresh service
+  worker even when one tab takes longer to reload.
+- Your devices share an encrypted copy of your profile, photo, contacts,
+  drafts, collections, settings, shared recordings and chat keys. A new
+  device downloads the current items. You can review conflicting changes
+  in Settings.
+- If a settings reset is refused, you see **Could not reset settings**
+  and keep your preferences.
 
-Chats:
+### Contacts and direct chats
 
-- Direct conversations are encrypted end to end, with requests, blocking and
-  delivery marks, through the node or directly between devices
-- Select which chats and feeds of a node are kept on this device. Nodes can
-  mirror chats of a parent node, devices can exchange them without a node
-- Conflicts of concurrent edits can be reviewed, and editors see who else is
-  editing a record
-- Home screen with activity, shared `@name` and `!channel` forms, simpler
-  navigation
+- **Invite contact** makes a single-use link and QR code valid for seven
+  days. People on different nodes can add each other without moving
+  accounts. You can withdraw invitations, cancel requests or block a
+  contact. Removal stays private and keeps the chat history. Your earlier
+  links stop working for that person. Invite them again or use a valid
+  link they sent you, including one from their new server. A block stays
+  until its owner lifts it.
+- If a cancellation crosses an acceptance, the chat shows the person
+  who accepted that the answer is unconfirmed. Either person can invite
+  again, even when one node has no record of the contact.
+- Direct messages are encrypted end to end. Devices can deliver messages
+  and files directly while the nodes keep copies for offline devices.
+  Both first messages open even if each person started the chat at once.
+- A contact on another node joins as a guest of that conversation. Each
+  node keeps its own copy. Messages show delivery to each node and retry
+  independently after a break. Read positions follow the account.
+- Full devices keep the whole direct history for offline reading and
+  search, including messages sent before linking or recovery. **Storage**
+  shows progress and lets you retry after freeing space.
 
-Calls:
+### Chats, groups and feeds
 
-- Call participants and signaling are bound to signed-in devices
-- Saved microphone and screen choices for call recordings
+- The home screen shows activity. Browse open chats and feeds in the node
+  catalogue and follow them on all your devices. Opening a collection,
+  recording or settings leaves the chat underneath unread.
+- When creating a chat, choose who can enter and whether the node can
+  read it. These choices are permanent. In a feed only owners and admins
+  publish and delete posts. You can delete a post from its card or the
+  open article. Readers can still open the comments on a deleted post.
+- Groups have owners, admins, members and readers. Closed groups support
+  up to 1,000 accounts. Invitations from people outside your contacts
+  appear as requests. After leaving, you can keep or delete your copy.
+- Owners and admins can moderate open chats, feeds, ordinary groups and
+  their comments. Node administrators can moderate open chats from their
+  managing device. **Undo** cancels a pending deletion.
+- Jump to a quote, pin or search result and load older messages on demand.
+  Pins, saved messages and followed threads open in pages. Names carry a
+  short account mark where two people use the same name.
+- The outbox keeps messages across restarts. You can continue writing
+  during a file upload, see why a message is waiting and retry or cancel
+  a failed send. Interrupted file transfers resume from confirmed parts.
+- Deleting a message or feed post while the tab awaits confirmation
+  cancels the send if possible. Otherwise it queues the deletion with
+  the usual **Undo** option.
 
-Recording, video and studio:
+### Calls, recordings and video
 
-- Recordings, studio assets and shared videos are kept in globalstorage with
-  integrity checks and are written by a storage worker
-- Edited recordings keep the exact length: smart cuts encode only the edges
-  and copy the rest. The cut table shows estimated sizes, waveforms are
-  prepared in advance
-- Save marked spans as separate recordings, select several recordings to
-  attach or delete, picture layouts with a camera
-- Full screen playback and controls over the video in chats
-- A shared video asks another viewer again after a failed piece
+- If you cancel a voice message before the browser grants microphone
+  access, the app releases the microphone as soon as access arrives.
+- Direct calls ring across nodes. Answering on one device stops the other
+  rings. If both people call at once they join the same call. Reconnecting
+  refreshes the list of active calls. **Force relay** requires TURN for
+  calls.
+- Recordings remember microphone and screen choices. The editor shows
+  waveforms and estimated sizes, copies unchanged footage and encodes
+  only cut edges. Save marked sections separately or select several
+  recordings to attach or delete.
+- Review a recording in the composer before publishing. **Share video**
+  creates a link after the upload finishes. Linked devices can copy and
+  withdraw it. An account can have up to 512 active links.
+- A link on a public node works without an account. A private node
+  requires an accepted account. The player verifies video parts from the
+  node and other viewers. **Force relay** uses the node alone.
+- Watch in full screen, keep playlists and resume from your saved
+  position. **Keep a copy** works offline after the download finishes,
+  even for guests. A partial download can be resumed or removed.
 
-Security and network:
+### Nodes and storage
 
-- The key of a node is pinned. A changed key is refused until it is reviewed
-- The application shows how each connection is protected and warns about a
-  connection without encryption
-- Encrypted files are named by the digest of the ciphertext
-- A node keeps encrypted private data only with
-  `XXII_PERSIST_PRIVATE_CIPHERTEXT=1`
-
-Engineering:
-
-- The Service Worker is the only owner of the browser storage, tabs use it
-  over Metacom
-- Server data is kept in globalstorage, with one owner thread in impress
-- Final versions of impress, metacom and globalstorage, with browser bundles
-  from the same commits
+- `XXII_NODE_ACCESS` defaults to `private`. On a public node signed-in
+  accounts can read open chats and feeds before acceptance. An account
+  whose service is withdrawn can download its data for 30 days.
+- Set `XXII_TRUSTED_PROXIES` to the reverse proxies that supply client
+  addresses. The node limits requests by account or address.
+- Devices remember each node's key and check the signed history of its
+  five-minute periods. **Node history** reports conflicting records and
+  restored storage. After you confirm a restored history, the device
+  compares its copy and resends its own missing entries.
+- The node stores data in GlobalStorage. In the browser the Service
+  Worker owns the database and the connection to the node. Tabs share
+  them over Metacom. Idle tabs can apply a ready update after open
+  sharing dialogs close.
 
 [unreleased]: https://github.com/metarhia/xxii.chat/commits/main

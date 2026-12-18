@@ -38,8 +38,8 @@ const AREA_GROUPS = {
   indexes: 'replica',
   journals: 'replica',
   metadata: 'replica',
-  audit: 'replica',
-  checkpoints: 'replica',
+  entries: 'replica',
+  periods: 'replica',
   keys: 'account',
   unrecognized: 'other',
 };

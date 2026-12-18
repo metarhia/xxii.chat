@@ -11,6 +11,7 @@ const {
   SmartContract,
   generateKeys,
 } = require('globalstorage');
+const { defer } = require('./harness.js');
 
 test('Metacom returns authorized contract evidence', async (t) => {
   const schema = {
@@ -20,8 +21,20 @@ test('Metacom returns authorized contract evidence', async (t) => {
     },
   };
   const signer = Object.assign({ keyId: 'node' }, await generateKeys('sign'));
-  const host = await open({ memory: true, schema, signer });
+  let time = Date.now() - 600000;
+  const now = () => time;
+  const host = await open({
+    memory: true,
+    schema,
+    signer,
+    periods: { node: 'operator' },
+    now,
+    elapsed: now,
+  });
+  defer(t, () => host.close());
+  await host.periods.advance();
   const peer = await open({ memory: true, schema });
+  defer(t, () => peer.close());
   const permissions = new Permissions();
   const rules = [{ read: true, write: true }];
   const key = await crypto.subtle.generateKey(
@@ -49,11 +62,7 @@ test('Metacom returns authorized contract evidence', async (t) => {
     name: 'increment',
     version: 1,
   });
-  const issuer = {
-    chain: host.chain.id,
-    signer: signer.keyId,
-    publicKey: signer.publicKey,
-  };
+  const issuer = { publicKey: signer.publicKey };
   const noop = () => {};
   const logger = {
     log: noop,
@@ -73,6 +82,7 @@ test('Metacom returns authorized contract evidence', async (t) => {
     },
   );
   await server.listen();
+  defer(t, () => server.close());
   const secret = randomUUID();
   let session;
   const revoke = new AbortController();
@@ -111,17 +121,12 @@ test('Metacom returns authorized contract evidence', async (t) => {
       );
     },
   });
+  defer(t, () => service.close());
   const connection = await Metacom.connect(
     `ws://127.0.0.1:${server.httpServer.address().port}/`,
   );
-  t.after(async () => {
-    release.resolve();
-    await peer.close();
-    connection.close();
-    service.close();
-    await server.close();
-    await host.close();
-  });
+  defer(t, () => connection.close());
+  defer(t, release.resolve);
   await connection.load('contractSession', 'globalstorage');
   const grant = await connection.api.contractSession.open({ proof: secret });
   await peer.sync.attach(connection, {
@@ -130,9 +135,6 @@ test('Metacom returns authorized contract evidence', async (t) => {
     access: Permissions.local(rules),
     peer: 'operator',
     key,
-    verifyAnchor: (header) =>
-      require('globalstorage').verifyCheckpoint(header, issuer),
-    checkpointKey: issuer.publicKey,
   });
   await peer.sync.sync();
   await assert.rejects(SmartContract.load(peer, contract), {
@@ -163,11 +165,14 @@ test('Metacom returns authorized contract evidence', async (t) => {
   assert.deepEqual(await peer.get(target), { count: 5 });
   assert.equal((await peer.metadata(target)).revision, reference.revision);
   assert.equal(runs, 1);
-  assert.deepEqual(await peer.sync.contractEvidence(reference), {
-    pending: true,
-  });
-  await host.seal(Date.now() + 300000);
-  const receipt = await peer.sync.contractEvidence(reference);
+  const { entry, ...query } = reference;
+  assert.deepEqual(await peer.sync.contractEvidence(query), { pending: true });
+  time += 600000;
+  defer(t, () => host.close());
+  await host.periods.advance();
+  const receipt = await peer.sync.contractEvidence(query);
+  assert.equal(receipt.entry.hash, entry.hash);
+  assert.equal(receipt.entry.seq, entry.seq);
   assert.ok(
     await SmartContract.verifyEvidence(
       receipt,
@@ -190,10 +195,13 @@ test('Metacom returns authorized contract evidence', async (t) => {
     ),
     false,
   );
+  const observed = new Map(receipt.entry.content.observed);
+  assert.equal(observed.get(target), request.expected);
+  assert.equal(observed.get(source), (await peer.metadata(source)).revision);
   const wire = JSON.stringify(receipt);
-  assert.ok(!wire.includes(source));
+  assert.ok(!wire.includes(local));
   assert.ok(!wire.includes(input.comment));
-  assert.ok(!wire.includes('observed'));
+  assert.ok(!wire.includes('increment'));
   await assert.rejects(
     peer.sync.invokeContract({ contract, target, input: { source: local } }),
     { code: 403 },

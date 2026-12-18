@@ -16,10 +16,6 @@ const BUSY_TITLE = 'Allowed only while not recording';
 const NO_RECORDINGS = 'No recordings in this browser';
 const BUSY_KINDS = ['delete', 'wipe'];
 
-const CLEAR_TEXT =
-  'Messages come back from the server and online peers. Files only this ' +
-  'browser has may be lost. Archived history, recordings and settings stay.';
-const OFFLINE_TEXT = 'You are offline: nothing comes back until you reconnect.';
 const RESET_TEXT =
   'Device-local hardware and network preferences go back to their defaults. ' +
   'Shared preferences remain available across linked devices.';
@@ -78,11 +74,6 @@ const wipeText = (host) =>
   'know. XXII Chat then starts as a new install.';
 
 const dialogOf = (kind, { count, bytes, isOffline, host }) => {
-  if (kind === 'clear') {
-    const lines = [CLEAR_TEXT];
-    if (isOffline) lines.push(OFFLINE_TEXT);
-    return { title: 'Clear messages and files?', lines, action: 'clear' };
-  }
   if (kind === 'delete') {
     const line =
       `${recordingsText(count)} (${sizeText(bytes)}) ` +
@@ -145,6 +136,11 @@ class StoragePage extends globalThis.HTMLElement {
     if (!this.usage) this.#mount();
     this.#lifetime = new AbortController();
     const { signal } = this.#lifetime;
+    this.retryHistory.addEventListener(
+      'click',
+      () => this.#hooks.history(true),
+      { signal },
+    );
     this.keep.addEventListener('change', () => this.#persist(signal), {
       signal,
     });
@@ -162,9 +158,26 @@ class StoragePage extends globalThis.HTMLElement {
     this.#stop();
   }
 
+  showHistory({ complete, total, problem }) {
+    const count = `${complete} of ${total} direct chats complete`;
+    const note = this.historyRow.querySelector('.row-note');
+    this.retryHistory.hidden = problem !== 'space';
+    if (problem === 'space') {
+      note.textContent = `${count}. Free some space to continue.`;
+    } else if (problem === 'rewritten') {
+      note.textContent = `${count}. The node changed a chat’s history.`;
+    } else {
+      note.textContent = count;
+    }
+  }
+
   #mount() {
     this.append(template.content.cloneNode(true));
     this.usage = createUsage();
+    this.retryHistory = createButton('Retry');
+    this.retryHistory.hidden = true;
+    this.historyRow = createRow('Chat history', COUNTING, this.retryHistory);
+    this.historyRow.querySelector('.row-note').setAttribute('role', 'status');
     this.keep = createSwitch('keep');
     this.keepRow = createRow(
       'Keep data when the device is low on space',
@@ -172,7 +185,6 @@ class StoragePage extends globalThis.HTMLElement {
       this.keep,
     );
     this.buttons = {
-      clear: createButton('clear'),
       delete: createButton('delete'),
       reset: createButton('reset'),
       synced: createButton('reset'),
@@ -180,12 +192,6 @@ class StoragePage extends globalThis.HTMLElement {
       wipe: createButton('clear all'),
     };
     this.rows = {
-      clear: createRow(
-        'Clear messages and files',
-        'Clears local copies of hosted messages and attachments. ' +
-          'Messages can sync back.',
-        this.buttons.clear,
-      ),
       delete: createRow(
         'Delete recordings in this browser',
         COUNTING,
@@ -218,10 +224,10 @@ class StoragePage extends globalThis.HTMLElement {
     this.rows.identity.hidden = true;
     this.querySelector('[data-group="usage"]').append(
       this.usage.box,
+      this.historyRow,
       this.keepRow,
     );
     this.querySelector('[data-group="danger"]').append(
-      this.rows.clear,
       this.rows.delete,
       this.rows.reset,
       this.rows.synced,
@@ -234,6 +240,7 @@ class StoragePage extends globalThis.HTMLElement {
     if (!this.#visible || !this.#hooks || !this.#lifetime || this.isActive) {
       return;
     }
+    this.#hooks.history();
     this.#measure();
   }
 
@@ -397,7 +404,6 @@ class StoragePage extends globalThis.HTMLElement {
     const isDeleting = this.#pending === 'delete';
     button.disabled = isDeleting || isRecording || this.count === 0;
     button.title = isRecording ? BUSY_TITLE : '';
-    this.buttons.clear.disabled = this.#pending === 'clear';
     this.buttons.reset.disabled = this.#pending === 'reset';
     this.rows.synced.hidden = typeof this.#hooks.synced !== 'function';
     this.buttons.synced.disabled = this.#pending === 'synced';

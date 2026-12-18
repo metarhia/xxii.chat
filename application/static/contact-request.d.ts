@@ -1,12 +1,20 @@
+/** The last three are groups: a request, a reader, a removed member. */
 type ContactRequestState =
   | ''
   | 'incoming'
   | 'outgoing'
+  | 'unconfirmed'
   | 'declined'
-  | 'blocked';
+  | 'blocked'
+  | 'none'
+  | 'changed'
+  | 'invited'
+  | 'reader'
+  | 'removed';
 
 interface ContactRequest extends HTMLElement {
-  paint(chat: string, state: ContactRequestState): void;
+  /** `detail` is a second line, such as who added the account. */
+  paint(chat: string, state: ContactRequestState, detail?: string): void;
 }
 
 declare global {
@@ -16,7 +24,14 @@ declare global {
 
   interface HTMLElementEventMap {
     'xxii-contact-request-action': CustomEvent<
-      'accept' | 'decline' | 'block' | 'unblock'
+      | 'accept'
+      | 'decline'
+      | 'block'
+      | 'unblock'
+      | 'request'
+      | 'verify'
+      | 'leave'
+      | 'delete'
     >;
   }
 }

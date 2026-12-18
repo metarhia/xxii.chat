@@ -14,8 +14,6 @@ const ENTITIES = [
   'video-history',
   'video-playlists',
   'playlist-items',
-  'read-marks',
-  'import-markers',
 ];
 
 const read = async (device, id) => {
@@ -127,36 +125,21 @@ test('block wins over a concurrent unblock', async () => {
   }
 });
 
-test('concurrent drafts keep both versions until resolved', async () => {
+test('a draft of a chat is one record: later fields hold', async () => {
   const lib = await fx.load();
   const [a, b] = await boot(lib, ['a', 'b']);
   const edit = (input) => ({ type: 'edit', key: 'general', input });
   await a.state.act('drafts', edit({ text: 'hello' }));
   await fx.converge([a, b]);
-  await a.state.act('drafts', edit({ text: 'hello from a', reply: 'm9' }));
   const mentions = [['peer-2', 'Alex']];
   const files = [{ id: 'f1', name: 'a.png' }];
   await b.state.act('drafts', edit({ text: 'hello from b', mentions, files }));
   await fx.converge([a, b], 11);
   const one = (await read(a, 'drafts')).get('general');
-  const two = (await read(b, 'drafts')).get('general');
-  assert.equal(one.current.device, two.current.device);
-  assert.equal(one.conflicts.length, 1);
-  const all = [one.current, ...one.conflicts];
-  const fromB = all.find((entry) => entry.device === 'b');
-  const fromA = all.find((entry) => entry.device === 'a');
-  assert.deepEqual(fromB.mentions, mentions);
-  assert.deepEqual(fromB.files, files);
-  assert.equal(fromA.reply, 'm9');
-  await a.state.act('drafts', {
-    type: 'resolve',
-    key: 'general',
-    input: { text: 'hello from a and b' },
-  });
-  await fx.converge([a, b], 13);
-  const done = (await read(b, 'drafts')).get('general');
-  assert.equal(done.current.text, 'hello from a and b');
-  assert.equal(done.conflicts.length, 0);
+  assert.equal(one.current.text, 'hello from b');
+  assert.deepEqual(one.current.mentions, mentions);
+  assert.deepEqual(one.current.files, files);
+  assert.equal(one.conflicts.length, 0);
   await b.state.act('drafts', { type: 'clear', key: 'general' });
   await fx.converge([a, b], 17);
   assert.equal((await read(a, 'drafts')).size, 0);
@@ -165,7 +148,8 @@ test('concurrent drafts keep both versions until resolved', async () => {
 test('watch progress follows the latest write and allows rewind', async () => {
   const lib = await fx.load();
   const [a, b] = await boot(lib, ['a', 'b']);
-  const item = { id: 'v1', room: 'r', name: 'Clip' };
+  const href = `/watch.html#${'ab'.repeat(32)}.token.key.`;
+  const item = { vid: 'ab'.repeat(32), href, name: 'Clip' };
   const progress = (time) => ({ type: 'progress', item: { ...item, time } });
   await a.state.act('video-history', progress(300));
   await fx.converge([a, b]);
@@ -180,33 +164,42 @@ test('watch progress follows the latest write and allows rewind', async () => {
   assert.equal((await read(a, 'video-history')).length, 0);
 });
 
-test('read watermark is monotonic and keeps late messages unread', async () => {
+test('history and playlists keep positive durations in seconds', async () => {
   const lib = await fx.load();
   const [a, b] = await boot(lib, ['a', 'b']);
-  const pair = `${'a'.repeat(64)}_${'b'.repeat(64)}`;
-  const mark = (t) => ({ type: 'mark', key: pair, t });
-  await a.state.act('read-marks', mark(100));
-  await b.state.act('read-marks', mark(50));
-  await a.state.act('read-marks', mark(70));
+  const vid = 'ab'.repeat(32);
+  const href = `/watch.html#${vid}.token.key.`;
+  const video = { vid, href, name: 'Clip', duration: 75.5 };
+  const item = { ...video, time: 10 };
+  await a.state.act('video-history', { type: 'progress', item });
+  await a.state.act('playlist-items', { type: 'add', list: 'later', video });
   await fx.converge([a, b]);
-  const view = (await read(b, 'read-marks')).get(pair);
-  assert.equal(view.floor, 100);
-  const value = { 'w-a': { t: 100, at: 1000 } };
-  const { isRead } = lib.merge;
-  assert.equal(isRead({ timestamp: 90, arrived: 900 }, value), true);
-  assert.equal(isRead({ timestamp: 90, arrived: 1500 }, value), false);
-  assert.equal(isRead({ timestamp: 120, arrived: 900 }, value), false);
+  const [watched] = await read(b, 'video-history');
+  const [later] = await read(b, 'playlist-items');
+  assert.equal(watched.duration, 75.5);
+  assert.deepEqual(later.entries[0].video, video);
+  for (const duration of [0, -1, NaN, Infinity, '75', null]) {
+    const { checkValue } = lib.registry;
+    const invalid = { ...video, duration };
+    assert.equal(checkValue('playlist-items', 'video', invalid), false);
+    const p = { ...watched, duration };
+    assert.equal(checkValue('video-history', 'p', p), false);
+  }
 });
 
 test('playlists keep stable items and deterministic order', async () => {
   const lib = await fx.load();
   const [a, b] = await boot(lib, ['a', 'b']);
-  const video = (id) => ({ room: 'r', id, name: id });
+  const video = (id) => ({
+    vid: id.repeat(32),
+    href: `/watch.html#${id.repeat(32)}.token.key.`,
+    name: id,
+  });
   const add = (id) => ({ type: 'add', list: 'later', video: video(id) });
-  await a.state.act('playlist-items', add('v1'));
-  await b.state.act('playlist-items', add('v1'));
-  await a.state.act('playlist-items', add('v2'));
-  await b.state.act('playlist-items', add('v3'));
+  await a.state.act('playlist-items', add('a1'));
+  await b.state.act('playlist-items', add('a1'));
+  await a.state.act('playlist-items', add('a2'));
+  await b.state.act('playlist-items', add('a3'));
   await fx.converge([a, b], 4);
   const ids = (device) =>
     device.state.read('playlist-items')[0].entries.map((e) => e.vid);
@@ -426,4 +419,208 @@ test('large categories load by page', async () => {
   const before = a.calls.query;
   assert.equal((await read(a, 'hidden')).length, 1300);
   assert.equal(a.calls.query - before, 3);
+});
+
+const SAVED = 'saved-messages';
+
+const savedOf = (lib, i, at = i + 1) => {
+  const key = `general/m${i}`;
+  const target = lib.merge.targetOf(SAVED, key);
+  const fields = { on: true, key, chat: 'general', id: `m${i}`, at };
+  return { key, target, fields };
+};
+
+const fill = (lib, device, count) => {
+  for (let i = 0; i < count; i++) {
+    const { target, fields } = savedOf(lib, i);
+    device.replica.assign(SAVED, target, fields);
+  }
+};
+
+const keysOf = (view) => view.map(({ key }) => key);
+
+const isOn = (value) => value?.on === true;
+
+const change = async (lib, device, i, fields) => {
+  const { target } = savedOf(lib, i);
+  device.replica.assign(SAVED, target, fields);
+  device.announce([target]);
+  await device.state.refresh(SAVED);
+};
+
+test('a change reads only its records and keeps the order', async () => {
+  const lib = await fx.load();
+  const [a] = await boot(lib, ['a']);
+  fill(lib, a, 600);
+  const view = await read(a, SAVED);
+  assert.equal(view.length, 256);
+  assert.deepEqual(keysOf(view).slice(0, 2), ['general/m599', 'general/m598']);
+  assert.equal(a.state.hasMore(SAVED), true);
+  const before = a.calls.query;
+  await change(lib, a, 10, { at: 1000 });
+  await change(lib, a, 599, { on: false });
+  await change(lib, a, 20, { text: 'old, beyond the page' });
+  assert.equal(a.calls.query - before, 3);
+  const next = a.state.read(SAVED);
+  assert.deepEqual(keysOf(next).slice(0, 2), ['general/m10', 'general/m598']);
+  assert.equal(next.length, 256);
+  assert.equal(keysOf(next).includes('general/m20'), false);
+  assert.equal(await a.state.more(SAVED), true);
+  assert.equal(await a.state.more(SAVED), false);
+  const all = a.state.read(SAVED);
+  assert.equal(all.length, 599);
+  const old = all.find(({ key }) => key === 'general/m20');
+  assert.equal(old.text, 'old, beyond the page');
+  const ats = all.map(({ at }) => at);
+  assert.deepEqual(
+    ats,
+    [...ats].sort((x, y) => y - x),
+  );
+});
+
+test('a deletion from another device leaves the view', async () => {
+  const lib = await fx.load();
+  const [a, b] = await boot(lib, ['a', 'b']);
+  for (const device of [a, b]) fill(lib, device, 3);
+  assert.deepEqual(keysOf(await read(a, SAVED)), [
+    'general/m2',
+    'general/m1',
+    'general/m0',
+  ]);
+  await b.state.act(SAVED, { type: 'remove', key: 'general/m1' });
+  fx.deliver(b, a);
+  await a.state.refresh(SAVED);
+  assert.deepEqual(keysOf(a.state.read(SAVED)), ['general/m2', 'general/m0']);
+  assert.equal(isOn(a.state.lookup(SAVED, 'general/m1')), false);
+});
+
+test('a change during the first load is not lost', async () => {
+  const lib = await fx.load();
+  const [a] = await boot(lib, ['a']);
+  fill(lib, a, 3);
+  const query = a.api.query;
+  let release = null;
+  a.api.query = async (args) => {
+    const page = await query(args);
+    if (args.targets) return page;
+    await new Promise((resolve) => {
+      release = resolve;
+    });
+    return page;
+  };
+  const loading = a.state.refresh(SAVED);
+  await fx.settle();
+  const { target, fields } = savedOf(lib, 3);
+  a.replica.assign(SAVED, target, fields);
+  a.announce([target]);
+  release();
+  await loading;
+  a.api.query = query;
+  await a.state.refresh(SAVED);
+  assert.deepEqual(keysOf(a.state.read(SAVED)).slice(0, 2), [
+    'general/m3',
+    'general/m2',
+  ]);
+});
+
+test('a missed event loads again what the tab holds', async () => {
+  const lib = await fx.load();
+  const [a] = await boot(lib, ['a']);
+  fill(lib, a, 300);
+  await read(a, SAVED);
+  await a.state.more(SAVED);
+  const { target, fields } = savedOf(lib, 300);
+  a.replica.assign(SAVED, target, fields);
+  a.counter.seq++;
+  const other = savedOf(lib, 5);
+  a.replica.assign(SAVED, other.target, { on: false });
+  a.announce([other.target]);
+  await a.state.refresh(SAVED);
+  const view = a.state.read(SAVED);
+  assert.equal(view[0].key, 'general/m300');
+  assert.equal(view.length, 300);
+  assert.equal(keysOf(view).includes('general/m5'), false);
+  a.counter.stream = 'restarted';
+  a.counter.seq = 1;
+  a.replica.assign(SAVED, other.target, { on: true });
+  a.events.emit('personal/changed', { ids: [], ...a.counter });
+  await a.state.refresh(SAVED);
+  assert.equal(a.state.read(SAVED).length, 301);
+});
+
+test('a reset in between drops the old account load', async () => {
+  const lib = await fx.load();
+  const [a] = await boot(lib, ['a']);
+  fill(lib, a, 3);
+  const query = a.api.query;
+  let release = null;
+  a.api.query = async (args) => {
+    const page = await query(args);
+    await new Promise((resolve) => {
+      release = resolve;
+    });
+    return page;
+  };
+  const loading = a.state.refresh(SAVED);
+  await fx.settle();
+  const next = { state: 'ready', scope: 'personal:other', deviceId: 'a' };
+  a.events.emit('personal/state', { ...next, ...a.counter });
+  a.api.query = query;
+  release();
+  await assert.rejects(loading, { code: 'personal/changed' });
+  await a.state.refresh(SAVED);
+  assert.equal(a.state.read(SAVED).length, 3);
+});
+
+test('a key is found beyond the loaded page', async () => {
+  const lib = await fx.load();
+  const [a] = await boot(lib, ['a']);
+  fill(lib, a, 300);
+  await read(a, SAVED);
+  assert.equal(a.state.lookup(SAVED, 'general/m299').on, true);
+  const before = a.calls.query;
+  assert.equal(a.state.lookup(SAVED, 'general/m1'), undefined);
+  assert.equal((await a.state.find(SAVED, 'general/m1')).on, true);
+  assert.equal(await a.state.find(SAVED, 'general/none'), null);
+  await a.state.find(SAVED, 'general/m1');
+  assert.equal(a.calls.query - before, 2);
+  await a.state.act(SAVED, { type: 'remove', key: 'general/m1' });
+  assert.equal(isOn(a.state.lookup(SAVED, 'general/m1')), false);
+});
+
+test('a failed read is tried again and the next event reloads', async () => {
+  const lib = await fx.load();
+  const tasks = [];
+  const timers = { set: (task) => tasks.push(task), clear: () => {} };
+  const [a] = await boot(lib, ['a'], { timers });
+  fill(lib, a, 3);
+  await read(a, SAVED);
+  const query = a.api.query;
+  let failures = 0;
+  a.api.query = async (args) => {
+    if (args.targets && failures > 0) {
+      failures--;
+      throw new Error('personal/unavailable');
+    }
+    return query(args);
+  };
+  const textOf = (i) =>
+    a.state.read(SAVED).find(({ key }) => key === `general/m${i}`).text;
+  failures = 1;
+  await change(lib, a, 1, { text: 'first' });
+  assert.equal(textOf(1), undefined);
+  assert.equal(tasks.length, 1);
+  tasks.shift()();
+  await a.state.refresh(SAVED);
+  assert.equal(textOf(1), 'first');
+  failures = 1;
+  await change(lib, a, 0, { text: 'second' });
+  assert.equal(textOf(0), undefined);
+  await change(lib, a, 2, { text: 'third' });
+  assert.equal(textOf(0), 'second');
+  assert.equal(textOf(2), 'third');
+  const before = a.calls.query;
+  tasks.shift()();
+  await a.state.refresh(SAVED);
+  assert.equal(a.calls.query, before);
 });

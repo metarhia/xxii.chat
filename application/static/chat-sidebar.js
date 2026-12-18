@@ -15,25 +15,19 @@ const VISIBLE_ITEMS = 10;
 
 const statusNote = ({ id, statusLabel }) =>
   protectionBoard.annotate(statusLabel, id);
-const SECTIONS = ['contact', 'feed', 'chat'];
+const SECTIONS = ['contact', 'feed', 'chat', 'group'];
 const NAV_BUTTONS = '.nav-item .name, .sidebar-row';
 
 const channelSection = (kind, title) => `
   <section class="section">
     <div class="sidebar-section-heading">
       <h3 class="${kind === 'chat' ? 'small' : ''}">${title}</h3>
-      <button type="button" class="icon-btn" data-hosted="${kind}"
+      <button type="button" class="icon-btn" data-catalogue="${kind}"
         aria-label="Browse ${kind}s" title="Browse ${kind}s"></button>
       <button type="button" class="icon-btn" data-create="${kind}"
         aria-label="New ${kind}" title="New ${kind}"
-        aria-controls="${kind}-form" aria-expanded="false"></button>
+        aria-haspopup="dialog"></button>
     </div>
-    <form id="${kind}-form" class="inline-form sidebar-channel-form" hidden>
-      <input id="${kind}-name-input" type="text" maxlength="64"
-        aria-label="New ${kind} name" placeholder="New ${kind} name"
-        enterkeyhint="go" />
-      <button type="submit" class="link-btn">Create</button>
-    </form>
     <ul id="${kind}-list" class="list"></ul>
     <button type="button" class="sidebar-action hidden" data-show="${kind}"
       aria-controls="${kind}-list" aria-expanded="false"></button>
@@ -66,6 +60,18 @@ const markup = `
 
   ${channelSection('feed', 'FEEDS')}
   ${channelSection('chat', 'CHATS')}
+
+  <section class="section">
+    <div class="sidebar-section-heading">
+      <h3 class="small">GROUPS</h3>
+      <button type="button" class="icon-btn" data-create="group"
+        aria-label="New group" title="New group"
+        aria-haspopup="dialog"></button>
+    </div>
+    <ul id="group-list" class="list"></ul>
+    <button type="button" class="sidebar-action hidden" data-show="group"
+      aria-controls="group-list" aria-expanded="false"></button>
+  </section>
 
   <section class="section">
     <h3 class="small">COLLECTIONS</h3>
@@ -207,11 +213,6 @@ const updateActivity = (row, item) => {
   return row;
 };
 
-const FORM_KINDS = {
-  'feed-form': 'feed',
-  'chat-form': 'chat',
-};
-
 const paintMark = (icon, id, name, url, isPerson) => {
   icon.classList.toggle('person-avatar', isPerson);
   icon.classList.toggle('chat-image', !isPerson);
@@ -240,15 +241,19 @@ const item = (view, existing) => {
     paintMark(icon, view.id, view.name, view.avatar, true);
   } else {
     node.dataset.id = view.id;
-    const label = channelName({ entity: view.kind, name: view.name });
+    const isGroup = view.kind === 'group';
+    const label = isGroup
+      ? view.name
+      : channelName({ entity: view.kind, name: view.name });
     if (name.textContent !== label) name.textContent = label;
     const icon = node.querySelector('.icon');
-    if (view.kind === 'chat') {
-      paintMark(icon, view.id, label.slice(1), view.image, false);
-    } else {
+    if (view.kind === 'feed' && !view.image) {
       icon.classList.remove('person-avatar', 'chat-image');
       icon.style.background = '';
       icon.textContent = view.icon;
+    } else {
+      const initials = isGroup ? label : label.slice(1);
+      paintMark(icon, view.id, initials, view.image, false);
     }
   }
   node.classList.toggle('active', view.active);
@@ -257,7 +262,11 @@ const item = (view, existing) => {
   const time = node.querySelector('.time');
   if (time.textContent !== view.time) time.textContent = view.time;
   node.querySelector('.sidebar-pin').hidden = !view.pinned;
-  setBadge(node.querySelector('.badge'), view.unread);
+  const badge = node.querySelector('.badge');
+  setBadge(badge, view.unread);
+  const isMentioned = view.mentions > 0 && view.unread > 0;
+  badge.classList.toggle('mentioned', isMentioned);
+  if (isMentioned) badge.textContent = `@${view.unread}`;
   const mine = node.querySelector('.mine');
   mine.dataset.chat = view.chat;
   mine.textContent = `↩ ${view.replies}`;
@@ -269,7 +278,6 @@ const item = (view, existing) => {
 };
 
 class ChatSidebar extends globalThis.HTMLElement {
-  createChannel = null;
   #empty = null;
   #sections = new Map();
 
@@ -277,7 +285,7 @@ class ChatSidebar extends globalThis.HTMLElement {
     if (!this.#empty) {
       this.innerHTML = markup;
       this.#empty = this.querySelector('#contacts-empty');
-      for (const button of this.querySelectorAll('[data-hosted]')) {
+      for (const button of this.querySelectorAll('[data-catalogue]')) {
         button.append(createIcon('search', this.ownerDocument));
       }
       for (const button of this.querySelectorAll('[data-create]')) {
@@ -293,14 +301,12 @@ class ChatSidebar extends globalThis.HTMLElement {
         });
       }
     }
-    this.addEventListener('submit', this.#submit);
     this.addEventListener('click', this.#click);
     this.addEventListener('keydown', this.#keydown);
     protectionBoard.on('update', this.#linkChanged);
   }
 
   disconnectedCallback() {
-    this.removeEventListener('submit', this.#submit);
     this.removeEventListener('click', this.#click);
     this.removeEventListener('keydown', this.#keydown);
     protectionBoard.off('update', this.#linkChanged);
@@ -398,6 +404,10 @@ class ChatSidebar extends globalThis.HTMLElement {
     this.#paint('chat', chat);
   }
 
+  paintGroups(groups) {
+    this.#paint('group', groups);
+  }
+
   #paint(kind, rows) {
     const section = this.#sections.get(kind);
     const pinned = rows.filter((row) => row.pinned);
@@ -448,15 +458,6 @@ class ChatSidebar extends globalThis.HTMLElement {
     return peer ? { peer } : { id };
   }
 
-  #showChannelForm(form, open) {
-    const restore = !open && form.contains(this.ownerDocument.activeElement);
-    const toggle = this.querySelector(`[aria-controls="${form.id}"]`);
-    form.hidden = !open;
-    toggle.setAttribute('aria-expanded', String(open));
-    if (open) form.querySelector('input').focus();
-    else if (restore) toggle.focus();
-  }
-
   #keydown = (event) => {
     const { key, target, altKey, ctrlKey, metaKey, shiftKey } = event;
     if (key === 'ArrowUp' || key === 'ArrowDown') {
@@ -471,54 +472,25 @@ class ChatSidebar extends globalThis.HTMLElement {
       event.preventDefault();
       event.stopPropagation();
       next?.focus();
-      return;
-    }
-    if (key !== 'Escape') return;
-    const form = event.target.closest('.sidebar-channel-form');
-    if (!form) return;
-    event.preventDefault();
-    event.stopPropagation();
-    this.#showChannelForm(form, false);
-  };
-
-  #submit = async (event) => {
-    const form = event.target;
-    const kind = FORM_KINDS[form.id];
-    if (!kind) return;
-    event.preventDefault();
-    const input = form.querySelector('input');
-    if (input.readOnly || !this.createChannel) return;
-    const submit = form.querySelector('button[type="submit"]');
-    input.readOnly = true;
-    submit.disabled = true;
-    try {
-      if (await this.createChannel(kind, input.value)) {
-        input.value = '';
-        this.#showChannelForm(form, false);
-      }
-    } finally {
-      input.readOnly = false;
-      submit.disabled = false;
     }
   };
 
   #click = ({ target }) => {
     const button = target.closest('button');
     if (!button) return;
-    const { collection, hosted, create, show } = button.dataset;
+    const { collection, catalogue, create, show } = button.dataset;
     if (button.id === 'brand-home') {
       emit(this, 'xxii-sidebar-home');
     } else if (button.dataset.activity) {
       emit(this, 'xxii-sidebar-cancel', button.dataset.activity);
     } else if (button.id === 'contact-invite') {
       emit(this, 'xxii-sidebar-invite');
+    } else if (create) {
+      emit(this, 'xxii-sidebar-create', create);
     } else if (collection) {
       emit(this, 'xxii-sidebar-collection', collection);
-    } else if (hosted) {
-      emit(this, 'xxii-sidebar-hosted', hosted);
-    } else if (create) {
-      const form = this.querySelector(`#${create}-form`);
-      this.#showChannelForm(form, form.hidden);
+    } else if (catalogue) {
+      emit(this, 'xxii-sidebar-catalogue', catalogue);
     } else if (show) {
       const section = this.#sections.get(show);
       section.expanded = !section.expanded;

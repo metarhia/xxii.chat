@@ -10,7 +10,6 @@ const load = async () => {
     registry: 'personal-registry.js',
     merge: 'personal-merge.js',
     policy: 'personal-policy.js',
-    drafts: 'drafts-merge.js',
     state: 'personal-state.js',
   };
   const lib = {};
@@ -80,38 +79,91 @@ const createLocal = (initial = {}) => {
   };
 };
 
+const isStoredField =
+  (registry, entity) =>
+  ([name, node]) => {
+    const value = node?.$lww?.value;
+    return value === null || registry.checkStored(entity, name, value);
+  };
+
+const validOf =
+  (registry) =>
+  ({ entity, target, data }) =>
+    registry.categoryOf(entity) !== null &&
+    typeof target === 'string' &&
+    target.startsWith(`${entity}:`) &&
+    Object.entries(data ?? {}).every(isStoredField(registry, entity));
+
+const nullsOf = (value) =>
+  Object.fromEntries(Object.keys(value ?? {}).map((name) => [name, null]));
+
+const entityOf = (id) => id.slice(0, id.indexOf(':'));
+
+const valueIn = (replica, id) => replica.get(id) ?? null;
+
+const pageOf = (lib, replica, { entity, limit = 1024, after = '' }) => {
+  const ids = [...replica.keys(entity)];
+  if (!lib.registry.isPaged(entity)) {
+    const start = after === '' ? 0 : ids.indexOf(after) + 1;
+    const page = ids.slice(start, start + limit);
+    const items = page.map((id) => ({ id, value: valueIn(replica, id) }));
+    const isMore = start + limit < ids.length;
+    return { items, next: isMore ? page[page.length - 1] : null };
+  }
+  const rankOf = (id) => lib.registry.newestOf(entity, id, replica.get(id));
+  const ranked = ids.map((id) => ({ id, rank: rankOf(id) }));
+  const sorted = ranked
+    .filter(({ rank }) => rank > after)
+    .sort((a, b) => (a.rank < b.rank ? -1 : 1));
+  const page = sorted.slice(0, limit);
+  const items = page.map(({ id }) => ({ id, value: valueIn(replica, id) }));
+  return { items, next: page.length === limit ? page.at(-1).rank : null };
+};
+
 const createDevice = (lib, name, options = {}) => {
   const { enabled = true, local = createLocal() } = options;
-  const { validateDelta } = lib.registry;
-  const replica = projection(
-    lib.gs,
-    (delta) => validateDelta({ delta }) === true,
-  );
-  const events = createEvents();
+  const replica = projection(lib.gs, validOf(lib.registry));
+  const events = options.events ?? createEvents();
   const calls = { query: 0, mutate: 0, state: 0 };
+  const counter = { stream: name, seq: 0 };
+  const announce = (ids) => {
+    if (ids.length === 0) return;
+    counter.seq++;
+    const entities = [...new Set(ids.map(entityOf))];
+    events.emit('personal/changed', { entities, ids, ...counter });
+  };
   const api = {
     state: async () => {
       calls.state++;
-      return { state: 'ready', scope: 'personal:test', deviceId: name };
+      const view = { state: 'ready', scope: 'personal:test', deviceId: name };
+      return { ...view, ...counter };
     },
-    query: async ({ entity, limit = 1024, after }) => {
+    query: async (args) => {
       calls.query++;
-      const ids = [...replica.keys(entity)];
-      const start = after === undefined ? 0 : ids.indexOf(after) + 1;
-      const page = ids.slice(start, start + limit);
-      const items = page.map((id) => ({ id, value: replica.get(id) }));
-      const isMore = start + limit < ids.length;
-      return { items, next: isMore ? page[page.length - 1] : null };
+      const { target, targets } = args;
+      if (targets !== undefined) {
+        const items = targets.map((id) => ({
+          id,
+          value: valueIn(replica, id),
+        }));
+        return { items, next: null };
+      }
+      if (target !== undefined) {
+        return { items: [{ id: target, value: valueIn(replica, target) }] };
+      }
+      return pageOf(lib, replica, args);
     },
     mutate: async (args) => {
       const list = args.batch ?? [args];
       calls.batches = (calls.batches ?? 0) + (args.batch ? 1 : 0);
       let done = null;
-      for (const { entity, target, fields } of list) {
+      for (const { entity, target, fields, gone } of list) {
         calls.mutate++;
-        done = replica.assign(entity, target, fields);
+        const values = gone === true ? nullsOf(replica.get(target)) : fields;
+        done = replica.assign(entity, target, values);
         if (done === null) throw new Error('personal/invalid');
       }
+      announce(list.map(({ target }) => target));
       return { opId: done.id, ctr: 1, state: 'committed' };
     },
   };
@@ -122,6 +174,7 @@ const createDevice = (lib, name, options = {}) => {
     isEnabled: () => isOn,
     local,
     device: name,
+    timers: options.timers,
   });
   return {
     name,
@@ -131,6 +184,8 @@ const createDevice = (lib, name, options = {}) => {
     local,
     state,
     api,
+    counter,
+    announce,
     gate: (value) => {
       isOn = value;
     },
@@ -147,12 +202,12 @@ const createStorage = () => {
 };
 
 const createUnit = (lib, id = 'dev1') => {
-  const device = createDevice(lib, id);
   const events = createEvents();
+  const device = createDevice(lib, id, { events });
   const unit = {
     device,
     view: { state: 'ready', scope: 'personal:test', deviceId: id },
-    state: async () => unit.view,
+    state: async () => ({ ...unit.view, ...device.counter }),
     query: (args) => device.api.query(args),
     mutate: (args) => device.api.mutate(args),
     on: (name, listener) => events.on(`personal/${name}`, listener),
@@ -167,10 +222,7 @@ const deltasOf = (device) => device.replica.since(0).deltas;
 
 const deliver = (from, to, seed = 1) => {
   const fresh = to.replica.merge(shuffled(deltasOf(from), seed), 'peer');
-  if (fresh.length === 0) return 0;
-  const entities = [...new Set(fresh.map((delta) => delta.entity))];
-  const targets = fresh.map((delta) => delta.target);
-  to.events.emit('personal/changed', { entities, targets, origin: 'peer' });
+  to.announce(fresh.map((delta) => delta.target));
   return fresh.length;
 };
 

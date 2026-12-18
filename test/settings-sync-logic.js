@@ -169,13 +169,12 @@ test('device reset preserves shared preferences', async () => {
   await fx.settle();
   await fx.settle();
   assert.equal(appearance.settings.theme, 'light');
-  resetSettings({
+  await resetSettings({
     length: 0,
     key: () => null,
     removeItem: (key) => storage.map.delete(key),
   });
-  const failed = await resetPersonal(hub, 'device');
-  assert.deepEqual(failed, []);
+  await resetPersonal(hub, 'device');
   await fx.settle();
   assert.equal(appearance.settings.theme, 'light');
   assert.equal(unit.device.replica.get('app-settings:main').theme, 'light');
@@ -204,6 +203,8 @@ test('a shared reset needs worker approval to write defaults', async () => {
     theme: 'light',
     density: 'compact',
   });
+  const calls = 'call-settings:main';
+  unit.device.replica.assign('call-settings', calls, { mirror: false });
   await hub.bind(unit);
   await hub.refresh('app-settings');
   assert.equal(unit.device.replica.get('app-settings:main').theme, 'light');
@@ -211,22 +212,23 @@ test('a shared reset needs worker approval to write defaults', async () => {
   const denied = Object.assign(new Error('Denied'), {
     code: 'personal/denied',
   });
-  unit.mutate = (args) =>
-    args.entity === 'app-settings' ? Promise.reject(denied) : mutate(args);
-  const refused = await resetPersonal(hub, 'all');
-  assert.deepEqual(
-    refused.map((item) => item.code),
-    ['personal/denied'],
-  );
+  unit.mutate = (args) => {
+    const changes = args.batch ?? [args];
+    if (changes.some((op) => op.entity === 'app-settings')) throw denied;
+    return mutate(args);
+  };
+  await assert.rejects(resetPersonal(hub, 'all'), { code: 'personal/denied' });
   assert.equal(unit.device.replica.get('app-settings:main').theme, 'light');
+  assert.equal(unit.device.replica.get(calls).mirror, false);
   unit.mutate = mutate;
-  assert.deepEqual(await resetPersonal(hub, 'all'), []);
+  await resetPersonal(hub, 'all');
   await fx.settle();
   const value = unit.device.replica.get('app-settings:main');
   assert.equal(value.theme, 'dark');
   assert.equal(value.density, 'comfortable');
+  assert.equal(unit.device.replica.get(calls).mirror, true);
   assert.equal(appearance.settings.theme, 'dark');
   assert.equal(JSON.parse(storage.getItem('xxii:settings')).density, 'compact');
-  assert.deepEqual(await resetPersonal(null, 'all'), []);
+  await resetPersonal(null, 'all');
   hub.dispose();
 });

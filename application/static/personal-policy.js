@@ -7,7 +7,7 @@ const tombstones = (id, state, ctx) => {
   const items = state[id] ?? [];
   if (one.merge === 'progress') {
     const list = viewOf(id, state);
-    return list.flatMap((item) => forgetOps(item, ctx.now));
+    return list.flatMap((item) => forgetOps(item));
   }
   if (id === 'contact-volume') {
     const keys = items.map((item) => keyOfItem(id, item));

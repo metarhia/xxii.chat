@@ -49,12 +49,14 @@ jump.
   shade of the thread colour, the chosen row a stronger one.
 - The bar above the messages shows the position, for example `2 of 6`.
 - The composer answers the latest message of the thread, or the chosen one.
-- If the root is above the loaded messages, up to 10 older pages are loaded.
+- A thread covers the loaded messages; its first loaded reply to a message
+  that is not loaded shows `reply to an earlier message`.
 - After a jump or a step the end of the selection returns to the earlier scroll
   position.
 
 ## Replies to me
 
-`↩ N` in the header and the chat list counts unread replies to own messages. A click
-selects the thread of the oldest one; the next click goes to the next one.
+`↩ N` in the header and the chat list counts unread replies to own messages in the
+entries loaded on this device. A click opens the chat and selects the thread of the
+oldest loaded one; the next click goes to the next one.
 **Follow thread** collects threads under **Collections**.

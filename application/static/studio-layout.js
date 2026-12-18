@@ -274,9 +274,7 @@ const clipSource = (clip) => {
 };
 
 export { SCENE_TYPES, TRANSITIONS, CORNERS, FONTS, CHIP_STYLES, OVERLAYS };
-export { DEFAULT_MUSIC_VOLUME };
-export { assetOf, sceneOf, scenesOf, builtInScenes, brandOf };
+export { DEFAULT_MUSIC_VOLUME, sceneOf, scenesOf, builtInScenes, brandOf };
 export { countdownUntil, countdownText, fadeAlpha, logoRect, chipStyleOf };
-export { brandFont };
-export { textsOf, overlayOpacity, overlayRect, tickerOffset };
+export { brandFont, textsOf, overlayOpacity, overlayRect, tickerOffset };
 export { commentText, commentLines, clipSource };

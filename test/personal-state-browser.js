@@ -6,8 +6,11 @@ const assert = require('node:assert/strict');
 const harness = require('./harness.js');
 const kit = require('./fixtures/multi-device/pairing-kit.js');
 
-const { ORIGIN, launch, startCallServer } = harness;
-const { PEERS, READY, PERSONAL_READY, DIALOG, click, approve, isUser } = kit;
+const { foundChat } = require('./fixtures/chat-found.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
+
+const { launch, startCallServer, openChat } = harness;
+const { PEERS, PERSONAL_READY, DIALOG, click, approve, isUser } = kit;
 const { isUpstream, linkByUrl, userOf } = kit;
 
 const SHARED = 'return app.personal.mode() === "replica";';
@@ -16,7 +19,6 @@ const PREFERENCES = `const { preferences } = await import('/preferences.js');`;
 const STORE = `const store = await import('/collections-store.js');`;
 
 const link = async (admin, b, before) => {
-  await admin.wait(READY, 60000);
   await admin.wait(PERSONAL_READY, 60000);
   const joiner = await linkByUrl(admin, b, before.userId);
   await admin.wait(
@@ -31,8 +33,8 @@ const writeDraft = (side, text) =>
     app.sync.flushAll();
     return true;`);
 
-const draftIs = (text) =>
-  `return app.drafts.get('general') === ${JSON.stringify(text)};`;
+const draftIs = (chat, text) =>
+  `return app.drafts.get('${chat}')?.text === ${JSON.stringify(text)};`;
 
 const meshState = `const state = await app.api.personal.state();
   const links = [...app.mesh.links.values()].map((link) => ({
@@ -42,7 +44,7 @@ const meshState = `const state = await app.api.personal.state();
     sameAccount: link.principal?.userId === app.userId,
   }));
   return JSON.stringify({ leader: app.mesh.isLeader, links,
-    personal: state.state, keys: state.keys?.keys, queued: state.queued });`;
+    personal: state.state, code: state.code, seq: state.seq });`;
 
 test(
   'personal state moves between two paired installations',
@@ -52,8 +54,8 @@ test(
     const browser = await launch(t, []);
     const a = await kit.installation(t, browser, PEERS[0]);
     const b = await kit.installation(t, browser, PEERS[1]);
-    const probe = await a.open(`${ORIGIN}/`);
-    await probe.wait(READY, 60000);
+    const home = await harness.general();
+    const probe = await a.openMember();
     const before = await userOf(probe);
     const { admin, joiner } = await link(probe, b, before);
     try {
@@ -76,32 +78,42 @@ test(
         throw error;
       }
     }
+    await openChat(browser, joiner.tab, home);
     const second = await userOf(joiner);
 
     await t.test(
       'hidden, saved, blocked, preference and draft sync',
       async () => {
+        const secret = await foundChat(browser, admin.tab, {
+          name: 'secret-room',
+        });
+        await openChat(browser, admin.tab, home);
+        const id = await admin.run(
+          chatScript(`return chatSend(app.chat, 'remember this');`),
+        );
+        await admin.wait(chatScript(`return chatConfirmed('remember this');`));
+        const key = `${home}/${id}`;
         await admin.run(`${STORE}
         ${PREFERENCES}
-        app.hidden.hide('chats', 'secret-room');
-        store.writeSaved('general/m1', {
-          chat: 'general', id: 'm1', nick: 'ann', text: 'remember this' });
+        app.hidden.hide('chats', '${secret}');
+        app.bookmarkMessage('${id}');
         store.setBlocked('p-blocked', true);
         app.settings.appearance.set('textSize', 'xl');
         preferences.setItem('xxii:devices', '{"mic":"capture-a"}');
         return true;`);
+        await joiner.run('app.composerView.input.blur(); return true;');
         await writeDraft(admin, 'draft one');
         await joiner.wait(
           `${STORE}
-        return app.hidden.has('chats', 'secret-room') &&
-          store.readSaved().has('general/m1') &&
+        return app.hidden.has('chats', '${secret}') &&
+          store.readSaved().has('${key}') &&
           store.isBlocked('p-blocked') &&
           document.documentElement.dataset.text === 'xl' &&
-          app.drafts.get('general') === 'draft one';`,
+          app.drafts.get('${home}')?.text === 'draft one';`,
           60000,
         );
         const saved = await joiner.run(`${STORE}
-        return store.readSaved().get('general/m1').text;`);
+        return store.readSaved().get('${key}').text;`);
         assert.equal(saved, 'remember this');
         const stored = await joiner.run(
           `${PREFERENCES} return preferences.getItem('xxii:devices');`,
@@ -116,9 +128,9 @@ test(
 
     await t.test('sidebar pins sync between enrolled devices', async () => {
       const pinned = (on) =>
-        `return app.sidebarPins.has('chat:general') === ${on};`;
+        `return app.isSidebarPinned('chat:${home}') === ${on};`;
       const setPin = (on) => `await app.setSidebarPin({ kind: 'chat',
-        id: 'general' }, ${on}); return true;`;
+        id: '${home}' }, ${on}); return true;`;
       await admin.run(setPin(true));
       await admin.wait(pinned(true));
       await joiner.wait(pinned(true));
@@ -127,45 +139,14 @@ test(
       await admin.wait(pinned(false));
     });
 
-    await t.test(
-      'concurrent draft edits show a conflict to resolve',
-      async () => {
-        const crafted = await joiner.run(`return app.api.personal.mutate({
-        entity: 'drafts', target: 'drafts:general',
-        fields: { 'd-${second.deviceId}': {
-          v: 9, at: Date.now() + 5000, text: 'draft from b', mentions: [],
-          reply: '', files: [], seen: {}, cleared: false } } });`);
-        assert.equal(crafted.state, 'committed');
-        for (const side of [admin, joiner]) {
-          await side.wait(`return app.sync.conflicts().length === 1;`, 60000);
-        }
-        const texts = await admin.run(`return app.sync.conflicts()[0].versions
-        .map((one) => one.text).sort();`);
-        assert.deepEqual(texts, ['draft from b', 'draft one']);
-        await joiner.run(`app.openSettings('devices'); return true;`);
-        await joiner.wait(
-          `return Boolean(document.querySelector(
-        '[data-part="draft-conflicts"]'));`,
-          30000,
-        );
-        const index = await joiner.run(`return app.sync.conflicts()[0].versions
-        .findIndex((one) => one.text === 'draft one');`);
-        const use = `[data-act="draft-use"][data-index="${index}"]`;
-        await joiner.run(`document.querySelector(
-          '[data-part="draft-conflicts"] ${use}').click(); return true;`);
-        for (const side of [admin, joiner]) {
-          await side.wait(`return app.sync.conflicts().length === 0;`, 60000);
-          await side.wait(draftIs('draft one'), 60000);
-        }
-      },
-    );
-
     await t.test('device reset preserves shared preferences', async () => {
-      await joiner.run(`return app.resetSettings();`);
+      await joiner.run(`return app.deviceActions.resetSettings();`);
       const kept = await joiner.run(`return [
         app.settings.appearance.settings.textSize,
-        (await app.api.personal.query({ target: 'app-settings:main' }))
-          .items[0].value.textSize].join();`);
+        (await app.api.personal.query({
+          entity: 'app-settings',
+          target: 'app-settings:main',
+        })).items[0].value.textSize].join();`);
       assert.equal(kept, 'xl,xl');
     });
 
@@ -180,7 +161,7 @@ test(
         const permissions = `const view = await app.api.identity.membership();
         const id = '${second.deviceId}';
         const other = view.devices.find((d) => d.deviceId === id);
-        return other.perms;`;
+        return other.kind;`;
         const before = await joiner.run(permissions);
         await joiner.run(
           `document.querySelector('${input}').click(); return true;`,
@@ -194,7 +175,7 @@ test(
           false,
         );
         await writeDraft(admin, 'after profile change');
-        await joiner.wait(draftIs('after profile change'), 60000);
+        await joiner.wait(draftIs(home, 'after profile change'), 60000);
       },
     );
   },
@@ -208,10 +189,10 @@ test(
     const browser = await launch(t, []);
     const a = await kit.installation(t, browser, PEERS[0]);
     const b = await kit.installation(t, browser, PEERS[1]);
-    const admin = await a.open(`${ORIGIN}/`);
-    const joiner = await b.open(`${ORIGIN}/`);
+    const home = await harness.general();
+    const admin = await a.openMember();
+    const joiner = await b.openMember();
     for (const side of [admin, joiner]) {
-      await side.wait(READY, 60000);
       await side.wait(PERSONAL_READY, 60000);
       await side.wait(SHARED, 60000);
     }
@@ -241,10 +222,7 @@ test(
         key === 'xxii:ice' && value.includes('source-only'));`);
     assert.equal(await admin.run(saved(null)), true);
 
-    await admin.run(`app.openPairing('link'); return true;`);
-    const findLink = `${DIALOG}.querySelector('[data-p="link"]')?.value`;
-    await admin.wait(`return ${findLink}?.includes('#pair=');`);
-    const invite = await admin.run(`return ${findLink};`);
+    const invite = await kit.inviteLink(admin);
     await joiner.run(`app.openPairing('join', ${JSON.stringify(invite)});
       return true;`);
     await joiner.run(click('[data-act="join"]'));
@@ -261,6 +239,7 @@ test(
     await joiner.wait(isUser(destination.userId), 60000);
     await joiner.wait(isUpstream(destination.userId), 60000);
     assert.equal((await userOf(joiner)).enrolled.policy, 'merge');
+    await openChat(browser, joiner.tab, home);
     try {
       await joiner.wait(
         `return (await app.api.link.mergeStatus()).state === 'complete';`,
@@ -278,7 +257,7 @@ test(
     }
     for (const side of [admin, joiner]) {
       await side.wait(saved('source note'), 60000);
-      await side.wait(draftIs('destination draft'), 60000);
+      await side.wait(draftIs(home, 'destination draft'), 60000);
       await side.wait(
         `return document.documentElement.dataset.theme === 'light'
         && document.documentElement.dataset.text === 'xl';`,

@@ -3,8 +3,8 @@ import { canonical } from './globalstorage.js';
 import { isDeviceId, isEventId, isRandomId, isUserId } from './ids.js';
 import { checkValue, portableFields } from './personal-registry.js';
 import { SETTINGS_KEY, targetOf } from './personal-merge.js';
-import { can } from './permissions.js';
-import { parseScope, personalScope } from './scopes.js';
+import { deviceOf } from './account-list.js';
+import { personalScope } from './scopes.js';
 import {
   CONTACTS,
   DRAFTS,
@@ -15,7 +15,9 @@ import {
 } from './enrollment-content.js';
 import { inspectItems, publicItem, validItems } from './enrollment-content.js';
 import { protectedNamespace, readProtectedValue } from './protected-records.js';
+import { forEachPage } from './query-pages.js';
 import { findProductRecord, productData, productId } from './storage-schema.js';
+import { productRecord } from './storage-schema.js';
 
 const ENTITY = 'enrollment-merge';
 const SETTINGS = ['app-settings', 'call-settings'];
@@ -82,21 +84,27 @@ const createEnrollmentMerge = ({ storage, identity, personal }) => {
   let requested = false;
 
   const owner = () => identity.api.identity();
-  const members = () => identity.useMembership((store) => store.status());
+  const accountState = () => identity.useAccount((store) => store.state());
+
+  const isFull = (state, deviceId) => {
+    const device = deviceOf(state, deviceId);
+    return device?.removed === 0 && device.kind === 'full';
+  };
+
+  const presentOf = (state) =>
+    state.devices.filter((device) => device.removed === 0);
 
   const standalone = async () => {
     const own = await owner();
     if (!own || own.enrolled !== null) fail('pairing/merge-source');
-    const { mutable, state } = await members();
+    const state = await accountState();
     const { userId: from, deviceId } = own;
     const { head } = state;
-    const scope = parseScope(personalScope(from));
     if (
-      !mutable ||
       state.userId !== from ||
       state.admin !== deviceId ||
-      state.devices.size !== 1 ||
-      !can(state, deviceId, 'read-personal', scope)
+      presentOf(state).length !== 1 ||
+      !isFull(state, deviceId)
     ) {
       fail('pairing/merge-source');
     }
@@ -201,14 +209,9 @@ const createEnrollmentMerge = ({ storage, identity, personal }) => {
     if (saved === false) fail('pairing/merge-changed');
   };
 
-  const stage = async ({ id, to, review, perms, addresses }) => {
+  const stage = async ({ id, to, review, kind, addresses }) => {
     if (!isRandomId(id) || !isUserId(to)) fail('pairing/merge-stage');
-    if (
-      !perms?.includes('read-personal') ||
-      !perms.includes('write-personal')
-    ) {
-      fail('pairing/merge-permission');
-    }
+    if (kind !== 'full') fail('pairing/merge-permission');
     const current = await inspect(addresses);
     if (!review || textOf(current) !== textOf(review)) {
       fail('pairing/merge-changed');
@@ -271,6 +274,21 @@ const createEnrollmentMerge = ({ storage, identity, personal }) => {
     return stored;
   };
 
+  const sweep = async (kept) => {
+    const binding = bindingOf(await owner());
+    const gone = [];
+    const query = { entity: ENTITY, limit: 128 };
+    await forEachPage(storage, query, {}, (items) => {
+      for (const item of items) {
+        const row = productRecord(item);
+        if (row === null) continue;
+        const { id } = row.data;
+        if (!kept.has(id) && id !== binding?.id) gone.push(row.recordId);
+      }
+    });
+    for (const id of gone) await storage.delete(id);
+  };
+
   const summaryOf = (record, code = '') =>
     record
       ? {
@@ -287,19 +305,12 @@ const createEnrollmentMerge = ({ storage, identity, personal }) => {
     if (
       view.state !== 'ready' ||
       view.scope !== scope ||
-      view.deviceId !== record.deviceId ||
-      !(view.keys?.keys > 0)
+      view.deviceId !== record.deviceId
     ) {
       return false;
     }
-    const { state, mutable } = await members();
-    const target = parseScope(scope);
-    return (
-      mutable &&
-      state.userId === record.to &&
-      can(state, record.deviceId, 'read-personal', target) &&
-      can(state, record.deviceId, 'write-personal', target)
-    );
+    const state = await accountState();
+    return state.userId === record.to && isFull(state, record.deviceId);
   };
 
   const apply = async () => {
@@ -360,6 +371,7 @@ const createEnrollmentMerge = ({ storage, identity, personal }) => {
     stage,
     verify,
     resume,
+    sweep,
     state: async () => summaryOf((await current())?.record),
   };
 };

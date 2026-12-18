@@ -79,9 +79,17 @@
             location.reload();
           }
         };
-        script.startup = { deadline, failed };
-        script.addEventListener('error', failed, { once: true });
-        deadline.addEventListener('abort', failed, { once: true });
+        const startup = { deadline, failed, running: false };
+        const stalled = (reason) => () => {
+          failed();
+          if (startup.running) return;
+          console.error(`XXII Chat could not start: ${reason}`);
+        };
+        script.startup = startup;
+        const missing = stalled('/bootstrap.js did not load');
+        script.addEventListener('error', missing, { once: true });
+        const late = stalled('/bootstrap.js did not run in time');
+        deadline.addEventListener('abort', late, { once: true });
       }
     </script>
   </body>

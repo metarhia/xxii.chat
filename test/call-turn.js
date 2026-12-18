@@ -6,7 +6,6 @@ const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
 const tls = require('node:tls');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -23,7 +22,6 @@ const {
   READY,
   JOIN,
 } = harness;
-const { startServer, stopServer } = harness;
 
 const LOOPBACK = '--allow-loopback-in-peer-connection';
 const FLAGS = MEDIA_FLAGS.concat([LOOPBACK]);
@@ -36,13 +34,6 @@ const TRUST_MARKS = [
   'certificate unknown',
   'SSL alert number 46',
 ];
-const CHAT = JSON.stringify('general');
-const REMOVE = {
-  recursive: true,
-  force: true,
-  maxRetries: 5,
-  retryDelay: 100,
-};
 const WATCH = `const Native = globalThis.RTCPeerConnection;
   const peers = [];
   globalThis.xxiiCallPeers = peers;
@@ -103,30 +94,11 @@ const waitForIce = async (port) => {
   throw new Error(`ICE port ${port} did not open`);
 };
 
-const openContext = async (browser, origin = ORIGIN) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const browserContextId = created.browserContextId;
-  const url = `${origin}/`;
-  const params = { url, browserContextId };
-  const opened = await browser.request('Target.createTarget', params);
-  const targetId = opened.targetId;
-  const attach = { targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const sessionId = target.sessionId;
-  await browser.request('Runtime.enable', {}, sessionId);
-  await browser.request('Page.enable', {}, sessionId);
-  await untilLoaded(browser, sessionId);
-  return { browserContextId, sessionId };
-};
-
 const openPerson = async (t, browser, origin = ORIGIN) => {
-  const person = await openContext(browser, origin);
-  const id = person.browserContextId;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId: id })
-      .catch(() => undefined),
-  );
+  const context = await harness.newContext(t, browser);
+  const person = await harness.openTab(browser, context, `${origin}/`);
+  await untilLoaded(browser, person.sessionId);
+  await harness.acceptPerson(browser, person.sessionId);
   return person;
 };
 
@@ -149,7 +121,7 @@ const iceScript = (port, secure) => {
     if (typeof entry.username === 'string') username = entry.username;
     if (typeof entry.credential === 'string') credential = entry.credential;
   }
-  const configuration = await app.iceConfiguration();
+  const configuration = await app.deviceActions.iceConfiguration();
   return {
     host,
     url,
@@ -187,7 +159,7 @@ const watchTls = (port) => `const Native = globalThis.RTCPeerConnection;
 
 const prepare = async (browser, session, port, secure = false) => {
   const run = (body) => harness.run(browser, session, body);
-  const saved = await run(`return app.commitIce({
+  const saved = await run(`return app.deviceActions.commitIce({
     publicStun: false,
     forceRelay: true,
     servers: [],
@@ -283,10 +255,11 @@ const expectFlow = async (browser, session, endpoint) => {
 };
 
 const startPair = async (run, left, right) => {
+  const general = JSON.stringify(await harness.general());
   const host = await run(
     left,
-    `app.selectChat(${CHAT});
-      await app.startCall(${CHAT});
+    `app.selectChat(${general});
+      await app.startCall(${general});
       const endpoint = app.callSession.endpoint;
       const token = app.callToken;
       return { endpoint, token };`,
@@ -296,8 +269,8 @@ const startPair = async (run, left, right) => {
   const given = JSON.stringify(host.token);
   const guest = await run(
     right,
-    `app.selectChat(${CHAT});
-      await app.startCall(${CHAT}, { token: ${given} });
+    `app.selectChat(${general});
+      await app.startCall(${general}, { token: ${given} });
       return app.callSession.endpoint;`,
   );
   assert.notEqual(host.endpoint, guest);
@@ -311,14 +284,11 @@ test(
   { timeout: 120000 },
   async (t) => {
     const held = rememberEnv();
-    t.after(() => assertEnv(held));
+    harness.defer(t, () => assertEnv(held));
     const port = await reservePort();
     assert.equal(BLOCKED_PORTS.includes(port), false);
     const environment = environmentFor(port);
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-    t.after(() => fs.rm(dataPath, REMOVE));
-    const server = await startServer(dataPath, environment);
-    t.after(() => stopServer(server));
+    await harness.startCallServer(t, environment);
     await waitForIce(port);
     const browser = await launch(t, FLAGS);
     const run = (session, body) => harness.run(browser, session, body);
@@ -385,8 +355,7 @@ const spkiOf = (raw) => {
 };
 
 const installFixture = async (t) => {
-  const directory = await fs.mkdtemp(path.join(CERT_ROOT, 'zz-xxii-turn-'));
-  t.after(() => fs.rm(directory, REMOVE));
+  const directory = harness.temporary(t, 'zz-xxii-turn-', CERT_ROOT);
   const args = [
     'req',
     '-x509',
@@ -475,8 +444,7 @@ const runCertutil = (args) => {
 };
 
 const trustHome = async (t, cert) => {
-  const home = await fs.mkdtemp(path.join('/tmp', 'xxii-nss-'));
-  t.after(() => fs.rm(home, REMOVE));
+  const home = harness.temporary(t, 'xxii-nss-');
   const db = path.join(home, '.pki', 'nssdb');
   await fs.mkdir(db, { recursive: true });
   const dir = `sql:${db}`;
@@ -520,9 +488,7 @@ test(
   { timeout: 240000 },
   async (t) => {
     const held = rememberEnv();
-    t.after(() => assertEnv(held));
-    let server = null;
-    t.after(() => reportAlpn(t, server));
+    harness.defer(t, () => assertEnv(held));
     const ice = await reservePort();
     assert.equal(BLOCKED_PORTS.includes(ice), false);
     const api = originPort();
@@ -533,16 +499,9 @@ test(
     requireFree(listing, tlsPort);
     const environment = environmentFor(ice);
     environment.XXII_TURN_TLS_PORT = `${tlsPort}`;
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-    t.after(async () => {
-      try {
-        if (server) await stopServer(server);
-      } finally {
-        await fs.rm(dataPath, REMOVE);
-      }
-    });
     const { cert, spki } = await installFixture(t);
-    server = await startServer(dataPath, environment);
+    const server = await harness.startCallServer(t, environment);
+    harness.defer(t, () => reportAlpn(t, server));
     await waitForIce(ice);
     await assertFixture(tlsPort, spki);
     const trust = `--ignore-certificate-errors-spki-list=${spki}`;

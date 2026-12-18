@@ -10,6 +10,16 @@ const { ORIGIN, launch, startCallServer } = harness;
 const { PEERS, READY, DIALOG, installation, click, typeInto } = kit;
 const { approve, submitApproval, codeOf, isUser, isUpstream, userOf } = kit;
 
+const inviteCode = async (admin) => {
+  await admin.run(`app.openPairing('link'); return true;`);
+  const code = await admin.wait(
+    `const node = ${DIALOG}?.querySelector('.pairing-wait .pairing-code');
+    return node?.textContent;`,
+  );
+  assert.match(code, /^\d{4} \d{4}$/);
+  return code;
+};
+
 test('Link shows all invitation formats and a high-contrast QR', async (t) => {
   await startCallServer(t);
   const browser = await launch(t, []);
@@ -131,7 +141,7 @@ test('Link shows all invitation formats and a high-contrast QR', async (t) => {
       return { backgroundColor, color, minHeight, paddingInline };
     });`);
   assert.deepEqual(styles, [styles[0], styles[0], styles[0]]);
-  await admin.run(typeInto('[data-p="text"]', ''));
+  await admin.wait(typeInto('[data-p="text"]', ''));
   await admin.run(click('[data-act="scan"]'));
   await admin.wait(scanned);
   await admin.wait(
@@ -158,7 +168,7 @@ test(
         const source = await b.open(`${ORIGIN}/`);
         await source.wait(READY, 60000);
         await source.wait(`const state = await app.api.personal.state();
-          return state.state === 'ready' && state.keys.keys > 0 &&
+          return state.state === 'ready' &&
             app.personal.mode() === 'replica';`);
         await source.run(`
           const store = await import('/collections-store.js');
@@ -166,12 +176,7 @@ test(
           return store.writeSaved(note, { text: 'Existing note' });`);
         await source.wait(`const counts = await app.api.link.mergePreview({});
           return counts.notes === 1;`);
-        await admin.run(`app.openPairing('link'); return true;`);
-        await admin.wait(`return ${DIALOG}.querySelector('[data-p="link"]')
-        ?.value.includes('#pair=');`);
-        const link = await admin.run(
-          `return ${DIALOG}.querySelector('[data-p="link"]').value;`,
-        );
+        const link = await kit.inviteLink(admin);
         assert.ok(link.startsWith(`${ORIGIN}/#pair=`));
         const joiner = await b.open(link);
         await joiner.wait(READY, 60000);
@@ -200,12 +205,8 @@ test(
             Boolean(review.querySelector('[data-act="approve"]'));
           return [canApprove(early), canApprove(ready)];`);
         assert.deepEqual(approvals, [false, true]);
-        await joiner.wait(
-          `return Boolean(${DIALOG}.querySelector('.pairing-code'));`,
-        );
         const sas = await codeOf(joiner);
-        assert.match(sas, /^\d{8}$/);
-        await admin.run(typeInto('[data-p="sas"]', sas));
+        await admin.wait(typeInto('[data-p="sas"]', sas));
         await admin.run(`
           app.api.link.on('state', ({ flow }) => {
             if (!flow?.peerApproved || flow.approved) return;
@@ -223,7 +224,12 @@ test(
           return store.writeSaved(note, { text: 'Added during review' });`);
         await source.wait(`const counts = await app.api.link.mergePreview({});
           return counts.notes === 2;`);
-        const proof = await submitApproval(joiner, admin);
+        await joiner.run(`
+          globalThis.submittedRevisions = [];
+          ${DIALOG}.addEventListener('xxii-pairing-approve', ({ detail }) => {
+            submittedRevisions.push(detail.mergeRevision);
+          });`);
+        const proof = await submitApproval(joiner, await codeOf(admin));
         await joiner.wait(`const { flow } = await app.api.link.state();
           const panel = ${DIALOG};
           return !flow.approved && flow.merge.notes === 2 &&
@@ -243,6 +249,8 @@ test(
           false,
         );
         await approve(joiner, admin);
+        const revisions = await joiner.run('return submittedRevisions;');
+        assert.deepEqual(revisions, [0, 1]);
         await admin.wait(`return Boolean(globalThis.reviewAfterPeerApproval);`);
         assert.deepEqual(
           await admin.run(`return globalThis.reviewAfterPeerApproval;`),
@@ -267,17 +275,12 @@ test(
 
     await t.test('a third device joins by code and verification', async () => {
       await admin.run(click('[data-act="close"]'));
-      await admin.run(`app.openPairing('link'); return true;`);
-      await admin.wait(`return /\\d{4} \\d{4}/.test(
-        ${DIALOG}.querySelector('.pairing-code')?.textContent ?? '');`);
-      const code = await admin.run(
-        `return ${DIALOG}.querySelector('.pairing-code').textContent;`,
-      );
+      const code = await inviteCode(admin);
       const third = await c.open(`${ORIGIN}/`);
       await third.wait(READY, 60000);
       await third.run(`app.openPairing('join'); return true;`);
       await third.wait(`return ${DIALOG}.isOpen;`);
-      await third.run(typeInto('[data-p="text"]', code));
+      await third.wait(typeInto('[data-p="text"]', code));
       await third.run(click('[data-act="join"]'));
       await approve(third, admin);
       await approve(admin, third);
@@ -314,23 +317,13 @@ test(
     const joiner = await b.open(`${ORIGIN}/`);
     await joiner.wait(READY, 60000);
     const own = await userOf(joiner);
-    await admin.run(`app.openPairing('link'); return true;`);
-    await admin.wait(`return /\\d{4} \\d{4}/.test(
-    ${DIALOG}.querySelector('.pairing-code')?.textContent ?? '');`);
-    const code = await admin.run(
-      `return ${DIALOG}.querySelector('.pairing-code').textContent;`,
-    );
+    const code = await inviteCode(admin);
     await joiner.run(`app.openPairing('join'); return true;`);
-    await joiner.run(typeInto('[data-p="text"]', code));
+    await joiner.wait(typeInto('[data-p="text"]', code));
     await joiner.run(click('[data-act="join"]'));
-    await joiner.wait(
-      `return Boolean(${DIALOG}.querySelector('[data-p="sas"]'));`,
-      60000,
-    );
     const real = await codeOf(admin);
     const wrong = real === '00000000' ? '11111111' : '00000000';
-    await joiner.run(typeInto('[data-p="sas"]', wrong));
-    await joiner.run(click('[data-act="approve"]'));
+    await submitApproval(joiner, wrong);
     await joiner.wait(
       `return (await app.api.link.state()).flow.status === 'failed';`,
     );
@@ -347,47 +340,53 @@ test(
   },
 );
 
-test('a device is linked over an existing mesh link', async (t) => {
+test('a linked device forwards pairing over its mesh link', async (t) => {
   await startCallServer(t);
   const browser = await launch(t, []);
   const a = await installation(t, browser, PEERS[0]);
   const b = await installation(t, browser, PEERS[1]);
-  const admin = await a.open(`${ORIGIN}/`);
-  await admin.wait(READY, 60000);
-  const joiner = await b.open(`${ORIGIN}/`);
-  await joiner.wait(READY, 60000);
-  const before = await userOf(admin);
-  const joining = await userOf(joiner);
-  const linked = (peer) => `const link = app.mesh.links.get('${peer}');
-    return Boolean(link?.connected && link.principal);`;
-  await admin.wait(linked(joining.deviceId), 90000);
-  await joiner.wait(linked(before.deviceId), 90000);
-  await admin.wait(
-    `return (await app.api.link.state()).peers.length === 1;`,
-    60000,
+  const c = await installation(t, browser, PEERS[2]);
+  const admin = await a.openMember();
+  const { userId, deviceId } = await userOf(admin);
+  const relay = await kit.linkByUrl(admin, b, userId);
+  await relay.wait(
+    `return (await app.api.link.state()).peers.some(
+      peer => peer.deviceId === '${deviceId}');`,
+    90000,
   );
-  await admin.run(`app.openPairing('link'); return true;`);
+  for (const side of [admin, relay]) {
+    await side.run('return app.api.link.dismiss();');
+  }
   await admin.wait(
-    `return Boolean(${DIALOG}.querySelector('[data-p="link"]')) &&
-      !${DIALOG}.querySelector('[data-p="nearby"]').hidden;`,
+    `return !!${DIALOG}.querySelector('[data-act="invite-mesh"]');`,
   );
   await admin.run(click('[data-act="invite-mesh"]'));
-  await joiner.wait(
-    `return ${DIALOG}?.isOpen === true &&
-    Boolean(${DIALOG}.querySelector('[data-act="accept"]'));`,
-    60000,
+  await relay.wait(
+    `return (await app.api.link.state()).incoming?.from === '${deviceId}';`,
   );
-  await joiner.run(click('[data-act="accept"]'));
+  await relay.run('return app.api.link.declineOffer();');
+  await admin.wait(
+    `return (await app.api.link.state()).flow?.status === 'cancelled';`,
+  );
+  const invite = await relay.run(`
+    const { flow } = await app.api.link.invite({ method: 'link' });
+    return flow;`);
+  assert.equal(invite.role, 'relay');
+  const joiner = await c.open(invite.material.link);
+  await joiner.wait(READY, 60000);
+  await joiner.wait(`return ${DIALOG}?.isOpen === true;`);
+  await joiner.run(click('[data-act="join"]'));
+  await relay.wait(
+    `return (await app.api.link.state()).flow?.status === 'forwarded';`,
+  );
   await approve(joiner, admin);
   await approve(admin, joiner);
-  await joiner.wait(isUser(before.userId), 60000);
-  const flows = await Promise.all([
-    admin.run(`return (await app.api.link.state()).flow.transport;`),
-    joiner.run(`return (await app.api.link.state()).flow.transport;`),
-  ]);
-  assert.deepEqual(flows, ['mesh', 'mesh']);
+  const flow = await admin.run('return (await app.api.link.state()).flow;');
+  assert.equal(flow.transport, 'mesh');
+  assert.equal(flow.id, invite.id);
+  await joiner.wait(isUser(userId), 60000);
+  await joiner.wait(isUpstream(userId), 60000);
   await admin.wait(
-    `return (await app.api.identity.membership()).devices.length === 2;`,
+    'return (await app.api.identity.membership()).devices.length === 3;',
   );
-  await joiner.wait(isUpstream(before.userId), 60000);
 });

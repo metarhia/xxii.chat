@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
+const { openSizedAs } = require('./fixtures/chat-found.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
 
 const { launch, startCallServer, CALL_FLAGS } = harness;
 
@@ -117,11 +119,6 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   await startCallServer(t);
   const browser = await launch(t, CALL_FLAGS);
 
-  const open = async (viewport) => {
-    const context = await harness.newContext(t, browser);
-    return harness.openSized(browser, context, viewport, 'alex');
-  };
-
   const run = (session, body) => harness.run(browser, session, body);
   const wait = (session, body, ms) => harness.wait(browser, session, body, ms);
   const join = async (session) => {
@@ -190,17 +187,16 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         document.querySelector('.sidebar > .brand')).display !== 'none';`,
     );
 
-  const first = await open(DESKTOP);
-  await run(first, `app.selectChat('general'); return true;`);
+  const { sessionId: first } = await openSizedAs(t, browser, 'alex', DESKTOP);
   await run(
     first,
-    `app.writeMessage(app.chat, 'a pinned line', undefined, []);
-    return true;`,
+    chatScript(`await chatSend(app.chat, 'a pinned line'); return true;`),
   );
   await wait(
     first,
-    `app.render();
-    return app.messageList.querySelectorAll('.message').length >= 1;`,
+    chatScript(`app.render();
+    return chatConfirmed('a pinned line') &&
+      app.messageList.querySelectorAll('.message').length >= 1;`),
   );
   await run(
     first,
@@ -507,9 +503,8 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
   await t.test('pre-join: sidebar, chat, and pre-join', async () => {
     await run(
       first,
-      `app.selectChat('general');
-      app.showPanel('pins');
-      await app.startCall('general');
+      `app.showPanel('pins');
+      await app.startCall(app.chat);
       return true;`,
     );
     await wait(first, `return app.callStage?.mode === 'prejoin';`);
@@ -554,7 +549,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     await run(
       first,
       `app.hidePanel(false);
-      await app.startCall('general');
+      await app.startCall(app.chat);
       return true;`,
     );
     await wait(first, `return app.callStage?.mode === 'prejoin';`);
@@ -707,14 +702,13 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         first,
         `return document.getElementById('message-input').placeholder;`,
       ),
-      'new message to !general',
+      'new message to !Chat',
     );
   });
 
   await t.test('phone: one zone, bars follow the composer', async () => {
     const token = await run(first, `return app.callToken;`);
-    const phone = await open(PHONE);
-    await run(phone, `app.selectChat('general'); return true;`);
+    const { sessionId: phone } = await openSizedAs(t, browser, 'alex', PHONE);
     const state = await measure(phone);
     assert.equal(state.zones.count, 1);
     const composer = state.bars.find((bar) => bar.name.startsWith('composer'));
@@ -722,7 +716,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     near(composer.top, state.viewport - state.barHeight, 'phone composer top');
     await run(
       phone,
-      `await app.startCall('general', { token: ${JSON.stringify(token)} });
+      `await app.startCall(app.chat, { token: ${JSON.stringify(token)} });
       return true;`,
     );
     await wait(phone, `return app.callStage?.mode === 'prejoin';`);

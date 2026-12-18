@@ -42,7 +42,7 @@ const seed = `
   const id = 'original';
   const metadata = {
     title: 'Original', call: 'example', imported: true,
-    chat: 'general', chatName: '!general', started: Date.now(),
+    chat: app.chat, chatName: app.chatName(), started: Date.now(),
     mime: format.mime, extension: format.extension,
   };
   const writer = new RecordingWriter();
@@ -208,6 +208,7 @@ test(
     const browser = await harness.launch(t, harness.MEDIA_FLAGS);
     const peer = await openTab(browser);
     const tab = await openTab(browser);
+    await harness.openChat(browser, tab.sessionId, await harness.general());
     const hash = await tab.run(seed);
     const meta = await tab.run('return original;');
     await click(tab, '#recordings-btn');

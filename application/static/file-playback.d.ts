@@ -1,9 +1,8 @@
-import type { FileService } from './file-service.js';
-
-declare const PREFIX: string;
+import type { FileRoute, FileService } from './file-service.js';
 
 declare function isProtectedFileUrl(url: URL, origin?: string): boolean;
-declare function routeOf(pathname: string): { fileId: string } | null;
+/** Reads the file name, scope, entry operation, type and size from the URL. */
+declare function routeOf(url: URL): FileRoute | null;
 declare function serveProtectedFile(
   request: Request,
   url: URL,
@@ -13,10 +12,17 @@ declare function serveProtectedFile(
     | null,
   options?: { waitUntil?: (lifetime: Promise<void>) => void },
 ): Promise<Response>;
+/**
+ * `mime` of the entry: open chats take the content type from it.
+ * `operation` is the opId of the entry, which the node needs for a read.
+ */
 declare function fileUrlOf(
-  fileId: string,
-  name?: string,
-  conversation?: string,
+  blob: string,
+  name: string,
+  chat: string,
+  mime: string,
+  size?: number,
+  operation?: string,
 ): string;
 
-export { PREFIX, isProtectedFileUrl, routeOf, serveProtectedFile, fileUrlOf };
+export { isProtectedFileUrl, routeOf, serveProtectedFile, fileUrlOf };

@@ -1,4 +1,4 @@
-import { labelOf, presetLabel } from './devices-view.js';
+import { labelOf } from './devices-view.js';
 import { isHashObject } from './metautil.js';
 import { readJson, writeJson } from './view.js';
 
@@ -7,12 +7,11 @@ const LIMIT = 20;
 
 const snapshotOf = (membership) => {
   const devices = {};
-  for (const device of membership.devices) {
-    const { name, preset } = device;
-    devices[device.deviceId] = { name, preset, perms: device.perms.join() };
+  for (const { deviceId, name, kind } of membership.devices) {
+    devices[deviceId] = { name, kind };
   }
-  const { userId, gen, admin, head } = membership;
-  return { userId, gen, admin, head, devices, revoked: membership.revoked };
+  const { userId, admin, head, removed } = membership;
+  return { userId, admin, head, devices, removed };
 };
 
 const nameOf = (snapshot, deviceId, labels) => {
@@ -28,26 +27,21 @@ const diffSnapshots = (before, after, labels = {}) => {
   if (!sameUser(before, after)) return [];
   const events = [];
   const add = (type, deviceId, text) => events.push({ type, deviceId, text });
-  if (after.gen > before.gen) {
+  const isKnown = (id) => Object.hasOwn(before.devices, id);
+  const isRecovered = after.admin !== before.admin && !isKnown(after.admin);
+  if (isRecovered) {
     add('recovered', after.admin, 'The account was recovered');
   }
   for (const id of Object.keys(after.devices)) {
-    const name = nameOf(after, id, labels);
-    const old = before.devices[id];
-    if (old === undefined) {
-      add('admitted', id, `${name} was added`);
-    } else if (old.perms !== after.devices[id].perms) {
-      const role = presetLabel(after.devices[id].preset);
-      add('permissions', id, `${name} now has the ${role} role`);
-    }
+    if (isKnown(id) || id === after.admin) continue;
+    add('added', id, `${nameOf(after, id, labels)} was added`);
   }
-  const known = new Set(before.revoked);
-  for (const id of after.revoked) {
+  const known = new Set(before.removed);
+  for (const id of after.removed) {
     if (known.has(id)) continue;
-    const name = nameOf(before, id, labels);
-    add('revoked', id, `${name} was revoked`);
+    add('removed', id, `${nameOf(before, id, labels)} was removed`);
   }
-  if (after.admin !== before.admin && after.gen === before.gen) {
+  if (after.admin !== before.admin && !isRecovered) {
     const name = nameOf(after, after.admin, labels);
     add('admin', after.admin, `${name} now manages the account`);
   }
@@ -77,5 +71,4 @@ const advance = (seen, membership, at, labels) => {
 
 const dismissAll = (seen) => ({ ...seen, events: [] });
 
-export { KEY, LIMIT, snapshotOf, diffSnapshots, loadSeen, saveSeen };
-export { advance, dismissAll };
+export { snapshotOf, diffSnapshots, loadSeen, saveSeen, advance, dismissAll };

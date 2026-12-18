@@ -61,7 +61,6 @@ const ICONS = {
     paths: [CIRCLE],
     fills: ['M8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
   },
-  seed: { paths: ['M3 12.5h10', 'M8 10V3', 'M5 6l3-3 3 3'] },
   phone: {
     paths: [
       'M3 2h2.6l1.2 3.3-1.6 1.4a10 10 0 0 0 4.1 4.1l1.4-1.6L14 10.4V13',
@@ -151,9 +150,6 @@ const ICONS = {
     fills: ['M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z'],
   },
   pip: { paths: ['M2 3.5h12v9H2z', 'M8.5 8h4.5v3.5H8.5z'] },
-  layout: {
-    paths: ['M2 2.5h5v5H2zM9 2.5h5v5H9zM2 9.5h5v4H2zM9 9.5h5v4H9z'],
-  },
   keyboard: {
     paths: [
       'M1.5 4h13v8h-13z',

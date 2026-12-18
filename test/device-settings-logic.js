@@ -3,25 +3,17 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const build = require('./fixtures/multi-device/protected-build.js');
+const build = require('./fixtures/multi-device/account-build.js');
 
-const load = () => import('../application/static/device-settings-service.js');
-
-const PERMS = [
-  'read-direct',
-  'read-personal',
-  'receive-call',
-  'relay',
-  'send-message',
-  'store-ciphertext',
-  'write-personal',
-];
+const STATIC = '../application/static/';
+const NOW = 1700000005000;
 
 const replicaOf = (size = Infinity) => {
   const items = new Map();
   return {
     state: () => ({ state: 'ready' }),
-    active: () => null,
+    isPending: async () => false,
+    kick: () => {},
     api: {
       query: async ({ entity, after = '0' }) => {
         const start = Number(after);
@@ -32,68 +24,117 @@ const replicaOf = (size = Infinity) => {
         const next = end < found.length ? String(end) : null;
         return { items: found.slice(start, end), next };
       },
-      mutate: async ({ target, fields }) => {
-        items.set(target, { ...items.get(target), ...fields });
+      mutate: async ({ target, fields, gone }) => {
+        if (gone) items.delete(target);
+        else items.set(target, { ...items.get(target), ...fields });
         return { state: 'committed' };
       },
     },
   };
 };
 
+const memoryBackend = () => {
+  const rows = [];
+  return {
+    load: async () => rows.map((row) => ({ ...row })),
+    put: async (seq, event) => {
+      rows[seq - 1] = { ...event };
+    },
+  };
+};
+
+const nodeOf = (lib, user) => {
+  const texts = user.texts();
+  const periods = user.periods();
+  const read = async (after) => {
+    const events = texts.map((text, i) => {
+      const period = periods[i];
+      return { seq: i + 1, period, text };
+    });
+    const head = await lib.list.eventIdOf(texts.at(-1));
+    const record = { seq: texts.length, head };
+    return { record, events: events.slice(after) };
+  };
+  const append = async (given) => {
+    const state = await lib.list.replay(texts, periods);
+    await lib.list.replay(given, [], state);
+    for (const text of given) {
+      texts.push(text);
+      periods.push(periods.at(-1) + 1);
+    }
+    return { head: await lib.list.eventIdOf(texts.at(-1)) };
+  };
+  const state = () => lib.list.replay(texts, periods);
+  return { read, append, state, texts };
+};
+
 const setup = async (size) => {
   const lib = await build.load();
+  const { openAccountStore } = await import(`${STATIC}account-store.js`);
+  const { createAccountWriter } = await import(`${STATIC}account-writer.js`);
+  const settings = await import(`${STATIC}device-settings-service.js`);
   const alice = await build.createUser(lib, 'dst');
-  await alice.admit('b', PERMS);
-  await alice.admit('c', PERMS);
+  await alice.add('b');
+  await alice.add('c');
+  await alice.add('s', 'storage');
+  const node = nodeOf(lib, alice);
   const personal = replicaOf(size);
-  const changes = [];
   const serviceOf = async (label) => {
     const device = alice.devices[label];
+    const { userId } = alice;
+    const store = await openAccountStore({ backend: memoryBackend(), userId });
+    await store.found(node.texts[0]);
+    const keys = {
+      deviceId: device.deviceId,
+      signPrivate: device.keys.signPrivate,
+      encPrivate: device.keys.encKeys.privateKey,
+      encPublic: device.keys.encKeys.publicKey,
+    };
     const identity = {
       api: {
-        identity: async () => ({
-          userId: alice.userId,
-          deviceId: device.deviceId,
-        }),
+        identity: async () => ({ userId, deviceId: device.deviceId }),
       },
-      use: async (task) => task({ signPrivate: device.keys.signPrivate }),
-      useMembership: async (task) => task(alice.store),
+      use: async (task) => task(keys),
+      useAccount: async (task) => {
+        await store.pull(node.read);
+        return task(store);
+      },
     };
-    const { createDeviceSettings } = await load();
-    return createDeviceSettings({
+    const append = async (texts) => {
+      const done = await node.append(texts);
+      await store.pull(node.read);
+      return done;
+    };
+    const writer = createAccountWriter({ identity, append });
+    const now = () => NOW;
+    const service = settings.createDeviceSettings({
       identity,
       personal,
-      onChanged: async () => void changes.push(label),
-      now: () => build.created + 5000,
+      writer,
+      now,
     });
+    return { ...service, writer };
   };
   const ids = (label) => alice.devices[label].deviceId;
-  return { alice, serviceOf, ids, changes, personal };
+  return { lib, alice, node, serviceOf, ids, personal };
 };
 
 test('a label is stored per device and never changes identity', async () => {
-  const { alice, serviceOf, ids } = await setup();
+  const { node, serviceOf, ids } = await setup();
   const { api } = await serviceOf('a');
-  const before = await alice.store.status();
+  const before = node.texts.length;
   await api.rename({ deviceId: ids('b'), name: '  Kitchen tablet ' });
   const found = await api.overview();
   assert.equal(found.labels[ids('b')], 'Kitchen tablet');
-  const after = await alice.store.status();
-  assert.equal(after.head, before.head);
+  assert.equal(node.texts.length, before);
   await api.rename({ deviceId: ids('b'), name: '' });
   assert.deepEqual((await api.overview()).labels, {});
-  await assert.rejects(
-    api.rename({ deviceId: ids('b'), name: 'x'.repeat(33) }),
-    {
-      code: 'device/name',
-    },
-  );
-  await assert.rejects(api.rename({ deviceId: 'f'.repeat(64), name: 'Z' }), {
-    code: 'device/unknown',
-  });
-  await assert.rejects(api.rename({ deviceId: 'zz', name: 'Z' }), {
-    code: 'device/id',
-  });
+  const long = { deviceId: ids('b'), name: 'x'.repeat(33) };
+  await assert.rejects(api.rename(long), { code: 'device/name' });
+  const unknown = { deviceId: 'f'.repeat(64), name: 'Z' };
+  await assert.rejects(api.rename(unknown), { code: 'device/unknown' });
+  const bad = { deviceId: 'zz', name: 'Z' };
+  await assert.rejects(api.rename(bad), { code: 'device/id' });
 });
 
 test('labels are read from every page of the replica', async () => {
@@ -106,47 +147,8 @@ test('labels are read from every page of the replica', async () => {
   assert.equal(labels[ids('c')], 'Office');
 });
 
-test('the admin changes a preset and reductions rotate keys', async () => {
-  const { alice, serviceOf, ids, changes } = await setup();
-  const admin = await serviceOf('a');
-  const { epoch } = (await alice.store.status()).state;
-  const done = await admin.api.permissions({
-    deviceId: ids('b'),
-    preset: 'storage',
-  });
-  assert.equal(done.status, 'accepted');
-  assert.equal(done.rotated, true);
-  const { state } = await alice.store.status();
-  assert.deepEqual(state.devices.get(ids('b')).perms, ['store-ciphertext']);
-  assert.equal(state.epoch, epoch + 1);
-  assert.deepEqual(changes, ['a']);
-  const raise = await admin.api.permissions({
-    deviceId: ids('b'),
-    preset: 'interactive',
-  });
-  assert.equal(raise.rotated, false);
-});
-
-test('permission changes are admin only and narrow', async () => {
-  const { serviceOf, ids } = await setup();
-  const admin = await serviceOf('a');
-  const member = await serviceOf('b');
-  const args = { deviceId: ids('c'), preset: 'relay' };
-  await assert.rejects(member.api.permissions(args), {
-    code: 'admin/not-admin',
-  });
-  await assert.rejects(
-    admin.api.permissions({ deviceId: ids('a'), preset: 'relay' }),
-    { code: 'device/admin' },
-  );
-  await assert.rejects(
-    admin.api.permissions({ deviceId: ids('c'), preset: 'personal-server' }),
-    { code: 'device/preset' },
-  );
-});
-
 test('recovery is registered from a package and rehearsed', async () => {
-  const { alice, serviceOf } = await setup();
+  const { node, serviceOf } = await setup();
   const admin = await serviceOf('a');
   const member = await serviceOf('b');
   const first = await admin.api.recoveryPrepare();
@@ -154,103 +156,105 @@ test('recovery is registered from a package and rehearsed', async () => {
   const none = await admin.api.recoveryVerify({ package: first.package });
   assert.equal(none.isValid, false);
   assert.equal(none.registered, false);
-  await assert.rejects(
-    member.api.recoveryRegister({ package: first.package }),
-    {
-      code: 'admin/not-admin',
-    },
-  );
-  const head = (await alice.store.status()).head;
-  assert.equal((await alice.store.status()).state.recovery, null);
+  const early = member.api.recoveryRegister({ package: first.package });
+  await assert.rejects(early, { code: 'admin/not-admin' });
+  const before = node.texts.length;
   const done = await admin.api.recoveryRegister({ package: first.package });
   assert.equal(done.fingerprint, first.fingerprint);
-  const registered = await alice.store.status();
-  assert.notEqual(registered.head, head);
-  const good = await admin.api.recoveryVerify({ package: first.package });
+  assert.equal(node.texts.length, before + 1);
+  const good = await member.api.recoveryVerify({ package: first.package });
   assert.equal(good.isValid, true);
   const other = await admin.api.recoveryPrepare();
   const bad = await admin.api.recoveryVerify({ package: other.package });
   assert.equal(bad.isValid, false);
-  assert.equal((await alice.store.status()).head, registered.head);
-  await assert.rejects(admin.api.recoveryVerify({ package: 'XXII-RC1-A' }), {
-    code: 'package/length',
-  });
+  assert.equal(node.texts.length, before + 1);
+  const short = admin.api.recoveryVerify({ package: 'XXII-RC1-A' });
+  await assert.rejects(short, { code: 'package/length' });
 });
 
 test('administration moves only after the target accepts', async () => {
-  const { alice, serviceOf, ids } = await setup();
+  const { node, serviceOf, ids } = await setup();
   const admin = await serviceOf('a');
   const target = await serviceOf('b');
   const offer = await admin.api.transferPropose({ to: ids('b') });
-  assert.equal(
-    (await admin.api.overview()).transfer.outgoing.phase,
-    'proposed',
-  );
+  const { outgoing } = (await admin.api.overview()).transfer;
+  assert.equal(outgoing.phase, 'proposed');
+  assert.equal(outgoing.to, ids('b'));
   const seen = (await target.api.overview()).transfer.incoming;
-  assert.equal(seen.transfer, offer.transfer);
+  assert.deepEqual(seen, { transfer: offer.transfer, from: ids('a') });
   assert.deepEqual(await admin.api.transferComplete(), { phase: 'proposed' });
-  assert.equal((await alice.store.status()).state.admin, ids('a'));
+  assert.equal((await node.state()).admin, ids('a'));
   await target.api.transferAccept({ transfer: offer.transfer });
+  const accepted = (await admin.api.overview()).transfer;
+  assert.equal(accepted.outgoing.phase, 'accepted');
+  assert.equal(accepted.incoming, null);
   const done = await admin.api.transferComplete();
   assert.equal(done.phase, 'settled');
-  const { state, pending } = await alice.store.status();
-  assert.equal(state.admin, ids('b'));
-  assert.equal(pending, null);
+  assert.equal((await node.state()).admin, ids('b'));
+  const after = (await admin.api.overview()).transfer;
+  assert.deepEqual(after, { outgoing: null, incoming: null });
+  assert.deepEqual(await admin.api.transferComplete(), { phase: 'idle' });
 });
 
-test('a transfer can be cancelled and needs an active target', async () => {
-  const { alice, serviceOf, ids } = await setup();
+test('a transfer needs a full target and can be cancelled', async () => {
+  const { serviceOf, ids } = await setup();
   const admin = await serviceOf('a');
-  await assert.rejects(admin.api.transferPropose({ to: 'f'.repeat(64) }), {
-    code: 'transfer/inactive',
-  });
+  const member = await serviceOf('b');
+  const unknown = admin.api.transferPropose({ to: 'f'.repeat(64) });
+  await assert.rejects(unknown, { code: 'transfer/inactive' });
+  const storage = admin.api.transferPropose({ to: ids('s') });
+  await assert.rejects(storage, { code: 'transfer/kind' });
+  const foreign = member.api.transferPropose({ to: ids('c') });
+  await assert.rejects(foreign, { code: 'admin/not-admin' });
   await admin.api.transferPropose({ to: ids('c') });
+  await admin.api.transferPropose({ to: ids('b') });
+  const { outgoing } = (await admin.api.overview()).transfer;
+  assert.equal(outgoing.to, ids('b'));
   await admin.api.transferCancel();
-  assert.equal((await alice.store.status()).pending, null);
+  const after = (await admin.api.overview()).transfer;
+  assert.deepEqual(after, { outgoing: null, incoming: null });
 });
 
-test('a leaving device asks the manager to revoke it', async () => {
-  const { alice, serviceOf, ids } = await setup();
+test('an offer from another device than the admin is stale', async () => {
+  const { serviceOf, ids, personal } = await setup();
+  const target = await serviceOf('b');
+  const offer = { userId: '', from: ids('c'), to: ids('b') };
+  const { putOps } = await import(`${STATIC}personal-merge.js`);
+  const fields = { offer: JSON.stringify(offer) };
+  const [op] = putOps('admin-transfers', 'forged', fields);
+  await personal.api.mutate(op);
+  assert.equal((await target.api.overview()).transfer.incoming, null);
+  const accept = target.api.transferAccept({ transfer: 'forged' });
+  await assert.rejects(accept, { code: 'transfer/stale' });
+});
+
+test('a leaving device asks the manager to remove it', async () => {
+  const { serviceOf, ids } = await setup();
   const manager = await serviceOf('a');
   const leaver = await serviceOf('b');
   const done = await leaver.api.leave();
   assert.equal(done.requested, true);
-  assert.equal(done.delivered, false);
+  assert.equal(done.delivered, true);
   const seen = await manager.api.overview();
-  assert.deepEqual(
-    seen.leaves.map((item) => item.deviceId),
-    [ids('b')],
-  );
-  assert.equal(seen.leaves[0].time, build.created + 5000);
+  const leaving = seen.leaves.map((item) => item.deviceId);
+  assert.deepEqual(leaving, [ids('b')]);
+  assert.equal(seen.leaves[0].time, NOW);
   assert.deepEqual((await leaver.api.overview()).leaves, []);
   await assert.rejects(manager.api.leave(), { code: 'leave/admin' });
-  const { createDeviceAdmin } =
-    await import('../application/static/device-admin.js');
-  const admin = createDeviceAdmin({
-    identity: {
-      api: { identity: async () => ({ deviceId: ids('a') }) },
-      use: async (task) =>
-        task({ signPrivate: alice.devices.a.keys.signPrivate }),
-      useMembership: async (task) => task(alice.store),
-    },
-  });
-  await admin.revoke({ deviceId: ids('b'), reason: 'retired' });
+  await manager.writer.remove({ deviceId: ids('b') });
   assert.deepEqual((await manager.api.overview()).leaves, []);
 });
 
-test('a forged or stale leave request is ignored by the manager', async () => {
+test('a forged leave request is ignored by the manager', async () => {
   const { alice, serviceOf, ids, personal } = await setup();
   const manager = await serviceOf('a');
-  const { createLeave } =
-    await import('../application/static/leave-request.js');
-  const { head } = await alice.store.status();
+  const { createLeave } = await import(`${STATIC}leave-request.js`);
   const forged = await createLeave({
     userId: alice.userId,
     deviceId: ids('b'),
-    head,
     signPrivate: alice.devices.c.keys.signPrivate,
   });
-  const { putOps } = await import('../application/static/personal-merge.js');
+  const { putOps } = await import(`${STATIC}personal-merge.js`);
   const [op] = putOps('leave-requests', ids('b'), { request: forged });
   await personal.api.mutate(op);
   assert.deepEqual((await manager.api.overview()).leaves, []);

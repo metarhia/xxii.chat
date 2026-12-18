@@ -263,4 +263,3 @@ const callFieldChange = (host, control) => {
 };
 
 export { mountCallFields, callFieldChange, syncFields, fillDevice, fillAccess };
-export { partsOf, fillRates, qualityValue };

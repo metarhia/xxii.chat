@@ -1,6 +1,5 @@
 import { plainInline } from './markdown.js';
 import { plural } from './view.js';
-import { sha256Hex } from './hash.js';
 import { settle } from './contributions.js';
 
 const choiceKey = ({ label, occurrence }) =>
@@ -33,13 +32,6 @@ const choicesOf = (blocks) => {
   };
   visit(blocks);
   return choices;
-};
-
-const voteIdOf = async (message, author, choice) => {
-  const data = new TextEncoder().encode(
-    JSON.stringify([message, author, choice.label, choice.occurrence]),
-  );
-  return `vote-${await sha256Hex(data)}`;
 };
 
 const votesOf = (replica, chat, me) => {
@@ -116,4 +108,4 @@ const showPreviousVotes = (container, votes) => {
   container.append(details);
 };
 
-export { choicesOf, voteIdOf, votesOf, voteControls, showPreviousVotes };
+export { choicesOf, votesOf, voteControls, showPreviousVotes };

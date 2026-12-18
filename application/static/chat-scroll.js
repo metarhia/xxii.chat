@@ -6,6 +6,12 @@ const olderMarkup = `
 </button>
 `;
 
+const newerMarkup = `
+<button id="load-newer-btn" class="link-btn load-more hidden">
+  load newer messages
+</button>
+`;
+
 const jumpMarkup = `
 <button
     id="jump-btn"
@@ -34,12 +40,14 @@ const backMarkup = `
 
 const ACTIONS = {
   'load-more-btn': 'older',
+  'load-newer-btn': 'newer',
   'jump-btn': 'latest',
   'back-pill': 'back',
 };
 
 class ChatScroll extends globalThis.HTMLElement {
   #older = null;
+  #newer = null;
   #jump = null;
   #count = null;
   #back = null;
@@ -64,9 +72,11 @@ class ChatScroll extends globalThis.HTMLElement {
       if (list) messages.append(list);
     }
     messages.insertAdjacentHTML('afterbegin', olderMarkup);
+    messages.insertAdjacentHTML('beforeend', newerMarkup);
     this.querySelector('.timeline').insertAdjacentHTML('beforeend', jumpMarkup);
     this.insertAdjacentHTML('beforeend', backMarkup);
     this.#older = this.querySelector('#load-more-btn');
+    this.#newer = this.querySelector('#load-newer-btn');
     this.#jump = this.querySelector('#jump-btn');
     this.#count = this.querySelector('#jump-count');
     this.#back = this.querySelector('#back-pill');
@@ -89,8 +99,14 @@ class ChatScroll extends globalThis.HTMLElement {
     return !this.#older.classList.contains('hidden');
   }
 
-  set hasOlder(value) {
-    this.#older.classList.toggle('hidden', !value);
+  get hasNewer() {
+    return !this.#newer.classList.contains('hidden');
+  }
+
+  paintPaging({ older, newer, label }) {
+    this.#older.classList.toggle('hidden', !older);
+    if (this.#older.textContent !== label) this.#older.textContent = label;
+    this.#newer.classList.toggle('hidden', !newer);
   }
 
   set hasBack(value) {

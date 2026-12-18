@@ -13,8 +13,9 @@ import {
 import { sha256, sign, verify } from './suite.js';
 import { sealBase, openBase } from './hpke.js';
 import { isRandomId } from './ids.js';
+import { deviceOf } from './account-list.js';
 import { VERSION, MESSAGE_MAX } from './pairing.js';
-import { checkInvitation } from './pairing-invitation.js';
+import { INVITE_VERSION, checkInvitation } from './pairing-invitation.js';
 import { createAdminSession, receive } from './pairing-session.js';
 
 const REQUEST_MAX_BYTES = 8192;
@@ -104,10 +105,9 @@ const openRequest = async (options) => {
     now = Date.now(),
   } = options;
   const record = readRequest(text);
-  const member = state.devices.get(record.via);
-  if (member === undefined || record.via === descriptor.deviceId) {
-    fail('forward/via');
-  }
+  const member = deviceOf(state, record.via);
+  const isMember = member !== null && member.removed === 0;
+  if (!isMember || record.via === descriptor.deviceId) fail('forward/via');
   const aad = new Uint8Array(0);
   const plain = await openBase(
     unb64u(record.enc, 32),
@@ -126,7 +126,7 @@ const openRequest = async (options) => {
     fail('forward/body');
   }
   const signature = unb64u(opened.sig, 64);
-  const key = unb64u(member.descriptor.sign, 32);
+  const key = unb64u(member.sign, 32);
   const isSigned = await verify(
     key,
     'pair-sig',
@@ -139,7 +139,7 @@ const openRequest = async (options) => {
   const user = state.userId;
   const admin = descriptor.deviceId;
   const fields = { id, method, origin, exp, preset, history, head, secret };
-  const invite = { v: VERSION, user, admin, ...fields };
+  const invite = { v: INVITE_VERSION, user, admin, ...fields };
   const session = await createAdminSession({
     ...options,
     invite,

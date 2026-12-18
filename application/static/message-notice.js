@@ -2,6 +2,7 @@ import { userName } from './names.js';
 import { plainOf } from './markdown.js';
 import { DEFAULTS } from './app-settings.js';
 import { containerOf, isDeleted, isPair } from './chat.js';
+import { ChatWindow } from './chat-window.js';
 
 const TEXT_LIMIT = 100;
 const NO_TEXT = 'New message';
@@ -23,7 +24,7 @@ const kindOf = ({ isDirect, isReply, isMention, settings }) => {
 const noticeOf = ({
   id,
   record,
-  parent,
+  isReply: isReplyToMe,
   me,
   settings,
   names,
@@ -39,8 +40,8 @@ const noticeOf = ({
   const isDirect = isPair(chat);
   if (isDirect && canDirect?.(chat) === false) return null;
   const isReply =
-    parent?.author === me ||
-    Boolean(parent && isFollowed?.(chat, record.replyTo));
+    isReplyToMe ||
+    Boolean(record.replyTo && isFollowed?.(chat, record.replyTo));
   const kind = kindOf({
     isDirect,
     isReply,
@@ -48,7 +49,7 @@ const noticeOf = ({
     settings,
   });
   if (kind === '') return null;
-  const nick = userName(record.nick || names.nick(record.author));
+  const nick = userName(names.nick(record.author, record.nick, chat));
   const place = kind === 'reply' ? ` replied in ${names.chat(chat)}` : '';
   const title =
     kind === 'mention'
@@ -71,59 +72,68 @@ const postNotice = async (notice) => {
   registration.active?.postMessage(notice);
 };
 
+const seenOf = (before) => before.last?.seq ?? before.read?.seq ?? 0;
+
+const isFresh = (before, after) =>
+  before !== undefined &&
+  after.last !== null &&
+  TIMELINE.includes(after.last.type) &&
+  after.last.opId !== before.last?.opId &&
+  after.last.seq > seenOf(before);
+
+const unseenOf = ({ read }) => ({ read, last: null, replies: 0, mentions: 0 });
+
 class MessageNotices {
-  #seen = new Set();
-  #from = Date.now();
+  #queue = Promise.resolve();
+  #isListed = false;
+  #kept = new Map();
 
   constructor(hooks) {
     this.hooks = hooks;
   }
 
-  watch(replica) {
-    const log = (event) => this.receive(replica, event);
-    const clear = () => this.reset();
-    replica.on('log', log);
-    replica.on('clear', clear);
-    return () => {
-      replica.off('log', log);
-      replica.off('clear', clear);
-    };
+  listed() {
+    this.#isListed = true;
   }
 
-  reset() {
-    this.#from = Date.now();
-    this.#seen.clear();
-  }
-
-  receive(replica, { deltas }) {
-    for (const { entity, target } of deltas) {
-      if (!TIMELINE.includes(entity) || this.#seen.has(target)) continue;
-      const record = replica.get(target);
-      if (!record || !(record.timestamp > this.#from)) continue;
-      this.#seen.add(target);
-      this.notify(replica, target, record);
+  #baseOf(known, after) {
+    if (known === undefined) {
+      return this.#isListed ? unseenOf(after) : undefined;
     }
+    if (known.last !== null) return known;
+    return this.#kept.get(after.chat) ?? unseenOf(known);
   }
 
-  notify(replica, id, record) {
-    if (!canNotify()) return;
+  update(known, after) {
+    const before = this.#baseOf(known, after);
+    if (after.last !== null) this.#kept.set(after.chat, after);
+    if (!isFresh(before, after) || !canNotify()) return;
+    const { last } = after;
+    const record = ChatWindow.of(after.chat, [last]).get(last.opId);
+    if (!record) return;
     const { hooks } = this;
-    const settings = hooks.preferences?.() ?? DEFAULTS;
-    const parent = record.replyTo ? replica.get(record.replyTo) : null;
-    const names = hooks.names;
-    const notice = noticeOf({
-      id,
-      record,
-      parent,
-      me: hooks.me(),
-      settings,
-      names,
-      isHidden: hooks.isHidden,
-      isMention: hooks.isMention,
-      isFollowed: hooks.isFollowed,
-      canDirect: hooks.canDirect,
-    });
-    if (notice) postNotice(notice).catch(() => undefined);
+    const { replyTo } = record;
+    const isFollowed =
+      replyTo && hooks.isFollowed?.(containerOf(record), replyTo);
+    const decide = (followed) =>
+      noticeOf({
+        id: last.opId,
+        record,
+        isReply: after.replies > before.replies,
+        me: hooks.me(),
+        settings: hooks.preferences?.() ?? DEFAULTS,
+        names: hooks.names,
+        isHidden: hooks.isHidden,
+        isMention: () => after.mentions > before.mentions,
+        isFollowed: () => followed === true,
+        canDirect: hooks.canDirect,
+      });
+    this.#queue = this.#queue
+      .then(async () => {
+        const notice = decide(await isFollowed);
+        if (notice) await postNotice(notice);
+      })
+      .catch(() => undefined);
   }
 }
 

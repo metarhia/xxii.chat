@@ -1,8 +1,5 @@
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-declare const PURPOSES: Set<string>;
-declare const MAX_DEPTH: number;
-
 declare function coded(code: string): Error & { code: string };
 declare function fail(code: string): never;
 declare function utf8(text: string): Uint8Array;
@@ -37,8 +34,6 @@ declare function isCount(value: unknown, max?: number): boolean;
 
 export {
   Json,
-  PURPOSES,
-  MAX_DEPTH,
   coded,
   fail,
   utf8,

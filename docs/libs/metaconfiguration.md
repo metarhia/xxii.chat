@@ -15,7 +15,6 @@ Impress reads `application/config` with it. The result is the global
 ## Rules
 
 - A file is an expression that gives an object. It can read `process.env`.
-- Use names that are valid in JavaScript, or brackets:
-  `config['node-peer']`.
+- Use names that are valid in JavaScript, as in `config.periods`.
 - Configuration is read at start. Restart after a change.
 - New settings also go into [docs/operations/configuration.md](../operations/configuration.md).

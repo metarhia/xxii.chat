@@ -304,7 +304,8 @@ test('neighboring light surfaces are told apart without borders', () => {
 test('the release includes every file in the static module graph', () => {
   const { assets } = describeRelease(STATIC);
   const specifier =
-    /(?:from\s+|import\s*\(\s*|import\s+)['"](\.[^'"]+|\/[^'"]+)['"]/g;
+    /(?:from\s+|import\s+|(?:import|new URL)\s*\(\s*)['"]([./][^'"]+)['"]/g;
+  const bundles = new Set(['globalstorage.js', 'metacom.js', 'metautil.js']);
   const seen = new Set();
   const missing = [];
   const visit = (name) => {
@@ -315,6 +316,7 @@ test('the release includes every file in the static module graph', () => {
       missing.push(key);
       return;
     }
+    if (bundles.has(name) || !/\.(?:js|html)$/.test(name)) return;
     const source = readStatic(name);
     for (const match of source.matchAll(specifier)) {
       const spec = match[1].split('?')[0];
@@ -337,5 +339,12 @@ test('the release includes every file in the static module graph', () => {
   visit('chat-shell.html');
   visit('watch-shell.html');
   visit('worker.js');
+  const manifest = JSON.parse(readStatic('manifest.json'));
+  for (const icon of manifest.icons) visit(icon.src);
   assert.deepEqual(missing, []);
+  const modules = Object.keys(assets).filter((key) => key.endsWith('.js'));
+  assert.deepEqual(
+    modules.filter((key) => !seen.has(key.slice(1))),
+    [],
+  );
 });

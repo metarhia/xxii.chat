@@ -4,6 +4,7 @@ import { DEVICES_KEY } from './media.js';
 import { ICE_KEY } from './ice.js';
 import { VOLUME_KEY } from './call-volume.js';
 import { SPEECH_LANGUAGE_PREFIX } from './speech.js';
+import { preferenceEntries } from './preferences.js';
 
 const NAMES = [SETTINGS_KEY, CALL_KEY, DEVICES_KEY, ICE_KEY];
 
@@ -12,37 +13,30 @@ const isResettable = (key) =>
   key.startsWith(VOLUME_KEY) ||
   key.startsWith(SPEECH_LANGUAGE_PREFIX);
 
-const keysOf = (storage) => {
-  if (typeof storage.entries === 'function') {
-    return [...storage.entries()].map(([key]) => key);
+const resetSettings = async (storage, resetShared) => {
+  const removed = new Map();
+  try {
+    for (const [key, value] of preferenceEntries(storage, '')) {
+      if (!isResettable(key) || storage.getItem(key) !== value) continue;
+      await storage.removeItem(key);
+      removed.set(key, value);
+    }
+    await resetShared?.();
+  } catch (error) {
+    for (const [key, value] of removed) {
+      if (storage.getItem(key) === null) await storage.setItem(key, value);
+    }
+    throw error;
   }
-  const keys = [];
-  for (let index = 0; index < storage.length; index++) {
-    keys.push(storage.key(index));
-  }
-  return keys;
-};
-
-const resetSettings = (storage) => {
-  const keys = keysOf(storage).filter(isResettable);
-  for (const key of keys) storage.removeItem(key);
-  return keys;
+  return [...removed.keys()];
 };
 
 const PERSONAL_IDS = ['app-settings', 'call-settings', 'contact-volume'];
 
 const resetPersonal = async (hub, scope) => {
-  const failed = [];
-  if (hub?.enabled() !== true) return failed;
+  if (hub?.enabled() !== true) return;
   const kind = scope === 'all' ? 'synced' : 'local';
-  for (const id of PERSONAL_IDS) {
-    try {
-      await hub.personal.reset(id, kind);
-    } catch (error) {
-      failed.push({ id, code: error?.code ?? error?.message });
-    }
-  }
-  return failed;
+  await hub.personal.reset(PERSONAL_IDS, kind);
 };
 
-export { PERSONAL_IDS, isResettable, resetSettings, resetPersonal };
+export { isResettable, resetSettings, resetPersonal };

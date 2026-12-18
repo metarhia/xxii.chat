@@ -1,7 +1,8 @@
 import { digest, exportKey, importKey, verify } from './globalstorage.js';
 import { findProductRecord, productData, productId } from './storage-schema.js';
 import { sha256Hex } from './hash.js';
-import { originOf } from './known-signaling.js';
+import { fail } from './canonical.js';
+import { isReplica, originOf, sameHome } from './node-home.js';
 
 const ENTITY = 'selected-uplink';
 
@@ -22,8 +23,10 @@ const pinOf = (storage, endpoint, userId, signal) => {
   });
 };
 
-const hasPin = async (storage, endpoint, userId, signal) =>
-  Boolean((await pinOf(storage, endpoint, userId, signal))?.data.fingerprint);
+// The storage the pinned node signed last: the copies of its lists are
+// kept under it, also offline
+const pinnedName = async (storage, endpoint, userId) =>
+  (await pinOf(storage, endpoint, userId))?.data.replica ?? '';
 
 const isApproved = (review, approval) =>
   Boolean(approval) &&
@@ -49,23 +52,22 @@ const checkNodeKey = async (options) => {
   return { accept: false, pinned: '', userId };
 };
 
-const verifyNodeIdentity = async (options) => {
-  const { storage, identity, client, endpoint, principal, signal } = options;
-  const { sessionId, userId, deviceId } = principal;
-  const nonce = crypto.randomUUID();
-  await client.load('nodeinfo');
-  const reply = await client.api.nodeinfo.describe({ endpoint, nonce });
-  const { replica, publicKey, parent } = reply;
-  const proof = { endpoint, parent, replica, nonce, sessionId };
+const matchesNodeKey = async (peer, home) => {
+  const pem = await exportKey(peer.key, 'pem');
+  const fingerprint = await digest(KEY_DOMAIN, pem);
+  return fingerprint === home.fingerprint;
+};
+
+const verifyDescriptor = async (client, reply, endpoint, nonce, sessionId) => {
+  const { replica, publicKey } = reply;
+  const proof = { endpoint, replica, nonce, sessionId };
   if (
     reply.endpoint !== endpoint ||
     reply.sessionId !== sessionId ||
     reply.nonce !== nonce ||
     typeof publicKey !== 'string' ||
     publicKey.length > 4096 ||
-    typeof replica !== 'string' ||
-    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(replica) ||
-    (parent !== null && (originOf(parent) !== parent || parent === endpoint))
+    !isReplica(replica)
   ) {
     throw new Error('Invalid authenticated node descriptor');
   }
@@ -87,6 +89,50 @@ const verifyNodeIdentity = async (options) => {
     throw new Error('Invalid signature on the node descriptor');
   }
   const fingerprint = await digest(KEY_DOMAIN, publicKey);
+  if (reply.fingerprint !== undefined && reply.fingerprint !== fingerprint) {
+    fail('node/key-mismatch');
+  }
+  return { fingerprint, replica };
+};
+
+const verifyGuestNode = async (options) => {
+  const { client, reply, home, nonce, sessionId } = options;
+  const { endpoint } = home;
+  try {
+    const node = await verifyDescriptor(
+      client,
+      reply,
+      endpoint,
+      nonce,
+      sessionId,
+    );
+    if (sameHome({ endpoint, ...node }, home)) return;
+  } catch {
+    fail('node/key-mismatch');
+  }
+  fail('node/key-mismatch');
+};
+
+const pinnedHome = async (storage, endpoint, userId) => {
+  const saved = await pinOf(storage, endpoint, userId);
+  if (!saved) return null;
+  const { replica, fingerprint } = saved.data;
+  return { endpoint, replica, fingerprint };
+};
+
+const verifyNodeIdentity = async (options) => {
+  const { storage, identity, client, endpoint, principal, signal } = options;
+  const { sessionId, userId, deviceId } = principal;
+  const nonce = crypto.randomUUID();
+  await client.load('nodeinfo');
+  const reply = await client.api.nodeinfo.describe({ endpoint, nonce });
+  const { fingerprint, replica } = await verifyDescriptor(
+    client,
+    reply,
+    endpoint,
+    nonce,
+    sessionId,
+  );
   const scope = scopeOf(userId);
   const externalId = `node-key:${endpoint}`;
   const id = productId(ENTITY, scope, externalId);
@@ -105,8 +151,8 @@ const verifyNodeIdentity = async (options) => {
         code: 'node/identity-changed',
       });
     }
-    const membership = await identity.useMembership((store) => store.status());
-    if (!membership.mutable || membership.state.admin !== deviceId) {
+    const state = await identity.useAccount((store) => store.state());
+    if (state.admin !== deviceId) {
       throw new Error('The managing device must approve the replacement node');
     }
   }
@@ -115,11 +161,14 @@ const verifyNodeIdentity = async (options) => {
   if (owner?.userId !== userId || owner.deviceId !== deviceId) {
     throw new Error('The local account changed');
   }
-  if (previous !== fingerprint) {
+  const isNamed = record?.data.replica === replica;
+  if (previous !== fingerprint || !isNamed) {
     const prior = record?.data.prior ?? [];
+    const isReplaced = previous && previous !== fingerprint;
     const data = productData(ENTITY, externalId, {
       fingerprint,
-      prior: previous ? [...prior, previous] : prior,
+      replica,
+      prior: isReplaced ? [...prior, previous] : prior,
     });
     const saved = await storage.set(id, data, {
       ...policy,
@@ -127,13 +176,17 @@ const verifyNodeIdentity = async (options) => {
     });
     if (!saved) {
       const latest = await findProductRecord(storage, externalId, policy);
-      if (latest?.data.fingerprint !== fingerprint) {
+      const isSame =
+        latest?.data.fingerprint === fingerprint &&
+        latest.data.replica === replica;
+      if (!isSame) {
         throw new Error('The node trust record changed');
       }
       signal.throwIfAborted();
     }
   }
-  return { fingerprint, replica, parent };
+  return { fingerprint, replica };
 };
 
-export { checkNodeKey, hasPin, verifyNodeIdentity };
+export { originOf, checkNodeKey, pinnedName, verifyNodeIdentity };
+export { matchesNodeKey, verifyGuestNode, pinnedHome };

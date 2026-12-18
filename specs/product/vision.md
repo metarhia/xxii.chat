@@ -18,8 +18,8 @@ bring back the central server: no server, no chat.
 1. **Local first.** Every installation holds its own database in the browser.
    Reading, writing, search and settings work offline; synchronization is a
    separate step that can happen later, through a node or directly.
-2. **Any node will do.** A node is one Node.js process. People choose a node,
-   can change it, and nodes can connect to a parent node.
+2. **Any node will do.** A node is one Node.js process. People can choose
+   their node and change it.
 3. **Peers count.** Devices that know each other exchange data over WebRTC
    when the node is away.
 4. **Identity belongs to the person.** An account is a signed list of devices.

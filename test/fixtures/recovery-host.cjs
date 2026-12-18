@@ -11,14 +11,10 @@ const {
   registerStorage,
 } = require('globalstorage');
 
-process.once('message', async ({ path, secret, privateKey, mode }) => {
-  const options = { audit: mode === 'audit' };
-  let storage = await open({ path, ...options });
+process.once('message', async ({ path, secret, privateKey }) => {
+  let storage = await open({ path });
   const signingKey = await importKey(privateKey, 'sign', 'private');
-  const rights = [
-    { read: true, write: true, delete: true, scope: 'room' },
-    { entity: 'anchor', scope: 'audit', read: true },
-  ];
+  const rights = [{ read: true, write: true, delete: true, scope: 'room' }];
   const permissions = new Permissions();
   const silent = () => {};
   const console = {
@@ -63,7 +59,7 @@ process.once('message', async ({ path, secret, privateKey, mode }) => {
     service.close();
     if (command.path) {
       await storage.close();
-      storage = await open({ path: command.path, ...options });
+      storage = await open({ path: command.path });
       service = registerStorage(server, storage, { permissions, methods });
       process.send('ready');
       return;

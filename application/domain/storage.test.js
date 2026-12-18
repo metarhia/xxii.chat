@@ -4,24 +4,17 @@
 
   async run(t) {
     const EXPOSED = [
-      'anchor',
-      'boundary',
-      'confirmed',
-      'editing',
-      'exportPage',
       'finish',
-      'importPage',
       'manifest',
       'prepare',
       'readRanges',
-      'release',
       'writeRanges',
     ];
     const { host, port } = application.server;
     const url = `http://${host || '127.0.0.1'}:${port}/api`;
     let id = 0;
     const call = async (method, args = {}) => {
-      const packet = { type: 'call', id: ++id, method, args };
+      const packet = { type: 'call', id: `${++id}`, method, args };
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -57,7 +50,7 @@
 
     await t.test('Range streams have a finite call timeout', async () => {
       const SLOW_LINK = 128 * 1024;
-      const largest = config.protected.blobBytes;
+      const largest = config.blobs.bytes;
       const needed = (largest / SLOW_LINK) * 1000;
       const { methods } = config.services.units.globalstorage;
       for (const name of ['readRanges', 'writeRanges']) {
@@ -67,17 +60,27 @@
       }
     });
 
-    await t.test('One client cannot hold every range slot', async () => {
+    await t.test('One address cannot hold every range slot', async () => {
       const { methods } = config.services.units.globalstorage;
       const limit = methods.writeRanges.client;
       const { open } = npm.globalstorage;
       const { permissions } = db.globalstorage;
       const local = await open({ memory: true });
-      const socket = `ws://${host || '127.0.0.1'}:${port}/`;
+      const origin = `http://${host || '127.0.0.1'}:${port}`;
       const { Metacom } = metarhia.metacom;
+      const fixture = (file) => {
+        const path = node.path.join(process.cwd(), 'test/fixtures', file);
+        return node.module.createRequire(path)(path);
+      };
+      const { createKit } = fixture('multi-device/chats-kit.js');
+      const { connectAs } = fixture('multi-device/node-client.js');
+      const isRefused = (value) => value instanceof DomainError;
+      const kit = await createKit({ domain, network: '10.0.31', isRefused });
+      const account = await kit.user('slots');
+      await kit.login(account, 'a');
       const clients = await Promise.all([
-        Metacom.connect(socket),
-        Metacom.connect(socket),
+        Metacom.connect(origin.replace('http', 'ws')),
+        connectAs(origin, account),
       ]);
       const upload = async (text) => {
         const bytes = new TextEncoder().encode(text);
@@ -156,12 +159,11 @@
     });
 
     await t.test('Listed routes still require a grant', async () => {
-      const reference = { namespace: 'n', hash: 'sha256', digest: '0' };
-      const reply = await call('globalstorage/manifest', {
-        token: 'unknown',
-        reference,
-      });
-      node.assert.strictEqual(reply.error?.code, 403);
+      for (const method of EXPOSED) {
+        const args = { token: 'unknown' };
+        const reply = await call(`globalstorage/${method}`, args);
+        node.assert.strictEqual(reply.error?.code, 403, method);
+      }
     });
   },
 });

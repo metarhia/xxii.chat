@@ -7,4 +7,10 @@ module.exports = {
   tabWidth: 2,
   useTabs: false,
   semi: true,
+  overrides: [
+    {
+      files: 'test/fixtures/multi-device/list-entry.json',
+      options: { printWidth: 8 },
+    },
+  ],
 };

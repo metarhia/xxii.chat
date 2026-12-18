@@ -11,15 +11,22 @@
 ## Context
 
 ```text
- Person ── browser (PWA) ──── WSS ──── node (Impress) ──── HTTPS/WSS ── parent node
+ Person ── browser (PWA) ──── WSS ──── node (Impress)
               │                          │
               │                          └── STUN/TURN (metaice, UDP+TCP)
               └── WebRTC ── other browsers (mesh, calls, video swarms)
 ```
 
-A **node** is one Node.js process. It serves the app, relays signaling, keeps
-hosted channels, and optionally ciphertext. A **browser installation** is a
-full peer: it has its own database, keys and copies of data.
+A **node** serves the app, handles signaling and keeps signed entries
+and files. Each group, channel or feed belongs to one node. A direct
+chat lives on the home nodes of both people and on all their devices.
+If the two use the same node they share one list.
+
+In a [two-node chat](../../specs/features/chat/two-nodes.md) the devices
+carry the same signed text to both nodes. Each person reads their own
+node's list. The nodes never contact each other. Online devices also
+exchange messages and files directly. Devices outside the conversation
+never forward them.
 
 ## Layers and libraries
 
@@ -47,23 +54,25 @@ main thread (impress): config, logs, supervises threads
 ```
 
 - `server.js` writes the release descriptor, then starts Impress.
-- `application/db/globalstorage/start.js` runs on every thread and returns at
-  once unless `application.worker.owner` is true. The owner opens the root,
-  registers the `globalstorage` unit, sets the node identity key, creates the
-  `!general` chat, connects to the parent and starts the retention sweep.
-- `stop.js` closes in order: retention, parent, service (with `grace`),
-  storage.
-- Domain modules keep their state in memory. A restart ends presence,
-  pairings and calls on the server; clients announce themselves again and
-  restore their call.
+- The API and pool workers load the application. The start hook in
+  `application/db/globalstorage/start.js` checks `application.worker.owner`.
+  Only the API thread opens the root. It sets the node identity, registers
+  five binary transfer methods and starts retention, lists and period checks.
+- Sign-in, admission, subscriptions and calls run in that thread. The
+  admission guard checks guest sessions before any ordinary method rule.
+- `stop.js` stops chat and period tasks and the retention sweep. It gives
+  file transfers a grace period, waits for the service to finish cleanup
+  and closes storage.
+- Domain modules keep their state in memory. A restart clears presence, pairings
+  and live calls. Devices announce themselves again.
 
 ## Browser contexts
 
 ```text
  tab ─┐                          ┌─ dedicated worker: OPFS file I/O
- tab ─┼─ MessagePort (Metacom) ── Service Worker ── one WebSocket ── node
- tab ─┘                          │  owns Storage, keys, uplink, releases
-  │                              └─ IndexedDB: derived indexes only
+ tab ─┼─ MessagePort (Metacom) ── Service Worker ── WebSocket ── home node
+ tab ─┘                          ├─ guest links to contacts’ nodes
+  │                              └─ IndexedDB: indexes and storage lease
   └─ one tab holds the lock `xxii:mesh` and runs the WebRTC mesh
 ```
 
@@ -82,11 +91,12 @@ fast file work, and one tab lends its WebRTC. Decision:
 
 ## Data classes
 
-| Class     | Example                                            | Who can read                                   | Where it goes                                    |
-| --------- | -------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------ |
-| Hosted    | channel messages, files                            | everyone admitted to the channel, and the node | node, selecting installations, authorized peers  |
-| Protected | direct, personal, files                            | devices that hold the scope key                | own and contact devices; node only as ciphertext |
-| Local     | recordings, drafts cache, settings of this browser | this installation                              | nowhere                                          |
+| Class     | Example                                                     | Who can read                                                  | Where it goes                                       |
+| --------- | ----------------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
+| Open      | open chats and feeds                                        | served accounts and, on public nodes, other signed-in readers | node and readers' devices                           |
+| Ordinary  | groups with a roster                                        | members and the node                                          | node and members' devices                           |
+| Protected | closed groups, direct chats, personal data and sealed files | devices that hold the scope key                               | authorized devices and encrypted copies on the node |
+| Local     | local recordings, file cache, device settings               | this installation                                             | nowhere                                             |
 
 More: [data-model.md](data-model.md).
 
@@ -104,41 +114,56 @@ More: [data-model.md](data-model.md).
 5. The tab reads chats from the worker; the worker synchronizes in the
    background.
 
-### Send a message in a channel
+### Add a contact
 
-1. `domain.js` calls `chat/assign` on the worker.
-2. The worker signs the authorship, writes the record, answers the tab, and
-   tells all tabs `chat/view`.
-3. The sync session pushes the change to the node with `importPage`. The node
-   checks the grant, stores it, and other subscribers pull it.
-4. With no node, authorized peers get it over `hostedpeer/pull`.
+A full device shares a single-use invitation with its account id, home
+address, key fingerprint, storage id and expiry. The other device checks
+the invitation and signs a request bound to its hash. The issuer signs
+a matching acceptance. The devices bring account events and texts to the
+other node. The sender's worker checks that node's identity and opens a
+guest session for this conversation. A block stops delivery. Removal
+stays local and keeps history. Only the issuer's removal invalidates an
+earlier invitation for this pair. A fresh link reopens the same chat
+on acceptance even if the nodes disagree about the last request.
 
-### Send a direct message
+### Send a message
 
-1. The worker turns the text into a protected operation: signed by the
-   device, encrypted with the scope's key for the current epoch.
-2. It goes out by any available way: a mesh link (`sync/deliver`), or
-   `protected/push` on a node that keeps ciphertext. Otherwise it waits in
-   the outbox.
-3. The receiving device verifies membership, signature and scope, decrypts,
-   stores, and answers with a receipt.
+1. The tab calls `chat/send`. The worker saves a pending item in
+   `chat-outbox`, prepares the files, seals private content and signs
+   the entry.
+2. In a direct chat it offers the entry and any waiting key to connected
+   devices of both accounts. In parallel it submits the entry to its own node and, when
+   needed, as a guest to the contact's node. Each node checks the author,
+   membership, files and signature and assigns a local position.
+3. A receiving full device verifies the entry, acknowledges it and can
+   submit it unchanged to its own node. A direct receipt confirms delivery
+   to the contact. The two server writes have separate confirmations.
+4. On reconnect full devices check their account's entries against the
+   other node with `chats/have`. They send missing keys and targets first.
+   Read marks use local positions. The contact's node translates the
+   newest displayed operation id to its own position.
 
-The worker reads the outbox in insertion order. Each batch takes the first
-32 operations ready for the selected relay, skipping those in backoff.
-Retrying an operation keeps its place across restarts. A direct receipt
-does not cancel a pending upload to the node.
+### Load history
 
-The log tracks a separate cursor for each source. Positions received beyond
-a gap wait in a set. Once a record or a snapshot fills the gap, the cursor
-advances through the consecutive positions already processed.
+After sign-in the worker walks `chats/heads`. It fills every direct chat
+back to the first entry, including unopened chats. It reads one page at a
+time, newest first, switching between chats. Interactive work goes first.
+A saved cursor lets it resume after a disconnect or unlock. Low space
+pauses loading. A rewritten list raises a warning and leaves the copy
+intact. Storage devices keep sealed entries. Attachment downloads follow
+file settings. The chat window holds up to 500 entries in memory. This
+limit does not apply to stored history.
 
 ### Call
 
-1. `call/start` or `call/join` on the node returns the state and participants.
-2. Tabs exchange WebRTC signaling with `call/signal` and connect to each
-   other directly; media never passes the node except through TURN.
-3. State changes (`call/update`, `call/host`) are published as `call/state`.
-4. On a server restart the tabs resume with the same call id and token.
+The node handles signaling. WebRTC carries media directly or through TURN.
+In a group another participant in that call can relay media. On one node
+the host can restore a call after a restart.
+
+Across nodes, the caller starts the call as a guest on the callee's
+node. The callee's full devices ring. One endpoint per person can join.
+Each side gets ICE servers from its own node. A disconnect of the guest
+ends the call. See [call sessions](../../specs/features/calls/session.md).
 
 ### Update
 
@@ -148,23 +173,16 @@ advances through the consecutive positions already processed.
 
 ## Key decisions
 
-| Decision                                                               | Page                                            |
-| ---------------------------------------------------------------------- | ----------------------------------------------- |
-| One storage owner per side, with a lease and generations               | [002](../../specs/adr/002-storage-ownership.md) |
-| Revision graphs, snapshots and CRDT fields side by side                | [003](../../specs/adr/003-records.md)           |
-| Grants name the rights to read, write and delete                       | [005](../../specs/adr/005-authorization.md)     |
-| Metacom protects connections, GlobalStorage seals what it synchronizes | [006](../../specs/adr/006-transport.md)         |
-| Password lock for local keys                                           | [007](../../specs/adr/007-keys.md)              |
-| Direct connections for calls of up to 8 people                         | [011](../../specs/adr/011-calls.md)             |
+| Decision                                                   | Page                                            |
+| ---------------------------------------------------------- | ----------------------------------------------- |
+| One storage owner per side, with a lease and generations   | [002](../../specs/adr/002-storage-ownership.md) |
+| Revision graphs, snapshots and CRDT fields side by side    | [003](../../specs/adr/003-records.md)           |
+| Grants name the rights to read, write and delete           | [005](../../specs/adr/005-authorization.md)     |
+| Metacom protects connections, devices seal private entries | [006](../../specs/adr/006-transport.md)         |
+| Password lock for local keys                               | [007](../../specs/adr/007-keys.md)              |
+| Direct connections for calls of up to 8 people             | [011](../../specs/adr/011-calls.md)             |
 
 All of them: [decisions](../../specs/adr/README.md).
 
-## Known weak points
-
-- `domain.js` (7 070 lines) is the centre of the interface and knows too much.
-- The server keeps all live state in one thread: it does not scale out, and a
-  crash of that thread ends presence and signaling for everyone for a moment.
-- Two schema descriptions exist: `application/schemas` and
-  `static/storage-schema.js`. Only the second drives storage.
-
-See [docs/project/defects.md](../project/defects.md).
+For operational limits see [configuration](../operations/configuration.md)
+and [known defects](../project/defects.md).

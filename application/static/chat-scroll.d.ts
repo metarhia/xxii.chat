@@ -1,6 +1,8 @@
 interface ChatScroll extends HTMLElement {
-  hasOlder: boolean;
+  readonly hasOlder: boolean;
+  readonly hasNewer: boolean;
   set hasBack(value: boolean);
+  paintPaging(paging: { older: boolean; newer: boolean; label: string }): void;
   paintJump(visible: boolean, count: number): void;
 }
 
@@ -10,7 +12,9 @@ declare global {
   }
 
   interface HTMLElementEventMap {
-    'xxii-chat-scroll-action': CustomEvent<'older' | 'latest' | 'back'>;
+    'xxii-chat-scroll-action': CustomEvent<
+      'older' | 'newer' | 'latest' | 'back'
+    >;
   }
 }
 

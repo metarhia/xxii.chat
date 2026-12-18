@@ -2,10 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
 const net = require('node:net');
-const os = require('node:os');
-const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 
 const harness = require('./harness.js');
@@ -76,7 +73,7 @@ const startRelay = async (target) => {
       link.client.destroy();
       link.upstream.destroy();
     }
-    server.close();
+    return server[Symbol.asyncDispose]();
   };
   return relay;
 };
@@ -85,15 +82,9 @@ test(
   'an account switch during a pending handshake ends signed in',
   { timeout: 200000 },
   async (t) => {
-    const prefix = path.join(os.tmpdir(), 'xxii-node-switch-');
-    const directory = await fs.mkdtemp(prefix);
-    const server = await harness.startServer(directory);
-    t.after(async () => {
-      await harness.stopServer(server);
-      await fs.rm(directory, { recursive: true, force: true });
-    });
+    const server = await harness.startCallServer(t);
     const relay = await startRelay(server.xxiiPorts[0]);
-    t.after(() => relay.close());
+    harness.defer(t, () => relay.close(), 'servers');
     const browser = await launch(t, []);
     const browserContextId = await harness.newContext(t, browser);
     const url = `http://127.0.0.1:${relay.port}/`;

@@ -49,6 +49,41 @@ const enableAudioLanguageDetection = async () => {
 const canSpeak = () =>
   Boolean(globalThis.speechSynthesis && globalThis.SpeechSynthesisUtterance);
 
+const CLOUD_SPEECH = 'xxii:cloud-speech';
+const LOCAL_ONLY = 'local-only';
+const VOICES_WAIT = 1000;
+
+const cloudSpeech = () => preferences.getItem(CLOUD_SPEECH) ?? '';
+
+const setCloudSpeech = (allowed) => {
+  try {
+    preferences.setItem(CLOUD_SPEECH, allowed ? 'on' : 'off');
+  } catch {
+    return undefined;
+  }
+};
+
+const localOnly = () =>
+  Object.assign(
+    new Error(
+      'This device has no speech of its own for this. ' +
+        'Allow the browser speech service in Settings',
+    ),
+    { code: LOCAL_ONLY },
+  );
+
+const canRecognizeLocally = async (language) => {
+  const Recognition = recognitionOf();
+  if (typeof Recognition?.available !== 'function') return false;
+  const options = { langs: [language], processLocally: true };
+  try {
+    const status = await Recognition.available(options);
+    return status === 'available';
+  } catch {
+    return false;
+  }
+};
+
 const languageOf = (tag) => Intl.getCanonicalLocales(tag.trim())[0];
 
 const SPEECH_LANGUAGE_PREFIX = 'xxii:speech-language:';
@@ -143,7 +178,7 @@ const transcriptFailure = (error) => ({
 
 const joinText = (left, right) => [left, right].filter(Boolean).join(' ');
 
-const recognize = ({ language, url, track, signal }) => {
+const recognize = ({ language, url, track, signal, cloud = false }) => {
   const { storage } = captureLocalPreferences();
   const Recognition = recognitionOf();
   const recognition = new Recognition();
@@ -161,6 +196,7 @@ const recognize = ({ language, url, track, signal }) => {
   let noSpeech = false;
   let finishing = false;
   let settled = false;
+  let local = null;
   let finish;
 
   const stop = () => {
@@ -200,6 +236,15 @@ const recognize = ({ language, url, track, signal }) => {
       resolve(text);
     };
     const start = () => {
+      if (local === null) {
+        canRecognizeLocally(language).then((value) => {
+          local = value;
+          if (!settled) start();
+        });
+        return;
+      }
+      if (!local && !cloud) return void finish(localOnly());
+      if (local) recognition.processLocally = true;
       try {
         noSpeech = false;
         clearTimeout(timer);
@@ -399,8 +444,10 @@ const automaticLanguages = (detected, skipLanguage) => {
   return languages;
 };
 
+const SKIPPED = ['language-not-supported', LOCAL_ONLY];
+
 const transcribe = async (source, options) => {
-  const { language, duration, skipLanguage, signal } = options;
+  const { language, duration, skipLanguage, signal, cloud } = options;
   signal.throwIfAborted();
   const objectUrl = typeof source !== 'string';
   const url = objectUrl ? URL.createObjectURL(source) : source;
@@ -416,12 +463,13 @@ const transcribe = async (source, options) => {
     let text;
     let unavailable;
     for (const lang of languages) {
-      const task = recognize({ language: lang, url, signal });
+      const task = recognize({ language: lang, url, signal, cloud });
       try {
         text = await task.result;
         if (text) return text;
       } catch (error) {
-        if (language || error.code !== 'language-not-supported') throw error;
+        const isMissing = SKIPPED.includes(error.code);
+        if (language || !isMissing) throw error;
         unavailable = error;
       }
     }
@@ -496,16 +544,29 @@ const speechParts = (text, language) => {
   return parts.filter(Boolean);
 };
 
-const speak = async (text, language, signal) => {
+const voicesOf = (audio) => {
+  const voices = audio.getVoices();
+  if (voices.length > 0) return voices;
+  return new Promise((resolve) => {
+    const done = () => resolve(audio.getVoices());
+    audio.addEventListener('voiceschanged', done, { once: true });
+    setTimeout(done, VOICES_WAIT);
+  });
+};
+
+const speak = async (text, language, signal, cloud = false) => {
   const audio = globalThis.speechSynthesis;
   const detected = language ? '' : await detectLanguage(text, signal);
   signal.throwIfAborted();
   const preferred = language || detected;
-  const voices = audio.getVoices();
-  const fallback = preferred
-    ? undefined
-    : voices.find((voice) => voice.default);
-  const voice = voiceOf(voices, preferred || defaultLanguage()) ?? fallback;
+  const voices = await voicesOf(audio);
+  signal.throwIfAborted();
+  const local = voices.filter((voice) => voice.localService);
+  const usable = cloud ? voices : local;
+  const tag = preferred || defaultLanguage();
+  const fallback = preferred ? undefined : usable.find((item) => item.default);
+  const voice = voiceOf(local, tag) ?? voiceOf(usable, tag) ?? fallback;
+  if (!cloud && !voice) throw localOnly();
   if (preferred && voices.length && !voice) {
     throw new Error(`No browser voice is available for ${preferred}`);
   }
@@ -543,6 +604,7 @@ const speak = async (text, language, signal) => {
 };
 
 export { canRecognize, canRecognizeTrack, canTranscribe, canSpeak };
+export { LOCAL_ONLY, cloudSpeech, setCloudSpeech, canRecognizeLocally };
 export { canDetectAudioLanguage, audioLanguageStatus };
 export { enableAudioLanguageDetection, transcribe };
 export { languageOf, validLanguage, defaultLanguage };

@@ -786,7 +786,8 @@ const tokenizeYaml = (code) => {
 };
 
 const SECTION = /^(\s*)(\[\[?[^\]\n]*\]\]?)(.*)$/;
-const ASSIGN = /^(\s*)([\w.\-"' ]+?)(\s*)([=:])(\s*)(.*)$/;
+const ASSIGN =
+  /^(\s*)([\w.\-"'](?:[\w.\-"' ]*[\w.\-"'])?)(\s*)([=:])(\s*)(.*)$/;
 
 const tokenizeProperties = (code, def) => {
   const tokens = createTokens();

@@ -26,6 +26,7 @@ const KINDS = {
 };
 
 const ORDER = (1n << 252n) + 27742317777372353535851937790883648493n;
+const PRIME = (1n << 255n) - 19n;
 
 const SMALL_ORDER = new Set([
   '0000000000000000000000000000000000000000000000000000000000000000',
@@ -63,6 +64,12 @@ const isSmallOrder = (publicKey) => {
   const masked = publicKey.slice();
   masked[31] &= 0x7f;
   return SMALL_ORDER.has(hex(masked));
+};
+
+const isAgreementPublic = (publicKey) => {
+  if (publicKey.length !== 32 || publicKey[31] > 0x7f) return false;
+  if (littleEndian(publicKey) >= PRIME) return false;
+  return !isSmallOrder(publicKey);
 };
 
 const seedToPkcs8 = (kind, seed) => {
@@ -120,7 +127,7 @@ const verify = async (publicKey, purpose, body, signature, maxBytes) =>
   verifyBytes(publicKey, signedBytes(purpose, body, maxBytes), signature);
 
 const importAgreementPublic = async (publicKey) => {
-  if (isSmallOrder(publicKey)) fail('x25519/small-order');
+  if (!isAgreementPublic(publicKey)) fail('x25519/small-order');
   return subtle().importKey('raw', publicKey, 'X25519', false, []);
 };
 
@@ -261,31 +268,9 @@ const checkSuite = async () => {
   return { supported: missing.length === 0, suite: SUITE, missing };
 };
 
-export {
-  SUITE,
-  ALG_ED25519,
-  randomBytes,
-  sha256,
-  hash,
-  hashBody,
-  isSmallOrder,
-  seedToPkcs8,
-  importPrivate,
-  publicOf,
-  generateSigning,
-  generateAgreement,
-  signBytes,
-  verifyBytes,
-  sign,
-  verify,
-  importAgreementPublic,
-  deriveSecret,
-  hmac,
-  hmacVerify,
-  hkdfExtract,
-  hkdfExpand,
-  hkdf,
-  aesSeal,
-  aesOpen,
-  checkSuite,
-};
+export { SUITE, ALG_ED25519, randomBytes, sha256, hash, hashBody };
+export { isSmallOrder, isAgreementPublic, seedToPkcs8, importPrivate };
+export { publicOf, generateSigning };
+export { generateAgreement, signBytes, verifyBytes, sign, verify };
+export { deriveSecret, hmac, hmacVerify, hkdfExtract, hkdfExpand, hkdf };
+export { aesSeal, aesOpen, checkSuite };

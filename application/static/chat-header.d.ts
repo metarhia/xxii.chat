@@ -6,7 +6,8 @@ interface ChatHeaderView {
   editable: boolean;
   replies: number;
   pinned: boolean;
-  sync: boolean;
+  /** Following an open chat; null where it does not apply. */
+  follow: boolean | null;
   call: { count: number | null; hidden: boolean };
 }
 
@@ -34,7 +35,7 @@ type ChatHeaderAction =
         | 'members'
         | 'pin-chat'
         | 'shared-media'
-        | 'sync-settings'
+        | 'follow'
         | 'edit-topic'
         | 'close-topic'
         | 'close-search';
@@ -46,7 +47,6 @@ interface ChatHeader extends HTMLElement {
   readonly searchFocused: boolean;
   readonly editingTopic: boolean;
   set topic(value: string | null);
-  set topicNote(lines: string[]);
   set panel(value: string);
   focusSearch(): void;
   paint(view: ChatHeaderView): void;

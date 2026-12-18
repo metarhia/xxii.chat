@@ -9,6 +9,7 @@ const { identityEnvironment, installation } = require('./fixtures/storage.js');
 const loadService = () => import('../application/static/identity.js');
 const loadClient = () => import('../application/static/identity-client.js');
 const loadRecords = () => import('../application/static/identity-records.js');
+const loadList = () => import('../application/static/account-list.js');
 
 const supported = async () => ({ supported: true, suite: 'x', missing: [] });
 
@@ -35,8 +36,9 @@ test('the service creates one verified identity', async () => {
   assert.equal(state.isNew, true);
   const identity = await service.api.identity();
   const records = await loadRecords();
-  const read = await records.readGenesis(identity.genesis);
-  assert.equal(read.userId, identity.userId);
+  const list = await loadList();
+  const read = await list.startState(identity.genesis);
+  assert.equal(read.eventId, identity.userId);
   assert.equal(read.state.admin, identity.deviceId);
   const descriptor = await records.readDescriptor(identity.descriptor);
   assert.equal(descriptor.deviceId, identity.deviceId);
@@ -176,4 +178,23 @@ test('the client tracks device hints across identity reset', async () => {
   assert.notEqual(reset.identity.deviceId, first.identity.deviceId);
   assert.notEqual(reset.identity.userId, first.identity.userId);
   assert.equal((await client.sync()).hint, 'same');
+});
+
+test('the credential names the device and its place in the list', async () => {
+  const shared = await setup();
+  const service = await serviceOf(shared);
+  const identity = await service.api.identity();
+  const scope = 'mesh:test';
+  const credential = await service.api.credential({ scope });
+  const { readCredential } =
+    await import('../application/static/device-credential.js');
+  assert.deepEqual(readCredential(credential), credential);
+  assert.equal(credential.userId, identity.userId);
+  assert.equal(credential.seq, 1);
+  assert.equal(credential.head, identity.userId);
+  assert.equal(credential.scope, scope);
+  assert.deepEqual(credential.descriptor, identity.descriptor);
+  await assert.rejects(service.api.credential({ scope: '' }), {
+    code: 'peer/scope',
+  });
 });

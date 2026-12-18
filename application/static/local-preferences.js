@@ -10,6 +10,7 @@ const PAGE = 16;
 const MAX_QUEUE = 64;
 const SETTINGS = 'xxii:settings';
 const SPEECH = 'xxii:speech-language:';
+const ICE = 'xxii:ice';
 const encoder = new TextEncoder();
 
 const changed = () => new Error('Local preference account changed');
@@ -159,7 +160,22 @@ const createLocalPreferences = (options) => {
     };
   };
 
-  const privatePage = async ({ binding, after = null } = {}) => {
+  const icePage = async (lease) => {
+    const record = await findProductRecord(storage, ICE, {
+      entity: PRIVATE,
+      scope: lease.scope,
+    });
+    await lease.check();
+    const value = record?.data.value;
+    const isIce =
+      record?.scope === lease.scope &&
+      record.entity === PRIVATE &&
+      record.data.key === ICE &&
+      typeof value === 'string';
+    return { items: isIce ? [[ICE, value]] : [], next: null };
+  };
+
+  const privatePage = async ({ binding, after = null, watch = false } = {}) => {
     if (
       typeof binding !== 'string' ||
       (after !== null && preferenceKey(after)?.group !== 'private')
@@ -168,6 +184,7 @@ const createLocalPreferences = (options) => {
     }
     const lease = await leaseOf(binding);
     if (lease.user === null) return { items: [], next: null };
+    if (watch) return icePage(lease);
     const where = after === null ? {} : { externalId: { gt: after } };
     const query = {
       entity: PRIVATE,

@@ -95,9 +95,9 @@ const refreshLocalPreferences = () => {
           pageAll((after) =>
             active.page({ binding, group: 'account', after, watch: isWatch }),
           ),
-          isWatch
-            ? []
-            : pageAll((after) => active.privatePage({ binding, after })),
+          pageAll((after) =>
+            active.privatePage({ binding, after, watch: isWatch }),
+          ),
         ]);
         const latest = await active.state();
         if (mark !== generation || active !== unit) continue;
@@ -159,7 +159,7 @@ const save = (key, value) => {
     throw new Error('Local preference cannot be saved');
   }
   const before = valueOf(key);
-  if (before === value) return;
+  if (before === value) return writing;
   if (writes >= MAX_PENDING) {
     throw new Error('Local preferences are busy');
   }
@@ -187,24 +187,26 @@ const save = (key, value) => {
       if (snapshot?.binding !== binding) return;
       if (value === null) loaded.delete(key);
       else loaded.set(key, value);
-    } catch {
+    } catch (error) {
       if (snapshot?.binding === binding) {
-        warn();
         reload();
         if (pending.get(key) === operation) {
           pending.delete(key);
           if (before !== value) emit(key);
         }
       }
+      throw error;
     } finally {
       if (pending.get(key) === operation) pending.delete(key);
     }
   };
   pending.set(key, operation);
   writes++;
-  writing = writing.then(change).finally(() => {
+  const result = writing.then(change).finally(() => {
     if (mark === generation) writes--;
   });
+  writing = result.catch(warn);
+  return result;
 };
 
 const validStorage = (usable) => ({
@@ -224,11 +226,11 @@ const validStorage = (usable) => ({
   },
   setItem(key, value) {
     if (!usable()) throw new Error('Local preference account changed');
-    save(key, value);
+    return save(key, value);
   },
   removeItem(key) {
     if (!usable()) throw new Error('Local preference account changed');
-    save(key, null);
+    return save(key, null);
   },
 });
 

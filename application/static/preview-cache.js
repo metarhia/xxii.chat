@@ -1,6 +1,17 @@
 const DEFAULT_LIMIT = 48;
 const INITIAL_DELAY = 1000;
 const MAX_DELAY = 30000;
+const SVG = 'image/svg+xml';
+
+const svgUrl = async (blob) => {
+  const text = await blob.text();
+  return `data:${SVG};charset=utf-8,${encodeURIComponent(text)}`;
+};
+
+const urlOf = (blob, mime) => {
+  const isSvg = blob.type === SVG || mime === SVG;
+  return isSvg ? svgUrl(blob) : URL.createObjectURL(blob);
+};
 
 const touch = (urls, checksum) => {
   const url = urls.get(checksum);
@@ -127,7 +138,7 @@ class PreviewCache {
       const blob = await this.#loadFile(file);
       if (!this.#current(checksum, id, epoch)) return '';
       if (!blob) return this.#wait(file, epoch);
-      const url = URL.createObjectURL(blob);
+      const url = await urlOf(blob, file.mime);
       if (!this.#current(checksum, id, epoch)) {
         URL.revokeObjectURL(url);
         return '';

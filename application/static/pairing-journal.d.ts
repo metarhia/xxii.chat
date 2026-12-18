@@ -1,4 +1,4 @@
-type JournalKind = 'admin' | 'join';
+type JournalKind = 'join';
 
 interface JournalRecord {
   v?: number;
@@ -17,20 +17,9 @@ interface Journal {
   entries(): Promise<Array<{ kind: JournalKind; id: string }>>;
 }
 
-declare const VERSION: number;
-declare const RETAIN_MS: number;
-
 declare function createPairingJournal(
   storage: import('globalstorage').Storage,
 ): Journal;
 declare function isStale(record: JournalRecord, now: number): boolean;
 
-export {
-  JournalKind,
-  JournalRecord,
-  Journal,
-  VERSION,
-  RETAIN_MS,
-  createPairingJournal,
-  isStale,
-};
+export { JournalKind, JournalRecord, Journal, createPairingJournal, isStale };

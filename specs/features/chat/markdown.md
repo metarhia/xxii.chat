@@ -34,7 +34,8 @@ Blocks:
 - GFM tables: a header row, a delimiter row (`---`, `:--`, `:-:`, `--:`)
   with the same number of cells, then body rows until a blank line or
   another block; leading and trailing pipes optional; `\|` is a pipe in a
-  cell; missing cells are empty and extra cells are dropped
+  cell; missing cells at the end of a row become one empty cell and extra
+  cells are dropped
 - Link reference definitions `[label]: url "title"` are removed from the
   output and used by `[text][label]`, `[label][]`, and `[label]`; labels
   match case-insensitively with collapsed whitespace

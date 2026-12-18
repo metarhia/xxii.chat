@@ -19,8 +19,6 @@ const {
   audioLevel,
 } = harness;
 
-const CHAT = JSON.stringify('general');
-
 const waitFront = (browser, session, body, timeoutMs = 20000) =>
   harness.waitFront(browser, session, body, timeoutMs);
 
@@ -98,6 +96,7 @@ test(
   'scenario 11: host mute, remove, and end',
   { timeout: 180000 },
   async (t) => {
+    const general = JSON.stringify(await harness.general());
     await harness.startCallServer(t);
     const browser = await launch(t, CALL_FLAGS);
     const run = (session, body) => harness.run(browser, session, body);
@@ -109,8 +108,8 @@ test(
     await waitFront(browser, host.sessionId, READY);
     const started = await run(
       host.sessionId,
-      `app.selectChat(${CHAT});
-      await app.startCall(${CHAT});
+      `app.selectChat(${general});
+      await app.startCall(${general});
       return { token: app.callToken };`,
     );
     assert.equal(typeof started.token, 'string');
@@ -133,8 +132,8 @@ test(
     await waitFront(browser, guest.sessionId, READY);
     const guestId = await run(
       guest.sessionId,
-      `app.selectChat(${CHAT});
-      await app.startCall(${CHAT}, { token: ${given} });
+      `app.selectChat(${general});
+      await app.startCall(${general}, { token: ${given} });
       return app.callSession.endpoint;`,
     );
     await front(browser, guest.sessionId);
@@ -149,8 +148,8 @@ test(
     await waitFront(browser, extra.sessionId, READY);
     await run(
       extra.sessionId,
-      `app.selectChat(${CHAT});
-      await app.startCall(${CHAT}, { token: ${given} });
+      `app.selectChat(${general});
+      await app.startCall(${general}, { token: ${given} });
       return true;`,
     );
     await front(browser, extra.sessionId);

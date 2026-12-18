@@ -21,7 +21,6 @@ const volumesOf = (storage) => {
 };
 
 const volumeBackend = (storage) => ({
-  keys: [VOLUME_KEY],
   items: () =>
     [...volumesOf(storage)].map(([peer, value]) => ({
       id: targetOf('contact-volume', peer),

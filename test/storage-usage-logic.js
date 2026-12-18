@@ -56,8 +56,8 @@ const usageOf = (areas) => {
       'revisions',
       'binaries',
       'drafts',
-      'audit',
-      'checkpoints',
+      'entries',
+      'periods',
       'indexes',
       'keys',
       'journals',
@@ -180,9 +180,10 @@ test('reset removes only settings keys', async () => {
       return map.size;
     },
     key: (index) => Array.from(map.keys())[index] ?? null,
+    getItem: (key) => map.get(key) ?? null,
     removeItem: (key) => map.delete(key),
   };
-  const removed = resetSettings(storage);
+  const removed = await resetSettings(storage);
   assert.equal(removed.length, 7);
   assert.deepEqual(Array.from(map.keys()), [
     'xxii:nick',

@@ -22,7 +22,7 @@ const seen = (nick, head) => ({
 });
 
 const addDevice = (devices, deviceId) => {
-  if (devices.includes(deviceId)) return devices;
+  if (deviceId === '' || devices.includes(deviceId)) return devices;
   return [...devices, deviceId].slice(-MAX_DEVICES);
 };
 
@@ -36,7 +36,7 @@ const observe = (book, event) => {
     if (Object.keys(book.users).length >= MAX_CONTACTS) {
       return { book, notice: null };
     }
-    const first = { ...seen(nick, head), devices: [deviceId] };
+    const first = { ...seen(nick, head), devices: addDevice([], deviceId) };
     const fork = continuity === 'fork';
     if (fork) {
       first.state = 'changed';

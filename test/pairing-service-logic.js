@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { createLocks } = require('./fakes.js');
 const { productStorage, installation } = require('./fixtures/storage.js');
 const { recordFaults } = require('./fixtures/multi-device/storage.js');
-const build = require('./fixtures/multi-device/membership-build.js');
+const build = require('./fixtures/multi-device/pairing-build.js');
 
 const STATIC = '../application/static/';
 const ORIGIN = 'https://chat.example';
@@ -14,7 +14,10 @@ const ORIGIN = 'https://chat.example';
 const load = async () => ({
   identity: await import(`${STATIC}identity.js`),
   service: await import(`${STATIC}pairing-service.js`),
-  store: await import(`${STATIC}membership-store.js`),
+  storage: await import(`${STATIC}account-storage.js`),
+  writer: await import(`${STATIC}account-writer.js`),
+  list: await import(`${STATIC}account-list.js`),
+  cache: await import(`${STATIC}account-cache.js`),
   invite: await import(`${STATIC}pairing-invitation.js`),
 });
 
@@ -38,11 +41,47 @@ const coded = (code) => {
   return error;
 };
 
-const createHub = () => {
+const nodeOf = (lib) => {
+  const lists = new Map();
+  const found = (userId, texts) => {
+    if (lists.has(userId)) return;
+    lists.set(userId, { texts: texts.slice(), periods: texts.map(() => 1) });
+  };
+  const reader = (userId) => async (after) => {
+    const { texts, periods } = lists.get(userId);
+    const events = texts.map((text, i) => {
+      const period = periods[i];
+      return { seq: i + 1, period, text };
+    });
+    const head = await lib.list.eventIdOf(texts.at(-1));
+    const record = { seq: texts.length, head };
+    return { record, events: events.slice(after) };
+  };
+  const append = async (userId, given) => {
+    const { texts, periods } = lists.get(userId);
+    const state = await lib.list.replay(texts, periods);
+    await lib.list.replay(given, [], state);
+    for (const text of given) {
+      texts.push(text);
+      periods.push(periods.at(-1) + 1);
+    }
+    return { head: await lib.list.eventIdOf(texts.at(-1)) };
+  };
+  const isListed = async (userId, deviceId) => {
+    const { texts, periods } = lists.get(userId);
+    const state = await lib.list.replay(texts, periods);
+    const device = lib.list.deviceOf(state, deviceId);
+    return device !== null && device.removed === 0;
+  };
+  return { found, reader, append, isListed };
+};
+
+const createHub = (lib) => {
   const sessions = new Map();
   const codes = new Map();
   const installs = new Map();
-  const hub = { sessions, installs, creates: 0, cut: false, meshed: [] };
+  const node = nodeOf(lib);
+  const hub = { sessions, installs, node, creates: 0, cut: false, meshed: [] };
   const emit = (target, name, data) =>
     setImmediate(() => target.handlers.get(name)?.(data));
 
@@ -113,7 +152,6 @@ const createHub = () => {
 const install = async (lib, hub, name, shared = {}) => {
   const idStore = await (shared.idStore ?? productStorage());
   const locks = shared.locks ?? createLocks();
-  const backends = shared.backends ?? new Map();
   const { createPairingJournal } = await import(`${STATIC}pairing-journal.js`);
   const journal = shared.journal ?? createPairingJournal(idStore);
   const faults =
@@ -123,39 +161,67 @@ const install = async (lib, hub, name, shared = {}) => {
       (method, args) =>
         method === 'set' && args[2]?.entity === 'pairing-journal',
     );
-  const createMembership = (userId) => {
-    if (!backends.has(userId)) {
-      backends.set(userId, lib.store.createMemoryBackend());
-    }
-    const run = (task) =>
-      locks.request(`xxii:membership:${userId}`, { mode: 'exclusive' }, task);
-    return { backend: backends.get(userId), lock: run };
-  };
+  const createAccount = lib.storage.createAccountSource({
+    storage: idStore,
+    locks,
+  });
   const identity = lib.identity.createIdentityService({
     name,
     check: supported,
     createEnv: () => ({ storage: idStore, locks, persist: async () => true }),
-    createMembership,
+    createAccount,
   });
+  const userOf = async () => (await identity.api.identity()).userId;
+  const pull = async () => {
+    const read = hub.node.reader(await userOf());
+    await identity.useAccount((store) => store.pull(read));
+  };
+  const append = async (texts) => {
+    try {
+      return await hub.node.append(await userOf(), texts);
+    } finally {
+      await pull();
+    }
+  };
+  const writer = lib.writer.createAccountWriter({ identity, append });
   const point = hub.endpoint();
-  const inst = { name, identity, faults, journal, backends, idStore, locks };
-  inst.shared = { idStore, locks, backends, journal, faults };
+  const inst = { name, identity, writer, faults, journal, idStore, locks };
+  inst.rowsOf = async (userId) =>
+    (await createAccount(userId).backend.load()).map(({ text }) => text);
+  inst.shared = { idStore, locks, journal, faults };
   inst.enrolled = [];
   inst.admitted = [];
   inst.relay = { ...point.relay };
+  const readList = async (userId) => {
+    const own = await userOf();
+    const isListed = await hub.node.isListed(userId, inst.deviceId);
+    if (userId !== own && !isListed) throw coded('account/missing');
+    const page = hub.node.reader(userId);
+    const texts = [];
+    const periods = [];
+    const onEvent = async ({ period, text }) => {
+      texts.push(text);
+      periods.push(period);
+    };
+    const read = (id, after) => page(after);
+    const { state } = await lib.cache.follow(read, userId, null, { onEvent });
+    return { texts, periods, state };
+  };
   inst.service = lib.service.createPairingService({
     identity,
+    writer,
+    readList,
     relay: inst.relay,
     journal,
     origin: ORIGIN,
     onEnrolled: async (result) => inst.enrolled.push(result),
     onAdmitted: async (result) => inst.admitted.push(result),
     send: (message) => hub.mesh(inst, message),
-    askMs: 3000,
   });
   const found = await identity.api.identity();
   inst.deviceId = found.deviceId;
   inst.userId = found.userId;
+  hub.node.found(found.userId, await inst.rowsOf(found.userId));
   hub.installs.set(inst.deviceId, inst);
   return inst;
 };
@@ -163,33 +229,13 @@ const install = async (lib, hub, name, shared = {}) => {
 const admitDirect = async (inst) => {
   const lib = await build.load();
   const extra = await build.deviceOf(lib, 'extra', 'Extra');
-  await inst.identity.use((keys) =>
-    inst.identity.useMembership(async (store) => {
-      const { state } = await store.status();
-      const admission = await build.idOf(lib, 'admission-extra');
-      const { signPrivate } = extra.keys;
-      const pop = await lib.membership.signAdmitPop(
-        signPrivate,
-        state,
-        admission,
-        extra.deviceId,
-      );
-      const answerEnc = (challenge, binding) =>
-        lib.records.answerEnc(extra.keys.encKeys, binding, challenge);
-      const issued = await lib.membership.createAdmit({
-        state,
-        issuer: keys.deviceId,
-        signPrivate: keys.signPrivate,
-        device: extra.record,
-        perms: lib.records.INTERACTIVE_PERMS,
-        history: 'full',
-        pop,
-        answerEnc,
-        admission,
-      });
-      return store.submit(issued.text, { local: true });
-    }),
-  );
+  const pop = await lib.list.signPop({
+    userId: inst.userId,
+    action: 'add',
+    device: extra.descriptor,
+    signPrivate: extra.keys.signPrivate,
+  });
+  await inst.writer.add({ device: extra.descriptor, pop });
   return extra.deviceId;
 };
 
@@ -234,10 +280,10 @@ const devicesOf = async (inst) =>
 
 test('a QR invitation links a second device and enrolls it', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
-  const before = [...b.backends.get(b.userId).data.entries()];
+  const before = await b.rowsOf(b.userId);
   const material = await pairByQr(a, b, 'replace');
   assert.equal(flowOf(a).policy, 'replace');
   assert.equal((await b.identity.api.identity()).userId, a.userId);
@@ -251,7 +297,7 @@ test('a QR invitation links a second device and enrolls it', async () => {
   const enrolled = (await b.identity.api.identity()).enrolled;
   assert.equal(enrolled.from, b.userId);
   assert.equal(enrolled.policy, 'replace');
-  assert.deepEqual([...b.backends.get(b.userId).data.entries()], before);
+  assert.deepEqual(await b.rowsOf(b.userId), before);
   const record = (await installation(b.idStore)).data.enrollment;
   assert.equal(record.policy, 'replace');
   assert.equal(record.from, b.userId);
@@ -261,7 +307,7 @@ test('a QR invitation links a second device and enrolls it', async () => {
     const entries = await local.journal.entries();
     assert.deepEqual(
       entries.map((item) => item.kind),
-      [local === a ? 'admin' : 'join'],
+      local === a ? [] : ['join'],
     );
     for (const { kind, id } of entries) {
       saved.push(await local.journal.get(kind, id));
@@ -276,7 +322,7 @@ test('a QR invitation links a second device and enrolls it', async () => {
 
 test('a stopped pairing service clears its expiry timer', async (t) => {
   const lib = await load();
-  const a = await install(lib, createHub(), 'Laptop');
+  const a = await install(lib, createHub(lib), 'Laptop');
   const { setInterval: start, clearInterval: clear } = globalThis;
   const timers = new Set();
   globalThis.setInterval = (...args) => {
@@ -301,7 +347,7 @@ test('a stopped pairing service clears its expiry timer', async (t) => {
 
 test('a restarted joiner keeps the new user and the old data', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   await pairByQr(a, b);
@@ -312,12 +358,12 @@ test('a restarted joiner keeps the new user and the old data', async () => {
   const view = await again.identity.api.membership();
   assert.equal(view.devices.length, 2);
   await again.service.recover();
-  assert.ok(b.backends.has(b.userId));
+  assert.equal((await again.rowsOf(b.userId)).length, 1);
 });
 
 test('a numeric code needs the typed verification string', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   await a.service.api.invite({ method: 'code' });
@@ -348,7 +394,7 @@ test('a numeric code needs the typed verification string', async () => {
 
 test('a third device joins through a non-admin forwarder', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   const c = await install(lib, hub, 'Tablet');
@@ -382,7 +428,7 @@ test('a third device joins through a non-admin forwarder', async () => {
 
 test('a device in a multi-device group cannot join another', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   const d = await install(lib, hub, 'Other');
@@ -398,7 +444,7 @@ test('a device in a multi-device group cannot join another', async () => {
 
 test('only the sole admin admits and mesh invites are code based', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   await pairByQr(a, b);
@@ -419,11 +465,7 @@ test('only the sole admin admits and mesh invites are code based', async () => {
   });
 });
 
-test('a crash after the commit resumes without a second admit', async () => {
-  const lib = await load();
-  const hub = createHub();
-  const a = await install(lib, hub, 'Laptop');
-  const b = await install(lib, hub, 'Phone');
+const cutAfterAdd = async (hub, a, b) => {
   await a.service.api.invite({ method: 'code' });
   const { id } = flowOf(a);
   const { code } = flowOf(a).material;
@@ -435,70 +477,90 @@ test('a crash after the commit resumes without a second admit', async () => {
   };
   await confirmBoth(a, b);
   await until(() => flowOf(a)?.notice === 'pairing/send-failed', 'send cut');
-  assert.equal((await devicesOf(a)).length, 2);
-  assert.equal((await b.identity.api.identity()).userId, b.userId);
-  const record = await a.service.journal.get('admin', id);
-  assert.equal(record.state, 'committed');
   hub.cut = false;
-  hub.sessions.clear();
-  const a2 = await install(lib, hub, 'Laptop', a.shared);
-  const b2 = await install(lib, hub, 'Phone', b.shared);
-  await a2.service.recover();
-  await b2.service.recover();
-  assert.equal((await devicesOf(a2)).length, 2);
-  await a2.service.api.resume({ id });
-  const again = flowOf(a2).material.code;
-  await b2.service.api.resumeJoin({ id, code: again });
-  await until(ready(b2), 'resumed joiner');
-  assert.equal((await b2.identity.api.identity()).userId, a.userId);
-  assert.equal((await devicesOf(a2)).length, 2);
-  assert.deepEqual(b2.enrolled, [{ userId: a.userId }]);
-});
+  assert.equal((await devicesOf(a)).length, 2);
+  assert.equal(flowOf(b).status, 'confirmed');
+  assert.equal((await b.identity.api.identity()).userId, b.userId);
+  return id;
+};
 
-test('a crash between persist and commit is finished on restart', async () => {
+test('a joiner that missed the admission finds it on the node', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
-  await a.service.api.invite({ method: 'qr' });
-  const { id } = flowOf(a);
-  await b.service.api.join({ text: flowOf(a).material.qr, policy: 'replace' });
-  a.faults.arm(1);
-  await confirmBoth(a, b);
-  await until(() => flowOf(a)?.status === 'failed', 'journal crash');
-  a.faults.disarm();
-  const prepared = await a.service.journal.get('admin', id);
-  assert.equal(prepared.state, 'prepared');
-  assert.equal((await devicesOf(a)).length, 2);
-  const a2 = await install(lib, hub, 'Laptop', a.shared);
-  await a2.service.recover();
-  const done = await a2.service.journal.get('admin', id);
-  assert.equal(done.state, 'committed');
-  assert.equal((await devicesOf(a2)).length, 2);
+  const id = await cutAfterAdd(hub, a, b);
+  await b.service.tick(Date.now() + 10 * 60 * 1000);
+  await until(ready(b), 'joiner found itself');
+  assert.equal((await b.identity.api.identity()).userId, a.userId);
+  assert.deepEqual(b.enrolled, [{ userId: a.userId }]);
+  assert.equal((await b.journal.get('join', id)).state, 'done');
+  assert.equal((await devicesOf(b)).length, 2);
 });
 
-test('an admission over a stale head is not persisted', async () => {
+test('a restarted joiner finishes its admission from the node', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
+  const a = await install(lib, hub, 'Laptop');
+  const b = await install(lib, hub, 'Phone');
+  const id = await cutAfterAdd(hub, a, b);
+  const approved = await b.journal.get('join', id);
+  assert.equal(approved.state, 'approved');
+  assert.equal(approved.admin, a.deviceId);
+  assert.equal(approved.kind, 'full');
+  const b2 = await install(lib, hub, 'Phone', b.shared);
+  await b2.service.recover();
+  assert.equal((await b2.identity.api.identity()).userId, a.userId);
+  assert.deepEqual(b2.enrolled, [{ userId: a.userId }]);
+  assert.equal((await b2.journal.get('join', id)).state, 'done');
+});
+
+test('an approval that was never admitted waits for the node', async () => {
+  const lib = await load();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   await a.service.api.invite({ method: 'qr' });
   const { id } = flowOf(a);
   await b.service.api.join({ text: flowOf(a).material.qr, policy: 'replace' });
   await reviewed(a, b);
+  b.faults.arm(0);
+  const lost = b.service.api.approve({
+    rev: flowOf(b).rev,
+    sas: flowOf(b).sas,
+  });
+  await assert.rejects(lost, { message: 'crash' });
+  b.faults.disarm();
+  assert.equal(await b.journal.get('join', id), null);
+  await b.service.api.approve({ rev: flowOf(b).rev, sas: flowOf(b).sas });
+  assert.equal((await b.journal.get('join', id)).state, 'approved');
+  const b2 = await install(lib, hub, 'Phone', b.shared);
+  await b2.service.recover();
+  assert.equal((await b2.identity.api.identity()).userId, b.userId);
+  assert.equal((await b2.journal.get('join', id)).state, 'approved');
+  assert.deepEqual(await devicesOf(a), [a.deviceId]);
+});
+
+test('an admission after another add lands on the new head', async () => {
+  const lib = await load();
+  const hub = createHub(lib);
+  const a = await install(lib, hub, 'Laptop');
+  const b = await install(lib, hub, 'Phone');
+  await a.service.api.invite({ method: 'qr' });
+  await b.service.api.join({ text: flowOf(a).material.qr, policy: 'replace' });
+  await reviewed(a, b);
   const extra = await admitDirect(a);
   await confirmBoth(a, b);
-  await until(() => flowOf(a).status === 'failed', 'stale head');
-  assert.equal(flowOf(a).error, 'pairing/stale-head');
-  assert.equal(await a.service.journal.get('admin', id), null);
-  assert.deepEqual((await devicesOf(a)).sort(), [a.deviceId, extra].sort());
-  await until(() => flowOf(b).status === 'cancelled', 'joiner told');
-  assert.equal((await b.identity.api.identity()).userId, b.userId);
+  await until(ready(b), 'joiner ready');
+  const all = [a.deviceId, b.deviceId, extra].sort();
+  assert.deepEqual((await devicesOf(a)).sort(), all);
+  assert.deepEqual((await devicesOf(b)).sort(), all);
+  assert.equal((await b.identity.api.identity()).userId, a.userId);
 });
 
 test('a numeric invitation can travel over a mesh link', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   const line = { deviceId: b.deviceId, name: 'Phone', userId: b.userId };
@@ -527,7 +589,7 @@ test('a numeric invitation can travel over a mesh link', async () => {
 
 test('an expired invitation closes the flow and the rendezvous', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   await a.service.api.invite({ method: 'link' });
   const { id, material } = flowOf(a);
@@ -544,7 +606,7 @@ test('an expired invitation closes the flow and the rendezvous', async () => {
 
 test('a link of another deployment is refused', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   await a.service.api.invite({ method: 'link' });
@@ -563,7 +625,7 @@ test('a link of another deployment is refused', async () => {
 
 test('a corrupt enrollment record fails closed', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   await pairByQr(a, b);
@@ -581,7 +643,7 @@ test('a corrupt enrollment record fails closed', async () => {
 
 test('an identity reset keeps the enrolled data and old user', async () => {
   const lib = await load();
-  const hub = createHub();
+  const hub = createHub(lib);
   const a = await install(lib, hub, 'Laptop');
   const b = await install(lib, hub, 'Phone');
   await pairByQr(a, b);
@@ -591,6 +653,6 @@ test('an identity reset keeps the enrolled data and old user', async () => {
   assert.notEqual(fresh.userId, a.userId);
   assert.notEqual(fresh.userId, b.userId);
   assert.equal((await installation(b.idStore)).data.enrollment, null);
-  assert.ok(b.backends.has(a.userId));
-  assert.ok(b.backends.has(b.userId));
+  assert.equal((await b.rowsOf(a.userId)).length, 2);
+  assert.equal((await b.rowsOf(b.userId)).length, 1);
 });

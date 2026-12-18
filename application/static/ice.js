@@ -97,4 +97,5 @@ const buildIce = ({ servers, settings }) => {
   return { iceServers, iceTransportPolicy, freshUntil };
 };
 
-export { ICE_KEY, CACHE_LEAD_SEC, isIceUrl, readIce, writeIce, buildIce };
+export { ICE_KEY, CACHE_LEAD_SEC, isIceUrl, iceDefaults };
+export { readIce, writeIce, buildIce };

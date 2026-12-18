@@ -1,62 +1,85 @@
-import type { MembershipStore } from './membership-store.js';
-import type { MembershipState } from './membership.js';
+import type { AccountState } from './account-list.js';
+import type { Home } from './node-home.js';
+export { Home, isHome, sameHome } from './node-home.js';
 
-type RecordKind = 'request' | 'accept';
+type Policy = 'block' | 'unblock' | 'remove';
+type RecordKind = 'request' | 'accept' | 'policy';
 
-interface ConversationBody {
-  v: number;
-  kind: RecordKind;
-  conversation: string;
+interface Author {
   userId: string;
   deviceId: string;
-  membershipHead: string;
+}
+
+interface Head {
+  home: Home;
+  seq: number;
+  head: string;
+}
+
+interface Base extends Author {
+  v: 3;
+  conversation: string;
+}
+
+interface Pair extends Base, Head {
   peer: string;
   nonce: string;
-  request?: string;
 }
 
-interface SealedRecord {
+interface Records {
+  request: Pair & { kind: 'request'; peerHome: Home };
+  accept: Pair & { kind: 'accept'; request: string };
+  policy: Base & { kind: Policy; request: string; prior: number };
+}
+
+type ConversationBody = Records[RecordKind];
+interface Signed {
   text: string;
-  body: ConversationBody;
   digest: string;
 }
-
-interface VerifiedRecord {
-  kind: RecordKind;
-  conversation: string;
-  userId: string;
-  deviceId: string;
-  peer: string;
-  digest: string;
-  text: string;
+interface SealedRecord<K extends RecordKind = RecordKind> extends Signed {
+  body: Records[K];
 }
+type VerifiedRecord<K extends RecordKind = RecordKind> = Records[K] & Signed;
+type Request = VerifiedRecord<'request'> | SealedRecord<'request'>;
+type Signer = Author & { signPrivate: CryptoKey };
 
-declare const VERSION: number;
-declare const RECORD_MAX_BYTES: number;
-
-declare function createRequest(options: {
-  state: MembershipState;
-  deviceId: string;
-  signPrivate: CryptoKey;
-  peer: string;
-}): Promise<SealedRecord>;
-declare function createAccept(options: {
-  state: MembershipState;
-  deviceId: string;
-  signPrivate: CryptoKey;
-  request: SealedRecord;
-}): Promise<SealedRecord>;
-declare function readRecord(
+declare function createRequest(
+  options: Signer &
+    Head & {
+      peer: string;
+      peerHome: Home;
+      hash?: string;
+    },
+): Promise<SealedRecord<'request'>>;
+declare function createAccept(
+  options: Signer &
+    Head & {
+      request: Request;
+      local?: boolean;
+    },
+): Promise<SealedRecord<'accept'>>;
+declare function createPolicy(
+  options: Signer & {
+    request: Request;
+    kind: Policy;
+    prior: number;
+  },
+): Promise<SealedRecord<'policy'>>;
+declare function readRecord<K extends RecordKind>(
   text: string,
-  kind: RecordKind,
-): ConversationBody & { sig: string };
-declare function verifyRecord(options: {
+  kind: K,
+): Records[K] & { sig: string };
+declare function verifyRecord<K extends RecordKind>(options: {
   text: string;
-  kind: RecordKind;
-  resolve: (userId: string) => Promise<MembershipStore | null>;
-  request?: { digest: string; userId: string; peer: string };
-  allowRevoked?: boolean;
-}): Promise<VerifiedRecord>;
+  kind: K;
+  lookup(userId: string, seq?: number): Promise<AccountState | null>;
+  request?: Request;
+  local?: boolean;
+  allowRemoved?: boolean;
+}): Promise<VerifiedRecord<K>>;
+declare function digestOf(text: string): Promise<string>;
+declare function invitationNonce(hash: string): Promise<string>;
 declare function peerOfRecord(
   record: { userId: string; peer: string },
   userId: string,
@@ -64,14 +87,16 @@ declare function peerOfRecord(
 
 export {
   RecordKind,
+  Policy,
   ConversationBody,
   SealedRecord,
   VerifiedRecord,
-  VERSION,
-  RECORD_MAX_BYTES,
   createRequest,
   createAccept,
+  createPolicy,
   readRecord,
   verifyRecord,
   peerOfRecord,
+  digestOf,
+  invitationNonce,
 };

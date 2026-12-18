@@ -23,6 +23,7 @@ declare function hashBody(
   maxBytes?: number,
 ): Promise<Uint8Array>;
 declare function isSmallOrder(publicKey: Uint8Array): boolean;
+declare function isAgreementPublic(publicKey: Uint8Array): boolean;
 declare function seedToPkcs8(kind: KeyKind, seed: Uint8Array): Uint8Array;
 declare function importPrivate(
   kind: KeyKind,
@@ -57,9 +58,6 @@ declare function verify(
   signature: Uint8Array,
   maxBytes?: number,
 ): Promise<boolean>;
-declare function importAgreementPublic(
-  publicKey: Uint8Array,
-): Promise<CryptoKey>;
 declare function deriveSecret(
   privateKey: CryptoKey,
   publicKey: Uint8Array,
@@ -110,6 +108,7 @@ export {
   hash,
   hashBody,
   isSmallOrder,
+  isAgreementPublic,
   seedToPkcs8,
   importPrivate,
   publicOf,
@@ -119,7 +118,6 @@ export {
   verifyBytes,
   sign,
   verify,
-  importAgreementPublic,
   deriveSecret,
   hmac,
   hmacVerify,

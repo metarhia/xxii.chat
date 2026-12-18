@@ -11,7 +11,6 @@ const { createStorage, createUnit } = fx;
 const createBackend = () => {
   const local = fx.createLocal();
   return {
-    keys: ['xxii:hidden'],
     items: local.items,
     act: (id, action, ops) => local.act(id, action, ops),
     local,
@@ -63,42 +62,38 @@ test('pending personal authorization blocks local edits', async () => {
   hub.dispose();
 });
 
-test('storage events refresh only the matching category', async () => {
+test('a change of the worker reaches only its category', async () => {
   const { createPersonalHub } = await import(HUB);
   const lib = await fx.load();
   const hub = createPersonalHub({ storage: createStorage() });
-  const backend = createBackend({});
-  hub.register('hidden', backend);
-  const listeners = new Map();
-  const win = {
-    addEventListener: (name, fn) => listeners.set(name, fn),
-    removeEventListener: (name) => listeners.delete(name),
-  };
+  hub.register('hidden', createBackend({}));
   const unit = createUnit(lib);
-  await hub.bind(unit, win);
+  await hub.bind(unit);
   const seen = [];
   hub.subscribe('hidden', (view) => seen.push(view.length));
-  await fx.settle();
+  await hub.refresh('hidden');
   seen.length = 0;
-  backend.local.store.hidden = {
-    'hidden:chats:z': { on: true, key: 'chats:z' },
-  };
-  listeners.get('storage')({ key: 'xxii:other' });
-  await fx.settle();
+  const { device } = unit;
+  device.replica.assign('app-settings', 'app-settings:main', {
+    theme: 'light',
+  });
+  device.announce(['app-settings:main']);
+  await hub.refresh('hidden');
   assert.deepEqual(seen, []);
-  unit.device.replica.assign('hidden', 'hidden:chats:y', {
+  const queries = device.calls.query;
+  device.replica.assign('hidden', 'hidden:chats:y', {
     on: true,
     key: 'chats:y',
   });
-  listeners.get('storage')({ key: 'xxii:hidden' });
-  await fx.settle();
+  device.announce(['hidden:chats:y']);
+  await hub.refresh('hidden');
   assert.deepEqual(seen, [1]);
+  assert.equal(device.calls.query - queries, 1);
   assert.deepEqual(
     hub.read('hidden').map(({ key }) => key),
     ['chats:y'],
   );
   hub.dispose();
-  assert.equal(listeners.size, 0);
 });
 
 test('write is synchronous locally and optimistic with a worker', async () => {

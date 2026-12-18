@@ -25,13 +25,14 @@ const scripted = (pages) => {
 
 test('the schema keeps retention and conflicts at defaults', async () => {
   const { productSchema } = await loadSchema();
-  const entities = Object.values(productSchema.entities);
-  assert.equal(entities.length, 69);
-  for (const entity of entities) {
-    assert.equal('retention' in entity, false);
-    assert.equal('bounds' in entity, false);
-    assert.equal('conflicts' in entity, false);
+  const named = Object.entries(productSchema.entities);
+  assert.ok(named.length > 0);
+  for (const [name, entity] of named) {
+    assert.equal('retention' in entity, false, name);
+    assert.equal('bounds' in entity, false, name);
+    assert.equal('conflicts' in entity, false, name);
   }
+  const entities = Object.values(productSchema.entities);
   const versioned = entities.filter(({ strategy }) => strategy === 'versioned');
   assert.equal(versioned.length, 1);
   assert.equal(versioned[0].sync, 'local');

@@ -6,6 +6,16 @@ const SHELL = `
 ></xxii-chat-sidebar>
 <main id="chat-view" class="chat-view">
   <xxii-chat-header></xxii-chat-header>
+  <xxii-access-notice
+    id="access-notice"
+    class="access-notice hidden"
+    role="status"
+  ></xxii-access-notice>
+  <xxii-recovery-notice
+    id="recovery-notice"
+    class="access-notice hidden"
+    role="status"
+  ></xxii-recovery-notice>
   <xxii-thread-bar
     id="selection-bar"
     class="selection-bar hidden"
@@ -211,6 +221,14 @@ const register = () => {
 
     get request() {
       return this.querySelector('#contact-request');
+    }
+
+    get access() {
+      return this.querySelector('#access-notice');
+    }
+
+    get recovery() {
+      return this.querySelector('#recovery-notice');
     }
 
     get palette() {

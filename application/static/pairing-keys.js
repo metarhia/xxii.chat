@@ -31,8 +31,8 @@ const transcriptOf = (fields) =>
   hashBody('pair-transcript', fields, TRANSCRIPT_MAX_BYTES);
 
 const termsTranscript = (base, terms, rev) => {
-  const { perms, history, admission } = terms;
-  const body = { base: b64u(base), rev, perms, history, admission };
+  const { kind, admission } = terms;
+  const body = { base: b64u(base), rev, kind, admission };
   return hashBody('pair-transcript', body, TRANSCRIPT_MAX_BYTES);
 };
 
@@ -100,18 +100,5 @@ const openInner = async (key, record, direction) => {
   return aesOpen(key, nonceOf(n), ct, aad);
 };
 
-export {
-  transcriptOf,
-  termsTranscript,
-  commitOf,
-  deriveKeys,
-  sasOf,
-  proofMac,
-  verifyProofMac,
-  approveMac,
-  verifyApproveMac,
-  nonceOf,
-  aadOf,
-  sealInner,
-  openInner,
-};
+export { transcriptOf, termsTranscript, commitOf, deriveKeys, proofMac };
+export { verifyProofMac, approveMac, verifyApproveMac, sealInner, openInner };

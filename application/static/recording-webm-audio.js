@@ -193,6 +193,7 @@ const blocksOf = async function* (read, at, end, scale, track) {
       if (box.end < 0) throw invalid();
       at = box.end;
       if (box.id === TIMECODE) {
+        if (box.end - box.start > 8) throw invalid();
         const bytes = await read(box.start, box.end - box.start);
         clock = unsignedOf(bytes, { start: 0, end: bytes.length });
       } else if (box.id === SIMPLE_BLOCK) {

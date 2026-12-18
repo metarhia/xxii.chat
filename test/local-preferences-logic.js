@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { flush } = require('./fakes.js');
+const { flush, stubProperty } = require('./fakes.js');
 const { Permissions } = require('globalstorage');
 const { openProductStorage } = require('./fixtures/multi-device/storage.js');
 
@@ -156,13 +156,63 @@ test('watch preferences contain only appearance and speech', async (t) => {
   assert.equal(second.next, null);
 });
 
-test('invalidating the cache revokes existing handles', async (t) => {
-  const { unit, select } = await open(t);
+const bind = async (unit) => {
   const cache = await import('../application/static/preferences.js');
   const connection = new EventEmitter();
   connection.active = true;
   connection.api = { localprefs: unit };
   await cache.bindLocalPreferences(connection);
+  return cache;
+};
+
+test('a refused reset keeps local settings and reports failure', async (t) => {
+  const { DeviceActions } =
+    await import('../application/static/device-actions.js');
+  const { unit } = await open(t);
+  const { binding } = await unit.state();
+  const key = 'xxii:devices';
+  const value = '{"mic":"A"}';
+  await unit.write({ binding, key, value });
+  await unit.writePrivate({ binding, key: 'xxii:ice', value: SECRET });
+  const { preferences, refreshLocalPreferences } = await bind(unit);
+  const notes = [];
+  const win = new EventTarget();
+  win.StorageEvent = Event;
+  stubProperty(t, globalThis, 'StorageEvent', Event);
+  stubProperty(t, globalThis, 'window', win);
+  let theme = 'light';
+  let available = false;
+  const reset = async (ids, kind) => {
+    if (kind === 'local') return;
+    if (!available) throw new Error('personal/unavailable');
+    theme = 'dark';
+  };
+  const actions = new DeviceActions({
+    personal: { enabled: () => true, personal: { reset } },
+    settingsScreen: { pages: { network: {} } },
+    logger: { log: (text) => notes.push(text) },
+    showNotification: (...args) => notes.push(args),
+  });
+  const refused = async (scope) => {
+    await actions.resetSettings(scope);
+    assert.deepEqual(notes.splice(0), [['Could not reset settings', 'error']]);
+    await refreshLocalPreferences();
+    assert.equal(preferences.getItem(key), value);
+    assert.equal(preferences.getItem('xxii:ice'), SECRET);
+    assert.equal(theme, 'light');
+  };
+  await refused('all');
+  available = true;
+  unit.writePrivate = async () => {
+    throw new Error('Could not save local preference');
+  };
+  await refused('device');
+  await refused('all');
+});
+
+test('invalidating the cache revokes existing handles', async (t) => {
+  const { unit, select } = await open(t);
+  const cache = await bind(unit);
   const old = cache.captureLocalPreferences();
   assert.equal(old.active(), true);
   old.storage.setItem('xxii:settings', '{"theme":"dark"}');

@@ -1,11 +1,8 @@
 import type { DeviceRecord } from './identity-records.js';
-import type { MembershipCache } from './membership-cache.js';
-import type { HeadInspection, MembershipStore } from './membership-store.js';
-import type { MemberEntry } from './membership.js';
+import type { AccountState, DeviceEntry, DeviceKind } from './account-list.js';
 
 type ChallengeRole = 'server';
 type ResponseRole = 'client';
-type PrincipalRole = 'client' | 'peer';
 
 interface Challenge {
   v: number;
@@ -24,8 +21,13 @@ interface ReadChallenge {
   challengeId: string;
 }
 
-type Proof =
-  { genesis: string; events: string[] } | { genesis: string; anchored: string };
+interface Guest {
+  conversation: string;
+  peer: string;
+  replica: string;
+  seq: number;
+  head: string;
+}
 
 interface ResponseRecord {
   v: number;
@@ -33,38 +35,33 @@ interface ResponseRecord {
   challenge: string;
   userId: string;
   deviceId: string;
-  head: string;
-  gen: number;
-  seq: number;
   role: ResponseRole;
   descriptor: DeviceRecord;
   channel: string;
-  proof?: Proof;
+  events?: string[];
+  guest?: Guest;
   sig: string;
 }
 
 interface Expect {
+  guest?: boolean;
   role?: ChallengeRole;
   audience?: string;
   channel?: string;
 }
 
-interface Principal {
+interface SignedIn {
   userId: string;
   deviceId: string;
-  perms: string[];
-  head: string;
-  currentHead: string;
-  gen: number;
-  seq: number;
-  stale: boolean;
-  conflict: string | null;
-  role: PrincipalRole;
-  sessionId: string;
-  name: string;
-  kind: string;
+  kind: DeviceKind;
   admin: boolean;
+  sessionId: string;
 }
+
+type Lookup = (
+  userId: string,
+  events: string[] | null,
+) => Promise<AccountState | null>;
 
 interface Issued {
   challenge: Challenge | string;
@@ -74,24 +71,6 @@ interface Issued {
 interface Answer {
   text: string;
   challengeId: string;
-}
-
-interface MembershipPosition {
-  userId: string;
-  deviceId: string;
-  head: string;
-  gen: number;
-  seq: number;
-  role: PrincipalRole;
-  proof?: Proof;
-}
-
-interface Proved {
-  userId: string;
-  head: string;
-  gen: number;
-  seq: number;
-  proof?: Proof;
 }
 
 interface ChallengeTable<Owner extends object> {
@@ -105,13 +84,9 @@ interface ChallengeTable<Owner extends object> {
   size(): number;
 }
 
-declare const VERSION: number;
 declare const AUTH_CHANNEL: string;
 declare const CHALLENGE_MAX_BYTES: number;
 declare const RESPONSE_MAX_BYTES: number;
-declare const MAX_TTL_MS: number;
-declare const MAX_PROOF_EVENTS: number;
-declare const ROLES: ChallengeRole[];
 
 declare function originAudience(origin: string): Promise<string>;
 declare function channelContext(challengeId: string): Uint8Array;
@@ -133,12 +108,10 @@ declare function createResponse(options: {
   userId: string;
   deviceId: string;
   descriptor: DeviceRecord;
-  head: string;
-  gen: number;
-  seq: number;
   signPrivate: CryptoKey;
   channel: string;
-  proof?: Proof;
+  events?: string[];
+  guest?: Guest;
 }): Promise<Answer>;
 declare function readResponse(
   input: string | Uint8Array | object,
@@ -147,77 +120,54 @@ declare function answerChallenge(options: {
   challenge: Challenge | string;
   keys: { deviceId: string; signPrivate: CryptoKey };
   descriptor: DeviceRecord;
-  genesis: string;
-  store: MembershipStore;
+  userId: string;
+  events?: string[];
+  guest?: Guest;
   channel: Uint8Array;
   expect?: Expect;
-  withProof?: boolean;
-  anchored?: boolean;
 }): Promise<Answer>;
-declare function proveMembership(options: {
-  store: MembershipStore;
-  deviceId: string;
-  genesis: string;
-  withProof?: boolean;
-  anchored?: boolean;
-}): Promise<Proved>;
-declare function checkProof(proof: unknown): void;
-declare function learnProof(
-  cache: MembershipCache,
-  record: MembershipPosition,
-  anchors?: boolean,
-): Promise<{ store: MembershipStore; learned: boolean }>;
-declare function checkPosition(
-  inspection: HeadInspection,
-  record: MembershipPosition,
-): void;
-declare function checkActive(
-  inspection: HeadInspection,
-  record: MembershipPosition,
-  descriptor: { body: object },
-): MemberEntry;
-declare function principalOf(
-  record: MembershipPosition,
+declare function checkMember(
+  state: AccountState,
+  record: { deviceId: string },
+  descriptor: { body: { sign: string } },
+): DeviceEntry;
+declare function signedInOf(
+  record: { userId: string; deviceId: string },
   sessionId: string,
-  inspection: HeadInspection,
-  entry: MemberEntry,
-): Principal;
+  state: AccountState,
+  device: DeviceEntry,
+): SignedIn;
 declare function verifyResponse(options: {
   text: string | Uint8Array;
   issued: Issued;
-  cache: MembershipCache;
+  lookup: Lookup;
   now?: number;
   expect?: Expect;
-  anchors?: boolean;
-}): Promise<{ principal: Principal; learned: boolean }>;
+}): Promise<{ principal: SignedIn }>;
 declare function createChallengeTable<Owner extends object>(options?: {
   perOwner?: number | (() => number);
+  perGroup?: number | (() => number);
   total?: number | (() => number);
   now?: () => number;
+  groupOf?: (owner: Owner) => unknown;
 }): ChallengeTable<Owner>;
 
 export {
   ChallengeRole,
   ResponseRole,
-  PrincipalRole,
   Challenge,
   ReadChallenge,
-  Proof,
+  Guest,
   ResponseRecord,
   Expect,
-  Principal,
+  SignedIn,
+  Lookup,
   Issued,
   Answer,
-  MembershipPosition,
-  Proved,
   ChallengeTable,
-  VERSION,
   AUTH_CHANNEL,
   CHALLENGE_MAX_BYTES,
   RESPONSE_MAX_BYTES,
-  MAX_TTL_MS,
-  MAX_PROOF_EVENTS,
-  ROLES,
   originAudience,
   channelContext,
   createChallenge,
@@ -227,12 +177,8 @@ export {
   createResponse,
   readResponse,
   answerChallenge,
-  proveMembership,
-  checkProof,
-  learnProof,
-  checkPosition,
-  checkActive,
-  principalOf,
+  checkMember,
+  signedInOf,
   verifyResponse,
   createChallengeTable,
 };

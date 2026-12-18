@@ -1,5 +1,3 @@
-const DRAFT_DELAY = 1500;
-
 const isPortableDraft = (key) =>
   typeof key === 'string' && key !== '' && !key.includes('/');
 
@@ -9,18 +7,9 @@ const draftAction = (key, text, mentions) =>
     : { type: 'edit', key, input: { text, mentions } };
 
 const createDomainSync = (options) => {
-  const {
-    hub,
-    localDrafts,
-    scope,
-    timers = null,
-    onApply = () => {},
-  } = options;
+  const { hub, localDrafts, scope, onApply = () => {} } = options;
   const { canApply = () => true } = options;
   const { onProfile = () => {} } = options;
-  const set = timers?.set ?? globalThis.setTimeout;
-  const clear = timers?.clear ?? globalThis.clearTimeout;
-  let waiting = null;
   const edits = new Map();
   const offs = [];
   let stopped = false;
@@ -40,8 +29,6 @@ const createDomainSync = (options) => {
   };
 
   const flushAll = () => {
-    if (waiting !== null) clear(waiting);
-    waiting = null;
     const currentScope = scope();
     for (const [chat, { expectedScope }] of edits) {
       if (expectedScope !== currentScope) edits.delete(chat);
@@ -60,7 +47,6 @@ const createDomainSync = (options) => {
     if (stopped || !isPortableDraft(chat) || expectedScope === '') return false;
     const action = draftAction(chat, text, mentions);
     edits.set(chat, { action, expectedScope });
-    if (waiting === null) waiting = set(flushAll, DRAFT_DELAY);
     return true;
   };
 
@@ -68,37 +54,16 @@ const createDomainSync = (options) => {
     hub.subscribe('profile', (view) => {
       if (canSyncDrafts()) onProfile(view);
     }),
-    hub.subscribe('drafts', () => {
-      if (waiting === null && edits.size > 0) flushAll();
-      else reconcile();
-    }),
+    hub.subscribe('drafts', () => reconcile()),
   );
-
-  const conflicts = () => {
-    const list = [];
-    for (const [chat, { current, conflicts: others }] of hub.read('drafts')) {
-      if (others.length > 0) {
-        list.push({ chat, versions: [current, ...others] });
-      }
-    }
-    return list;
-  };
-
-  const resolve = (chat, version) => {
-    const { text, mentions, reply, files } = version;
-    const input = { text, mentions, reply, files };
-    return hub.write('drafts', { type: 'resolve', key: chat, input });
-  };
 
   const stop = () => {
     stopped = true;
-    if (waiting !== null) clear(waiting);
-    waiting = null;
     edits.clear();
     for (const off of offs.splice(0)) off();
   };
 
-  return { editDraft, flushAll, reconcile, conflicts, resolve, stop };
+  return { editDraft, flushAll, reconcile, stop };
 };
 
 export { createDomainSync };

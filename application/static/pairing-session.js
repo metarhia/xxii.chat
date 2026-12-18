@@ -3,17 +3,14 @@ import {
   b64u,
   unb64u,
   isB64u,
-  canonical,
   canonicalText,
   parseCanonical,
-  isCount,
 } from './canonical.js';
 import { generateAgreement, randomBytes, sign, verify } from './suite.js';
-import { randomId, isRandomId, fingerprintRows } from './ids.js';
-import { readDescriptor, answerEnc } from './identity-records.js';
-import { MAX_EVENTS, admitBinding, admitPopBody } from './membership.js';
-import { createAdmit, replay } from './membership.js';
-import { checkPerms, normalizePerms, presetPerms } from './permissions.js';
+import { randomId, isRandomId, isEventId, fingerprintRows } from './ids.js';
+import { readDescriptor } from './identity-records.js';
+import { replay, readEvent, eventIdOf, deviceOf } from './account-list.js';
+import { signPop, verifyPop } from './account-list.js';
 import {
   DEFAULT_TTL_MS,
   isSecretMethod,
@@ -25,12 +22,8 @@ import {
   EXCHANGE_MAX,
   MESSAGES_MAX,
   REVISIONS_MAX,
-  PROOF_MAX_BYTES,
-  PROOF_MAX_EVENTS,
-  PART_MAX_BYTES,
   SECRET_MODE,
   SAS_MODE,
-  RESUME_MODE,
   POLICIES,
   STATUSES,
   isTerminal,
@@ -50,20 +43,15 @@ import {
   openInner,
 } from './pairing-keys.js';
 
-const HISTORIES = ['full', 'none'];
+const KINDS = ['full', 'storage'];
 const ADMITTED = STATUSES.indexOf('admitted');
-const EVENT_MAX_BYTES = 4096;
-const GENESIS_MAX_BYTES = 1024;
 
 const ROLES = {
   admin: { name: 'A', peer: 'B', send: 'AB', recv: 'BA' },
   join: { name: 'B', peer: 'A', send: 'BA', recv: 'AB' },
 };
 
-const modeOf = (method, isResume) => {
-  if (isResume) return RESUME_MODE;
-  return isSecretMethod(method) ? SECRET_MODE : SAS_MODE;
-};
+const modeOf = (method) => (isSecretMethod(method) ? SECRET_MODE : SAS_MODE);
 
 const patch = (session, values) => ({ ...session, ...values });
 
@@ -179,8 +167,6 @@ const baseSession = (role, options, extra) => {
     own: { descriptor, signPrivate, encKeys },
     user: '',
     head: '',
-    gen: 0,
-    seq: 0,
     policy: 'merge',
     commit: null,
     hello: null,
@@ -197,38 +183,23 @@ const baseSession = (role, options, extra) => {
     approved: 0,
     peerApproved: 0,
     pop: null,
-    answered: false,
-    parts: [],
     admitted: null,
     ...extra,
   };
 };
 
 const createAdminSession = async (options) => {
-  const { invite, descriptor, state, completion = null } = options;
+  const { invite, descriptor, state } = options;
   const { now = Date.now() } = options;
   checkInvitation(invite, now);
-  const isResume = completion !== null;
-  const mode = modeOf(invite.method, isResume);
-  const known = new Set();
-  let place;
-  if (isResume) {
-    const { v, id, user, deviceId, head, gen, seq } = completion;
-    const isSame = v === VERSION && id === invite.id && user === invite.user;
-    if (!isSame || !isRandomId(id)) fail('pairing/completion');
-    known.add(deviceId);
-    place = { user, head, gen, seq };
-  } else {
-    const isAdmin = state.admin === descriptor.deviceId;
-    if (!isAdmin) fail('pairing/not-admin');
-    if (invite.user !== state.userId) fail('pairing/user');
-    if (invite.admin !== descriptor.deviceId) fail('pairing/admin');
-    if (invite.head !== state.head) fail('pairing/stale-head');
-    for (const id of state.devices.keys()) known.add(id);
-    for (const id of state.revoked) known.add(id);
-    const { userId: user, head, gen, seq } = state;
-    place = { user, head, gen, seq };
-  }
+  const mode = modeOf(invite.method);
+  const isAdmin = state.admin === descriptor.deviceId;
+  if (!isAdmin) fail('pairing/not-admin');
+  if (invite.user !== state.userId) fail('pairing/user');
+  if (invite.admin !== descriptor.deviceId) fail('pairing/admin');
+  if (invite.head !== state.head) fail('pairing/stale-head');
+  const known = new Set(state.devices.map((device) => device.deviceId));
+  const place = { user: state.userId, head: state.head };
   const { eph, nonce } = await createEntropy(options);
   const secret = invite.secret === null ? null : unb64u(invite.secret, 16);
   const offer = {
@@ -248,24 +219,21 @@ const createAdminSession = async (options) => {
     secret,
     offer,
     known,
-    completion,
     preset,
-    invitedHistory: invite.history,
     ...place,
   });
 };
 
 const createJoinSession = async (options) => {
-  const { target, descriptor, resume = null, policy = 'merge' } = options;
+  const { target, descriptor, policy = 'merge' } = options;
   const { now = Date.now() } = options;
   if (!POLICIES.includes(policy)) fail('pairing/policy');
   const isInvite = Object.hasOwn(target, 'id');
-  const isResume = resume !== null;
   if (isInvite) checkInvitation(target, now);
   const { method, origin } = target;
-  const mode = modeOf(method, isResume);
+  const mode = modeOf(method);
   const isSas = mode === SAS_MODE;
-  if (isSas === isInvite && !isResume) fail('pairing/target');
+  if (isSas === isInvite) fail('pairing/target');
   const id = options.id ?? target.id;
   if (!isRandomId(id)) fail('pairing/id');
   const { eph, nonce } = await createEntropy(options);
@@ -275,11 +243,10 @@ const createJoinSession = async (options) => {
     eph: b64u(eph.publicKey),
     nonce: b64u(nonce),
     policy,
-    resume: isResume,
   };
   const { ttl = DEFAULT_TTL_MS } = options;
   const exp = isInvite ? target.exp : now + ttl;
-  const expect = isInvite ? target : { ...resume };
+  const expect = isInvite ? target : {};
   const extra = { method, mode, id, origin, exp, eph, secret, hello, policy };
   const session = baseSession('join', options, { ...extra, expect });
   const first = { v: VERSION, id, method };
@@ -304,10 +271,6 @@ const checkOffer = async (session, wire) => {
   const device = await readDescriptor(wire.device);
   const { deviceId } = device;
   if (deviceId === session.own.descriptor.deviceId) fail('pairing/self');
-  const { gen, seq } = wire;
-  if (!isCount(gen) || !isCount(seq) || seq > MAX_EVENTS) {
-    fail('pairing/position');
-  }
   const { expect } = session;
   const isInvite = Object.hasOwn(expect, 'admin');
   if (isInvite && deviceId !== expect.admin) fail('pairing/admin');
@@ -316,13 +279,13 @@ const checkOffer = async (session, wire) => {
   }
   if (isInvite && wire.head !== expect.head) fail('pairing/head');
   const { eph, nonce, user, head } = wire;
-  return { device: device.record, eph, nonce, user, head, gen, seq };
+  return { device: device.record, eph, nonce, user, head };
 };
 
 const joinOffer = async (session, wire) => {
   const offer = await checkOffer(session, wire);
-  const { user, head, gen, seq } = offer;
-  const placed = patch(session, { offer, user, head, gen, seq });
+  const { user, head } = offer;
+  const placed = patch(session, { offer, user, head });
   let next = await derive(placed);
   const out = [];
   if (session.mode === SAS_MODE) {
@@ -342,17 +305,15 @@ const checkHello = async (session, wire) => {
     fail('pairing/state');
   }
   if (wire.method !== session.method) fail('pairing/method');
-  const isResume = session.mode === RESUME_MODE;
-  if (wire.resume !== isResume) fail('pairing/resume');
   checkEph(wire.eph);
   if (!isB64u(wire.nonce, 16)) fail('pairing/nonce');
   if (!POLICIES.includes(wire.policy)) fail('pairing/policy');
   const device = await readDescriptor(wire.device);
   const { deviceId } = device;
   if (deviceId === session.own.descriptor.deviceId) fail('pairing/self');
-  if (isResume !== session.known.has(deviceId)) fail('pairing/device');
-  const { eph, nonce, policy, resume } = wire;
-  return { device: device.record, eph, nonce, policy, resume };
+  if (session.known.has(deviceId)) fail('pairing/device');
+  const { eph, nonce, policy } = wire;
+  return { device: device.record, eph, nonce, policy };
 };
 
 const adminCommit = (session, wire) => {
@@ -393,56 +354,18 @@ const adminHello = async (session, wire) => {
 };
 
 const defaultTerms = (session) => ({
-  perms: presetPerms(session.preset),
-  history: session.invitedHistory,
+  kind: session.preset === 'storage' ? 'storage' : 'full',
   admission: randomId(),
 });
 
 const sendTerms = async (session, terms) => {
   const rev = session.rev + 1;
   if (rev > REVISIONS_MAX) fail('pairing/revisions');
-  const { perms, history, admission } = terms;
-  const inner = { t: 'terms', rev, perms, history, admission };
+  const { kind, admission } = terms;
+  const inner = { t: 'terms', rev, kind, admission };
   const sent = await sealOut(session, inner);
   const reset = { terms, rev, approved: 0, peerApproved: 0 };
   return { session: patch(sent.session, reset), out: [sent.text] };
-};
-
-const completionParts = (completion) => {
-  const { admission, genesis, events } = completion;
-  const chunks = [[]];
-  let size = 0;
-  for (const event of events) {
-    const bytes = canonical(event, EVENT_MAX_BYTES).length;
-    const last = chunks.at(-1);
-    if (size + bytes > PART_MAX_BYTES && last.length > 0) {
-      chunks.push([]);
-      size = 0;
-    }
-    chunks.at(-1).push(event);
-    size += bytes;
-  }
-  const total = chunks.length;
-  return chunks.map((list, part) => ({
-    t: 'admitted',
-    admission,
-    part,
-    total,
-    genesis: part === 0 ? genesis : null,
-    events: list,
-    envelopes: [],
-  }));
-};
-
-const sendParts = async (session, completion) => {
-  let next = session;
-  const out = [];
-  for (const inner of completionParts(completion)) {
-    const sent = await sealOut(next, inner);
-    next = sent.session;
-    out.push(sent.text);
-  }
-  return { session: next, out };
 };
 
 const handleProof = async (session, inner) => {
@@ -465,22 +388,14 @@ const handleProof = async (session, inner) => {
   if (!isSigned) fail('pairing/signature');
   const next = patch(session, { peerProof: true, status: 'authenticated' });
   if (session.role === 'join') return { session: next, out: [] };
-  if (session.mode === RESUME_MODE) {
-    const sent = await sendParts(next, session.completion);
-    return {
-      session: patch(sent.session, { status: 'admitted' }),
-      out: sent.out,
-    };
-  }
   return sendTerms(next, defaultTerms(next));
 };
 
 const checkTerms = (session, inner) => {
-  const { rev, perms, history, admission } = inner;
+  const { rev, kind, admission } = inner;
   const isRev = Number.isSafeInteger(rev) && rev > session.rev;
   if (!isRev || rev > REVISIONS_MAX) fail('pairing/rev');
-  checkPerms(perms, 'pairing/perms');
-  if (!HISTORIES.includes(history)) fail('pairing/history');
+  if (!KINDS.includes(kind)) fail('pairing/kind');
   if (!isRandomId(admission)) fail('pairing/admission');
   const known = session.terms;
   if (known !== null && known.admission !== admission) {
@@ -490,12 +405,10 @@ const checkTerms = (session, inner) => {
 
 const joinTerms = (session, inner) => {
   const states = ['authenticated', 'confirmed'];
-  if (!states.includes(session.status) || session.mode === RESUME_MODE) {
-    fail('pairing/state');
-  }
+  if (!states.includes(session.status)) fail('pairing/state');
   checkTerms(session, inner);
-  const { rev, perms, history, admission } = inner;
-  const terms = { perms, history, admission };
+  const { rev, kind, admission } = inner;
+  const terms = { kind, admission };
   const next = patch(session, {
     terms,
     rev,
@@ -506,35 +419,25 @@ const joinTerms = (session, inner) => {
   return { session: next, out: [] };
 };
 
-const positionOf = (session) => ({
-  userId: session.user,
-  gen: session.gen,
-  seq: session.seq + 1,
-  prev: session.head,
+const deviceFor = (record, kind) => ({
+  v: record.v,
+  deviceId: record.deviceId,
+  sign: record.sign,
+  enc: record.enc,
+  name: record.name,
+  kind,
 });
 
 const checkPop = async (session, pop) => {
-  const record = peerRecord(session);
-  const { deviceId } = record;
-  const body = admitPopBody(
-    positionOf(session),
-    session.terms.admission,
-    deviceId,
-  );
-  const isValid = await verify(
-    unb64u(record.sign, 32),
-    'admit-pop',
-    body,
-    unb64u(pop, 64),
-    1024,
-  );
-  if (!isValid) fail('pairing/pop');
+  const device = deviceFor(peerRecord(session), session.terms.kind);
+  const record = { userId: session.user, action: 'add', pop };
+  await verifyPop(record, device).catch(() => fail('pairing/pop'));
 };
 
 const handleApprove = async (session, inner) => {
   const states = ['authenticated', 'confirmed'];
   const isState = states.includes(session.status) && session.terms !== null;
-  if (!isState || session.mode === RESUME_MODE) fail('pairing/state');
+  if (!isState) fail('pairing/state');
   const { rev } = inner;
   if (!Number.isSafeInteger(rev) || rev > session.rev) fail('pairing/rev');
   if (rev < session.rev) return { session, out: [] };
@@ -556,93 +459,53 @@ const handleApprove = async (session, inner) => {
   return { session: patch(next, { status }), out: [] };
 };
 
-const joinChallenge = async (session, inner) => {
-  const isReady = session.status === 'confirmed' && !session.answered;
-  if (!isReady || session.mode === RESUME_MODE) fail('pairing/state');
-  const { deviceId } = session.own.descriptor;
-  const binding = admitBinding(
-    positionOf(session),
-    session.terms.admission,
-    deviceId,
-  );
-  const challenge = { enc: unb64u(inner.enc, 32), ct: unb64u(inner.ct) };
-  const secret = await answerEnc(session.own.encKeys, binding, challenge);
-  const next = patch(session, { answered: true });
-  const sent = await sealOut(next, { t: 'answer', secret: b64u(secret) });
-  return { session: sent.session, out: [sent.text] };
+const ownAdd = async (texts, deviceId) => {
+  for (let index = texts.length - 1; index > 0; index--) {
+    const { record, eventId } = await readEvent(texts[index]);
+    const isOwn =
+      record.action === 'add' && record.device.deviceId === deviceId;
+    if (isOwn) return { record, eventId };
+  }
+  return fail('pairing/not-admitted');
 };
 
-const checkPart = (session, inner) => {
-  const { part, total, genesis, events, envelopes } = inner;
-  if (!Array.isArray(envelopes) || envelopes.length > 0) {
-    fail('pairing/envelopes');
-  }
-  const isCount = Number.isSafeInteger(total) && total >= 1 && total <= 16;
-  if (!isCount || part !== session.parts.length) fail('pairing/part');
-  const first = session.parts[0];
-  if (first !== undefined && first.total !== total) fail('pairing/part');
-  if ((part === 0) !== (genesis !== null)) fail('pairing/part');
-  if (!Array.isArray(events) || events.length > PROOF_MAX_EVENTS) {
-    fail('pairing/proof-size');
-  }
-  if (!isRandomId(inner.admission)) fail('pairing/admission');
+const checkPlace = async (texts, result) => {
+  if (result.eventId === undefined) return;
+  const text = texts[result.seq - 1];
+  if (text === undefined) fail('pairing/head');
+  const head = await eventIdOf(text);
+  if (head !== result.head) fail('pairing/head');
 };
 
-const checkProofSize = (genesis, events) => {
-  const size = canonical({ genesis, events }, PROOF_MAX_BYTES).length;
-  if (events.length > PROOF_MAX_EVENTS || size > PROOF_MAX_BYTES) {
-    fail('pairing/proof-size');
-  }
+const checkAdmission = async (options) => {
+  const { texts, periods, user, descriptor, kind, admin } = options;
+  const { result = {} } = options;
+  const state = await replay(texts, periods);
+  if (state.userId !== user) fail('pairing/user');
+  const { deviceId } = descriptor;
+  const own = deviceOf(state, deviceId);
+  if (own === null || own.removed !== 0) fail('pairing/not-admitted');
+  const added = await ownAdd(texts, deviceId);
+  const { record, eventId } = added;
+  if (record.device.kind !== kind) fail('pairing/terms');
+  const expected = canonicalText(deviceFor(descriptor, kind));
+  if (canonicalText(record.device) !== expected) fail('pairing/descriptor');
+  if (record.issuer !== admin) fail('pairing/event');
+  const isEvent = result.eventId === undefined || result.eventId === eventId;
+  if (!isEvent) fail('pairing/event');
+  await checkPlace(texts, result);
+  return { state, eventId };
 };
 
-const verifyResult = async (session, parts) => {
-  const genesis = parts[0].genesis;
-  const events = parts.flatMap((part) => part.events);
-  checkProofSize(genesis, events);
-  const { state, ids, userId } = await replay(genesis, events);
-  if (userId !== session.user) fail('pairing/user');
-  const { deviceId } = session.own.descriptor;
-  const isOwn = (event) =>
-    event.action === 'admit' && event.payload.device.deviceId === deviceId;
-  const index = events.findIndex(isOwn);
-  if (index < 0) fail('pairing/not-admitted');
-  const event = events[index];
-  const isResume = session.mode === RESUME_MODE;
-  const known = session.terms?.admission ?? event.payload.admission;
-  if (event.payload.admission !== known) fail('pairing/admission');
-  if (!isResume) {
-    const { perms, history } = session.terms;
-    const peer = peerRecord(session).deviceId;
-    const isLast = index === events.length - 1;
-    const isPlace =
-      event.seq === session.seq + 1 && event.prev === session.head;
-    if (!isLast || !isPlace || event.issuer !== peer) fail('pairing/event');
-    const isTerms = event.payload.perms.join() === perms.join();
-    if (!isTerms || event.payload.history !== history) fail('pairing/terms');
-  }
-  return {
-    state,
-    userId,
-    eventId: ids[index],
-    admission: known,
-    genesis: canonicalText(genesis),
-    events: events.map((record) => canonicalText(record)),
-  };
-};
-
-const joinAdmitted = async (session, inner) => {
-  const isResume = session.mode === RESUME_MODE;
-  const ready = isResume ? 'authenticated' : 'confirmed';
-  const isState = session.status === ready && (isResume || session.answered);
-  if (!isState) fail('pairing/state');
-  checkPart(session, inner);
-  const parts = session.parts.concat(inner);
-  if (parts.length < inner.total) {
-    return { session: patch(session, { parts }), out: [] };
-  }
-  const admitted = await verifyResult(session, parts);
-  const next = patch(session, { parts: [], admitted, status: 'admitted' });
-  return { session: next, out: [] };
+const joinAdmitted = (session, inner) => {
+  if (session.status !== 'confirmed') fail('pairing/state');
+  const { admission, user, eventId, head, seq } = inner;
+  if (admission !== session.terms.admission) fail('pairing/admission');
+  if (user !== session.user) fail('pairing/user');
+  const isSeq = Number.isSafeInteger(seq) && seq > 1;
+  if (!isEventId(eventId) || !isEventId(head) || !isSeq) fail('pairing/event');
+  const admitted = { eventId, head, seq };
+  return { session: patch(session, { admitted, status: 'admitted' }), out: [] };
 };
 
 const ADMIN_INNER = new Map([
@@ -654,7 +517,6 @@ const JOIN_INNER = new Map([
   ['proof', handleProof],
   ['terms', joinTerms],
   ['approve', handleApprove],
-  ['challenge', joinChallenge],
   ['admitted', joinAdmitted],
 ]);
 
@@ -714,16 +576,12 @@ const setTerms = async (session, choice, now = Date.now()) => {
     const isReady = ['authenticated', 'confirmed'].includes(session.status);
     if (session.role !== 'admin' || !isReady) fail('pairing/state');
     if (isExpired(session, now)) fail('pairing/expired');
-    const perms = normalizePerms(choice.perms ?? session.terms.perms);
-    const history = choice.history ?? session.terms.history;
-    if (!HISTORIES.includes(history)) fail('pairing/history');
+    const kind = choice.kind ?? session.terms.kind;
+    if (!KINDS.includes(kind)) fail('pairing/kind');
     const { admission } = session.terms;
-    const isSame =
-      history === session.terms.history &&
-      perms.join() === session.terms.perms.join();
-    if (isSame) return { session, out: [] };
+    if (kind === session.terms.kind) return { session, out: [] };
     const next = patch(session, { status: 'authenticated' });
-    return await sendTerms(next, { perms, history, admission });
+    return await sendTerms(next, { kind, admission });
   } catch (error) {
     return failed(session, error.code ?? 'pairing/invalid');
   }
@@ -754,16 +612,13 @@ const approve = async (session, entry, now = Date.now()) => {
     const mac = await approveMac(session.keys[`mac${name}`], terms);
     let pop = null;
     if (session.role === 'join') {
-      const { deviceId } = session.own.descriptor;
-      const position = positionOf(session);
-      const body = admitPopBody(position, session.terms.admission, deviceId);
-      const signature = await sign(
-        session.own.signPrivate,
-        'admit-pop',
-        body,
-        1024,
-      );
-      pop = b64u(signature);
+      const { own, terms } = session;
+      pop = await signPop({
+        userId: session.user,
+        action: 'add',
+        device: deviceFor(own.descriptor, terms.kind),
+        signPrivate: own.signPrivate,
+      });
     }
     const sent = await sealOut(session, {
       t: 'approve',
@@ -779,84 +634,25 @@ const approve = async (session, entry, now = Date.now()) => {
   }
 };
 
-const checkCurrent = (session, state) => {
-  const isAdmin = state.admin === session.own.descriptor.deviceId;
-  if (!isAdmin || state.userId !== session.user) fail('pairing/stale-admin');
-  const isHead = state.head === session.head;
-  const isPlace = state.gen === session.gen && state.seq === session.seq;
-  if (!isHead || !isPlace) fail('pairing/stale-head');
-  const entry = state.devices.get(session.own.descriptor.deviceId);
-  if (entry === undefined) fail('pairing/stale-admin');
-};
-
-const toRecord = (input, maxBytes) => {
-  const isText = typeof input === 'string';
-  return isText ? parseCanonical(input, maxBytes) : input;
-};
-
 const admit = async (session, options) => {
-  const { current, ask, time, now = Date.now() } = options;
+  const { add, now = Date.now() } = options;
   try {
     if (session.role !== 'admin' || session.status !== 'confirmed') {
       fail('pairing/state');
     }
     if (isExpired(session, now)) fail('pairing/expired');
-    const latest = await current();
-    checkCurrent(session, latest.state);
-    const channel = { session };
-    const answer = async (challenge) => {
-      const { enc, ct } = challenge;
-      const inner = { t: 'challenge', enc: b64u(enc), ct: b64u(ct) };
-      const sent = await sealOut(channel.session, inner);
-      const reply = await ask(sent.text);
-      const counted = account(sent.session, String(reply).length);
-      const wire = readWire(reply, session.id);
-      if (wire.t !== 'sealed') fail('pairing/type');
-      const opened = await openSealed(counted, wire);
-      if (opened.inner.t !== 'answer') fail('pairing/type');
-      channel.session = opened.session;
-      return unb64u(opened.inner.secret, 32);
-    };
     const { terms } = session;
-    const created = await createAdmit({
-      state: latest.state,
-      issuer: session.own.descriptor.deviceId,
-      signPrivate: session.own.signPrivate,
-      device: peerRecord(session),
-      perms: terms.perms,
-      history: terms.history,
-      pop: session.pop,
-      admission: terms.admission,
-      answerEnc: answer,
-      time,
-    });
-    const genesis = toRecord(latest.genesis, GENESIS_MAX_BYTES);
-    const earlier = latest.events.map((e) => toRecord(e, EVENT_MAX_BYTES));
-    const events = earlier.concat(created.record);
-    const { id, user, head, gen, seq } = session;
-    const deviceId = peerRecord(session).deviceId;
-    const completion = {
-      v: VERSION,
-      id,
-      user,
-      deviceId,
-      admission: terms.admission,
-      head,
-      gen,
-      seq,
-      genesis,
-      events,
-    };
-    checkProofSize(genesis, events);
-    const sent = await sendParts(channel.session, completion);
-    const next = patch(sent.session, { status: 'admitted', completion });
-    const admission = {
-      text: created.text,
-      state: created.state,
-      eventId: created.eventId,
-      record: created.record,
-    };
-    return { session: next, out: sent.out, admission, completion };
+    const device = deviceFor(peerRecord(session), terms.kind);
+    const added = await add({ device, pop: session.pop });
+    const { eventId, head, seq } = added;
+    const { admission } = terms;
+    const { user } = session;
+    const inner = { t: 'admitted', admission, user, eventId, head, seq };
+    const sent = await sealOut(session, inner);
+    const { deviceId } = device;
+    const admitted = { deviceId, eventId, head, seq };
+    const next = patch(sent.session, { status: 'admitted', admitted });
+    return { session: next, out: [sent.text], admitted };
   } catch (error) {
     return failed(session, error.code ?? 'pairing/invalid');
   }
@@ -876,12 +672,15 @@ const expire = (session, now = Date.now()) => {
 };
 
 const ADVANCE = new Map([
+  ['confirmed', 'admitted'],
   ['admitted', 'synchronizing'],
   ['synchronizing', 'ready'],
 ]);
 
 const advance = (session, status) => {
-  if (ADVANCE.get(session.status) !== status) fail('pairing/state');
+  const isNext = ADVANCE.get(session.status) === status;
+  const isListed = session.role === 'join' || status !== 'admitted';
+  if (!isNext || !isListed) fail('pairing/state');
   return patch(session, { status });
 };
 
@@ -920,4 +719,5 @@ export {
   expire,
   advance,
   review,
+  checkAdmission,
 };

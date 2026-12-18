@@ -1,9 +1,10 @@
 async () => {
-  const { storage, service, parent, retention } = db.globalstorage;
+  const { storage, service, retention } = db.globalstorage;
   if (!storage) return;
+  domain.chats.end();
+  domain.periods.end();
   try {
     await retention.stop();
-    await parent?.close();
   } finally {
     try {
       await service.close({ grace: config.services.grace });

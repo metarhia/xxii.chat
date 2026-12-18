@@ -7,6 +7,7 @@ import { Metacom } from './metacom.js';
 import { protectionBoard } from './protection-board.js';
 import { createIdentityClient } from './identity-client.js';
 import { takePairFragment } from './pairing-link.js';
+import { takeContactFragment } from './contact-invitation.js';
 import { startStorageIo } from './storage-owner.js';
 import { createSessionClient } from './session-client.js';
 import { openSession } from './lock-screen.js';
@@ -86,20 +87,18 @@ const negotiate = async (metacom, recovered) => {
     'identity',
     'link',
     'personal',
-    'peersync',
-    'peersignal',
+    'peerchat',
     'peerfiles',
     'peertransfer',
     'direct',
-    'authorship',
     'devices',
+    'accounts',
     'protectedfiles',
     'recordingstore',
     'studiostore',
     'uplink',
     'localprefs',
     'conflicts',
-    'reservations',
   );
   await bindLocalPreferences(metacom);
   bindRecordingStore(metacom);
@@ -125,6 +124,7 @@ class Application extends Emitter {
     this.identity = null;
     this.session = null;
     this.pairText = takePairFragment();
+    this.contactText = takeContactFragment();
     this.prompt = null;
     this.serviceWorker = this.config.serviceWorker;
     this.logger = this.config.logger;

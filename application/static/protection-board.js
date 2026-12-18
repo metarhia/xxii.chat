@@ -241,4 +241,4 @@ const createProtectionBoard = () => new ProtectionBoard();
 
 const protectionBoard = createProtectionBoard();
 
-export { ProtectionBoard, createProtectionBoard, protectionBoard };
+export { createProtectionBoard, protectionBoard };

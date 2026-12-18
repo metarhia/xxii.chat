@@ -1,135 +1,139 @@
 import {
-  fail,
   b64u,
+  fail,
   canonicalText,
   hasExactKeys,
   isB64u,
+  isCount,
   parseCanonical,
+  unb64u,
+  utf8,
 } from './canonical.js';
 import {
   conversationIdOf,
   isConversationId,
   isDeviceId,
-  isEventId,
   isHex64,
   isUserId,
+  randomId,
 } from './ids.js';
-import { signOperation, verifyOperation } from './operation-auth.js';
-import { can } from './permissions.js';
-import { digestOf } from './protected-operation.js';
-import { randomBytes } from './suite.js';
-import { directScope, parseScope } from './scopes.js';
+import { signOperation, verifySignature } from './operation-auth.js';
+import { deviceOf } from './account-list.js';
+import { sha256Hex } from './hash.js';
+import { sha256 } from './suite.js';
+import { isHome, sameHome } from './node-home.js';
 
-const VERSION = 1;
+const VERSION = 3;
 const RECORD_MAX_BYTES = 2048;
-const REQUEST_NAMES = [
-  'v',
-  'kind',
-  'conversation',
-  'userId',
-  'deviceId',
-  'membershipHead',
-  'peer',
-  'nonce',
-];
+const PURPOSE = 'conversation';
+const POLICY = ['block', 'unblock', 'remove'];
+const BASE = ['v', 'kind', 'conversation', 'userId', 'deviceId', 'sig'];
+const PAIR = [...BASE, 'peer', 'nonce', 'home', 'seq', 'head'];
 const NAMES = {
-  request: [...REQUEST_NAMES, 'sig'],
-  accept: [...REQUEST_NAMES, 'request', 'sig'],
+  request: [...PAIR, 'peerHome'],
+  accept: [...PAIR, 'request'],
+  policy: [...BASE, 'request', 'prior'],
 };
 
-const bodyOf = (kind, state, deviceId, peer, extra) => {
-  const conversation = conversationIdOf(state.userId, peer);
-  const base = {
-    v: VERSION,
-    kind,
-    conversation,
-    userId: state.userId,
-    deviceId,
-    membershipHead: state.head,
-    peer,
-    nonce: b64u(randomBytes(16)),
-  };
-  return extra === undefined ? base : { ...base, ...extra };
-};
+const digestOf = (text) => sha256Hex(utf8(text));
 
-const sealRecord = async (body, state, deviceId, signPrivate) => {
-  const target = parseScope(directScope(body.conversation));
-  if (!can(state, deviceId, 'send-message', target)) {
-    fail('conversation/denied');
-  }
-  const sig = await signOperation(signPrivate, body, 'conversation');
-  const text = canonicalText({ ...body, sig });
-  if (text.length > RECORD_MAX_BYTES) fail('conversation/size');
-  return { text, body, digest: await digestOf(text) };
-};
-
-const createRequest = async (options) => {
-  const { state, deviceId, signPrivate, peer } = options;
-  if (!isUserId(peer)) fail('conversation/peer');
-  const body = bodyOf('request', state, deviceId, peer);
-  return sealRecord(body, state, deviceId, signPrivate);
-};
-
-const createAccept = async (options) => {
-  const { state, deviceId, signPrivate, request } = options;
-  const peer = request.body.userId;
-  if (request.body.peer !== state.userId) fail('conversation/relation');
-  const extra = { request: request.digest };
-  const body = bodyOf('accept', state, deviceId, peer, extra);
-  return sealRecord(body, state, deviceId, signPrivate);
+const invitationNonce = async (hash) => {
+  if (!isB64u(hash, 32)) fail('conversation/shape');
+  const digest = await sha256(utf8(`xxii:invite:${hash}`));
+  return b64u(digest.slice(0, 16));
 };
 
 const checkShape = (record, kind) => {
-  if (!hasExactKeys(record, NAMES[kind])) fail('conversation/fields');
-  if (record.v !== VERSION || record.kind !== kind) fail('conversation/kind');
-  const isIds =
-    isUserId(record.userId) &&
-    isUserId(record.peer) &&
-    isDeviceId(record.deviceId) &&
-    isEventId(record.membershipHead) &&
-    isConversationId(record.conversation);
-  const isBytes = isB64u(record.nonce, 16) && isB64u(record.sig, 64);
-  if (!isIds || !isBytes) fail('conversation/shape');
-  const isExtra = kind === 'request' || isHex64(record.request);
-  if (!isExtra) fail('conversation/shape');
-  const pair = conversationIdOf(record.userId, record.peer);
-  if (pair !== record.conversation) fail('conversation/relation');
+  const policy = kind === 'policy';
+  if (!Object.hasOwn(NAMES, kind) || !hasExactKeys(record, NAMES[kind])) {
+    fail('conversation/fields');
+  }
+  const valid = policy ? POLICY.includes(record.kind) : record.kind === kind;
+  if (record.v !== VERSION || !valid) fail('conversation/kind');
+  const { userId, deviceId, conversation, peer, seq, head } = record;
+  if (
+    !isUserId(userId) ||
+    !isDeviceId(deviceId) ||
+    !isConversationId(conversation) ||
+    !isB64u(record.sig, 64)
+  ) {
+    fail('conversation/shape');
+  }
+  if (kind !== 'request' && !isHex64(record.request)) {
+    fail('conversation/shape');
+  }
+  if (policy) {
+    if (!isCount(record.prior, Number.MAX_SAFE_INTEGER - 1)) {
+      fail('conversation/shape');
+    }
+    if (!conversation.split('_').includes(userId)) {
+      fail('conversation/relation');
+    }
+    return;
+  }
+  if (
+    !isUserId(peer) ||
+    !isB64u(record.nonce, 16) ||
+    !isCount(seq) ||
+    seq === 0 ||
+    !isHex64(head)
+  ) {
+    fail('conversation/shape');
+  }
+  if (conversationIdOf(userId, peer) !== conversation) {
+    fail('conversation/relation');
+  }
+  if (!isHome(record.home)) fail('conversation/home');
+  if (kind !== 'request') return;
+  const { home, peerHome } = record;
+  if (!isHome(peerHome)) fail('conversation/home');
+  if (sameHome(home, peerHome)) return;
+  if (
+    !home.endpoint.startsWith('https://') ||
+    !peerHome.endpoint.startsWith('https://') ||
+    home.endpoint === peerHome.endpoint
+  ) {
+    fail('conversation/home');
+  }
 };
 
 const readRecord = (text, kind) => {
-  const isText = typeof text === 'string' && text.length <= RECORD_MAX_BYTES;
-  if (!isText) fail('conversation/size');
+  if (typeof text !== 'string' || text.length > RECORD_MAX_BYTES) {
+    fail('conversation/size');
+  }
   const record = parseCanonical(text, RECORD_MAX_BYTES);
   checkShape(record, kind);
   return record;
 };
 
-const verifyRecord = async (options) => {
-  const { text, kind, resolve, request, allowRevoked = false } = options;
-  const record = readRecord(text, kind);
-  const { sig, ...body } = record;
-  if (kind === 'accept') {
-    const isBound = request !== undefined && body.request === request.digest;
-    if (!isBound) fail('conversation/request');
-    const isPair = request.userId === body.peer && request.peer === body.userId;
-    if (!isPair) fail('conversation/relation');
-  }
-  const store = await resolve(body.userId);
-  if (store === null) fail('conversation/unknown-user');
-  await verifyOperation({
-    store,
-    body,
-    signature: sig,
-    deviceId: body.deviceId,
-    head: body.membershipHead,
-    purpose: 'conversation',
-    capability: 'send-message',
-    scope: parseScope(directScope(body.conversation)),
-    allowRevoked,
-  });
-  const digest = await digestOf(text);
-  const { conversation, userId, deviceId, peer } = body;
-  return { kind, conversation, userId, deviceId, peer, digest, text };
+const sealRecord = async (body, signPrivate) => {
+  const sig = await signOperation(signPrivate, body, PURPOSE);
+  const text = canonicalText({ ...body, sig });
+  readRecord(text, POLICY.includes(body.kind) ? 'policy' : body.kind);
+  return { text, body, digest: await digestOf(text) };
+};
+
+const bodyOf = (kind, options, peer, nonce) => {
+  const { userId, deviceId, home, seq, head } = options;
+  return {
+    v: VERSION,
+    kind,
+    conversation: conversationIdOf(userId, peer),
+    userId,
+    deviceId,
+    peer,
+    nonce,
+    home,
+    seq,
+    head,
+  };
+};
+
+const createRequest = async (options) => {
+  const { signPrivate, peer, peerHome, hash } = options;
+  const nonce = hash === undefined ? randomId() : await invitationNonce(hash);
+  const body = bodyOf('request', options, peer, nonce);
+  return sealRecord({ ...body, peerHome }, signPrivate);
 };
 
 const peerOfRecord = (record, userId) => {
@@ -138,12 +142,82 @@ const peerOfRecord = (record, userId) => {
   return fail('conversation/relation');
 };
 
-export {
-  VERSION,
-  RECORD_MAX_BYTES,
-  createRequest,
-  createAccept,
-  readRecord,
-  verifyRecord,
-  peerOfRecord,
+const checkAnswer = (body, asked, local) => {
+  const author = local ? asked.userId : asked.peer;
+  if (body.userId !== author || body.peer !== peerOfRecord(asked, author)) {
+    fail('conversation/relation');
+  }
+  if (!sameHome(body.home, local ? asked.home : asked.peerHome)) {
+    fail('conversation/home');
+  }
 };
+
+const createAccept = async (options) => {
+  const { userId, signPrivate, request, local = false } = options;
+  const asked = request.body ?? request;
+  const peer = peerOfRecord(asked, userId);
+  const body = bodyOf('accept', options, peer, randomId());
+  checkAnswer(body, asked, local);
+  return sealRecord({ ...body, request: request.digest }, signPrivate);
+};
+
+const createPolicy = async (options) => {
+  const { userId, deviceId, signPrivate, request, kind, prior } = options;
+  if (!POLICY.includes(kind)) fail('conversation/kind');
+  const asked = request.body ?? request;
+  peerOfRecord(asked, userId);
+  const { conversation } = asked;
+  const body = {
+    v: VERSION,
+    kind,
+    conversation,
+    userId,
+    deviceId,
+    request: request.digest,
+    prior,
+  };
+  return sealRecord(body, signPrivate);
+};
+
+const verifyRecord = async (options) => {
+  const {
+    text,
+    kind,
+    lookup,
+    request,
+    local = false,
+    allowRemoved = false,
+  } = options;
+  const { sig, ...body } = readRecord(text, kind);
+  if (kind !== 'request') {
+    if (body.request !== request?.digest) fail('conversation/request');
+    const asked = request.body ?? request;
+    if (body.conversation !== asked.conversation) fail('conversation/relation');
+    if (kind === 'accept') checkAnswer(body, asked, local);
+  }
+  const { userId, deviceId, seq, head } = body;
+  const account = await lookup(userId);
+  if (account?.userId !== userId) fail('conversation/unknown-user');
+  if (kind !== 'policy') {
+    if (seq > account.seq) fail('conversation/head');
+    const at = seq === account.seq ? account : await lookup(userId, seq);
+    if (at?.userId !== userId || at.seq !== seq || at.head !== head) {
+      fail('conversation/head');
+    }
+    const signer = deviceOf(at, deviceId);
+    if (signer?.kind !== 'full' || signer.removed) fail('conversation/denied');
+  }
+  const device = deviceOf(account, deviceId);
+  if (device?.kind !== 'full' || (!allowRemoved && device.removed)) {
+    fail('conversation/denied');
+  }
+  const key = unb64u(device.sign, 32);
+  const valid = await verifySignature(key, body, sig, PURPOSE);
+  if (!valid) {
+    fail('conversation/signature');
+  }
+  return { ...body, digest: await digestOf(text), text };
+};
+
+export { createRequest, createAccept, createPolicy, readRecord, verifyRecord };
+export { peerOfRecord, digestOf, invitationNonce, isHome, sameHome };

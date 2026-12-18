@@ -2,13 +2,10 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 
 const harness = require('./harness.js');
 
-const { launch, startServer, stopServer, untilLoaded } = harness;
+const { launch, startCallServer, untilLoaded } = harness;
 
 const openPage = async (browser) => {
   const url = 'about:blank';
@@ -28,15 +25,11 @@ test(
   'component shell, relocation, and disposal',
   { timeout: 120000 },
   async (t) => {
-    const dataPath = await fs.mkdtemp(
-      path.join(os.tmpdir(), 'xxii-components-'),
-    );
-    t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-    const server = await startServer(dataPath);
-    t.after(() => stopServer(server));
+    await startCallServer(t);
     const browser = await launch(t);
     const run = (session, body) => harness.run(browser, session, body);
     const session = await openPage(browser);
+    await harness.acceptPerson(browser, session);
     await harness.wait(browser, session, harness.READY);
 
     const shell = await run(
@@ -417,116 +410,6 @@ test(
     assert.equal(capture.once, 1);
     assert.equal(capture.moved, 2);
     assert.equal(capture.dropped, 2);
-
-    const previews = await run(
-      session,
-      `for (let i = 0; i < 60; i++) {
-      const url = URL.createObjectURL(new Blob([String(i)]));
-      app.previewCache.remember('preview-' + i, url);
-    }
-    const bounded = app.previewCache.urls.size <= 48;
-    const load = app.loadFile.bind(app);
-    let resolve;
-    const pending = new Promise((done) => { resolve = done; });
-    app.loadFile = () => pending;
-    const file = {
-      checksum: 'stale-preview',
-      id: 'stale',
-      mime: 'image/png',
-      name: 'a.png',
-      size: 1,
-    };
-    const task = app.previewOf(file);
-    app.dropPreviews();
-    resolve(new Blob(['png'], { type: 'image/png' }));
-    await task;
-    const stale = app.previewCache.urls.has('stale-preview');
-    app.loadFile = load;
-    return { bounded, stale };`,
-    );
-    assert.equal(previews.bounded, true);
-    assert.equal(previews.stale, false);
-
-    const late = await run(
-      session,
-      `const load = app.loadFile.bind(app);
-    app.loadFile = async () => null;
-    const file = {
-      checksum: 'late-preview',
-      id: 'late',
-      mime: 'image/png',
-      name: 'late.png',
-      size: 1,
-    };
-    app.lightbox.open([file], 0);
-    await app.previewOf(file);
-    const url = URL.createObjectURL(new Blob(['late']));
-    app.previewCache.remember('late-preview', url);
-    const image = document.querySelector('.lightbox-image');
-    const shown = image.getAttribute('src') === url;
-    const other = URL.createObjectURL(new Blob(['other']));
-    app.previewCache.remember('other-preview', other);
-    const kept = image.getAttribute('src') === url;
-    app.loadFile = load;
-    app.lightbox.close();
-    return { shown, kept };`,
-    );
-    assert.equal(late.shown, true);
-    assert.equal(late.kept, true);
-
-    const race = await run(
-      session,
-      `const load = app.loadFile.bind(app);
-    const resolvers = [];
-    app.loadFile = () => new Promise((done) => resolvers.push(done));
-    const file = {
-      checksum: 'race-preview',
-      id: 'race',
-      mime: 'image/png',
-      name: 'a.png',
-      size: 1,
-    };
-    const first = app.previewOf(file);
-    app.dropPreviews();
-    const second = app.previewOf(file);
-    resolvers[0](new Blob(['old'], { type: 'image/png' }));
-    await first;
-    const third = app.previewOf(file);
-    const joined = third === second;
-    resolvers[1](new Blob(['new'], { type: 'image/png' }));
-    const url = await second;
-    const kept = app.previewCache.urls.get('race-preview') === url;
-    app.loadFile = load;
-    app.dropPreviews();
-    return { joined, kept, loads: resolvers.length };`,
-    );
-    assert.equal(race.joined, true);
-    assert.equal(race.kept, true);
-    assert.equal(race.loads, 2);
-
-    const reload = await run(
-      session,
-      `const load = app.loadFile.bind(app);
-    let calls = 0;
-    app.loadFile = async () => {
-      calls += 1;
-      return new Blob(['png'], { type: 'image/png' });
-    };
-    const file = {
-      checksum: 'reload-preview',
-      id: 'reload',
-      mime: 'image/png',
-      name: 'b.png',
-      size: 1,
-    };
-    const first = await app.previewOf(file);
-    const second = await app.previewOf(file);
-    app.loadFile = load;
-    app.dropPreviews();
-    return { calls, same: first === second && first !== '' };`,
-    );
-    assert.equal(reload.calls, 1);
-    assert.equal(reload.same, true);
 
     const again = await run(
       session,

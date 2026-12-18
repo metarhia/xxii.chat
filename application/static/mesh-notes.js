@@ -119,4 +119,4 @@ const readNotes = (list) => {
   return [...found.values()];
 };
 
-export { MAX_NOTES, MAX_HOPS, readNote, readNotes };
+export { MAX_NOTES, readNote, readNotes };

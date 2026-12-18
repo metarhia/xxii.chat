@@ -4,6 +4,7 @@ export type SettingsSection =
   | 'notifications'
   | 'media'
   | 'network'
+  | 'access'
   | 'recordings'
   | 'streaming'
   | 'storage'

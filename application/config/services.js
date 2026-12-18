@@ -5,13 +5,13 @@
       methods: {
         readRanges: {
           timeout: 180000,
-          client: 8,
-          queue: { concurrency: 32, size: 64, timeout: 30000 },
+          client: 16,
+          queue: { concurrency: 256, size: 256, timeout: 15000 },
         },
         writeRanges: {
           timeout: 180000,
-          client: 8,
-          queue: { concurrency: 32, size: 64, timeout: 30000 },
+          client: 16,
+          queue: { concurrency: 256, size: 256, timeout: 15000 },
         },
       },
     },

@@ -6,22 +6,17 @@ import {
   hex,
   utf8,
   canonicalText,
-  parseCanonical,
   hasExactKeys,
   isPlainObject,
-  isCount,
 } from './canonical.js';
 import { SUITE, hash, hashBody, randomBytes, sign, verify } from './suite.js';
 import { PROTOCOL_VERSION } from './protocol.js';
 import { bodyOf, readDescriptor, toRecord } from './identity-records.js';
-import { isDeviceId, isEventId, isHex64 } from './ids.js';
+import { isDeviceId, isHex64 } from './ids.js';
 import { isRandomId, isUserId, randomId } from './ids.js';
-import { MAX_PROOF_EVENTS } from './membership-cache.js';
-import {
-  MAX_SUFFIX,
-  openAnchored,
-  proveAnchored,
-} from './membership-anchor.js';
+import { conversationIdOf } from './ids.js';
+import { isReplica } from './node-home.js';
+import { deviceOf } from './account-list.js';
 
 const VERSION = 2;
 const AUTH_CHANNEL = 'xxii/v1/auth-channel';
@@ -29,6 +24,7 @@ const CHANNEL_BYTES = 32;
 const CHALLENGE_MAX_BYTES = 1024;
 const RESPONSE_MAX_BYTES = 65536;
 const MAX_TTL_MS = 30000;
+const MAX_EVENTS = 64;
 const ORIGIN_MAX = 256;
 const ROLES = ['server'];
 const REPLY_ROLES = new Map([['server', 'client']]);
@@ -50,21 +46,11 @@ const RESPONSE_KEYS = [
   'challenge',
   'userId',
   'deviceId',
-  'head',
-  'gen',
-  'seq',
   'role',
   'descriptor',
   'channel',
   'sig',
 ];
-
-const deny = (code, reason) => {
-  const error = new Error(reason ? `${code}: ${reason}` : code);
-  error.code = code;
-  error.reason = reason ?? '';
-  throw error;
-};
 
 const originAudience = async (origin) => {
   const isText = typeof origin === 'string';
@@ -140,63 +126,51 @@ const serverExpect = (audience, channel) => ({
   channel: channelOf(channel),
 });
 
-const ANCHORED_KEYS = ['checkpoint', 'state', 'events'];
-
-const readAnchored = (text) => {
-  if (typeof text !== 'string') fail('auth/proof-shape');
-  const anchored = parseCanonical(text, RESPONSE_MAX_BYTES);
-  if (!hasExactKeys(anchored, ANCHORED_KEYS)) fail('auth/proof-shape');
-  const { checkpoint, state, events } = anchored;
+const checkEvents = (events) => {
   const isShape =
-    typeof checkpoint === 'string' &&
-    isPlainObject(state) &&
-    Array.isArray(events);
-  if (!isShape) fail('auth/proof-shape');
-  if (events.length > MAX_SUFFIX) fail('auth/proof-size');
-  if (!events.every((event) => typeof event === 'string')) {
-    fail('auth/proof-shape');
-  }
-  return anchored;
+    Array.isArray(events) &&
+    events.length > 0 &&
+    events.length <= MAX_EVENTS &&
+    events.every((event) => typeof event === 'string');
+  if (!isShape) fail('auth/events');
 };
 
-const checkAnchored = (proof) => {
-  if (typeof proof.genesis !== 'string') fail('auth/proof-shape');
-  readAnchored(proof.anchored);
-};
-
-const checkProof = (proof) => {
-  if (hasExactKeys(proof, ['genesis', 'anchored'])) {
-    checkAnchored(proof);
-    return;
-  }
-  if (!hasExactKeys(proof, ['genesis', 'events'])) fail('auth/proof-shape');
-  const { genesis, events } = proof;
-  if (typeof genesis !== 'string') fail('auth/proof-shape');
-  if (!Array.isArray(events)) fail('auth/proof-shape');
-  if (events.length > MAX_PROOF_EVENTS) fail('auth/proof-size');
-  if (!events.every((event) => typeof event === 'string')) {
-    fail('auth/proof-shape');
+const checkGuest = (guest, userId) => {
+  const names = ['conversation', 'peer', 'replica', 'seq', 'head'];
+  if (!hasExactKeys(guest, names)) fail('auth/response-shape');
+  const { conversation, peer, replica, seq, head } = guest;
+  if (
+    !isUserId(peer) ||
+    userId === peer ||
+    conversation !== conversationIdOf(userId, peer) ||
+    !isReplica(replica) ||
+    !Number.isSafeInteger(seq) ||
+    seq < 1 ||
+    !isHex64(head)
+  ) {
+    fail('auth/response-shape');
   }
 };
 
 const checkResponse = (record) => {
-  const keys = Object.hasOwn(record, 'proof')
-    ? RESPONSE_KEYS.concat('proof')
-    : RESPONSE_KEYS;
   checkVersion(record, 'auth/response-shape');
+  const hasEvents = Object.hasOwn(record, 'events');
+  const hasGuest = Object.hasOwn(record, 'guest');
+  const keys = [...RESPONSE_KEYS];
+  if (hasEvents) keys.push('events');
+  else if (hasGuest) keys.push('guest');
   if (!hasExactKeys(record, keys)) fail('auth/response-shape');
   if (record.protocol !== PROTOCOL_VERSION) fail('auth/version');
   if (!isHex64(record.challenge)) fail('auth/challenge');
   if (!isUserId(record.userId)) fail('auth/user');
   if (!isDeviceId(record.deviceId)) fail('auth/device');
-  if (!isEventId(record.head)) fail('auth/head');
-  if (!isCount(record.gen) || !isCount(record.seq)) fail('auth/position');
   if (!isPlainObject(record.descriptor)) fail('auth/descriptor');
   if (!isB64u(record.channel, CHANNEL_BYTES)) fail('auth/response-shape');
   if (!isB64u(record.sig, 64)) fail('auth/signature');
   const replies = [...REPLY_ROLES.values()];
   if (!replies.includes(record.role)) fail('auth/role');
-  if (Object.hasOwn(record, 'proof')) checkProof(record.proof);
+  if (hasEvents) checkEvents(record.events);
+  if (hasGuest) checkGuest(record.guest, record.userId);
 };
 
 const readResponse = async (input) => {
@@ -206,8 +180,8 @@ const readResponse = async (input) => {
 };
 
 const createResponse = async (options) => {
-  const { challenge, userId, deviceId, descriptor, head } = options;
-  const { gen, seq, signPrivate, proof, channel } = options;
+  const { challenge, userId, deviceId, descriptor } = options;
+  const { signPrivate, events, channel } = options;
   const read = await readChallenge(challenge);
   const role = REPLY_ROLES.get(read.challenge.role);
   const body = {
@@ -216,14 +190,12 @@ const createResponse = async (options) => {
     challenge: read.challengeId,
     userId,
     deviceId,
-    head,
-    gen,
-    seq,
     role,
     descriptor,
     channel,
   };
-  if (proof !== undefined) body.proof = proof;
+  if (events !== undefined) body.events = events;
+  if (options.guest !== undefined) body.guest = options.guest;
   const signature = await sign(signPrivate, 'auth', body, RESPONSE_MAX_BYTES);
   const text = canonicalText({ ...body, sig: b64u(signature) });
   await readResponse(text);
@@ -243,45 +215,19 @@ const checkChannel = (record, expect) => {
   if (!isExpected || record.channel !== expect.channel) fail('auth/binding');
 };
 
-const proofOf = async (genesis, events, anchored) => {
-  if (events.length <= MAX_PROOF_EVENTS) return { genesis, events };
-  const found = anchored ? await proveAnchored({ genesis, events }) : null;
-  if (found === null) fail('auth/proof-size');
-  return { genesis, anchored: canonicalText(found) };
-};
-
-const proveMembership = async (options) => {
-  const { store, deviceId, genesis } = options;
-  const { withProof = true, anchored = false } = options;
-  const status = await store.status();
-  if (!status.state.devices.has(deviceId)) fail('auth/not-member');
-  const { userId, head, state } = status;
-  const { gen, seq } = state;
-  if (!withProof) return { userId, head, gen, seq };
-  const events = await store.historyTo(head);
-  const proof = await proofOf(genesis, events, anchored);
-  return { userId, head, gen, seq, proof };
-};
-
 const answerChallenge = async (options) => {
-  const { challenge, keys, descriptor, genesis, store, expect = {} } = options;
-  const { withProof = true, anchored = false } = options;
+  const { challenge, keys, descriptor, userId, events } = options;
+  const { expect = {} } = options;
   const channel = channelOf(options.channel);
   const read = await readChallenge(challenge);
   checkExpected(read.challenge, expect);
-  const { deviceId } = keys;
-  const proved = await proveMembership({
-    store,
-    deviceId,
-    genesis,
-    withProof,
-    anchored,
-  });
   return createResponse({
     challenge: read.challenge,
-    ...proved,
-    deviceId,
+    userId,
+    deviceId: keys.deviceId,
     descriptor,
+    events,
+    guest: options.guest,
     channel,
     signPrivate: keys.signPrivate,
   });
@@ -301,83 +247,24 @@ const verifySignature = async (descriptor, record) => {
   if (!isValid) fail('auth/signature');
 };
 
-const viewOf = async (cache, record, anchors) => {
-  const known = await cache.get(record.userId);
-  if (known !== null) return { store: known, learned: false };
-  if (!anchors || cache.book === undefined) fail('auth/unknown-user');
-  try {
-    const proof = readAnchored(record.proof.anchored);
-    const view = await openAnchored({ book: cache.book, proof });
-    const { userId } = await view.status();
-    if (userId !== record.userId) fail('auth/user');
-    return { store: view, learned: false };
-  } catch (error) {
-    if (error?.code === 'auth/user') throw error;
-    return deny('auth/anchor', error?.code ?? error?.message);
-  }
+const checkMember = (state, record, descriptor) => {
+  const device = deviceOf(state, record.deviceId);
+  const isPresent = device !== null && device.removed === 0;
+  if (!isPresent) fail('auth/revoked');
+  if (device.sign !== descriptor.body.sign) fail('auth/descriptor');
+  return device;
 };
 
-const learnProof = async (cache, record, anchors = false) => {
-  const isAnchored = record.proof?.anchored !== undefined;
-  if (isAnchored) return viewOf(cache, record, anchors);
-  if (!Object.hasOwn(record, 'proof')) {
-    const store = await cache.get(record.userId);
-    if (store === null) fail('auth/unknown-user');
-    return { store, learned: false };
-  }
-  try {
-    const { genesis, events } = record.proof;
-    const learned = await cache.learn({ genesis, events });
-    if (learned.userId !== record.userId) fail('auth/user');
-    return { store: learned.store, learned: learned.learned };
-  } catch (error) {
-    if (error?.code === 'auth/user') throw error;
-    return deny('auth/proof', error?.code ?? error?.message);
-  }
-};
-
-const checkPosition = (inspection, record) => {
-  const { relation, known } = inspection;
-  if (relation === 'unknown') fail('auth/unknown-head');
-  if (relation === 'branch') fail('auth/branch');
-  const isSame = known.gen === record.gen && known.seq === record.seq;
-  if (!isSame) fail('auth/position');
-};
-
-const checkActive = (inspection, record, descriptor) => {
-  const { known, state } = inspection;
-  const { deviceId } = record;
-  if (!known.devices.has(deviceId)) fail('auth/inactive');
-  const entry = state.devices.get(deviceId);
-  if (entry === undefined) {
-    fail(state.revoked.has(deviceId) ? 'auth/revoked' : 'auth/inactive');
-  }
-  const isSame =
-    canonicalText(entry.descriptor) === canonicalText(descriptor.body);
-  if (!isSame) fail('auth/descriptor');
-  return entry;
-};
-
-const principalOf = (record, sessionId, inspection, entry) => ({
+const signedInOf = (record, sessionId, state, device) => ({
   userId: record.userId,
   deviceId: record.deviceId,
-  perms: entry.perms.slice(),
-  head: record.head,
-  currentHead: inspection.head,
-  gen: record.gen,
-  seq: record.seq,
-  stale: inspection.relation === 'behind',
-  conflict: inspection.conflict === null ? null : inspection.conflict.kind,
-  role: record.role,
+  kind: device.kind,
+  admin: state.admin === record.deviceId,
   sessionId,
-  name: entry.descriptor.name,
-  kind: entry.descriptor.kind,
-  admin: inspection.state.admin === record.deviceId,
 });
 
 const verifyResponse = async (options) => {
-  const { text, issued, cache, now = Date.now(), expect = {} } = options;
-  const { anchors = false } = options;
+  const { text, issued, lookup, now = Date.now(), expect = {} } = options;
   const read = await readChallenge(issued.challenge);
   const { challenge, challengeId } = read;
   if (now - issued.issuedAt > challenge.ttl) fail('auth/expired');
@@ -389,25 +276,38 @@ const verifyResponse = async (options) => {
   const descriptor = await readDescriptor(record.descriptor);
   if (descriptor.deviceId !== record.deviceId) fail('auth/device');
   await verifySignature(descriptor, record);
-  const { store, learned } = await learnProof(cache, record, anchors);
-  const inspection = await store.inspect(record.head);
-  checkPosition(inspection, record);
-  const entry = checkActive(inspection, record, descriptor);
-  const principal = principalOf(record, challenge.id, inspection, entry);
-  return { principal, learned };
+  const state = await lookup(record.userId, record.events ?? null);
+  if (state === null) fail('auth/unknown-user');
+  if (state.userId !== record.userId) fail('auth/user');
+  const { guest } = record;
+  if (expect.guest !== undefined && expect.guest !== Boolean(guest)) {
+    fail('auth/role');
+  }
+  if (guest && (guest.seq !== state.seq || guest.head !== state.head)) {
+    fail('auth/denied');
+  }
+  const device = checkMember(state, record, descriptor);
+  if (guest && device.kind !== 'full') fail('auth/denied');
+  const principal = signedInOf(record, challenge.id, state, device);
+  return { principal };
 };
 
 const createChallengeTable = (options = {}) => {
-  const { perOwner = 4, total = 256, now = Date.now } = options;
+  const { perOwner = 4, perGroup = Infinity, total = 256 } = options;
+  const { now = Date.now, groupOf = () => null } = options;
   const limitOf = (value) => (typeof value === 'function' ? value() : value);
   const entries = new Map();
   const owned = new WeakMap();
+  const grouped = new Map();
 
   const remove = (challengeId) => {
     const entry = entries.get(challengeId);
     if (entry === undefined) return;
     entries.delete(challengeId);
     owned.get(entry.owner)?.delete(challengeId);
+    const theirs = grouped.get(entry.group);
+    theirs?.delete(challengeId);
+    if (theirs?.size === 0) grouped.delete(entry.group);
   };
 
   const isDead = (entry, at) => at - entry.issuedAt > entry.challenge.ttl;
@@ -424,13 +324,21 @@ const createChallengeTable = (options = {}) => {
     const mine = owned.get(owner) ?? new Set();
     owned.set(owner, mine);
     purge([...mine], at);
+    const group = groupOf(owner);
+    const crowd = grouped.get(group) ?? new Set();
+    purge([...crowd], at);
+    const theirs = grouped.get(group) ?? new Set();
     const isCrowded = () => entries.size >= limitOf(total);
     if (mine.size >= limitOf(perOwner)) fail('auth/too-many');
+    if (theirs.size >= limitOf(perGroup)) fail('auth/too-many');
     if (isCrowded()) purge([...entries.keys()], at);
     if (isCrowded()) fail('auth/busy');
     const { challenge, text, challengeId } = read;
-    entries.set(challengeId, { owner, challenge, text, issuedAt: at });
+    const entry = { owner, group, challenge, text, issuedAt: at };
+    entries.set(challengeId, entry);
     mine.add(challengeId);
+    theirs.add(challengeId);
+    grouped.set(group, theirs);
     return { challenge, text, challengeId };
   };
 
@@ -453,29 +361,8 @@ const createChallengeTable = (options = {}) => {
   return { issue, take, drop, count, size: () => entries.size };
 };
 
-export {
-  VERSION,
-  AUTH_CHANNEL,
-  CHALLENGE_MAX_BYTES,
-  RESPONSE_MAX_BYTES,
-  MAX_TTL_MS,
-  MAX_PROOF_EVENTS,
-  ROLES,
-  originAudience,
-  channelContext,
-  createChallenge,
-  serverChallenge,
-  serverExpect,
-  readChallenge,
-  createResponse,
-  readResponse,
-  answerChallenge,
-  proveMembership,
-  checkProof,
-  learnProof,
-  checkPosition,
-  checkActive,
-  principalOf,
-  verifyResponse,
-  createChallengeTable,
-};
+export { AUTH_CHANNEL, CHALLENGE_MAX_BYTES, RESPONSE_MAX_BYTES };
+export { originAudience, channelContext, createChallenge, serverChallenge };
+export { serverExpect, readChallenge, createResponse, readResponse };
+export { answerChallenge, verifyResponse, checkMember, signedInOf };
+export { createChallengeTable };

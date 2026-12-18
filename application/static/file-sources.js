@@ -1,59 +1,136 @@
-const MESH_COST = 10;
-const SERVER_COST = 20;
-const INVENTORY_BATCH = 256;
-const INVENTORY_LIMIT = 4096;
+import { fail } from './canonical.js';
+import { blobIdOf } from './file-manifest.js';
 
-const remoteSource = (options) => {
-  const { id, kind, cost, have, get, authorized = true } = options;
-  const known = new Map();
+const PEER_WAIT_MS = 5000;
 
-  const refresh = async (ids, isForced = false) => {
-    const wanted = isForced ? ids : ids.filter((blob) => !known.get(blob));
-    for (let at = 0; at < wanted.length; at += INVENTORY_BATCH) {
-      const batch = wanted.slice(at, at + INVENTORY_BATCH);
-      const present = new Set(await have(batch));
-      for (const blob of batch) {
-        known.delete(blob);
-        known.set(blob, present.has(blob));
+const isSameRoute = (a, b) =>
+  a.chat === b.chat &&
+  a.operation === b.operation &&
+  a.blob === b.blob &&
+  a.token === b.token;
+
+const createShared = () => {
+  const entries = new Map();
+
+  const forget = (entry) => {
+    if (entries.get(entry.key) === entry) entries.delete(entry.key);
+  };
+
+  const start = (key, data, task) => {
+    const controller = new AbortController();
+    const entry = { key, data, controller, count: 0, promise: null };
+    entry.promise = task(controller.signal, data).finally(() => forget(entry));
+    entry.promise.catch(() => {});
+    entries.set(key, entry);
+    return entry;
+  };
+
+  const join = (entry, signal) =>
+    new Promise((resolve, reject) => {
+      entry.count++;
+      const quit = () => {
+        entry.count--;
+        if (entry.count === 0) {
+          forget(entry);
+          entry.controller.abort(signal.reason);
+        }
+        reject(signal.reason);
+      };
+      const settle = (done) => (value) => {
+        signal?.removeEventListener('abort', quit);
+        done(value);
+      };
+      if (signal?.aborted) return void quit();
+      signal?.addEventListener('abort', quit, { once: true });
+      entry.promise.then(settle(resolve), settle(reject));
+    });
+
+  return { get: (key) => entries.get(key) ?? null, start, join };
+};
+
+const createSources = ({ node, peers = () => [] }) => {
+  const shared = createShared();
+
+  const fromPeers = async (route, id, signal, patience) => {
+    for (const peer of peers(route)) {
+      if (patience.aborted) return null;
+      signal.throwIfAborted();
+      try {
+        const asked = AbortSignal.any([signal, patience]);
+        const bytes = await peer.get(route, id, asked);
+        if (!bytes) continue;
+        const actual = await blobIdOf(bytes);
+        if (actual === id) return bytes;
+        peer.refuse?.(route, id);
+      } catch (error) {
+        if (signal.aborted) throw error;
       }
-      while (known.size > INVENTORY_LIMIT) {
-        known.delete(known.keys().next().value);
-      }
+    }
+    return null;
+  };
+
+  const fromNode = async (route, id, options) => {
+    try {
+      const bytes = await node(route, id, options);
+      return { bytes, error: null };
+    } catch (error) {
+      if (options.signal.aborted) throw error;
+      return { bytes: null, error };
     }
   };
 
-  const forget = (blob) => known.delete(blob);
+  const failed = (error) => {
+    if (error && error.away !== true) throw error;
+    return fail('file/unavailable');
+  };
 
-  return {
-    id,
-    kind,
-    cost,
-    authorized,
-    has: (blob) => known.get(blob),
-    get,
-    refresh,
-    forget,
+  const patiently = async (route, id, signal, data) => {
+    const patience = AbortSignal.any([data.hurry.signal, data.timeout]);
+    const early = await fromPeers(route, id, signal, patience);
+    if (early) return early;
+    const found = await fromNode(route, id, { signal, onWait: data.onWait });
+    return found.bytes ?? failed(found.error);
+  };
+
+  const urgently = async (route, id, signal, data) => {
+    const busy = new AbortController();
+    const quick = { signal: AbortSignal.any([signal, busy.signal]) };
+    quick.onWait = () => busy.abort();
+    const first = await fromNode(route, id, quick).catch((error) => {
+      if (signal.aborted) throw error;
+      return { bytes: null, error: null };
+    });
+    if (first.bytes) return first.bytes;
+    const patience = AbortSignal.timeout(PEER_WAIT_MS);
+    const late = await fromPeers(route, id, signal, patience);
+    if (late) return late;
+    if (!busy.signal.aborted) return failed(first.error);
+    const found = await fromNode(route, id, { signal, onWait: data.onWait });
+    return found.bytes ?? failed(found.error);
+  };
+
+  const start = (route, id, wait, onWait) => {
+    const hurry = new AbortController();
+    const timeout = AbortSignal.timeout(Math.max(0, Math.ceil(wait)));
+    if (wait <= 0) hurry.abort();
+    const task = hurry.signal.aborted ? urgently : patiently;
+    const data = { route, hurry, timeout, onWait };
+    return shared.start(id, data, (signal) => task(route, id, signal, data));
+  };
+
+  return (route, id, options = {}) => {
+    const { signal, wait = PEER_WAIT_MS, onWait } = options;
+    const own = () => shared.join(start(route, id, wait, onWait), signal);
+    const known = shared.get(id);
+    if (!known) return own();
+    if (wait <= 0) known.data.hurry.abort();
+    const joined = shared.join(known, signal);
+    if (isSameRoute(known.data.route, route)) return joined;
+    return joined.catch((error) => {
+      if (signal?.aborted) throw error;
+      return own();
+    });
   };
 };
 
-const serverSource = ({ remote, scope }) =>
-  remoteSource({
-    id: 'server',
-    kind: 'server',
-    cost: SERVER_COST,
-    have: (ids) => remote.have(scope, ids),
-    get: (blob, signal) => remote.get(scope, blob, signal),
-  });
-
-const meshSource = ({ peer, device, scope, authorized = true }) =>
-  remoteSource({
-    id: `mesh:${device}`,
-    kind: 'mesh',
-    cost: MESH_COST,
-    authorized,
-    have: (ids) => peer.have(device, scope, ids),
-    get: (blob, signal) => peer.get(device, scope, blob, signal),
-  });
-
-export { MESH_COST, SERVER_COST, INVENTORY_BATCH };
-export { remoteSource, serverSource, meshSource };
+export { PEER_WAIT_MS, createShared, createSources };

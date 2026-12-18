@@ -18,9 +18,11 @@ const applyQueued = (items, ops) => {
   if (ops.length === 0) return items;
   const result = items.slice();
   const index = new Map(result.map((item, i) => [item.id, i]));
-  for (const { target, fields } of ops) {
+  for (const { target, fields, gone } of ops) {
     const at = index.get(target);
-    if (at === undefined) {
+    if (gone === true) {
+      if (at !== undefined) result[at] = { id: target, value: null };
+    } else if (at === undefined) {
       index.set(target, result.length);
       result.push({ id: target, value: { ...fields } });
     } else {

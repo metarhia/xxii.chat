@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const merge = import('../application/static/personal-merge.js');
-const drafts = import('../application/static/drafts-merge.js');
+const registry = import('../application/static/personal-registry.js');
 
 test('targets are stable, bounded and safe', async () => {
   const { targetOf } = await merge;
@@ -62,17 +62,6 @@ test('placement bisects and rebalances when gaps vanish', async () => {
   assert.deepEqual(placeOps(tight, 'c', 99), [{ id: 'c', pos: 2 }]);
 });
 
-test('read marks cover only messages known when they were set', async () => {
-  const { readOps, isRead, floorOf } = await merge;
-  const first = readOps('g', {}, 'a', 100, 1000);
-  assert.equal(first.length, 1);
-  const value = first[0].fields;
-  assert.deepEqual(readOps('g', value, 'a', 80, 2000), []);
-  assert.equal(floorOf(value), 100);
-  assert.equal(isRead({ timestamp: 99, arrived: 1001 }, value), false);
-  assert.equal(isRead({ timestamp: 99 }, value), true);
-});
-
 test('hashed keys keep their original key in the view', async () => {
   const { putOps, viewSet } = await merge;
   const key = 'k'.repeat(200);
@@ -81,40 +70,21 @@ test('hashed keys keep their original key in the view', async () => {
   assert.equal(viewSet('saved-messages', items)[0].key, key);
 });
 
-test('draft versions supersede only what they have seen', async () => {
-  const { editDraft, resolveDraft, clearDraft, versionsOf, supersedes } =
-    await drafts;
-  const make = (value, device, text, now) =>
-    editDraft(value, device, { text }, now);
-  const base = make({}, 'a', 'one', 10);
-  const afterA = make(base, 'a', 'two', 20);
-  const branchB = make(base, 'b', 'other', 15);
-  const merged = { ...base, ...afterA, ...branchB };
-  const { current, conflicts } = resolveDraft(merged);
-  assert.equal(current.device, 'a');
-  assert.deepEqual(
-    conflicts.map((c) => c.text),
-    ['other'],
-  );
-  const [x, y] = versionsOf(merged);
-  assert.equal(supersedes(x, y), false);
-  assert.equal(supersedes(y, x), false);
-  const seen = { ...merged, ...make(merged, 'b', 'final', 30) };
-  assert.equal(resolveDraft(seen).conflicts.length, 0);
-  const cleared = { ...seen, ...clearDraft(seen, 'b', 40) };
-  assert.equal(resolveDraft(cleared).current, null);
-  const next = editDraft(cleared, 'a', { text: 'again' }, 50);
-  assert.equal(resolveDraft({ ...cleared, ...next }).current.text, 'again');
-});
-
-test('draft input is bounded and typed', async () => {
-  const { isVersion, editDraft, MAX_TEXT } = await drafts;
-  const [version] = Object.values(editDraft({}, 'a', { text: 'x' }, 1));
-  assert.equal(isVersion(version), true);
-  assert.equal(
-    isVersion({ ...version, text: 'x'.repeat(MAX_TEXT + 1) }),
-    false,
-  );
-  assert.equal(isVersion({ ...version, mentions: [['a']] }), false);
-  assert.equal(isVersion({ ...version, files: [{ id: 5 }] }), false);
+test('a draft is one record of four bounded fields', async () => {
+  const { checkValue } = await registry;
+  const { planOps, viewOf } = await merge;
+  const input = { text: 'x', mentions: [['peer', 'Alex']], files: [] };
+  const [one] = planOps('drafts', { type: 'edit', key: 'general', input });
+  const isValid = (name) => checkValue('drafts', name, one.fields[name]);
+  assert.deepEqual(Object.keys(one.fields).filter(isValid).length, 5);
+  assert.equal(checkValue('drafts', 'text', 'x'.repeat(20001)), false);
+  assert.equal(checkValue('drafts', 'mentions', [['a']]), false);
+  assert.equal(checkValue('drafts', 'files', [{ id: 5 }]), false);
+  assert.equal(checkValue('drafts', 'd-a', { text: 'x' }), false);
+  const items = [{ id: one.target, value: one.fields }];
+  const view = viewOf('drafts', { drafts: items }).get('general');
+  assert.equal(view.current.text, 'x');
+  assert.deepEqual(view.conflicts, []);
+  const [gone] = planOps('drafts', { type: 'clear', key: 'general' });
+  assert.equal(gone.gone, true);
 });

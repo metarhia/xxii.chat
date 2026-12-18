@@ -1,4 +1,4 @@
-import type { PersonalBinding } from './personal-service.js';
+import type { PersonalBinding } from './personal-sync.js';
 import type { Item, PersonalOp } from './personal-merge.js';
 interface PersonalEvents {
   on(name: string, listener: (data: any) => void): () => void;
@@ -7,6 +7,8 @@ interface PersonalEvents {
 interface PersonalBackend {
   query(args: {
     entity: string;
+    target?: string;
+    targets?: string[];
     limit?: number;
     after?: string;
     expected?: PersonalBinding;
@@ -16,7 +18,9 @@ interface PersonalBackend {
       expected?: PersonalBinding;
     },
   ): Promise<unknown>;
-  state(): Promise<{ state: string } & Partial<PersonalBinding>>;
+  state(): Promise<
+    { state: string; stream?: string; seq?: number } & Partial<PersonalBinding>
+  >;
 }
 
 interface LocalBackend {
@@ -41,12 +45,21 @@ interface PersonalState {
   refresh(id: string): Promise<boolean>;
   subscribe(id: string, listener: (view: any, id: string) => void): () => void;
   listenerCount(): number;
+  /** Loads the next page of a paged collection; false when it was the last. */
+  more(id: string): Promise<boolean>;
+  hasMore(id: string): boolean;
+  /** The stored value; `undefined` while it is asked of the worker. */
+  lookup(id: string, key: string): any;
+  find(id: string, key: string): Promise<any>;
   act(
     id: string,
     action: any,
   ): Promise<{ mode: 'replica' | 'local'; ops: PersonalOp[] }>;
   actLocal(id: string, action: any): { mode: 'local'; ops: PersonalOp[] };
-  reset(id: string, kind: 'local' | 'synced'): Promise<{ ops: PersonalOp[] }>;
+  reset(
+    selection: string | string[],
+    kind: 'local' | 'synced',
+  ): Promise<{ ops: PersonalOp[] }>;
   dispose(): void;
 }
 

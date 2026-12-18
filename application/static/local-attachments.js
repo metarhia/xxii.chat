@@ -5,18 +5,14 @@ import {
   readRange,
   sendBytes,
   stopStream,
-  waitForBinary,
 } from './binary-io.js';
-import { MAX_FILE_SIZE, PROFILE_PHOTO } from './chat.js';
+import { MAX_FILE_SIZE } from './chat.js';
 import { isDeviceId, isHex64, isUserId } from './ids.js';
 import { findProductRecord, productData, productId } from './storage-schema.js';
-import { delay } from './metautil.js';
 
 const ENTITY = 'local-file';
 const HAVE_LIMIT = 64;
 const WRITE_LIMIT = 4;
-const PUBLICATION_WAIT_MS = 500;
-const BUSY_RETRIES = 3;
 
 const fileOf = (input) => {
   const { checksum, size, mime } = input ?? {};
@@ -49,31 +45,7 @@ const rangeOf = (size, options = {}) => {
 
 const missing = () => Object.assign(new Error('files/missing'), { code: 404 });
 
-const hostedReference = async (input, scope) => {
-  const file = fileOf(input);
-  if (!file || typeof scope !== 'string' || !scope.startsWith('hosted:')) {
-    return null;
-  }
-  const name =
-    input.entity === PROFILE_PHOTO ? `profile-photo:${scope}` : scope;
-  const namespace = await binaryNamespace(name);
-  return { namespace, hash: 'sha256', digest: file.checksum, size: file.size };
-};
-
-const retryDelay = (error, attempt) => {
-  const isPending = error?.code === 404 || error?.code === 'ENOTFOUND';
-  if (isPending && attempt === 0) return PUBLICATION_WAIT_MS;
-  const isBusy = error?.code === 429 && attempt < BUSY_RETRIES;
-  return isBusy ? PUBLICATION_WAIT_MS * 2 ** attempt : 0;
-};
-
-const createLocalAttachments = ({
-  storage,
-  proxy,
-  account,
-  fetchRemote,
-  report,
-}) => {
+const createLocalAttachments = ({ storage, proxy, account, report }) => {
   const binary = storage.binary;
   const readers = binaryReaders();
   let writes = 0;
@@ -223,34 +195,6 @@ const createLocalAttachments = ({
     }
   };
 
-  const receive = async (input, options, transfer) => {
-    const { id } = input ?? {};
-    const file = fileOf(input);
-    const lease = file ? await owner() : null;
-    if (!lease || typeof id !== 'string') return false;
-    if (await available(lease, file)) return true;
-    const signals = [options.signal, lease.signal].filter(Boolean);
-    const signal = AbortSignal.any(signals);
-    const destination = localReference(lease, file);
-    const published = (ref) => storeReference(lease, file, ref);
-    const download = () =>
-      transfer({ id, ...file }, { destination, signal, published });
-    if (transfer !== fetchRemote) return Boolean(await download());
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return Boolean(await download());
-      } catch (error) {
-        const wait = retryDelay(error, attempt);
-        if (wait === 0) throw error;
-        await waitForBinary(signal, delay(wait));
-        await lease.check();
-      }
-    }
-  };
-
-  const fetch = (input, options = {}) =>
-    fetchRemote ? receive(input, options, fetchRemote) : false;
-
   const useBytes = async (lease, file, range, use) => {
     const ref = await available(lease, file);
     if (!ref) throw missing();
@@ -353,8 +297,6 @@ const createLocalAttachments = ({
       }
     },
 
-    fetch,
-
     have: async (input) => {
       const { files } = input ?? {};
       if (!Array.isArray(files)) return [];
@@ -371,7 +313,7 @@ const createLocalAttachments = ({
     },
   });
 
-  return { has, reference, hostedReference, put, clear, stream, receive };
+  return { has, reference, put, clear, stream };
 };
 
-export { createLocalAttachments, hostedReference };
+export { createLocalAttachments };

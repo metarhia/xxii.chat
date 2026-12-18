@@ -7,14 +7,6 @@ export interface LogConfig {
   json?: boolean;
 }
 
-export interface ScaleConfig {
-  cloud: string;
-  server: string;
-  instance: 'standalone' | 'controller' | 'server';
-  token: string;
-  gc: number;
-}
-
 export type Protocol =
   'http/1.1' | 'h2' | 'stun.turn' | 'stun.nat-discovery' | (string & {});
 
@@ -24,7 +16,7 @@ export interface ServerGroup {
   host?: string;
   ports: Array<number | Array<number>>;
   transports?: Array<Transport>;
-  protocols: Array<HttpProtocol>;
+  protocols: Array<Protocol>;
   tls?: boolean;
   domains?: Array<string>;
   application?: boolean;
@@ -37,6 +29,9 @@ export interface ServerGroup {
   cors?: {
     origin?: string;
   };
+  // Addresses and subnets of HTTP proxies whose X-Forwarded-For gives
+  // the visitor's address, such as '127.0.0.1' or '10.0.0.0/8'
+  trustedProxies?: Array<string>;
 }
 
 export interface ServerConfig {
@@ -47,6 +42,7 @@ export interface NetworkConfig {
   nagle: boolean;
   timeouts: {
     bind: number;
+    // Default execution limit of API and service methods, 408 after it
     request: number;
   };
   queue: {
@@ -58,6 +54,8 @@ export interface NetworkConfig {
 
 export interface ServiceLimits {
   timeout?: number;
+  // Calls in flight per key named by application.setLimitKey, IPv4 address
+  // or IPv6 /64. The section's value also covers API files
   client?: number;
   queue?: NetworkConfig['queue'];
 }
@@ -80,6 +78,7 @@ export interface ProtectionConfig {
 }
 
 export interface LifecycleConfig {
+  // The first application's limit in milliseconds covers all applications
   start: number;
   stop: number;
   watch: number;
@@ -99,21 +98,14 @@ export interface WorkersConfig {
 }
 
 export interface CacheConfig {
-  size: string;
-  maxFileSize: string;
-  avoid?: Array<string>;
+  // Larger files of static are read from the disk for each request
+  maxFileSize?: string;
 }
 
 export interface SessionsConfig {
-  sid: string;
   characters: string;
   length: number;
   secret: string;
-  regenerate: number;
+  // Milliseconds since the last use, 0 keeps sessions until deleted
   expire: number;
-  persistent: boolean;
-  limits: {
-    ip: number;
-    user: number;
-  };
 }

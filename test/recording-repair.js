@@ -138,7 +138,7 @@ const startRecording = (extension, id) => `
   };
   window.fixture = fixture;
   return recorder.start({
-    id: '${id}', title: 'Unfinished', chat: 'general', chatName: '!general',
+    id: '${id}', title: 'Unfinished', chat: app.chat, chatName: app.chatName(),
     call: '', started: Date.now(), options: {}, people: [],
   });
 `;
@@ -269,6 +269,7 @@ for (const extension of ['webm', 'mp4']) {
       await observeWorker(browser);
       assert.deepEqual(await tab.reply(), { repaired: 0, failed: 0 });
       await browser.request('Page.bringToFront', {}, tab.session);
+      await harness.openChat(browser, tab.session, await harness.general());
       const id = `interrupted-${extension}`;
       const meta = await tab.run(startRecording(extension, id));
       assert.equal(meta.state, 'recording');

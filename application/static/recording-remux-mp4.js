@@ -113,15 +113,17 @@ const trackOf = (data, movieScale) => {
   };
 };
 
-const add = (track, at, size, duration, cts, key, fileSize) => {
+const add = (track, at, size, duration, cts, key, budget) => {
   check(
     size > 0 &&
       duration > 0 &&
       Number.isSafeInteger(at) &&
       at >= 0 &&
-      at + size <= fileSize,
+      at + size <= budget.size,
   );
   check(track.samples.length < 4000000);
+  budget.left -= size;
+  check(budget.left >= 0);
   track.samples.push({ at, size, duration, cts, key, dts: track.ticks });
   track.ticks += duration;
 };
@@ -134,7 +136,7 @@ const runValues = function* (data, signed = false) {
     for (let left = field(data, at); left > 0; left--) yield value;
   }
 };
-const flatSamples = (track, fileSize) => {
+const flatSamples = (track, budget) => {
   const get = (type) => child(track.tables, type);
   const sizes = get('stsz');
   const count = field(sizes, 8);
@@ -166,7 +168,7 @@ const flatSamples = (track, fileSize) => {
       if (isKey) key++;
       const cts = composition ? composition.next().value : 0;
       check(Number.isInteger(cts));
-      add(track, at, size, timing.next().value, cts, isKey, fileSize);
+      add(track, at, size, timing.next().value, cts, isKey, budget);
       at += size;
       index++;
     }
@@ -174,7 +176,7 @@ const flatSamples = (track, fileSize) => {
   check(index === count);
 };
 
-const fragmented = (bytes, offset, tracks, defaults, fileSize) => {
+const fragmented = (bytes, offset, tracks, defaults, budget) => {
   let implicit = offset;
   for (const traf of children(bytes).filter((b) => b.type === 'traf')) {
     const items = children(traf.data);
@@ -223,7 +225,7 @@ const fragmented = (bytes, offset, tracks, defaults, fileSize) => {
         if (opts & 1024) bits = next();
         let cts = opts & 2048 ? next() : 0;
         if (data[0] === 1) cts |= 0;
-        add(track, at, length, span, cts, !(bits & 65536), fileSize);
+        add(track, at, length, span, cts, !(bits & 65536), budget);
         at += length;
       }
     }
@@ -317,6 +319,7 @@ const trackBox = (track, movieDuration) => {
 };
 
 const mp4Tracks = async (file, read, signal) => {
+  const budget = { size: file.size, left: file.size };
   let movie, mvhd, tracks, defaults;
   for (let at = 0; at < file.size;) {
     signal.throwIfAborted();
@@ -333,7 +336,8 @@ const mp4Tracks = async (file, read, signal) => {
         tracks = movie
           .filter((b) => b.type === 'trak')
           .map((b) => trackOf(b.data, scale));
-        for (const track of tracks) flatSamples(track, file.size);
+        check(tracks.filter((t) => t.kind === 'vide').length === 1);
+        for (const track of tracks) flatSamples(track, budget);
         const mvex = child(movie, 'mvex');
         defaults = new Map(
           (mvex ? children(mvex) : [])
@@ -342,13 +346,12 @@ const mp4Tracks = async (file, read, signal) => {
         );
       } else {
         check(tracks);
-        fragmented(bytes, at, tracks, defaults, file.size);
+        fragmented(bytes, at, tracks, defaults, budget);
       }
     }
     at = item.end;
   }
-  check(tracks?.filter((t) => t.kind === 'vide').length === 1);
-  check(tracks.every((t) => t.samples.length));
+  check(tracks?.every((t) => t.samples.length));
   const video = tracks.find((t) => t.kind === 'vide');
   check(video.samples[0].key);
   return { tracks, mvhd };

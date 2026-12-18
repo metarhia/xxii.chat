@@ -28,6 +28,7 @@ a phone.
   shows the reason.
 - `↓` `↑` `Home` `End` move, a letter jumps, `Enter` and `Space` choose, `Esc` closes and returns the focus,
   `Tab` closes and goes on.
+- Returning focus during close does not trigger another dismissal.
 - One menu is open at a time. It turns to the side with room, and closes on a click outside, a scroll behind
   it, or a change of the window size.
 

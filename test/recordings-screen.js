@@ -6,13 +6,7 @@ const assert = require('node:assert/strict');
 const harness = require('./harness.js');
 const { fixture: capture } = require('./recording-edit-fixture.js');
 
-const {
-  ORIGIN,
-  MEDIA_FLAGS,
-  launch,
-  startCallServer,
-  READY_SW: READY,
-} = harness;
+const { MEDIA_FLAGS, launch, startCallServer } = harness;
 
 const ROW = '.recordings-list .recording-item';
 const CONTROL = '.call-controls';
@@ -36,7 +30,7 @@ const fixture = `
     canvas.toBlob(resolve, 'image/jpeg');
   });
   const variants = [
-    ['first', 'done', 'Team sync', '!general', 754000],
+    ['first', 'done', 'Team sync', app.chatName(), 754000],
     ['second', 'done', 'Interview with a long recording title', '@sam',
       3725000],
     ['third', 'interrupted', '', '!design', 61000],
@@ -74,41 +68,98 @@ const visible = (selector) => `
     element.offsetHeight > 0;
 `;
 
+test('the share dialog explains failures', { timeout: 60000 }, async (t) => {
+  await startCallServer(t);
+  const browser = await launch(t, MEDIA_FLAGS);
+  const { sessionId } = await harness.openAs(t, browser, 'alex');
+  const messages = await harness.run(
+    browser,
+    sessionId,
+    `
+    const { openShareLinks } = await import('/file-share-dialog.js');
+    const messages = [];
+    for (const code of ['files/limit', 'files/size', 'chats/rate',
+      'files/missing', 'sync/offline', 'internal/detail', 'file/quota',
+      'files/no-access', 'files/unavailable', 'admission/required']) {
+      const make = async () => {
+        throw Object.assign(new Error('internal/detail'), { code });
+      };
+      const dialog = openShareLinks('Lesson', { list: async () => [], make });
+      const status = dialog.querySelector('[role=status]');
+      await new Promise(requestAnimationFrame);
+      dialog.querySelector('.collection-toolbar button').click();
+      await new Promise(requestAnimationFrame);
+      messages.push(status.textContent);
+      dialog.close();
+    }
+    return messages;`,
+  );
+  assert.match(messages[0], /512.*withdraw/i);
+  assert.match(messages[1], /size|too large/i);
+  assert.match(messages[2], /busy|later/i);
+  assert.match(messages[3], /unavailable/i);
+  assert.match(messages[4], /connect/i);
+  assert.match(messages[5], /try again/i);
+  assert.match(messages[6], /storage.*full/i);
+  assert.match(messages[7], /account/i);
+  assert.match(messages[8], /unavailable/i);
+  assert.match(messages[9], /accepted/i);
+  for (const message of messages) assert.doesNotMatch(message, /\//);
+});
+
+test('refused and pending links do not block withdrawal', async (t) => {
+  await startCallServer(t);
+  const browser = await launch(t, MEDIA_FLAGS);
+  const { sessionId } = await harness.openAs(t, browser, 'alex');
+  const result = await harness.run(
+    browser,
+    sessionId,
+    `
+    const { openShareLinks } = await import('/file-share-dialog.js');
+    const old = { hash: 'old', url: '/watch.html#old', linked: true };
+    const pending = { hash: 'new', url: '/watch.html#new', linked: false };
+    const calls = [];
+    const dialog = openShareLinks('Lesson', {
+      list: async () => [{ hash: 'refused' }, old],
+      make: async () => pending,
+      show: async (hash) => {
+        if (hash === 'refused') throw new Error('files/limit');
+        return hash === old.hash ? old : pending;
+      },
+      withdraw: async (hash) => {
+        calls.push(hash);
+        return false;
+      },
+    });
+    await new Promise(requestAnimationFrame);
+    const status = dialog.querySelector('[role=status]');
+    const error = status.textContent;
+    dialog.querySelector('.collection-toolbar button').click();
+    await new Promise(requestAnimationFrame);
+    dialog.querySelector('.collection-row > button')?.click();
+    await new Promise(requestAnimationFrame);
+    const message = status.textContent;
+    dialog.close();
+    return { error, calls, message };`,
+  );
+  assert.match(result.error, /512/);
+  assert.deepEqual(result.calls, ['old']);
+  assert.match(result.message, /may still work/);
+});
+
 test('recordings screen', { timeout: 240000 }, async (t) => {
   await startCallServer(t);
   const browser = await launch(t, MEDIA_FLAGS);
 
-  const open = async (phone = false) => {
-    const created = await browser.request('Target.createTarget', {
-      url: 'about:blank',
-    });
-    const attach = { targetId: created.targetId, flatten: true };
-    const { sessionId } = await browser.request(
-      'Target.attachToTarget',
-      attach,
-    );
-    await browser.request('Runtime.enable', {}, sessionId);
-    await browser.request('Page.enable', {}, sessionId);
-    await browser.request('Page.bringToFront', {}, sessionId);
-    const size = phone
-      ? { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
-      : { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
-    await browser.request(
-      'Emulation.setDeviceMetricsOverride',
-      size,
-      sessionId,
-    );
-    const init = { source: 'globalThis.__xxiiTestNick = "alex";' };
-    await browser.request(
-      'Page.addScriptToEvaluateOnNewDocument',
-      init,
-      sessionId,
-    );
-    await browser.request('Page.navigate', { url: `${ORIGIN}/` }, sessionId);
-    await harness.waitHref(browser, sessionId, ORIGIN);
-    await harness.untilLoaded(browser, sessionId);
-    await harness.wait(browser, sessionId, READY, 30000);
-    return sessionId;
+  const context = await harness.newContext(t, browser);
+  const general = await harness.general();
+  const open = async (mobile = false) => {
+    const size = mobile
+      ? { width: 390, height: 844, mobile }
+      : { width: 1280, height: 800, mobile };
+    const session = await harness.openSized(browser, context, size, 'alex');
+    await harness.openChat(browser, session, general);
+    return session;
   };
 
   const run = (session, body) => harness.run(browser, session, body);
@@ -131,7 +182,6 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     document.getElementById('chat-view').offsetWidth > 0;`;
 
   const first = await open();
-  await run(first, `app.selectChat('general'); return true;`);
   const { entries, size } = await run(first, fixture);
   assert.ok(size > 1024 && size < 1024 ** 2);
   assert.deepEqual(entries, [
@@ -253,7 +303,7 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       );
       const byId = Object.fromEntries(cards.map((card) => [card.id, card]));
       assert.equal(byId.first.title, 'Team sync');
-      assert.equal(byId.first.meta, `!general · Nov 20 ${YEAR} · ${sizeLabel}`);
+      assert.equal(byId.first.meta, `!Chat · Nov 20 ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.first.duration, '12:34');
       assert.equal(byId.second.title, 'Interview with a long recording title');
       assert.equal(byId.second.meta, `@sam · Nov 19 ${YEAR} · ${sizeLabel}`);
@@ -553,7 +603,7 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     );
     await press(first, 'Escape');
     await wait(first, isClosed);
-    assert.equal(await run(first, 'return app.chat;'), 'general');
+    assert.equal(await run(first, 'return app.chat;'), general);
     assert.equal(
       await run(first, `return !!document.querySelector('${ROW}');`),
       false,
@@ -624,7 +674,7 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       `return app.recordingsView.isOpen && !app.settings.isOpen &&
       app.layers.join() === 'recordings' && app.pops === 0;`,
     );
-    await run(first, `app.selectChat('general'); return true;`);
+    await run(first, `app.selectChat(app.chat); return true;`);
     await wait(first, isClosed);
   });
 
@@ -649,7 +699,7 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
   });
 
   await t.test('in a call the entry collapses the call', async () => {
-    await run(first, `await app.startCall('general'); return true;`);
+    await run(first, `await app.startCall(app.chat); return true;`);
     await click(first, '#prejoin [data-action=join]');
     await wait(
       first,

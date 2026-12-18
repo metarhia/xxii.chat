@@ -7,23 +7,24 @@ import { recordingLockOf } from './recording-files.js';
 import {
   listRecordings,
   recordingApi,
+  recordingConnection,
   recordingFile,
 } from './recording-client.js';
 import { exportNameOf, downloadUrlOf, exportFile } from './recording-export.js';
 import { pickExportFile } from './recording-export.js';
 import { mediaNameOf } from './recording-export.js';
-import { trimmedOf } from './view.js';
+import { button, trimmedOf } from './view.js';
 import { createIcon } from './icons.js';
 import { Menu } from './overlays.js';
 import { RecordingWriter } from './recorder.js';
 import { RecordingEditor } from './recording-editor.js';
 import { importVideo, videoProperties } from './video-library.js';
-import { VideoShares } from './video-share.js';
+import { openShareLinks } from './file-share-dialog.js';
+import { b64u } from './canonical.js';
 import { MAX_POSTER, publishDetails } from './video-metadata.js';
 import { readJson, writeJson } from './view.js';
 import { captureLocalPreferences, preferences } from './preferences.js';
 import { estimate, usageText } from './storage-usage.js';
-import { remoteRecordingOf, remoteLabelOf } from './file-client.js';
 import './recordings-library.js';
 import { beginActivity } from './activity.js';
 import { askConfirm } from './confirm-dialog.js';
@@ -33,8 +34,6 @@ const CARD_ACTIONS = {
   edit: (list, card) => list.openEditor(card),
   share: (list, card) => list.shareVideo(card),
   publish: (list, card) => list.publishVideo(card),
-  seed: (list, card) => list.resumeVideo(card),
-  'stop-seed': (list, card) => list.stopVideo(card),
   properties: (list, card) => list.showProperties(card.entry),
   attach: (list, card) => list.attachToChat([card]),
   download: (list, card) => {
@@ -55,9 +54,6 @@ const REPAIR_CHANNEL = 'xxii-recording-repair';
 const PUBLICATIONS = 'xxii:published-recordings:';
 
 const publicationOf = (id) => readJson(preferences, PUBLICATIONS + id);
-
-const seedingOf = (shares, key, saved) =>
-  shares.isSeeding(key) || Boolean(saved?.url && shares.isPublished(saved.url));
 
 const sharePoster = async (id, signal) => {
   try {
@@ -145,6 +141,40 @@ const withRecording = (id, options, run) => {
   );
 };
 
+const filesApi = () => {
+  const api = recordingConnection()?.api.protectedfiles;
+  if (!api) throw new Error('File storage is unavailable');
+  return api;
+};
+
+const posterText = async (id, signal) => {
+  const image = await sharePoster(id, signal);
+  if (!image) return '';
+  return b64u(new Uint8Array(await image.arrayBuffer()));
+};
+
+const linkCountOf = async (entries) => {
+  const files = filesApi();
+  let count = 0;
+  for (const { id: recording } of entries) {
+    const found = await files.sharedLinks({ recording });
+    count += found.length;
+  }
+  return count;
+};
+
+const linkLineOf = (count) =>
+  count === 1
+    ? 'Its shared link will stop opening the video.'
+    : `${count} shared links will stop opening the video.`;
+
+const withdrawLinks = async (entries) => {
+  const files = filesApi();
+  for (const { id: recording } of entries) {
+    await files.unshareAll({ recording });
+  }
+};
+
 const removeRecordings = async (entries) => {
   const api = recordingApi();
   let removed = 0;
@@ -156,6 +186,22 @@ const removeRecordings = async (entries) => {
   return { removed, failed: entries.length - removed };
 };
 
+const remoteOf = (item) => ({
+  id: `remote-${item.key}`,
+  title: item.name,
+  chatName: 'Synced',
+  state: 'done',
+  started: item.at,
+  stopped: item.at,
+  duration: item.duration,
+  size: item.file.size,
+  mime: item.file.mime,
+  extension: '',
+  folder: '',
+  remote: { url: item.url, recording: item.key },
+  posterUrl: '',
+});
+
 const modelOf = (card) => {
   const { entry, labels } = card;
   const isInterrupted = entry.state === 'interrupted';
@@ -164,12 +210,11 @@ const modelOf = (card) => {
     title: labels.title,
     size: entry.size,
     meta: labels.meta,
-    source: entry.remote ? remoteLabelOf(entry.remote) : '',
+    source: entry.remote ? 'From another device' : '',
     duration: labels.duration,
     showDuration: Number.isFinite(entry.duration),
     badge: labels.badge,
     badgeTitle: isInterrupted ? UNEXPECTED_END : '',
-    seeding: Boolean(card.seeding),
     playLabel: `Play ${labels.name}`,
     posterUrl: entry.posterUrl,
     canPlay: Boolean(card.canPlay),
@@ -263,25 +308,27 @@ class Recordings {
     this.onList = onList;
     this.attach = hooks.attach;
     this.publish = hooks.publish;
-    this.remote = hooks.remote;
+    this.remote = hooks.remote ?? (() => []);
+    this.moreRemote = hooks.moreRemote ?? (async () => false);
+    this.hasMoreRemote = hooks.hasMoreRemote ?? (() => false);
     this.publishing = new Set();
     this.linked = null;
     this.view = root.querySelector('xxii-recordings-library');
     this.list = this.view.list;
+    this.more = button('Show more', () => this.showMore());
+    this.more.hidden = true;
+    this.list.after(this.more);
     this.storage = this.view.storage;
     this.status = this.view.status;
     this.repairStatus = this.view.repairStatus;
     this.player = this.view.player;
     this.selected = '';
-    this.playRequest = 0;
     this.revision = 0;
     this.isChanging = false;
     this.importing = 0;
     this.cards = new WeakMap();
     this.editor = null;
     this.editorLayers = overlay.layers;
-    this.shares = new VideoShares(overlay.layers);
-    this.shares.onChange = () => this.paintSeeds();
     this.menu = createCardMenu(overlay);
     const picker = root.querySelector('#recordings-files');
     const importer = root.querySelector('#recordings-import');
@@ -331,6 +378,15 @@ class Recordings {
     });
   }
 
+  showMore() {
+    this.more.disabled = true;
+    this.moreRemote()
+      .catch(() => this.setStatus('Could not load more recordings.'))
+      .finally(() => {
+        this.more.disabled = false;
+      });
+  }
+
   setStatus(text) {
     this.status.textContent = text;
     this.status.classList.toggle('hidden', text === '');
@@ -369,12 +425,11 @@ class Recordings {
         found.filter((entry) => !isExternalRecording(entry)),
       );
       if (revision !== this.revision) return;
-      const shown = await this.withRemote(entries);
-      if (revision !== this.revision) return;
-      if (this.selected && !shown.some((item) => item.id === this.selected)) {
-        this.stopPlayback();
-      }
+      const shown = this.withRemote(entries);
+      const isSelected = (item) => item.id === this.selected;
+      if (this.selected && !shown.some(isSelected)) this.stopPlayback();
       this.view.replaceItems(shown.map((entry) => this.createRow(entry)));
+      this.more.hidden = !this.hasMoreRemote();
       this.setStatus(shown.length > 0 ? '' : 'No recordings yet.');
       this.onList?.(entries.filter(isFinishedRecording).map(({ id }) => id));
       this.showLinked();
@@ -387,14 +442,11 @@ class Recordings {
     }
   }
 
-  async withRemote(entries) {
-    if (!this.remote) return entries;
-    try {
-      const items = await this.remote.list();
-      return sortRecordings([...entries, ...items.map(remoteRecordingOf)]);
-    } catch {
-      return entries;
-    }
+  withRemote(entries) {
+    const local = new Set(entries.map(({ id }) => id));
+    const remote = this.remote().filter(({ key }) => !local.has(key));
+    if (remote.length === 0) return entries;
+    return sortRecordings([...entries, ...remote.map(remoteOf)]);
   }
 
   async refreshStorage(capacity, revision) {
@@ -426,7 +478,6 @@ class Recordings {
   close() {
     this.closeEditor();
     this.closeProperties();
-    this.shares.closeDialog();
     this.revision++;
     this.linked = null;
     this.menu.close();
@@ -459,7 +510,6 @@ class Recordings {
   }
 
   stopPlayback() {
-    this.playRequest++;
     if (!this.selected) return;
     this.selected = '';
     this.view.useDownload('');
@@ -477,17 +527,10 @@ class Recordings {
     }
     this.setStatus('');
     this.stopPlayback();
-    const request = this.playRequest;
     this.selected = entry.id;
-    const isCurrent = () => request === this.playRequest;
-    let url = recordingUrlOf(entry.id, programFileOf(entry.extension));
-    if (entry.remote) {
-      const { fileId } = entry.remote;
-      const found = await this.remoteUrl(fileId);
-      if (!isCurrent()) return;
-      if (!found) return void this.stopPlayback();
-      url = found;
-    }
+    const url =
+      entry.remote?.url ??
+      recordingUrlOf(entry.id, programFileOf(entry.extension));
     this.player.setAttribute('aria-label', labelsOf(entry).name);
     if (Number.isFinite(entry.duration) && entry.duration > 0) {
       this.player.dataset.duration = String(Math.round(entry.duration));
@@ -500,16 +543,6 @@ class Recordings {
     this.player.classList.remove('hidden');
     this.player.focus();
     this.player.play().catch(() => {});
-  }
-
-  async remoteUrl(fileId) {
-    try {
-      const reply = await this.remote.url(fileId);
-      return reply.url;
-    } catch {
-      this.setStatus('This recording is not available from your devices yet.');
-      return null;
-    }
   }
 
   cardById(id) {
@@ -543,7 +576,6 @@ class Recordings {
   createRemoteRow(entry) {
     const labels = labelsOf(entry);
     const card = { entry, labels, exports: {}, canPlay: true };
-    this.markSeeding(card);
     const row = this.view.createItem(modelOf(card));
     card.row = row;
     card.more = row.querySelector('.recording-more');
@@ -571,7 +603,6 @@ class Recordings {
     if (card.canPlay) {
       card.exports = this.fileExports(card);
     }
-    this.markSeeding(card);
     const row = this.view.createItem(modelOf(card));
     card.row = row;
     card.more = row.querySelector('.recording-more');
@@ -683,19 +714,21 @@ class Recordings {
     });
   }
 
-  videoSource({ entry, labels }) {
-    const { id: key, duration } = entry;
-    const mime = typeOf(entry.mime) || TYPES[entry.extension];
-    const source = (signal) => this.editSource({ entry }, signal, true);
-    const poster = (signal) => sharePoster(key, signal);
-    return { key, name: labels.name, mime, source, poster, duration };
-  }
-
-  shareVideo(card) {
-    const video = this.videoSource(card);
-    const saved = publicationOf(video.key);
-    const details = saved?.details ?? card.entry.videoDetails;
-    this.shares.open({ ...video, details });
+  shareVideo({ entry, labels }) {
+    const recording = entry.remote?.recording ?? entry.id;
+    const { active } = captureLocalPreferences();
+    try {
+      const files = filesApi();
+      openShareLinks(labels.name, {
+        active,
+        list: () => files.sharedLinks({ recording }),
+        make: () => files.share({ recording }),
+        show: (hash) => files.sharedLink({ hash }),
+        withdraw: (hash) => files.unshare({ hash }),
+      });
+    } catch (error) {
+      this.setStatus(error.message);
+    }
   }
 
   async publishEdited(id) {
@@ -703,72 +736,39 @@ class Recordings {
     if (entry) this.publishVideo({ entry, labels: labelsOf(entry) });
   }
 
-  async publishVideo(card) {
+  publishVideo({ entry, labels }) {
     const { storage, active } = captureLocalPreferences();
-    const video = this.videoSource(card);
-    if (this.publishing.has(video.key)) return;
+    const key = entry.id;
+    if (this.publishing.has(key)) return;
     const scope = this.publish.destinations();
     if (!scope) return;
-    const saved = publicationOf(video.key);
-    const media = saved?.details ?? card.entry.videoDetails ?? {};
-    publishDetails(
-      {
-        ...scope,
-        name: saved?.name ?? video.name,
-        media: { ...media, duration: video.duration ?? 0 },
-      },
-      async ({ target, name, details }) => {
-        if (!active() || this.publishing.has(video.key)) return;
-        this.publishing.add(video.key);
-        this.setStatus('Preparing video for peer-to-peer sharing…');
-        try {
-          const shared = await this.shares.publish({ ...video, name, details });
-          if (!active()) throw new Error('The publishing account changed.');
-          const saved = writeJson(storage, PUBLICATIONS + video.key, {
-            name,
-            ...shared,
-          });
-          if (!saved) throw new Error('Could not save publication details.');
-          await this.publish.send(target, shared.url, name, shared.details);
-          this.setStatus('Video published. This tab is seeding it.');
-        } catch (error) {
-          this.setStatus(error.message);
-        } finally {
-          this.publishing.delete(video.key);
-        }
-      },
-    );
-  }
-
-  async resumeVideo(card) {
-    const video = this.videoSource(card);
-    const saved = publicationOf(video.key);
-    if (!saved || this.publishing.has(video.key)) return;
-    this.publishing.add(video.key);
-    this.setStatus('Preparing video for peer-to-peer sharing…');
-    try {
-      await this.shares.publish({ ...video, ...saved });
-      this.setStatus('This tab is seeding the published video.');
-    } catch (error) {
-      this.setStatus(error.message);
-    } finally {
-      this.publishing.delete(video.key);
-    }
-  }
-
-  stopVideo(card) {
-    const { key } = this.videoSource(card);
     const saved = publicationOf(key);
-    let stopped = false;
-    if (this.shares.isSeeding(key)) {
-      this.shares.stop(key);
-      stopped = true;
-    }
-    if (saved && this.shares.isPublished(saved.url)) {
-      this.shares.stopPublished(saved.url);
-      stopped = true;
-    }
-    if (stopped) this.setStatus('Stopped seeding from this tab.');
+    const media = saved?.details ?? entry.videoDetails ?? {};
+    const duration = entry.duration ?? 0;
+    const name = saved?.name ?? labels.name;
+    const shown = { ...scope, name, media: { ...media, duration } };
+    publishDetails(shown, async ({ target, name, details }) => {
+      if (!active() || this.publishing.has(key)) return;
+      this.publishing.add(key);
+      try {
+        const { signal } = new AbortController();
+        const source = await this.editSource({ entry }, signal, true);
+        const mime = typeOf(entry.mime) || TYPES[entry.extension];
+        const poster = await posterText(key, signal);
+        if (!active()) throw new Error('The publishing account changed.');
+        writeJson(storage, PUBLICATIONS + key, { name, details });
+        await this.publish.send(target, {
+          ...source,
+          name: mediaNameOf(name, entry.extension),
+          type: mime,
+          details: { ...details, name, mime, poster },
+        });
+      } catch (error) {
+        this.setStatus(error.message);
+      } finally {
+        this.publishing.delete(key);
+      }
+    });
   }
 
   async showProperties(entry) {
@@ -901,22 +901,19 @@ class Recordings {
 
   menuItems(card) {
     const { exports, entry } = card;
-    if (entry.remote) return [{ action: 'play', label: 'Play' }];
+    const share = { action: 'share', label: 'Share video' };
+    if (entry.remote) {
+      const play = { action: 'play', label: 'Play' };
+      return entry.mime.startsWith('video/') ? [play, share] : [play];
+    }
     const isSaving = card.row.dataset.saving !== undefined;
     const items = [{ action: 'play', label: 'Play', disabled: !card.canPlay }];
     if (card.canEdit) {
       items.push({ action: 'edit', label: 'Edit' });
-      items.push({ action: 'share', label: 'Share video' });
+      items.push(share);
       if (this.publish) {
         items.push({ action: 'publish', label: 'Publish to chat or feed…' });
       }
-    }
-    const { key } = this.videoSource(card);
-    const saved = publicationOf(key);
-    if (seedingOf(this.shares, key, saved)) {
-      items.push({ action: 'stop-seed', label: 'Stop seeding' });
-    } else if (saved && card.canEdit) {
-      items.push({ action: 'seed', label: 'Resume seeding published video' });
     }
     if (card.canPlay) {
       items.push({ action: 'properties', label: 'Properties' });
@@ -1012,7 +1009,6 @@ class Recordings {
     entry.title = title;
     card.labels = labelsOf(entry);
     card.exports = this.fileExports(card);
-    this.markSeeding(card);
     this.view.paint(row, modelOf(card));
     if (this.selected === entry.id) {
       this.player.setAttribute('aria-label', card.labels.name);
@@ -1059,12 +1055,14 @@ class Recordings {
       : `“${labelsOf(entries[0]).name}”`;
     this.isChanging = true;
     try {
+      const links = await linkCountOf(entries).catch(() => 0);
       const allowed = await askConfirm({
         title: `Delete ${subject} from browser storage?`,
-        lines: [],
+        lines: links > 0 ? [linkLineOf(links)] : [],
         action: 'delete',
       });
       if (!allowed) return;
+      if (links > 0) await withdrawLinks(entries);
       if (entries.some(({ id }) => id === this.selected)) this.stopPlayback();
       const { removed, failed } = await removeRecordings(entries);
       if (!this.root.isOpen) return;
@@ -1083,23 +1081,7 @@ class Recordings {
       this.isChanging = false;
     }
   }
-
-  markSeeding(card) {
-    const { entry } = card;
-    card.seeding = entry.remote
-      ? false
-      : seedingOf(this.shares, entry.id, publicationOf(entry.id));
-  }
-
-  paintSeeds() {
-    for (const row of this.list.children) {
-      const card = this.cards.get(row);
-      if (!card) continue;
-      this.markSeeding(card);
-      this.view.paint(row, modelOf(card));
-    }
-  }
 }
 
-export { Recordings, sortRecordings, labelsOf, storageText, seedingOf };
+export { Recordings, sortRecordings, labelsOf, storageText, linkLineOf };
 export { measureRecordings };

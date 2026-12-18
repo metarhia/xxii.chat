@@ -1,5 +1,4 @@
 import { fail } from './canonical.js';
-import { resolveDraft } from './drafts-merge.js';
 import { isUserId } from './ids.js';
 import { targetOf } from './personal-merge.js';
 import { checkValue } from './personal-registry.js';
@@ -20,6 +19,14 @@ const PAGE = 32;
 const encoder = new TextEncoder();
 
 const rank = (entity) => ENTITIES.indexOf(entity);
+
+const isEmpty = (list) => list === undefined || list.length === 0;
+
+const isPlainDraft = ({ text, mentions, files }) =>
+  typeof text === 'string' &&
+  text.length > 0 &&
+  isEmpty(mentions) &&
+  isEmpty(files);
 
 const followOf = (key) => {
   const [channel, id, extra] = key.split('/');
@@ -54,7 +61,12 @@ const validItem = (item, source) => {
     );
   }
   if (entity === DRAFTS) {
-    return size === 2 && HOSTED.test(key) && typeof fields.seed === 'string';
+    return (
+      size === 5 &&
+      HOSTED.test(key) &&
+      isPlainDraft(fields) &&
+      fields.seen === 0
+    );
   }
   if (entity === SAVED) {
     return (
@@ -107,30 +119,11 @@ const publicScope = async (storage, id) => {
   return { scope, entity };
 };
 
-const publicFollow = async (storage, key) => {
-  const { channel, id } = followOf(key);
-  const container = await publicScope(storage, channel);
-  if (container === null) return false;
-  const entity = container.entity === 'chat' ? 'message' : 'post';
-  const target = await findProductRecord(storage, id, {
-    entity,
-    scope: container.scope,
-  });
-  if (!target || target.scope !== container.scope || target.deleted) {
-    return false;
-  }
-  return container.entity === 'chat'
-    ? target.entity === 'message' && target.data?.chat === channel
-    : target.entity === 'post' && target.data?.feed === channel;
-};
-
 const publicItem = async (storage, { entity, key }) => {
-  if (entity === DRAFTS) {
-    const scope = await publicScope(storage, key);
-    return scope !== null;
-  }
-  if (entity === FOLLOWED) return publicFollow(storage, key);
-  return true;
+  if (entity !== DRAFTS && entity !== FOLLOWED) return true;
+  const channel = entity === DRAFTS ? key : followOf(key).channel;
+  const scope = await publicScope(storage, channel);
+  return scope !== null;
 };
 
 const addressItems = (addresses, source) => {
@@ -149,23 +142,13 @@ const addressItems = (addresses, source) => {
   }));
 };
 
-const itemOf = (entity, value, source) => {
+const itemOf = (entity, value) => {
   const { key, on, at, text } = value ?? {};
   if (typeof key !== 'string') return null;
   if (entity === DRAFTS) {
-    const { current, conflicts } = resolveDraft(value);
-    if (
-      current?.device !== source.deviceId ||
-      !Object.hasOwn(value, `d-${source.deviceId}`) ||
-      conflicts.length > 0 ||
-      current.files.length > 0 ||
-      current.reply ||
-      current.mentions.length > 0
-    ) {
-      return null;
-    }
-    const seed = current.text;
-    return { entity, key, fields: { key, seed } };
+    if (!isPlainDraft(value)) return null;
+    const fields = { key, text, mentions: [], files: [], seen: 0 };
+    return { entity, key, fields };
   }
   if (on !== true) return null;
   const fields = { key, on, at };
@@ -195,7 +178,7 @@ const inspectItems = async ({ storage, namespace, source, addresses }) => {
     do {
       const page = await protectedPage(storage, namespace, entity, after, PAGE);
       for (const { id, value } of page.items) {
-        const item = itemOf(entity, value, source);
+        const item = itemOf(entity, value);
         if (
           !item ||
           id !== targetOf(entity, item.key) ||

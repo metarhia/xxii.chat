@@ -5,11 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const harness = require('./harness.js');
-const {
-  openTab,
-  fixture,
-  loadRecording,
-} = require('./recording-edit-fixture.js');
+const { fixture, loadRecording } = require('./recording-edit-fixture.js');
+const { chatScript } = require('./fixtures/chat-tab.js');
 
 const waveform = fs
   .readFileSync(path.join(__dirname, 'fixtures/waveform.mp4'))
@@ -91,11 +88,13 @@ test(
   async (t) => {
     await harness.startCallServer(t);
     const browser = await harness.launch(t, harness.MEDIA_FLAGS);
-    const tab = await openTab(browser);
+    const { sessionId } = await harness.openAs(t, browser, 'Editor');
+    const tab = {
+      sessionId,
+      run: (body) => harness.run(browser, sessionId, body),
+      wait: (body) => harness.wait(browser, sessionId, body),
+    };
     await tab.run(`
-    const input = document.querySelector('#username-input');
-      input.value = 'Editor';
-      input.dispatchEvent(new Event('change', { bubbles: true }));
     const { formatOf } = await import('/recorder.js');
     const format = formatOf((type) => MediaRecorder.isTypeSupported(type));
     window.fixtureExtension = format.extension;
@@ -564,6 +563,7 @@ test(
       app.addFiles([new File(['Attached notes'], 'notes.txt')]);
       await app.sendMessage();
     `);
+    await tab.wait(chatScript(`return chatConfirmed('');`));
     await tab.wait(controlsFor('.attachments xxii-video-attachment'));
     const toolbar = await tab.run(`
       const note = document.querySelector('.attachments xxii-video-attachment');

@@ -22,14 +22,6 @@ interface DerivedKeyPair extends KeyPair {
   seed: Uint8Array;
 }
 
-declare const KEM_ID: number;
-declare const KDF_ID: number;
-declare const AEAD_ID: number;
-
-declare function setupBaseS(
-  recipientPublic: Uint8Array,
-  info: Uint8Array,
-): Promise<{ enc: Uint8Array; context: HpkeContext }>;
 declare function setupBaseR(
   enc: Uint8Array,
   recipient: KeyPair,
@@ -78,10 +70,6 @@ export {
   HpkeIds,
   HpkeSetup,
   DerivedKeyPair,
-  KEM_ID,
-  KDF_ID,
-  AEAD_ID,
-  setupBaseS,
   setupBaseR,
   seal,
   open,

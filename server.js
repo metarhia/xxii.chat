@@ -1,5 +1,7 @@
 'use strict';
 
+process.env.UV_THREADPOOL_SIZE ??= '64';
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { describeRelease } = require('./release-assets.js');

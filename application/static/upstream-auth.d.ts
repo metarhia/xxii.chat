@@ -1,7 +1,6 @@
 interface NodeDescriptor {
   fingerprint: string;
   replica: string;
-  parent: string | null;
 }
 
 interface UpstreamState {
@@ -10,7 +9,6 @@ interface UpstreamState {
   code: string;
   node?: NodeDescriptor;
   sessionId?: string;
-  head?: string;
   userId?: string;
   deviceId?: string;
 }
@@ -23,7 +21,6 @@ interface UpstreamMetacom {
       challenge(args: object): Promise<{ challenge: string }>;
       authenticate(args: { response: string }): Promise<{
         sessionId: string;
-        head: string;
         userId: string;
         deviceId: string;
       }>;
@@ -42,15 +39,13 @@ interface UpstreamAuth {
   state(): UpstreamState;
 }
 
-declare const DEADLINE_MS: number;
-
 declare function createUpstreamAuth(options: {
   identity: {
     respond(options: {
       challenge: string;
       expect: { role: 'server'; audience: string };
       channel: Uint8Array;
-      withProof: boolean;
+      withEvents: boolean;
       judged: string | null;
     }): Promise<{ text: string }>;
   };
@@ -63,12 +58,7 @@ declare function createUpstreamAuth(options: {
     principal: { userId: string; deviceId: string; sessionId: string },
     signal: AbortSignal,
   ): Promise<NodeDescriptor>;
+  onClosed?(client: UpstreamMetacom, reason: string): void;
 }): UpstreamAuth;
 
-export {
-  UpstreamState,
-  UpstreamMetacom,
-  UpstreamAuth,
-  DEADLINE_MS,
-  createUpstreamAuth,
-};
+export { UpstreamState, UpstreamMetacom, UpstreamAuth, createUpstreamAuth };

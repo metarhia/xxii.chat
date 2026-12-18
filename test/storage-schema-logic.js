@@ -8,13 +8,30 @@ const loadSchema = () => import('../application/static/storage-schema.js');
 
 const scopeOf = (n) => `hosted:chat:room-${n}`;
 
-const seedMessages = async (storage, count) => {
+test('every personal collection has a local mutable view', async () => {
+  const { CATEGORIES, isPaged } =
+    await import('../application/static/personal-registry.js');
+  const { productSchema } = await loadSchema();
+  for (const { id, entity } of CATEGORIES) {
+    const view = productSchema.entities[entity];
+    assert.equal(entity, id);
+    assert.ok(view, id);
+    assert.equal(view.strategy, 'mutable', id);
+    assert.equal(view.sync, 'local', id);
+    assert.equal(view.encrypt, '', id);
+    if (!isPaged(id)) continue;
+    assert.equal(view.fields.newest, 'string', id);
+    assert.ok(view.indexes.includes('newest'), id);
+  }
+});
+
+const seedChats = async (storage, count) => {
   const { productData, productId } = await loadSchema();
   for (let n = 0; n < count; n++) {
     const scope = scopeOf(n);
-    const id = productId('message', scope, 'm1');
-    const data = productData('message', 'm1', { chat: `room-${n}` });
-    await storage.set(id, data, { entity: 'message', scope });
+    const id = productId('chat', scope, 'm1');
+    const data = productData('chat', 'm1', { name: `room-${n}` });
+    await storage.set(id, data, { entity: 'chat', scope });
   }
 };
 
@@ -22,10 +39,10 @@ test('a lookup over a full page finds the only permitted record', async (t) => {
   const { findProductRecord } = await loadSchema();
   const storage = await productStorage();
   t.after(() => storage.close());
-  await seedMessages(storage, 64);
+  await seedChats(storage, 64);
   const wanted = scopeOf(17);
   const record = await findProductRecord(storage, 'm1', {
-    entity: 'message',
+    entity: 'chat',
     permit: ({ scope }) => scope === wanted,
   });
   assert.equal(record?.scope, wanted);
@@ -36,16 +53,16 @@ test('a lookup with more matches than its window is ambiguous', async (t) => {
   const { findProductRecord } = await loadSchema();
   const storage = await productStorage();
   t.after(() => storage.close());
-  await seedMessages(storage, 65);
+  await seedChats(storage, 65);
   await assert.rejects(
     findProductRecord(storage, 'm1', {
-      entity: 'message',
+      entity: 'chat',
       permit: ({ scope }) => scope === scopeOf(3),
     }),
     /Ambiguous or incomplete/,
   );
   await assert.rejects(
-    findProductRecord(storage, 'm1', { entity: 'message' }),
+    findProductRecord(storage, 'm1', { entity: 'chat' }),
     /Ambiguous or incomplete/,
   );
 });
@@ -82,40 +99,6 @@ test('a product record is bound to its own entity and scope', async () => {
   for (const record of forged) assert.equal(productRecord(record), null);
 });
 
-test('hosted sync refuses ids of another entity or scope', async () => {
-  const { validateHostedSyncRecord } =
-    await import('../application/static/hosted-records.js');
-  const { productId } = await loadSchema();
-  const scope = 'hosted:chat:general';
-  const entity = 'message';
-  const data = {
-    externalId: 'm1',
-    author: 'a'.repeat(64),
-    chat: 'general',
-    content: 'hi',
-    timestamp: 1,
-  };
-  const id = productId(entity, scope, 'm1');
-  const meta = { id, entity, scope, strategy: 'mutable', deleted: false };
-  const valid = (forged, fields = data) =>
-    validateHostedSyncRecord({ ...meta, ...forged }, fields, null);
-  assert.equal(await valid({}), true);
-  const ids = [
-    productId(entity, 'hosted:chat:other', 'm1'),
-    productId('post', scope, 'm1'),
-    productId('file', scope, 'm1'),
-    JSON.stringify([entity, scope, 'm1'], null, 1),
-    `["${entity}"]`,
-    '[m1',
-    'm1',
-    crypto.randomUUID(),
-  ];
-  for (const forged of ids) assert.equal(await valid({ id: forged }), false);
-  const other = { ...data, externalId: 'm2' };
-  assert.equal(await valid({}, other), false);
-  assert.equal(await valid({ id: productId(entity, scope, 'm2') }), false);
-});
-
 test('the longest product ids fit the record id limit', async () => {
   const { productId, productSchema } = await loadSchema();
   const names = Object.keys(productSchema.entities);
@@ -128,21 +111,18 @@ test('the longest product ids fit the record id limit', async () => {
   assert.equal(Buffer.byteLength(worst), 876);
   const shared = productId('contactRequest', hosted, target);
   assert.equal(Buffer.byteLength(shared), 868);
-  assert.throws(
-    () => productId('message', 'x'.repeat(256), target),
-    RangeError,
-  );
+  assert.throws(() => productId('chat', 'x'.repeat(256), target), RangeError);
 });
 
 test('a lookup permits a record only when permit returns true', async (t) => {
   const { findProductRecord } = await loadSchema();
   const storage = await productStorage();
   t.after(() => storage.close());
-  await seedMessages(storage, 1);
+  await seedChats(storage, 1);
   const scope = scopeOf(0);
   for (const answer of ['no', {}, 1, [], 'true']) {
     const permit = () => answer;
-    const options = { entity: 'message', permit };
+    const options = { entity: 'chat', permit };
     assert.equal(await findProductRecord(storage, 'm1', options), null);
     const scoped = { ...options, scope };
     assert.equal(await findProductRecord(storage, 'm1', scoped), null);
@@ -152,34 +132,10 @@ test('a lookup permits a record only when permit returns true', async (t) => {
   assert.equal(found?.scope, scope);
 });
 
-test('hosted sync refuses a write over a mismatched stored one', async () => {
-  const { validateHostedSyncRecord } =
-    await import('../application/static/hosted-records.js');
-  const { productId } = await loadSchema();
-  const scope = 'hosted:chat:general';
-  const entity = 'message';
-  const data = {
-    externalId: 'm1',
-    author: 'a'.repeat(64),
-    chat: 'general',
-    content: 'hi',
-    timestamp: 1,
-  };
-  const id = productId(entity, scope, 'm1');
-  const meta = { id, entity, scope, strategy: 'mutable', deleted: false };
-  assert.equal(await validateHostedSyncRecord(meta, data, data), true);
-  for (const previous of [
-    { ...data, externalId: 'm2' },
-    { ...data, externalId: undefined },
-  ]) {
-    assert.equal(await validateHostedSyncRecord(meta, data, previous), false);
-  }
-});
-
 test('the kept external id entities are read through a function', async () => {
   const schema = await loadSchema();
   assert.equal(Object.hasOwn(schema, 'KEEPS_EXTERNAL_ID'), false);
-  assert.equal(schema.keepsExternalId('message'), true);
+  assert.equal(schema.keepsExternalId('chat'), true);
   assert.equal(schema.keepsExternalId('local-preference'), true);
   assert.equal(schema.keepsExternalId('drafts'), false);
 });
@@ -210,20 +166,19 @@ test('synchronized collections use the snapshot policy', async (t) => {
     policies.add(`${entity.strategy}:${entity.sync}`);
   }
   assert.deepEqual([...policies].sort(), [
-    'immutable:local',
-    'immutable:snapshot',
+    'log:local',
     'mutable:local',
     'mutable:snapshot',
     'versioned:local',
   ]);
-  assert.equal(productSchema.entities.message.sync, 'snapshot');
+  assert.equal(productSchema.entities.chat.sync, 'snapshot');
   const storage = await productStorage();
   t.after(() => storage.close());
   const { productData, productId } = await loadSchema();
   const scope = scopeOf(1);
-  const id = productId('message', scope, 'm1');
-  await storage.set(id, productData('message', 'm1', { chat: 'room-1' }), {
-    entity: 'message',
+  const id = productId('chat', scope, 'room-1');
+  await storage.set(id, productData('chat', 'room-1', { name: 'room-1' }), {
+    entity: 'chat',
     scope,
   });
   const meta = await storage.metadata(id);

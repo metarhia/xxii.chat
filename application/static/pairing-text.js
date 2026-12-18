@@ -1,6 +1,3 @@
-import { permsText, presetLabel } from './devices-view.js';
-import { presetOf } from './permissions.js';
-
 const ERRORS = new Map([
   ['pairing/sas', 'The codes did not match. Pairing was cancelled.'],
   ['pairing/expired', 'The invitation expired.'],
@@ -12,6 +9,22 @@ const ERRORS = new Map([
   ['pairing/limit', 'Too many pairing attempts. Try again later.'],
   ['pairing/busy', 'Another pairing is already in progress.'],
   ['pairing/stale-head', 'The group of devices changed. Start again.'],
+  [
+    'entry/prior',
+    'Another device of your account changed the devices first; ' +
+      'this device was not added. Try again with a new invitation.',
+  ],
+  ['account/known-device', 'A removed device can not come back.'],
+  ['pairing/writer', 'This device can not add devices yet. Try again soon.'],
+  ['pairing/reader', 'This device can not read the account yet. Try again.'],
+  [
+    'pairing/kind',
+    'Choose whether it reads everything or only keeps encrypted copies.',
+  ],
+  [
+    'pairing/descriptor',
+    'The other device sent other keys than it showed. Start again.',
+  ],
   ['pairing/not-admin', 'Only the managing device can add devices.'],
   ['pairing/same-user', 'This device already belongs to that user.'],
   ['invite/other', 'The invitation was made on another address.'],
@@ -43,10 +56,7 @@ const ERRORS = new Map([
     'The approved personal data snapshot is unavailable. Start pairing again.',
   ],
   ['pairing/merge-size', 'There is too much data to review in one merge.'],
-  [
-    'pairing/merge-permission',
-    'Merging requires read and write permission for personal data.',
-  ],
+  ['pairing/merge-permission', 'Only a full device can merge personal data.'],
 ]);
 
 const GROUP_TEXT =
@@ -122,12 +132,16 @@ const policyLines = (policy, counts) => {
   ];
 };
 
+const KIND_LINES = {
+  full: 'This device joins as a full device: it reads and writes everything.',
+  storage:
+    'This device joins as a storage device: it keeps encrypted copies ' +
+    'and can not read them.',
+};
+
 const termsLine = (terms) => {
-  if (!terms) return 'Permissions: set by the device that invites you.';
-  const role = presetLabel(presetOf(terms.perms));
-  const history =
-    terms.history === 'none' ? 'no earlier history' : 'full history';
-  return `Permissions: ${role} (${permsText(terms.perms)}); ${history}.`;
+  if (!terms) return 'The device that invites you chooses what it may read.';
+  return KIND_LINES[terms.kind] ?? KIND_LINES.full;
 };
 
 const impactLines = (view) => [
@@ -136,4 +150,4 @@ const impactLines = (view) => [
   ...policyLines(view.policy, view.merge),
 ];
 
-export { impactLines, policyLines, termsLine, mergeSummary, STAGING_TEXT };
+export { impactLines };

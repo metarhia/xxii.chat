@@ -183,6 +183,7 @@ class PeerRelay {
   #served = null;
   #routes = new Map();
   #requests = new Map();
+  #failed = new Set();
   #soundBlocked = false;
 
   constructor(session, links) {
@@ -252,6 +253,7 @@ class PeerRelay {
   }
 
   failed(endpoint, count) {
+    this.#failed.add(endpoint);
     if (!needsRelay(this.#local, endpoint, count)) return;
     if (this.#routes.has(endpoint)) return;
     const pending = this.#requests.get(endpoint);
@@ -265,6 +267,7 @@ class PeerRelay {
   }
 
   connected(endpoint) {
+    this.#failed.delete(endpoint);
     const route = this.#routes.get(endpoint);
     const request = this.#requests.get(endpoint);
     if (route) this.#endRoute(route);
@@ -311,6 +314,7 @@ class PeerRelay {
     if (this.#served) this.#release(this.#served);
     for (const route of this.#routes.values()) this.#endRoute(route);
     for (const request of this.#requests.values()) this.#cancel(request);
+    this.#failed.clear();
     this.#people = [];
     this.#soundBlocked = false;
   }
@@ -358,7 +362,8 @@ class PeerRelay {
 
   #assign(relay, message, pending) {
     const { from, to, peer } = message;
-    const expected = this.#local === to || pending?.relay === relay;
+    const hasFailed = this.#local === to && this.#failed.has(peer);
+    const expected = hasFailed || pending?.relay === relay;
     const existing = this.#routes.get(peer);
     if (existing?.relay === relay) return;
     if (!expected || existing || !this.#joined(message) || this.#linked(peer)) {

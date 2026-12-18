@@ -3,28 +3,20 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const harness = require('./harness.js');
-
-const { ORIGIN, launch } = harness;
+const { CHAT_READY } = require('./fixtures/chat-tab.js');
 
 const STALE = { reason: 'absence', since: 1, unsent: false };
 const AWAY = 'This device was away longer than 30 days';
 const RECONCILING = 'Local changes are being reconciled';
 
 test('a stale device is told so outside Settings', async (t) => {
-  await harness.startCallServer(t, { XXII_HOSTED: 'hosted:chat:general' });
-  const browser = await launch(t);
-  const created = await browser.request('Target.createTarget', {
-    url: `${ORIGIN}/`,
-  });
-  const attach = { targetId: created.targetId, flatten: true };
-  const target = await browser.request('Target.attachToTarget', attach);
-  const { sessionId: session } = target;
-  await browser.request('Runtime.enable', {}, session);
-  await browser.request('Page.enable', {}, session);
-  await harness.untilLoaded(browser, session);
+  await harness.startCallServer(t);
+  const browser = await harness.launch(t);
+  const session = await harness.openPerson(t, browser, 'Ada');
   const run = (body) => harness.run(browser, session, body);
   const wait = (body) => harness.wait(browser, session, body, 30000);
-  await wait('return Boolean(app.replica?.get("general") && app.synced);');
+  await wait(CHAT_READY);
+  await wait('return Boolean(app.synced);');
 
   const publish = (stale) =>
     run(`const state = await app.api.uplink.state();

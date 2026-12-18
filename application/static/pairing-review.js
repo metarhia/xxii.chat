@@ -5,8 +5,10 @@ import { errorText, statusText, countdown } from './pairing-text.js';
 import { impactLines } from './pairing-text.js';
 
 const SAS_DIGITS = 8;
-const PERMS_NOTE =
-  'The new device may read and write chats, direct messages and files.';
+const KINDS = [
+  ['full', 'Everything', 'It reads and writes chats, messages and files.'],
+  ['storage', 'Encrypted copies only', 'It keeps them and can not read them.'],
+];
 
 const button = (label, action, className = 'link-btn') => {
   const node = element('button', className, label);
@@ -97,6 +99,27 @@ const deviceBox = (title, device) => {
   return box;
 };
 
+const kindChoice = (chosen, [kind, label, text]) => {
+  const input = element('input');
+  input.type = 'radio';
+  input.name = 'pairing-kind';
+  input.value = kind;
+  input.checked = kind === chosen;
+  input.dataset.act = 'terms';
+  const choice = element('label', 'group-mode');
+  choice.append(input, element('strong', '', label), element('span', '', text));
+  return choice;
+};
+
+const kindFields = (terms) => {
+  const box = element('fieldset', 'group-modes');
+  const legend = 'May it read everything, or only keep encrypted copies?';
+  box.append(element('legend', '', legend));
+  box.append(...KINDS.map((item) => kindChoice(terms.kind, item)));
+  box.append(element('p', '', 'For fewer rights later, remove it.'));
+  return box;
+};
+
 const buildReview = (view) => {
   const box = element('div', 'pairing-review');
   const isJoin = view.role === 'join';
@@ -128,7 +151,7 @@ const buildReview = (view) => {
       box.append(notice);
     }
   }
-  if (!isJoin && view.terms) box.append(element('p', 'muted', PERMS_NOTE));
+  if (!isJoin && view.terms) box.append(kindFields(view.terms));
   if (!view.terms || view.rev < 1) return box;
   if (view.approved) {
     box.append(element('p', 'muted', 'Waiting for the other device.'));
@@ -207,6 +230,7 @@ const keyOf = (view) =>
     view.error,
     view.notice,
     view.rev,
+    view.terms?.kind,
     view.approved,
     view.peer?.deviceId,
     view.material?.code,

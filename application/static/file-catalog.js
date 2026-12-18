@@ -1,115 +1,77 @@
-import { openManifest } from './file-manifest.js';
-import { describe, activeOf } from './file-retention.js';
-import { refOf, ENTITY } from './file-operation.js';
+import { fail } from './canonical.js';
+import { entryOf, fileKeyText, openManifest } from './file-manifest.js';
 
-const PAGE = 256;
-const MAX_REFS = 8192;
+const OPENED_BYTES = 8 * 1024 * 1024;
+const CHUNKS = 65_536;
 
-const decoder = new TextDecoder();
-
-const chunkEntries = (manifest) => [
-  ...new Set(manifest.chunks.map((entry) => entry.slice(0, 64))),
-];
-
-const createCatalog = (options) => {
-  const { scope, query, blobs, keyring, skip = () => new Set() } = options;
-  const { onManifest = () => {}, hasBody } = options;
-  const opened = new Map();
-  const rejected = new Set();
-
-  const refs = async () => {
-    const found = new Map();
-    let after;
-    while (found.size < MAX_REFS) {
-      const page = await query({ entity: ENTITY, limit: PAGE, after });
-      for (const item of page.items) {
-        const ref = refOf(item.value);
-        if (ref !== null && !skip().has(ref.manifest)) {
-          found.set(ref.manifest, ref);
-        }
-      }
-      if (!page.next) break;
-      after = page.next;
-    }
-    return [...found.values()];
-  };
-
-  const open = async (ref) => {
-    const known = opened.get(ref.manifest);
-    if (known !== undefined) return known;
-    if (rejected.has(ref.manifest)) return null;
-    const bytes = await blobs.read(ref.manifest);
-    if (bytes === null) return null;
-    try {
-      const text = decoder.decode(bytes);
-      const id = ref.manifest;
-      const result = await openManifest({ keyring, text, id });
-      const { manifest } = result;
-      const same = manifest.fileId === ref.fileId && manifest.rev === ref.rev;
-      if (!same || manifest.scope !== scope) throw new Error('mismatch');
-      opened.set(id, { manifest, id });
-      onManifest(id, manifest);
-      return opened.get(id);
-    } catch {
-      rejected.add(ref.manifest);
-      return null;
-    }
-  };
-
-  const load = async () => {
-    const items = [];
-    const pending = [];
-    for (const ref of await refs()) {
-      const found = await open(ref);
-      if (found === null) pending.push(ref);
-      else items.push(found);
-    }
-    const entries = items.map(({ manifest, id }) => describe(manifest, id));
-    return { items, pending, entries };
-  };
-
-  const presence = (manifest, manifestId) => {
-    const chunks = manifest.chunks.length;
-    return { chunks, present: hasBody(manifestId) ? chunks : 0 };
-  };
-
-  const viewOf = (manifest, manifestId) => {
-    const { fileId, rev, length, at, media } = manifest;
-    const { chunks, present } = presence(manifest, manifestId);
-    const isComplete = present === chunks;
-    const { name, mime, kind = 'file', ...rest } = media;
-    return {
-      fileId,
-      rev,
-      manifestId,
-      state: manifest.state,
-      name,
-      mime,
-      kind,
-      ...rest,
-      length,
-      at,
-      chunks,
-      present,
-      complete: isComplete,
-    };
-  };
-
-  const files = async () => {
-    const { items, pending, entries } = await load();
-    const active = activeOf(entries);
-    const byId = new Map(items.map((item) => [item.id, item]));
-    const views = [];
-    for (const entry of active.values()) {
-      if (entry.state !== 'final') continue;
-      const { manifest, id } = byId.get(entry.manifestId);
-      views.push(viewOf(manifest, id));
-    }
-    views.sort((a, b) => b.at - a.at || (a.fileId < b.fileId ? -1 : 1));
-    return { files: views, pending, entries, items };
-  };
-
-  return { refs, open, load, files, presence, viewOf };
+const remember = (map, key, value, limit) => {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > limit) map.delete(map.keys().next().value);
 };
 
-export { PAGE, MAX_REFS, chunkEntries, createCatalog };
+const isSameKey = (a, b) =>
+  a === b || (a !== null && b !== null && fileKeyText(a) === fileKeyText(b));
+
+const openWith = async (fileKey, text, blob) => {
+  try {
+    return await openManifest({ fileKey, text, id: blob });
+  } catch (error) {
+    if (error?.code === 'file/manifest-decrypt') fail('file/no-key');
+    throw error;
+  }
+};
+
+const createCatalog = () => {
+  const opened = new Map();
+  const chunks = new Map();
+  let bytes = 0;
+
+  const drop = (blob) => {
+    const known = opened.get(blob);
+    if (!known) return;
+    opened.delete(blob);
+    bytes -= known.bytes;
+  };
+
+  const keep = (blob, found) => {
+    drop(blob);
+    opened.set(blob, found);
+    bytes += found.bytes;
+    for (const oldest of opened.keys()) {
+      if (bytes <= OPENED_BYTES || oldest === blob) break;
+      drop(oldest);
+    }
+  };
+
+  const index = (blob, manifest) => {
+    for (let at = 0; at < manifest.chunks.length; at++) {
+      const { id } = entryOf(manifest, at);
+      remember(chunks, id, { blob, index: at }, CHUNKS);
+    }
+  };
+
+  const get = (blob, fileKey = null) => {
+    const known = opened.get(blob);
+    if (!known) return null;
+    if (!isSameKey(known.fileKey, fileKey)) fail('file/no-key');
+    keep(blob, known);
+    return known;
+  };
+
+  const open = async (blob, text, fileKey = null) => {
+    const known = get(blob, fileKey);
+    if (known) return known;
+    const { manifest } = await openWith(fileKey, text, blob);
+    const found = { manifest, fileKey, bytes: text.length };
+    keep(blob, found);
+    index(blob, manifest);
+    return found;
+  };
+
+  const chunk = (id) => chunks.get(id) ?? null;
+
+  return { get, open, chunk, forget: drop };
+};
+
+export { createCatalog };

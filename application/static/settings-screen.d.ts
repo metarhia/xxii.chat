@@ -1,7 +1,9 @@
 import type { SettingsSection } from './settings-nav.js';
 
 type SettingsPages = {
-  [Section in SettingsSection]: `xxii-settings-${Section}` extends keyof HTMLElementTagNameMap
+  [
+    Section in SettingsSection
+  ]: `xxii-settings-${Section}` extends keyof HTMLElementTagNameMap
     ? HTMLElementTagNameMap[`xxii-settings-${Section}`]
     : HTMLElement;
 };

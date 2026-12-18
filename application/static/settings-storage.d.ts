@@ -1,7 +1,10 @@
+import type { HistoryStatus } from './chat-history.js';
+
 interface StoragePageHooks {
-  clear(): unknown;
+  history(retry?: boolean): void;
   delete(): unknown;
-  reset(): unknown;
+  reset(): Promise<void>;
+  synced?(): Promise<void>;
   identity?(): unknown;
   wipe(): unknown;
   storageDetails(
@@ -18,6 +21,7 @@ interface StoragePage extends HTMLElement {
   readonly isCounting: boolean;
   readonly isActive: boolean;
   paint(): void;
+  showHistory(status: HistoryStatus): void;
 }
 
 declare global {

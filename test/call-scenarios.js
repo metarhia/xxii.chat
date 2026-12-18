@@ -2,18 +2,14 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
 
 const harness = require('./harness.js');
-const { selectHostedChannel } = require('./fixtures/hosted-channel.js');
 
 const {
   MEDIA_FLAGS,
   ORIGIN,
   launch,
-  startServer,
+  startCallServer,
   stopServer,
   untilLoaded,
   front,
@@ -25,8 +21,6 @@ const {
 
 const EXTRA = '--disable-features=WebRtcHideLocalIpsWithMdns';
 const FLAGS = MEDIA_FLAGS.concat([EXTRA]);
-const GENERAL = { entity: 'chat', id: 'general', name: 'general' };
-const CHAT = JSON.stringify(GENERAL.id);
 const PING = `setInterval(() => {
   const session = app.callSession;
   if (!session || session.phase !== 'joined') return;
@@ -35,19 +29,6 @@ const PING = `setInterval(() => {
   app.api.call.ping({ call, endpoint });
 }, 500);
 return true;`;
-
-const openContext = async (browser) => {
-  const created = await browser.request('Target.createBrowserContext');
-  const { browserContextId } = created;
-  const url = `${ORIGIN}/`;
-  const { targetId, sessionId } = await harness.openTab(
-    browser,
-    browserContextId,
-    url,
-  );
-  await untilLoaded(browser, sessionId);
-  return { browserContextId, targetId, sessionId };
-};
 
 const waitFor = (browser, session, body, timeoutMs = 15000) =>
   harness.waitUntil(browser, session, body, { timeoutMs });
@@ -139,48 +120,23 @@ const GONE = `const session = app.callSession;
   if (phase === 'joined' && links === 0) return true;
   throw new Error(phase + ' links ' + links);`;
 
-const openPerson = async (t, browser) => {
-  const person = await openContext(browser);
-  const id = person.browserContextId;
-  t.after(() =>
-    browser
-      .request('Target.disposeBrowserContext', { browserContextId: id })
-      .catch(() => undefined),
-  );
-  await selectHostedChannel(browser, person.sessionId, GENERAL);
-  return person;
-};
-
-const boot = async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startServer(dataPath, { XXII_TURN_SECRET: '' });
-  t.after(() => stopServer(server));
+const boot = async (t, environment = { XXII_TURN_SECRET: '' }) => {
+  const server = await startCallServer(t, environment);
   const browser = await launch(t, FLAGS);
   const run = (session, body) => harness.run(browser, session, body);
-  const left = await openPerson(t, browser);
-  const right = await openPerson(t, browser);
-  await waitFor(browser, left.sessionId, READY);
-  await waitFor(browser, right.sessionId, READY);
-  return { dataPath, server, browser, run, left, right };
-};
-
-const startShort = async (dataPath) => {
-  process.env.XXII_CALL_TIMEOUT_MS = '2000';
-  try {
-    return await startServer(dataPath);
-  } finally {
-    delete process.env.XXII_CALL_TIMEOUT_MS;
-  }
+  const left = await harness.openAs(t, browser);
+  const right = await harness.openAs(t, browser);
+  return { server, browser, run, left, right };
 };
 
 const beginPair = async (t) => {
+  const general = JSON.stringify(await harness.general());
   const room = await boot(t);
   const { run, left, right } = room;
   const host = await run(
     left.sessionId,
-    `app.selectChat(${CHAT});
-      await app.startCall(${CHAT});
+    `app.selectChat(${general});
+      await app.startCall(${general});
       const endpoint = app.callSession.endpoint;
       const token = app.callToken;
       return { endpoint, token };`,
@@ -190,8 +146,8 @@ const beginPair = async (t) => {
   const given = JSON.stringify(host.token);
   const guest = await run(
     right.sessionId,
-    `app.selectChat(${CHAT});
-      await app.startCall(${CHAT}, { token: ${given} });
+    `app.selectChat(${general});
+      await app.startCall(${general}, { token: ${given} });
       return app.callSession.endpoint;`,
   );
   assert.notEqual(host.endpoint, guest);
@@ -210,6 +166,7 @@ const watchMedia = async (browser, session, endpoint) => {
 };
 
 test('media, mute, and a third participant', { timeout: 180000 }, async (t) => {
+  const general = JSON.stringify(await harness.general());
   const room = await beginPair(t);
   const { browser, run, left, right, host, guest } = room;
   await waitFor(browser, left.sessionId, linked(1), 20000);
@@ -229,13 +186,12 @@ test('media, mute, and a third participant', { timeout: 180000 }, async (t) => {
   await run(left.sessionId, click('camera'));
   await harness.run(browser, right.sessionId, avatarShown(host.endpoint));
 
-  const third = await openPerson(t, browser);
-  await waitFor(browser, third.sessionId, READY);
+  const third = await harness.openAs(t, browser);
   const given = JSON.stringify(host.token);
   await run(
     third.sessionId,
-    `app.selectChat(${CHAT});
-      await app.startCall(${CHAT}, { token: ${given} });
+    `app.selectChat(${general});
+      await app.startCall(${general}, { token: ${given} });
       return app.callSession.endpoint;`,
   );
   await run(third.sessionId, JOIN);
@@ -248,16 +204,17 @@ test('media, mute, and a third participant', { timeout: 180000 }, async (t) => {
 });
 
 test('mobile audio request and admission take one tap each', async (t) => {
+  const general = JSON.stringify(await harness.general());
   const { browser, run, left, right } = await boot(t);
   const host = left.sessionId;
   const guest = right.sessionId;
   const size = { width: 390, height: 844, mobile: true, deviceScaleFactor: 2 };
   for (const tab of [host, guest]) {
     await browser.request('Emulation.setDeviceMetricsOverride', size, tab);
-    await run(tab, `app.selectChat(${CHAT}); return true;`);
+    await run(tab, `app.selectChat(${general}); return true;`);
   }
   await run(guest, `app.syncUsername('bob'); return true;`);
-  await run(host, `await app.startCall(${CHAT}); return true;`);
+  await run(host, `await app.startCall(${general}); return true;`);
   await run(host, JOIN);
   await waitFront(browser, host, harness.JOINED);
   const card = `const card = document.querySelector('.call-card');
@@ -285,25 +242,18 @@ test('mobile audio request and admission take one tap each', async (t) => {
   await waitFront(browser, guest, harness.JOINED);
   await waitFront(browser, guest, 'return !!app.callStage.media.micTrack;');
   assert.equal(await run(guest, 'return app.callStage.media.cameraOn;'), false);
-  await run(guest, `await app.startCall(${CHAT}, { call: 'expired' });`);
+  await run(guest, `await app.startCall(${general}, { call: 'expired' });`);
   await waitFront(browser, guest, linked(1));
 });
 
 test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  t.after(() => fs.rm(dataPath, { recursive: true, force: true }));
-  const server = await startShort(dataPath);
-  t.after(() => stopServer(server));
-  const browser = await launch(t, FLAGS);
-  const run = (session, body) => harness.run(browser, session, body);
-  const left = await openPerson(t, browser);
-  const right = await openPerson(t, browser);
-  await waitFor(browser, left.sessionId, READY);
-  await waitFor(browser, right.sessionId, READY);
+  const general = JSON.stringify(await harness.general());
+  const environment = { XXII_CALL_TIMEOUT_MS: '2000' };
+  const { browser, run, left, right } = await boot(t, environment);
   const opened = await run(
     left.sessionId,
-    `app.selectChat(${CHAT});
-      await app.startCall(${CHAT});
+    `app.selectChat(${general});
+      await app.startCall(${general});
       const endpoint = app.callSession.endpoint;
       const token = app.callToken;
       return { endpoint, token };`,
@@ -311,8 +261,8 @@ test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
   const given = JSON.stringify(opened.token);
   await run(
     right.sessionId,
-    `app.selectChat(${CHAT});
-      await app.startCall(${CHAT}, { token: ${given} });
+    `app.selectChat(${general});
+      await app.startCall(${general}, { token: ${given} });
       return true;`,
   );
   await run(left.sessionId, JOIN);
@@ -360,27 +310,138 @@ test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
 test('video survives a server restart', { timeout: 180000 }, async (t) => {
   const room = await beginPair(t);
   const { browser, run, left, right, host, guest } = room;
-  const hasTurn = `const { iceServers } = await app.iceConfiguration();
+  const hasTurn = `const { deviceActions } = app;
+    const { iceServers } = await deviceActions.iceConfiguration();
     const urls = iceServers.flatMap(server => server.urls);
     return urls.some(url => url.startsWith('turn:'));`;
-  let server = room.server;
   await waitFor(browser, left.sessionId, linked(1), 20000);
   await waitFor(browser, right.sessionId, linked(1), 20000);
   await watchMedia(browser, left.sessionId, guest);
   assert.equal(await run(left.sessionId, hasTurn), false);
-  await stopServer(server);
+  await stopServer(room.server);
   await front(browser, left.sessionId);
   const during = await run(left.sessionId, countFrames(guest));
   assert.equal(during >= 10, true);
-  server = await startServer(room.dataPath, {
-    XXII_TURN_SECRET: crypto.randomUUID(),
-    XXII_TURN_PUBLIC_ADDRESS: '127.0.0.1',
-  });
-  t.after(() => stopServer(server));
+  await startCallServer(
+    t,
+    {
+      XXII_TURN_SECRET: crypto.randomUUID(),
+      XXII_TURN_PUBLIC_ADDRESS: '127.0.0.1',
+    },
+    room.server.xxiiData,
+  );
   await waitFor(browser, left.sessionId, RESTORED, 20000);
   await waitFor(browser, right.sessionId, RESTORED, 20000);
   assert.equal(await run(left.sessionId, hasTurn), true);
   assert.equal(await run(right.sessionId, hasTurn), true);
   await watchMedia(browser, left.sessionId, guest);
   await watchMedia(browser, right.sessionId, host.endpoint);
+});
+
+const GROUP_CALL = `const call = app.liveCalls.inChat(app.chat);
+  return Boolean(call) && app.groups.canCall(app.chat, true);`;
+
+const groupOf = (members) => `const { randomId } = await import('/ids.js');
+  const { chatIdOf } = await import('/chat-entry.js');
+  const founder = app.userId;
+  const mode = 'ordinary';
+  const founding = { mode, writers: 'all', founder, salt: randomId() };
+  const chat = 'chat:' + mode + ':' + (await chatIdOf(founding));
+  const owner = { userId: founder, role: 'owner' };
+  const add = [owner, ...${JSON.stringify(members)}].sort((a, b) =>
+    a.userId < b.userId ? -1 : 1);
+  const body = { add, remove: [], founding };
+  await app.api.chat.send({ chat, type: 'members', body });
+  return chat;`;
+
+const acceptGroup = (chat) => `const chat = ${JSON.stringify(chat)};
+  if (!app.groups.isRequest(chat)) return false;
+  app.groups.accept(chat);
+  return !app.groups.isRequest(chat);`;
+
+const joinGroupCall = (chat, call, token) => {
+  const options = JSON.stringify({ call, token });
+  return `app.selectChat(${JSON.stringify(chat)});
+    await app.startCall(app.chat, ${options});
+    return true;`;
+};
+
+const rosterOf = (count, mics) => `const people = app.callStage.people;
+  if (people.length !== ${count}) throw new Error('people ' + people.length);
+  return people.filter((person) => person.mic).length === ${mics};`;
+
+test('a group call: a reader listens, others see nothing', async (t) => {
+  await startCallServer(t, { XXII_TURN_SECRET: '' });
+  const browser = await launch(t, FLAGS);
+  const run = (session, body) => harness.run(browser, session, body);
+  const userOf = (person) => run(person.sessionId, 'return app.userId;');
+  const ready = async () => {
+    const context = await harness.newContext(t, browser);
+    const person = await harness.openTab(browser, context, `${ORIGIN}/`);
+    await untilLoaded(browser, person.sessionId);
+    await harness.acceptPerson(browser, person.sessionId);
+    await waitFor(browser, person.sessionId, READY, 30000);
+    return person;
+  };
+  const owner = await ready();
+  const member = await ready();
+  const reader = await ready();
+  const second = await ready();
+  const outsider = await ready();
+  const members = [
+    { userId: await userOf(member), role: 'member' },
+    { userId: await userOf(second), role: 'member' },
+    { userId: await userOf(reader), role: 'reader' },
+  ];
+  const chat = await run(owner.sessionId, groupOf(members));
+  for (const person of [member, second, reader]) {
+    await waitFor(browser, person.sessionId, acceptGroup(chat), 30000);
+  }
+  await front(browser, owner.sessionId);
+  await run(
+    owner.sessionId,
+    `app.selectChat(${JSON.stringify(chat)});
+    await app.startCall(app.chat);
+    return true;`,
+  );
+  await run(owner.sessionId, JOIN);
+  await waitFront(browser, owner.sessionId, harness.JOINED);
+  const call = await run(owner.sessionId, 'return app.callSession.call;');
+  const token = await run(owner.sessionId, 'return app.callToken;');
+  for (const person of [member, second, reader]) {
+    await front(browser, person.sessionId);
+    await run(
+      person.sessionId,
+      `app.selectChat(${JSON.stringify(chat)});
+      return true;`,
+    );
+    await waitFor(browser, person.sessionId, GROUP_CALL, 30000);
+    await run(person.sessionId, joinGroupCall(chat, call, token));
+    await run(person.sessionId, JOIN);
+    await waitFront(browser, person.sessionId, harness.JOINED);
+  }
+  await waitFor(browser, owner.sessionId, rosterOf(4, 3), 30000);
+  const refused = await run(
+    reader.sessionId,
+    `const { call, endpoint } = app.callSession;
+    try {
+      await app.api.call.update({ call, endpoint, mic: true });
+      return 'allowed';
+    } catch (error) {
+      return error.code ?? error.message;
+    }`,
+  );
+  assert.equal(['call/forbidden', 'Forbidden'].includes(refused), true);
+  const seen = await run(
+    outsider.sessionId,
+    `const all = await app.api.call.active({});
+    const one = await app.api.call.active({ call: ${JSON.stringify(call)} });
+    return { all: all.map((item) => item.call), one: one.length };`,
+  );
+  assert.deepEqual(seen, { all: [], one: 0 });
+  const listed = await run(member.sessionId, 'return app.api.call.active({});');
+  assert.deepEqual(
+    listed.map((item) => [item.call, item.chat]),
+    [[call, chat]],
+  );
 });

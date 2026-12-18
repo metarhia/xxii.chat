@@ -10,7 +10,8 @@ const { spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
-const { materialize } = require('globalstorage');
+const { nodeAdmin } = require('./fixtures/multi-device/session-client.js');
+const { connectAs } = require('./fixtures/multi-device/node-client.js');
 const {
   RELEASE_CACHE,
   RELEASE_URL,
@@ -26,11 +27,15 @@ const RESERVE_FLAG = '--reserve-ports';
 const APP_FLAG = '--app-tests';
 const SERVE_FLAG = '--serve-fixture';
 const APP_ATTEMPTS = 4;
+const APP_PARALLEL = 4;
+const APP_FILE_MS = 300000;
+const APP_KILL_MS = 5000;
 
 let apiPort = 0;
 let icePort = 0;
 let activeServer = null;
 let ORIGIN = '';
+const GENERAL_SALT = Buffer.from('xxii general 16b').toString('base64url');
 const MEDIA_FLAGS = [
   '--use-fake-ui-for-media-stream',
   '--use-fake-device-for-media-stream',
@@ -69,17 +74,32 @@ const mediaFlow = (endpoint) => `const remote = ${JSON.stringify(endpoint)};
   throw new Error('sound ' + sound + ' playing ' + playing +
     ' width ' + width);`;
 
+const STARTUP_MARK = 'XXII Chat could not start';
+const WORKER_LINES = 40;
+const isSiteWorker = ({ type, url }) =>
+  type === 'service_worker' && /^https?:/.test(url);
+
+const consoleText = ({ args = [] }) =>
+  args.map((arg) => arg.value ?? arg.description ?? '').join(' ');
+
+const exceptionText = ({ exceptionDetails }) =>
+  exceptionDetails.exception?.description ?? exceptionDetails.text;
+
 class BrowserProtocol {
   #socket = null;
   #id = 0;
   #pending = new Map();
   #listeners = new Map();
+  #workers = new Set();
   errors = [];
   logs = [];
   network = [];
+  workerLogs = [];
+  startups = new Map();
 
   constructor(socket) {
     this.#socket = socket;
+    socket.addEventListener('close', () => this.#disconnect());
     socket.addEventListener('message', ({ data }) => {
       const message = JSON.parse(data);
       this.#record(message);
@@ -94,19 +114,51 @@ class BrowserProtocol {
     });
   }
 
+  #created({ targetInfo }) {
+    if (!isSiteWorker(targetInfo)) return;
+    const { targetId } = targetInfo;
+    const attach = { targetId, flatten: true };
+    this.request('Target.attachToTarget', attach).catch(() => {});
+  }
+
+  #attached({ sessionId, targetInfo }) {
+    if (!isSiteWorker(targetInfo)) return;
+    this.#workers.add(sessionId);
+    this.request('Runtime.enable', {}, sessionId).catch(() => {});
+  }
+
+  #worker({ method, params }) {
+    if (method === 'Runtime.exceptionThrown') {
+      this.workerLogs.push(exceptionText(params));
+    }
+    if (method === 'Runtime.consoleAPICalled') {
+      this.workerLogs.push(`${params.type}: ${consoleText(params)}`);
+    }
+    this.workerLogs.splice(0, this.workerLogs.length - WORKER_LINES);
+  }
+
   #record(message) {
+    if (message.method === 'Target.targetCreated') {
+      this.#created(message.params);
+    }
+    if (message.method === 'Target.attachedToTarget') {
+      this.#attached(message.params);
+    }
+    if (message.method === 'Target.detachedFromTarget') {
+      this.#workers.delete(message.params.sessionId);
+    }
+    if (this.#workers.has(message.sessionId)) return void this.#worker(message);
     if (message.method === 'Runtime.exceptionThrown') {
-      const { exceptionDetails } = message.params;
-      const description = exceptionDetails.exception?.description;
-      this.errors.push(description ?? exceptionDetails.text);
+      this.errors.push(exceptionText(message.params));
     }
     if (message.method === 'Runtime.consoleAPICalled') {
-      const args = message.params.args ?? [];
-      const text = args
-        .map((arg) => arg.value ?? arg.description ?? '')
-        .join(' ');
-      this.logs.push(`${message.params.type}: ${text}`);
+      const { type } = message.params;
+      const text = consoleText(message.params);
+      this.logs.push(`${type}: ${text}`);
       if (this.logs.length > 40) this.logs.shift();
+      if (type === 'error' && text.startsWith(STARTUP_MARK)) {
+        this.startups.set(message.sessionId, text);
+      }
     }
     if (message.method === 'Network.loadingFailed') {
       const reason = message.params.errorText || 'network failed';
@@ -153,12 +205,35 @@ class BrowserProtocol {
     return result.result.value;
   }
 
-  close() {
-    for (const request of this.#pending.values()) clearTimeout(request.timer);
+  #disconnect() {
+    for (const { timer, reject } of this.#pending.values()) {
+      clearTimeout(timer);
+      reject(new Error('Browser connection is closed'));
+    }
     this.#pending.clear();
+  }
+
+  close() {
+    this.#disconnect();
     this.#socket.close();
   }
 }
+
+const ASK_ACCESS = `
+    const canRequestAccess = app.connected && app.api?.admission && app.userId;
+    if (canRequestAccess && globalThis.__xxiiAsked !== app.userId) {
+      globalThis.__xxiiAsked = app.userId;
+      const { admission } = app.api;
+      const asked = await admission.request({ note: '' }).catch(() => null);
+      if (!asked) delete globalThis.__xxiiAsked;
+      const until = Date.now() + 5000;
+      let state = asked?.state;
+      while (state === 'requested' && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const found = await admission.state().catch(() => null);
+        if (found?.state === 'accepted' && app.connected) state = 'accepted';
+      }
+    }`;
 
 const script = (body) =>
   `(async () => {
@@ -169,37 +244,7 @@ const script = (body) =>
       delete globalThis.__xxiiTestNick;
       app.syncUsername(nick);
     }
-    let setup = globalThis.__xxiiHostedSetup;
-    const userId = app.userId;
-    const needsSelection = userId && setup?.userId !== userId;
-    if (app.connected && app.api?.hosted && needsSelection) {
-      const ready = (async () => {
-        const unit = app.api.hosted;
-        const state = await unit.state();
-        const own = state.key.startsWith(userId + ':');
-        if (state.connection !== 'ready' || !own) return false;
-        const scope = 'hosted:chat:general';
-        if (!state.resources.some((row) => row.scope === scope)) {
-          await unit.select({ expected: state.key, scope, selected: true });
-        }
-        const chat = app.api.chat;
-        if (!chat) return false;
-        await chat.flush();
-        return true;
-      })();
-      setup = { userId, ready };
-      globalThis.__xxiiHostedSetup = setup;
-    }
-    if (setup && setup.userId === userId) {
-      let ready = false;
-      try {
-        ready = await setup.ready;
-      } finally {
-        if (!ready && globalThis.__xxiiHostedSetup === setup) {
-          delete globalThis.__xxiiHostedSetup;
-        }
-      }
-    }
+    ${ASK_ACCESS}
     const chatComposer = document.querySelector('xxii-chat-composer');
     const composerPart = (selector) => chatComposer.querySelector(selector);
     ${body}
@@ -277,8 +322,9 @@ const reservePair = async (excluded = []) => {
   return [first.port, second.port];
 };
 
-const REGISTRY = path.join(os.tmpdir(), 'xxii-port-registry.json');
-const LOCK = path.join(os.tmpdir(), 'xxii-port-lock');
+const PORT_ROOT = process.env.XXII_PORT_ROOT ?? os.tmpdir();
+const REGISTRY = path.join(PORT_ROOT, 'xxii-port-registry.json');
+const LOCK = path.join(PORT_ROOT, 'xxii-port-lock');
 
 const sleepSync = (ms) => {
   const idle = new Int32Array(new SharedArrayBuffer(4));
@@ -413,20 +459,115 @@ const concretePort = (environment, name, fallback) => {
   return text;
 };
 
-const stopServer = async (server) => {
-  const stopped = server.exitCode !== null || server.signalCode !== null;
-  if (!stopped) {
-    const exited = once(server, 'exit');
-    const timer = setTimeout(() => server.kill('SIGKILL'), 8000);
-    try {
-      server.kill('SIGINT');
-      await exited;
-    } finally {
-      clearTimeout(timer);
-    }
+const cleanups = new WeakMap();
+
+const defer = (t, task, stage = 'clients') => {
+  let steps = cleanups.get(t);
+  if (!steps) {
+    const all = new AsyncDisposableStack();
+    steps = {
+      folders: all.use(new AsyncDisposableStack()),
+      servers: all.use(new AsyncDisposableStack()),
+      clients: all.use(new AsyncDisposableStack()),
+    };
+    cleanups.set(t, steps);
+    t.after(() => all.disposeAsync());
   }
-  const ports = server.xxiiPorts ?? [];
-  await waitForPorts(ports);
+  steps[stage].defer(task);
+};
+
+const temporary = (t, prefix, root = os.tmpdir()) => {
+  t.signal?.throwIfAborted();
+  const dir = fsSync.mkdtempSync(path.join(root, prefix));
+  const remove = { recursive: true, force: true, maxRetries: 5 };
+  defer(t, () => fs.rm(dir, remove), 'folders');
+  return dir;
+};
+
+const openDesk = async (server, origin) => {
+  const admin = await connectAs(origin, await nodeAdmin());
+  server.xxiiDesk = admin;
+  const { admission } = admin.api;
+  const accept = (userId) =>
+    admission.accept({ userId }).catch(() => undefined);
+  admission.on('changed', ({ userId, state }) => {
+    if (state === 'requested') accept(userId);
+  });
+  const { items } = await admission.list({ state: 'requested' });
+  for (const { userId } of items) await accept(userId);
+  return admin;
+};
+
+// `general` of every test node: an open chat the node administrator
+// founds with a fixed salt and lists in the catalogue
+let general = null;
+const generalOf = () => {
+  general ??= (async () => {
+    const admin = await nodeAdmin();
+    const entry = await import('../application/static/chat-entry.js');
+    const founder = admin.userId;
+    const founding = {
+      mode: 'open',
+      writers: 'all',
+      founder,
+      salt: GENERAL_SALT,
+    };
+    const id = await entry.chatIdOf(founding);
+    return { scope: `chat:open:${id}`, founding, entry, admin };
+  })();
+  return general;
+};
+
+const foundGeneral = async (desk) => {
+  const { scope, founding, entry, admin } = await generalOf();
+  const { deviceId, keys } = admin.devices.a;
+  const add = [{ userId: admin.userId, role: 'owner' }];
+  const made = await entry.createListEntry({
+    scope,
+    userId: admin.userId,
+    deviceId,
+    signPrivate: keys.signPrivate,
+    type: 'members',
+    body: { prior: 0, add, remove: [], founding },
+  });
+  await desk.load('chats');
+  const { chats } = desk.api;
+  const { results } = await chats.append({ chat: scope, ops: [made.text] });
+  const { status, code } = results[0];
+  const isFounded = status === 'stored' || code === 'entry/prior';
+  if (!isFounded) throw new Error(`general was not founded: ${code}`);
+  await chats.list({ chat: scope, shown: true });
+};
+
+const closeDesk = (server) => {
+  server.xxiiDesk?.close();
+  server.xxiiDesk = null;
+};
+
+const ended = (child) =>
+  child.exitCode !== null || child.signalCode !== null || !child.pid;
+
+const stopChild = async (child, signal, ms) => {
+  const timer = setTimeout(() => child.kill('SIGKILL'), ms);
+  try {
+    if (ended(child)) return;
+    const exited = once(child, 'exit');
+    child.kill(signal);
+    await exited;
+  } finally {
+    clearTimeout(timer);
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  }
+};
+
+const stopServer = async (server) => {
+  try {
+    closeDesk(server);
+  } finally {
+    await stopChild(server, 'SIGINT', 8000);
+    await waitForPorts(server.xxiiPorts);
+  }
 };
 
 const tlsTextOf = (environment) => {
@@ -435,7 +576,7 @@ const tlsTextOf = (environment) => {
   return `${raw}`;
 };
 
-const spawnServer = async (dataPath, environment, root) => {
+const spawnServer = async (t, dataPath, environment) => {
   const apiText = concretePort(environment, 'XXII_PORT', apiPort);
   const iceText = concretePort(environment, 'XXII_ICE_PORT', icePort);
   const tlsText = tlsTextOf(environment);
@@ -448,8 +589,11 @@ const spawnServer = async (dataPath, environment, root) => {
     const message = `Ports ${listed} are still in use`;
     throw new Error(message);
   }
+  const admin = await nodeAdmin();
   const env = {
     ...process.env,
+    XXII_NODE_ADMINS: admin.userId,
+    XXII_TEST_ADMIN: JSON.stringify(admin.texts()),
     ...environment,
     MODE: 'prod',
     XXII_BIND_HOST: '127.0.0.1',
@@ -461,10 +605,13 @@ const spawnServer = async (dataPath, environment, root) => {
   if (Object.hasOwn(environment, 'MODE')) env.MODE = environment.MODE;
   delete env.NODE_TEST_CONTEXT;
   const stdio = ['ignore', 'pipe', 'pipe', 'ipc'];
-  const options = { cwd: root, env, stdio };
+  const options = { cwd: ROOT, env, stdio };
+  t.signal?.throwIfAborted();
   const server = spawn(process.execPath, [__filename, SERVE_FLAG], options);
   server.xxiiPorts = ports;
   server.xxiiData = dataPath;
+  defer(t, () => stopServer(server), 'servers');
+  await once(server, 'spawn');
   let output = '';
   server.xxiiLog = () => output;
   const texts = [apiText, iceText, tlsText].filter((text) => text !== '');
@@ -481,16 +628,23 @@ const spawnServer = async (dataPath, environment, root) => {
     timer = setTimeout(() => resolve(false), SERVER_START_MS);
   });
   clearTimeout(timer);
-  if (isStarted) return server;
-  await stopServer(server);
-  throw new Error(`Server did not start:\n${output}`);
+  try {
+    if (!isStarted) throw new Error('Server did not start');
+    const origin = `http://127.0.0.1:${apiText}`;
+    await foundGeneral(await openDesk(server, origin));
+    return server;
+  } catch (error) {
+    await stopServer(server);
+    throw new Error(`${error.message}:\n${output.slice(-4000)}`);
+  }
 };
 
-const startServer = async (dataPath, environment = {}, root = ROOT) => {
+const startCallServer = async (t, environment = {}, directory) => {
+  const dataPath = directory ?? temporary(t, 'xxii-data-');
   let last = new Error('Server did not start');
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      const server = await spawnServer(dataPath, environment, root);
+      const server = await spawnServer(t, dataPath, environment);
       activeServer = server;
       return server;
     } catch (error) {
@@ -504,28 +658,29 @@ const startServer = async (dataPath, environment = {}, root = ROOT) => {
   throw last;
 };
 
-const startCallServer = async (t, environment = {}) => {
-  const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-data-'));
-  let server = null;
-  t.after(async () => {
-    if (server) await stopServer(server);
-    const options = {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 100,
-    };
-    await fs.rm(dataPath, options);
-  });
-  server = await startServer(dataPath, environment);
-  server.xxiiData = dataPath;
-  return server;
+const acceptAccount = async (account, origin = ORIGIN) => {
+  const [label] = Object.keys(account.devices);
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const client = await connectAs(origin, account, label);
+    try {
+      const { admission } = client.api;
+      const { state } = await admission.state();
+      if (state === 'accepted') return;
+      if (state === 'unknown') await admission.request({ note: '' });
+    } finally {
+      client.close();
+    }
+    await delay(100);
+  }
+  throw new Error(`The node did not accept ${account.userId}`);
 };
 
-const openChrome = async (extra, env) => {
-  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-chrome-'));
+const launch = async (t, extra = [], env = null) => {
+  const profile = temporary(t, 'xxii-chrome-');
   const chromeArgs = [
     '--headless=new',
+    '--disable-background-networking',
     '--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND',
     '--no-sandbox',
     '--disable-dev-shm-usage',
@@ -538,22 +693,18 @@ const openChrome = async (extra, env) => {
   ];
   const args = chromeArgs.concat(extra, 'about:blank');
   const stdio = ['ignore', 'ignore', 'pipe'];
-  const chromeEnv = { ...process.env, ...env };
+  const chromeEnv = { ...process.env, TMPDIR: profile, ...env };
   delete chromeEnv.DBUS_SESSION_BUS_ADDRESS;
   delete chromeEnv.NODE_TEST_CONTEXT;
   const options = { stdio, env: chromeEnv };
   const chrome = spawn(CHROME, args, options);
+  const stop = () => stopChild(chrome, 'SIGTERM', 2000);
+  defer(t, stop);
+  await once(chrome, 'spawn');
   const stderr = { text: '' };
   chrome.stderr.on('data', (chunk) => {
     stderr.text += chunk.toString();
   });
-  const ended = () => chrome.exitCode !== null || chrome.signalCode !== null;
-  const stop = async () => {
-    if (ended()) return;
-    chrome.kill();
-    await Promise.race([once(chrome, 'exit'), delay(2000)]);
-    if (!ended()) chrome.kill('SIGKILL');
-  };
   const file = path.join(profile, 'DevToolsActivePort');
   const logged = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/\S+)/;
   const deadline = Date.now() + CHROME_START_MS;
@@ -569,63 +720,22 @@ const openChrome = async (extra, env) => {
     }
     if (url) {
       const socket = new WebSocket(url);
-      await once(socket, 'open');
       const browser = new BrowserProtocol(socket);
+      defer(t, () => browser.close());
+      const signal = AbortSignal.timeout(CHROME_START_MS);
+      await once(socket, 'open', { signal });
+      await browser.request('Target.setDiscoverTargets', {
+        discover: true,
+        filter: [{ type: 'service_worker' }],
+      });
       browser.stderrText = () => stderr.text;
       browser.stopChrome = stop;
-      return { browser, stop, profile };
+      return browser;
     }
-    if (ended()) break;
+    if (ended(chrome)) break;
     await delay(40);
   }
-  await stop();
-  await fs.rm(profile, { recursive: true, force: true });
   throw new Error(`Chrome did not start\n${stderr.text}`);
-};
-
-const launch = async (t, flags, env = null) => {
-  const extra = flags ?? [];
-  const opened = await openChrome(extra, env);
-  t.after(async () => {
-    await opened.stop();
-    const remove = { recursive: true, force: true, maxRetries: 5 };
-    await fs.rm(opened.profile, remove);
-  });
-  t.after(() => opened.browser.close());
-  return opened.browser;
-};
-
-const readServer = async (server = activeServer) => {
-  const root = path.join(server.xxiiData, 'globalstorage');
-  const frontierFile = path.join(root, 'state', 'frontier.json');
-  const frontier = () => fs.readFile(frontierFile, 'utf8');
-  const before = await frontier();
-  const publication = JSON.parse(before);
-  let committed = false;
-  const records = [];
-  const folder = path.join(root, 'records');
-  for (const shard of await fs.readdir(folder)) {
-    if (!/^[0-9a-f]{2}$/.test(shard)) continue;
-    for (const name of await fs.readdir(path.join(folder, shard))) {
-      if (!name.endsWith('.json')) continue;
-      const file = path.join(folder, shard, name);
-      const { meta, state } = JSON.parse(await fs.readFile(file, 'utf8'));
-      if (meta.seq > publication.seq) throw new Error('Storage changed');
-      if (meta.id === publication.id) committed = meta.seq === publication.seq;
-      if (meta.deleted || meta.evicted || !state) continue;
-      const data = materialize(state.fields ?? state);
-      if (!data) continue;
-      const target = meta.id.startsWith('["')
-        ? JSON.parse(meta.id)[2]
-        : meta.id;
-      records.push({ entity: meta.entity, target, data });
-    }
-  }
-  const after = await frontier();
-  if ((!publication.evicted && !committed) || before !== after) {
-    throw new Error('Storage changed');
-  }
-  return records;
 };
 
 const run = (browser, session, body) => browser.evaluate(session, script(body));
@@ -726,15 +836,6 @@ const diagnosis = async (browser, session, reason) => {
   return parts.filter(Boolean).join('\n');
 };
 
-const settled = async (browser, session, body) => {
-  try {
-    const value = await run(browser, session, body);
-    return value ? '' : `returned ${JSON.stringify(value)}`;
-  } catch (error) {
-    return error.message;
-  }
-};
-
 const bringToFront = async (browser, session, render) => {
   await browser.request('Page.bringToFront', {}, session);
   if (render) await run(browser, session, 'app.render(); return true;');
@@ -749,10 +850,16 @@ const waitUntil = async (browser, session, body, options = {}) => {
   await observe(browser, session);
   while (Date.now() < deadline) {
     if (front) await bringToFront(browser, session, render);
-    failure = await settled(browser, session, body);
+    let value;
+    try {
+      value = await run(browser, session, body);
+      failure = value ? '' : `returned ${JSON.stringify(value)}`;
+    } catch (error) {
+      failure = error.message;
+    }
     const fatal = await faultOf(browser, session, failure);
     if (fatal) throw new Error(await diagnosis(browser, session, fatal));
-    if (!failure) return;
+    if (value) return value;
     await delay(100);
   }
   const reason = `Browser condition timed out: ${failure}: ${body}`;
@@ -768,17 +875,53 @@ const waitFront = (browser, session, body, timeoutMs = 30000) =>
 const nickScript = (nick) =>
   `globalThis.__xxiiTestNick = ${JSON.stringify(nick)};`;
 
+const STARTUP_FAILURE = `(async () => {
+  const status = document.querySelector('[data-startup] [role="status"]');
+  const text = status?.textContent ?? '';
+  if (!text.startsWith('Could not start')) return '';
+  const options = { type: 'module', updateViaCache: 'none' };
+  const registered = await navigator.serviceWorker
+    .register('/worker.js', options)
+    .then(() => 'registered now', (error) => error.message);
+  const linked = import('/worker.js').then(
+    () => '',
+    (error) => (error.name === 'SyntaxError' ? error.message : ''),
+  );
+  const late = new Promise((resolve) => setTimeout(resolve, 3000, ''));
+  const linking = await Promise.race([linked, late]);
+  return [text, registered, linking].filter(Boolean).join(' ');
+})()`;
+
+const startupLog = (browser, sessionId) => {
+  const page = browser.startups.get(sessionId);
+  const worker = browser.workerLogs.slice(-8);
+  const lines = [
+    page && `Console: ${page}`,
+    worker.length > 0 && `Worker:\n${worker.join('\n')}`,
+  ];
+  return lines
+    .filter(Boolean)
+    .map((line) => `\n${line}`)
+    .join('');
+};
+
 const untilLoaded = async (browser, sessionId) => {
   const deadline = Date.now() + 35000;
   const loaded = `document.readyState === 'complete' &&
     location.href !== 'about:blank' &&
     !document.querySelector('[data-startup], script[src="/bootstrap.js"]')`;
-  while (Date.now() < deadline) {
+  let failure = '';
+  while (Date.now() < deadline && !failure) {
     const ready = await browser.evaluate(sessionId, loaded).catch(() => '');
     if (ready) return;
-    await delay(50);
+    const failed = browser.evaluate(sessionId, STARTUP_FAILURE);
+    failure = await failed.catch(() => '');
+    if (!failure) await delay(50);
   }
-  const detail = await diagnosis(browser, sessionId, 'Page did not load');
+  const reason = 'Page did not load';
+  const told = failure ? `${reason}: ${failure}` : reason;
+  const logged = startupLog(browser, sessionId);
+  const detail = await diagnosis(browser, sessionId, `${told}${logged}`);
   throw new Error(detail);
 };
 
@@ -793,6 +936,12 @@ const waitHref = async (browser, sessionId, part) => {
   }
   throw new Error(`Did not open ${part}`);
 };
+
+const ACCEPTED = `if (!canRequestAccess) return false;
+  const { state } = await app.api.admission.state();
+  return state === 'accepted' && app.connected === true;`;
+
+const acceptPerson = (browser, sessionId) => wait(browser, sessionId, ACCEPTED);
 
 const loadAs = async (browser, sessionId, nick, url = `${ORIGIN}/`) => {
   const source = nickScript(nick);
@@ -829,7 +978,7 @@ const createContext = async (browser) => {
 
 const keep = (t, browser, person) => {
   const { browserContextId } = person;
-  t.after(() =>
+  defer(t, () =>
     browser
       .request('Target.disposeBrowserContext', { browserContextId })
       .catch(() => undefined),
@@ -872,15 +1021,35 @@ const openSized = async (browser, browserContextId, viewport, nick) => {
   const source = nickScript(nick);
   await request('Page.addScriptToEvaluateOnNewDocument', { source });
   await request('Page.navigate', { url: `${ORIGIN}/` });
+  await acceptPerson(browser, sessionId);
   await wait(browser, sessionId, READY_SW, 30000);
   return sessionId;
 };
+
+const openedIn = (chat) => `const chat = ${JSON.stringify(chat)};
+  const isOpen = chat.startsWith('chat:open:');
+  const canAsk = app.personal.mode() === 'replica' && !globalThis.__xxiiFollow;
+  if (isOpen && canAsk && !app.groups.isFollowing(chat)) {
+    const fields = { name: '', at: Date.now() };
+    globalThis.__xxiiFollow = app.personal
+      .act('subscriptions', { type: 'put', key: chat, fields })
+      .catch(() => {})
+      .finally(() => delete globalThis.__xxiiFollow);
+  }
+  if (!app.groups.isShown(chat)) return false;
+  if (app.chat !== chat) app.selectChat(chat);
+  return app.chat === chat && Boolean(app.windowOf(chat)?.loaded);`;
+
+const openChat = (browser, sessionId, chat) =>
+  wait(browser, sessionId, openedIn(chat), 30000);
 
 const openAs = async (t, browser, nick) => {
   const source = nick ? nickScript(nick) : '';
   const page = await openAt(browser, `${ORIGIN}/`, source);
   keep(t, browser, page);
+  await acceptPerson(browser, page.sessionId);
   await wait(browser, page.sessionId, READY, 30000);
+  await openChat(browser, page.sessionId, (await generalOf()).scope);
   return page;
 };
 
@@ -929,10 +1098,11 @@ const gesture = async (browser, session, body) => {
   return result.result.value;
 };
 
-const runAppOnce = (apiPort, icePort, dataPath) =>
+const runAppOnce = (apiPort, icePort, dataPath, root, admins) =>
   new Promise((resolve) => {
     const env = {
       ...process.env,
+      XXII_NODE_ADMINS: admins,
       MODE: 'test',
       XXII_BIND_HOST: '127.0.0.1',
       XXII_ICE_BIND_HOST: '',
@@ -941,40 +1111,135 @@ const runAppOnce = (apiPort, icePort, dataPath) =>
       XXII_ICE_PORT: `${icePort}`,
     };
     const stdio = ['ignore', 'pipe', 'pipe'];
-    const options = { cwd: ROOT, env, stdio };
+    const options = { cwd: root, env, stdio };
     const child = spawn(process.execPath, ['server.js'], options);
     let output = '';
+    let isLate = false;
     const collect = (chunk) => {
       output += chunk.toString();
-      process.stdout.write(chunk);
     };
+    const stop = () => {
+      isLate = true;
+      child.kill('SIGTERM');
+      setTimeout(() => child.kill('SIGKILL'), APP_KILL_MS).unref();
+    };
+    const timer = setTimeout(stop, APP_FILE_MS);
     child.stdout.on('data', collect);
     child.stderr.on('data', collect);
     child.once('exit', (code) => {
-      const status = code === null ? 1 : code;
-      resolve({ code: status, output });
+      clearTimeout(timer);
+      const status = code === null || isLate ? 1 : code;
+      resolve({ code: status, output, isLate });
     });
   });
 
-const runAppTests = async () => {
-  let lastCode = 1;
-  for (let attempt = 0; attempt < APP_ATTEMPTS; attempt++) {
-    const ports = await reservePair();
-    const apiPort = ports[0];
-    const icePort = ports[1];
-    const dataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-app-test-'));
-    let result;
-    try {
-      result = await runAppOnce(apiPort, icePort, dataPath);
-    } finally {
-      await fs.rm(dataPath, { recursive: true, force: true, maxRetries: 5 });
-    }
-    lastCode = result.code;
-    const failed = result.code !== 0;
-    const busy = failed && result.output.includes('EADDRINUSE');
-    if (!busy) break;
+const ROOT_FILES = ['server.js', 'release-assets.js', 'package.json'];
+
+const appRoot = async (names) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-app-root-'));
+  const application = path.join(ROOT, 'application');
+  const settings = path.join(application, 'config');
+  const wanted = new Set(names.map((name) => `${name}.test.js`));
+  const found = new Set();
+  const filter = (file) => {
+    if (file === path.join(application, 'data')) return false;
+    const name = path.basename(file);
+    const isSetting = path.dirname(file) === settings;
+    if (!name.endsWith('.test.js') || isSetting) return true;
+    if (wanted.has(name)) found.add(name);
+    return wanted.has(name);
+  };
+  for (const name of ROOT_FILES) {
+    await fs.copyFile(path.join(ROOT, name), path.join(root, name));
   }
-  process.exitCode = lastCode;
+  const target = path.join(root, 'application');
+  await fs.cp(application, target, { recursive: true, filter });
+  for (const name of ['node_modules', 'test']) {
+    await fs.symlink(path.join(ROOT, name), path.join(root, name));
+  }
+  const missing = [...wanted].filter((name) => !found.has(name));
+  if (missing.length > 0) {
+    await fs.rm(root, { recursive: true, force: true });
+    throw new Error(`No such application tests: ${missing.join(', ')}`);
+  }
+  return root;
+};
+
+// Every file runs in an application process of its own
+const runAppFile = async (name, admins, taken) => {
+  const started = Date.now();
+  let result = { code: 1, output: '', isLate: false };
+  let root = '';
+  try {
+    root = await appRoot([name]);
+    for (let attempt = 0; attempt < APP_ATTEMPTS; attempt++) {
+      const ports = await reservePair([...taken]);
+      for (const port of ports) taken.add(port);
+      const prefix = path.join(os.tmpdir(), 'xxii-app-test-');
+      const dataPath = await fs.mkdtemp(prefix);
+      try {
+        result = await runAppOnce(ports[0], ports[1], dataPath, root, admins);
+      } finally {
+        for (const port of ports) taken.delete(port);
+        await fs.rm(dataPath, { recursive: true, force: true, maxRetries: 5 });
+      }
+      const failed = result.code !== 0;
+      const busy = failed && result.output.includes('EADDRINUSE');
+      if (!busy) break;
+    }
+  } catch (error) {
+    result = { code: 1, output: `${error.stack}\n`, isLate: false };
+  } finally {
+    if (root !== '') await fs.rm(root, { recursive: true, force: true });
+  }
+  return { name, ...result, ms: Date.now() - started };
+};
+
+const appNames = async () => {
+  const application = path.join(ROOT, 'application');
+  const files = await fs.readdir(application, { recursive: true });
+  const names = [];
+  for (const file of files) {
+    const top = file.split(path.sep)[0];
+    const isApplication = top !== 'config' && top !== 'data';
+    if (file.endsWith('.test.js') && isApplication) {
+      names.push(path.basename(file, '.test.js'));
+    }
+  }
+  return names.toSorted();
+};
+
+const runAppTests = async () => {
+  const began = Date.now();
+  const start = process.argv.indexOf(APP_FLAG) + 1;
+  const chosen = process.argv.slice(start);
+  const names = chosen.length > 0 ? chosen : await appNames();
+  const admins = (await nodeAdmin()).userId;
+  const taken = new Set();
+  const results = [];
+  let next = 0;
+  const work = async () => {
+    while (next < names.length) {
+      const result = await runAppFile(names[next++], admins, taken);
+      const state = result.isLate ? 'stopped late' : `exit ${result.code}`;
+      const header = `\n=== ${result.name}\n`;
+      const footer = `=== ${result.name}: ${state} in ${result.ms} ms\n`;
+      process.stdout.write(header + result.output + footer);
+      results.push(result);
+    }
+  };
+  const count = Math.min(APP_PARALLEL, names.length);
+  await Promise.all(Array.from({ length: count }, work));
+  const failed = results.filter((result) => result.code !== 0);
+  const passed = results.length - failed.length;
+  const seconds = ((Date.now() - began) / 1000).toFixed(1);
+  const summary = `${passed} passed, ${failed.length} failed in ${seconds} s`;
+  process.stdout.write(`\nApplication tests: ${summary}\n`);
+  if (failed.length > 0) {
+    const list = failed.map((result) => result.name).join(', ');
+    process.stdout.write(`Failed: ${list}\n`);
+  }
+  process.exitCode = failed.length > 0 ? 1 : 0;
 };
 
 const readReserved = () => {
@@ -1108,7 +1373,7 @@ const establishDirect = async (browser, left, right) => {
     right,
     `const list = await app.api.direct.list();
     return list.some((item) => item.conversation === "${conversation}" &&
-      item.state === 'incoming');`,
+      item.state === 'incoming' && !item.blocked);`,
     45000,
   );
   await run(
@@ -1122,7 +1387,7 @@ const establishDirect = async (browser, left, right) => {
       tab,
       `const list = await app.api.direct.list();
       return list.some((item) => item.conversation === "${conversation}" &&
-        item.state === 'open' && item.keys >= 2);`,
+        item.state === 'open' && item.sent);`,
       45000,
     );
   }
@@ -1175,11 +1440,18 @@ module.exports = {
   audioLevel,
   script,
   stopServer,
-  startServer,
+  defer,
+  temporary,
   reservePort,
   startCallServer,
+  nodeAdmin,
+  connectAs,
+  closeDesk,
+  general: async () => (await generalOf()).scope,
+  openChat,
+  acceptAccount,
+  acceptPerson,
   launch,
-  readServer,
   run,
   wait,
   nickScript,

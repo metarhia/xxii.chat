@@ -6,8 +6,7 @@ import { originAudience, readChallenge } from './auth.js';
 import { queueLock } from './queue-lock.js';
 
 const DEADLINE_MS = 10000;
-const RETRY_CODES = ['auth/unknown-user', 'auth/unknown-head'];
-const PROOF_LIMITS = ['auth/proof-size', 'canonical/oversize'];
+const RETRY_CODE = 'auth/unknown-user';
 
 const idle = () => ({ state: 'idle', code: '' });
 
@@ -27,7 +26,6 @@ const createUpstreamAuth = (options) => {
   const { identity, origin, report = () => {} } = options;
   const { deadline = DEADLINE_MS } = options;
   let status = idle();
-  let known = '';
   const queue = queueLock();
   let settled = Promise.resolve(status);
   let listening = null;
@@ -43,19 +41,7 @@ const createUpstreamAuth = (options) => {
   ) => {
     connection.abort();
     connection = new AbortController();
-    known = '';
     settle({ state: 'closed', code });
-  };
-
-  const respond = async (request, signal) => {
-    try {
-      return await identity.respond(request);
-    } catch (error) {
-      const { withProof } = request;
-      if (!withProof || !PROOF_LIMITS.includes(error?.code)) throw error;
-      signal.throwIfAborted();
-      return identity.respond({ ...request, withProof: false });
-    }
   };
 
   const bind = async (metacom, challengeId) => {
@@ -67,15 +53,19 @@ const createUpstreamAuth = (options) => {
     }
   };
 
-  const listen = (api) => {
+  const listen = (metacom) => {
+    const api = metacom.api.auth;
     if (listening === api) return;
     listening = api;
     api.on('closed', (data) => {
-      if (listening === api) disconnect(data?.reason ?? 'closed');
+      if (listening !== api) return;
+      const reason = data?.reason ?? 'closed';
+      disconnect(reason);
+      options.onClosed?.(metacom, reason);
     });
   };
 
-  const attempt = async (metacom, audience, withProof, signal, judged) => {
+  const attempt = async (metacom, audience, withEvents, signal, judged) => {
     signal.throwIfAborted();
     const api = metacom.api.auth;
     const proposal = { protocol: PROTOCOL_VERSION, suite: SUITE, origin };
@@ -86,8 +76,8 @@ const createUpstreamAuth = (options) => {
     const channel = await bind(metacom, challengeId);
     signal.throwIfAborted();
     const expect = { role: 'server', audience };
-    const request = { challenge, expect, channel, withProof, judged };
-    const given = await respond(request, signal);
+    const request = { challenge, expect, channel, withEvents, judged };
+    const given = await identity.respond(request);
     signal.throwIfAborted();
     const principal = await api.authenticate({ response: given.text });
     return principal;
@@ -98,20 +88,19 @@ const createUpstreamAuth = (options) => {
     signal.throwIfAborted();
     const api = metacom.api.auth;
     if (!api?.challenge) return { state: 'unsupported', code: '' };
-    listen(api);
+    listen(metacom);
     const audience = await originAudience(origin);
     let isRetry = false;
     for (;;) {
       try {
-        const withProof = isRetry || known === '';
         const principal = await attempt(
           metacom,
           audience,
-          withProof,
+          isRetry,
           signal,
           judged,
         );
-        const { sessionId, head, userId, deviceId } = principal;
+        const { sessionId, userId, deviceId } = principal;
         const node = await options.verifyNode?.(
           metacom,
           origin,
@@ -123,7 +112,6 @@ const createUpstreamAuth = (options) => {
           state: 'authenticated',
           code: '',
           sessionId,
-          head,
           userId,
           deviceId,
         };
@@ -131,7 +119,7 @@ const createUpstreamAuth = (options) => {
         return authenticated;
       } catch (error) {
         signal.throwIfAborted();
-        const canRetry = !isRetry && RETRY_CODES.includes(error?.code);
+        const canRetry = !isRetry && error?.code === RETRY_CODE;
         if (!canRetry) throw error;
         isRetry = true;
       }
@@ -146,12 +134,10 @@ const createUpstreamAuth = (options) => {
       const logging = login(metacom, signal, judged);
       const next = await withDeadline(logging, deadline, signal);
       if (transport.aborted) return status;
-      known = next.head ?? '';
       return settle(next);
     } catch (error) {
       if (transport.aborted) return status;
       const code = error?.code ?? error?.message ?? 'auth/error';
-      known = '';
       report(error);
       return settle({ state: 'failed', code });
     } finally {
@@ -174,4 +160,4 @@ const createUpstreamAuth = (options) => {
   };
 };
 
-export { DEADLINE_MS, createUpstreamAuth };
+export { createUpstreamAuth };

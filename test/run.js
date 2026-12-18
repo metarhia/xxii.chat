@@ -3,8 +3,10 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { once } = require('node:events');
+const { spawn, spawnSync } = require('node:child_process');
 
+const FILE_MS = 15 * 60 * 1000;
 const ROOT = path.join(__dirname, '..');
 const DIR = __dirname;
 const HELPERS = new Set([
@@ -28,11 +30,8 @@ const UNIT = [
   'local-preferences-logic.js',
   'storage-domain-logic.js',
   'storage-schema-logic.js',
-  'blobs-list-logic.js',
   'storage-unsupported-logic.js',
-  'hosted-peer-logic.js',
   'studio-store-logic.js',
-  'storage-service-logic.js',
   'call-hands-logic.js',
   'call-keys-logic.js',
   'call-layout.js',
@@ -44,59 +43,68 @@ const UNIT = [
   'call-volume.js',
   'canonical-logic.js',
   'capture-logic.js',
-  'chat-records.js',
-  'authorship-logic.js',
+  'chat-threads-logic.js',
+  'chat-window-logic.js',
+  'chat-history-logic.js',
+  'chat-groups-logic.js',
+  'chat-entry-logic.js',
+  'chat-scope-logic.js',
+  'chat-states-logic.js',
+  'chat-lists-logic.js',
+  'chat-outbox-logic.js',
+  'chat-delivery-logic.js',
+  'chat-peers-logic.js',
+  'node-history-logic.js',
   'contributions-logic.js',
   'contact-identity-logic.js',
   'compositor-logic.js',
   'device-keys-logic.js',
   'devices-view-logic.js',
+  'delivery-logic.js',
   'device-settings-logic.js',
-  'device-quarantine-logic.js',
-  'device-revocation-logic.js',
-  'revocation-wiring-logic.js',
-  'anchors-wiring-logic.js',
   'auth-logic.js',
   'file-retention-logic.js',
-  'file-operation-logic.js',
   'file-mesh-logic.js',
-  'file-blobs-logic.js',
+  'file-rights-logic.js',
   'file-service-logic.js',
+  'file-sources-logic.js',
+  'file-swarm-logic.js',
+  'file-swarm-link-logic.js',
+  'file-links-logic.js',
+  'file-watch-logic.js',
+  'file-shares-logic.js',
   'file-modes-logic.js',
-  'file-retain-logic.js',
   'file-playback-logic.js',
-  'file-relay-logic.js',
+  'node-blobs-logic.js',
   'file-recordings-logic.js',
-  'file-transfer-logic.js',
   'file-stream-logic.js',
   'file-manifest-logic.js',
   'hidden-logic.js',
   'chat-collections-logic.js',
   'hpke-logic.js',
-  'direct-keys-logic.js',
   'conversation-record-logic.js',
-  'direct-service-logic.js',
-  'direct-receipts-logic.js',
-  'direct-block-logic.js',
-  'direct-chat-logic.js',
-  'outbox-logic.js',
-  'protected-log-logic.js',
+  'contact-invitation-logic.js',
+  'contact-nodes-logic.js',
+  'direct-renewal-logic.js',
   'protected-storage-logic.js',
-  'personal-service-logic.js',
-  'personal-keys-logic.js',
-  'personal-sync-logic.js',
   'personal-registry-logic.js',
   'personal-hub-logic.js',
   'personal-merge-logic.js',
+  'personal-list-logic.js',
+  'personal-files-logic.js',
   'personal-state-logic.js',
-  'membership-anchor-logic.js',
-  'membership-sync-logic.js',
-  'personal-peers-logic.js',
   'personal-mesh-logic.js',
-  'personal-gaps-logic.js',
-  'protected-journal-logic.js',
-  'protected-operation-logic.js',
-  'keyring-logic.js',
+  'account-keys-logic.js',
+  'account-list-logic.js',
+  'account-store-logic.js',
+  'account-persistence.js',
+  'account-writer-logic.js',
+  'list-keys-logic.js',
+  'list-entry-logic.js',
+  'list-accounts-logic.js',
+  'account-cache-logic.js',
+  'list-key-chain-logic.js',
+  'list-delivery-logic.js',
   'ice.js',
   'identity-logic.js',
   'identity-reset-logic.js',
@@ -106,15 +114,11 @@ const UNIT = [
   'markdown.js',
   'media-capture.js',
   'media-policy.js',
-  'membership-logic.js',
-  'membership-persistence.js',
-  'membership-store.js',
-  'membership-transfer.js',
   'mesh-rules-logic.js',
   'mirror-logic.js',
   'notifications-logic.js',
+  'speech-logic.js',
   'pair-logic.js',
-  'operation-auth-logic.js',
   'pairing-invitation-logic.js',
   'pairing-link-logic.js',
   'pairing-logic.js',
@@ -128,7 +132,6 @@ const UNIT = [
   'storage-retention-logic.js',
   'stale-notice-logic.js',
   'conflict-service-logic.js',
-  'reservation-service-logic.js',
   'conflict-recovery-logic.js',
   'conflict-center-logic.js',
   'stale-announcer-logic.js',
@@ -143,21 +146,19 @@ const UNIT = [
   'relay-logic.js',
   'replies.js',
   'peer-session-logic.js',
+  'peer-file-link-logic.js',
   'site-data-logic.js',
   'storage-usage-logic.js',
   'upstream-auth-logic.js',
   'protection-board-logic.js',
   'mesh-notes-logic.js',
   'node-link-logic.js',
-  'known-signaling-logic.js',
   'node-pin-logic.js',
   'link-notes-logic.js',
   'mesh-mirror-logic.js',
   'transport-protection-logic.js',
   'studio-layout.js',
   'video-edit-logic.js',
-  'video-transfer-logic.js',
-  'video-swarm-logic.js',
   'whip-logic.js',
   'session-client-logic.js',
   'worker-session-logic.js',
@@ -165,10 +166,16 @@ const UNIT = [
 
 const BROWSER = [
   'browser.js',
+  'admission-browser.js',
   'conflict-dialog.js',
-  'reservation-indicator.js',
   'stale-alert.js',
-  'hosted-selection.js',
+  'period-clock.js',
+  'node-history-node.js',
+  'chat-delivery-node.js',
+  'two-node-files.js',
+  'two-nodes-browser.js',
+  'list-delivery-node.js',
+  'personal-sync-node.js',
   'node-session.js',
   'node-pin.js',
   'node-switch.js',
@@ -190,18 +197,20 @@ const BROWSER = [
   'call-turn.js',
   'calls.js',
   'chat-actions.js',
+  'chat-groups-browser.js',
+  'chat-groups-node.js',
   'chat-markdown.js',
   'chat-replies.js',
   'components.js',
   'identity-browser.js',
   'pairing-browser.js',
-  'personal-browser.js',
   'personal-state-browser.js',
   'multi-device-files.js',
   'multi-device-chat.js',
   'personal-devices-browser.js',
   'linked-devices.js',
   'lock-browser.js',
+  'worker-return.js',
   'layout-zones.js',
   'menu.js',
   'notifications-settings.js',
@@ -238,13 +247,13 @@ const MEDIA = [
   'studio-stage.js',
   'studio.js',
   'video-editor.js',
-  'video-swarm.js',
 ];
 
 const liveFile = (name) =>
   name.startsWith('call-') ||
   name === 'browser.js' ||
   name === 'calls.js' ||
+  name === 'two-nodes-browser.js' ||
   name === 'sidebar-actions.js';
 
 const grouped = {
@@ -292,54 +301,108 @@ const shardOf = (list) => {
 
 const concurrency = (name) => {
   if (name === 'unit') return Math.max(1, os.availableParallelism() - 1);
-  const chosen = Number(process.env.XXII_BROWSER_CONCURRENCY || 1);
-  return Math.max(1, chosen);
+  const fallback = name === 'browser' ? 2 : 1;
+  const width = Number(process.env.XXII_BROWSER_CONCURRENCY);
+  return Number.isSafeInteger(width) && width > 0 ? width : fallback;
 };
 
-const runNode = (args, env) => {
-  const options = { cwd: ROOT, stdio: 'inherit' };
-  if (env) options.env = env;
-  const result = spawnSync(process.execPath, args, options);
-  return result.status === null ? 1 : result.status;
+const stopTree = (pid) => {
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/pid', String(pid), '/t', '/f']);
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
 };
 
-const runList = (list, count) => {
-  if (list.length === 0) return 0;
-  const paths = list.map((file) => path.join('test', file));
-  const flag = `--test-concurrency=${count}`;
-  return runNode(['--test', flag, ...paths], null);
+const active = new Set();
+let interrupted = false;
+
+const interrupt = () => {
+  interrupted = true;
+  for (const pid of active) stopTree(pid);
 };
 
-const runCategory = (name) => {
+const runFile = async (file, limit) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xxii-run-'));
+  const env = { ...process.env, TMPDIR: dir, XXII_PORT_ROOT: os.tmpdir() };
+  delete env.NODE_TEST_CONTEXT;
+  const options = { cwd: ROOT, stdio: 'inherit', env, detached: true };
+  const args = ['--test', '--test-isolation=none', path.resolve(DIR, file)];
+  const child = spawn(process.execPath, args, options);
+  const { pid } = child;
+  if (pid) active.add(pid);
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    console.error(`test/${path.basename(file)} timed out after ${limit} ms`);
+    stopTree(pid);
+  }, limit);
+  try {
+    const [code] = await once(child, 'exit');
+    if (code === 0 && !late) return 0;
+    if (!late) console.error(`test/${path.basename(file)} failed`);
+    return 1;
+  } finally {
+    clearTimeout(timer);
+    active.delete(pid);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+};
+
+const runList = async (list, count, limit = FILE_MS) => {
+  const queue = list.values();
+  let status = 0;
+  const worker = async () => {
+    for (const file of queue) {
+      try {
+        if (interrupted) return;
+        if (await runFile(file, limit)) status = 1;
+      } catch (error) {
+        console.error(file, error);
+        status = 1;
+      }
+    }
+  };
+  const length = Math.min(count, list.length);
+  await Promise.all(Array.from({ length }, worker));
+  if (interrupted) return 1;
+  return status;
+};
+
+const runCategory = async (name) => {
   if (name === 'backend') {
-    return runNode([path.join(DIR, 'harness.js'), '--app-tests']);
+    const args = [path.join(DIR, 'harness.js'), '--app-tests'];
+    const options = { cwd: ROOT, stdio: 'inherit' };
+    return spawnSync(process.execPath, args, options).status ?? 1;
   }
   const list = shardOf(grouped[name] ?? []);
   if (name !== 'browser') return runList(list, concurrency(name));
   const live = list.filter(liveFile);
   const plain = list.filter((file) => !liveFile(file));
-  const width = Math.max(1, Number(process.env.XXII_BROWSER_CONCURRENCY || 2));
-  const plainStatus = runList(plain, width);
-  const liveStatus = runList(live, 1);
+  const plainStatus = await runList(plain, concurrency(name));
+  const liveStatus = await runList(live, 1);
   return plainStatus || liveStatus;
 };
 
-const category = process.argv[2];
-const order =
-  category === 'all'
-    ? ['smoke', 'unit', 'backend', 'browser', 'media']
-    : [category];
-
-const known = Boolean(grouped[category]) || category === 'backend';
-const usage = 'Usage: node test/run.js unit|backend|smoke|browser|media|all\n';
-if (!category || (category !== 'all' && !known)) {
-  process.stderr.write(usage);
-  process.exitCode = 1;
-} else {
-  let status = 0;
-  for (const name of order) {
-    status = runCategory(name);
-    if (status !== 0) break;
+const main = async (category) => {
+  const all = ['smoke', 'unit', 'backend', 'browser', 'media'];
+  if (category !== 'all' && !all.includes(category)) {
+    console.error(`Usage: node test/run.js ${all.join('|')}|all`);
+    process.exitCode = 1;
+    return;
   }
-  process.exitCode = status;
-}
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  for (const name of category === 'all' ? all : [category]) {
+    process.exitCode = await runCategory(name);
+    if (process.exitCode !== 0) break;
+  }
+};
+
+if (require.main === module) main(process.argv[2]);
+
+module.exports = { runList };

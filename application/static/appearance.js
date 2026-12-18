@@ -113,4 +113,4 @@ class Appearance {
   }
 }
 
-export { Appearance, resolveTheme };
+export { Appearance };

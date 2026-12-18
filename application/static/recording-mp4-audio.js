@@ -174,6 +174,7 @@ const samplesOf = function* (table, view, fileSize, scale, edit) {
   let remaining = 0;
   let delta = 0;
   let ticks = 0;
+  let left = fileSize;
   for (let chunk = 1; chunk <= chunks.count; chunk++) {
     let layout = map.start + mapping * 12;
     if (mapping + 1 < map.count && view.getUint32(layout + 12) === chunk) {
@@ -201,9 +202,9 @@ const samplesOf = function* (table, view, fileSize, scale, edit) {
         if (!remaining || !delta) throw unsupported();
       }
       const size = fixed || view.getUint32(sizes.start + sample * 4);
-      if (!size || !Number.isSafeInteger(at) || at + size > fileSize) {
-        throw unsupported();
-      }
+      left -= size;
+      const isInside = size > 0 && left >= 0 && Number.isSafeInteger(at);
+      if (!isInside || at + size > fileSize) throw unsupported();
       const time = ticks / scale - edit.trim + edit.delay;
       if (time < edit.end) {
         yield {
@@ -297,6 +298,7 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
     if (!edits) edit.trim = trim;
     else if (trim) edit.lead = trim;
     const extendsBox = child(movie, 'mvex');
+    if (extendsBox && edit.end === edit.delay) edit.end = Infinity;
     if (extendsBox && (!sizeBox || !view.getUint32(sizeBox.start + 8))) {
       const trackHeader = child(track, 'tkhd');
       const id = trackHeader && afterDates(read, trackHeader);

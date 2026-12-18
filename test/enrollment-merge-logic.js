@@ -2,69 +2,76 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const build = require('./fixtures/multi-device/personal-build.js');
+const accounts = require('./fixtures/multi-device/account-build.js');
 const {
   openProductStorage,
   seedProduct,
 } = require('./fixtures/multi-device/storage.js');
 
 const STATIC = '../application/static/';
-const PERMISSIONS = ['read-personal', 'write-personal'];
 const PEER = 'e'.repeat(64);
 const NOTE = 'note-f8015175-fc40-4216-bb89-0f619761651d';
 const QUOTE = 'note-e8015175-fc40-4216-bb89-0f619761651d';
 
 test('approval binds each merge to its original installations', async (t) => {
-  const lib = await build.load();
   const { createEnrollmentMerge } = await import(
     `${STATIC}enrollment-merge.js`
   );
-  const { editDraft } = await import(`${STATIC}drafts-merge.js`);
   const { targetOf } = await import(`${STATIC}personal-merge.js`);
-  const source = await build.createUser(lib, 'merge-source');
-  const dest = await build.createUser(lib, 'merge-destination');
+  const { isPaged, newestOf } = await import(`${STATIC}personal-registry.js`);
+  const alib = await accounts.load();
+  const source = await accounts.createUser(alib, 'merge-source');
+  const dest = await accounts.createUser(alib, 'merge-destination');
   const { userId: from } = source;
   const { userId: to } = dest;
   const joining = source.devices.a;
   const { deviceId } = joining;
-  const admit = await build.admitStep(
-    lib,
-    null,
-    await dest.state(),
-    dest.devices.a,
-    joining,
-    PERMISSIONS,
-    'full',
-    1,
-  );
-  await dest.store.submit(admit.text);
+  const admin = dest.devices.a;
+  const pop = await alib.list.signPop({
+    userId: to,
+    action: 'add',
+    device: joining.descriptor,
+    signPrivate: joining.keys.signPrivate,
+  });
+  const added = await alib.list.createAdd({
+    state: dest.state(),
+    issuer: admin.deviceId,
+    signPrivate: admin.keys.signPrivate,
+    device: joining.descriptor,
+    pop,
+    seed: dest.seed(),
+  });
   const storage = await openProductStorage();
   t.after(() => storage.close());
   const { productId, findProductRecord } = await import(
     `${STATIC}storage-schema.js`
   );
-  const { personalScope } = lib.scopes;
-  const namespace = await lib.protectedRecords.protectedNamespace(
-    from,
-    personalScope(from),
-  );
-  const materialize = (entity, key, fields) => ({
-    entity,
-    target: targetOf(entity, key),
-    data: lib.gs.assign(fields, { time: 1, replica: 'source' }),
+  const { personalScope } = await import(`${STATIC}scopes.js`);
+  const { protectedNamespace } = await import(`${STATIC}protected-records.js`);
+  const gs = await import(`${STATIC}globalstorage.js`);
+  const namespace = await protectedNamespace(from, personalScope(from));
+  const materialize = (entity, key, value) => {
+    const target = targetOf(entity, key);
+    const rank = () => ({ newest: newestOf(entity, target, value) });
+    const fields = isPaged(entity) ? { ...value, ...rank() } : value;
+    const data = gs.assign(fields, { time: 1, replica: 'source' });
+    return { entity, target, data };
+  };
+  const draftOf = (key, text, mentions = []) => ({
+    key,
+    text,
+    mentions,
+    files: [],
+    seen: 0,
   });
-  const draft = {
-    ...editDraft({}, deviceId, { text: 'Draft from the source' }, 10),
-    key: 'general',
-  };
-  const privateDraft = {
-    ...editDraft({}, deviceId, { text: 'Private draft' }, 11),
-    key: 'unlisted',
-  };
+  const draft = draftOf('general', 'Draft from the source');
+  const privateDraft = draftOf('unlisted', 'Private draft');
+  const mentioned = draftOf('news', 'With a mention', [[PEER, 'Contact']]);
   const deltas = [
     materialize('app-settings', 'main', { theme: 'light', density: 'compact' }),
     materialize('drafts', 'general', draft),
     materialize('drafts', 'unlisted', privateDraft),
+    materialize('drafts', 'news', mentioned),
     materialize('saved-messages', NOTE, {
       key: NOTE,
       on: true,
@@ -95,27 +102,25 @@ test('approval binds each merge to its original installations', async (t) => {
   await seedProduct(storage, 'chat', 'general', 'hosted:chat:general', {
     name: 'General',
   });
+  await seedProduct(storage, 'chat', 'news', 'hosted:chat:news', {
+    name: 'News',
+  });
   await seedProduct(storage, 'chat', 'unlisted', 'hosted:chat:unlisted', {
     name: 'Unlisted',
     visibility: 'unlisted',
-  });
-  await seedProduct(storage, 'message', 'm1', 'hosted:chat:general', {
-    chat: 'general',
   });
   const addresses = { owner: from, items: [{ peer: PEER, name: 'Contact' }] };
   const settingsTarget = targetOf('app-settings', 'main');
   const targetData = new Map([[settingsTarget, { theme: 'system' }]]);
   const draftTarget = targetOf('drafts', 'general');
-  targetData.set(draftTarget, {
-    key: 'general',
-    ...editDraft({}, deviceId, {}, 20),
-  });
+  targetData.set(draftTarget, draftOf('general', 'Destination text'));
   let own = { userId: from, deviceId, enrolled: null };
-  let keyAccess = false;
   const identity = {
     api: { identity: async () => own },
-    useMembership: (read) =>
-      read(own.userId === from ? source.store : dest.store),
+    useAccount: (read) =>
+      read({
+        state: () => (own.userId === from ? source.state() : added.state),
+      }),
   };
   const applied = [];
   const personal = {
@@ -123,7 +128,6 @@ test('approval binds each merge to its original installations', async (t) => {
       state: 'ready',
       scope: personalScope(to),
       deviceId,
-      keys: { keys: keyAccess ? 1 : 0 },
     }),
     async fillMissing(mutation, expected, options = {}) {
       const { target, fields } = mutation;
@@ -154,10 +158,11 @@ test('approval binds each merge to its original installations', async (t) => {
   });
   assert.ok(!JSON.stringify(review).includes('Other author'));
   assert.ok(!JSON.stringify(review).includes('Private draft'));
-  const id = lib.ids.randomId();
-  const request = { id, to, review, perms: PERMISSIONS, addresses };
+  assert.ok(!JSON.stringify(review).includes('With a mention'));
+  const id = alib.ids.randomId();
+  const request = { id, to, review, kind: 'full', addresses };
   await assert.rejects(
-    merge.stage({ ...request, perms: ['read-personal'] }),
+    merge.stage({ ...request, kind: 'storage' }),
     /merge-permission/,
   );
   const different = { ...addresses, items: [{ peer: PEER, name: 'Changed' }] };
@@ -171,14 +176,12 @@ test('approval binds each merge to its original installations', async (t) => {
 
   own = { userId: to, deviceId, enrolled: { id, from, policy: 'merge' } };
   const reopened = create();
-  assert.equal((await reopened.resume()).state, 'pending');
-  keyAccess = true;
   assert.equal((await reopened.resume()).state, 'complete');
   assert.deepEqual(targetData.get(settingsTarget), {
     theme: 'system',
     density: 'compact',
   });
-  assert.equal(targetData.get(draftTarget).seed, undefined);
+  assert.equal(targetData.get(draftTarget).text, 'Destination text');
   assert.deepEqual(targetData.get(targetOf('contacts', PEER)), {
     key: PEER,
     name: 'Contact',
@@ -203,27 +206,4 @@ test('approval binds each merge to its original installations', async (t) => {
   assert.equal(stored.data.items ?? null, null);
   assert.equal(stored.data.settings ?? null, null);
   assert.equal(stored.data.from, from);
-});
-
-test('destination drafts and clears supersede imported text', async () => {
-  const { clearDraft, editDraft, resolveDraft } = await import(
-    `${STATIC}drafts-merge.js`
-  );
-  const seed = { key: 'general', seed: 'Imported text' };
-  assert.equal(resolveDraft(seed).current.text, 'Imported text');
-  const destination = editDraft(
-    {},
-    'other-device',
-    { text: 'Destination text' },
-    9,
-  );
-  assert.equal(
-    resolveDraft({ ...seed, ...destination }).current.text,
-    'Destination text',
-  );
-  const clear = clearDraft(destination, 'other-device', 10);
-  assert.deepEqual(resolveDraft({ ...seed, ...clear }), {
-    current: null,
-    conflicts: [],
-  });
 });

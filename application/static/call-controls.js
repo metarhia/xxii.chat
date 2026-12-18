@@ -475,8 +475,10 @@ const programItems = (stage) => {
 
 const callItems = (stage, isPhone) => {
   const items = isPhone ? [] : copyItems(stage);
+  if (!stage.session?.betweenNodes) {
+    items.push(option('handoff', 'Move to another device', 'devices'));
+  }
   items.push(
-    option('handoff', 'Move to another device', 'devices'),
     option('shortcuts', 'Keyboard shortcuts · Ctrl /', 'keyboard'),
     option('settings', 'Settings…', 'settings'),
   );
@@ -1118,5 +1120,5 @@ class CallControls {
 }
 
 export { CallControls, createSharing, createIconButton, pipSupported };
-export { paintIconToggle, paintDeviceToggles, paintReaction, PIP_MISSING };
-export { MIC_HINT, CAMERA_HINT, REACT_HINT };
+export { paintDeviceToggles, paintReaction, PIP_MISSING, MIC_HINT };
+export { CAMERA_HINT, REACT_HINT };

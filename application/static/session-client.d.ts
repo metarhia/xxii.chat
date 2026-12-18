@@ -6,7 +6,7 @@ interface SessionStatus {
   state: 'unprotected' | 'locked' | 'unlocked';
   derivation: PasswordDerivation | null;
   session: { id: string; unlockedAt: number; lastActivity: number } | null;
-  policy: LockSettings;
+  readonly policy: Readonly<LockSettings>;
   retryAt: number;
 }
 
@@ -19,7 +19,7 @@ interface SessionClientOptions {
 declare class SessionClient extends EventTarget {
   constructor(options: SessionClientOptions);
   readonly state: ClientState;
-  readonly policy: LockSettings;
+  readonly policy: Readonly<LockSettings>;
   readonly isProtected: boolean;
   status(): Promise<SessionStatus>;
   open(): Promise<boolean>;

@@ -191,6 +191,20 @@ test('inactivity past the deadline locks and reloads', async (t) => {
   assert.equal(worker.calls.at(-1).op, 'lock');
 });
 
+test('a status reply cannot undo a shorter idle time', async (t) => {
+  const { client, clock, win } = await unlockedClient(t, {
+    idle: 5 * MINUTE,
+    sleep: true,
+  });
+  const reading = client.status();
+  client.setPolicy({ idle: MINUTE, sleep: true });
+  assert.equal((await reading).policy.idle, 5 * MINUTE);
+  clock.now += MINUTE;
+  t.mock.timers.tick(MINUTE);
+  assert.equal(win.reloads, 1);
+  assert.equal(client.state, 'locked');
+});
+
 test('a clock jump locks when sleep detection is on', async (t) => {
   const { client, clock, win } = await unlockedClient(t);
   clock.skew += 6000;

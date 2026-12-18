@@ -1,6 +1,8 @@
 export interface Attachment {
   id: string;
-  checksum: string;
+  /** The file's `blob` in its entry; with `scope` it names the file. */
+  blob: string;
+  scope: string;
   mime: string;
   name: string;
   size: number;
@@ -28,10 +30,19 @@ interface TimelineRecord {
   feed?: string;
   edited?: number;
   pinned?: boolean;
-  deleted?: boolean;
+  deleted?: number;
+  status?: 'confirmed' | 'pending' | 'failed' | 'unconfirmed';
+  delivered?: boolean;
+  unreadable?: boolean;
 }
 
 interface TimelineDetails {
+  delivery: string;
+  /** Who deleted it when that was not the author, else empty. */
+  deleter?: string;
+  deletable: boolean;
+  restorable: boolean;
+  cancellable?: boolean;
   isArticle: boolean;
   threadRoot: string;
   replyCount: number;
@@ -76,7 +87,10 @@ interface TimelineRenderers {
       transcript: TranscriptControls | null;
     },
   ): HTMLElement;
-  imageSource(file: Attachment, node: HTMLElement): string | undefined;
+  imageSource(file: Attachment): string;
+  fileState(blob: string): string;
+  /** The name of the account, marked when another account shares it. */
+  authorName(author: string, nick?: string): string;
 }
 
 interface ChatTimeline extends HTMLElement {
@@ -94,7 +108,6 @@ interface ChatTimeline extends HTMLElement {
   openEditor(row: HTMLElement, value: string, limit: number): boolean;
   placeEditor(row: HTMLElement | null): boolean;
   closeEditor(): void;
-  set editNote(lines: string[]);
   focusEditor(): void;
   item(id: string): HTMLElement | null;
   kind(node: HTMLElement): '' | 'message' | 'post' | 'article';
@@ -108,11 +121,12 @@ interface ChatTimeline extends HTMLElement {
   messageIds(): string[];
   paintPicked(ids: Set<string> | null): void;
   readControl(id: string): HTMLButtonElement | null;
-  images(checksum: string): HTMLElement[];
-  showPreview(checksum: string, url: string): void;
-  markWaiting(checksum: string): void;
-  watchImages(node: HTMLElement, observer: IntersectionObserver): void;
-  ignoreImages(node: HTMLElement, observer: IntersectionObserver): void;
+  reloadImages(blob: string): void;
+  paintSending(
+    record: TimelineRecord,
+    details: Pick<TimelineDetails, 'delivery' | 'restorable' | 'cancellable'>,
+  ): void;
+  paintFile(blob: string, text: string): void;
   heading(index: number | string): HTMLElement | null;
   move(current: HTMLElement, delta: number): HTMLElement | 'older' | 'composer';
   lastEntry(): HTMLElement | null;

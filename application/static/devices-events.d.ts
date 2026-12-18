@@ -1,11 +1,6 @@
-import type { MembershipView } from './membership-view.js';
+import type { AccountView } from './account-view.js';
 
-type DeviceEventType =
-  | 'admitted'
-  | 'revoked'
-  | 'permissions'
-  | 'admin'
-  | 'recovered';
+type DeviceEventType = 'added' | 'removed' | 'admin' | 'recovered';
 
 interface DeviceEvent {
   type: DeviceEventType;
@@ -16,11 +11,10 @@ interface DeviceEvent {
 
 interface Snapshot {
   userId: string;
-  gen: number;
   admin: string;
   head: string;
-  devices: Record<string, { name: string; preset: string; perms: string }>;
-  revoked: string[];
+  devices: Record<string, { name: string; kind: string }>;
+  removed: string[];
 }
 
 interface Seen {
@@ -33,9 +27,7 @@ interface Store {
   setItem(key: string, value: string): void;
 }
 
-declare const KEY: string;
-declare const LIMIT: number;
-declare function snapshotOf(membership: MembershipView): Snapshot;
+declare function snapshotOf(membership: AccountView): Snapshot;
 declare function diffSnapshots(
   before: Snapshot | null,
   after: Snapshot,
@@ -45,7 +37,7 @@ declare function loadSeen(storage?: Store | null): Seen;
 declare function saveSeen(storage: Store | null | undefined, seen: Seen): void;
 declare function advance(
   seen: Seen,
-  membership: MembershipView,
+  membership: AccountView,
   at: number,
   labels?: Record<string, string>,
 ): { seen: Seen; fresh: DeviceEvent[] };
@@ -56,8 +48,6 @@ export {
   DeviceEvent,
   Snapshot,
   Seen,
-  KEY,
-  LIMIT,
   snapshotOf,
   diffSnapshots,
   loadSeen,

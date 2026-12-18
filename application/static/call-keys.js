@@ -113,4 +113,4 @@ const helpOf = () => {
   return rows.concat([HOLD, LEAVE_NOTE]);
 };
 
-export { SHORTCUTS, shortcutOf, isTalkKey, createTalk, stepTalk, helpOf };
+export { shortcutOf, isTalkKey, createTalk, stepTalk, helpOf };

@@ -2,6 +2,39 @@
 
 const assert = require('node:assert/strict');
 const { createHmac, randomBytes } = require('node:crypto');
+const build = require('./account-build.js');
+
+const ADMIN = 'XXII_TEST_ADMIN';
+
+let admin = null;
+
+// An account rebuilt from its events: the server and the tests in it
+// know the same administrator as the harness that started them
+const userOf = async (lib, tag, texts) => {
+  const state = await lib.list.replay(texts);
+  const device = await build.deviceOf(lib, `${tag}-a`, `${tag} laptop`);
+  return {
+    tag,
+    userId: state.userId,
+    devices: { a: device },
+    texts: () => texts.slice(),
+    state: () => state,
+  };
+};
+
+const adminOf = async () => {
+  const lib = await build.load();
+  const given = process.env[ADMIN];
+  if (given) return userOf(lib, build.NODE_ADMIN, JSON.parse(given));
+  const user = await build.createAdmin(lib);
+  process.env[ADMIN] = JSON.stringify(user.texts());
+  return user;
+};
+
+const nodeAdmin = () => {
+  admin ??= adminOf();
+  return admin;
+};
 
 const refused = () => {
   const error = new Error('No established session');
@@ -20,6 +53,12 @@ const createSession = (options = {}) => {
     return new Uint8Array(mac.digest());
   };
   return { protection, exportBinding };
+};
+
+// The signed descriptor a device presents when it signs in
+const descriptorOf = async (device) => {
+  const records = await import(`${build.STATIC}identity-records.js`);
+  return records.signDescriptor(device.descriptor, device.keys.signPrivate);
 };
 
 const channelOf = async (auth, client, challenge) => {
@@ -41,9 +80,9 @@ const createClient = (source) => {
 
 const createLogin = ({ domain, protocol, origin, network, isRefused }) => {
   const clients = [];
-  const login = async (user, label) => {
-    const client = createClient(`${network}.${clients.length + 1}`);
-    clients.push(client);
+  let helpers = 0;
+  let chief = null;
+  const signIn = async (client, user, label) => {
     const { challenge } = await domain.auth.challenge(client, {
       protocol: 1,
       suite: 'xxii-md-v1',
@@ -54,16 +93,46 @@ const createLogin = ({ domain, protocol, origin, network, isRefused }) => {
       challenge,
       channel: await channelOf(protocol, client, challenge),
       keys: { deviceId: device.deviceId, ...device.keys },
-      descriptor: device.record,
-      genesis: user.genesis.text,
-      store: user.store,
+      descriptor: await descriptorOf(device),
+      userId: user.userId,
+      events: user.texts(),
     });
     const answer = { response: given.text };
     const principal = await domain.auth.authenticate(client, answer);
-    assert.ok(!isRefused(principal));
+    const reason = `${principal?.code} ${principal?.cause ?? ''}`;
+    assert.ok(!isRefused(principal), reason);
     return client;
   };
-  return { clients, login };
+  const helper = (user, label) => {
+    helpers++;
+    return signIn(createClient(`${network}.0.${helpers}`), user, label);
+  };
+  const decide = async (user, action) => {
+    chief ??= nodeAdmin().then((account) => helper(account, 'a'));
+    const args = { userId: user.userId };
+    const item = await domain.admission.decide(await chief, args, action);
+    assert.ok(!isRefused(item), item?.code);
+    return item;
+  };
+  const accept = async (user) => {
+    await domain.admission.load();
+    if (domain.admission.serves({ userId: user.userId })) return;
+    const known = domain.admission.records.has(user.userId);
+    if (!known) {
+      const [label] = Object.keys(user.devices);
+      const client = await helper(user, label);
+      const view = await domain.admission.request(client, {});
+      assert.ok(!isRefused(view), view?.code);
+    }
+    await decide(user, 'accept');
+  };
+  const login = async (user, label, options = {}) => {
+    if (options.accept !== false) await accept(user);
+    const client = createClient(`${network}.${clients.length + 1}`);
+    clients.push(client);
+    return signIn(client, user, label);
+  };
+  return { clients, login, accept, decide, nodeAdmin };
 };
 
 const patch = (target, values) => {
@@ -75,4 +144,12 @@ const patch = (target, values) => {
   return () => Object.assign(target, previous);
 };
 
-module.exports = { createSession, createClient, createLogin, channelOf, patch };
+module.exports = {
+  descriptorOf,
+  createSession,
+  createClient,
+  createLogin,
+  channelOf,
+  patch,
+  nodeAdmin,
+};

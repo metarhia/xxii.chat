@@ -1,4 +1,4 @@
-import { containerOf, byTime } from './chat.js';
+import { byPosition } from './chat.js';
 
 const THREAD_COLORS = 32;
 
@@ -30,7 +30,8 @@ const repliesOf = (replies, root) => {
   return thread;
 };
 
-const threadOf = (replies, root) => repliesOf(replies, root).toSorted(byTime);
+const threadOf = (replies, root) =>
+  repliesOf(replies, root).toSorted(byPosition);
 
 const threadSize = (replies, root) => repliesOf(replies, root).length;
 
@@ -53,27 +54,4 @@ const hashOf = (text) => {
 
 const colorOf = (root) => hashOf(root) % THREAD_COLORS;
 
-const repliesToMe = (records, me, readAt) => {
-  const found = new Map();
-  for (const id of records.keys()) {
-    const record = records.get(id);
-    const parent = records.get(record.replyTo);
-    const chat = containerOf(record);
-    if (!parent || parent.author !== me || record.author === me) continue;
-    if (chat === undefined || record.timestamp <= readAt(chat)) continue;
-    const list = found.get(chat) ?? [];
-    list.push({ id, timestamp: record.timestamp });
-    found.set(chat, list);
-  }
-  const mine = new Map();
-  for (const chat of found.keys()) {
-    const ids = found
-      .get(chat)
-      .toSorted(byTime)
-      .map((reply) => reply.id);
-    mine.set(chat, ids);
-  }
-  return mine;
-};
-
-export { rootOf, threadOf, threadSize, threadRootOf, colorOf, repliesToMe };
+export { rootOf, threadOf, threadSize, threadRootOf, colorOf };

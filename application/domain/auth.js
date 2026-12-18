@@ -18,25 +18,17 @@ const PUBLIC_CODES = new Set([
   'auth/device',
   'auth/descriptor',
   'auth/signature',
-  'auth/inactive',
   'auth/revoked',
   'auth/unknown-user',
-  'auth/unknown-head',
-  'auth/branch',
-  'auth/position',
-  'auth/proof',
-  'auth/proof-size',
-  'auth/proof-shape',
   'auth/response-shape',
   'auth/invalid',
 ]);
 
 const MODULES = [
   ['auth', 'auth.js'],
-  ['cache', 'membership-cache.js'],
-  ['permissions', 'permissions.js'],
   ['protocol', 'protocol.js'],
   ['suite', 'suite.js'],
+  ['home', 'node-home.js'],
 ];
 
 const { fail } = lib.shared;
@@ -59,15 +51,53 @@ const isEstablished = (client) =>
 const isLive = (client, state) =>
   domain.auth.states.get(client) === state && isEstablished(client);
 
+const unavailable = () => fail('guest/unavailable');
+
+const RELEASES = [
+  ['presence', 'release'],
+  ['call', 'drop'],
+  ['video', 'drop'],
+  ['pairing', 'release'],
+  ['accounts', 'release'],
+  ['chats', 'release'],
+  ['periods', 'release'],
+  ['admission', 'release'],
+];
+
 ({
   lib: null,
-  cache: null,
   table: null,
   states: new WeakMap(),
   sessions: new Map(),
+  watched: new WeakSet(),
   total: 0,
   verifying: 0,
   inflight: new Map(),
+
+  async start() {
+    application.setLimitKey(({ client }) => {
+      const principal =
+        domain.auth.states.get(client)?.principal ??
+        domain.guests.sessions.get(client);
+      return principal ? `account:${principal.userId}` : undefined;
+    });
+  },
+
+  watch(client) {
+    const { watched } = domain.auth;
+    if (watched.has(client)) return;
+    watched.add(client);
+    client.on('close', () => domain.auth.closed(client));
+  },
+
+  closed(client) {
+    for (const [unit, method] of RELEASES) {
+      Promise.try(() => domain[unit][method](client)).catch((error) => {
+        console.error(error);
+      });
+    }
+    domain.auth.release(client);
+  },
 
   library() {
     domain.auth.lib ??= Object.fromEntries(
@@ -78,16 +108,13 @@ const isLive = (client, state) =>
 
   shared() {
     const { auth } = domain;
-    if (auth.cache !== null) return auth;
+    if (auth.table !== null) return auth;
     const lib = auth.library();
-    const isPinned = (userId) => domain.auth.sessions.has(userId);
-    auth.cache = lib.cache.createMembershipCache({
-      max: config.auth.users,
-      isPinned,
-    });
     auth.table = lib.auth.createChallengeTable({
       perOwner: () => config.auth.perConnection,
+      perGroup: () => config.auth.perSource,
       total: () => config.auth.challenges,
+      groupOf: sourceOf,
     });
     return auth;
   },
@@ -97,96 +124,237 @@ const isLive = (client, state) =>
     let state = states.get(client);
     if (state !== undefined) return state;
     state = { failures: 0, issued: 0, principal: null, usedAt: 0 };
+    state.founding = null;
     states.set(client, state);
-    client.on('close', () => domain.auth.release(client));
+    domain.auth.watch(client);
     return state;
   },
 
-  async challenge(client, args) {
+  async identity() {
+    const { storage } = db.globalstorage;
+    const { publicKey, privateKey } = await storage.keys.loadOrCreate(
+      'xxii-node-identity',
+      'sign',
+    );
+    const { exportKey, digest } = npm.globalstorage;
+    const pem = await exportKey(publicKey, 'pem');
+    const fingerprint = await digest('xxii:node:key:1', pem);
+    return {
+      publicKey: pem,
+      privateKey,
+      fingerprint,
+      replica: storage.replica,
+    };
+  },
+
+  async description(endpoint, nonce, sessionId) {
+    const { publicKey, privateKey, fingerprint, replica } =
+      await domain.auth.identity();
+    const proof = { endpoint, replica, nonce, sessionId };
+    const purpose = 'xxii:node:descriptor:1';
+    const signature = await npm.globalstorage.sign(privateKey, purpose, proof);
+    return { ...proof, publicKey, fingerprint, signature };
+  },
+
+  async nodeInfo(client, args) {
+    const self = domain.auth;
+    const principal = self.principal(client);
+    if (!principal) return fail('auth/required');
+    const { home, auth } = self.library();
+    const { nonce } = args ?? {};
+    let endpoint;
     try {
-      const { protocol, suite, origin } = args ?? {};
-      const lib = domain.auth.library();
-      const isCurrent = protocol === lib.protocol.PROTOCOL_VERSION;
-      if (!isCurrent || suite !== lib.suite.SUITE) {
-        return fail('protocol/unsupported');
+      endpoint = home.originOf(args?.endpoint);
+    } catch {
+      return fail('nodeinfo/unavailable');
+    }
+    if (nonce === undefined) return { endpoint };
+    if (!home.isReplica(nonce) || endpoint !== args.endpoint) {
+      return fail('nodeinfo/invalid');
+    }
+    const { sessionId, audience } = principal;
+    const expected = await auth.originAudience(endpoint);
+    if (expected !== audience) return fail('auth/origin');
+    const info = await self.description(endpoint, nonce, sessionId);
+    return self.isSignedIn(client, principal) ? info : fail('auth/required');
+  },
+
+  async challenge(client, args) {
+    const self = domain.auth;
+    const { protocol, suite, origin, nonce } = args ?? {};
+    const guest = nonce !== undefined;
+    const denied = (code) => (guest ? unavailable() : fail(code));
+    try {
+      const lib = self.library();
+      if (
+        protocol !== lib.protocol.PROTOCOL_VERSION ||
+        suite !== lib.suite.SUITE
+      ) {
+        return denied('protocol/unsupported');
       }
       const origins = config.auth.origins;
       if (origins.length > 0 && !origins.includes(origin)) {
-        return fail('auth/origin');
+        return denied('auth/origin');
       }
-      if (!isEstablished(client)) return fail('auth/session');
-      const state = domain.auth.stateOf(client);
-      const isSpent = state.issued >= config.auth.attempts;
-      if (isSpent || state.failures >= config.auth.failures) {
-        return fail('auth/limit');
+      if (!isEstablished(client)) return denied('auth/session');
+      const state = self.stateOf(client);
+      if (guest) {
+        if (
+          !lib.home.isReplica(nonce) ||
+          lib.home.originOf(origin) !== origin ||
+          state.principal ||
+          state.ordinary ||
+          state.ended ||
+          (state.guest && state.guest !== origin) ||
+          domain.guests.sessions.has(client)
+        ) {
+          return unavailable();
+        }
+        state.guest = origin;
+      } else {
+        if (state.guest) return unavailable();
+        state.ordinary = true;
       }
-      const { table } = domain.auth.shared();
+      if (
+        state.issued >= config.auth.attempts ||
+        state.failures >= config.auth.failures
+      ) {
+        return denied('auth/limit');
+      }
+      const { table } = self.shared();
       const audience = await lib.auth.originAudience(origin);
       const ttl = config.auth.ttl;
       const made = await lib.auth.serverChallenge(audience, ttl);
-      if (!isLive(client, state)) return fail('auth/session');
+      const info = guest
+        ? await self.description(origin, nonce, made.challenge.id)
+        : null;
+      if (
+        !isLive(client, state) ||
+        state.ended ||
+        domain.guests.sessions.has(client)
+      ) {
+        return denied('auth/session');
+      }
+      if (state.issued >= config.auth.attempts) return denied('auth/limit');
       const issued = table.issue(client, made);
       state.issued++;
-      return {
+      const reply = {
         protocols: [lib.protocol.PROTOCOL_VERSION],
         suite: lib.suite.SUITE,
         challenge: issued.text,
         ttl,
       };
+      if (guest) reply.node = info;
+      return reply;
     } catch (error) {
-      return publicError(error);
+      return guest ? unavailable() : publicError(error);
     }
   },
 
   async authenticate(client, args) {
+    const self = domain.auth;
     const source = sourceOf(client);
-    let userId;
-    try {
-      const text = args?.response;
-      const isText = typeof text === 'string';
-      if (!isText || text.length > config.auth.response) {
-        return fail('auth/size');
-      }
-      const lib = domain.auth.library();
-      const { table, cache } = domain.auth.shared();
-      const state = domain.auth.stateOf(client);
-      if (state.failures >= config.auth.failures) return fail('auth/limit');
-      const crowd = domain.auth.inflight.get(source) ?? 0;
-      const isCrowded = crowd >= config.auth.inflight;
-      const isBusy = domain.auth.verifying >= config.auth.verifying;
-      if (isCrowded || isBusy) return fail('auth/busy');
-      const { record } = await lib.auth.readResponse(text);
-      userId = record.userId;
-      const issued = table.take(client, record.challenge);
-      domain.auth.inflight.set(source, crowd + 1);
-      domain.auth.verifying++;
-      const { audience } = issued.challenge;
-      try {
-        const channel = await domain.auth.channel(client, record.challenge);
-        const expect = lib.auth.serverExpect(audience, channel);
-        const done = await lib.auth.verifyResponse({
-          text,
-          issued,
-          cache,
-          expect,
-        });
-        done.principal.audience = audience;
-        if (!isLive(client, state)) throw fail('auth/session');
-        return domain.auth.attach(client, state, done.principal);
-      } finally {
-        domain.auth.verifying--;
-        const left = (domain.auth.inflight.get(source) ?? 1) - 1;
-        if (left > 0) domain.auth.inflight.set(source, left);
-        else domain.auth.inflight.delete(source);
-        if (domain.auth.sessions.has(userId)) {
-          await domain.auth.revalidate(userId);
-        }
-      }
-    } catch (error) {
-      const state = domain.auth.states.get(client);
-      if (state) state.failures++;
-      return publicError(error);
+    const state = self.stateOf(client);
+    const guest = state.guest;
+    const denied = (code) => (guest ? unavailable() : fail(code));
+    const text = args?.response;
+    if (
+      typeof text !== 'string' ||
+      Buffer.byteLength(text) > config.auth.response
+    ) {
+      return denied('auth/size');
     }
+    if (state.failures >= config.auth.failures) return denied('auth/limit');
+    const crowd = self.inflight.get(source) ?? 0;
+    if (
+      crowd >= config.auth.inflight ||
+      self.verifying >= config.auth.verifying
+    ) {
+      return denied('auth/busy');
+    }
+    self.inflight.set(source, crowd + 1);
+    self.verifying++;
+    let guestProof = false;
+    try {
+      const lib = self.library();
+      const { table } = self.shared();
+      const { record } = await lib.auth.readResponse(text);
+      guestProof = !!record.guest;
+      const issued = table.take(client, record.challenge);
+      if (!!guest !== guestProof) throw unavailable();
+      const { challenge, issuedAt } = issued;
+      if (Date.now() - issuedAt >= challenge.ttl) throw fail('auth/expired');
+      const audience = guest
+        ? await lib.auth.originAudience(guest)
+        : challenge.audience;
+      if (challenge.audience !== audience) throw fail('auth/audience');
+      const channel = await self.channel(client, record.challenge);
+      const expect = lib.auth.serverExpect(audience, channel);
+      expect.guest = !!guest;
+      await domain.admission.load();
+      if (guest) await domain.conversation.load();
+      const lookup = guest
+        ? domain.guests.lookup
+        : (id, events) => self.lookup(id, events);
+      const { principal } = await lib.auth.verifyResponse({
+        text,
+        issued,
+        lookup,
+        expect,
+      });
+      if (!isLive(client, state)) throw fail('auth/session');
+      if (guest) {
+        return await domain.guests.attach(
+          client,
+          principal,
+          record.guest,
+          issued,
+        );
+      }
+      principal.audience = audience;
+      await self.welcome(state, record);
+      if (!isLive(client, state)) throw fail('auth/session');
+      return self.attach(client, state, principal);
+    } catch (error) {
+      state.failures++;
+      return guest || guestProof ? unavailable() : publicError(error);
+    } finally {
+      self.verifying--;
+      const left = self.inflight.get(source) - 1;
+      if (left > 0) self.inflight.set(source, left);
+      else self.inflight.delete(source);
+    }
+  },
+
+  // The record of an admitted account, or the state of the founding
+  // events an account brings while it waits for admission
+  async lookup(userId, events) {
+    const record = await domain.accounts.recordOf(userId);
+    if (record !== null) return record;
+    const isList =
+      Array.isArray(events) &&
+      events.length > 0 &&
+      events.length <= config.accounts.events;
+    if (!isList) return null;
+    const state = await domain.accounts.check(events);
+    const isState = !(state instanceof DomainError);
+    return isState && state.userId === userId ? state : null;
+  },
+
+  // The session of an account without a list keeps the founding events
+  // for its request; an accepted account founds its list with them
+  async welcome(state, response) {
+    const { userId, events = null } = response;
+    const known = await domain.accounts.recordOf(userId);
+    state.founding = known === null ? events : null;
+    if (state.founding === null) return;
+    if (!domain.admission.serves({ userId })) return;
+    await domain.accounts.found(userId, events);
+    state.founding = null;
+  },
+
+  founding(client) {
+    return domain.auth.states.get(clientOf(client))?.founding ?? null;
   },
 
   async channel(client, challengeId) {
@@ -202,7 +370,12 @@ const isLive = (client, state) =>
   attach(client, state, principal) {
     const { auth } = domain;
     const isNew = state.principal === null;
-    if (isNew && auth.total >= config.auth.sessions) return fail('auth/busy');
+    if (
+      isNew &&
+      auth.total + domain.guests.sessions.size >= config.auth.sessions
+    ) {
+      return fail('auth/busy');
+    }
     if (!isNew) {
       const previous = state.principal;
       auth.detach(client, state);
@@ -212,10 +385,13 @@ const isLive = (client, state) =>
       ) {
         domain.presence.leave(client);
         domain.call.drop(client).catch(() => {});
+        domain.video.drop(client);
+        domain.pairing.revoke(client);
+        domain.accounts.release(client);
       }
     }
-    domain['node-peer']?.retire(client);
-    state.principal = { ...principal };
+    const administrator = domain.admission.administers(principal);
+    state.principal = { ...principal, administrator };
     state.usedAt = Date.now();
     const members = auth.sessions.get(principal.userId) ?? new Set();
     members.add(client);
@@ -239,20 +415,23 @@ const isLive = (client, state) =>
   },
 
   describe(principal) {
-    return { ...principal, perms: principal.perms.slice() };
+    return { ...principal };
   },
 
   principal(target) {
     const client = clientOf(target);
     const state = domain.auth.states.get(client);
     if (!state || state.principal === null) return null;
-    const now = Date.now();
-    if (now - state.usedAt > config.auth.idle) {
+    if (Date.now() - state.usedAt > config.auth.idle) {
       domain.auth.close(client, 'expired');
       return null;
     }
-    state.usedAt = now;
     return domain.auth.describe(state.principal);
+  },
+
+  touch(client) {
+    if (domain.auth.principal(client) === null) return;
+    domain.auth.states.get(client).usedAt = Date.now();
   },
 
   isSignedIn(client, principal) {
@@ -261,17 +440,15 @@ const isLive = (client, state) =>
     return sessionId === principal.sessionId && isLive(client, state);
   },
 
-  permissionSignal(client, sessionId, head) {
+  // Aborts when the session ends: a removed device loses its session
+  permissionSignal(client, sessionId) {
     const auth = domain.auth;
     const state = auth.states.get(client);
-    const principal = state?.principal;
-    if (
-      !principal ||
-      principal.sessionId !== sessionId ||
-      principal.currentHead !== head
-    ) {
+    const principal = state?.principal ?? domain.guests.sessions.get(client);
+    if (!principal || principal.sessionId !== sessionId) {
       return AbortSignal.abort();
     }
+    if (state.guest) return principal.signal;
     if (state.permissions) return state.permissions.signal;
     const permissions = new AbortController();
     state.permissions = permissions;
@@ -294,27 +471,41 @@ const isLive = (client, state) =>
     clearTimeout(state.permissionTimer);
   },
 
-  async require(target, capability, scope) {
-    const principal = domain.auth.principal(target);
+  // The session's device in the account record: present, or the session
+  // ends
+  async current(target) {
+    const client = clientOf(target);
+    const principal = domain.auth.principal(client);
+    if (domain.auth.states.get(client)?.guest) return unavailable();
     if (principal === null) return fail('auth/required');
     try {
-      const { permissions } = domain.auth.library();
-      const { cache } = domain.auth.shared();
-      const store = await cache.get(principal.userId);
-      const status = store === null ? null : await store.status();
+      const record = await domain.accounts.recordOf(principal.userId);
+      const now = domain.auth.principal(client);
+      if (now?.sessionId !== principal.sessionId) return fail('auth/required');
+      if (record === null) return fail('admission/required');
       const { deviceId } = principal;
-      if (status === null || !status.state.devices.has(deviceId)) {
-        domain.auth.close(clientOf(target), 'revoked');
+      const device = record.devices.find((item) => item.deviceId === deviceId);
+      if (device === undefined || device.removed !== 0) {
+        domain.auth.close(client, 'revoked');
         return fail('auth/revoked');
       }
-      const { state } = status;
-      if (!permissions.can(state, deviceId, capability, scope)) {
-        return fail('auth/denied');
-      }
-      return principal;
+      return { principal: now, record, device };
     } catch (error) {
       return publicError(error);
     }
+  },
+
+  // A present device: `write` needs a full one of an account this node
+  // serves, `read` takes a storage device and a withdrawn account too
+  async require(target, right = 'write') {
+    const found = await domain.auth.current(target);
+    if (found instanceof DomainError) return found;
+    const { principal, device } = found;
+    if (!domain.admission.permits(principal, right)) {
+      return fail('admission/required');
+    }
+    const isFull = device.kind === 'full';
+    return right === 'read' || isFull ? principal : fail('auth/denied');
   },
 
   session(client) {
@@ -323,36 +514,25 @@ const isLive = (client, state) =>
     return { authenticated: true, ...principal };
   },
 
-  async revalidate(userId) {
-    const members = domain.auth.sessions.get(userId);
-    if (!members) return;
-    const { cache } = domain.auth.shared();
-    const store = await cache.get(userId);
-    const status = store === null ? null : await store.status();
-    for (const client of [...members]) {
-      const state = domain.auth.states.get(client);
-      if (!state || state.principal === null) continue;
-      const { principal } = state;
-      const entry = status?.state.devices.get(principal.deviceId);
-      if (entry === undefined) {
+  // After an account event: removed devices end their sessions, and the
+  // administrator device can change
+  revalidate(record) {
+    const members = domain.auth.sessions.get(record.userId);
+    for (const client of members ? [...members] : []) {
+      const principal = domain.auth.states.get(client)?.principal;
+      if (!principal) continue;
+      const { deviceId } = principal;
+      const device = record.devices.find((item) => item.deviceId === deviceId);
+      if (device === undefined || device.removed !== 0) {
         domain.auth.close(client, 'revoked');
         continue;
       }
-      const canCall = principal.perms.includes('receive-call');
-      const couldAnnounce = principal.perms.includes('send-message');
-      if (principal.currentHead !== status.head) {
-        domain.auth.retirePermissions(state);
+      const wasAdministrator = principal.administrator;
+      principal.admin = record.admin === deviceId;
+      principal.administrator = domain.admission.administers(principal);
+      if (wasAdministrator !== principal.administrator) {
+        domain.admission.remind(client, principal);
       }
-      principal.perms = entry.perms.slice();
-      if (couldAnnounce && !principal.perms.includes('send-message')) {
-        domain.presence.leave(client);
-      }
-      if (canCall && !principal.perms.includes('receive-call')) {
-        domain.call?.drop?.(client)?.catch(() => {});
-      }
-      principal.currentHead = status.head;
-      principal.stale = principal.head !== status.head;
-      principal.admin = status.state.admin === principal.deviceId;
     }
   },
 
@@ -362,6 +542,9 @@ const isLive = (client, state) =>
     domain.auth.detach(client, state);
     domain.presence.leave(client);
     domain.call?.drop?.(client)?.catch(() => {});
+    domain.video.drop(client);
+    domain.pairing.revoke(client);
+    domain.accounts.release(client);
     try {
       client.emit('auth/closed', { reason });
     } catch {
@@ -371,6 +554,7 @@ const isLive = (client, state) =>
 
   release(client) {
     const state = domain.auth.states.get(client);
+    if (state?.guest) domain.guests.end(client);
     if (domain.auth.table) domain.auth.table.drop(client);
     if (!state) return;
     domain.auth.detach(client, state);

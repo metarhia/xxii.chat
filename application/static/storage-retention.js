@@ -106,4 +106,3 @@ const createRetention = (options) => {
 };
 
 export { createRetention, createRetentionMarker };
-export { SWEEP_INTERVAL, SWEEP_LIMIT };

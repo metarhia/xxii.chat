@@ -118,19 +118,8 @@ const lockedResponse = () =>
     headers: { 'Cache-Control': 'no-store' },
   });
 
-export {
-  SESSION_TYPE,
-  SESSION_CHANNEL,
-  LOCK_KEY,
-  LOCK_DEFAULTS,
-  IDLE_CHOICES,
-  SKEW_MS,
-  ACTIVITY_MS,
-  PARTICIPANTS_MS,
-  MIN_PASSWORD,
-  ITERATIONS,
-  MAX_DELAY_MS,
-};
+export { SESSION_TYPE, SESSION_CHANNEL, LOCK_KEY, LOCK_DEFAULTS, IDLE_CHOICES };
+export { SKEW_MS, ACTIVITY_MS, PARTICIPANTS_MS, MIN_PASSWORD, MAX_DELAY_MS };
 export { lockSettingsOf, lockText, skewOf, sessionProblem, deadlineOf };
-export { retryDelay, isPassword, newDerivation, isDerivation };
-export { isCurrentDerivation, deriveUnlockKey, sessionError, lockedResponse };
+export { retryDelay, newDerivation, isDerivation, isCurrentDerivation };
+export { deriveUnlockKey, sessionError, lockedResponse };

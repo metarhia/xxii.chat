@@ -4,11 +4,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const os = require('node:os');
 
 const harness = require('./harness.js');
 
-const { ORIGIN, launch, startCallServer } = harness;
+const { launch, startCallServer } = harness;
 const SELECTOR = '.recording-item[data-id=fixture]';
 const NAME = 'xxii !Київ _ R&D 2026-11-19 14-05.webm';
 const BYTES = [3, 17, 255, 13, 0, 34];
@@ -30,9 +29,8 @@ const realClick = async (browser, session, selector) => {
   }
 };
 
-const checkDownload = async (t, browser, click) => {
-  const downloadPath = await fs.mkdtemp(path.join(os.tmpdir(), 'xxii-export-'));
-  t.after(() => fs.rm(downloadPath, { force: true, recursive: true }));
+const checkDownload = async (t, browser, browserContextId, click) => {
+  const downloadPath = harness.temporary(t, 'xxii-export-');
   const done = Promise.withResolvers();
   let name = '';
   browser.on('Browser.downloadWillBegin', ({ suggestedFilename }) => {
@@ -42,6 +40,7 @@ const checkDownload = async (t, browser, click) => {
     if (event.state !== 'inProgress') done.resolve(event);
   });
   await browser.request('Browser.setDownloadBehavior', {
+    browserContextId,
     behavior: 'allowAndName',
     downloadPath,
     eventsEnabled: true,
@@ -94,13 +93,8 @@ const fixture = `
 test('scenario 18: export recordings through the library', async (t) => {
   await startCallServer(t);
   const browser = await launch(t);
-  const { targetId } = await browser.request('Target.createTarget', {
-    url: `${ORIGIN}/`,
-  });
-  const { sessionId } = await browser.request('Target.attachToTarget', {
-    targetId,
-    flatten: true,
-  });
+  const tab = await harness.openAs(t, browser, 'alex');
+  const { sessionId, browserContextId } = tab;
   await browser.request('Page.bringToFront', {}, sessionId);
   const run = (body) => harness.run(browser, sessionId, body);
   const wait = (body) => harness.wait(browser, sessionId, body);
@@ -140,7 +134,7 @@ test('scenario 18: export recordings through the library', async (t) => {
     assert.equal(behavior.download, '1');
     assert.equal(behavior.hasSaveButton, false);
     assert.equal(behavior.pausedCanDownload, false);
-    await checkDownload(t, browser, () =>
+    await checkDownload(t, browser, browserContextId, () =>
       activate(`${SELECTOR} .recording-download`),
     );
   });

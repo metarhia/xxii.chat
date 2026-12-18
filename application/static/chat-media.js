@@ -98,7 +98,8 @@ const camera = {
   facingMode: 'user',
 };
 
-const captureNote = (host, kind, { accept, trigger, language, notice }) => {
+const captureNote = (host, kind, options) => {
+  const { accept, trigger, language, notice, cloud = false } = options;
   let stream;
   let recorder;
   let clock;
@@ -168,9 +169,10 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
         audio: true,
         video: kind === 'circle' ? camera : false,
       });
-      const modelStatus = await detection;
-      const detect = modelStatus === 'available';
       if (closed) return void clean();
+      const modelStatus = await detection;
+      if (closed) return;
+      const detect = modelStatus === 'available';
       const recognitionLanguage =
         language === '' && !detect ? preferredSpeechLanguages()[0] : language;
       if (preview) {
@@ -224,7 +226,7 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
         const file = new File(chunks, name, { type });
         const duration = elapsed / SECOND_MS;
         if (detect) {
-          transcription = transcribe(file, { duration, signal }).then(
+          transcription = transcribe(file, { duration, signal, cloud }).then(
             transcriptResult,
             transcriptFailure,
           );
@@ -235,6 +237,7 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
               duration,
               skipLanguage: recognitionLanguage,
               signal,
+              cloud,
             }).then(transcriptResult, transcriptFailure);
           });
         }
@@ -254,7 +257,8 @@ const captureNote = (host, kind, { accept, trigger, language, notice }) => {
       const track = stream.getAudioTracks()[0];
       if (!detect && recognitionLanguage && track) {
         try {
-          speech = recognize({ language: recognitionLanguage, track, signal });
+          const args = { language: recognitionLanguage, track, signal, cloud };
+          speech = recognize(args);
           transcription = speech.result.then(
             transcriptResult,
             transcriptFailure,
@@ -916,12 +920,12 @@ class ChatMedia {
     this.#observer.observe(view);
   }
 
-  fileStored(checksum) {
+  fileStored(blob) {
     for (const voice of this.#voices.values()) {
-      if (voice.file.checksum === checksum) this.loadVoiceDuration(voice);
+      if (voice.file.blob === blob) this.loadVoiceDuration(voice);
     }
     for (const video of this.#videos.values()) {
-      if (video.file.checksum === checksum) video.attempted = false;
+      if (video.file.blob === blob) video.attempted = false;
     }
     this.#prepareVideos();
   }
@@ -1037,12 +1041,13 @@ class ChatMedia {
     const { load, file, view } = video;
     const { signal } = job.controller;
     try {
-      const source = file.fileId ? null : await load(signal);
+      const source = file.blob ? null : await load(signal);
       if (signal.aborted || video.job !== job || !view.isConnected) {
         return false;
       }
-      if (file.fileId) {
-        view.retain(fileUrlOf(file.fileId, file.name, file.chat));
+      if (file.blob) {
+        const { blob, name, scope, mime, size, message } = file;
+        view.retain(fileUrlOf(blob, name, scope, mime, size, message));
         return true;
       }
       if (source) {

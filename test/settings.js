@@ -4,10 +4,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
-const {
-  createHostedChannel,
-  hostedEnvironment,
-} = require('./fixtures/hosted-channel.js');
+const { HOVER_SETTINGS, chatScript } = require('./fixtures/chat-tab.js');
+const { foundChat } = require('./fixtures/chat-found.js');
 
 const {
   ORIGIN,
@@ -23,6 +21,7 @@ const SECTIONS = [
   'notifications',
   'media',
   'network',
+  'periods',
   'recordings',
   'streaming',
   'storage',
@@ -31,7 +30,6 @@ const SECTIONS = [
   'shortcuts',
   'about',
 ];
-const SECOND = { entity: 'chat', id: 'second', name: 'second', icon: '' };
 
 const CHOOSE_PHOTO = `
   const canvas = document.createElement('canvas');
@@ -58,7 +56,7 @@ const SEED_RECORDINGS = `
   ];
   for (const [id, state, title] of variants) {
     await writer.open(id, {
-      title, chatName: '!general', started: Date.now(),
+      title, chatName: app.chatName(), started: Date.now(),
       extension: 'webm', mime: 'video/webm', imported: true,
     });
     await writer.write(id, new Uint8Array(300000), 61000);
@@ -75,14 +73,8 @@ const visible = (selector) => `
 `;
 
 test('profile photo waits for the local identity', async (t) => {
-  await startCallServer(t, { XXII_PERSIST_PRIVATE_CIPHERTEXT: '0' });
-  const pointerSettings = [
-    'primaryHoverType=2',
-    'availableHoverTypes=2',
-    'primaryPointerType=4',
-    'availablePointerTypes=4',
-  ].join(',');
-  const browser = await launch(t, [`--blink-settings=${pointerSettings}`]);
+  await startCallServer(t);
+  const browser = await launch(t, [`--blink-settings=${HOVER_SETTINGS}`]);
   const pauseIdentity = `
     const send = MessagePort.prototype.postMessage;
     const pending = [];
@@ -195,11 +187,11 @@ test('profile photo waits for the local identity', async (t) => {
 test('storage breakdown measures files and pending transfers', async (t) => {
   await startCallServer(t);
   const browser = await launch(t);
-  const { sessionId } = await harness.openAt(browser, `${ORIGIN}/`);
+  const { sessionId } = await harness.openAs(t, browser, 'alex');
   const run = (body) => harness.run(browser, sessionId, body);
   const wait = (body) => harness.wait(browser, sessionId, body, 30000);
   await wait(READY);
-  await run(`
+  const usage = await run(`
     navigator.storage.estimate = async () => ({
       usage: 3.8 * 1024 ** 3, quota: 13.8 * 1024 ** 3,
     });
@@ -207,7 +199,8 @@ test('storage breakdown measures files and pending transfers', async (t) => {
     const writer = new RecordingWriter();
     const record = async (id, size) => {
       await writer.open(id, {
-        id, title: 'Usage', chat: 'general', chatName: '!general', call: '',
+        id, title: 'Usage', chat: app.chat, chatName: app.chatName(),
+        call: '',
         started: Date.now(), mime: 'video/mp4', extension: 'mp4',
         options: {}, people: [],
       });
@@ -216,7 +209,9 @@ test('storage breakdown measures files and pending transfers', async (t) => {
     await record('usage-saved', 2097152);
     await writer.close('usage-saved', 1000);
     await record('usage-pending', 1048576);
+    const usage = await app.api.chat.storageDetails({ id: 'breakdown' });
     app.openSettings('storage');
+    return usage;
   `);
   await wait(`return document.querySelector('.usage-details dt') !== null;`);
   const rows = await run(`
@@ -228,6 +223,29 @@ test('storage breakdown measures files and pending transfers', async (t) => {
   `);
   assert.equal(rows['Saved files and media'], '2.0 MB');
   assert.equal(rows['Temporary files'], '1.0 MB');
+  const history = await run(`
+    const page = app.settings.storage;
+    const status = { complete: 1, total: 3, problem: 'space' };
+    page.showHistory(status);
+    const text = page.historyRow.textContent;
+    const before = page.retryHistory.hidden;
+    const calls = [];
+    const read = app.readHistory;
+    app.readHistory = (retry) => calls.push(retry);
+    page.retryHistory.click();
+    app.readHistory = read;
+    page.showHistory({ ...status, problem: 'rewritten' });
+    const warning = page.historyRow.textContent;
+    const after = page.retryHistory.hidden;
+    page.showHistory({ complete: 0, total: 0, problem: '' });
+    return { text, before, calls, warning, after };
+  `);
+  assert.match(history.text, /1 of 3 direct chats complete/);
+  assert.match(history.text, /Free some space/);
+  assert.equal(history.before, false);
+  assert.deepEqual(history.calls, [true]);
+  assert.match(history.warning, /node changed/);
+  assert.equal(history.after, true);
   const layout = await run(`
     const details = document.querySelector('.usage-details');
     const usage = details.closest('.usage');
@@ -257,7 +275,10 @@ test('storage breakdown measures files and pending transfers', async (t) => {
     };
   `);
   const { measured, ...shown } = layout;
-  assert.match(measured, /^Local files · (about )?3\.0 MB$/);
+  const total = usage.reduce((sum, row) => sum + (row.bytes ?? 0), 0);
+  const estimate = usage.some((row) => row.estimated || row.bytes === null);
+  const size = (total / 1024 ** 2).toFixed(1);
+  assert.equal(measured, `Local files · ${estimate ? 'about ' : ''}${size} MB`);
   assert.deepEqual(shown, {
     wide: 2,
     narrow: 1,
@@ -272,19 +293,17 @@ test('storage breakdown measures files and pending transfers', async (t) => {
 });
 
 test('settings screen', { timeout: 360000 }, async (t) => {
-  await startCallServer(t, hostedEnvironment(SECOND));
+  await startCallServer(t);
+  const general = await harness.general();
   const browser = await launch(t, MEDIA_FLAGS);
 
-  const open = async (url = `${ORIGIN}/`, phone = false, browserContextId) => {
-    const created = await browser.request('Target.createTarget', {
-      url: 'about:blank',
-      browserContextId,
-    });
-    const attach = { targetId: created.targetId, flatten: true };
-    const { sessionId } = await browser.request(
-      'Target.attachToTarget',
-      attach,
-    );
+  const { sessionId: first, browserContextId } = await harness.openAs(
+    t,
+    browser,
+    '',
+  );
+  const open = async (url = `${ORIGIN}/`, phone = false) => {
+    const { sessionId } = await harness.openTab(browser, browserContextId);
     await browser.request('Page.bringToFront', {}, sessionId);
     if (phone) {
       await browser.request(
@@ -295,6 +314,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     }
     await browser.request('Page.navigate', { url }, sessionId);
     await harness.wait(browser, sessionId, READY, 30000);
+    await harness.acceptPerson(browser, sessionId);
     return sessionId;
   };
 
@@ -320,7 +340,6 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     }
   };
 
-  const first = await open();
   await browser.request(
     'Emulation.setDeviceMetricsOverride',
     { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false },
@@ -331,7 +350,6 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       await browser.request('Page.bringToFront', {}, first);
       await body();
     });
-  await run(first, `app.selectChat('general'); return true;`);
 
   await step('the profile row is display only and shows the nick', async () => {
     assert.equal(await run(first, visible('#profile-main')), true);
@@ -406,10 +424,9 @@ test('settings screen', { timeout: 360000 }, async (t) => {
   });
 
   await step('profile photos persist and sync to contacts', async () => {
-    const { browserContextId } = await browser.request(
-      'Target.createBrowserContext',
-    );
-    const peer = await open(ORIGIN, false, browserContextId);
+    const { sessionId: peer } = await harness.openAs(t, browser, 'bob');
+    const pair = await harness.establishDirect(browser, peer, first);
+    await wait(first, `return Boolean(app.scopeOf('${pair}'));`);
     const personId = await run(first, 'return app.userId;');
     const selector = `.contact-item[data-peer="${personId}"] img`;
     await run(first, `app.openSettings('profile');`);
@@ -422,18 +439,27 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         photo.src === document.querySelector('#profile-avatar img')?.src;
     `,
     );
-    const avatar = await run(
+    const [avatar, url] = await run(
       first,
-      `const { items } = await app.api.personal
-      .query({ target: 'profile:main' });
-      return items[0]?.value?.avatar;`,
+      `
+      const { items } = await app.api.personal.query({
+        entity: 'profile', target: 'profile:main',
+      });
+      return [items[0].value.avatar.blob, app.ownProfile.photo];`,
     );
-    assert.match(avatar, /^[A-Za-z0-9_-]{22}$/);
-    const url = `/protected-files/${avatar}/profile.jpg`;
+    assert.match(avatar, /^[0-9a-f]{64}$/);
+    assert.ok(url.includes(avatar));
     const readPhoto = `const response = await fetch(${JSON.stringify(url)});
       return response.status;`;
     assert.equal(await run(first, readPhoto), 200);
     assert.equal(await run(peer, readPhoto), 404);
+    const share = (text) =>
+      run(
+        first,
+        chatScript(`
+      return chatSend('${pair}', ${JSON.stringify(text)});`),
+      );
+    await share('with a photo');
     const otherTab = await open();
     await wait(
       otherTab,
@@ -459,10 +485,25 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       );
     }
     await wait(
+      first,
+      `const query = { entity: 'profile', target: 'profile:main' };
+      const { items } = await app.api.personal.query(query);
+      return items[0].value.avatar === '';`,
+    );
+    await share('without a photo');
+    await browser.request('Page.bringToFront', {}, peer);
+    await wait(
+      peer,
+      `const chat = app.scopeOf('${pair}');
+      const authors = ['${personId}'];
+      const { items } = await app.api.chat.profiles({ chat, authors });
+      return items[0]?.picture === null;`,
+    );
+    await wait(
       peer,
       `return !document.querySelector(${JSON.stringify(selector)});`,
     );
-    await browser.request('Target.disposeBrowserContext', { browserContextId });
+    await browser.request('Page.close', {}, peer);
     await browser.request('Page.close', {}, otherTab);
     await run(first, 'app.closeSettings();');
   });
@@ -592,9 +633,8 @@ test('settings screen', { timeout: 360000 }, async (t) => {
   });
 
   await step('opening a chat with Ctrl+K closes settings', async () => {
-    await createHostedChannel(browser, first, SECOND);
-    const second = SECOND.id;
-    await run(first, `app.selectChat('general'); return true;`);
+    const second = await foundChat(browser, first, { name: 'second' });
+    await run(first, `app.selectChat('${general}'); return true;`);
     await click(first, '#settings-btn');
     await wait(first, 'return app.settings.isOpen;');
     await press(first, 'k', 'ctrlKey: true');
@@ -616,7 +656,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     assert.equal(await run(first, visible('#chat-list')), true);
     assert.equal(await run(first, visible('#sidebar .settings-list')), true);
     assert.equal(await run(first, visible('#chat-view')), true);
-    await run(first, `app.selectChat('general'); return true;`);
+    await run(first, `app.selectChat('${general}'); return true;`);
   });
 
   await step('a deep link opens the section and is replaced', async () => {
@@ -687,15 +727,15 @@ test('settings screen', { timeout: 360000 }, async (t) => {
             ? form.querySelector('h3') : input;
           const painted = getComputedStyle(panel)
             .backgroundColor.startsWith('rgb(');
-          return [Math.abs(center(anchor) - center(button)) < 1,
+          return [form.id, Math.abs(center(anchor) - center(button)) < 1,
             minHeight, paddingInline, painted];
         });
       `,
       );
-      assert.deepEqual(
-        layout,
-        Array.from({ length: 3 }, () => [true, '28px', '10px', true]),
-      );
+      assert.deepEqual(layout, [
+        ['node-form', true, '28px', '10px', true],
+        ['ice-form', true, '28px', '10px', true],
+      ]);
       await run(first, 'app.closeSettings();');
     },
   );
@@ -719,7 +759,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         document.getElementById('message-input').value === 'half written'
         && document.getElementById('chat-view').offsetWidth > 0;`,
     );
-    assert.equal(await run(first, 'return app.chat;'), 'general');
+    assert.equal(await run(first, 'return app.chat;'), general);
   });
 
   await step('Ctrl+K command opens Settings', async () => {
@@ -899,7 +939,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       return true;`,
       );
       await wait(first, 'return app.preferences.preview.isOn;');
-      await run(first, `await app.startCall('general'); return true;`);
+      await run(first, `await app.startCall(app.chat); return true;`);
       await wait(
         first,
         `return !app.settings.isOpen && !app.preferences.preview.isOn;`,
@@ -974,11 +1014,12 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       await run(
         first,
         `
-      const request = app.checkNow;
+      const actions = app.deviceActions;
+      const request = actions.checkNow;
       let checked = false;
-      app.checkNow = async () => { checked = true; };
+      actions.checkNow = async () => { checked = true; };
       document.getElementById('profile-version').click();
-      app.checkNow = request;
+      actions.checkNow = request;
       return checked;
     `,
       ),
@@ -1017,7 +1058,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await run(
       first,
       `app.nextVersion = '9.9.9';
-      app.showVersion({ version: app.version, next: '9.9.9' });
+      app.deviceActions.showVersion({ version: app.version, next: '9.9.9' });
       return true;`,
     );
     assert.equal(
@@ -1052,7 +1093,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await run(
       first,
       `document.getElementById('notification').textContent = '';
-      app.showVersion({ version: app.version, next: '9.9.9' });
+      app.deviceActions.showVersion({ version: app.version, next: '9.9.9' });
       return true;`,
     );
     assert.equal(
@@ -1066,7 +1107,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await run(
       first,
       `app.nextVersion = '';
-      app.showVersion({ version: app.version, next: '' });
+      app.deviceActions.showVersion({ version: app.version, next: '' });
       return true;`,
     );
   });
@@ -1128,6 +1169,10 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         document.documentElement.dataset.theme];`,
     );
     assert.deepEqual(result, [true, true, 'light']);
+    await wait(
+      first,
+      `return document.documentElement.dataset.theme === 'light';`,
+    );
     await choose(tab, 'theme', 'dark');
     await wait(
       first,
@@ -1218,7 +1263,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     );
     await wait(
       first,
-      `const query = { target: 'app-settings:main' };
+      `const query = { entity: 'app-settings', target: 'app-settings:main' };
       const saved = await app.api.personal.query(query).catch(() => null);
       if (saved?.items[0]?.value?.theme === 'light') return true;
       const { binding } = await app.api.localprefs.state();
@@ -1255,6 +1300,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       { identifier: added.identifier },
       first,
     );
+    await harness.openChat(browser, first, general);
     await run(
       first,
       `await app.personalReady;
@@ -1266,6 +1312,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       `return document.querySelector(
         '[data-appearance=theme][value=light]').checked;`,
     );
+    assert.equal(await attribute(first, 'theme'), 'light');
     await choose(first, 'theme', 'dark');
     await wait(
       first,
@@ -1319,8 +1366,8 @@ test('settings screen', { timeout: 360000 }, async (t) => {
   await step('text size changes messages and not the chrome', async () => {
     await run(
       first,
-      `app.closeSettings(); app.selectChat('general');
-      app.writeMessage('general', 'size sample', undefined, []); return true;`,
+      chatScript(`app.closeSettings(); app.selectChat('${general}');
+      await chatSend(app.chat, 'size sample'); return true;`),
     );
     await wait(first, `return document.querySelector('.message .content');`);
     const content = '.message .content';
@@ -1631,9 +1678,9 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await run(first, SEED_RECORDINGS);
     await run(
       first,
-      `app.username = 'alex';
-      app.writeMessage(app.chat, 'keep me', undefined, []);
-      return true;`,
+      chatScript(`app.username = 'alex';
+      await chatSend(app.chat, 'keep me');
+      return true;`),
     );
     await run(first, `app.openSettings('storage'); return true;`);
     await wait(
@@ -1750,10 +1797,10 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await run(first, `app.closeSettings(); return true;`);
   });
 
-  await step('Clear messages and files asks first', async () => {
+  await step('Clear all data asks first', async () => {
     await run(first, `app.openSettings('storage'); return true;`);
     await wait(first, `return !app.settings.storage.isCounting;`, 30000);
-    const clear = `${storageRow('Clear messages and files')}
+    const clear = `${storageRow('Clear all data on this device')}
       .querySelector('button')`;
     await run(first, `${clear}.click(); return true;`);
     await wait(first, dialogOpen);
@@ -1771,10 +1818,13 @@ test('settings screen', { timeout: 360000 }, async (t) => {
           getComputedStyle(dialog).borderTopWidth,
         ].join('|');`,
       ),
-      'Clear messages and files?|Messages come back from the server and ' +
-        'online peers. Files only this browser has may be lost. Archived ' +
-        'history, recordings and settings stay.|true|' +
-        'rgb(255, 59, 48)|clear|0px',
+      'Clear all data?|Everything this browser keeps for ' +
+        `${new URL(ORIGIN).host} ` +
+        'is deleted: messages, files, recordings, account keys, settings, ' +
+        'cookies and files the app does not know. XXII Chat then starts as ' +
+        'a new install.Data that exists only here is lost. Linked devices ' +
+        'keep their data and still list this device until the managing ' +
+        'device revokes it.|true|rgb(255, 59, 48)|clear all|0px',
     );
     await pressReal(first, 'Escape', 'Escape', 27);
     await wait(first, dialogGone);
@@ -1793,7 +1843,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await wait(first, dialogOpen);
     assert.equal(
       (await text(first, 'xxii-confirm .confirm-body')).endsWith(
-        'You are offline: nothing comes back until you reconnect.',
+        'You are offline: the app cannot load again until you reconnect.',
       ),
       true,
     );
@@ -1803,58 +1853,31 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     assert.equal(
       await run(
         first,
-        `return [...app.replica.keys('message')].some((id) =>
-          app.replica.get(id).content === 'keep me');`,
+        chatScript(`return chatEntries('message')
+          .some((record) => record.content === 'keep me');`),
       ),
       true,
     );
   });
 
-  await step('clear empties the local copy and keeps the rest', async () => {
-    await run(
-      first,
-      `app.preferences.set('mirror', false);
-      const state = await app.api.localprefs.state();
-      await app.api.localprefs.write({ binding: state.binding,
-        key: 'xxii:speech-language:en', value: 'en-GB' });
-      app.replica.on('clear', () => { window.cleared = true; });
-      return true;`,
-    );
-    await run(
-      first,
-      `${storageRow('Clear messages and files')}
-        .querySelector('button').click();
-      return true;`,
-    );
-    await wait(first, dialogOpen);
-    await click(first, 'xxii-confirm .confirm-action');
-    await wait(
-      first,
-      `return window.cleared === true &&
-        document.querySelector('#notification').textContent ===
-        'Messages and files cleared';`,
-      30000,
-    );
-    await wait(
-      first,
-      `return [...app.replica.keys('message')].some((id) =>
-        app.replica.get(id).content === 'keep me');`,
-      30000,
-    );
+  await step('Clear all data starts a fresh installation', async () => {
+    const { sessionId: tab } = await harness.openAs(t, browser, 'sam');
+    const user = await run(tab, 'return app.userId;');
+    await run(tab, SEED_RECORDINGS);
+    assert.equal(await run(tab, countOf), 3);
+    await run(tab, `app.openSettings('storage');`);
+    await wait(tab, `return !app.settings.storage.isCounting;`, 30000);
+    const row = storageRow('Clear all data on this device');
+    await run(tab, `${row}.querySelector('button').click();`);
+    await wait(tab, dialogOpen);
+    await click(tab, 'xxii-confirm .confirm-action');
+    await wait(tab, `return app.userId && app.userId !== '${user}';`, 30000);
+    await harness.acceptPerson(browser, tab);
+    await harness.openChat(browser, tab, general);
+    await wait(tab, chatScript(`return chatConfirmed('keep me');`), 30000);
+    assert.equal(await run(tab, countOf), 0);
     assert.equal(await run(first, countOf), 3);
-    assert.equal(
-      await run(
-        first,
-        `const { binding } = await app.api.localprefs.state();
-        const { items } = await app.api.localprefs.page({
-          binding, group: 'account',
-        });
-        const saved = items.find(([key]) => key === 'xxii:speech-language:en');
-        return [saved?.[1], app.preferences.settings.mirror].join();`,
-      ),
-      'en-GB,false',
-    );
-    await run(first, `app.closeSettings(); return true;`);
+    await browser.request('Page.close', {}, tab);
   });
 
   await step('Reset settings keeps the nick and destinations', async () => {
@@ -1880,7 +1903,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       app.preferences.set('noise', 'strong');
       preferences.setItem('xxii:ice', JSON.stringify({
         publicStun: true, forceRelay: false, servers: [] }));
-      app.renderIce();
+      app.deviceActions.renderIce();
       app.openSettings('storage');
       return true;`,
     );

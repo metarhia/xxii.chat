@@ -4,7 +4,8 @@
 
 - Content is named by SHA-256. Lists are covered by Merkle trees as in RFC 6962.
 - Revisions and changes of versioned collections are signed.
-- An audit chain with checkpoints can cover a collection. Its blocks are grouped in five calendar levels.
+- The node signs [period records](../features/chat/signed-history.md)
+  over its entry lists. A device checks them against the history it kept.
 - Contracts are trusted code that runs without a sandbox. Only the operator of a storage adds them.
 - Indexes live in memory on a node and in IndexedDB in a browser. They are derived and can be rebuilt.
 

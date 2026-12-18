@@ -11,26 +11,25 @@
   compared exactly. File names come from its hash.
 - A collection has one strategy:
 
-| Strategy    | Behaviour                                                      | Retention by default |
-| ----------- | -------------------------------------------------------------- | -------------------- |
-| `mutable`   | Fields merge, the last writer wins; counters and sets are CRDT | `state`              |
-| `immutable` | Written once                                                   | `state`              |
-| `versioned` | A graph of revisions; concurrent edits stay as two heads       | `full`               |
+| Strategy    | Behaviour                                                              |
+| ----------- | ---------------------------------------------------------------------- |
+| `mutable`   | Fields merge, the last writer wins; counters and sets are CRDT         |
+| `immutable` | Written once                                                           |
+| `versioned` | A graph of revisions; concurrent edits stay as two heads               |
+| `log`       | A list of entries with positions and hash links; no fields, no indexes |
 
-- Retention is one of `full`, `compact`, `bounded`, `state`. A peer that was away for more than 30 days gets a
-  snapshot instead of changes.
-- A storage query requests an order with `sort`. The worker's
-  [chat query](../api/worker.md#data-units) orders records by external ID.
+- A storage query requests an order with `sort`. A device reads a
+  [chat page](../api/worker.md#data-units) in list order by position.
 
 ## Why
 
 Devices can create objects offline. A deterministic storage key lets
-replicas locate the same record. A strategy per collection keeps history
-only where somebody needs it.
+replicas locate the same record. A strategy per collection matches how its
+objects change.
 
 ## Consequences
 
 - Distinct messages with the same ID in different chats are a collision.
-  The tab can index messages by ID and the worker can continue from one ID.
+  The tab can index messages by ID.
 - An ID grants no access. Each read still checks scope and permissions.
 - Marks of deleted records stay, so that an old device cannot bring them back.

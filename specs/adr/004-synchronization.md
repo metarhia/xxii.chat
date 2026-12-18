@@ -7,15 +7,17 @@
 - A conflict is resolved by one of `automatic`, `manual`, `prefer-local`, `prefer-remote`, `prefer-authority`,
   `keep-both`, `custom`. The choice is remembered for the collection.
 - Counters and sets are `g-counter`, `counter` and `or-set`.
-- An edit of a versioned record is registered before it starts. Others see a reservation as a notice. It never
-  blocks a write.
+- Opening a description editor is local to the tab. The latest `about`
+  entry supplies the group details. Only `members` entries carry the
+  position of the previous roster in `prior`.
 
 ## Why
 
-Devices work without a connection, so two changes of the same thing are normal. A lock across devices would stop
-people who are not online; a notice helps and a visible conflict loses nothing.
+Devices can edit offline. Opening an editor cannot depend on reaching
+the other devices.
 
 ## Consequences
 
-- Both versions are kept until somebody or a rule decides.
+- A versioned record keeps both versions until somebody or a rule decides.
+- Saving a description can replace an edit made while the form was open.
 - Settings > Sync conflicts lists what is open.

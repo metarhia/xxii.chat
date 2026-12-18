@@ -3,15 +3,11 @@ import {
   b64u,
   unb64u,
   hex,
-  unhex,
   isB64u,
-  isHex,
   hasExactKeys,
-  isPlainObject,
-  isUserText,
-  canonical,
   parseCanonical,
   canonicalText,
+  canonical,
   prefix,
   concat,
   utf8,
@@ -23,14 +19,13 @@ import {
   hash,
   hashBody,
   hkdf,
+  hmac,
   aesSeal,
   aesOpen,
 } from './suite.js';
-import { isRandomId, isUserId, randomId } from './ids.js';
-import { parseScope } from './scopes.js';
+import { chatOf, isChat } from './chat-entry.js';
 
-const VERSION = 1;
-const MIN_CHUNK = 1024;
+const VERSION = 3;
 const DEFAULT_CHUNK = 1024 * 1024;
 const MAX_CHUNK = 16 * 1024 * 1024;
 const MAX_CHUNKS = 16384;
@@ -38,50 +33,25 @@ const MAX_LENGTH = MAX_CHUNK * MAX_CHUNKS;
 const MANIFEST_MAX_BYTES = 3 * 1024 * 1024;
 const BLOB_MAX_BYTES = 4 * 1024 * 1024 + 64 * 1024;
 const HEADER_MAX_BYTES = 1024;
-const MAX_EPOCH = 0xffffffff;
-const SALT_BYTES = 16;
+const KEY_BYTES = 32;
+const IV_BYTES = 12;
 const TAG_BYTES = 16;
-const STATES = new Set(['final', 'deleted']);
-const KINDS = new Set(['file', 'image', 'video', 'audio', 'recording']);
-const MIME =
-  /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
+const EMPTY = new Uint8Array(0);
 const ENTRY = /^[0-9a-f]{128}$/;
-const MAX_NAME_BYTES = 640;
-const MAX_NAME_POINTS = 160;
-const MAX_MEDIA_NUMBER = 0xffffffff;
-const MANIFEST_NAMES = [
-  'v',
-  'scope',
-  'key',
-  'fileId',
-  'rev',
-  'state',
-  'parent',
-  'at',
-  'length',
-  'chunkSize',
-  'salt',
-  'root',
-  'media',
-  'chunks',
-];
-const BLOB_NAMES = [
-  'v',
-  'scope',
-  'owner',
-  'fileId',
-  'rev',
-  'keyEpoch',
-  'keyId',
-  'salt',
-  'ct',
-];
-const MEDIA_REQUIRED = ['name', 'mime'];
-const MEDIA_OPTIONAL = ['kind', 'width', 'height', 'duration'];
+const MANIFEST_NAMES = ['v', 'length', 'chunkSize', 'chunks'];
+const SEALED_NAMES = ['v', 'iv', 'ct'];
+
+const isSealedScope = (scope) =>
+  !isChat(scope) || chatOf(scope).mode === 'closed';
 
 const blobIdOf = async (bytes) => hex(await sha256(bytes));
 
 const plainHashOf = async (bytes) => hex(await hash('file-plain', bytes));
+
+const chunkSizeOf = (length) => {
+  const parts = Math.ceil(length / MAX_CHUNKS / DEFAULT_CHUNK);
+  return Math.max(DEFAULT_CHUNK, parts * DEFAULT_CHUNK);
+};
 
 const chunkCount = (length, chunkSize) => Math.ceil(length / chunkSize);
 
@@ -92,80 +62,17 @@ const chunkLength = (manifest, index) => {
   return index < last ? chunkSize : length - index * chunkSize;
 };
 
-const rootOf = async (length, chunkSize, plains) => {
-  const head = new Uint8Array(12);
-  const view = new DataView(head.buffer);
-  view.setBigUint64(0, BigInt(length));
-  view.setUint32(8, chunkSize);
-  const body = concat(...plains.map((plain) => unhex(plain, 32)));
-  return hex(await hash('file-root', concat(head, body)));
-};
+const isEntry = (entry) => typeof entry === 'string' && ENTRY.test(entry);
 
-const checkKey = (key) => {
-  if (!hasExactKeys(key, ['owner', 'epoch', 'keyId'])) fail('file/key');
-  if (!isUserId(key.owner) || !isRandomId(key.keyId)) fail('file/key');
-  if (!isCount(key.epoch, MAX_EPOCH)) fail('file/key');
-};
-
-const checkMedia = (media) => {
-  if (!isPlainObject(media)) fail('file/media');
-  const names = Object.keys(media);
-  const allowed = [...MEDIA_REQUIRED, ...MEDIA_OPTIONAL];
-  if (!MEDIA_REQUIRED.every((name) => names.includes(name))) {
-    fail('file/media');
-  }
-  if (!names.every((name) => allowed.includes(name))) fail('file/media');
-  const { name, mime, kind } = media;
-  if (!isUserText(name, MAX_NAME_BYTES, MAX_NAME_POINTS)) fail('file/media');
-  if (typeof mime !== 'string' || !MIME.test(mime)) fail('file/media');
-  if (kind !== undefined && !KINDS.has(kind)) fail('file/media');
-  for (const field of ['width', 'height', 'duration']) {
-    const value = media[field];
-    if (value !== undefined && !isCount(value, MAX_MEDIA_NUMBER)) {
-      fail('file/media');
-    }
-  }
-};
-
-const checkShape = (manifest) => {
+const validateManifest = (manifest) => {
   if (!hasExactKeys(manifest, MANIFEST_NAMES)) fail('file/manifest-fields');
   if (manifest.v !== VERSION) fail('file/manifest-version');
-  parseScope(manifest.scope);
-  checkKey(manifest.key);
-  const { fileId, rev, state, parent, at, salt, root } = manifest;
-  if (!isRandomId(fileId)) fail('file/manifest-file-id');
-  if (!isCount(rev, MAX_EPOCH)) fail('file/manifest-rev');
-  if (!STATES.has(state)) fail('file/manifest-state');
-  if (parent !== null && !isHex(parent, 32)) fail('file/manifest-parent');
-  if (!isCount(at, Number.MAX_SAFE_INTEGER)) fail('file/manifest-at');
-  if (!isB64u(salt, SALT_BYTES) || !isHex(root, 32)) fail('file/manifest-hash');
-};
-
-const checkChunks = async (manifest) => {
-  const { length, chunkSize, chunks, state, media, root } = manifest;
-  if (!isCount(chunkSize, MAX_CHUNK) || chunkSize < MIN_CHUNK) {
-    fail('file/manifest-chunk-size');
-  }
+  const { length, chunkSize, chunks } = manifest;
   if (!isCount(length, MAX_LENGTH)) fail('file/manifest-length');
+  if (chunkSize !== chunkSizeOf(length)) fail('file/manifest-chunk-size');
   const count = chunkCount(length, chunkSize);
-  if (count > MAX_CHUNKS) fail('file/manifest-length');
   const isList = Array.isArray(chunks) && chunks.length === count;
-  if (!isList || !chunks.every((entry) => ENTRY.test(entry))) {
-    fail('file/manifest-chunks');
-  }
-  if (state === 'deleted') {
-    if (length !== 0 || media !== null) fail('file/manifest-deleted');
-  } else {
-    checkMedia(media);
-  }
-  const plains = chunks.map((entry) => entry.slice(64));
-  const actual = await rootOf(length, chunkSize, plains);
-  if (actual !== root) fail('file/manifest-root');
-};
-
-const validateManifest = async (manifest) => {
-  checkShape(manifest);
-  await checkChunks(manifest);
+  if (!isList || !chunks.every(isEntry)) fail('file/manifest-chunks');
   return manifest;
 };
 
@@ -175,49 +82,29 @@ const entryOf = (manifest, index) => {
   return { id: entry.slice(0, 64), plain: entry.slice(64) };
 };
 
-const createManifest = async (options) => {
-  const { scope, key, chunks, length, chunkSize, media } = options;
-  const { fileId = randomId(), rev = 0, parent = null } = options;
-  const { state = 'final', at = Date.now() } = options;
-  const salt = options.salt ?? randomBytes(SALT_BYTES);
-  const plains = chunks.map((chunk) => chunk.plain);
-  const root = await rootOf(length, chunkSize, plains);
-  const entries = chunks.map((chunk) => chunk.id + chunk.plain);
-  const manifest = {
+const createManifest = ({ length, chunks }) =>
+  validateManifest({
     v: VERSION,
-    scope,
-    key: { owner: key.owner, epoch: key.epoch, keyId: key.keyId },
-    fileId,
-    rev,
-    state,
-    parent,
-    at,
     length,
-    chunkSize,
-    salt: typeof salt === 'string' ? salt : b64u(salt),
-    root,
-    media: media ?? null,
-    chunks: entries,
-  };
-  return validateManifest(manifest);
+    chunkSize: chunkSizeOf(length),
+    chunks: chunks.map((chunk) => chunk.id + chunk.plain),
+  });
+
+const newFileKey = () => randomBytes(KEY_BYTES);
+
+const checkFileKey = (fileKey) => {
+  const isKey = fileKey instanceof Uint8Array && fileKey.length === KEY_BYTES;
+  if (!isKey) fail('file/no-key');
+  return fileKey;
 };
 
-const createTombstone = async (previous, options = {}) => {
-  const { parent = null, at = Date.now() } = options;
-  const rev = options.rev ?? previous.rev + 1;
-  const { scope, key, fileId, salt, chunkSize } = previous;
-  const base = { scope, key, fileId, rev, parent, at, salt, chunkSize };
-  return createManifest({ ...base, state: 'deleted', length: 0, chunks: [] });
+const readFileKey = (text) => {
+  if (text === '') return null;
+  if (!isB64u(text, KEY_BYTES)) fail('file/key');
+  return unb64u(text, KEY_BYTES);
 };
 
-const contentKeyOf = (keyring, scope, key) => {
-  const ref = keyring.find(scope, key.keyId);
-  if (ref === null) fail('file/no-key');
-  if (ref.owner !== key.owner || ref.epoch !== key.epoch) {
-    fail('file/key-mismatch');
-  }
-  return keyring.material(ref);
-};
+const fileKeyText = (fileKey) => (fileKey ? b64u(checkFileKey(fileKey)) : '');
 
 const deriveKey = async (contentKey, salt, purpose, header) => {
   const aad = await hashBody(purpose, header, HEADER_MAX_BYTES);
@@ -226,74 +113,94 @@ const deriveKey = async (contentKey, salt, purpose, header) => {
   return { key: okm.slice(0, 32), nonce: okm.slice(32, 44), aad };
 };
 
-const sealManifest = async (options) => {
-  const { keyring, manifest } = options;
-  const { scope, fileId, rev } = manifest;
-  await validateManifest(manifest);
-  const owner = manifest.key.owner;
-  const ref = options.ref ?? keyring.latest(scope, owner);
-  if (ref === null) fail('file/no-key');
-  const salt = options.salt ?? randomBytes(SALT_BYTES);
-  const keyEpoch = ref.epoch;
-  const keyId = ref.keyId;
-  const header = { v: VERSION, scope, owner: ref.owner, fileId, rev };
-  const full = { ...header, keyEpoch, keyId, salt: b64u(salt) };
-  const contentKey = keyring.material(ref);
-  const derived = await deriveKey(contentKey, salt, 'file-manifest', full);
-  const plaintext = canonical(manifest, MANIFEST_MAX_BYTES);
-  const sealed = await aesSeal(
-    derived.key,
-    derived.nonce,
-    plaintext,
-    derived.aad,
-  );
-  const text = canonicalText({ ...full, ct: b64u(sealed) });
-  if (text.length > BLOB_MAX_BYTES) fail('file/manifest-size');
-  return { text, id: await blobIdOf(utf8(text)), header: full };
+const blobKeys = async (fileKey, purpose) => {
+  const info = prefix(`${purpose}-key`);
+  const okm = await hkdf(checkFileKey(fileKey), EMPTY, info, 64);
+  return { key: okm.slice(0, 32), mac: okm.slice(32, 64) };
 };
 
-const parseBlob = (text) => {
-  const isText = typeof text === 'string' && text.length <= BLOB_MAX_BYTES;
-  if (!isText) fail('file/manifest-size');
-  const record = parseCanonical(text, BLOB_MAX_BYTES);
-  if (!hasExactKeys(record, BLOB_NAMES)) fail('file/blob-fields');
+const ivOf = async (mac, plaintext) =>
+  (await hmac(mac, plaintext)).slice(0, IV_BYTES);
+
+const sealBlob = async (fileKey, purpose, plaintext) => {
+  const { key, mac } = await blobKeys(fileKey, purpose);
+  const iv = await ivOf(mac, plaintext);
+  const ct = await aesSeal(key, iv, plaintext, prefix(purpose));
+  return canonicalText({ v: VERSION, iv: b64u(iv), ct: b64u(ct) });
+};
+
+const openBlob = async (fileKey, purpose, record, code) => {
+  if (!hasExactKeys(record, SEALED_NAMES)) fail('file/blob-fields');
   if (record.v !== VERSION) fail('file/manifest-version');
-  parseScope(record.scope);
-  const { owner, fileId, rev, keyEpoch, keyId, salt, ct } = record;
-  const isIds = isUserId(owner) && isRandomId(fileId) && isRandomId(keyId);
-  const isNumbers = isCount(rev, MAX_EPOCH) && isCount(keyEpoch, MAX_EPOCH);
-  const isBytes = isB64u(salt, SALT_BYTES) && isB64u(ct);
-  if (!isIds || !isNumbers || !isBytes) fail('file/blob-fields');
-  return record;
-};
-
-const openManifest = async (options) => {
-  const { keyring, text, id } = options;
-  const record = parseBlob(text);
-  const actual = await blobIdOf(utf8(text));
-  if (id !== undefined && id !== actual) fail('file/manifest-id');
-  const { ct, ...header } = record;
-  const { scope, owner, keyEpoch, keyId } = header;
-  const contentKey = contentKeyOf(keyring, scope, {
-    owner,
-    epoch: keyEpoch,
-    keyId,
-  });
-  const salt = unb64u(header.salt, SALT_BYTES);
-  const derived = await deriveKey(contentKey, salt, 'file-manifest', header);
-  const sealed = unb64u(ct);
-  if (sealed.length < TAG_BYTES) fail('file/manifest-decrypt');
+  const isFields = isB64u(record.iv, IV_BYTES) && isB64u(record.ct);
+  if (!isFields) fail('file/blob-fields');
+  const { key, mac } = await blobKeys(fileKey, purpose);
+  const iv = unb64u(record.iv, IV_BYTES);
+  const sealed = unb64u(record.ct);
+  if (sealed.length < TAG_BYTES) fail(code);
   let plaintext = null;
   try {
-    plaintext = await aesOpen(derived.key, derived.nonce, sealed, derived.aad);
+    plaintext = await aesOpen(key, iv, sealed, prefix(purpose));
   } catch {
-    fail('file/manifest-decrypt');
+    fail(code);
   }
-  const manifest = parseCanonical(plaintext, MANIFEST_MAX_BYTES);
-  await validateManifest(manifest);
-  const same = manifest.scope === scope && manifest.fileId === header.fileId;
-  if (!same || manifest.rev !== header.rev) fail('file/manifest-mismatch');
-  return { manifest, id: actual, header };
+  const check = await ivOf(mac, plaintext);
+  if (b64u(check) !== record.iv) fail(code);
+  return plaintext;
+};
+
+const readBlob = async (text, id) => {
+  const isText = typeof text === 'string' && text.length <= BLOB_MAX_BYTES;
+  if (!isText) fail('file/manifest-size');
+  const actual = await blobIdOf(utf8(text));
+  if (id !== undefined && id !== actual) fail('file/manifest-id');
+  return { record: parseCanonical(text, BLOB_MAX_BYTES), id: actual };
+};
+
+const sealManifest = async ({ fileKey = null, manifest }) => {
+  validateManifest(manifest);
+  const plaintext = canonical(manifest, MANIFEST_MAX_BYTES);
+  const text = fileKey
+    ? await sealBlob(fileKey, 'file-manifest', plaintext)
+    : canonicalText(manifest);
+  if (text.length > BLOB_MAX_BYTES) fail('file/manifest-size');
+  return { text, id: await blobIdOf(utf8(text)) };
+};
+
+const openManifest = async ({ fileKey = null, text, id }) => {
+  const read = await readBlob(text, id);
+  const { record } = read;
+  const isSealed = Object.hasOwn(record ?? {}, 'ct');
+  if (isSealed && !fileKey) fail('file/no-key');
+  if (!isSealed && fileKey) fail('file/blob-fields');
+  if (!isSealed) return { manifest: validateManifest(record), id: read.id };
+  const code = 'file/manifest-decrypt';
+  const plaintext = await openBlob(fileKey, 'file-manifest', record, code);
+  const manifest = validateManifest(parseCanonical(plaintext, BLOB_MAX_BYTES));
+  return { manifest, id: read.id };
+};
+
+const manifestProof = async (fileKey, text) => {
+  if (!fileKey) return null;
+  const { key } = await blobKeys(fileKey, 'file-manifest');
+  const seal = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, [
+    'encrypt',
+  ]);
+  return { seal, iv: JSON.parse(text).iv };
+};
+
+const storedManifest = async (manifest, proof) => {
+  const bytes = canonical(validateManifest(manifest), MANIFEST_MAX_BYTES);
+  if (!proof) return bytes;
+  const { iv, seal } = proof;
+  const params = {
+    name: 'AES-GCM',
+    iv: unb64u(iv, IV_BYTES),
+    additionalData: prefix('file-manifest'),
+  };
+  const sealed = await crypto.subtle.encrypt(params, seal, bytes);
+  const ct = b64u(new Uint8Array(sealed));
+  return utf8(canonicalText({ v: VERSION, iv, ct }));
 };
 
 const rangeOf = (manifest, start, end) => {
@@ -313,26 +220,10 @@ const rangeOf = (manifest, start, end) => {
   return parts;
 };
 
-export {
-  VERSION,
-  MIN_CHUNK,
-  DEFAULT_CHUNK,
-  MAX_CHUNK,
-  MAX_CHUNKS,
-  MAX_LENGTH,
-  TAG_BYTES,
-  blobIdOf,
-  plainHashOf,
-  chunkCount,
-  chunkLength,
-  rootOf,
-  validateManifest,
-  entryOf,
-  createManifest,
-  createTombstone,
-  contentKeyOf,
-  deriveKey,
-  sealManifest,
-  openManifest,
-  rangeOf,
-};
+export { VERSION, DEFAULT_CHUNK, MAX_CHUNK, MAX_CHUNKS, MAX_LENGTH };
+export { TAG_BYTES, KEY_BYTES, EMPTY };
+export { blobIdOf, plainHashOf, chunkSizeOf, chunkLength, validateManifest };
+export { entryOf, createManifest, deriveKey, rangeOf, isSealedScope };
+export { newFileKey, checkFileKey, readFileKey, fileKeyText };
+export { sealBlob, openBlob, readBlob, sealManifest, openManifest };
+export { manifestProof, storedManifest };

@@ -47,8 +47,9 @@ controller.abort(); // `pending` rejects with `controller.signal.reason`
 - A signal that is already aborted rejects with its reason and sends nothing.
   An abort later rejects with `signal.reason`, and the timer rejects with
   `MetacomError { code: 'ETIMEOUT' }`. Both then send `{ type: 'cancel', id }`
-  for a call that was written, and drop a call that is still queued while the
-  connection is down. The cancel packet is never answered.
+  for a call already written or assigned a record number. A call still
+  waiting for a connection or for keys is withdrawn from the queue.
+  The cancel packet is never answered.
 - A closed transport rejects the calls it had written with
   `{ code: 'ECONNRESET' }`; calls queued for reconnect wait for it, and a
   `timeout: 0` call never expires in the queue. `metacom.close()` rejects all
@@ -70,6 +71,15 @@ caller does not know the outcome of a call it cancelled.
 can be registered on it: handlers get `(args, context)` like worker and peer
 handlers, and the built-in `system/introspect` describes registered units
 when the application has no introspection of its own.
+
+An application with `getMethod` can supply `introspect(units, context)`.
+It receives the requested names, including versions such as `chat.2`, and
+returns the visible methods keyed by those names. This hook owns the whole
+description. An explicit `system/introspect` procedure takes precedence and
+keeps its access, admission and shutdown checks. The fallback is public
+and follows the server's protection policy. Use the RPC envelope at
+`POST /api` to pass an array. The URL form merges body and query fields
+into an object.
 
 ```js
 const { Server } = require('metacom');
@@ -93,16 +103,16 @@ Registered units are `public` unless `access` is given; a method registered
 with a name the application also has shadows the application one.
 `isApiPath(url)` tells metacom paths from the rest.
 
-`register` on `Server`, `MetacomRouter` (so `MetacomProxy`), and `MetacomPeer`
-returns `unregister()`. It removes the methods of that call, only while the
-stored method is still its own, and drops an empty unit. A newer registration
-of the same name survives the removal of an older one, and calling it again
-does nothing. Introspection reads the same registry, so a removed method
-disappears from it. Calls already running keep their handler; stopping them is
-up to the service that owns the unit. Hosts without sessions (`MetacomRouter`,
-`MetacomProxy`, `MetacomPeer`) accept `access` `'public'` or none and throw a
-`TypeError` for any other value, so a method is never exposed more widely than
-the host can check.
+`register` on `Server`, `MetacomRouter`, `MetacomProxy`, `MetacomPeer` and a
+direct WebRTC client checks all handlers before publishing the group. A
+failed registration leaves existing methods in place. The returned
+`unregister()` removes the methods of that registration and drops an empty
+unit. A newer registration of the same name survives the removal of an
+older one. Calling the remover again does nothing. Introspection reads the
+same registry, so a removed method disappears from it. Calls already running
+keep their handler. Hosts without sessions (`MetacomRouter`,
+`MetacomProxy`, `MetacomPeer` and direct WebRTC clients) accept `access`
+`'public'` or none. Any other value throws a `TypeError`.
 
 ```js
 const unregister = server.register('chat', { send });
@@ -122,6 +132,117 @@ active call with the same id on one connection is answered `409`.
 A cancel packet posted to the HTTP `/api` is answered `400`: a request is one
 call and has nothing to cancel.
 `client.createContext(signal)` is the host side of it.
+
+### Errors
+
+A handler that returns an `Error` fails the call with its `message` and
+`code` (`500` when absent). Over HTTP, WebSocket and in both directions
+over WebRTC, a thrown error keeps its text only with a numeric `code`,
+`ETIMEOUT` (answered `408`) or `EPROTECTION`. For any other exception
+the caller gets `500 Internal Server Error`.
+
+`Server` logs the stack. An unexpected exception in `proc.enter()` gives
+`503 Service Unavailable`. On WebRTC, listen for `error` on the local
+`MetacomPeer` or `Metacom` to receive the original error with its stack.
+Local calls between a tab and its worker and calls over a `MetacomPeer`
+`MessagePort` keep the text of thrown errors.
+The first two map codes as `Server` does, a port passes any code.
+
+### Sessions
+
+`client.startSession(token, data)` keeps a session in the memory of the
+process and, over HTTP, sets the `token` cookie: `Path=/`, `HttpOnly`,
+`SameSite=Lax`, `Secure` over TLS, without `Domain`, so it goes to this
+host only, and without `Expires`, so it ends with the browser session.
+`client.restoreSession(token)` attaches a session that another client of
+the process holds. A session stays in memory while a client holds it; the
+last one that closes or starts another session lets it go, and
+`finalizeSession()` ends it for every client. An HTTP request is one
+client, so a session it starts ends with its response unless a WebSocket
+client holds it. Keep sessions that outlive connections in the
+application, for example in its database.
+
+### Limits of a connection
+
+- A reply waits in memory while the socket is full. Above `maxUnsentBytes`
+  (16 MiB by default) the server stops reading that connection, so it
+  sends no more calls, and reads again below a quarter of it. A connection
+  above the mark that takes nothing for 30 seconds, no queued reply and no
+  drain of its socket, is closed with alert `limit`; a slow client that
+  keeps reading stays. Progress within one write is not seen, so a single
+  reply the client needs more than 30 seconds to read counts as none.
+- The WebSocket heartbeat pings every 10 seconds with a random payload and
+  closes a connection that has not echoed the last one by the next ping.
+- A stream that a client opened and no handler took with `getStream` is
+  unclaimed. A connection holds at most `maxUnclaimedStreams` (4096) of
+  them, together at most `maxUnclaimedBytes` (64 MiB), each counting its
+  id, its name and 256 bytes besides its chunks. A stream past either
+  bound is answered `429`, a chunk past the bytes fails its stream with
+  `400`. A stream may still arrive before the call that reads it.
+- While a claimed stream has more chunks than its reader took (its
+  `highWaterMark`, 32 chunks), the server stops reading the connection,
+  so other calls of the connection wait as well. A stream whose reader
+  takes nothing for 30 seconds fails with `400`; a slow reader that keeps
+  taking chunks does not, however many wait. At most 64 MiB of one stream
+  waits for its reader.
+- A WebSocket message counts 256 bytes for each of its fragments against
+  `maxMessageSize`.
+
+### Sending replies before shutdown
+
+Stop admitting calls in the host, then `await server.drain(remainingMs)`
+before closing the listener and server. This waits for queued and running
+RPCs on current connections, including sealing replies and flushing local
+writes. A disconnected caller releases the wait. No acknowledgement from
+the peer is required.
+
+The result is `true` on completion or `false` when the budget expires
+(default 5000 ms). A zero budget allows only an immediate check. Expiry
+leaves calls and connections alone. Calling `close()` directly can discard
+unsent replies.
+
+### Behind an HTTP proxy
+
+`client.source` is the address of the visitor, used in logs and by hosts
+for limits by address. By default it is the address of the TCP connection,
+so behind a proxy such as nginx every visitor has the proxy's address.
+List the proxies in `trustedProxies`: addresses and subnets in CIDR
+notation, IPv4 or IPv6.
+
+```js
+const server = new Server(application, {
+  host,
+  port,
+  protocol: 'http',
+  trustedProxies: ['127.0.0.1', '10.0.0.0/8', 'fd00::/8'],
+});
+```
+
+- `X-Forwarded-For` is read only when the TCP connection comes from a
+  listed address. From any other address the header is ignored, so a
+  visitor cannot choose its own `source`.
+- Each proxy appends the address it received the request from. Metacom
+  walks the list from its end and takes the first address that is not a
+  trusted proxy. Entries the visitor wrote stay to the left of it. When
+  every entry is a trusted proxy, the leftmost is taken.
+- Several `X-Forwarded-For` headers count as one list in their order.
+  Entries may carry a port, as in `203.0.113.7:4711` or `[2001:db8::7]:443`.
+  The port is dropped. A malformed entry, such as `unknown`, stops the walk:
+  `source` is then the trusted proxy that wrote it.
+- An IPv4-mapped IPv6 address, such as `::ffff:10.0.0.1`, matches an IPv4
+  entry and the other way round.
+- The same rules apply to HTTP requests and to the WebSocket upgrade.
+  `client.connection.remoteAddress` of a WebSocket client and the hop in
+  `client.protection` keep the address of the TCP connection. The
+  `Forwarded` header is not read.
+- The list is checked when the `Server` is created. An entry with a port,
+  a zone, a prefix out of range or any other text throws a `TypeError`.
+  The default is an empty list, which trusts no proxy.
+
+The proxy must append the address it sees or replace the header with it.
+A proxy that passes the visitor's header on unchanged lets the visitor
+choose `source`. For nginx use
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
 
 ## Listener
 
@@ -146,6 +267,12 @@ const listener = new Listener({
 });
 await listener.listen();
 ```
+
+An HTTP server behind `Listener` does not listen itself. `listen()` starts
+its `headersTimeout` and `requestTimeout` checks as `server.listen()` would,
+so a request that takes longer than `requestTimeout` (300 seconds by
+default in Node.js) is answered `408`. Raise it on the server where longer
+uploads are valid.
 
 ## Streams over Websocket
 
@@ -227,6 +354,9 @@ generates the id and the client reads the stream with
 `metacom.getStream(streamId)`. Through the service worker proxy the id must
 be created on the client, the worker routes streams by ids it has seen.
 
+If a stream cannot send its termination notice, `terminate()` still stops
+the stream and reports the failure to its `error` listeners.
+
 ## WebRTC transport
 
 Tabs and windows can communicate using a reliable, ordered RTCDataChannel.
@@ -256,8 +386,16 @@ const host = new MetacomPeer({
   },
 });
 host.register('demo', { echo: (args) => args });
+host.on('connect', async (peerId) => {
+  const options = { peerId, timeout: 5000 };
+  try {
+    const ids = await host.call('files', 'have', { ids: [1, 2] }, options);
+    console.log(peerId, ids);
+  } catch (error) {
+    console.error(peerId, error);
+  }
+});
 await host.open();
-host.on('connect', (peerId) => console.log('Connected:', peerId));
 ```
 
 In the caller tab:
@@ -267,7 +405,7 @@ import { Metacom } from './metacom.mjs';
 import { broadcastSignaling } from './signaling.mjs';
 
 const signaling = broadcastSignaling('my-app');
-const client = await Metacom.connect('host', {
+const client = Metacom.create('host', {
   transport: 'webrtc',
   rtc: {
     localId: 'caller',
@@ -276,19 +414,68 @@ const client = await Metacom.connect('host', {
     signaling,
   },
 });
+const files = new Set([1, 3]);
+const unregister = client.register('files', {
+  have: ({ ids }) => ids.filter((id) => files.has(id)),
+});
+await client.open();
 await client.load('demo');
 console.log(await client.api.demo.echo({ hello: 'world' }));
 // When finished: client.close(); signaling.close();
 ```
 
-Start the answerer before the offerer. `MetacomPeer.open()` starts accepting its
-configured peers; use `connect`/`disconnect` events and `active` to observe
-connections. Pass an array of RTC options to host several distinct peer IDs.
-Each peer has its own transport and routes; an absent peer retries without
-closing established connections. `host.close()` releases all its connections.
-An optional `upstream: Metacom` forwards unhandled methods and merges interface
-descriptions. The host owns that upstream connection's routing and lifetime;
-do not attach it to another router concurrently.
+Start the answerer before the offerer. `host.open()` starts accepting the
+configured peers. Use `connect` and `disconnect` to follow each peer.
+`host.active` is true when at least one link can carry calls. Each link
+reconnects independently. `host.close()` closes them all.
+
+Both ends can call at once. Pass the `peerId` from `connect` to
+`host.call(unit, name, args, options)`. You can omit it when `rtc` is a
+single object. With an array, give a distinct ID to each peer and select
+one for each call or stream. A missing peer or method gives `503`.
+To call a known method without loading its unit, use
+`client.call(unit, name, args, options)`.
+
+Register client handlers before `open()` if the host calls on `connect`.
+Only those handlers are available to the host. Loading a unit exposes
+nothing to the peer. Call `unregister()` to remove the handlers.
+On WebSocket, HTTP, a service worker or the RTC bridge, `register` throws
+and incoming calls are ignored. Neither end forwards incoming RTC calls.
+An RTC host rejects `upstream` and top-level `url`.
+
+Both directions use the same `timeout` and `signal` options. A timeout
+rejects with `ETIMEOUT`, an abort with `signal.reason`, and a disconnect
+with `ECONNRESET`. Older clients still call the host but silently ignore
+incoming calls. Use a finite timeout with such peers.
+
+RTC handlers receive `context.peerId`, `context.client`, `context.signal`
+and `context.sealed`. `context.server` is `null`. Host handlers can use
+`context.emit` to notify the caller and `context.broadcast` to notify the
+other peers. When the channel closes, handlers are aborted immediately.
+Records already being opened can still settle outgoing calls. They cannot
+start new handlers. A failed reply or broadcast write is reported locally
+through `error`. A broadcast continues to the other peers.
+
+- To upload, call `createStream(name, size, options)` and pass its `id`
+  in the call. The handler reads with `context.getStream(id)`.
+- To download, pass `createReadable(options).id` to the handler. It writes
+  with `context.createStream(name, size, id)`. A handler can also choose
+  the ID and return it for `host.getStream(id, options)` or `client.getStream(id)`.
+- On the host, use the same `{ peerId }` for the stream and the call.
+  Terminating a stream stops only that transfer. Stream IDs are opaque.
+  With a custom `generateId`, allow two bytes for the prefix that identifies
+  which end chose the ID. The generator can use up to 253 UTF-8 bytes.
+
+Each end applies its own `protection.protect` selection. A sealed call
+requires sealed streams. Pass `protect: true` when opening them at the
+caller. The handler's `context.createStream` follows the call. A required
+session holds traffic until established. A failed session blocks it.
+
+Each end limits active handlers per link with `maxCalls` (1024), and
+streams awaiting `getStream` with `maxUnclaimedStreams` (4096) and
+`maxUnclaimedBytes` (64 MiB). A new call or stream past its limit gets
+`429`. A cancelled handler counts until it returns. An upload that no one
+claims and that receives no chunks expires after `callTimeout`.
 
 ### Peer over a MessagePort
 
@@ -321,13 +508,6 @@ calls, and an abort or the timer posts `{ type: 'cancel', id }` to the other
 end. A late reply is ignored. `close()` or a closed port rejects pending calls
 with `Link closed` (`{ code: 'ECONNRESET' }`), drops subscriptions, and emits
 `close` once.
-
-Host handlers receive a context with `peerId`, nullable upstream `server`,
-`client`, `emit(name, data)`, `broadcast(name, data)`, `getStream(id)`, and
-`createStream(name, size, id?)`. Use the caller's `createReadable().id` when
-creating a download. For local uploads, call `context.getStream(id)` before the
-first upload chunk; unclaimed uploads are forwarded when an upstream is present.
-Existing Metacom stream APIs and packet formats remain the same.
 
 The signaling adapter implements `send(message)` and
 `subscribe(listener) => unsubscribe`. Messages are plain objects containing
@@ -428,18 +608,21 @@ its state. The runnable example contains both sides of this setup.
 
 The owner holds the peer connection. The bridge uses generation and worker
 instance IDs, heartbeats, bounded message-port queues, and credits that are
-acknowledged after downstream drain. Its fixed bounds are 16 MiB per packet,
-32 MiB queued per direction, and 1024 queued packets. Worker `bridge` options
-and owner RTC options support `handshakeTimeout`, `pingInterval`, and
-`pongTimeout`; bridge defaults are 15 seconds, 1 second, and 5 seconds.
+acknowledged after downstream drain. Its fixed bounds are 16 MiB per packet
+and 32 MiB queued per direction, each packet counted with 256 bytes more. A
+packet of the owner's connection past them closes the bridge. Worker
+`bridge` options and owner RTC options support `handshakeTimeout`,
+`pingInterval`, and `pongTimeout`; bridge defaults are 15 seconds, 1
+second, and 5 seconds.
 
 The owner reports its WebRTC hop to the worker (kind `facts`, bridge version
 2), so the worker connection and its tabs describe `rtc-bridge` followed by
 `webrtc`. Owner and worker must run the same bridge version.
 
-Owner closure, worker restart, or controller replacement releases the obsolete
-bridge. Attach a fresh owner handle and port after recovery. Browser lifecycle
-rules can terminate the worker; heartbeats do not guarantee persistence. Keep
+Owner closure, a failed heartbeat write, worker restart or controller
+replacement releases the obsolete bridge. Attach a fresh owner handle and
+port after recovery. The browser can terminate the worker even while the
+owner sends heartbeats. Keep
 the owner tab open while using its connection. Automatic owner election,
 automatic transport fallback, all-tabs-closed operation, direct service worker
 RTC endpoints, a native Node WebRTC runtime, and automatic Node RTC server
@@ -452,7 +635,10 @@ See [browser test instructions and verified environments](browser/README.md).
 
 Multiple tabs can share one server connection held by a service worker. A
 tab uses `Metacom` as usual, the worker forwards packets and routes replies
-to the tab that sent the call or created the stream.
+to the tab that sent the call or created the stream. A router with an
+upstream accepts local ports only. This includes a Node.js worker's
+`MessagePort`. The worker owns the network session. Ordinary and protected
+traffic share the connection, and local messages need no extra encryption.
 
 Service worker:
 
@@ -512,15 +698,36 @@ metacom.on('status', ({ connected }) => {
 
 Proxy options, all optional:
 
-| Option             | Default                 | Description                    |
-| ------------------ | ----------------------- | ------------------------------ |
-| `url`              | `ws(s)://<worker host>` | Server url, `ws` or `http`     |
-| `callTimeout`      | `7000`                  | Route lifetime for a call, ms  |
-| `reconnectTimeout` | `2000`                  | Delay between connect attempts |
-| `queueSize`        | `1000`                  | Calls kept while offline       |
-| `restore`          |                         | `async (server) => {}` hook    |
-| `generateId`       | `generateUUID`          | Id generator for worker calls  |
-| `sweepInterval`    | `10000`                 | Cleanup period, ms             |
+| Option                | Default                 | Description                    |
+| --------------------- | ----------------------- | ------------------------------ |
+| `url`                 | `ws(s)://<worker host>` | Server url, `ws` or `http`     |
+| `callTimeout`         | `7000`                  | Route lifetime for a call, ms  |
+| `reconnectTimeout`    | `2000`                  | Delay between connect attempts |
+| `queueSize`           | `1000`                  | Calls kept while offline       |
+| `restore`             |                         | `async (server) => {}` hook    |
+| `generateId`          | `generateUUID`          | Id generator for worker calls  |
+| `sweepInterval`       | `10000`                 | Cleanup period, ms             |
+| `localStreams`        | `false`                 | Uploads may go to worker code  |
+| `localIntrospection`  | `false`                 | Local units answered locally   |
+| `forwards`            |                         | `(unit, name) => boolean`      |
+| `maxUnclaimedStreams` | `4096`                  | Untaken uploads of a tab       |
+| `maxUnclaimedBytes`   | `67108864`              | Their bytes, together          |
+
+With `localStreams` the init of an upload waits in the worker for a local
+handler that takes it with `context.client.getStream(id)`. Otherwise it
+goes to the server with its first chunk or its end, or before a call to the
+server that names its id. Uploads no handler took count against
+`maxUnclaimedStreams` and `maxUnclaimedBytes` of their tab; past them a new
+one is answered `429`. A port can not stop reading: a local reader that
+falls 64 MiB behind fails its stream. An RTC host of `MetacomPeer` keeps
+all uploads local, with the same two options per peer.
+
+With `forwards` a call without a local method goes to the server only when
+`forwards(unit, name)` returns `true`; any other is answered `503` at once,
+and with `localStreams` the uploads it names are terminated. Introspection
+lists only the server methods it allows. With `localStreams` an upload then
+stays in the worker, also after its first chunk, until a call to the server
+names it: name the upload in that call before writing to it.
 
 Handler context:
 
@@ -540,25 +747,31 @@ a `MetacomPeer` host too: for example, keep subscribers and drop them on close.
 A tab cancel (`{ type: 'cancel', id }`) is accepted only from the port that made
 the call. For a method handled in the worker it aborts `context.signal` with
 `{ code: 'ECANCELED' }`; a call forwarded to the server is dropped from the
-route table and the cancel is delivered upstream, withdrawing the call if it
-still waits in the offline queue. A detached tab (closed or gone) aborts its
+route table. Cancellation withdraws a call waiting offline or waiting for
+keys before a record number is assigned. Once committed to the wire, the
+call receives a separate cancellation packet. A detached tab aborts its
 local handlers with `{ code: 'ECONNRESET' }` and cancels its forwarded calls. An
 aborted call is not answered. When the connection to the server closes, calls
 that were already written are answered `503`, as the server aborted them.
 A call that is still queued, also one that came while `restore` ran, waits for
 the reconnect and can still be cancelled.
+With `queueSize: 0`, an offline call fails immediately with `503`.
 The route of a call lives `callTimeout` ms (a tab may set its own); a call
 packet with `timeout` (an integer, 0 to 2147483647, else `400`) overrides it per
 call, and `timeout: 0` keeps the route
 until the reply, a cancel, or the tab is gone. A second active call with an
 id that is already in use, from any tab, is answered `409`.
 
-`proxy.broadcast(name, data)` sends an event to all tabs. Proxy emits
-`connect` and `disconnect` with tab id, and `error`.
+`proxy.broadcast(name, data)` sends an event to all tabs. A failed write to
+one tab leaves the others connected and their broadcasts continue. The proxy
+emits `connect` and `disconnect` with the tab id, and `error` for failed
+writes. If an upload cannot be written upstream, the worker releases its
+route and answers the tab with `503`.
 
 Tab options for `Metacom.connect(url, { worker })`: `callTimeout`,
 `generateId`, `pingInterval` (20000), `pongTimeout` (5000),
-`handshakeTimeout` (5000).
+`handshakeTimeout` (5000). A failed heartbeat write reports `error` and
+drops the worker connection so the tab can reconnect.
 
 ## Protection of a connection
 
@@ -712,13 +925,14 @@ metacom.protection.endpoint;
   signature against `publicKey`; a hook that throws or signs anything else
   fails the handshake. A function as `identity` is asked again at every
   handshake; on a responder, one that returns `null` fails the handshake
-  with `EHANDSHAKE` rather than answering `unsupported`. A `privateKey` is
-  checked against its `publicKey` once, before the first connection:
-  `open()` and `listen()` reject a mismatched pair with `TypeError`. A
-  `Server` that a `Listener` serves never calls `listen()`, so it learns of
-  a mismatch only at a handshake, which fails with `EHANDSHAKE` because
-  every signature is checked against `publicKey`. A `credential` is JSON of
-  at most 64 KiB shown to the peer.
+  with `EHANDSHAKE`. A `credential` is JSON of at most 64 KiB shown to the peer.
+- `await server.prepare()` checks the responder's key pair and requires
+  an extractable public key. It samples an identity function once at startup
+  and leaves custom signing hooks for the actual handshake. Repeated calls
+  share the same promise, including a startup failure. Both `Server.listen()`
+  and `Listener.listen()` with a Metacom server as a handler prepare it before
+  binding any port. Client `open()` also checks a static key pair. Every
+  handshake verifies the actual signature, including after key rotation.
 - The audience is the origin the client opened, or `rtc:<peerId>`. A
   responder with `names: []` answers for any audience, so the audience
   check protects only when servers list their `names` or clients keep
@@ -860,7 +1074,7 @@ const download = metacom.createReadable({ protect: true });
   protect a stream is never taken as proof that it was. On a link inside the
   process or the origin nothing is sealed and `sealed` is false.
 - `register(unit, methods, { protect: true })` on a `Server`, router, proxy
-  or RTC host, or a method in the server's selection, never runs for an
+  or either end of a direct RTC link, or a selected method, never runs for an
   unsealed call over a network link: it is answered `EPROTECTION`. Over a
   local port it runs. `client.emit` of a selected event without a session
   throws `EPROTECTION`, and so does any event of a server that requires a
@@ -903,10 +1117,7 @@ const download = metacom.createReadable({ protect: true });
 - A connection tracks at most 4,096 inbound protected streams the host has
   not let go; past it the oldest ended one is only remembered among the
   ended ids, and a peer with more streams still open is closed with alert
-  `limit`. A connection remembers at most 65,536 plain streams of the
-  peer, only so that their chunks need not wait for a record ahead that
-  might protect them; past it the oldest is forgotten, and its chunks stay
-  plain.
+  `limit`.
 - Records take their sequence numbers as they arrive and are delivered in
   order. At most 256 of them, or 8 MiB, are being opened or wait opened for
   delivery; the rest wait unopened. At most 256 MiB, counting 256 bytes for
@@ -916,39 +1127,37 @@ const download = metacom.createReadable({ protect: true });
   the WebSocket server transport does, reading pauses while more than
   16 MiB waits and resumes below 4 MiB, so a client uploading faster than
   the server opens waits for `drain`. The server's heartbeat takes a
-  paused connection for alive and pings it again once reading resumes. A
+  paused connection for alive and pings it again once reading resumes;
+  the pause has its own bounds (see Limits of a connection). A
   browser, the WebSocket of Node.js, a WebRTC channel and a service worker
   port can not stop reading: there the bound and the close remain.
 - Records are AES-256-GCM with keys of the current session only, one key
   per direction, and a nonce from a strict sequence number. A key seals at
   most 2^24 records; at the limit the connection closes and the next one
   negotiates new keys.
-- A tab behind `MetacomProxy` marks its protected streams for the worker,
-  and the worker's upstream seals what its own selection covers; the mark
-  counts only from a local port. A router routes at most 1,024 streams of
-  one port, a tab or an RTC peer, through its upstream at once, uploads
-  and expected downloads, protected and plain; a new one past it is
-  refused with code 429 while the upstream and the other ports go on. An
-  upload stops counting once its end goes upstream; its route then only
-  passes server errors, takes no more chunks, and is kept for the last
-  1,024 finished uploads of its port. A link lets go a
-  stream of the peer that its own side terminates, so a download the
-  router terminates, for an id no port announced or that its port
-  cancelled, keeps no room in the upstream's tables. So one port can not
-  use up the stream bounds of the shared upstream: the RTC peers of one
-  host do not share a trust domain. Tabs of one origin
-  do, and several of them together can still open more than 4,096
-  protected streams and close the worker's upstream with alert `limit`
-  for every tab. A router keeps protection on the way:
-  what arrived sealed from an RTC peer goes sealed upstream, what arrived sealed
-  from upstream goes to a tab or sealed to an RTC peer; a port that can not
-  keep it is refused or, for events, skipped. What an RTC peer sent
-  unsealed is never sealed on the next hop: a call or stream the upstream
-  would seal, by its selection or under sealing all, is refused with
-  `EPROTECTION` before it is forwarded. `metacom.relay(packet, data,
-protect)` is that forwarding step for a custom router: `true` seals or
-  refuses, `false` lets the connection's selection decide (a local port),
-  `null` refuses what the connection would seal (unsealed network input).
+- A tab marks its protected streams for the worker. The worker applies its
+  upstream selection and any explicit protection requested by the tab.
+  `metacom.relay(packet, data, protect, timeout)` accepts a boolean
+  `protect`. The default `false` follows the connection policy. Passing
+  `true` requires protection. The worker keeps the download ID and the
+  requesting port together until a stream arrives or the route ends.
+- A worker forwards at most 1,024 simultaneous streams per local port,
+  including uploads and expected downloads. Further requests receive
+  `429`. A finished upload stops counting immediately. Its route can still
+  carry a server error for the last 1,024 finished uploads per port.
+  Several tabs together can reach the shared connection limit of 4,096
+  open protected streams and cause a `limit` alert.
+- WebRTC secures each RTC connection. An application forwarding content
+  through a server can encrypt the content once for its recipients and
+  pass the ciphertext through unchanged. A session with the server alone
+  gives that server access to the session plaintext.
+
+## Release benchmarks
+
+Run `npm run bench` for chunk codecs, `npm run bench:rpc` for RPC latency
+and throughput, or `npm run bench:volume` for large transfers and load
+checks. These [manual benchmarks](benchmarks/README.md) run separately
+from tests and CI.
 
 ## Helpers
 

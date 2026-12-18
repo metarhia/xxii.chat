@@ -158,18 +158,5 @@ const setupBaseSForTest = async (recipientPublic, info, seed, ids) => {
 const setupBaseRForTest = (enc, recipient, info, ids) =>
   decapAndSchedule(enc, recipient, info, ids);
 
-export {
-  KEM_ID,
-  KDF_ID,
-  AEAD_ID,
-  setupBaseS,
-  setupBaseR,
-  seal,
-  open,
-  sealBase,
-  openBase,
-  deriveKeyPair,
-  keyPairFromSeed,
-  setupBaseSForTest,
-  setupBaseRForTest,
-};
+export { setupBaseR, seal, open, sealBase, openBase, deriveKeyPair };
+export { keyPairFromSeed, setupBaseSForTest, setupBaseRForTest };

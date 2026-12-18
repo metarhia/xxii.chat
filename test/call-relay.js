@@ -41,9 +41,10 @@ const openPerson = async (t, browser, nick) => {
 };
 
 const prepare = async (page, token = '') => {
+  const general = JSON.stringify(await harness.general());
   const call = await page.run(`
-    app.selectChat('general');
-    await app.startCall('general', { token: ${quote(token)} });
+    app.selectChat(${general});
+    await app.startCall(${general}, { token: ${quote(token)} });
     return { token: app.callToken, endpoint: app.callSession.endpoint };
   `);
   Object.assign(page, call);

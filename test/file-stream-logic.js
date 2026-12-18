@@ -7,28 +7,15 @@ const STATIC = '../application/static/';
 const fixture = require('./fixtures/multi-device/file.json');
 const { codeOf } = require('./fakes.js');
 
-const USER = 'cd'.repeat(32);
-const KEY_ID = 'BAQEBAQEBAQEBAQEBAQEBA';
-const CHUNK = 1024;
+const CHUNK = 1024 * 1024;
 const DOM_ABORT = 20;
-const MEDIA = { name: 'holiday.mp4', mime: 'video/mp4', kind: 'video' };
 
 const load = async () => ({
   canonical: await import(`${STATIC}canonical.js`),
-  keyring: await import(`${STATIC}keyring.js`),
-  scopes: await import(`${STATIC}scopes.js`),
-  suite: await import(`${STATIC}suite.js`),
   manifests: await import(`${STATIC}file-manifest.js`),
   chunks: await import(`${STATIC}file-chunks.js`),
   stream: await import(`${STATIC}file-stream.js`),
 });
-
-const ringOf = async (lib, scope, owner = USER, keyId = KEY_ID, fill = 7) => {
-  const keyring = lib.keyring.createKeyring();
-  const key = new Uint8Array(32).fill(fill);
-  await keyring.add({ scope, owner, epoch: 0, keyId, key });
-  return keyring;
-};
 
 const bytesOf = (length, seed = 1) => {
   const bytes = new Uint8Array(length);
@@ -36,23 +23,21 @@ const bytesOf = (length, seed = 1) => {
   return bytes;
 };
 
-const makeFile = async (lib, content, extra = {}) => {
-  const scope = lib.scopes.personalScope(USER);
-  const makeRing = extra.keyring ? null : await ringOf(lib, scope);
-  const keyring = extra.keyring ?? makeRing;
-  const options = { keyring, scope, owner: USER, media: MEDIA };
-  const writer = lib.stream.createFileWriter({
-    ...options,
-    chunkSize: CHUNK,
-    ...extra.writer,
-  });
+const makeFile = async (lib, content) => {
+  const fileKey = lib.manifests.newFileKey();
   const blobs = new Map();
-  for await (const sealed of writer.write([content])) {
+  const chunks = [];
+  for (let at = 0; at < content.length; at += CHUNK) {
+    const plaintext = content.subarray(at, at + CHUNK);
+    const index = chunks.length;
+    const sealed = await lib.chunks.sealChunk({ fileKey, index, plaintext });
     blobs.set(sealed.id, sealed.bytes);
+    chunks.push({ id: sealed.id, plain: sealed.plain });
   }
-  const manifest = await writer.finish({ at: 1 });
-  const sealed = await lib.manifests.sealManifest({ keyring, manifest });
-  return { scope, keyring, writer, blobs, manifest, sealed };
+  const length = content.length;
+  const manifest = lib.manifests.createManifest({ length, chunks });
+  const sealed = await lib.manifests.sealManifest({ fileKey, manifest });
+  return { fileKey, blobs, manifest, sealed };
 };
 
 const fetchOf = (blobs) => async (index, id) => blobs.get(id);
@@ -66,7 +51,7 @@ const collect = async (iterable) => {
 const readAll = (lib, file, extra = {}) =>
   collect(
     lib.stream.readFile({
-      keyring: file.keyring,
+      fileKey: file.fileKey,
       manifest: file.manifest,
       fetch: fetchOf(file.blobs),
       ...extra,
@@ -77,12 +62,11 @@ test('a file seals, opens and reads back byte for byte', async () => {
   const lib = await load();
   const content = bytesOf(3 * CHUNK + 100);
   const file = await makeFile(lib, content);
-  const { manifest, sealed, keyring } = file;
+  const { manifest, sealed, fileKey } = file;
   assert.equal(manifest.length, content.length);
   assert.equal(manifest.chunks.length, 4);
-  assert.equal(manifest.state, 'final');
   const opened = await lib.manifests.openManifest({
-    keyring,
+    fileKey,
     text: sealed.text,
     id: sealed.id,
   });
@@ -90,82 +74,6 @@ test('a file seals, opens and reads back byte for byte', async () => {
   assert.equal(opened.id, sealed.id);
   const back = await readAll(lib, { ...file, manifest: opened.manifest });
   assert.deepEqual(new Uint8Array(back), content);
-});
-
-test('resume re-seals identical bytes and dedups finished chunks', async () => {
-  const lib = await load();
-  const content = bytesOf(4 * CHUNK + 9);
-  const scope = lib.scopes.personalScope(USER);
-  const keyring = await ringOf(lib, scope);
-  const writer = {
-    fileId: 'AgICAgICAgICAgICAgICAg',
-    salt: new Uint8Array(16).fill(8),
-  };
-  const full = await makeFile(lib, content, { keyring, writer });
-  const partial = lib.stream.createFileWriter({
-    keyring,
-    scope,
-    owner: USER,
-    media: MEDIA,
-    chunkSize: CHUNK,
-    ...writer,
-  });
-  const stored = new Map();
-  for await (const sealed of partial.write([content])) {
-    stored.set(sealed.id, sealed.bytes);
-    if (stored.size === 2) break;
-  }
-  assert.equal(stored.size, 2);
-  const again = lib.stream.createFileWriter({
-    keyring,
-    scope,
-    owner: USER,
-    media: MEDIA,
-    chunkSize: CHUNK,
-    ...writer,
-  });
-  let skipped = 0;
-  for await (const sealed of again.write([content])) {
-    if (stored.has(sealed.id)) {
-      skipped++;
-      assert.deepEqual(stored.get(sealed.id), sealed.bytes);
-    }
-    stored.set(sealed.id, sealed.bytes);
-  }
-  assert.equal(skipped, 2);
-  const manifest = await again.finish({ at: 1 });
-  assert.deepEqual(manifest, full.manifest);
-  assert.deepEqual([...stored.keys()].sort(), [...full.blobs.keys()].sort());
-  const fresh = await makeFile(lib, content, { keyring });
-  assert.notEqual(fresh.manifest.salt, manifest.salt);
-  const shared = [...fresh.blobs.keys()].filter((id) => stored.has(id));
-  assert.equal(shared.length, 0);
-});
-
-test('a new revision shares unchanged chunks only', async () => {
-  const lib = await load();
-  const content = bytesOf(3 * CHUNK);
-  const scope = lib.scopes.personalScope(USER);
-  const keyring = await ringOf(lib, scope);
-  const writer = {
-    fileId: 'AgICAgICAgICAgICAgICAg',
-    salt: new Uint8Array(16).fill(8),
-  };
-  const v0 = await makeFile(lib, content, { keyring, writer });
-  const changed = content.slice();
-  changed[2 * CHUNK + 1] ^= 255;
-  const parent = v0.sealed.id;
-  const next = { ...writer, rev: 1, parent };
-  const v1 = await makeFile(lib, changed, { keyring, writer: next });
-  const ids = (file) => file.manifest.chunks.map((e) => e.slice(0, 64));
-  const [a, b] = [ids(v0), ids(v1)];
-  assert.equal(a[0], b[0]);
-  assert.equal(a[1], b[1]);
-  assert.notEqual(a[2], b[2]);
-  assert.equal(v1.manifest.parent, parent);
-  assert.equal(v1.manifest.rev, 1);
-  const back = await readAll(lib, v1);
-  assert.deepEqual(new Uint8Array(back), changed);
 });
 
 test('byte ranges map to chunks and read only what they need', async () => {
@@ -196,7 +104,13 @@ test('byte ranges map to chunks and read only what they need', async () => {
   const start = CHUNK - 2;
   const end = 2 * CHUNK + 3;
   const slice = await collect(
-    lib.stream.readFile({ keyring: file.keyring, manifest, fetch, start, end }),
+    lib.stream.readFile({
+      fileKey: file.fileKey,
+      manifest,
+      fetch,
+      start,
+      end,
+    }),
   );
   assert.deepEqual(new Uint8Array(slice), content.subarray(start, end));
   assert.deepEqual(fetched, [0, 1, 2]);
@@ -214,7 +128,7 @@ test('reading fails closed on a bad source and stops fetching', async () => {
   };
   const read = collect(
     lib.stream.readFile({
-      keyring: file.keyring,
+      fileKey: file.fileKey,
       manifest: file.manifest,
       fetch,
       ahead: 1,
@@ -226,7 +140,7 @@ test('reading fails closed on a bad source and stops fetching', async () => {
   controller.abort();
   const aborted = collect(
     lib.stream.readFile({
-      keyring: file.keyring,
+      fileKey: file.fileKey,
       manifest: file.manifest,
       fetch: fetchOf(file.blobs),
       signal: controller.signal,
@@ -235,149 +149,22 @@ test('reading fails closed on a bad source and stops fetching', async () => {
   assert.equal(await codeOf(aborted), DOM_ABORT);
 });
 
-test('manifest and chunk limits are enforced when writing', async () => {
+test('the reader reads the checked-in fixture', async () => {
   const lib = await load();
-  const scope = lib.scopes.personalScope(USER);
-  const keyring = await ringOf(lib, scope);
-  const base = { keyring, scope, owner: USER, media: MEDIA };
-  const small = () => lib.stream.createFileWriter({ ...base, chunkSize: 10 });
-  assert.equal(
-    await codeOf(Promise.resolve().then(small)),
-    'file/manifest-chunk-size',
-  );
-  const huge = () =>
-    lib.stream.createFileWriter({ ...base, chunkSize: 17 * 1024 * 1024 });
-  assert.equal(
-    await codeOf(Promise.resolve().then(huge)),
-    'file/manifest-chunk-size',
-  );
-  const none = () =>
-    lib.stream.createFileWriter({
-      ...base,
-      keyring: lib.keyring.createKeyring(),
-    });
-  assert.equal(await codeOf(Promise.resolve().then(none)), 'file/no-key');
-  const writer = lib.stream.createFileWriter({ ...base, chunkSize: CHUNK });
-  assert.equal(await codeOf(writer.finish()), 'file/writer-state');
-  const empty = lib.stream.createFileWriter({ ...base, chunkSize: CHUNK });
-  for await (const sealed of empty.write([])) assert.fail(sealed.index);
-  const manifest = await empty.finish({ at: 1 });
-  assert.equal(manifest.length, 0);
-  assert.deepEqual(manifest.chunks, []);
-  await lib.manifests.validateManifest(manifest);
-});
-
-test('the writer reproduces the checked-in fixture', async () => {
-  const lib = await load();
-  const keyring = lib.keyring.createKeyring();
   const { canonical } = lib;
-  await keyring.add({
-    scope: fixture.scope,
-    owner: fixture.owner,
-    epoch: fixture.epoch,
-    keyId: fixture.keyId,
-    key: canonical.unhex(fixture.key, 32),
+  const fileKey = canonical.unhex(fixture.fileKey, 32);
+  const { sealed } = fixture;
+  const opened = await lib.manifests.openManifest({
+    fileKey,
+    text: sealed.manifestText,
+    id: sealed.manifestId,
   });
-  const writer = lib.stream.createFileWriter({
-    keyring,
-    scope: fixture.scope,
-    owner: fixture.owner,
-    media: fixture.manifest.media,
-    chunkSize: fixture.manifest.chunkSize,
-    fileId: fixture.manifest.fileId,
-    salt: canonical.unb64u(fixture.manifest.salt, 16),
-  });
-  const content = canonical.unb64u(fixture.content);
-  const bodies = [];
-  const source = [content.subarray(0, 700), content.subarray(700)];
-  for await (const sealed of writer.write(source)) {
-    bodies.push(canonical.b64u(sealed.bytes));
+  const blobs = new Map();
+  for (const [index, text] of sealed.chunks.entries()) {
+    const { id } = lib.manifests.entryOf(opened.manifest, index);
+    blobs.set(id, canonical.unb64u(text));
   }
-  assert.deepEqual(bodies, fixture.chunks);
-  const manifest = await writer.finish({ at: fixture.manifest.at });
-  assert.deepEqual(manifest, fixture.manifest);
-});
-
-const counting = (total, piece) => {
-  const state = { produced: 0 };
-  const source = (async function* () {
-    while (state.produced < total) {
-      const size = Math.min(piece, total - state.produced);
-      state.produced += size;
-      yield bytesOf(size);
-    }
-  })();
-  return { state, source };
-};
-
-test('the chunker re-blocks any source into exact chunks', async () => {
-  const lib = await load();
-  const { chunksOf } = lib.stream;
-  const content = bytesOf(10 * CHUNK + 77);
-  const cut = (sizes) => {
-    const pieces = [];
-    let at = 0;
-    for (const size of sizes) {
-      pieces.push(content.subarray(at, at + size));
-      at += size;
-    }
-    pieces.push(content.subarray(at));
-    return pieces;
-  };
-  const shapes = [[], [1], [0, 5, 0], [CHUNK], [CHUNK - 1, 2], [3000, 1, 4000]];
-  for (const sizes of shapes) {
-    const pieces = cut(sizes);
-    const sources = [
-      pieces,
-      (async function* () {
-        yield* pieces;
-      })(),
-      new ReadableStream({
-        start(controller) {
-          for (const piece of pieces) controller.enqueue(piece);
-          controller.close();
-        },
-      }),
-    ];
-    for (const source of sources) {
-      const parts = [];
-      for await (const part of chunksOf(source, CHUNK)) parts.push(part);
-      const lengths = parts.map((part) => part.length);
-      assert.deepEqual(lengths.slice(0, 10), new Array(10).fill(CHUNK));
-      assert.equal(lengths[10], 77);
-      assert.equal(lengths.length, 11);
-      assert.deepEqual(Buffer.concat(parts), Buffer.from(content));
-    }
-  }
-  const none = [];
-  for await (const part of chunksOf([], CHUNK)) none.push(part);
-  assert.equal(none.length, 0);
-  const bad = async () => {
-    for await (const part of chunksOf(['text'], CHUNK)) assert.fail(part);
-  };
-  assert.equal(await codeOf(bad()), 'file/source');
-});
-
-test('the writer pulls the source lazily', async () => {
-  const lib = await load();
-  const scope = lib.scopes.personalScope(USER);
-  const keyring = await ringOf(lib, scope);
-  const total = 64 * CHUNK;
-  const { state, source } = counting(total, 4000);
-  const writer = lib.stream.createFileWriter({
-    keyring,
-    scope,
-    owner: USER,
-    media: MEDIA,
-    chunkSize: CHUNK,
-  });
-  let received = 0;
-  let lead = 0;
-  for await (const sealed of writer.write(source)) {
-    received += sealed.length;
-    lead = Math.max(lead, state.produced - received);
-  }
-  assert.equal(received, total);
-  assert.ok(lead <= CHUNK + 4000, `source ran ${lead} bytes ahead`);
-  assert.equal((await writer.finish()).length, total);
+  const file = { fileKey, manifest: opened.manifest, blobs };
+  const back = await readAll(lib, file);
+  assert.deepEqual(new Uint8Array(back), canonical.unb64u(fixture.content));
 });

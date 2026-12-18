@@ -33,8 +33,7 @@ of a tool stay out of Git.
 | Is it a known problem?     | [docs/project/defects.md](../project/defects.md)                                                                                                         |
 | It does not run            | [troubleshooting.md](troubleshooting.md)                                                                                                                 |
 
-`domain.js` (7 000 lines) and `default.css` (8 000) are too large to read
-whole: search for the method or class first. Do not open the generated
+Search `domain.js` and `default.css` for the method or class first. Do not open the generated
 bundles `globalstorage.js`, `metacom.js`, `metautil.js` in
 `application/static`; read the library's `lib/` in `node_modules`.
 
@@ -73,14 +72,15 @@ bundles `globalstorage.js`, `metacom.js`, `metautil.js` in
   object there.
 - `lib.shared.load()` keeps modules for the life of the process. After a
   change of a shared module restart the server.
-- API methods are `access: 'public'`: the check is in the domain method. A new
-  method without `domain.auth.session(client)` or a similar check is open to
-  everyone.
+- `access: 'public'` leaves sign-in to XXII.chat. Register the method's
+  rule in `domain/admission.js`. Unknown methods are refused. Guest
+  sessions go through `domain/guests.js` first. In the handler, check the
+  current session and the rights for the requested operation.
 
 ### Service Worker
 
-- It may stop at any time and start again. Nothing important lives only in
-  memory.
+- It may stop at any time and start again. Persist pending entries and
+  progress before relying on them after restart.
 - All storage calls of tabs go through it. Do not open GlobalStorage in a tab.
 - The account can change or lock during any `await`. Use the lease and the
   `signal`, and check again before a write.
@@ -112,8 +112,8 @@ bundles `globalstorage.js`, `metacom.js`, `metautil.js` in
 - No new packages. Look into `metautil` and Node.js first.
 
 Examples worth copying: `application/domain/pairing.js` (limits, sessions,
-cleanup), `application/static/reservation-service.js` (a worker unit),
-`application/static/pick-bar.js` (an element), `test/reservation-indicator.js`
+cleanup), `application/static/conflict-service.js` (a worker unit),
+`application/static/pick-bar.js` (an element), `test/stale-alert.js`
 (a browser test).
 
 ## Commits
@@ -137,6 +137,6 @@ may be running.
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Why not `AsyncLocalStorage` for the context? | Decided against: context is passed explicitly                                                         |
 | Why is the recovery of old formats missing?  | Before 1.0.0 there are no migrations ([docs/project/version-policy.md](../project/version-policy.md)) |
-| Why does every device sign public messages?  | So that a mirror or a peer can give them to others ([specs/adr/README.md](../../specs/adr/README.md)) |
-| Why is a channel not encrypted?              | A node serves it to people who join later; private talk is direct conversations                       |
-| Why two message paths for one conversation?  | Node and mesh carry the same ciphertext; duplicates are dropped by id                                 |
+| Why sign public messages?                    | A reader can check the author of an entry received through a node or a peer                           |
+| Why is a channel not encrypted?              | Open chats and feeds serve later readers. Direct chats and closed groups seal their content           |
+| Why two message paths for one conversation?  | A peer receipt confirms direct delivery. Each home node stores the signed text independently          |

@@ -15,18 +15,16 @@ before 1.0.0 ([docs/project/version-policy.md](../../docs/project/version-policy
 
 ## How a call travels
 
-A tab has one connection, to the Service Worker. The worker answers its own
-units and forwards the others to the node. So in a tab:
+A tab connects to the Service Worker. The worker answers calls to its
+own units and forwards only the node units listed in the
+[worker API](worker.md). Here the worker reads the chat page and the
+node returns the list of present devices.
 
 ```js
 const { api } = app.metacom;
-await api.chat.query({ ... });      // answered by the worker
-await api.presence.list({});        // forwarded to the node
+await api.chat.page({ chat });
+await api.presence.list({ scope: chat });
 ```
-
-A unit registered in the worker hides the server unit of the same name: the
-worker refuses `hosting` calls of tabs, and `hosted` is their way to channel
-selection.
 
 ## Conventions
 
@@ -44,12 +42,12 @@ selection.
 
 ## Where the code is
 
-| Kind    | File                                                                                                        |
-| ------- | ----------------------------------------------------------------------------------------------------------- |
-| Server  | `application/api/<unit>/<method>.js` → `application/domain/<module>.js`                                     |
-| Worker  | services in `application/static`, registered in `worker-runtime.js`                                         |
-| Peer    | `mesh.js`, `peer-file-link.js`, `hosted-peer-link.js`, `peer-transfer-link.js`, `video-swarm.js`, `call.js` |
-| Storage | `registerStorage` in `application/db/globalstorage/start.js`                                                |
+| Kind    | File                                                                                                      |
+| ------- | --------------------------------------------------------------------------------------------------------- |
+| Server  | `application/api/<unit>/<method>.js` → `application/domain/<module>.js`                                   |
+| Worker  | services in `application/static`, registered in `worker-runtime.js`                                       |
+| Peer    | `mesh.js`, `chat-peers.js`, `peer-file-link.js`, `peer-transfer-link.js`, `file-swarm-link.js`, `call.js` |
+| Storage | `registerStorage` in `application/db/globalstorage/start.js`                                              |
 
 `system/introspect` returns the live list of server units and methods.
 

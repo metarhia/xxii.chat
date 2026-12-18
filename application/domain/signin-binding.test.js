@@ -9,17 +9,15 @@
       const path = node.path.join(root, file);
       return node.module.createRequire(path)(path);
     };
-    const build = open('test/fixtures/multi-device/membership-build.js');
-    const lib = await build.addStore(await build.load());
+    const build = open('test/fixtures/multi-device/account-build.js');
+    const lib = await build.load();
     const protocol = open('application/static/auth.js');
+    const session = open('test/fixtures/multi-device/session-client.js');
     const upstream = open('application/static/upstream-auth.js');
-    const scopes = open('application/static/scopes.js');
-    const { w, events } = await build.chain(lib);
-    const { b } = w.devices;
-    const backend = lib.store.createMemoryBackend();
-    await lib.store.initStore({ backend, genesis: w.genesis.text });
-    const store = await lib.store.openStore({ backend });
-    for (const text of events) await store.submit(text);
+    const user = await build.createUser(lib, 'binding');
+    const { userId } = user;
+    const device = user.devices.a;
+    const descriptor = await session.descriptorOf(device);
 
     const { Metacom, Server } = metarhia.metacom;
     const { host, port } = application.server;
@@ -43,10 +41,10 @@
         signed.push(request.channel);
         return protocol.answerChallenge({
           ...request,
-          keys: { deviceId: b.deviceId, ...b.keys },
-          descriptor: b.record,
-          genesis: w.genesis.text,
-          store,
+          keys: { deviceId: device.deviceId, ...device.keys },
+          descriptor,
+          userId,
+          events: user.texts(),
         });
       },
     };
@@ -72,7 +70,7 @@
 
     const serverOf = (state) => {
       const { sessions, states } = domain.auth;
-      const members = sessions.get(w.genesis.userId) ?? [];
+      const members = sessions.get(userId) ?? [];
       return [...members].find(
         (one) => states.get(one)?.principal?.sessionId === state.sessionId,
       );
@@ -82,7 +80,7 @@
       const client = await connect(target, trusting);
       const state = await signIn(client);
       node.assert.strictEqual(state.state, 'authenticated', state.code);
-      await client.load('protected');
+      await client.load('account');
       return { client, server: serverOf(state) };
     };
 
@@ -101,7 +99,7 @@
 
     const isReleased = (client) => {
       const { sessions, states } = domain.auth;
-      const members = sessions.get(w.genesis.userId);
+      const members = sessions.get(userId);
       return !members?.has(client) && states.get(client) === undefined;
     };
 
@@ -142,7 +140,22 @@
       for (const client of opened.splice(0)) client.close();
       if (relay) await relay.close();
       await metarhia.metautil.delay(50);
-      domain.auth.shared().cache.forget(w.genesis.userId);
+    };
+
+    // The test node is private: the administrator accepts the account
+    const logins = session.createLogin({
+      domain,
+      protocol,
+      origin: ORIGIN,
+      network: '10.0.6',
+      isRefused: (value) => value instanceof DomainError,
+    });
+    const accept = async () => {
+      const { client } = await signedIn();
+      await client.load('admission');
+      await client.api.admission.request({});
+      await logins.decide({ userId }, 'accept');
+      await finish();
     };
 
     await t.test('The direct path signs in over its own session', async () => {
@@ -151,8 +164,8 @@
       node.assert.strictEqual(client.protection.endpoint.state, 'established');
       const state = await signIn(client);
       node.assert.strictEqual(state.state, 'authenticated', state.code);
-      node.assert.strictEqual(state.deviceId, b.deviceId);
-      node.assert.strictEqual(state.userId, w.genesis.userId);
+      node.assert.strictEqual(state.deviceId, device.deviceId);
+      node.assert.strictEqual(state.userId, userId);
       node.assert.strictEqual(signed.length, 1);
       await finish();
     });
@@ -292,27 +305,28 @@
     });
 
     await t.test(
-      'A members watch closed while opening is not kept',
+      'An account watch closed while opening is not kept',
       async () => {
-        const { chain } = domain;
-        const { open } = chain;
-        const isWatching = (server) => {
-          const set = chain.subscribers.get(w.genesis.userId);
-          return set?.has(server) ?? false;
-        };
+        await accept();
+        const accounts = domain.accounts;
+        const { relates } = accounts;
+        const isWatching = (server) =>
+          accounts.watchers.get(userId)?.has(server) ?? false;
         const { client, server } = await signedIn();
         const { promise, resolve } = Promise.withResolvers();
-        chain.open = async (one) => {
-          const found = await open(one);
+        accounts.relates = async (principal, id, scope) => {
+          const found = await relates(principal, id, scope);
+          const one = serverOf(principal);
           if (one !== server) return found;
-          const closed = one.toPromise('close');
+          const closed = server.toPromise('close');
           resolve();
           await closed;
           return found;
         };
-        const subscribing = observe(chain, 'subscribe');
+        const subscribing = observe(accounts, 'subscribe');
         try {
-          const pending = client.api.protected.members().catch(() => null);
+          const call = client.api.account.subscribe({ userId });
+          const pending = call.catch(() => null);
           await promise;
           client.close();
           await pending;
@@ -320,66 +334,16 @@
           node.assert.strictEqual(isWatching(server), false);
           node.assert.strictEqual(refused.code, 'auth/required');
         } finally {
-          chain.open = open;
+          accounts.relates = relates;
           subscribing.restore();
         }
         const later = await signedIn();
-        await later.client.api.protected.members();
+        await later.client.api.account.subscribe({ userId });
         node.assert.strictEqual(isWatching(later.server), true);
         await closeBoth(later);
         node.assert.strictEqual(isWatching(later.server), false);
         await finish();
       },
     );
-
-    await t.test('A scope watch closed while checked is not kept', async () => {
-      const service = domain.protected;
-      const { open, confirm } = service;
-      const scope = scopes.personalScope(w.genesis.userId);
-      const entry = {
-        id: `closing-${scope}`,
-        text: scope,
-        lengths: [],
-        envelopes: [],
-        subscribers: new Set(),
-      };
-      service.open = (found) => (found.text === scope ? entry : open(found));
-      const { client, server } = await signedIn();
-      const { promise, resolve } = Promise.withResolvers();
-      service.confirm = (one, principal, found, kind) => {
-        const check = confirm(one, principal, found, kind);
-        if (one !== server) return check;
-        return async () => {
-          const result = await check();
-          const closed = one.toPromise('close');
-          resolve();
-          await closed;
-          return result;
-        };
-      };
-      const subscribing = observe(service, 'subscribe');
-      try {
-        const subscribe = client.api.protected.subscribe({ scope });
-        const pending = subscribe.catch(() => null);
-        await promise;
-        client.close();
-        await pending;
-        const refused = await subscribing.results.get(server);
-        node.assert.strictEqual(entry.subscribers.has(server), false);
-        node.assert.strictEqual(refused.code, 'auth/required');
-        service.confirm = confirm;
-        const later = await signedIn();
-        const head = await later.client.api.protected.subscribe({ scope });
-        node.assert.strictEqual(head.head, 0);
-        node.assert.strictEqual(entry.subscribers.has(later.server), true);
-        await closeBoth(later);
-        node.assert.strictEqual(entry.subscribers.has(later.server), false);
-      } finally {
-        service.open = open;
-        service.confirm = confirm;
-        subscribing.restore();
-      }
-      await finish();
-    });
   },
 });

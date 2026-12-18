@@ -6,44 +6,13 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 
-const { launch, startCallServer, openAs, coverTab, stopRecording, CALL_FLAGS } =
+const { startCall } = require('./fixtures/media-call.js');
+const { launch, startCallServer, coverTab, stopRecording, CALL_FLAGS } =
   harness;
 
 const HIDDEN_STEPS = 7;
 const STEP_MS = 1000;
 const FRAME_TIMES = [0.5, 1.5, 2.5, 3.5, 4.5];
-
-const waitFor = (browser, session, body, timeoutMs = 20000) =>
-  harness.waitUntil(browser, session, body, { timeoutMs, front: true });
-
-const startCall = async (t, browser) => {
-  const run = (session, body) => harness.run(browser, session, body);
-  const first = await openAs(t, browser, 'alex');
-  const second = await openAs(t, browser, 'bob');
-  const left = first.sessionId;
-  const right = second.sessionId;
-  await run(
-    left,
-    `app.selectChat('general');
-    await app.startCall('general');
-    return true;`,
-  );
-  const token = await run(left, 'return app.callToken;');
-  await run(
-    right,
-    `app.selectChat('general');
-    await app.startCall('general', { token: ${JSON.stringify(token)} });
-    return true;`,
-  );
-  const join = `document.querySelector('#prejoin [data-action=join]')
-    .click(); return true;`;
-  await run(left, join);
-  await run(right, join);
-  const linked = 'return app.callSession?.linkCount === 1;';
-  await waitFor(browser, left, linked);
-  await waitFor(browser, right, linked);
-  return { left, right, first };
-};
 
 const PROBE = `
   const stage = app.callStage;
