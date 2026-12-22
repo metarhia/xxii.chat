@@ -42,7 +42,8 @@ converted screen.
    `import()`: its own texts stay in a module imported statically.
 4. Check `Intl` for that tag in the test browser. If a formatter has no
    data, add a fallback in `FORMAT_FALLBACK`.
-5. Right-to-left languages also need `dir` on the page. See
+5. Right-to-left languages also need `dir` on the page. Layout uses
+   logical CSS properties. See
    [languages](../../specs/features/ui/languages.md).
 
 A missing text falls back to English. Do not ship a catalogue with a

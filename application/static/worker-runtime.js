@@ -359,11 +359,12 @@ async function compose(owned) {
     const latest = await account();
     if (latest?.deviceId !== deviceId || latest.userId !== userId) return '';
     const settings = { ...local, ...personal };
-    return ['theme', 'textSize', 'density']
-      .map((key) =>
-        checkValue(entity, key, settings[key]) ? settings[key] : '',
-      )
-      .join(',');
+    const look = ['theme', 'textSize', 'density'].map((key) =>
+      checkValue(entity, key, settings[key]) ? settings[key] : '',
+    );
+    const languages = globalThis.navigator?.languages ?? [];
+    const language = settings.language || languages[0] || 'en';
+    return [...look, language].join(',');
   }
   const recordingStore = createRecordingStore({
     storage,

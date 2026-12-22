@@ -18,6 +18,7 @@ import { hasFileWork, withFileWork } from './files.js';
 import { isVideoFile, importVideo } from './video-library.js';
 import { timeOf, dayKey, dayOf, formatSize } from './view.js';
 import { t } from './locale.js';
+import { bootLanguage } from './locale-boot.js';
 import { readSetting, writeSetting } from './view.js';
 import { readJson, writeJson } from './view.js';
 import {
@@ -136,6 +137,8 @@ import { renderCatalogue } from './chat-catalogue.js';
 import { button, element } from './view.js';
 import { atTime, renderWatchLibrary } from './watch-library.js';
 import { timeText, typeOf } from './recording-files.js';
+
+await bootLanguage();
 
 const CLOSING_REASONS = ['escape', 'tab', 'select'];
 const MENU_GLYPHS = {

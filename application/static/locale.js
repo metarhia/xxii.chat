@@ -162,8 +162,12 @@ const setLanguage = (tag) => {
 const loadLanguage = async (tag) => {
   const next = matchLanguage(tag) || 'en';
   if (next !== 'en' && !catalogues[next]) {
-    const loaded = await import(`./locale-${next}.js`);
-    catalogues[next] = loaded.default;
+    try {
+      const loaded = await import(`./locale-${next}.js`);
+      catalogues[next] = loaded.default;
+    } catch {
+      catalogues[next] = english;
+    }
   }
   language = next;
   return language;

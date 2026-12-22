@@ -105,7 +105,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `metarhia.png`        | Logo                                                                                 |     |
 | `metarhia.svg`        | Logo                                                                                 |     |
 | `bootstrap.js`        | Register the Service Worker, wait for it, reload; show and log a failed start        |     |
-| `theme.js`            | Apply theme, text size and density before the first paint                            |     |
+| `theme.js`            | Apply theme, text size, density, language and direction before paint                 |     |
 | `app-shell.js`        | Markup of the main screen made of custom elements                                    |     |
 | `application.js`      | `Application`: connection to the worker, storage errors, units, start of the tab     |     |
 | `domain.js`           | `app`, the main object of a tab: chats, messages, calls, navigation                  |     |
@@ -230,6 +230,10 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `locale-view.js`        | Fill `data-t` attributes and build sentences from nodes            |     |
 | `coded-error.js`        | Errors with a code and their displayed text                        |     |
 | `locale-en.js`          | English catalogue                                                  |     |
+| `locale-boot.js`        | Load the tab language and set `lang` and `dir`                     |     |
+| `locale-worker.js`      | Catalogues the Service Worker can import statically                |     |
+| `startup.js`            | Start, watch and 404 page texts                                    |     |
+| `startup-texts.js`      | Texts of the start pages, by language                              |     |
 | `markdown.js`           | Parse message Markdown                                             |     |
 | `markdown-view.js`      | Build DOM from parsed Markdown                                     |     |
 | `syntax.js`             | Highlight code blocks                                              |     |

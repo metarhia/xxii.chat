@@ -3204,6 +3204,13 @@ const texts = {
   'error.collections.blocked': 'Could not update blocked contacts.',
   'error.conflict.strategy': 'This strategy is not offered for the conflict',
   'error.conflict.failed': 'Resolution failed',
+  'chat.image.waiting': 'not available yet',
+  'startup.starting': 'Starting XXII Chat…',
+  'startup.progress': 'Startup',
+  'startup.retry': 'Try again',
+  'startup.missing': 'Error 404',
+  'startup.notFound': 'Page not found',
+  'startup.home': 'Go back to home',
 };
 
 export default texts;

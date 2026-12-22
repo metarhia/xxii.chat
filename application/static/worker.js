@@ -6,6 +6,7 @@ import {
   WORKER_CONTRACT,
 } from './release-contract.js';
 import { onNotificationMessage, onNotificationClick } from './notifications.js';
+import { applyWorkerLanguage } from './locale-worker.js';
 import { isRecordingUrl } from './recording-route.js';
 import { isStudioAssetUrl } from './studio-store.js';
 import { isProtectedFileUrl } from './file-playback.js';
@@ -206,10 +207,10 @@ const navigate = async (event, checking) => {
   const id = event.resultingClientId;
   const { request, resultingClientId } = event;
   const path = new URL(request.url).pathname;
-  const appearance =
-    path === '/watch.html'
-      ? ''
-      : withDeadline(readAppearance().catch(report), NAVIGATION_MS);
+  const appearance = withDeadline(
+    readAppearance().catch(report),
+    NAVIGATION_MS,
+  );
   pin(id);
   try {
     await withDeadline(checking, NAVIGATION_MS);
@@ -361,6 +362,7 @@ class CacheManager {
 }
 
 const cacheManager = new CacheManager();
+applyWorkerLanguage();
 registerCache(
   () => cacheManager.recheck(),
   () => readRelease(),

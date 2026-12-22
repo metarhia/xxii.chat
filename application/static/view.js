@@ -68,6 +68,12 @@ const writeJson = (storage, key, value) => {
   }
 };
 
+const placeInline = (node, start) => {
+  const rtl = node.ownerDocument.documentElement.dir === 'rtl';
+  node.style.left = rtl ? 'auto' : `${Math.round(start)}px`;
+  node.style.right = rtl ? `${Math.round(start)}px` : 'auto';
+};
+
 const element = (tag, className = '', text = '') => {
   const node = document.createElement(tag);
   node.className = className;
@@ -181,6 +187,7 @@ export { textOf, trimmedOf, isText };
 export { formatSize, fitSize, readSetting, writeSetting };
 export { readJson, writeJson };
 export { element, button, showHosted, cloneTemplate, optionOf, labeled };
+export { placeInline };
 export { syncChildren, setBadge, fillText, paintRange };
 export { PHONE, isEditable, isReducedMotion };
 

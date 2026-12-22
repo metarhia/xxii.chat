@@ -124,7 +124,11 @@ test('write stores only validated values', async () => {
 test('theme.js bootstraps the documented defaults', async () => {
   const { DEFAULTS } = await settings;
   const { document, root } = themeDocument();
-  vm.runInNewContext(readStatic('theme.js'), { document });
+  vm.runInNewContext(readStatic('theme.js'), {
+    document,
+    navigator: { language: 'en' },
+    matchMedia: () => ({ matches: false }),
+  });
   assert.deepEqual(root.dataset, {
     theme: DEFAULTS.theme,
     text: DEFAULTS.textSize,

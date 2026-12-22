@@ -1,4 +1,5 @@
 import { t } from './locale.js';
+import { applyWorkerLanguage } from './locale-worker.js';
 
 const NOTICE_MS = 60000;
 const LOCKED_TAG = 'xxii:locked';
@@ -44,6 +45,7 @@ const notificationClient = (worker) => {
 };
 
 const showLockedNotification = async (scope) => {
+  await applyWorkerLanguage();
   const registration = scope.registration;
   if (typeof registration.showNotification !== 'function') return;
   const options = {

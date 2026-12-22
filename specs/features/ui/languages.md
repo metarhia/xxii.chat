@@ -1,11 +1,14 @@
 # Languages
 
-Code: `locale.js`, `locale-view.js`, `locale-en.js`.
+Code: `locale.js`, `locale-view.js`, `locale-en.js`, `locale-boot.js`,
+`locale-worker.js`, `startup.js`, `startup-texts.js`.
 
 English is the source language and the fallback. The visible language
-is English. Interface modules read their texts from `locale-en.js`.
-Start pages and Service Worker notifications still hold English
-sentences until those parts are converted. Matching, plural
+is English until a catalogue for another language ships. Interface
+modules read their texts from `locale-en.js`. The worker injects the
+language into `xxii-appearance`. `theme.js` sets `lang` and `dir`
+before the first paint. Arabic, Hebrew and Persian use `dir="rtl"`
+and logical CSS properties. Matching, plural
 forms, fallback and `Intl` formats cover: `en`, `ru`, `uk`, `be`, `pl`,
 `cs`, `de`, `nl`, `fr`, `es`, `pt`, `it`, `el`, `tr`, `ar`, `he`, `fa`,
 `hi`, `bn`, `zh-Hans`, `ja`, `ko`, `vi`, `id`, `ms`, `jv`. Arabic,

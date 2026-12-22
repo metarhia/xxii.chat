@@ -1,4 +1,4 @@
-import { PHONE, isReducedMotion } from './view.js';
+import { PHONE, isReducedMotion, placeInline } from './view.js';
 import { createIcon } from './icons.js';
 import { bare, t } from './locale.js';
 
@@ -573,8 +573,10 @@ class Menu {
     if (height > room) element.style.maxHeight = `${Math.round(shown)}px`;
     const near = side === 'top' ? rect.top - GAP - shown : rect.bottom + GAP;
     const top = clamp(near, MARGIN, view.innerHeight - shown - MARGIN);
-    const left = clamp(rect.left, MARGIN, view.innerWidth - width - MARGIN);
-    element.style.left = `${Math.round(left)}px`;
+    const rtl = element.ownerDocument.documentElement.dir === 'rtl';
+    const start = rtl ? view.innerWidth - rect.right : rect.left;
+    const left = clamp(start, MARGIN, view.innerWidth - width - MARGIN);
+    placeInline(element, left);
     element.style.top = `${Math.round(top)}px`;
   }
 
@@ -584,11 +586,13 @@ class Menu {
     element.style.removeProperty('width');
     const width = element.offsetWidth;
     const height = element.offsetHeight;
-    const left = clamp(x, MARGIN, view.innerWidth - width - MARGIN);
+    const rtl = element.ownerDocument.documentElement.dir === 'rtl';
+    const start = rtl ? view.innerWidth - x : x;
+    const left = clamp(start, MARGIN, view.innerWidth - width - MARGIN);
     const fits = y + height + MARGIN <= view.innerHeight;
     const near = fits ? y : y - height;
     const top = clamp(near, MARGIN, view.innerHeight - height - MARGIN);
-    element.style.left = `${Math.round(left)}px`;
+    placeInline(element, left);
     element.style.top = `${Math.round(top)}px`;
   }
 
@@ -597,9 +601,11 @@ class Menu {
     const view = this.#win;
     const rect = item.getBoundingClientRect();
     const width = Math.min(rect.width, view.innerWidth - MARGIN * 2);
-    const left = clamp(rect.left, MARGIN, view.innerWidth - width - MARGIN);
+    const rtl = element.ownerDocument.documentElement.dir === 'rtl';
+    const start = rtl ? view.innerWidth - rect.right : rect.left;
+    const left = clamp(start, MARGIN, view.innerWidth - width - MARGIN);
     element.style.width = `${Math.round(width)}px`;
-    element.style.left = `${Math.round(left)}px`;
+    placeInline(element, left);
     const style = view.getComputedStyle(element);
     const min = MARGIN + parseFloat(style.scrollPaddingTop);
     const bottom = MARGIN + parseFloat(style.scrollPaddingBottom);

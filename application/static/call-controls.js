@@ -6,6 +6,7 @@ import { helpOf } from './call-keys.js';
 import { CALL_LAYOUTS, STRIP_POSITIONS } from './call-layout.js';
 import { tone } from './call-preferences.js';
 import { readDevices } from './media.js';
+import { placeInline } from './view.js';
 import { preferences } from './preferences.js';
 import { timeText } from './recording-files.js';
 import { CAMERA_FIELDS, labelOf } from './record-panel.js';
@@ -656,9 +657,11 @@ const placeDialog = (dialog, trigger) => {
   const width = dialog.offsetWidth;
   const height = dialog.offsetHeight;
   const room = window.innerWidth - width - MARGIN;
-  const left = Math.max(MARGIN, Math.min(rect.right - width, room));
+  const rtl = dialog.ownerDocument.documentElement.dir === 'rtl';
+  const start = rtl ? window.innerWidth - rect.left : rect.right - width;
+  const left = Math.max(MARGIN, Math.min(start, room));
   const top = Math.max(MARGIN, rect.top - height - MARGIN);
-  dialog.style.left = `${Math.round(left)}px`;
+  placeInline(dialog, left);
   dialog.style.top = `${Math.round(top)}px`;
 };
 

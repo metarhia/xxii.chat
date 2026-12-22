@@ -113,7 +113,7 @@
 
 .md ul,
 .md ol {
-  padding-left: 1.6em;
+  padding-inline-start: 1.6em;
 }
 
 .md li {
@@ -136,7 +136,7 @@
 .md li.task > input {
   position: absolute;
   top: 0.25em;
-  left: -1.4em;
+  inset-inline-start: -1.4em;
   width: auto;
   margin: 0;
   padding: 0;
@@ -144,8 +144,8 @@
 }
 
 .md blockquote {
-  padding-left: 10px;
-  border-left: 3px solid var(--md-quote);
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--md-quote);
   color: var(--muted);
 }
 
@@ -172,7 +172,7 @@
   border: 0;
   border-radius: 3px;
   background: var(--md-cell-odd);
-  text-align: left;
+  text-align: start;
   vertical-align: top;
   overflow-wrap: normal;
   word-break: normal;
@@ -231,7 +231,7 @@
 }
 
 .code-copy {
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 0 6px;
   border: 0;
   border-radius: 3px;

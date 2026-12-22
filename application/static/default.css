@@ -69,6 +69,8 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+  --safe-inline-start: var(--safe-left);
+  --safe-inline-end: var(--safe-right);
   --message-size: 13px;
   --message-line: 18px;
   --message-pad: 3px;
@@ -340,7 +342,7 @@ svg {
   flex-direction: column;
   min-height: 0;
   padding-top: var(--safe-top);
-  padding-left: var(--safe-left);
+  padding-inline-start: var(--safe-inline-start);
   background: var(--panel);
 }
 
@@ -449,7 +451,7 @@ svg {
   padding: var(--item-pad) 6px;
   border-radius: 4px;
   color: var(--light);
-  text-align: left;
+  text-align: start;
 }
 
 .nav-item {
@@ -537,7 +539,7 @@ svg {
 .nav-item .time {
   min-width: 32px;
   color: var(--muted);
-  text-align: right;
+  text-align: end;
   font-size: 10px;
   line-height: 14px;
 }
@@ -706,7 +708,7 @@ svg {
   border-radius: 4px;
   background: transparent;
   color: var(--placeholder);
-  text-align: left;
+  text-align: start;
 }
 
 .sidebar-action:hover {
@@ -759,7 +761,7 @@ svg {
   min-width: 0;
   padding: 0 6px;
   color: inherit;
-  text-align: left;
+  text-align: start;
 }
 
 .profile-row #settings-btn {
@@ -891,7 +893,7 @@ svg {
 .icon-btn .update-dot {
   position: absolute;
   top: 4px;
-  right: 5px;
+  inset-inline-end: 5px;
 }
 
 .chat-view {
@@ -961,7 +963,7 @@ xxii-settings-nav {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  text-align: right;
+  text-align: end;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
@@ -969,14 +971,14 @@ xxii-settings-nav {
 }
 
 .panel-close {
-  margin-left: auto;
+  margin-inline-start: auto;
   min-width: 28px;
   font-size: 18px;
   line-height: 22px;
 }
 
 .panel-meta:not([hidden]) + .panel-close {
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 
 .chat-title.crumb {
@@ -1039,7 +1041,7 @@ xxii-settings-nav {
 
 .actions .call-count:not([hidden]) {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 0;
   padding-inline: 2px;
   border-radius: 3px;
@@ -1068,7 +1070,7 @@ xxii-settings-nav {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 12px 12px;
-  padding-left: calc(12px + var(--safe-left));
+  padding-inline-start: calc(12px + var(--safe-inline-start));
 }
 
 .load-more {
@@ -1134,7 +1136,8 @@ xxii-settings-nav {
   align-self: flex-start;
   gap: 8px;
   max-width: calc(100% - 12px);
-  margin: 6px 0 0 12px;
+  margin-block: 6px 0;
+  margin-inline: 12px 0;
   padding: 2px 10px;
   border-radius: 12px;
   background: var(--button);
@@ -1169,7 +1172,9 @@ xxii-settings-nav {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 4px calc(12px + var(--safe-right)) 4px calc(12px + var(--safe-left));
+  padding-block: 4px;
+  padding-inline: calc(12px + var(--safe-inline-end))
+    calc(12px + var(--safe-inline-start));
   background: var(--field);
   color: var(--muted);
   font-size: 11px;
@@ -1177,7 +1182,7 @@ xxii-settings-nav {
 
 .selection-bar .selection-close,
 .pick-bar .pick-close {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .pick-count {
@@ -1218,8 +1223,8 @@ xxii-settings-nav {
 }
 
 .message.threaded {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
   box-shadow: inset 6px 0 0 var(--thread);
 }
 
@@ -1239,7 +1244,7 @@ xxii-settings-nav {
 .post-article > .more {
   position: absolute;
   top: 2px;
-  right: 6px;
+  inset-inline-end: 6px;
   width: 20px;
   height: 20px;
   border-radius: 4px;
@@ -1267,7 +1272,7 @@ xxii-settings-nav {
 .message-tools {
   position: absolute;
   top: 1px;
-  right: 6px;
+  inset-inline-end: 6px;
   z-index: 1;
   display: flex;
   gap: 1px;
@@ -1520,7 +1525,8 @@ xxii-settings-nav {
 }
 
 .group-member select {
-  padding: 4px 32px 4px 8px;
+  padding-block: 4px;
+  padding-inline: 8px 32px;
   border: none;
   border-radius: 4px;
   background-color: var(--raised);
@@ -1724,7 +1730,7 @@ xxii-settings-nav {
   border-radius: 4px;
   background: var(--button);
   font-size: calc(var(--message-size) - 2px);
-  text-align: left;
+  text-align: start;
 }
 
 .quote {
@@ -1850,7 +1856,7 @@ xxii-settings-nav {
 }
 
 .image.waiting::after {
-  content: 'not available yet';
+  content: attr(data-waiting);
   position: absolute;
   inset: 0;
   display: grid;
@@ -1863,7 +1869,7 @@ xxii-settings-nav {
 .image .attachment-menu {
   position: absolute;
   top: 6px;
-  right: 6px;
+  inset-inline-end: 6px;
   display: flex;
   padding: 4px;
   border-radius: 4px;
@@ -1986,7 +1992,7 @@ xxii-settings-nav {
 .post.pinned .title::before,
 .post-article.pinned .title::before {
   content: '📌';
-  margin-right: 4px;
+  margin-inline-end: 4px;
 }
 
 .post .meta,
@@ -2025,7 +2031,7 @@ xxii-settings-nav {
 
 .post-footer .replies {
   align-self: center;
-  padding-left: 0;
+  padding-inline-start: 0;
   color: var(--muted);
 }
 
@@ -2072,7 +2078,8 @@ xxii-settings-nav {
   align-items: center;
   gap: 8px;
   align-self: flex-start;
-  padding: 0 6px 0 8px;
+  padding-block: 0;
+  padding-inline: 8px 6px;
   border-radius: 4px;
   color: var(--light);
 }
@@ -2088,7 +2095,7 @@ xxii-settings-nav {
 
 .jump {
   position: absolute;
-  right: 16px;
+  inset-inline-end: 16px;
   bottom: 12px;
   z-index: 2;
   display: flex;
@@ -2104,7 +2111,7 @@ xxii-settings-nav {
 }
 
 .jump.back {
-  right: 64px;
+  inset-inline-end: 64px;
 }
 
 .jump:hover {
@@ -2132,8 +2139,8 @@ xxii-chat-composer {
   flex: none;
   flex-direction: column;
   min-height: calc(var(--bar-height) + var(--safe-bottom));
-  padding-left: var(--safe-left);
-  padding-right: var(--safe-right);
+  padding-inline-start: var(--safe-inline-start);
+  padding-inline-end: var(--safe-inline-end);
   background: var(--composer-background);
 }
 
@@ -2333,7 +2340,7 @@ xxii-chat-composer {
 
 .composer-info {
   min-width: 0;
-  margin-left: 6px;
+  margin-inline-start: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2364,7 +2371,7 @@ xxii-chat-composer {
   display: none;
   flex-direction: column;
   min-height: 0;
-  padding-right: var(--safe-right);
+  padding-inline-end: var(--safe-inline-end);
   background: var(--surface);
 }
 
@@ -2446,7 +2453,7 @@ xxii-chat-composer {
 .recordings-preview-close {
   position: absolute;
   top: 8px;
-  right: 8px;
+  inset-inline-end: 8px;
   z-index: 1;
   width: 28px;
   height: 28px;
@@ -2492,8 +2499,9 @@ xxii-chat-composer {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 8px max(12px, var(--safe-right)) max(8px, var(--safe-bottom))
-    max(12px, var(--safe-left));
+  padding-block: 8px max(8px, var(--safe-bottom));
+  padding-inline: max(12px, var(--safe-inline-end))
+    max(12px, var(--safe-inline-start));
 }
 
 .recording-editor [hidden] {
@@ -2647,7 +2655,7 @@ xxii-chat-composer {
 
 .recording-edit-clips {
   max-height: min(24dvh, 240px);
-  padding-left: 24px;
+  padding-inline-start: 24px;
   overflow: auto;
 }
 
@@ -2656,12 +2664,12 @@ xxii-chat-composer {
 }
 
 .recording-edit-clips li span {
-  margin-right: 8px;
+  margin-inline-end: 8px;
   overflow-wrap: anywhere;
 }
 
 .recording-edit-clips li button {
-  margin-left: 4px;
+  margin-inline-start: 4px;
 }
 
 .recording-properties {
@@ -2986,7 +2994,8 @@ xxii-chat-composer {
 .recording-timeline-ruler span {
   position: absolute;
   bottom: 0;
-  padding: 0 0 4px 4px;
+  padding-block: 0 4px;
+  padding-inline: 4px 0;
   color: var(--muted);
   font-size: 10px;
   white-space: nowrap;
@@ -2996,7 +3005,7 @@ xxii-chat-composer {
 .recording-timeline-ruler span::before {
   position: absolute;
   bottom: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 1px;
   height: 5px;
   background: var(--muted);
@@ -3060,7 +3069,7 @@ xxii-chat-composer {
 
 .recording-timeline-playhead::before {
   position: absolute;
-  left: -4px;
+  inset-inline-start: -4px;
   width: 10px;
   height: 7px;
   clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%);
@@ -3315,7 +3324,7 @@ xxii-chat-composer {
 
 .recording-state {
   top: 6px;
-  left: 6px;
+  inset-inline-start: 6px;
 }
 
 .recording-state[title] {
@@ -3323,7 +3332,7 @@ xxii-chat-composer {
 }
 
 .recording-duration {
-  right: 6px;
+  inset-inline-end: 6px;
   bottom: 6px;
   font-variant-numeric: tabular-nums;
 }
@@ -3368,7 +3377,7 @@ xxii-chat-composer {
   display: inline-block;
   flex: none;
   vertical-align: middle;
-  margin-left: 4px;
+  margin-inline-start: 4px;
 }
 
 .recording-source svg {
@@ -3393,7 +3402,7 @@ xxii-chat-composer {
 }
 
 .recording-more {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .recording-form input {
@@ -3608,7 +3617,7 @@ xxii-chat-composer {
   border-radius: 4px;
   overflow: hidden;
   color: var(--light);
-  text-align: left;
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3963,11 +3972,11 @@ xxii-chat-composer {
 }
 
 .lightbox-nav:first-child {
-  left: 8px;
+  inset-inline-start: 8px;
 }
 
 .lightbox-nav:last-child {
-  right: 8px;
+  inset-inline-end: 8px;
 }
 
 .lightbox-nav:hover {
@@ -4003,10 +4012,10 @@ xxii-chat-composer {
 .notification {
   position: fixed;
   top: calc(52px + var(--safe-top));
-  right: 16px;
+  inset-inline-end: 16px;
   z-index: 35;
   padding: 6px 12px;
-  border-left: 3px solid var(--text);
+  border-inline-start: 3px solid var(--text);
   border-radius: 0 4px 4px 0;
   background: var(--raised);
   box-shadow: var(--shadow);
@@ -4014,16 +4023,16 @@ xxii-chat-composer {
 }
 
 .notification.warning {
-  border-left-color: var(--away);
+  border-inline-start-color: var(--away);
 }
 
 .notification.error {
-  border-left-color: var(--offline);
+  border-inline-start-color: var(--offline);
 }
 
 .notification.undo-toast {
   top: auto;
-  right: auto;
+  inset-inline-end: auto;
   bottom: calc(16px + var(--safe-bottom));
   left: 50%;
   display: flex;
@@ -4042,7 +4051,7 @@ xxii-chat-composer {
 #knock-toasts {
   position: fixed;
   top: calc(52px + var(--safe-top));
-  right: 16px;
+  inset-inline-end: 16px;
   z-index: 36;
   width: min(340px, 100vw - 32px);
 }
@@ -4119,7 +4128,7 @@ xxii-chat-composer {
 
   .incoming,
   #knock-toasts {
-    right: 12px;
+    inset-inline-end: 12px;
     width: calc(100vw - 24px);
   }
 
@@ -4212,7 +4221,7 @@ xxii-chat-composer {
     content: '↩';
     position: absolute;
     top: 50%;
-    left: -40px;
+    inset-inline-start: -40px;
     color: var(--muted);
     font-size: 18px;
     transform: translateY(-50%);
@@ -4277,7 +4286,8 @@ xxii-chat-composer {
 
   .sidebar {
     position: fixed;
-    inset: 0 auto 0 0;
+    inset-block: 0;
+    inset-inline-start: 0;
     z-index: 5;
     width: min(288px, 85vw);
     transform: translateX(-100%);
@@ -4291,7 +4301,8 @@ xxii-chat-composer {
 
   .panel {
     position: fixed;
-    inset: 0 0 0 auto;
+    inset-block: 0;
+    inset-inline-end: 0;
     z-index: 5;
     width: min(400px, 100vw);
     box-shadow: var(--shadow);
@@ -4375,7 +4386,7 @@ xxii-chat-composer {
 .preview-label {
   position: absolute;
   top: 12px;
-  left: 12px;
+  inset-inline-start: 12px;
   padding: 4px 8px;
   border-radius: 4px;
   background: var(--scrim);
@@ -4426,8 +4437,8 @@ xxii-chat-composer {
   position: absolute;
   border-radius: 4px;
   overflow: hidden;
-  left: 12px;
-  right: 12px;
+  inset-inline-start: 12px;
+  inset-inline-end: 12px;
   bottom: 52px;
   height: 8px;
   background: var(--scrim);
@@ -4447,7 +4458,7 @@ xxii-chat-composer {
 
 .preview .prejoin-actions {
   position: absolute;
-  left: 12px;
+  inset-inline-start: 12px;
   bottom: 12px;
 }
 
@@ -4495,7 +4506,7 @@ xxii-chat-composer {
   align-items: stretch;
   min-height: calc(44px + var(--safe-top));
   padding-top: var(--safe-top);
-  padding-right: var(--safe-right);
+  padding-inline-end: var(--safe-inline-end);
   background: var(--surface);
 }
 
@@ -4722,7 +4733,7 @@ xxii-chat-composer {
 }
 
 .studio-options legend {
-  float: left;
+  float: inline-start;
   width: 100%;
   padding: 0;
   color: var(--muted);
@@ -4790,7 +4801,7 @@ xxii-chat-composer {
 }
 
 .roster-menu {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .studio-note:empty,
@@ -4847,11 +4858,11 @@ xxii-stream-destinations {
 
 .call-tile[data-shape='circle']:not(:fullscreen) [data-action='tile-menu'] {
   top: 14%;
-  right: 14%;
+  inset-inline-end: 14%;
 }
 
 .call-tile[data-shape='circle']:not(:fullscreen) .call-name {
-  left: 15%;
+  inset-inline-start: 15%;
   bottom: 14%;
   max-width: 70%;
   white-space: nowrap;
@@ -4865,7 +4876,8 @@ xxii-stream-destinations {
 #mini-call.speaking::after {
   content: '';
   position: absolute;
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline-start: 0;
   width: 6px;
   background: #44d47a;
   pointer-events: none;
@@ -4933,7 +4945,7 @@ xxii-stream-destinations {
 .call-tile:fullscreen {
   width: 100vw !important;
   height: 100vh !important;
-  left: 0 !important;
+  inset-inline-start: 0 !important;
   top: 0 !important;
 }
 
@@ -4960,7 +4972,7 @@ xxii-stream-destinations {
 .call-tile [data-action='tile-menu'] {
   position: absolute;
   top: 8px;
-  right: 8px;
+  inset-inline-end: 8px;
   opacity: 0;
   background: var(--button);
 }
@@ -4980,7 +4992,7 @@ xxii-stream-destinations {
 .call-poor {
   position: absolute;
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
   max-width: calc(100% - 56px);
   background: var(--button);
   white-space: normal;
@@ -5008,7 +5020,7 @@ xxii-stream-destinations {
 .connection-bars {
   position: absolute;
   bottom: 0;
-  right: 0;
+  inset-inline-end: 0;
   min-width: 44px;
   min-height: 44px;
   padding: 0 10px;
@@ -5021,7 +5033,7 @@ xxii-stream-destinations {
 .tile-stats {
   position: absolute;
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
   max-width: calc(100% - 56px);
   max-height: calc(100% - 48px);
   margin: 0;
@@ -5050,7 +5062,7 @@ xxii-stream-destinations {
 
 .call-name {
   position: absolute;
-  left: 8px;
+  inset-inline-start: 8px;
   bottom: 8px;
   max-width: calc(100% - 16px);
   overflow: hidden;
@@ -5082,7 +5094,7 @@ xxii-stream-destinations {
 
 #mini-call {
   position: fixed;
-  right: 16px;
+  inset-inline-end: 16px;
   bottom: 16px;
   z-index: 40;
   display: flex;
@@ -5457,7 +5469,7 @@ xxii-stream-destinations {
 .call-badge {
   position: absolute;
   top: 2px;
-  right: 4px;
+  inset-inline-end: 4px;
   min-width: 16px;
   padding: 0 4px;
   border-radius: 8px;
@@ -5478,7 +5490,7 @@ xxii-stream-destinations {
   white-space: nowrap;
   gap: 2px;
   align-items: center;
-  padding-left: 8px;
+  padding-inline-start: 8px;
   border-radius: 4px;
   background: var(--text);
   color: var(--bg);
@@ -5557,7 +5569,7 @@ button.call-hand-badge:hover {
 .call-hand-badge {
   position: absolute;
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
   padding: 2px 8px;
   border-radius: 4px;
   background: var(--panel);
@@ -5633,7 +5645,8 @@ button.call-hand-badge:hover {
 #pip-call.speaking::after {
   content: '';
   position: absolute;
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline-start: 0;
   width: 6px;
   background: #44d47a;
   pointer-events: none;
@@ -5642,7 +5655,7 @@ button.call-hand-badge:hover {
 .pip-name {
   position: absolute;
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
   padding: 2px 8px;
   border-radius: 4px;
   background: var(--panel);
@@ -5660,7 +5673,7 @@ button.call-hand-badge:hover {
 
 .pip-controls [data-action='leave'],
 .mini-controls [data-action='expand'] {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .pip-controls [data-action='enable-sound'] {
@@ -5782,8 +5795,8 @@ xxii-call-status {
 
 .phone-strip {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -6309,7 +6322,7 @@ xxii-settings-profile.settings-page {
   min-width: 40px;
   color: var(--muted);
   font-size: 11px;
-  text-align: right;
+  text-align: end;
 }
 
 .row code {
@@ -6340,7 +6353,7 @@ input[role='switch']::before {
   content: '';
   position: absolute;
   top: 3px;
-  left: 3px;
+  inset-inline-start: 3px;
   width: 14px;
   height: 14px;
   border-radius: 50%;
@@ -6833,8 +6846,12 @@ xxii-settings-media select:disabled + :is(.settings-meter, .device-preview) {
 }
 
 .danger-zone {
-  padding: 4px 4px 4px 8px;
-  border-radius: 0 4px 4px 0;
+  padding-block: 4px;
+  padding-inline: 8px 4px;
+  border-start-start-radius: 0;
+  border-start-end-radius: 4px;
+  border-end-end-radius: 4px;
+  border-end-start-radius: 0;
   background: var(--panel);
   box-shadow: inset 3px 0 0 var(--offline);
 }
@@ -7037,7 +7054,7 @@ xxii-settings-devices,
 
 .pairing-impact {
   margin: 8px 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   color: var(--muted);
 }
 
@@ -7383,7 +7400,7 @@ select:not([multiple], [size]):dir(rtl) {
 }
 
 .collection-dialog select {
-  padding-right: 16px;
+  padding-inline-end: 16px;
 }
 
 .collection-list {
@@ -7407,7 +7424,7 @@ select:not([multiple], [size]):dir(rtl) {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-  text-align: left;
+  text-align: start;
 }
 
 .app[data-view='collections'] :is(.chat-view, .panel, .call-stage) {
@@ -8137,7 +8154,7 @@ select:not([multiple], [size]):dir(rtl) {
 .video-transcript-list .link-btn {
   justify-self: start;
   max-width: 100%;
-  text-align: left;
+  text-align: start;
   white-space: normal;
 }
 
@@ -8350,4 +8367,38 @@ body:has(xxii-protection[data-view='notice']:not([hidden])) .app {
 
 xxii-protection[data-view='notice'] .protection-warning {
   background: none;
+}
+
+:root[dir='rtl'] {
+  --safe-inline-start: var(--safe-right);
+  --safe-inline-end: var(--safe-left);
+}
+
+:root[dir='rtl'] .recording-timeline-viewport,
+:root[dir='rtl'] .recording-edit-track,
+:root[dir='rtl'] .call-grid {
+  direction: ltr;
+}
+
+:root[dir='rtl'] [data-icon='back'],
+:root[dir='rtl'] .icon-back {
+  transform: scaleX(-1);
+}
+
+:root[dir='rtl'] input[role='switch']:checked::before {
+  transform: translateX(-16px);
+}
+
+:root[dir='rtl'] .danger-zone {
+  box-shadow: inset -3px 0 0 var(--offline);
+}
+
+@media (max-width: 900px) {
+  :root[dir='rtl'] .sidebar {
+    transform: translateX(100%);
+  }
+
+  :root[dir='rtl'] .app.menu-open .sidebar {
+    transform: none;
+  }
 }

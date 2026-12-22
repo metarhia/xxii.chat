@@ -717,6 +717,7 @@ class ChatTimeline extends globalThis.HTMLElement {
     });
     element.dataset.blob = file.blob;
     element.dataset.file = file.id;
+    element.dataset.waiting = t('chat.image.waiting');
     image.addEventListener('error', () => element.classList.add('waiting'));
     image.addEventListener('load', () => element.classList.remove('waiting'));
     element.dataset.attachment = file.id;
