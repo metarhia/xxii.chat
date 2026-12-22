@@ -217,6 +217,7 @@ const BROWSER = [
   'notifications-settings.js',
   'search.js',
   'settings.js',
+  'languages.js',
   'site-data.js',
   'protection-notice.js',
   'sidebar-actions.js',

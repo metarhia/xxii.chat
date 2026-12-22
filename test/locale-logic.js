@@ -91,6 +91,14 @@ test('format fallbacks cover languages the browser may lack', async () => {
   assert.equal(FORMAT_FALLBACK.jv, 'id');
 });
 
+test('system and stored tags choose the interface language', async () => {
+  const { chosenLanguage } = await load();
+  assert.equal(chosenLanguage('ar', ['en']), 'ar');
+  assert.equal(chosenLanguage('system', ['de-DE', 'en']), 'de');
+  assert.equal(chosenLanguage('', ['ja']), 'ja');
+  assert.equal(chosenLanguage('nope', ['fr']), 'fr');
+});
+
 test('every catalogue matches English keys and placeholders', async () => {
   const { LANGUAGES } = await load();
   const english = (await import('../application/static/locale-en.js')).default;
@@ -165,12 +173,14 @@ test('start page texts repeat the catalogues', async () => {
 
 test('the worker loads its own texts and falls back to English', async () => {
   const locale = await load();
+  const german = (await import('../application/static/locale-de.js')).default;
+  await locale.loadLanguage('de');
   const { applyWorkerLanguage } =
     await import('../application/static/locale-worker.js');
-  assert.equal(await applyWorkerLanguage('de'), 'de');
-  const german = (await import('../application/static/locale-de.js')).default;
+  assert.equal(locale.t('time.today'), german['time.today']);
+  assert.equal(applyWorkerLanguage('de'), 'de');
   assert.equal(locale.t('notice.locked.body'), german['notice.locked.body']);
   assert.equal(locale.t('time.today'), 'Today');
-  assert.equal(await applyWorkerLanguage(), 'de');
+  assert.equal(applyWorkerLanguage(), 'de');
   locale.setLanguage('en');
 });

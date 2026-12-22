@@ -56,6 +56,7 @@ test('validate keeps known values and replaces unknown ones', async () => {
     callToasts: false,
     speechLanguage: 'uk-UA',
     dictationLanguage: 'en-GB',
+    language: 'ar',
   };
   assert.deepEqual(validate(given), given);
   const unknown = {
@@ -68,6 +69,7 @@ test('validate keeps known values and replaces unknown ones', async () => {
     callToasts: null,
     speechLanguage: 'not a language',
     dictationLanguage: 5,
+    language: 'nope',
   };
   assert.deepEqual(validate(unknown), DEFAULTS);
 });

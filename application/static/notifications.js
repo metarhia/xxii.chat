@@ -45,7 +45,7 @@ const notificationClient = (worker) => {
 };
 
 const showLockedNotification = async (scope) => {
-  await applyWorkerLanguage();
+  applyWorkerLanguage();
   const registration = scope.registration;
   if (typeof registration.showNotification !== 'function') return;
   const options = {

@@ -88,31 +88,31 @@ rate once. The handler checks ownership of the operation or endpoint.
 
 ### Start, shell and application object
 
-| File                  | Purpose                                                                              | S   |
-| --------------------- | ------------------------------------------------------------------------------------ | --- |
-| `index.html`          | Page of the chat; loads `bootstrap.js` on the first visit                            |     |
-| `chat-shell.html`     | Page of the chat after the worker is installed; loads `app-shell.js` and `domain.js` |     |
-| `watch.html`          | Page of a shared video; first visit                                                  |     |
-| `watch-shell.html`    | Page of a shared video after the worker is installed                                 |     |
-| `.404.html`           | Page for unknown addresses                                                           |     |
-| `default.css`         | All styles of the application                                                        |     |
-| `markdown.css`        | Styles of formatted messages                                                         |     |
-| `manifest.json`       | Web app manifest; holds the displayed version                                        |     |
-| `package.json`        | Marks the folder as ES modules for Node.js                                           |     |
-| `favicon.ico`         | Icon                                                                                 |     |
-| `favicon.png`         | Icon                                                                                 |     |
-| `icon.svg`            | Icon of the installed app                                                            |     |
-| `metarhia.png`        | Logo                                                                                 |     |
-| `metarhia.svg`        | Logo                                                                                 |     |
-| `bootstrap.js`        | Register the Service Worker, wait for it, reload; show and log a failed start        |     |
-| `theme.js`            | Apply theme, text size, density, language and direction before paint                 |     |
-| `app-shell.js`        | Markup of the main screen made of custom elements                                    |     |
-| `application.js`      | `Application`: connection to the worker, storage errors, units, start of the tab     |     |
-| `domain.js`           | `app`, the main object of a tab: chats, messages, calls, navigation                  |     |
-| `domain-logical.js`   | Part of `app` for direct conversations and contact trust                             |     |
-| `domain-sync.js`      | Part of `app` for data shared between devices: drafts, read marks                    |     |
-| `protocol.js`         | Protocol version shared by browser and server                                        | S   |
-| `release-contract.js` | Worker contract number, release file and channel names                               |     |
+| File                  | Purpose                                                                          | S   |
+| --------------------- | -------------------------------------------------------------------------------- | --- |
+| `index.html`          | Page of the chat; loads `bootstrap.js` on the first visit                        |     |
+| `chat-shell.html`     | Page of the chat after the worker is installed; loads `boot.js` then `domain.js` |     |
+| `watch.html`          | Page of a shared video; first visit                                              |     |
+| `watch-shell.html`    | Page of a shared video after the worker is installed                             |     |
+| `.404.html`           | Page for unknown addresses                                                       |     |
+| `default.css`         | All styles of the application                                                    |     |
+| `markdown.css`        | Styles of formatted messages                                                     |     |
+| `manifest.json`       | Web app manifest; holds the displayed version                                    |     |
+| `package.json`        | Marks the folder as ES modules for Node.js                                       |     |
+| `favicon.ico`         | Icon                                                                             |     |
+| `favicon.png`         | Icon                                                                             |     |
+| `icon.svg`            | Icon of the installed app                                                        |     |
+| `metarhia.png`        | Logo                                                                             |     |
+| `metarhia.svg`        | Logo                                                                             |     |
+| `bootstrap.js`        | Register the Service Worker, wait for it, reload; show and log a failed start    |     |
+| `theme.js`            | Apply theme, text size, density, language and direction before paint             |     |
+| `app-shell.js`        | Markup of the main screen made of custom elements                                |     |
+| `application.js`      | `Application`: connection to the worker, storage errors, units, start of the tab |     |
+| `domain.js`           | `app`, the main object of a tab: chats, messages, calls, navigation              |     |
+| `domain-logical.js`   | Part of `app` for direct conversations and contact trust                         |     |
+| `domain-sync.js`      | Part of `app` for data shared between devices: drafts, read marks                |     |
+| `protocol.js`         | Protocol version shared by browser and server                                    | S   |
+| `release-contract.js` | Worker contract number, release file and channel names                           |     |
 
 ### Service Worker and storage ownership
 
@@ -230,8 +230,11 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `locale-view.js`        | Fill `data-t` attributes and build sentences from nodes            |     |
 | `coded-error.js`        | Errors with a code and their displayed text                        |     |
 | `locale-en.js`          | English catalogue                                                  |     |
+| `locale-<tag>.js`       | Catalogue of one interface language                                |     |
 | `locale-boot.js`        | Load the tab language and set `lang` and `dir`                     |     |
-| `locale-worker.js`      | Catalogues the Service Worker can import statically                |     |
+| `boot.js`               | Load the language, then the chat or watch module                   |     |
+| `locale-worker.js`      | Set the language of the Service Worker and load its texts          |     |
+| `worker-texts.js`       | Texts the Service Worker builds itself, by language                |     |
 | `startup.js`            | Start, watch and 404 page texts                                    |     |
 | `startup-texts.js`      | Texts of the start pages, by language                              |     |
 | `markdown.js`           | Parse message Markdown                                             |     |
@@ -251,7 +254,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `settings-nav.js`           | Navigation between pages                     |     |
 | `settings-rows.js`          | Form rows: switch, select, range and others  |     |
 | `settings-profile.js`       | Name, photo, account                         |     |
-| `settings-appearance.js`    | Theme, text size, density                    |     |
+| `settings-appearance.js`    | Theme, text size, density, language          |     |
 | `settings-notifications.js` | Sounds and notifications                     |     |
 | `settings-media.js`         | Camera, microphone, speaker                  |     |
 | `settings-call-fields.js`   | Call fields used in two places               |     |
@@ -562,7 +565,7 @@ Chrome. The suite of each file is in `test/run.js`.
 - **Channels, nodes, conflicts**: `conflict-center-logic`, `conflict-dialog`, `conflict-recovery-logic`, `conflict-service-logic`, `contributions-logic`, `local-preferences-logic`, `node-link-logic`, `node-pin-logic`, `node-pin`, `node-session`, `node-switch`, `stale-alert`, `stale-announcer-logic`, `stale-notice-logic`, `upstream-auth-logic`.
 - **Connections**: `ice`, `mesh-auth`, `mesh-follower`, `mesh-mirror-logic`, `mesh-notes-logic`, `mesh-protection`, `mesh-rules-logic`, `peer-file-link-logic`, `peer-session-logic`, `protection-board-logic`, `protection-notice`, `relay-logic`, `transport-protection-logic`.
 - **Calls**: `activity-logic`, `call-bandwidth`, `call-controls`, `call-hands-logic`, `call-host`, `call-keys-logic`, `call-keys`, `call-layout`, `call-layouts`, `call-link`, `call-media`, `call-mirror`, `call-notifications`, `call-phone`, `call-relay`, `call-ring`, `call-scenarios`, `call-session`, `call-settings`, `call-speaker`, `call-stats`, `call-tiles`, `call-turn`, `call-volume`, `calls`, `layout-zones`, `layout`, `media-capture`, `media-policy`, `mirror-logic`, `mirror`.
-- **Chat screens**: `app-settings-logic`, `browser`, `chat-actions`, `chat-collections-logic`, `chat-delivery-node`, `chat-groups-browser`, `chat-groups-logic`, `chat-groups-node`, `chat-markdown`, `chat-replies`, `chat-threads-logic`, `chat-history-logic`, `chat-video-collections`, `chat-window-logic`, `delivery-logic`, `hidden-logic`, `locale-logic`, `markdown`, `menu`, `multi-device-chat`, `notifications-logic`, `notifications-settings`, `replies`, `search`, `settings`, `sidebar-actions`, `speech-logic`.
+- **Chat screens**: `app-settings-logic`, `browser`, `chat-actions`, `chat-collections-logic`, `chat-delivery-node`, `chat-groups-browser`, `chat-groups-logic`, `chat-groups-node`, `chat-markdown`, `chat-replies`, `chat-threads-logic`, `chat-history-logic`, `chat-video-collections`, `chat-window-logic`, `delivery-logic`, `hidden-logic`, `languages`, `locale-logic`, `markdown`, `menu`, `multi-device-chat`, `notifications-logic`, `notifications-settings`, `replies`, `search`, `settings`, `sidebar-actions`, `speech-logic`.
 - **Recording, editor**: `capture-logic`, `capture`, `compositor-hidden`, `compositor-logic`, `compositor`, `mixer`, `recorder`, `recording-edit-codec`, `recording-edit-logic`, `recording-edit-render`, `recording-editor`, `recording-export-logic`, `recording-export`, `recording-hidden`, `recording-hints`, `recording-links`, `recording-logic`, `recording-remux`, `recording-repair`, `recording-route`, `recording-smart-cut`, `recording`, `recordings-library`, `recordings-logic`, `recordings-screen`, `video-edit-logic`, `video-editor`.
 - **Studio and streaming**: `stream`, `studio-layout`, `studio-stage`, `studio-store-logic`, `studio`, `whip-logic`.
 

@@ -1,5 +1,5 @@
 import {
-  bestLanguage,
+  chosenLanguage,
   currentLanguage,
   directionOf,
   loadLanguage,
@@ -10,19 +10,15 @@ const storedLanguage = () => {
   return (meta?.content ?? '').split(',')[3] ?? '';
 };
 
-const applyDocumentLanguage = () => {
+const applyDocumentLanguage = (tag = currentLanguage()) => {
   const root = document.documentElement;
-  const tag = currentLanguage();
   root.lang = tag;
   root.dir = directionOf(tag);
 };
 
 const bootLanguage = async () => {
-  const stored = storedLanguage();
-  const tag = stored || bestLanguage(navigator.languages);
-  await loadLanguage(tag);
+  await loadLanguage(chosenLanguage(storedLanguage(), navigator.languages));
   applyDocumentLanguage();
-  return currentLanguage();
 };
 
 export { applyDocumentLanguage, bootLanguage, storedLanguage };

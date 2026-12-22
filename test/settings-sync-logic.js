@@ -67,6 +67,31 @@ test('theme and text size follow other devices', async () => {
   hub.dispose();
 });
 
+test('a write of another setting keeps the language', async () => {
+  const { Appearance } = await import(`${STATIC}appearance.js`);
+  const { settingsOps } = await import(`${STATIC}personal-merge.js`);
+  const lib = await fx.load();
+  const storage = createStorage({});
+  const win = createWindow(storage);
+  const hub = await createFacade(storage);
+  const appearance = new Appearance(win, hub, storage);
+  const unit = fx.createUnit(lib);
+  unit.device.replica.assign('app-settings', 'app-settings:main', {
+    language: 'ar',
+  });
+  await hub.bind(unit);
+  await hub.refresh('app-settings');
+  assert.equal(appearance.settings.language, 'ar');
+  assert.equal(storage.getItem('xxii:language'), 'ar');
+  const [op] = settingsOps('app-settings', { theme: 'light' });
+  assert.equal(Object.hasOwn(op.fields, 'language'), false);
+  assert.equal(appearance.set('theme', 'light'), true);
+  await fx.settle();
+  const saved = unit.device.replica.get('app-settings:main');
+  assert.equal(saved.theme, 'light');
+  assert.equal(saved.language, 'ar');
+});
+
 test('call settings sync without hardware or retired fields', async () => {
   const calls = await import(`${STATIC}call-settings.js`);
   const lib = await fx.load();

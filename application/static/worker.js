@@ -203,14 +203,26 @@ const versionedPage = async (response, { id, version }, appearance = '') => {
   return new Response(body, { headers });
 };
 
+let looking = null;
+
+const lookOf = async () => {
+  const look = await readAppearance();
+  applyWorkerLanguage((look ?? '').split(',')[3] ?? '');
+  return look;
+};
+
+const readLook = () => {
+  looking ??= lookOf().finally(() => {
+    looking = null;
+  });
+  return looking;
+};
+
 const navigate = async (event, checking) => {
   const id = event.resultingClientId;
   const { request, resultingClientId } = event;
   const path = new URL(request.url).pathname;
-  const appearance = withDeadline(
-    readAppearance().catch(report),
-    NAVIGATION_MS,
-  );
+  const appearance = withDeadline(readLook().catch(report), NAVIGATION_MS);
   pin(id);
   try {
     await withDeadline(checking, NAVIGATION_MS);
@@ -362,7 +374,7 @@ class CacheManager {
 }
 
 const cacheManager = new CacheManager();
-applyWorkerLanguage();
+readLook().catch(() => applyWorkerLanguage());
 registerCache(
   () => cacheManager.recheck(),
   () => readRelease(),

@@ -15,6 +15,7 @@ test('the registry classifies preference and transient keys', async () => {
   const groups = [
     ['install', 'xxii:devices'],
     ['install', 'xxii:sidebar'],
+    ['install', 'xxii:language'],
     ['account', 'xxii:settings'],
     ['account', 'xxii:drafts:chat/reply'],
     ['account', 'xxii:speech-language:en'],

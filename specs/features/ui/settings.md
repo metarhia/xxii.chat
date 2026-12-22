@@ -7,7 +7,7 @@ Code: `settings.js`, `settings-*.js`, `app-settings.js`, `call-settings.js`.
 | Id              | Contents                                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------------------ |
 | `profile`       | Nick, photo, conference title, account id, linked devices, recovery code                               |
-| `appearance`    | Theme, size of text in messages, density. Texts come from the catalogue                                |
+| `appearance`    | Theme, size of text in messages, density, language. Texts come from the catalogue                      |
 | `notifications` | Permission of the browser, ringtone, calls, direct messages, replies, notices in a call                |
 | `media`         | Microphone, speaker, camera with preview, joining, noise, push to talk, languages of speech            |
 | `network`       | Public STUN, own STUN and TURN servers, force relay                                                    |
@@ -31,6 +31,7 @@ returns to the chat with its draft. During a call it collapses into the mini win
 | `theme`                               | `system`, `dark`, `light`               | `dark`               |
 | `textSize`                            | `s`, `m`, `l`, `xl`: 12, 13, 15, 17 px  | `m`                  |
 | `density`                             | `comfortable`, `compact`                | `comfortable`        |
+| `language`                            | `system` or a catalogue tag             | `system`             |
 | `ring`, `ringVolume`                  | on or off, 0 to 100                     | on, 50               |
 | `notifyCalls`, `notifyText`           | on or off                               | on                   |
 | `notifyDirect`, `notifyReplies`       | on or off                               | off                  |

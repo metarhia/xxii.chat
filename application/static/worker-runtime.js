@@ -12,6 +12,7 @@ import { createLocalPreferences } from './local-preferences.js';
 import { readInstallPreference } from './local-preferences.js';
 import { SETTINGS_KEY, targetOf } from './personal-merge.js';
 import { checkValue } from './personal-registry.js';
+import { chosenLanguage } from './locale.js';
 import { WORKER_CONTRACT } from './release-contract.js';
 import { isRecordingUrl, serveRecording } from './recording-route.js';
 import { createRecordingStore } from './recording-store.js';
@@ -342,8 +343,14 @@ async function compose(owned) {
   });
   stops.push(conflicts.close);
   async function readAppearance() {
-    const owner = await account();
-    if (!owner) return '';
+    const languages = globalThis.navigator?.languages ?? [];
+    const [installed, owner] = await Promise.all([
+      readInstallPreference(storage, 'xxii:language'),
+      account(),
+    ]);
+    if (!owner) {
+      return ['', '', '', chosenLanguage(installed ?? '', languages)].join(',');
+    }
     const { deviceId, userId } = owner;
     const entity = 'app-settings';
     const [local, personal] = await Promise.all([
@@ -362,9 +369,10 @@ async function compose(owned) {
     const look = ['theme', 'textSize', 'density'].map((key) =>
       checkValue(entity, key, settings[key]) ? settings[key] : '',
     );
-    const languages = globalThis.navigator?.languages ?? [];
-    const language = settings.language || languages[0] || 'en';
-    return [...look, language].join(',');
+    const stored = [installed, settings.language].find((tag) =>
+      checkValue(entity, 'language', tag),
+    );
+    return [...look, chosenLanguage(stored ?? '', languages)].join(',');
   }
   const recordingStore = createRecordingStore({
     storage,

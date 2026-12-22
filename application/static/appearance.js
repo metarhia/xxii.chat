@@ -62,6 +62,9 @@ class Appearance {
     if (JSON.stringify(this.settings) === JSON.stringify(next)) return;
     this.settings = next;
     this.apply();
+    if (next.language) {
+      this.storage.setItem?.('xxii:language', next.language);
+    }
   }
 
   resetIdentity() {

@@ -1,6 +1,7 @@
 import { isConversationId, isHex64, isRandomId } from './ids.js';
 import { isHashObject } from './metautil.js';
 import { isB64u, isCount } from './canonical.js';
+import { LANGUAGES } from './locale.js';
 
 const MAX_TARGET = 128;
 const MAX_CHAT_ID = 129;
@@ -86,6 +87,7 @@ const APP_SETTINGS = {
   callToasts: bool(true),
   speechLanguage: language(),
   dictationLanguage: language(),
+  language: option(['system', ...LANGUAGES], 'system'),
 };
 
 const CALL_SETTINGS = {
@@ -303,6 +305,7 @@ const STORAGE = [
   storage('replica', 'xxii:drafts:', 'drafts', 'device', true),
   storage('replica', 'xxii:mention-drafts:', 'drafts', 'device', true),
   storage('replica', 'xxii:sidebar', 'device-state', 'device'),
+  storage('replica', 'xxii:language', 'device-state', 'device'),
   storage(
     'private',
     'xxii:published-recordings:',

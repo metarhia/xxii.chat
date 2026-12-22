@@ -23,7 +23,6 @@ import { RANGE, watchFileUrl } from './file-watch.js';
 import { budgetOf, createViewer } from './file-viewer.js';
 import { createSwarmLink } from './file-swarm-link.js';
 import { canTranscribe } from './speech.js';
-import { bootLanguage } from './locale-boot.js';
 import { bindTranscript, stopTranscription } from './speech-controls.js';
 import { Appearance } from './appearance.js';
 import { bindLocalPreferences, PREFERENCES_RESET } from './preferences.js';
@@ -495,7 +494,6 @@ const showVideo = () => {
 };
 
 const start = async () => {
-  await bootLanguage();
   if (!page) throw textError('watch.link.incomplete');
   workerReady ??= worker();
   const client = await workerReady;

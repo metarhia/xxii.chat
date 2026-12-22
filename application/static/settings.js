@@ -85,7 +85,16 @@ class SettingsView {
     paintSettings(this.appearance.settings);
     const save = ({ detail }) => {
       this.appearance.set(detail.name, detail.value);
+      if (detail.name === 'language') {
+        this.applyLanguage().catch((error) => this.hooks.report?.(error));
+      }
     };
+    this.pendingLanguage = false;
+    window.addEventListener('languagechange', () => {
+      if (this.appearance.settings.language === 'system') {
+        this.applyLanguage().catch((error) => this.hooks.report?.(error));
+      }
+    });
     root.addEventListener('xxii-appearance-change', save);
     root.addEventListener('xxii-notifications-change', save);
     root.addEventListener('xxii-speech-setting', save);
@@ -259,6 +268,23 @@ class SettingsView {
       this.paintSecurity();
     }
     return undefined;
+  }
+
+  async applyLanguage() {
+    const value = this.appearance.settings.language;
+    await preferences.setItem('xxii:language', value);
+    if (this.hooks.holdsLanguage?.() === true) {
+      this.pendingLanguage = true;
+      this.hooks.notify(t('settings.appearance.language.reload'));
+      return;
+    }
+    location.reload();
+  }
+
+  releaseLanguage() {
+    if (!this.pendingLanguage) return;
+    if (this.hooks.holdsLanguage?.() === true) return;
+    location.reload();
   }
 
   sync(key) {

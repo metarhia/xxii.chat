@@ -8,6 +8,10 @@ declare const PLACEHOLDER: RegExp;
 
 declare function matchLanguage(tag: string): string;
 declare function bestLanguage(tags: readonly string[]): string;
+declare function chosenLanguage(
+  stored: string,
+  tags: readonly string[],
+): string;
 declare function directionOf(tag?: string): 'ltr' | 'rtl';
 declare function t(key: string, params?: Params): string;
 declare function raw(key: string, params?: Params): string;
@@ -36,7 +40,7 @@ declare function formatDuration(
 
 export { Catalogue, Params, TextValue };
 export { LANGUAGES, FORMAT_FALLBACK, PLACEHOLDER };
-export { matchLanguage, bestLanguage, directionOf };
+export { matchLanguage, bestLanguage, chosenLanguage, directionOf };
 export { t, raw, plain, bare, isolate, fill, pluralForm };
 export { setCatalogue, setLanguage, loadLanguage, currentLanguage };
 export { timeOf, dateOf, dayKey, dayOf, dayLabel };

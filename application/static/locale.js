@@ -85,6 +85,13 @@ const bestLanguage = (tags) => {
   return 'en';
 };
 
+const chosenLanguage = (stored, tags) => {
+  if (typeof stored === 'string' && stored !== '' && stored !== 'system') {
+    return matchLanguage(stored) || bestLanguage(tags);
+  }
+  return bestLanguage(tags);
+};
+
 const directionOf = (tag = language) => (RTL.has(tag) ? 'rtl' : 'ltr');
 
 const formatTag = () => FORMAT_FALLBACK[language] ?? language;
@@ -241,7 +248,7 @@ const formatDuration = (value, unit) =>
   ).format(value, unit);
 
 export { LANGUAGES, FORMAT_FALLBACK, PLACEHOLDER };
-export { matchLanguage, bestLanguage, directionOf };
+export { matchLanguage, bestLanguage, chosenLanguage, directionOf };
 export { t, raw, plain, bare, isolate, fill, pluralForm };
 export { setCatalogue, setLanguage, loadLanguage, currentLanguage };
 export { timeOf, dateOf, dayKey, dayOf, dayLabel };

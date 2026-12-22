@@ -1,3 +1,3 @@
-declare function applyWorkerLanguage(tag?: string): Promise<string>;
+declare function applyWorkerLanguage(tag?: string): string;
 
 export { applyWorkerLanguage };
