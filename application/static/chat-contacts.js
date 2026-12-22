@@ -5,6 +5,7 @@ import { openCollection } from './collection-dialog.js';
 import { invitationQr, readInvitationImage } from './invitation-qr.js';
 import { qrSvg } from './qr.js';
 import { canScan, scanPhoto, startScan } from './pairing-scan.js';
+import { currentLanguage, t } from './locale.js';
 import { button, element } from './view.js';
 
 const PEER = /^[a-z0-9-]{1,64}$/i;
@@ -150,46 +151,46 @@ const largeInvitation = async (file) => {
 const shareContact = ({ api, expected, copy, open }) => {
   const controller = new AbortController();
   const { signal } = controller;
-  const dialog = openCollection('Invite contact', (body, close) => {
+  const dialog = openCollection(t('chat.contacts.invite'), (body, close) => {
     const note = element('p', 'hint');
     const warn = (error) => {
       if (signal.aborted) return;
       note.textContent =
         error?.code === 'conversation/quota'
-          ? 'Withdraw an invitation first.'
-          : 'Could not open the invitation. Try again.';
+          ? t('chat.contacts.quota')
+          : t('chat.contacts.openFailed');
     };
-    const local = section('On this node');
+    const local = section(t('chat.contacts.local'));
     const url = inviteUrl(expected.userId);
     local.append(
-      linkField('Contact link', url),
-      button('Copy link', () => {
+      linkField(t('chat.contacts.link'), url),
+      button(t('chat.contacts.copyLink'), () => {
         copy(url);
         close();
       }),
     );
-    const share = section('On another node');
+    const share = section(t('chat.contacts.remote'));
     const list = element('div');
     const row = ({ hash, expires, link }) => {
       const line = element('div');
       if (link) {
         const image = element('img', 'pairing-qr');
-        image.alt = 'Contact invitation QR code';
+        image.alt = t('chat.contacts.qr');
         const svg = qrSvg(invitationQr(link));
         image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
         line.append(
           image,
-          linkField('Your invitation', link),
-          button('Copy invitation', () => copy(link)),
+          linkField(t('chat.contacts.invitation'), link),
+          button(t('chat.contacts.copyInvitation'), () => copy(link)),
         );
       }
-      const time = new Date(expires).toLocaleString();
-      const until = element('span', '', `Expires ${time}`);
-      const withdraw = button('Withdraw', async () => {
+      const time = new Date(expires).toLocaleString(currentLanguage());
+      const until = element('span', '', t('chat.contacts.expires', { time }));
+      const withdraw = button(t('chat.contacts.withdraw'), async () => {
         try {
           await api.withdraw({ hash, expected });
           line.remove();
-          note.textContent = 'Withdrawal saved.';
+          note.textContent = t('chat.contacts.withdrawn');
         } catch (error) {
           warn(error);
         }
@@ -197,7 +198,7 @@ const shareContact = ({ api, expected, copy, open }) => {
       line.append(until, withdraw);
       return line;
     };
-    const make = button('Create invitation', async () => {
+    const make = button(t('chat.contacts.create'), async () => {
       make.disabled = true;
       try {
         const result = await api.invite({ expected });
@@ -208,16 +209,16 @@ const shareContact = ({ api, expected, copy, open }) => {
         make.disabled = false;
       }
     });
-    share.append(element('p', '', 'One use. Valid for 7 days.'), make, list);
+    share.append(element('p', '', t('chat.contacts.once')), make, list);
     api
       .invitations({ expected })
       .then((items) => {
         if (!signal.aborted) list.append(...items.map(row));
       })
       .catch(warn);
-    const use = section('Use an invitation');
-    const field = linkField('Invitation link');
-    field.placeholder = 'Paste the link';
+    const use = section(t('chat.contacts.use'));
+    const field = linkField(t('chat.contacts.invitationLink'));
+    field.placeholder = t('chat.contacts.paste');
     const take = (link) => {
       if (signal.aborted) return;
       if (!link) return void warn();
@@ -226,10 +227,10 @@ const shareContact = ({ api, expected, copy, open }) => {
     };
     use.append(
       field,
-      button('Open link', () => take(field.value.trim())),
+      button(t('chat.contacts.openLink'), () => take(field.value.trim())),
     );
     if (canScan()) {
-      const scan = button('Scan QR code', () => {
+      const scan = button(t('chat.contacts.scan'), () => {
         const video = element('video', 'pairing-qr');
         video.muted = true;
         video.playsInline = true;
@@ -249,27 +250,30 @@ const shareContact = ({ api, expected, copy, open }) => {
         .then(take)
         .catch(warn);
     };
-    use.append(button('Open QR image', () => photo.click()));
+    use.append(button(t('chat.contacts.openQr'), () => photo.click()));
     body.append(share, local, use, note);
   });
   dialog.addEventListener('close', () => controller.abort(), { once: true });
 };
 
 const chooseMention = (contacts, insert) => {
-  openCollection('Mention someone', (body, close) => {
+  openCollection(t('chat.contacts.mention'), (body, close) => {
     const select = element('select');
-    select.setAttribute('aria-label', 'Contact');
+    select.setAttribute('aria-label', t('chat.contacts.contact'));
     for (const { peer, nick } of contacts) {
       if (!isContactPeer(peer)) continue;
       const option = element(
         'option',
         '',
-        `${userName(nick)} · ${peer.slice(0, 8)}`,
+        t('chat.contacts.mentionOption', {
+          name: userName(nick),
+          id: peer.slice(0, 8),
+        }),
       );
       option.value = peer;
       select.append(option);
     }
-    const add = button('Insert mention', () => {
+    const add = button(t('chat.contacts.insert'), () => {
       const contact = contacts.find(({ peer }) => peer === select.value);
       if (!contact) return;
       close();

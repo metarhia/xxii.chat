@@ -121,7 +121,7 @@ test('XXII Chat in Chrome', { timeout: 420000 }, async (t) => {
       return chip?.dataset.count === '1' && chip.classList.contains('mine');`;
     await wait(first, mine);
     const title = await run(first, `return ${chip}.title;`);
-    assert.equal(title, 'you reacted with 👍');
+    assert.equal(title.replace(/[\u2068\u2069]/g, ''), 'you reacted with 👍');
     await run(first, `${chip}.click(); return true;`);
     await wait(second, reaction(false));
     await wait(second, `app.render(); return ${chip} === null;`);
@@ -178,8 +178,10 @@ test('XXII Chat in Chrome', { timeout: 420000 }, async (t) => {
       const outline = [...links].map((item) => item.textContent).join('|');
       const info = document.querySelector('#chat-info');
       return app.room.article === '${postId}'
-        && info.textContent === 'post · 0 replies'
-        && outline === '→ Intro|→ Next steps';`;
+        && info.textContent.replace(/[\u2068\u2069]/g, '') ===
+          'post · 0 replies'
+        && outline.replace(/[\\u2068\\u2069]/g, '') ===
+          '→ Intro|→ Next steps';`;
       await wait(second, details);
       await run(
         second,
@@ -193,7 +195,7 @@ test('XXII Chat in Chrome', { timeout: 420000 }, async (t) => {
       const replied = `app.render();
       const post = document.querySelector('.post[data-id="${postId}"]');
       const count = post?.querySelector('.replies .count').textContent;
-      return count === '1 reply';`;
+      return count?.replace(/[\\u2068\\u2069]/g, '') === '1 reply';`;
       await wait(first, replied);
       const opened = await run(
         first,
@@ -833,7 +835,10 @@ test('XXII Chat in Chrome', { timeout: 420000 }, async (t) => {
       first,
       'return document.getElementById("version-state").textContent;',
     );
-    assert.equal(label, `Version ${next} is ready`);
+    assert.equal(
+      label.replace(/[\u2068\u2069]/g, ''),
+      `Version ${next} is ready`,
+    );
     const keys = await run(first, 'return caches.keys();');
     assert.ok(keys.includes(`${harness.RELEASE_CACHE}-${release}`));
     await run(first, 'setTimeout(() => app.restart(), 0); return true;');

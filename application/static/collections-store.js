@@ -1,3 +1,5 @@
+import { t } from './locale.js';
+
 const SAVED = 'saved-messages';
 const FOLLOWED = 'followed-threads';
 
@@ -65,7 +67,9 @@ const isBlocked = (peer) =>
 const setBlocked = (peer, blocked) => {
   const action = { type: 'block', key: peer, blocked };
   if (!isActive() || !hub.write('blocked-contacts', action)) {
-    throw new Error('Could not update blocked contacts.');
+    const error = new Error(t('error.collections.blocked'));
+    error.code = 'error.collections.blocked';
+    throw error;
   }
 };
 

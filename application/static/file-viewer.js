@@ -5,6 +5,7 @@ import { openChunk } from './file-chunks.js';
 import { openDetails } from './file-details.js';
 import { createFileSwarm, NODE_MS, timeFor } from './file-swarm.js';
 import { watchFileUrl } from './file-watch.js';
+import { textError } from './coded-error.js';
 
 const decoder = new TextDecoder();
 
@@ -137,7 +138,7 @@ const createViewer = async (options) => {
       saved.add(data.id);
       return void onProgress();
     }
-    if (data?.type !== 'read') throw new Error('Invalid request');
+    if (data?.type !== 'read') throw textError('error.watch.invalidRequest');
     const plaintext = await read(data.index, data.urgent === true, signal);
     if (signal.aborted) return;
     const { buffer } = plaintext.slice();

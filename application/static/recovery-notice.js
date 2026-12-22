@@ -1,22 +1,21 @@
 import { element, emit } from './view.js';
+import { t } from './locale.js';
 
 const TEXTS = {
-  recovery:
-    'Without a recovery code, losing this device loses this account ' +
-    'and its closed chats for good.',
-  removed: 'This device was removed from the account and gets nothing new.',
+  recovery: 'notice.recovery.missing',
+  removed: 'notice.recovery.removed',
 };
 
 const BUTTONS = {
   recovery: [
-    ['Set up recovery', 'setup'],
-    ['Later', 'later'],
+    ['notice.recovery.setup', 'setup'],
+    ['notice.recovery.later', 'later'],
   ],
-  removed: [['Details', 'setup']],
+  removed: [['notice.recovery.details', 'setup']],
 };
 
-const button = (label, action) => {
-  const node = element('button', 'link-btn', label);
+const button = (key, action) => {
+  const node = element('button', 'link-btn', t(key));
   node.type = 'button';
   node.dataset.action = action;
   return node;
@@ -45,7 +44,7 @@ class RecoveryNotice extends globalThis.HTMLElement {
     this.replaceChildren();
     if (state === '') return;
     const buttons = BUTTONS[state].map((args) => button(...args));
-    this.append(element('p', '', TEXTS[state]), ...buttons);
+    this.append(element('p', '', t(TEXTS[state])), ...buttons);
   }
 }
 

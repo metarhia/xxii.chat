@@ -1,4 +1,6 @@
 import { createIcon } from './icons.js';
+import { t } from './locale.js';
+import { fill, sentence } from './locale-view.js';
 import { hasOpenFence } from './markdown.js';
 import { formatKey } from './markdown-view.js';
 import { canRecognize, canRecognizeTrack, canSpeak } from './speech.js';
@@ -26,23 +28,24 @@ const markup = `
       data-composer-action="reply"
       class="reply-target"
       type="button"
-      title="Show the message"
+      data-t-title="chat.composer.show"
     >
       <span class="quote-mark" aria-hidden="true">“</span>
       <span class="reply-label"
-        ><span class="reply-prefix">reply to</span>
+        ><span class="reply-prefix" data-t="chat.composer.replyTo"></span>
         <span class="reply-author"></span
       ></span>
       <span class="reply-text"></span>
-      <span class="reply-with-quote hidden">with quote</span>
+      <span class="reply-with-quote hidden"
+        data-t="chat.composer.withQuote"></span>
     </button>
     <button
       id="reply-cancel"
       data-composer-action="cancel-reply"
       class="link-btn"
       type="button"
-      title="Cancel reply (Esc)"
-      aria-label="Cancel reply"
+      data-t-title="chat.composer.cancelReply"
+      data-t-aria="chat.composer.cancelReply.aria"
     >
       ×
     </button>
@@ -57,7 +60,7 @@ const markup = `
     id="message-input"
     rows="1"
     enterkeyhint="send"
-    placeholder="new message"
+    data-t-placeholder="chat.composer.placeholder"
   ></textarea>
   <div id="composer-media" class="composer-media"></div>
   <div class="composer-bar">
@@ -67,17 +70,16 @@ const markup = `
         class="link-btn"
         type="button"
         data-composer-action="attach"
-      >
-        attach
-      </button>
+        data-t="chat.composer.attach"
+      ></button>
       <input id="file-input" type="file" multiple hidden />
       <button
         id="voice-note"
         data-composer-action="voice"
         class="link-btn"
         type="button"
-        title="Record voice message"
-        aria-label="Record voice message"
+        data-t-title="chat.composer.voice"
+        data-t-aria="chat.composer.voice"
         aria-controls="composer-media"
         aria-expanded="false"
       >
@@ -88,8 +90,8 @@ const markup = `
         data-composer-action="circle"
         class="link-btn"
         type="button"
-        title="Record video message"
-        aria-label="Record video message"
+        data-t-title="chat.composer.video"
+        data-t-aria="chat.composer.video"
         aria-controls="composer-media"
         aria-expanded="false"
       >
@@ -100,8 +102,8 @@ const markup = `
         data-composer-action="dictate"
         class="link-btn speech-tool"
         type="button"
-        title="Start dictation"
-        aria-label="Dictation"
+        data-t-title="chat.composer.dictate.start"
+        data-t-aria="chat.composer.dictate.aria"
         aria-pressed="false"
         hidden
       ></button>
@@ -110,8 +112,8 @@ const markup = `
         data-composer-action="read"
         class="link-btn speech-tool read-aloud"
         type="button"
-        title="Read aloud"
-        aria-label="Read aloud"
+        data-t-title="chat.composer.read"
+        data-t-aria="chat.composer.read"
         aria-pressed="false"
         hidden
       ></button>
@@ -120,8 +122,8 @@ const markup = `
         data-composer-action="mention"
         class="link-btn"
         type="button"
-        title="Mention someone"
-        aria-label="Mention someone"
+        data-t-title="chat.composer.mention"
+        data-t-aria="chat.composer.mention"
       >
         @
       </button>
@@ -130,16 +132,13 @@ const markup = `
         class="link-btn"
         type="button"
         data-composer-action="emoji"
-      >
-        emoji
-      </button>
+        data-t="chat.composer.emoji"
+      ></button>
       <span id="composer-info" class="composer-info"></span>
     </div>
-    <span class="shortcuts"
-      ><kbd>Ctrl K</kbd> jump <kbd>↑</kbd> select
-      <kbd>Esc</kbd> sidebar</span
-    >
-    <button id="send-btn" class="send" type="submit">send</button>
+    <span class="shortcuts"></span>
+    <button id="send-btn" class="send" type="submit"
+      data-t="chat.composer.send"></button>
   </div>
 </form>
 `;
@@ -152,8 +151,8 @@ pendingFileTemplate.innerHTML = `
   <button
     class="remove-file"
     type="button"
-    title="Remove"
-    aria-label="Remove"
+    data-t-title="chat.composer.remove"
+    data-t-aria="chat.composer.remove"
   >
     ×
   </button>
@@ -204,8 +203,23 @@ class ChatComposer extends globalThis.HTMLElement {
     this.#lifetime = null;
   }
 
+  #shortcutKey(text) {
+    const key = this.ownerDocument.createElement('kbd');
+    key.setAttribute('translate', 'no');
+    key.textContent = text;
+    return key;
+  }
+
   #mount() {
     this.innerHTML = markup;
+    fill(this);
+    this.querySelector('.shortcuts').replaceChildren(
+      sentence('chat.composer.shortcuts', {
+        jump: this.#shortcutKey('Ctrl K'),
+        select: this.#shortcutKey('↑'),
+        esc: this.#shortcutKey('Esc'),
+      }),
+    );
     const find = (name) => this.querySelector(`#${name}`);
     const replyBar = find('reply-bar');
     this.#controls = {
@@ -271,7 +285,9 @@ class ChatComposer extends globalThis.HTMLElement {
   paintDictation(listening, status) {
     const { speechInput } = this.#controls;
     speechInput.setAttribute('aria-pressed', String(listening));
-    speechInput.title = listening ? 'Stop dictation' : 'Start dictation';
+    speechInput.title = listening
+      ? t('chat.composer.dictate.stop')
+      : t('chat.composer.dictate.start');
     speechInput.replaceChildren(createIcon(listening ? 'stop' : 'transcript'));
     this.dictationStatus = status;
   }
@@ -316,10 +332,14 @@ class ChatComposer extends globalThis.HTMLElement {
       if (circle || isVideoFile(file)) {
         const row = element('div', 'pending-video');
         const player = this.#pending.createVideo(file, circle, transcript);
-        row.append(player, removeNoteButton(index, 'Remove video attachment'));
+        row.append(
+          player,
+          removeNoteButton(index, t('chat.composer.removeVideo')),
+        );
         return row;
       }
       const row = cloneTemplate(pendingFileTemplate, '.pending-file');
+      fill(row);
       row.title = file.name;
       row.querySelector('.file-name').textContent = file.name;
       row.querySelector('.file-size').textContent = formatSize(file.size);
@@ -345,13 +365,23 @@ class ChatComposer extends globalThis.HTMLElement {
     const format = button('');
     format.dataset.index = index;
     format.classList.add('pending-voice-format');
-    format.setAttribute('aria-label', 'Send voice recording as text');
+    format.setAttribute('aria-label', t('chat.composer.voiceText'));
     format.setAttribute('aria-pressed', String(asText));
-    format.title = asText ? 'Switch to audio' : 'Switch to text';
-    const audioLabel = element('span', asText ? '' : 'current', 'Audio');
-    const textLabel = element('span', asText ? 'current' : '', 'Text');
+    format.title = asText
+      ? t('chat.composer.switchAudio')
+      : t('chat.composer.switchText');
+    const audioLabel = element(
+      'span',
+      asText ? '' : 'current',
+      t('chat.composer.audio'),
+    );
+    const textLabel = element(
+      'span',
+      asText ? 'current' : '',
+      t('chat.composer.text'),
+    );
     format.append(audioLabel, element('span', '', '/'), textLabel);
-    const remove = removeNoteButton(index, 'Remove voice recording');
+    const remove = removeNoteButton(index, t('chat.composer.removeVoice'));
     tools.append(format, remove);
     const status = element('span', 'pending-voice-status muted');
     status.setAttribute('role', 'status');
@@ -374,7 +404,13 @@ class ChatComposer extends globalThis.HTMLElement {
     if (note.mode === 'audio') {
       box.append(this.#pending.createNote(audio, () => file));
     } else {
-      box.append(element('span', 'pending-voice-text', 'Transcript in draft'));
+      box.append(
+        element(
+          'span',
+          'pending-voice-text',
+          t('chat.composer.transcriptDraft'),
+        ),
+      );
     }
     box.append(tools, status);
     this.#noteViews.set(file, paint);
@@ -388,7 +424,7 @@ class ChatComposer extends globalThis.HTMLElement {
     const canRecord = typeof MediaRecorder === 'function';
     const combined = canRecord && canRecognizeTrack();
     if (combined) {
-      const label = 'Record and transcribe voice message';
+      const label = t('chat.composer.voiceBoth');
       voiceBtn.title = label;
       voiceBtn.setAttribute('aria-label', label);
     }

@@ -1,10 +1,11 @@
 import { userName } from './names.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import {
   dateOf,
   timeOf,
   cloneTemplate,
   dayLabel,
-  plural,
   syncChildren,
   formatSize,
   fitSize,
@@ -42,7 +43,7 @@ messageTemplate.innerHTML = `
       class="forwarded hidden"
       type="button"
       data-action="origin"
-      title="Show the original message"
+      data-t-title="chat.timeline.originHint"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
@@ -58,9 +59,12 @@ messageTemplate.innerHTML = `
         <div class="content"></div><span class="note"></span>
       </div>
       <div class="outbox hidden">
-        <button type="button" data-action="resend">Send again</button>
-        <button type="button" data-action="cancel-send">Cancel</button>
-        <button type="button" data-action="restore">Undo</button>
+        <button type="button" data-action="resend"
+          data-t="chat.timeline.sendAgain"></button>
+        <button type="button" data-action="cancel-send"
+          data-t="chat.timeline.cancel"></button>
+        <button type="button" data-action="restore"
+          data-t="chat.timeline.undo"></button>
       </div>
       <div class="attachments"></div>
       <div class="reactions"></div>
@@ -79,8 +83,8 @@ messageTemplate.innerHTML = `
       type="button"
       data-action="read-aloud"
       tabindex="-1"
-      title="Read aloud (L)"
-      aria-label="Read aloud"
+      data-t-title="chat.timeline.read"
+      data-t-aria="chat.timeline.read.aria"
       aria-keyshortcuts="L"
       aria-pressed="false"
       hidden
@@ -90,8 +94,8 @@ messageTemplate.innerHTML = `
       type="button"
       data-action="reply-hover"
       tabindex="-1"
-      title="Reply (R)"
-      aria-label="Reply"
+      data-t-title="chat.timeline.reply"
+      data-t-aria="chat.timeline.reply.aria"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M6 3 2 7l4 4M2 7h7a5 5 0 0 1 5 5v1" />
@@ -102,8 +106,8 @@ messageTemplate.innerHTML = `
       type="button"
       data-action="share"
       tabindex="-1"
-      title="Share"
-      aria-label="Share"
+      data-t-title="chat.timeline.share"
+      data-t-aria="chat.timeline.share"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path
@@ -117,8 +121,8 @@ messageTemplate.innerHTML = `
       type="button"
       data-action="forward"
       tabindex="-1"
-      title="Forward"
-      aria-label="Forward"
+      data-t-title="chat.timeline.forward"
+      data-t-aria="chat.timeline.forward"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="m10 3 4 4-4 4M14 7H7a5 5 0 0 0-5 5v1" />
@@ -129,8 +133,8 @@ messageTemplate.innerHTML = `
       type="button"
       data-action="edit"
       tabindex="-1"
-      title="Edit (E)"
-      aria-label="Edit"
+      data-t-title="chat.timeline.edit"
+      data-t-aria="chat.timeline.edit.aria"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M10.5 2.5l3 3-8 8h-3v-3zM8.5 4.5l3 3" />
@@ -141,8 +145,8 @@ messageTemplate.innerHTML = `
       type="button"
       data-action="delete"
       tabindex="-1"
-      title="Delete"
-      aria-label="Delete"
+      data-t-title="chat.timeline.delete"
+      data-t-aria="chat.timeline.delete"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path
@@ -155,8 +159,8 @@ messageTemplate.innerHTML = `
       type="button"
       data-action="pick"
       tabindex="-1"
-      title="Select"
-      aria-label="Select"
+      data-t-title="chat.timeline.select"
+      data-t-aria="chat.timeline.select"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
@@ -168,8 +172,8 @@ messageTemplate.innerHTML = `
       type="button"
       data-action="menu"
       tabindex="-1"
-      title="More actions"
-      aria-label="Message actions"
+      data-t-title="chat.timeline.more"
+      data-t-aria="chat.timeline.actions"
       aria-haspopup="menu"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -206,8 +210,8 @@ postTemplate.innerHTML = `
     type="button"
     data-action="menu"
     tabindex="-1"
-    title="Actions"
-    aria-label="Message actions"
+    data-t-title="chat.timeline.postActions"
+    data-t-aria="chat.timeline.actions"
     aria-haspopup="menu"
   >
     ⋯
@@ -223,7 +227,7 @@ articleTemplate.innerHTML = `
     <span class="nick"></span><span class="bullet">•</span
     ><span class="date"></span>
   </div>
-  <nav class="outline hidden" aria-label="Outline"></nav>
+  <nav class="outline hidden" data-t-aria="chat.timeline.outline"></nav>
   <div class="post-text"></div>
   <div class="attachments"></div>
   <div class="reactions"></div>
@@ -232,8 +236,8 @@ articleTemplate.innerHTML = `
     type="button"
     data-action="menu"
     tabindex="-1"
-    title="Actions"
-    aria-label="Message actions"
+    data-t-title="chat.timeline.postActions"
+    data-t-aria="chat.timeline.actions"
     aria-haspopup="menu"
   >
     ⋯
@@ -247,15 +251,15 @@ messageEditorTemplate.innerHTML = `
   <textarea
     rows="1"
     enterkeyhint="done"
-    aria-label="Edit message"
+    data-t-aria="chat.timeline.editMessage"
   ></textarea>
   <div class="edit-actions">
-    <button class="link-btn" type="button" title="Cancel editing (Esc)">
-      Cancel
-    </button>
-    <button class="link-btn" type="submit" title="Save changes (Enter)">
-      Save
-    </button>
+    <button class="link-btn" type="button"
+      data-t="chat.timeline.cancel"
+      data-t-title="chat.timeline.cancelEdit"></button>
+    <button class="link-btn" type="submit"
+      data-t="chat.timeline.save"
+      data-t-title="chat.timeline.saveEdit"></button>
   </div>
 </form>
 `;
@@ -318,11 +322,20 @@ fileTemplate.innerHTML = `
 </div>
 `;
 
+const TEMPLATES = [
+  messageTemplate,
+  postTemplate,
+  articleTemplate,
+  imageTemplate,
+  fileTemplate,
+];
+for (const template of TEMPLATES) fill(template.content);
+
 const attachmentMenu = () => {
   const menu = button('');
   menu.classList.add('attachment-menu');
   menu.dataset.action = 'attachment-menu';
-  menu.title = 'Attachment actions';
+  menu.title = t('chat.timeline.attachment');
   menu.setAttribute('aria-label', menu.title);
   menu.setAttribute('aria-haspopup', 'menu');
   menu.setAttribute('aria-expanded', 'false');
@@ -333,11 +346,11 @@ const attachmentMenu = () => {
 const ITEMS = '.message, .post, .post-article';
 
 const watchLink = (href, name) => {
-  const link = element('a', 'link-btn', 'Watch');
+  const link = element('a', 'link-btn', t('chat.timeline.watch'));
   link.href = href;
   link.target = '_blank';
   link.rel = 'noreferrer';
-  link.setAttribute('aria-label', `Watch ${name}`);
+  link.setAttribute('aria-label', t('chat.timeline.watchAria', { name }));
   return link;
 };
 
@@ -360,10 +373,13 @@ const nameMentions = (root, nameOf) => {
 
 const noteOf = (message, delivery = '', deleter = '') => {
   if (isDeleted(message)) {
-    return deleter ? `message deleted by ${deleter}` : 'message deleted';
+    return deleter
+      ? t('chat.timeline.deletedBy', { name: deleter })
+      : t('chat.timeline.deleted');
   }
-  if (message.unreadable) return 'can not be read: its key is not here yet';
-  const edited = typeof message.edited === 'number' ? 'edited' : '';
+  if (message.unreadable) return t('chat.timeline.unreadable');
+  const edited =
+    typeof message.edited === 'number' ? t('chat.timeline.edited') : '';
   return [edited, delivery].filter(Boolean).join(' · ');
 };
 
@@ -416,8 +432,11 @@ const paintFileState = (element, text) => {
 
 const originOf = (message, name) => {
   if (!message.forwarded) return '';
-  if (!message.origin) return 'forwarded';
-  return `from ${userName(message.origin)}, says ${userName(name)}`;
+  if (!message.origin) return t('chat.timeline.forwarded');
+  return t('chat.timeline.origin', {
+    origin: userName(message.origin),
+    name: userName(name),
+  });
 };
 
 const fillTime = (element, message) => {
@@ -426,7 +445,9 @@ const fillTime = (element, message) => {
   const sent = dateOf(message.timestamp);
   const { edited } = message;
   const isEdited = typeof edited === 'number' && !isDeleted(message);
-  time.title = isEdited ? `${sent}, edited ${dateOf(edited)}` : sent;
+  time.title = isEdited
+    ? t('chat.timeline.editedAt', { sent, edited: dateOf(edited) })
+    : sent;
 };
 
 const createHeadingLink = (index, text) => {
@@ -435,7 +456,7 @@ const createHeadingLink = (index, text) => {
   button.className = 'link-btn';
   button.dataset.action = 'heading';
   button.dataset.heading = index;
-  button.textContent = `→ ${text.trim()}`;
+  button.textContent = t('chat.timeline.heading', { text: text.trim() });
   return button;
 };
 
@@ -469,7 +490,10 @@ const createReaction = ({ reaction, count, mine, names }) => {
   button.dataset.count = count;
   button.classList.toggle('mine', mine);
   button.setAttribute('aria-pressed', `${mine}`);
-  button.title = `${names.join(', ')} reacted with ${emoji}`;
+  button.title = t('chat.timeline.reacted', {
+    names: names.join(', '),
+    emoji,
+  });
   button.querySelector('.emoji').textContent = emoji;
   button.querySelector('.count').textContent = count;
   return button;
@@ -492,6 +516,7 @@ class ChatTimeline extends globalThis.HTMLElement {
     if (this.#connection) return;
     if (!this.#editor) {
       this.#editor = cloneTemplate(messageEditorTemplate, '.message-editor');
+      fill(this.#editor);
       this.#editInput = this.#editor.querySelector('textarea');
     }
     this.#connection = new AbortController();
@@ -686,7 +711,10 @@ class ChatTimeline extends globalThis.HTMLElement {
     image.width = width;
     image.height = height;
     image.alt = file.name;
-    element.title = `${file.name} ${formatSize(file.size)}`;
+    element.title = t('chat.timeline.fileTitle', {
+      name: file.name,
+      size: formatSize(file.size),
+    });
     element.dataset.blob = file.blob;
     element.dataset.file = file.id;
     image.addEventListener('error', () => element.classList.add('waiting'));
@@ -760,8 +788,10 @@ class ChatTimeline extends globalThis.HTMLElement {
     const replies = element.querySelector('.replies');
     replies.classList.toggle('hidden', replyCount === 0);
     replies.querySelector('.count').textContent = replyCount;
-    const count = plural(replyCount, 'reply', 'replies');
-    replies.setAttribute('aria-label', `${count}, select thread`);
+    replies.setAttribute(
+      'aria-label',
+      t('chat.timeline.replies', { count: replyCount }),
+    );
     return element;
   }
 
@@ -773,8 +803,10 @@ class ChatTimeline extends globalThis.HTMLElement {
     excerpt.textContent = plainOf(post.content);
     const attachments = element.querySelector('.attachments');
     this.#fillFiles(attachments, details.files);
-    const count = plural(details.replyCount, 'reply', 'replies');
-    element.querySelector('.replies .count').textContent = count;
+    element.querySelector('.replies .count').textContent = t(
+      'chat.timeline.replyCount',
+      { count: details.replyCount },
+    );
     fillReactions(element.querySelector('.reactions'), details.reactions);
     return element;
   }

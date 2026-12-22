@@ -1,6 +1,7 @@
 import { UPLOAD_BLOCK, assetFields, groupOf } from './studio-assets.js';
 import { beginActivity } from './activity.js';
 import { sendBlob } from './files.js';
+import { t } from './locale.js';
 
 const RETRIES = 3;
 const UPLOAD_SHARE = 0.9;
@@ -97,7 +98,7 @@ const addAsset = async (owner, file) => {
   const control = new AbortController();
   const task = beginActivity({
     title: file.name || 'File',
-    detail: 'Uploading',
+    detail: t('chat.files.uploading'),
     progress: 0,
     cancel: () => control.abort(),
   });
@@ -115,7 +116,7 @@ const addAsset = async (owner, file) => {
       );
     }
     task.update({
-      detail: 'Sealing the file and opening it',
+      detail: t('studio.upload.sealing'),
       progress: UPLOAD_SHARE,
     });
     await api.finish({ owner, upload });

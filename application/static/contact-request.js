@@ -1,27 +1,25 @@
+import { t } from './locale.js';
 import { emit, element } from './view.js';
 
 const STATES = {
-  incoming: 'This contact wants to start a conversation.',
-  outgoing: 'Waiting for this contact to accept your request.',
-  unconfirmed:
-    'Your acceptance hasn’t been confirmed by the other server. ' +
-    'If this continues, exchange a new invitation.',
-  declined: 'The contact request was declined.',
-  blocked: 'You blocked this contact.',
-  none: 'Send a contact request to start a conversation.',
-  changed:
-    'This contact changed identity. Verify them before trusting new messages.',
-  invited: 'Accept this group to see its messages.',
-  reader: 'You are a reader here. Owners and admins can let you write.',
-  removed: 'You are no longer a member. Writing here is over.',
+  incoming: 'chat.request.incoming',
+  outgoing: 'chat.request.outgoing',
+  unconfirmed: 'chat.request.unconfirmed',
+  declined: 'chat.request.declined',
+  blocked: 'chat.request.blocked',
+  none: 'chat.request.none',
+  changed: 'chat.request.changed',
+  invited: 'chat.request.invited',
+  reader: 'chat.request.reader',
+  removed: 'chat.request.removed',
 };
 const ACTIONS = {
-  incoming: ['Accept', 'Decline', 'Block'],
-  blocked: ['Unblock'],
-  none: ['Request'],
-  changed: ['Verify'],
-  invited: ['Accept', 'Leave'],
-  removed: ['Delete'],
+  incoming: ['accept', 'decline', 'block'],
+  blocked: ['unblock'],
+  none: ['request'],
+  changed: ['verify'],
+  invited: ['accept', 'leave'],
+  removed: ['delete'],
 };
 
 class ContactRequest extends globalThis.HTMLElement {
@@ -52,12 +50,12 @@ class ContactRequest extends globalThis.HTMLElement {
     this.#state = state;
     this.#detail = detail;
     this.replaceChildren();
-    if (state) this.append(element('p', '', STATES[state]));
+    if (state) this.append(element('p', '', t(STATES[state])));
     if (detail) this.append(element('p', 'request-detail', detail));
-    for (const label of ACTIONS[state] ?? []) {
-      const button = element('button', 'link-btn', label);
+    for (const action of ACTIONS[state] ?? []) {
+      const button = element('button', 'link-btn', t(`chat.request.${action}`));
       button.type = 'button';
-      button.dataset.action = label.toLowerCase();
+      button.dataset.action = action;
       this.append(button);
     }
   }

@@ -1,6 +1,7 @@
 import { b64u, fail, isB64u, unb64u } from './canonical.js';
 import { isHex64, isRandomId } from './ids.js';
 import { isChat } from './chat-entry.js';
+import { t } from './locale.js';
 
 const TOKEN_BYTES = 32;
 const KEY_BYTES = 32;
@@ -16,31 +17,31 @@ const linkMessage = (error) => {
   const code = typeof error?.code === 'string' ? error.code : error?.message;
   switch (code) {
     case 'files/limit':
-      return `You have ${MAX_LINKS} links. Withdraw one to make another.`;
+      return t('error.files.limit', { count: MAX_LINKS });
     case 'files/size':
-      return 'Check the video size. It must be between 1 byte and 256 GiB.';
+      return t('error.files.size');
     case 'file/quota':
-      return 'Browser storage is full. Free some space and try again.';
+      return t('error.files.quota');
     case 'chats/rate':
     case 'blob/busy':
-      return 'The node is busy. Try again later.';
+      return t('error.files.busy');
     case 'sync/offline':
-      return 'Check your connection and try again.';
+      return t('error.files.offline');
     case 'auth/required':
     case 'files/no-access':
     case 'admission/required':
-      return 'You need an account accepted by this node.';
+      return t('error.files.admission');
     case 'auth/denied':
     case 'auth/revoked':
-      return 'Use a full device that has access to this account.';
+      return t('error.files.device');
     case 'files/missing':
     case 'files/unknown':
     case 'files/unavailable':
     case 'recordings/unavailable':
     case 'file/unavailable':
-      return 'This video is unavailable.';
+      return t('error.files.unavailable');
     default:
-      return 'There was a problem with this video link. Try again.';
+      return t('error.files.problem');
   }
 };
 

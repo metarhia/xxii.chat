@@ -1,3 +1,5 @@
+import { t } from './locale.js';
+
 const finite = (value) => Number.isFinite(value) && value >= 0;
 
 const connectionBars = (rtt, loss) => {
@@ -84,32 +86,43 @@ const readCallStats = (reports, previous = null, lanes = new Map()) => {
 };
 
 const statsText = (sample) => {
-  if (!sample) return 'Waiting for connection stats…';
-  const rtt = finite(sample.rtt)
-    ? `${Math.round(sample.rtt)} ms`
-    : 'unavailable';
-  const loss = finite(sample.loss)
-    ? `${(sample.loss * 100).toFixed(1)}%`
-    : 'unavailable';
+  if (!sample) return t('call.stats.wait');
+  const missing = t('call.stats.unavailable');
+  const rtt = finite(sample.rtt) ? `${Math.round(sample.rtt)}` : '';
+  const loss = finite(sample.loss) ? (sample.loss * 100).toFixed(1) : '';
   const route = [sample.local, sample.remote].filter(Boolean).join(' / ');
   const lines = [
-    `RTT ${rtt} · loss ${loss}`,
-    `Candidates ${route || 'unavailable'}`,
+    t('call.stats.line', {
+      rtt: rtt === '' ? missing : t('call.stats.rtt', { value: rtt }),
+      loss: loss === '' ? missing : t('call.stats.loss', { value: loss }),
+    }),
+    t('call.stats.candidates', { route: route || missing }),
   ];
   for (const stream of sample.streams) {
-    const rate = finite(stream.bitrate)
-      ? `${Math.round(stream.bitrate / 1000)} kbps`
-      : 'bitrate pending';
+    const kbps = finite(stream.bitrate)
+      ? `${Math.round(stream.bitrate / 1000)}`
+      : '';
+    const rate =
+      kbps === ''
+        ? t('call.stats.bitrate')
+        : t('call.stats.kbps', { value: kbps });
     const parts = [
       stream.direction,
       stream.slot || stream.kind,
-      stream.codec || 'codec pending',
+      stream.codec || t('call.stats.codec'),
     ];
     parts.push(rate);
     if (stream.width && stream.height) {
-      parts.push(`${stream.width}×${stream.height}`);
+      parts.push(
+        t('call.stats.size', {
+          width: `${stream.width}`,
+          height: `${stream.height}`,
+        }),
+      );
     }
-    if (finite(stream.fps)) parts.push(`${Math.round(stream.fps)} fps`);
+    if (finite(stream.fps)) {
+      parts.push(t('call.stats.fps', { value: `${Math.round(stream.fps)}` }));
+    }
     lines.push(parts.join(' · '));
   }
   return lines.join('\n');

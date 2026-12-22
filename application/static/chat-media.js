@@ -1,6 +1,8 @@
 import { MAX_FILE_SIZE } from './chat.js';
 import { durationBytesOf, durationSlotOf } from './recording-webm.js';
 import { createIcon } from './icons.js';
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
 import { openInline } from './collection-dialog.js';
 import { button, element, paintRange } from './view.js';
 import { timeText } from './recording-files.js';
@@ -117,7 +119,8 @@ const captureNote = (host, kind, options) => {
   const { signal } = speechController;
   const chunks = [];
   const samples = [];
-  const title = kind === 'circle' ? 'Video message' : 'Voice message';
+  const title =
+    kind === 'circle' ? t('chat.media.video') : t('chat.media.voice');
   const clean = () => {
     clearInterval(clock);
     release();
@@ -129,7 +132,7 @@ const captureNote = (host, kind, options) => {
     const preview = voice ? null : element('video', 'circle-preview');
     if (preview) preview.playsInline = true;
     else body.classList.add('voice-capture');
-    const status = element('p', '', 'Waiting for permission…');
+    const status = element('p', '', t('chat.media.permission'));
     status.setAttribute('role', 'status');
     const time = element('span', 'voice-capture-time');
     time.setAttribute('aria-hidden', 'true');
@@ -138,7 +141,7 @@ const captureNote = (host, kind, options) => {
       ended = Date.now();
       clearInterval(clock);
       recorder.stop();
-      status.textContent = 'Adding recording…';
+      status.textContent = t('chat.media.adding');
     };
     const label = trigger.title;
     const click = trigger.onclick;
@@ -153,7 +156,7 @@ const captureNote = (host, kind, options) => {
     };
     body.append(status, time);
     if (preview) body.append(preview);
-    setLabel(voice ? 'Cancel microphone request' : 'Cancel camera request');
+    setLabel(voice ? t('chat.media.cancelMic') : t('chat.media.cancelCamera'));
     trigger.onclick = (event) => {
       event.preventDefault();
       if (!recorder) close(true);
@@ -164,7 +167,9 @@ const captureNote = (host, kind, options) => {
       const mime = FORMATS[kind].find((type) =>
         globalThis.MediaRecorder.isTypeSupported(type),
       );
-      if (!mime) throw new Error('This browser cannot record this media type');
+      if (!mime) {
+        throw textError('error.chat.recordType');
+      }
       stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: kind === 'circle' ? camera : false,
@@ -198,7 +203,7 @@ const captureNote = (host, kind, options) => {
         failed = true;
         speechController.abort();
         clean();
-        fail('Recording failed');
+        fail(t('error.chat.recordFailed'));
       };
       recorder.onstop = async () => {
         speech?.stop();
@@ -206,8 +211,8 @@ const captureNote = (host, kind, options) => {
         if (closed || failed) return;
         if (tooLarge || size === 0) {
           const message = tooLarge
-            ? 'Recording exceeded 10 MB'
-            : 'No media was recorded';
+            ? t('error.chat.recordLarge')
+            : t('error.chat.recordEmpty');
           fail(message);
           return;
         }
@@ -267,10 +272,10 @@ const captureNote = (host, kind, options) => {
           transcription = Promise.resolve(transcriptFailure(error));
         }
       }
-      setLabel(voice ? 'Stop recording' : 'Stop video recording');
+      setLabel(voice ? t('chat.media.stop') : t('chat.media.stopVideo'));
       trigger.replaceChildren(createIcon('stop'));
       started = Date.now();
-      status.textContent = 'Recording';
+      status.textContent = t('chat.media.recording');
       time.textContent = '00:00';
       clock = setInterval(() => {
         const elapsed = Date.now() - started;
@@ -281,7 +286,7 @@ const captureNote = (host, kind, options) => {
     start().catch((error) => {
       clean();
       if (closed) return;
-      fail(speechMessage(error) || 'Could not access the microphone or camera');
+      fail(speechMessage(error) || t('error.chat.recordAccess'));
     });
     return () => {
       closed = true;
@@ -350,7 +355,7 @@ const registerNotes = () => {
 
     waitForFile() {
       this.#status.hidden = false;
-      this.#status.textContent = 'Waiting for video…';
+      this.#status.textContent = t('chat.media.waitVideo');
     }
 
     retain(url) {
@@ -385,7 +390,7 @@ const registerNotes = () => {
       player.playsInline = true;
       player.preload = 'metadata';
       player.setAttribute('aria-label', file.name);
-      const status = element('span', 'muted', 'Loading video…');
+      const status = element('span', 'muted', t('chat.media.loadingVideo'));
       status.setAttribute('role', 'status');
       const play = button('', async () => {
         if (!player.paused) return void player.pause();
@@ -400,7 +405,7 @@ const registerNotes = () => {
           hooks.pause();
           if (error.name === 'AbortError' || url !== this.#url) return;
           status.hidden = false;
-          status.textContent = 'Could not play this video';
+          status.textContent = t('error.chat.videoPlay');
         });
       });
       play.classList.add('video-attachment-toggle');
@@ -410,7 +415,9 @@ const registerNotes = () => {
       };
       const paint = () => {
         const paused = player.paused;
-        const label = paused ? 'Play video message' : 'Pause video message';
+        const label = paused
+          ? t('chat.media.playVideo')
+          : t('chat.media.pauseVideo');
         play.setAttribute('aria-label', label);
         play.title = label;
         play.replaceChildren(createIcon(paused ? 'play' : 'pause'));
@@ -422,7 +429,7 @@ const registerNotes = () => {
       player.onerror = () => {
         if (!this.#url) return;
         status.hidden = false;
-        status.textContent = 'Could not open this video';
+        status.textContent = t('error.chat.videoOpen');
       };
       player.onplay = paint;
       player.onpause = player.onended = () => {
@@ -445,7 +452,7 @@ const registerNotes = () => {
 
     #fullscreenButton(player) {
       const doc = this.ownerDocument;
-      const failure = 'Could not change full screen for this video.';
+      const failure = t('error.chat.videoFull');
       const toggle = button('', async () => {
         try {
           if (doc.fullscreenElement === this) await doc.exitFullscreen();
@@ -459,7 +466,9 @@ const registerNotes = () => {
       });
       const paint = () => {
         const active = doc.fullscreenElement === this;
-        toggle.title = active ? 'Exit full screen' : 'Enter full screen';
+        toggle.title = active
+          ? t('chat.media.exitFull')
+          : t('chat.media.enterFull');
         toggle.setAttribute('aria-label', toggle.title);
         toggle.replaceChildren(createIcon(active ? 'collapse' : 'expand'));
       };
@@ -479,14 +488,14 @@ const registerNotes = () => {
       const actions = element('div');
       actions.hidden = true;
       const stop = button('');
-      stop.title = 'Stop video message';
+      stop.title = t('chat.media.stopVideoMessage');
       stop.setAttribute('aria-label', stop.title);
       stop.append(createIcon('stop'));
       const progress = element('input');
       progress.type = 'range';
       progress.max = String(PERCENT);
       progress.step = 'any';
-      progress.setAttribute('aria-label', 'Seek video message');
+      progress.setAttribute('aria-label', t('chat.media.seekVideo'));
       const time = file.presentation === 'circle' ? null : element('span');
       const paintTime = () => {
         const { duration, currentTime, paused } = player;
@@ -499,7 +508,10 @@ const registerNotes = () => {
         const total = known ? timeText(duration * SECOND_MS) : '--:--';
         if (time) time.textContent = `${at} / ${total}`;
         if (known) {
-          progress.setAttribute('aria-valuetext', `${at} of ${total}`);
+          progress.setAttribute(
+            'aria-valuetext',
+            t('chat.media.timeOf', { at, total }),
+          );
         } else {
           progress.removeAttribute('aria-valuetext');
         }
@@ -529,7 +541,7 @@ const registerNotes = () => {
       const fullscreen = this.#fullscreenButton(player);
       const more = button('', () => {
         const { paused, muted } = player;
-        const playLabel = paused ? 'Play' : 'Pause';
+        const playLabel = paused ? t('chat.media.play') : t('chat.media.pause');
         const setPlayback = () => {
           if (player.paused === paused) play.click();
         };
@@ -538,14 +550,19 @@ const registerNotes = () => {
         };
         const items = [
           videoMenuItem(playLabel, paused ? 'play' : 'pause', setPlayback),
-          videoMenuItem('Stop', 'stop', () => stop.click(), stop.disabled),
           videoMenuItem(
-            muted ? 'Unmute' : 'Mute',
+            t('chat.media.stopShort'),
+            'stop',
+            () => stop.click(),
+            stop.disabled,
+          ),
+          videoMenuItem(
+            muted ? t('chat.media.unmute') : t('chat.media.mute'),
             muted ? 'speaker-off' : 'speaker',
             setMute,
           ),
           videoMenuItem(
-            'Download',
+            t('chat.media.download'),
             'download',
             () => download.click(),
             !this.#url,
@@ -553,14 +570,16 @@ const registerNotes = () => {
         ];
         if (save) {
           const label = alreadySaved
-            ? 'Already in Recordings'
-            : 'Save video to Recordings';
+            ? t('chat.media.savedAlready')
+            : t('chat.media.saveVideo');
           items.push(videoMenuItem(label, 'bookmark', save, alreadySaved));
         }
         const toggle = actions.querySelector('.speech-tool');
         if (toggle) {
           const shown = toggle.getAttribute('aria-expanded') === 'true';
-          const label = shown ? 'Hide transcript' : 'Transcript';
+          const label = shown
+            ? t('chat.speech.hide')
+            : t('chat.media.transcript');
           items.push(videoMenuItem(label, 'transcript', () => toggle.click()));
         }
         items.push(
@@ -574,7 +593,7 @@ const registerNotes = () => {
         this.#hooks.showMenu(more, items);
       });
       more.classList.add('video-menu-toggle');
-      more.title = 'Video actions';
+      more.title = t('chat.media.videoActions');
       more.setAttribute('aria-label', more.title);
       more.setAttribute('aria-haspopup', 'menu');
       more.setAttribute('aria-expanded', 'false');
@@ -664,13 +683,15 @@ const registerNotes = () => {
       seek.type = 'range';
       seek.min = '0';
       seek.max = String(PERCENT);
-      seek.setAttribute('aria-label', 'Seek voice message');
+      seek.setAttribute('aria-label', t('chat.media.seekVoice'));
       const time = element('span', 'note-time');
       timeline.append(wave, seek);
       track.append(timeline, time);
       const paintPlay = () => {
         const paused = player.paused || player.ended;
-        const label = paused ? 'Play voice message' : 'Pause voice message';
+        const label = paused
+          ? t('chat.media.playVoice')
+          : t('chat.media.pauseVoice');
         if (play.getAttribute('aria-label') === label) return;
         play.setAttribute('aria-label', label);
         play.title = label;
@@ -689,8 +710,14 @@ const registerNotes = () => {
         const total = length ? timeText(Math.max(1, length) * SECOND_MS) : '';
         const isPlaying = known && !player.paused && !player.ended;
         time.textContent = isPlaying ? `${at} / ${total}` : total;
-        if (known) seek.setAttribute('aria-valuetext', `${at} of ${total}`);
-        else seek.removeAttribute('aria-valuetext');
+        if (known) {
+          seek.setAttribute(
+            'aria-valuetext',
+            t('chat.media.timeOf', { at, total }),
+          );
+        } else {
+          seek.removeAttribute('aria-valuetext');
+        }
         const count = wave.children.length;
         for (let i = 0; i < count; i++) {
           wave.children[i].classList.toggle('played', i < fraction * count);
@@ -730,11 +757,11 @@ const registerNotes = () => {
         status.textContent = '';
         try {
           if (!active.url) {
-            status.textContent = 'Loading voice message…';
+            status.textContent = t('chat.media.loadingVoice');
             const blob = await loadBlob();
             if (this.#active !== active || !this.isConnected) return;
             if (!blob) {
-              throw new Error('Waiting for the file');
+              throw textError('error.chat.fileWait');
             }
             active.url = mediaUrl(blob, file.mime);
             player.src = active.url;
@@ -744,7 +771,7 @@ const registerNotes = () => {
         } catch (error) {
           if (this.#active !== active) return;
           const message = active.url
-            ? 'Could not play this voice message'
+            ? t('error.chat.voicePlay')
             : speechMessage(error);
           if (player.error) close();
           status.textContent = message;
@@ -768,8 +795,8 @@ const registerNotes = () => {
       const rate = element('span');
       speed.append(rate, createIcon('caret'));
       const paintSpeed = () => {
-        const current = `${player.playbackRate}×`;
-        const label = `Playback speed ${current}`;
+        const current = t('chat.media.rate', { rate: player.playbackRate });
+        const label = t('chat.media.speed', { rate: current });
         rate.textContent = current;
         speed.setAttribute('aria-label', label);
         speed.title = label;
@@ -977,13 +1004,13 @@ class ChatMedia {
   showSpeedMenu(anchor, player) {
     const items = PLAYBACK_RATES.map((rate) => ({
       kind: 'radio',
-      label: `${rate}×`,
+      label: t('chat.media.rate', { rate }),
       checked: rate === player.playbackRate,
       rate,
     }));
     this.#showMenu(anchor, {
       items,
-      label: 'Playback speed',
+      label: t('chat.media.speedMenu'),
       flip: false,
       keyboard: true,
       select: ({ rate }) => {
@@ -1083,7 +1110,7 @@ class ChatMedia {
         closeMenu: () => this.#releaseMenu(view),
         showMenu: (anchor, items) =>
           this.#showMenu(anchor, {
-            label: 'Video actions',
+            label: t('chat.media.videoActions'),
             items,
             select: ({ run }) => run(),
           }),

@@ -10,6 +10,8 @@ import { beginActivity } from './activity.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { posterOf } from './recording-edit-render.js';
 import { prepareWaveform } from './video-edit-silence.js';
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
 
 const VIDEO_TYPES = new Map([
   ['video/mp4', 'mp4'],
@@ -62,12 +64,12 @@ const importVideo = async (file, signal, options = {}) => {
   const isAudio = extensionOf(file.name) === 'm4a';
   const extension = isAudio ? 'm4a' : videoExtension(file);
   if (!extension) {
-    throw new Error('Choose an MP4, WebM, MOV, Ogg, or M4A file.');
+    throw textError('error.watch.importType');
   }
   const control = new AbortController();
   const task = beginActivity({
-    title: file.name || 'Video',
-    detail: 'Preparing',
+    title: file.name || t('watch.import.video'),
+    detail: t('watch.import.preparing'),
     progress: 0,
     cancel: () => control.abort(),
   });
@@ -95,7 +97,8 @@ const importVideo = async (file, signal, options = {}) => {
     const mime = TYPES[extension];
     const measured = await videoProperties(() => file, active, !isAudio);
     const { duration, width, height, audio, poster } = measured;
-    const title = file.name.replace(/\.[^.]+$/, '').trim() || 'Imported video';
+    const title =
+      file.name.replace(/\.[^.]+$/, '').trim() || t('watch.import.untitled');
     const meta = createMeta({
       id,
       title,
@@ -107,7 +110,7 @@ const importVideo = async (file, signal, options = {}) => {
     writer = new RecordingWriter();
     await writer.open(id, { ...meta, width, height, audio, imported: true });
     opened = true;
-    task.update({ detail: 'Uploading' });
+    task.update({ detail: t('watch.import.uploading') });
     for (let offset = 0; offset < file.size; offset += TRANSFER_BYTES) {
       active.throwIfAborted();
       const part = file.slice(offset, offset + TRANSFER_BYTES);
@@ -121,12 +124,12 @@ const importVideo = async (file, signal, options = {}) => {
     }
     report(UPLOAD_SHARE);
     if (poster) {
-      task.update({ detail: 'Saving preview' });
+      task.update({ detail: t('watch.import.preview') });
       await writer.poster(id, poster, { signal: active });
       report(PREVIEW_PROGRESS);
     }
     active.throwIfAborted();
-    task.update({ detail: 'Finalizing upload', canCancel: false });
+    task.update({ detail: t('watch.import.finalizing'), canCancel: false });
     const entry = await writer.close(id, duration, [], mime);
     prepareWaveform(entry, audio);
     report(SEAL_PROGRESS);

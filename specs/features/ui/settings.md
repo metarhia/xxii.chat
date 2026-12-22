@@ -7,7 +7,7 @@ Code: `settings.js`, `settings-*.js`, `app-settings.js`, `call-settings.js`.
 | Id              | Contents                                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------------------ |
 | `profile`       | Nick, photo, conference title, account id, linked devices, recovery code                               |
-| `appearance`    | Theme, size of text in messages, density                                                               |
+| `appearance`    | Theme, size of text in messages, density. Texts come from the catalogue                                |
 | `notifications` | Permission of the browser, ringtone, calls, direct messages, replies, notices in a call                |
 | `media`         | Microphone, speaker, camera with preview, joining, noise, push to talk, languages of speech            |
 | `network`       | Public STUN, own STUN and TURN servers, force relay                                                    |

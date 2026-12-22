@@ -882,7 +882,7 @@ test(
         return [more.querySelector('.call-badge').textContent,
           more.getAttribute('aria-label')];`,
       );
-      assert.deepEqual(badge, ['2', 'More options, 2 new']);
+      assert.deepEqual(badge, ['2', 'More options, \u20682\u2069 new']);
       await run(left, click(MORE));
       const unread = await run(
         left,
@@ -977,7 +977,10 @@ test(
         `return document.querySelector('${MENU} [data-action=record]')
           .textContent;`,
       );
-      assert.match(label, /^● Recording \d\d:\d\d$/);
+      assert.match(
+        label.replace(/[\u2068\u2069]/g, ''),
+        /^● Recording \d\d:\d\d$/,
+      );
       await run(left, pick('[data-action=record]'));
       await waitFor(
         browser,

@@ -2,30 +2,31 @@ import { createButton, createSceneFields } from './record-panel.js';
 import { SCENE_TYPES, TRANSITIONS, CORNERS, FONTS } from './studio-layout.js';
 import { CHIP_STYLES, OVERLAYS } from './studio-layout.js';
 import { groupOf } from './studio-storage.js';
+import { t } from './locale.js';
 import { optionOf, labeled, paintRange } from './view.js';
 
-const OVERLAY_LABELS = {
-  logo: 'Logo',
-  banner: 'Banner',
-  ticker: 'Ticker',
-  lowerThird: 'Lower third',
-  comment: 'Comment',
+const TYPE_LABELS = {
+  live: 'studio.type.live',
+  countdown: 'studio.type.countdown',
+  intermission: 'studio.type.intermission',
+  fade: 'studio.transition.fade',
+  cut: 'studio.transition.cut',
+  'top-left': 'studio.corner.topLeft',
+  'top-right': 'studio.corner.topRight',
+  'bottom-left': 'studio.corner.bottomLeft',
+  'bottom-right': 'studio.corner.bottomRight',
+  'system-ui': 'studio.font.system',
+  block: 'studio.chip.block',
+  bubble: 'studio.chip.bubble',
+  bar: 'studio.chip.bar',
 };
 
-const TYPE_LABELS = {
-  live: 'Live',
-  countdown: 'Countdown',
-  intermission: 'Intermission',
-  fade: 'Fade',
-  cut: 'Cut',
-  'top-left': 'Top left',
-  'top-right': 'Top right',
-  'bottom-left': 'Bottom left',
-  'bottom-right': 'Bottom right',
-  'system-ui': 'System font',
-  block: 'Block',
-  bubble: 'Bubble',
-  bar: 'Side bar',
+const SHOW_LABELS = {
+  logo: 'studio.show.logo',
+  banner: 'studio.show.banner',
+  ticker: 'studio.show.ticker',
+  lowerThird: 'studio.show.lowerThird',
+  comment: 'studio.show.comment',
 };
 
 const fieldset = (name, label) => {
@@ -33,7 +34,7 @@ const fieldset = (name, label) => {
   box.className = 'studio-options';
   box.dataset.studioSection = name;
   const legend = document.createElement('legend');
-  legend.textContent = label;
+  legend.textContent = t(label);
   box.append(legend);
   return box;
 };
@@ -46,16 +47,18 @@ const input = (name, label, type, attributes = {}) => {
   if (type === 'range') {
     control.addEventListener('input', () => paintRange(control));
   }
-  return labeled(control, label);
+  return labeled(control, t(label));
 };
 
 const select = (name, label, values = []) => {
   const control = document.createElement('select');
   control.dataset.studio = name;
   control.append(
-    ...values.map((value) => optionOf(value, TYPE_LABELS[value] ?? value)),
+    ...values.map((value) =>
+      optionOf(value, TYPE_LABELS[value] ? t(TYPE_LABELS[value]) : value),
+    ),
   );
-  return labeled(control, label);
+  return labeled(control, t(label));
 };
 
 const assetSelect = (name, label, group) => {
@@ -65,7 +68,7 @@ const assetSelect = (name, label, group) => {
 };
 
 const action = (name, label, id = '') => {
-  const button = createButton(name, label);
+  const button = createButton(name, t(label));
   delete button.dataset.action;
   button.dataset.studioAction = name;
   if (id) button.dataset.id = id;
@@ -87,82 +90,80 @@ const actions = (...buttons) => {
 };
 
 const createSceneEditor = () => {
-  const box = fieldset('editor', 'Scene');
+  const box = fieldset('editor', 'studio.scene');
   box.hidden = true;
   box.append(
-    input('name', 'Scene name', 'text'),
-    select('type', 'Scene type', SCENE_TYPES),
-    input('text', 'Title', 'text'),
-    input('minutes', 'Countdown minutes', 'number', { min: 1, max: 60 }),
-    input('color', 'Background', 'color'),
-    assetSelect('image', 'Background image', 'image'),
-    assetSelect('music', 'Music', 'audio'),
-    ...OVERLAYS.map((name) =>
-      input(name, `Show ${OVERLAY_LABELS[name].toLowerCase()}`, 'checkbox'),
-    ),
+    input('name', 'studio.sceneName', 'text'),
+    select('type', 'studio.sceneType', SCENE_TYPES),
+    input('text', 'studio.title', 'text'),
+    input('minutes', 'studio.countdownMinutes', 'number', { min: 1, max: 60 }),
+    input('color', 'studio.background', 'color'),
+    assetSelect('image', 'studio.backgroundImage', 'image'),
+    assetSelect('music', 'studio.music', 'audio'),
+    ...OVERLAYS.map((name) => input(name, SHOW_LABELS[name], 'checkbox')),
     createSceneFields(),
     actions(
-      action('save-scene', 'Save scene'),
-      action('cancel-scene', 'Cancel'),
-      action('delete-scene', 'Delete scene'),
+      action('save-scene', 'studio.saveScene'),
+      action('cancel-scene', 'studio.cancel'),
+      action('delete-scene', 'studio.deleteScene'),
     ),
   );
   return box;
 };
 
 const createSceneControls = () => {
-  const box = fieldset('scenes', 'Scenes');
+  const box = fieldset('scenes', 'studio.scenes');
   box.append(
-    select('transition', 'Transition', TRANSITIONS),
+    select('transition', 'studio.transition', TRANSITIONS),
     list('scenes'),
-    action('add-scene', 'Add scene'),
+    action('add-scene', 'studio.addScene'),
   );
   return box;
 };
 
 const createBrandControls = () => {
-  const box = fieldset('brand', 'Branding');
+  const box = fieldset('brand', 'studio.branding');
   box.append(
-    input('accent', 'Accent color', 'color'),
-    input('brandText', 'Text color', 'color'),
-    input('chip', 'Chip color', 'text', { maxLength: 32 }),
-    select('chipStyle', 'Chip style', CHIP_STYLES),
-    select('font', 'Font', FONTS),
-    assetSelect('logoAsset', 'Logo image', 'image'),
-    select('corner', 'Logo corner', CORNERS),
-    input('size', 'Logo size', 'number', { min: 48, max: 192, step: 1 }),
+    input('accent', 'studio.accent', 'color'),
+    input('brandText', 'studio.textColor', 'color'),
+    input('chip', 'studio.chipColor', 'text', { maxLength: 32 }),
+    select('chipStyle', 'studio.chipStyle', CHIP_STYLES),
+    select('font', 'studio.font', FONTS),
+    assetSelect('logoAsset', 'studio.logoImage', 'image'),
+    select('corner', 'studio.logoCorner', CORNERS),
+    input('size', 'studio.logoSize', 'number', { min: 48, max: 192, step: 1 }),
   );
   return box;
 };
 
 const createAssetControls = () => {
-  const box = fieldset('assets', 'Assets');
+  const box = fieldset('assets', 'studio.assets');
   box.append(
-    input('upload', 'Add image, audio or video', 'file', {
+    input('upload', 'studio.addAsset', 'file', {
       accept: 'image/*,audio/*,video/*',
     }),
-    input('musicVolume', 'Music volume', 'range', { min: 0, max: 100 }),
+    input('musicVolume', 'studio.musicVolume', 'range', { min: 0, max: 100 }),
     list('assets'),
   );
   return box;
 };
 
 const createTextControls = () => {
-  const box = fieldset('texts', 'On-screen text');
-  const editor = fieldset('banner-editor', 'Banner');
+  const box = fieldset('texts', 'studio.texts');
+  const editor = fieldset('banner-editor', 'studio.banner');
   editor.hidden = true;
   editor.append(
-    input('bannerText', 'Banner text', 'text'),
+    input('bannerText', 'studio.bannerText', 'text'),
     actions(
-      action('save-banner', 'Save banner'),
-      action('cancel-banner', 'Cancel'),
+      action('save-banner', 'studio.saveBanner'),
+      action('cancel-banner', 'studio.cancel'),
     ),
   );
   box.append(
     list('banners'),
-    action('add-banner', 'Add banner'),
+    action('add-banner', 'studio.addBanner'),
     editor,
-    input('tickerText', 'Ticker text', 'text'),
+    input('tickerText', 'studio.tickerText', 'text'),
   );
   return box;
 };
@@ -173,24 +174,30 @@ const createBannerRow = ({ id, text }) => {
   caption.textContent = text;
   row.append(
     caption,
-    action('show-banner', 'Show', id),
-    action('edit-banner', 'Edit', id),
-    action('delete-banner', 'Delete', id),
+    action('show-banner', 'studio.show', id),
+    action('edit-banner', 'studio.edit', id),
+    action('delete-banner', 'studio.delete', id),
   );
   for (const button of row.querySelectorAll('button')) {
-    button.setAttribute('aria-label', `${button.textContent} banner: ${text}`);
+    button.setAttribute(
+      'aria-label',
+      t('studio.bannerAria', { action: button.textContent, text }),
+    );
   }
   return row;
 };
 
 const createLowerThird = (person) =>
-  action('lower-third', 'Lower third', person.endpoint);
+  action('lower-third', 'studio.lowerThird', person.endpoint);
 
 const createSceneRow = (scene) => {
   const row = document.createElement('li');
-  const choose = action('switch-scene', scene.name, scene.id);
-  const edit = action('edit-scene', 'Edit', scene.id);
-  edit.setAttribute('aria-label', `Edit ${scene.name}`);
+  const choose = createButton('switch-scene', scene.name);
+  delete choose.dataset.action;
+  choose.dataset.studioAction = 'switch-scene';
+  choose.dataset.id = scene.id;
+  const edit = action('edit-scene', 'studio.edit', scene.id);
+  edit.setAttribute('aria-label', t('studio.editScene', { name: scene.name }));
   row.append(choose, edit);
   return row;
 };
@@ -199,14 +206,17 @@ const createAssetRow = (asset) => {
   const row = document.createElement('li');
   const name = document.createElement('span');
   name.textContent = asset.name;
-  const remove = action('delete-asset', 'Delete', asset.checksum);
-  remove.setAttribute('aria-label', `Delete ${asset.name}`);
+  const remove = action('delete-asset', 'studio.delete', asset.checksum);
+  remove.setAttribute(
+    'aria-label',
+    t('studio.deleteAsset', { name: asset.name }),
+  );
   row.append(name);
   if (groupOf(asset.type) === 'video') {
     row.append(
-      action('play-full', 'Play full frame', asset.checksum),
-      action('play-tile', 'Play as tile', asset.checksum),
-      action('stop-clip', 'Stop', asset.checksum),
+      action('play-full', 'studio.playFull', asset.checksum),
+      action('play-tile', 'studio.playTile', asset.checksum),
+      action('stop-clip', 'studio.stopClip', asset.checksum),
     );
   }
   row.append(remove);
@@ -231,7 +241,7 @@ const paintOptions = (panel, assets, key) => {
     const options = [...assets.values()]
       .filter((asset) => groupOf(asset.type) === group)
       .map((asset) => optionOf(asset.checksum, asset.name));
-    control.replaceChildren(optionOf('', 'None'), ...options);
+    control.replaceChildren(optionOf('', t('studio.none')), ...options);
   }
 };
 

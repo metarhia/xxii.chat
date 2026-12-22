@@ -680,6 +680,7 @@ const launch = async (t, extra = [], env = null) => {
   const profile = temporary(t, 'xxii-chrome-');
   const chromeArgs = [
     '--headless=new',
+    '--lang=en-US',
     '--disable-background-networking',
     '--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND',
     '--no-sandbox',

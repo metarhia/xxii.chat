@@ -9,18 +9,19 @@ import { createTextControls, createBannerRow } from './studio-panel.js';
 import { createLowerThird, paintOptions, paintList } from './studio-panel.js';
 import { OVERLAYS } from './studio-layout.js';
 import { createSwitch } from './settings-rows.js';
+import { t } from './locale.js';
 import { labeled } from './view.js';
 
 const TAG = 'xxii-studio-panel';
 const STAGES = [
-  { label: 'On stage', onStage: true },
-  { label: 'Backstage', onStage: false },
+  { label: 'studio.stage', onStage: true },
+  { label: 'studio.backstage', onStage: false },
 ];
 
 const stageMove = (person) =>
   person.stage === false
-    ? { action: 'move-to-stage', label: 'Move to stage' }
-    : { action: 'move-to-backstage', label: 'Move to backstage' };
+    ? { action: 'move-to-stage', label: t('studio.moveToStage') }
+    : { action: 'move-to-backstage', label: t('studio.moveToBackstage') };
 
 const isLowerThirdEligible = (person) =>
   Boolean(person) && person.stage !== false && !person.optOut;
@@ -30,7 +31,7 @@ const createStageLists = (people, createRow) =>
     const section = document.createElement('section');
     section.className = 'call-stage-group';
     const title = document.createElement('h3');
-    title.textContent = label;
+    title.textContent = t(label);
     const list = document.createElement('ul');
     list.className = 'call-roster';
     const members = people.filter(
@@ -42,7 +43,7 @@ const createStageLists = (people, createRow) =>
   });
 
 const createField = (name, label) =>
-  labeled(createSwitch(name, 'studio'), label);
+  labeled(createSwitch(name, 'studio'), t(label));
 
 const createRow = (person, isAdmin) => {
   const row = document.createElement('li');
@@ -53,12 +54,18 @@ const createRow = (person, isAdmin) => {
   if (isAdmin) {
     const { action, label } = stageMove(person);
     const move = createButton(action, label);
-    move.setAttribute('aria-label', `${label} (${name.textContent})`);
+    move.setAttribute(
+      'aria-label',
+      t('studio.moveAria', { action: label, name: name.textContent }),
+    );
     row.append(move);
   }
   if (isLowerThirdEligible(person)) {
     const lowerThird = createLowerThird(person);
-    lowerThird.setAttribute('aria-label', `Lower third (${name.textContent})`);
+    lowerThird.setAttribute(
+      'aria-label',
+      t('studio.lowerThirdAria', { name: name.textContent }),
+    );
     row.append(lowerThird);
   }
   return row;
@@ -113,8 +120,8 @@ const register = () => {
 
     connectedCallback() {
       if (this.#enabled) return;
-      const enabled = createField('enabled', 'Enable Studio');
-      const live = createButton('go-live', 'Go live');
+      const enabled = createField('enabled', 'studio.enable');
+      const live = createButton('go-live', t('studio.goLive'));
       live.classList.add('stream-live');
       this.#live = live;
       const notice = statusLine('studio-note');
@@ -122,12 +129,12 @@ const register = () => {
       const preview = document.createElement('div');
       preview.className = 'studio-preview';
       this.#preview = preview;
-      const join = createField('join-backstage', 'New people go backstage');
+      const join = createField('join-backstage', 'studio.joinBackstage');
       this.#enabled = enabled.querySelector('input');
       this.#join = join.querySelector('input');
       this.#permission = document.createElement('p');
       this.#permission.className = 'studio-permission';
-      this.#permission.textContent = 'Only hosts can move people';
+      this.#permission.textContent = t('studio.hostsOnly');
       this.#lists = document.createElement('div');
       this.#lists.className = 'studio-stage-lists';
       this.#status = statusLine('studio-status');
@@ -275,10 +282,13 @@ const register = () => {
         '[data-studio-action="show-banner"]',
       )) {
         const shown = shownBanner === button.dataset.id;
-        const label = shown ? 'Hide' : 'Show';
+        const label = shown ? t('studio.hide') : t('studio.show');
         const text = banners.find(({ id }) => id === button.dataset.id).text;
         button.textContent = label;
-        button.setAttribute('aria-label', `${label} banner: ${text}`);
+        button.setAttribute(
+          'aria-label',
+          t('studio.bannerAria', { action: label, text }),
+        );
         button.setAttribute('aria-pressed', `${shown}`);
         button.disabled = !enabled;
       }
@@ -292,7 +302,7 @@ const createStudioPanel = () => {
   const panel = document.createElement(TAG);
   panel.className = 'call-studio';
   panel.setAttribute('role', 'complementary');
-  panel.setAttribute('aria-label', 'Studio');
+  panel.setAttribute('aria-label', t('studio.panel.label'));
   return panel;
 };
 

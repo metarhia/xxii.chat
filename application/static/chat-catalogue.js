@@ -1,16 +1,19 @@
 import { channelName } from './names.js';
+import { t } from './locale.js';
 import { button, element } from './view.js';
 
 const PAGE = 32;
-const EMPTY = 'No chat is listed on this node yet.';
-const FAILED = 'Could not load the catalogue. Try again later.';
+const EMPTY = 'chat.catalogue.empty';
+const FAILED = 'chat.catalogue.failed';
 const ERRORS = {
-  'auth/required': 'Sign in to the node to see its catalogue.',
-  'sync/offline': 'Connect to the node to see its catalogue.',
+  'auth/required': 'chat.catalogue.auth',
+  'sync/offline': 'chat.catalogue.offline',
 };
 
 const nameOf = ({ shown, about }) => {
-  const name = about?.name || (shown === 'feed' ? 'Feed' : 'Chat');
+  const fallback =
+    shown === 'feed' ? 'chat.catalogue.feed' : 'chat.catalogue.chat';
+  const name = about?.name || t(fallback);
   return channelName({ entity: shown, name });
 };
 
@@ -25,9 +28,9 @@ const renderCatalogue = (body, options) => {
   const list = element('ul', 'collection-list');
   list.dataset.catalogue = '';
   const tools = element('div', 'collection-toolbar');
-  const refresh = button('Refresh', () => browse(null));
-  const more = button('Next page', () => browse(cursor));
-  const first = button('Found the first chat', () => found());
+  const refresh = button(t('chat.catalogue.refresh'), () => browse(null));
+  const more = button(t('chat.catalogue.next'), () => browse(cursor));
+  const first = button(t('chat.catalogue.first'), () => found());
   tools.append(refresh, more, first);
   body.append(tools, status, list);
 
@@ -45,17 +48,23 @@ const renderCatalogue = (body, options) => {
     }
     row.append(details);
     const on = isFollowed(chat);
-    const toggle = button(on ? 'Stop following' : 'Follow', () => {
+    const action = on
+      ? t('chat.catalogue.unfollow')
+      : t('chat.catalogue.follow');
+    const toggle = button(action, () => {
       choices.set(chat, !on);
       follow(item, !on);
       render();
     });
-    toggle.setAttribute('aria-label', `${toggle.textContent} · ${name}`);
+    toggle.setAttribute(
+      'aria-label',
+      t('chat.catalogue.followAria', { action, name }),
+    );
     toggle.setAttribute('aria-pressed', String(on));
     row.append(toggle);
     if (isAdmin()) {
-      const remove = button('Hide from the catalogue', () => drop(item));
-      remove.setAttribute('aria-label', `Hide ${name} from the catalogue`);
+      const remove = button(t('chat.catalogue.hide'), () => drop(item));
+      remove.setAttribute('aria-label', t('chat.catalogue.hideAria', { name }));
       remove.disabled = busy;
       row.append(remove);
     }
@@ -66,7 +75,7 @@ const renderCatalogue = (body, options) => {
     if (!body.contains(status)) return;
     list.replaceChildren(...items.map(rowOf));
     const isEmpty = items.length === 0 && cursor === null && !busy;
-    if (isEmpty && !status.textContent) status.textContent = EMPTY;
+    if (isEmpty && !status.textContent) status.textContent = t(EMPTY);
     first.hidden = !isEmpty || !isAdmin();
     more.hidden = cursor === null;
     more.disabled = busy;
@@ -83,7 +92,7 @@ const renderCatalogue = (body, options) => {
       await task();
       status.textContent = '';
     } catch (error) {
-      status.textContent = ERRORS[error?.code] ?? FAILED;
+      status.textContent = t(ERRORS[error?.code] ?? FAILED);
     } finally {
       busy = false;
       render();
@@ -91,7 +100,7 @@ const renderCatalogue = (body, options) => {
   };
 
   function browse(after) {
-    return run('Loading the catalogue', async () => {
+    return run(t('chat.catalogue.loading'), async () => {
       const args = after === null ? { limit: PAGE } : { after, limit: PAGE };
       const page = await load(args);
       items = after === null ? page.items : items.concat(page.items);
@@ -100,7 +109,7 @@ const renderCatalogue = (body, options) => {
   }
 
   function drop(item) {
-    return run('Hiding', async () => {
+    return run(t('chat.catalogue.hiding'), async () => {
       await hide(item.chat);
       items = items.filter(({ chat }) => chat !== item.chat);
     });

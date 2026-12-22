@@ -72,6 +72,8 @@ const visible = (selector) => `
     element.offsetHeight > 0;
 `;
 
+const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
+
 test('profile photo waits for the local identity', async (t) => {
   await startCallServer(t);
   const browser = await launch(t, [`--blink-settings=${HOVER_SETTINGS}`]);
@@ -240,7 +242,7 @@ test('storage breakdown measures files and pending transfers', async (t) => {
     page.showHistory({ complete: 0, total: 0, problem: '' });
     return { text, before, calls, warning, after };
   `);
-  assert.match(history.text, /1 of 3 direct chats complete/);
+  assert.match(plain(history.text), /1 of 3 direct chats complete/);
   assert.match(history.text, /Free some space/);
   assert.equal(history.before, false);
   assert.deepEqual(history.calls, [true]);
@@ -274,11 +276,14 @@ test('storage breakdown measures files and pending transfers', async (t) => {
       duplicates: Boolean(usage.querySelector('.usage-parts')),
     };
   `);
-  const { measured, ...shown } = layout;
+  const { measured, available, ...shown } = layout;
   const total = usage.reduce((sum, row) => sum + (row.bytes ?? 0), 0);
   const estimate = usage.some((row) => row.estimated || row.bytes === null);
   const size = (total / 1024 ** 2).toFixed(1);
-  assert.equal(measured, `Local files · ${estimate ? 'about ' : ''}${size} MB`);
+  assert.equal(
+    plain(measured),
+    `Local files · ${estimate ? 'about ' : ''}${size} MB`,
+  );
   assert.deepEqual(shown, {
     wide: 2,
     narrow: 1,
@@ -286,10 +291,10 @@ test('storage breakdown measures files and pending transfers', async (t) => {
     wideDivider: 'none',
     narrowDivider: 'none',
     title: '',
-    available: '10.0 GB available (estimate)',
     aligned: 'end',
     duplicates: false,
   });
+  assert.equal(plain(available), '10.0 GB available (estimate)');
 });
 
 test('settings screen', { timeout: 360000 }, async (t) => {
@@ -1062,14 +1067,16 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       return true;`,
     );
     assert.equal(
-      await run(
-        first,
-        `return [document.getElementById('settings-dot').hidden,
+      plain(
+        await run(
+          first,
+          `return [document.getElementById('settings-dot').hidden,
           document.getElementById('version-state').textContent,
           document.getElementById('version-btn').textContent,
           document.getElementById('settings-btn')
             .getAttribute('aria-label'),
           document.getElementById('notification').textContent].join('|');`,
+        ),
       ),
       'false|Version 9.9.9 is ready|restart now|Settings, update ready|' +
         'Version 9.9.9 is ready · restart',
@@ -1687,7 +1694,8 @@ test('settings screen', { timeout: 360000 }, async (t) => {
       first,
       `const total = document.querySelector('.usage-text').textContent;
       const parts = document.querySelectorAll('.usage-entry');
-      return total.startsWith('Local files · ') && parts.length > 0 &&
+      const shown = total.replace(/[\u2068\u2069]/g, '');
+      return shown.startsWith('Local files · ') && parts.length > 0 &&
         !app.settings.storage.isCounting;`,
       30000,
     );
@@ -1709,7 +1717,8 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await wait(
       first,
       `return ${storageRow('Delete recordings in this browser')}
-        .querySelector('.row-note').textContent.startsWith('3 recordings');`,
+        .querySelector('.row-note').textContent.replace(/[\u2068\u2069]/g, '')
+        .startsWith('3 recordings');`,
     );
     await run(first, `app.closeSettings(); return true;`);
     await wait(first, 'return !app.settings.storage.isActive;');
@@ -1752,8 +1761,10 @@ test('settings screen', { timeout: 360000 }, async (t) => {
         await new Promise(requestAnimationFrame);
         app.settings.refresh();
         return [started, stopped, restarted, scans,
-          usage.textContent === 'Local files · 4 KB',
-          available.textContent === '0 B available (estimate)',
+          usage.textContent.replace(/[\u2068\u2069]/g, '') ===
+            'Local files · 4 KB',
+          available.textContent.replace(/[\u2068\u2069]/g, '') ===
+            '0 B available (estimate)',
           page.querySelector('.usage-text') === usage];
       } finally {
         app.api.chat.storageDetails = original;
@@ -1805,9 +1816,10 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await run(first, `${clear}.click(); return true;`);
     await wait(first, dialogOpen);
     assert.equal(
-      await run(
-        first,
-        `const dialog = ${confirmDialog};
+      plain(
+        await run(
+          first,
+          `const dialog = ${confirmDialog};
         const action = dialog.querySelector('.confirm-action');
         return [
           dialog.querySelector('.confirm-title').textContent,
@@ -1817,6 +1829,7 @@ test('settings screen', { timeout: 360000 }, async (t) => {
           action.textContent,
           getComputedStyle(dialog).borderTopWidth,
         ].join('|');`,
+        ),
       ),
       'Clear all data?|Everything this browser keeps for ' +
         `${new URL(ORIGIN).host} ` +
@@ -1958,7 +1971,8 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await wait(
       first,
       `return ${storageRow('Delete recordings in this browser')}
-        .querySelector('.row-note').textContent.startsWith('3 recordings');`,
+        .querySelector('.row-note').textContent.replace(/[\u2068\u2069]/g, '')
+        .startsWith('3 recordings');`,
       30000,
     );
     const row = storageRow('Delete recordings in this browser');
@@ -1987,7 +2001,9 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await wait(first, dialogOpen);
     const body = await text(first, 'xxii-confirm .confirm-body');
     assert.equal(
-      /^3 recordings \(.+\) will be deleted from this browser\./.test(body),
+      /^3 recordings \(.+\) will be deleted from this browser\./.test(
+        plain(body),
+      ),
       true,
     );
     assert.equal(body.includes('Exported copies are kept'), true);
@@ -1999,7 +2015,8 @@ test('settings screen', { timeout: 360000 }, async (t) => {
     await click(first, 'xxii-confirm .confirm-action');
     await wait(
       first,
-      `return document.querySelector('#notification').textContent ===
+      `const plain = (text) => text.replace(/[\u2068\u2069]/g, '');
+      return plain(document.querySelector('#notification').textContent) ===
         'Deleted 3 recordings' && ${row}.querySelector('.row-note')
         .textContent === 'No recordings in this browser';`,
       30000,

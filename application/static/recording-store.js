@@ -30,8 +30,15 @@ import {
 } from './storage-schema.js';
 import { queueLock } from './queue-lock.js';
 import { forEachPage } from './query-pages.js';
+import { codedError } from './coded-error.js';
 
 const NOT_WRITABLE = 'The recording is not writable';
+
+const ranged = (code, message) => {
+  const error = new RangeError(message);
+  error.code = code;
+  return error;
+};
 const ENTITY = 'local-recording';
 const POSTER = 'local-recording-poster';
 const ID = /^[a-z0-9][a-z0-9-]{0,95}$/;
@@ -65,7 +72,10 @@ const mimeOf = (value, extension) => {
 const jsonOf = (value) => {
   const json = JSON.stringify(value);
   if (!json || encoder.encode(json).length > MAX_META) {
-    throw new Error('Invalid recording metadata');
+    throw codedError(
+      'recording.error.invalidMeta',
+      'Invalid recording metadata',
+    );
   }
   return JSON.parse(json);
 };
@@ -78,7 +88,10 @@ const initialMeta = (recording, input) => {
     typeof meta.title !== 'string' ||
     !Number.isFinite(meta.started)
   ) {
-    throw new Error('Invalid recording metadata');
+    throw codedError(
+      'recording.error.invalidMeta',
+      'Invalid recording metadata',
+    );
   }
   return {
     ...meta,
@@ -105,7 +118,10 @@ const slotOf = (value) => {
   const { offset, scale } = value;
   const isOffset = Number.isSafeInteger(offset) && offset >= 0;
   if (!isOffset || !Number.isFinite(scale) || scale <= 0) {
-    throw new Error('Invalid recording duration slot');
+    throw codedError(
+      'recording.error.invalidSlot',
+      'Invalid recording duration slot',
+    );
   }
   return { offset, scale };
 };
@@ -125,7 +141,8 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
   const closing = new Set();
   const queue = queueLock({
     limit: MAX_QUEUE,
-    busy: () => new Error('Recording store is busy'),
+    busy: () =>
+      codedError('recording.error.storeBusy', 'Recording store is busy'),
   });
   const run = async (action) => queue(action);
 
@@ -141,7 +158,12 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     };
     const check = async () => {
       const valid = await current();
-      if (!valid) throw new Error('Recording account changed');
+      if (!valid) {
+        throw codedError(
+          'recording.error.accountChanged',
+          'Recording account changed',
+        );
+      }
       return true;
     };
     const scope = `local:recordings:${userId}`;
@@ -156,12 +178,19 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
 
   const requireOwner = async () => {
     const lease = await owner();
-    if (!lease) throw new Error('Recording account unavailable');
+    if (!lease) {
+      throw codedError(
+        'recording.error.accountUnavailable',
+        'Recording account unavailable',
+      );
+    }
     return lease;
   };
 
   const keysOf = async (lease, recording) => {
-    if (!validId(recording)) throw new Error('Invalid recording ID');
+    if (!validId(recording)) {
+      throw codedError('recording.error.invalidId', 'Invalid recording ID');
+    }
     const key = await sha256Hex(encoder.encode(`${lease.scope}/${recording}`));
     return { id: `recording-${key}`, poster: `poster-${key}` };
   };
@@ -204,7 +233,9 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         signal: lease.signal,
       },
     );
-    if (!revision) throw new Error('Recording changed');
+    if (!revision) {
+      throw codedError('recording.error.changed', 'Recording changed');
+    }
     return { ...record, revision, data };
   };
 
@@ -219,11 +250,13 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
 
   const useWritable = async (lease, id, use) => {
     const result = await useDraft(lease, id, async (file) => {
-      if (file.manifest !== null) throw new Error(NOT_WRITABLE);
+      if (file.manifest !== null) {
+        throw codedError('recording.error.notWritable', NOT_WRITABLE);
+      }
       const { length } = await file.progress();
       return use(file, length);
     });
-    if (!result) throw new Error(NOT_WRITABLE);
+    if (!result) throw codedError('recording.error.notWritable', NOT_WRITABLE);
     return result;
   };
   const discardDraft = async (lease, id) =>
@@ -248,7 +281,12 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         signal: lease.signal,
       },
     );
-    if (!revision) throw new Error('Recording ID is unavailable');
+    if (!revision) {
+      throw codedError(
+        'recording.error.idUnavailable',
+        'Recording ID is unavailable',
+      );
+    }
     return { id, recordId, entity, scope: lease.scope, revision, data };
   };
   const release = (id) => {
@@ -266,7 +304,10 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
       session.client !== context?.client ||
       !isOpen(record.data.meta)
     ) {
-      throw new Error('The recording is not open in this tab');
+      throw codedError(
+        'recording.error.notOpenTab',
+        'The recording is not open in this tab',
+      );
     }
     await session.lease.check();
     return record;
@@ -328,7 +369,7 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     const lease = await owner();
     if (!lease) return { items: [], next: null };
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) {
-      throw new RangeError('Invalid recordings page size');
+      throw ranged('recording.error.pageSize', 'Invalid recordings page size');
     }
     let offset = after ?? 0;
     const items = [];
@@ -421,7 +462,10 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     const read = async function* (offset, length, signal) {
       const readable = await current();
       if (!readable) {
-        throw new Error('The recording is being finalized');
+        throw codedError(
+          'recording.error.finalizing',
+          'The recording is being finalized',
+        );
       }
       const reader = readers.open(record.id, [signal, lease.signal], (active) =>
         readRange(binary, reference, {
@@ -488,7 +532,7 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         const progress = await file?.progress();
         const size = progress?.length ?? 0;
         if (type === 'close' && size === 0) {
-          throw new Error('The recording is empty');
+          throw codedError('recording.error.empty', 'The recording is empty');
         }
         const current = recoveredMeta(record.data, size);
         const duration = durationOf(input.duration, current.duration);
@@ -563,7 +607,9 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
             revision,
             signal: lease.signal,
           });
-          if (!isRemoved) throw new Error('Recording changed');
+          if (!isRemoved) {
+            throw codedError('recording.error.changed', 'Recording changed');
+          }
           removed.push(item);
         }
       } finally {
@@ -575,7 +621,9 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
 
   const editableOf = async (lease, recording, context) => {
     const record = await sessionOf(lease, recording, context);
-    if (record.data.verifying) throw new Error('The edited copy is frozen');
+    if (record.data.verifying) {
+      throw codedError('recording.error.frozen', 'The edited copy is frozen');
+    }
     return record;
   };
 
@@ -587,7 +635,10 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         bytes.size < 1 ||
         bytes.size > limit
       ) {
-        throw new Error('Invalid recording stream size');
+        throw codedError(
+          'recording.error.streamSize',
+          'Invalid recording stream size',
+        );
       }
       return await run(async () => {
         const lease = await requireOwner();
@@ -622,7 +673,10 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         record.data.meta.imported !== true &&
         !record.data.verifying
       ) {
-        throw new Error('The edited copy has not been verified');
+        throw codedError(
+          'recording.error.unverified',
+          'The edited copy has not been verified',
+        );
       }
       try {
         return await end(lease, record, input, type);
@@ -637,13 +691,21 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
       const lease = await requireOwner();
       const record = await recordOf(lease, recording);
       if (!record || !isOpen(record.data.meta) || record.data.verifying) {
-        throw new Error('The recording is not open');
+        throw codedError(
+          'recording.error.notOpen',
+          'The recording is not open',
+        );
       }
       if (record.data.writing?.size !== offset + bytes.length) {
-        throw new Error('The recording write is not staged');
+        throw codedError(
+          'recording.error.notStaged',
+          'The recording write is not staged',
+        );
       }
       return useWritable(lease, record.id, async (file, length) => {
-        if (offset > length) throw new RangeError('The recording has a gap');
+        if (offset > length) {
+          throw ranged('recording.error.gap', 'The recording has a gap');
+        }
         const options = { signal, overwrite, check: lease.check };
         return { length: await writeBytes(file, bytes, offset, options) };
       });
@@ -658,15 +720,26 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         const lease = await requireOwner();
         const { id } = await keysOf(lease, recording);
         if (sessions.size >= MAX_OPEN) {
-          throw new Error('Too many open recordings');
+          throw codedError(
+            'recording.error.tooManyOpen',
+            'Too many open recordings',
+          );
         }
         const existing = await recordOf(lease, recording);
         if (!context?.client || sessions.has(id) || existing) {
-          throw new Error('Recording ID is unavailable');
+          throw codedError(
+            'recording.error.idUnavailable',
+            'Recording ID is unavailable',
+          );
         }
         const made = initialMeta(recording, input);
         const { client, peerId } = context;
-        if (!proxy.port(peerId)) throw new Error('Recording tab disconnected');
+        if (!proxy.port(peerId)) {
+          throw codedError(
+            'recording.error.tabDisconnected',
+            'Recording tab disconnected',
+          );
+        }
         const closed = () => release(id);
         const session = { client, lease, closed };
         client.on('close', closed);
@@ -684,7 +757,10 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
           });
           await lease.check();
           if (sessions.get(id) !== session) {
-            throw new Error('Recording tab disconnected');
+            throw codedError(
+              'recording.error.tabDisconnected',
+              'Recording tab disconnected',
+            );
           }
         } catch (error) {
           release(id);
@@ -700,13 +776,19 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         const lease = await requireOwner();
         const record = await editableOf(lease, recording, context);
         if (!Number.isSafeInteger(size) || size < 1 || size > MAX_STAGE) {
-          throw new Error('Invalid recording write size');
+          throw codedError(
+            'recording.error.writeSize',
+            'Invalid recording write size',
+          );
         }
         const head = slotOf(slot);
         return useWritable(lease, record.id, async (file, length) => {
           const current = recoveredMeta(record.data, length);
           if (head && !takesHead(current, length)) {
-            throw new Error('Invalid recording duration slot');
+            throw codedError(
+              'recording.error.invalidSlot',
+              'Invalid recording duration slot',
+            );
           }
           const writing = {
             size: length + size,
@@ -777,7 +859,10 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
 
     poster: fromStream(MAX_POSTER, async (lease, record, bytes) => {
       if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) {
-        throw new Error('Invalid JPEG recording poster');
+        throw codedError(
+          'recording.error.posterJpeg',
+          'Invalid JPEG recording poster',
+        );
       }
       const recording = record.data.recording;
       const { poster: id } = await keysOf(lease, recording);
@@ -789,7 +874,10 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
           async (file) => {
             const progress = await file.progress();
             if (progress.length > bytes.length) {
-              throw new Error('Invalid poster progress');
+              throw codedError(
+                'recording.error.posterProgress',
+                'Invalid poster progress',
+              );
             }
             if (file.manifest === null) {
               await file.write(bytes, 0, {
@@ -814,7 +902,10 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
     finishEdit: ({ recording, duration }, context) =>
       run(async () => {
         if (!validId(recording) || !recording.startsWith(EDIT_PREFIX)) {
-          throw new Error('The edited copy is not open');
+          throw codedError(
+            'recording.error.editNotOpen',
+            'The edited copy is not open',
+          );
         }
         const lease = await requireOwner();
         const record = await sessionOf(lease, recording, context);
@@ -822,14 +913,22 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         const meta = await useDraft(lease, record.id, async (file) => {
           const progress = await file.progress();
           if (!progress.length || file.manifest !== null) {
-            throw new Error('The encoder produced no video');
+            throw codedError(
+              'recording.error.noVideo',
+              'The encoder produced no video',
+            );
           }
           const next = recoveredMeta(record.data, progress.length);
           next.duration = durationOf(duration, next.duration);
           await patch(lease, file, record, progress, next.duration);
           return next;
         });
-        if (!meta) throw new Error('The encoder produced no video');
+        if (!meta) {
+          throw codedError(
+            'recording.error.noVideo',
+            'The encoder produced no video',
+          );
+        }
         await update(lease, record, { meta, verifying: true, writing: null });
         return {};
       }),
@@ -844,7 +943,10 @@ const createRecordingStore = ({ storage, proxy, account, report }) => {
         if (!record || isFinished(record)) return {};
         const session = sessions.get(record.id);
         if (session && session.client !== context?.client) {
-          throw new Error('The edited copy is open in another tab');
+          throw codedError(
+            'recording.error.editBusy',
+            'The edited copy is open in another tab',
+          );
         }
         await erase(lease, record);
         return {};

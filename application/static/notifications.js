@@ -1,6 +1,6 @@
+import { t } from './locale.js';
+
 const NOTICE_MS = 60000;
-const LOCKED_TITLE = 'XXII Chat';
-const LOCKED_BODY = 'Unlock to see new activity';
 const LOCKED_TAG = 'xxii:locked';
 
 let requested = false;
@@ -46,8 +46,12 @@ const notificationClient = (worker) => {
 const showLockedNotification = async (scope) => {
   const registration = scope.registration;
   if (typeof registration.showNotification !== 'function') return;
-  const options = { body: LOCKED_BODY, tag: LOCKED_TAG, data: {} };
-  await registration.showNotification(LOCKED_TITLE, options);
+  const options = {
+    body: t('notice.locked.body'),
+    tag: LOCKED_TAG,
+    data: {},
+  };
+  await registration.showNotification(t('notice.locked.title'), options);
 };
 
 const showRingNotification = async (scope, event, isLocked) => {

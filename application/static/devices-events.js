@@ -1,4 +1,5 @@
 import { labelOf } from './devices-view.js';
+import { plain, t } from './locale.js';
 import { isHashObject } from './metautil.js';
 import { readJson, writeJson } from './view.js';
 
@@ -30,20 +31,28 @@ const diffSnapshots = (before, after, labels = {}) => {
   const isKnown = (id) => Object.hasOwn(before.devices, id);
   const isRecovered = after.admin !== before.admin && !isKnown(after.admin);
   if (isRecovered) {
-    add('recovered', after.admin, 'The account was recovered');
+    add('recovered', after.admin, t('account.event.recovered'));
   }
   for (const id of Object.keys(after.devices)) {
     if (isKnown(id) || id === after.admin) continue;
-    add('added', id, `${nameOf(after, id, labels)} was added`);
+    add(
+      'added',
+      id,
+      plain('account.event.added', { name: nameOf(after, id, labels) }),
+    );
   }
   const known = new Set(before.removed);
   for (const id of after.removed) {
     if (known.has(id)) continue;
-    add('removed', id, `${nameOf(before, id, labels)} was removed`);
+    add(
+      'removed',
+      id,
+      plain('account.event.removed', { name: nameOf(before, id, labels) }),
+    );
   }
   if (after.admin !== before.admin && !isRecovered) {
     const name = nameOf(after, after.admin, labels);
-    add('admin', after.admin, `${name} now manages the account`);
+    add('admin', after.admin, plain('account.event.admin', { name }));
   }
   return events;
 };

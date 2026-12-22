@@ -1,4 +1,6 @@
 import { ringGainOf } from './app-settings.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { createCaption, createSwitch, createRange } from './settings-rows.js';
 import { createSaved } from './settings-rows.js';
 import { testRing } from './ringtone.js';
@@ -6,53 +8,39 @@ import { element as create, button as createButton } from './view.js';
 import { paintRange } from './view.js';
 
 const KEY = 'notify';
-const NEEDS_TEXT = 'Needs the browser permission';
-const BLOCKED_TEXT =
-  'Allow notifications for this site in the site settings of the browser';
-const PERMISSION_NOTE = 'Calls and messages while no tab is in front';
 const FAILED_MS = 3000;
 
 const template = document.createElement('template');
 template.innerHTML = `
-  <h3 class="settings-group">BROWSER PERMISSION</h3>
+  <h3 class="settings-group"
+    data-t="settings.notifications.permission.group"></h3>
   <div class="settings-rows" data-group="permission"></div>
-  <h3 class="settings-group">INCOMING CALLS</h3>
+  <h3 class="settings-group"
+    data-t="settings.notifications.calls.group"></h3>
   <div class="settings-rows" data-group="calls"></div>
-  <h3 class="settings-group">MESSAGES</h3>
+  <h3 class="settings-group"
+    data-t="settings.notifications.messages.group"></h3>
   <div class="settings-rows" data-group="messages"></div>
-  <p class="settings-note">
-    Messages are notified only while no xxii.chat tab is visible
-  </p>
-  <h3 class="settings-group">IN CALLS</h3>
+  <p class="settings-note" data-t="settings.notifications.messages.note"></p>
+  <h3 class="settings-group"
+    data-t="settings.notifications.incall.group"></h3>
   <div class="settings-rows" data-group="incall"></div>
 `;
 
 const STATES = {
-  granted: 'allowed',
-  default: 'not asked',
-  denied: 'blocked',
-  unsupported: 'not supported',
+  granted: 'settings.notifications.permission.granted',
+  default: 'settings.notifications.permission.default',
+  denied: 'settings.notifications.permission.denied',
+  unsupported: 'settings.notifications.permission.unsupported',
 };
 
 const SWITCHES = {
-  ring: ['Ringtone', 'Play a sound for an incoming call', false],
-  notifyCalls: [
-    'Notify when the tab is hidden',
-    'Show a system notification for an incoming call',
-    true,
-  ],
-  notifyDirect: ['Direct messages', 'Every new message in a direct chat', true],
-  notifyReplies: ['Replies to me', 'Replies to your messages and posts', true],
-  notifyText: [
-    'Show message text',
-    'Off shows New message instead of the text',
-    false,
-  ],
-  callToasts: [
-    'Join and leave toasts',
-    'Shown for calls of up to 8 people',
-    false,
-  ],
+  ring: ['ring', false],
+  notifyCalls: ['notifyCalls', true],
+  notifyDirect: ['notifyDirect', true],
+  notifyReplies: ['notifyReplies', true],
+  notifyText: ['notifyText', false],
+  callToasts: ['callToasts', false],
 };
 
 const GROUPS = {
@@ -116,16 +104,20 @@ class NotificationsPage extends globalThis.HTMLElement {
 
   #mount() {
     this.append(template.content.cloneNode(true));
+    fill(this);
     this.status = create('span', 'row-value');
-    this.allow = createButton('allow');
+    this.allow = createButton(t('settings.notifications.allow'));
     this.volume = createRange('ringVolume', KEY);
     this.percent = create('span', 'row-value');
-    this.test = createButton('test');
+    this.test = createButton(t('settings.notifications.test'));
     this.failed = createSaved();
     this.switches = new Map();
     this.notes = new Map();
     const permission = create('div', 'row');
-    const caption = createCaption('Notifications', PERMISSION_NOTE);
+    const caption = createCaption(
+      t('settings.notifications.permission'),
+      t('settings.notifications.permission.note'),
+    );
     this.permissionNote = caption.querySelector('.row-note');
     permission.append(caption);
     const state = create('span', 'row-field');
@@ -140,13 +132,19 @@ class NotificationsPage extends globalThis.HTMLElement {
 
   #createRow(name) {
     if (name === 'volume') {
-      const row = createRow('Ringtone volume', '', this.volume);
+      const row = createRow(
+        t('settings.notifications.volume'),
+        '',
+        this.volume,
+      );
       row.classList.add('row-volume');
       const field = row.querySelector('.row-field');
       field.append(this.percent, this.failed, this.test);
       return row;
     }
-    const [caption, note] = SWITCHES[name];
+    const [key] = SWITCHES[name];
+    const caption = t(`settings.notifications.${key}`);
+    const note = t(`settings.notifications.${key}.note`);
     const control = createSwitch(name, KEY);
     const row = createRow(caption, note, control);
     this.switches.set(name, control);
@@ -174,7 +172,7 @@ class NotificationsPage extends globalThis.HTMLElement {
     const name = dataset?.[KEY];
     if (this.switches.get(name) !== target) return;
     this.#emit(name, checked);
-    if (checked && SWITCHES[name][2]) this.#request();
+    if (checked && SWITCHES[name][1]) this.#request();
   };
 
   #slide = ({ target }) => {
@@ -207,7 +205,7 @@ class NotificationsPage extends globalThis.HTMLElement {
     const peak = ringGainOf(this.#settings.ringVolume);
     testRing(peak).catch(() => {
       if (signal.aborted) return;
-      this.failed.textContent = 'sound is unavailable';
+      this.failed.textContent = t('settings.notifications.sound.unavailable');
       clearTimeout(this.#timer);
       this.#timer = setTimeout(() => {
         this.failed.textContent = '';
@@ -219,14 +217,18 @@ class NotificationsPage extends globalThis.HTMLElement {
     if (!this.#lifetime) return;
     const permission = permissionOf();
     const isMissing = permission !== 'granted';
-    this.status.textContent = STATES[permission];
+    this.status.textContent = t(STATES[permission]);
     this.allow.hidden = permission !== 'default';
     const isBlocked = permission === 'denied';
-    const text = isBlocked ? BLOCKED_TEXT : PERMISSION_NOTE;
+    const text = isBlocked
+      ? t('settings.notifications.permission.blocked')
+      : t('settings.notifications.permission.note');
     this.permissionNote.textContent = text;
     for (const [name, note] of this.notes) {
-      const needsPermission = SWITCHES[name][2] && isMissing;
-      note.textContent = needsPermission ? NEEDS_TEXT : SWITCHES[name][1];
+      const needsPermission = SWITCHES[name][1] && isMissing;
+      note.textContent = needsPermission
+        ? t('settings.notifications.permission.needs')
+        : t(`settings.notifications.${SWITCHES[name][0]}.note`);
     }
   }
 
@@ -238,7 +240,9 @@ class NotificationsPage extends globalThis.HTMLElement {
     }
     this.volume.value = String(settings.ringVolume);
     paintRange(this.volume);
-    this.percent.textContent = `${settings.ringVolume}%`;
+    this.percent.textContent = t('settings.notifications.volume.percent', {
+      count: settings.ringVolume,
+    });
     this.volume.disabled = !settings.ring;
   }
 }

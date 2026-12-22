@@ -1,17 +1,18 @@
 import { OPTIONS } from './app-settings.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { createSegments } from './settings-rows.js';
 import { element as create } from './view.js';
 
-const SAMPLE_TEXT = 'The quick brown fox jumps over the lazy dog';
 const SIZE_LABELS = { s: 'S', m: 'M', l: 'L', xl: 'XL' };
 const KEY = 'appearance';
 const SELECTOR = 'input[data-appearance]';
 
 const template = document.createElement('template');
 template.innerHTML = `
-  <h3 class="settings-group">THEME</h3>
+  <h3 class="settings-group" data-t="settings.appearance.theme.group"></h3>
   <div class="settings-rows" data-group="theme"></div>
-  <h3 class="settings-group">MESSAGES</h3>
+  <h3 class="settings-group" data-t="settings.appearance.messages.group"></h3>
   <div class="settings-rows" data-group="messages"></div>
 `;
 
@@ -20,13 +21,24 @@ const createSample = () => {
   sample.setAttribute('aria-hidden', 'true');
   sample.append(
     create('span', 'sample-author', '@alex'),
-    create('span', 'sample-text', SAMPLE_TEXT),
+    create('span', 'sample-text', t('settings.appearance.sample')),
   );
   return sample;
 };
 
-const createChoice = (caption, note, name, labelOf) =>
-  createSegments(caption, note, name, OPTIONS[name], { key: KEY, labelOf });
+const labelOf = (name) => (value) => {
+  if (name === 'textSize') return SIZE_LABELS[value];
+  return t(`settings.appearance.${name}.${value}`);
+};
+
+const createChoice = (name) =>
+  createSegments(
+    t(`settings.appearance.${name}`),
+    t(`settings.appearance.${name}.note`),
+    name,
+    OPTIONS[name],
+    { key: KEY, labelOf: labelOf(name) },
+  );
 
 class AppearancePage extends globalThis.HTMLElement {
   #inputs = null;
@@ -49,22 +61,12 @@ class AppearancePage extends globalThis.HTMLElement {
 
   #mount() {
     this.append(template.content.cloneNode(true));
-    this.querySelector('[data-group="theme"]').append(
-      createChoice('Theme', 'System follows the theme of your device', 'theme'),
-    );
+    fill(this);
+    this.querySelector('[data-group="theme"]').append(createChoice('theme'));
     this.querySelector('[data-group="messages"]').append(
-      createChoice(
-        'Message text size',
-        'Messages, posts, articles, and the composer',
-        'textSize',
-        (value) => SIZE_LABELS[value],
-      ),
+      createChoice('textSize'),
       createSample(),
-      createChoice(
-        'Density',
-        'Space between messages and list items',
-        'density',
-      ),
+      createChoice('density'),
     );
     this.#inputs = this.querySelectorAll(SELECTOR);
   }

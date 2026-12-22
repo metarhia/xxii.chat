@@ -12,11 +12,12 @@ import {
   relayVideoEncoding,
   MEDIA_SLOTS,
 } from './relay-logic.js';
+import { t } from './locale.js';
 
 const SOUND_MS = 2500;
 const HINT_OWNER = 'peer-relay';
 const VIDEO_SLOTS = ['camera', 'screen'];
-const VIDEO_NOTICE = 'The browser could not limit forwarded video.';
+const videoNotice = () => t('call.relay.video');
 const VIDEO_WORK = new WeakMap();
 
 const liveTrack = (link, slot) => {
@@ -43,7 +44,11 @@ const stopPlayback = (element) => {
 const playMic = async (audio) => {
   let timer = null;
   const expired = new Promise((resolve, reject) => {
-    const fail = () => reject(new Error('Audio playback timed out'));
+    const fail = () => {
+      const error = new Error(t('error.call.playback'));
+      error.code = 'error.call.playback';
+      reject(error);
+    };
     timer = setTimeout(fail, SOUND_MS);
   });
   try {
@@ -146,7 +151,7 @@ class RelaySource {
     try {
       const sender = this.target.sender('relayVideo');
       const parameters = sender.getParameters();
-      if (!parameters.encodings?.length) throw new Error(VIDEO_NOTICE);
+      if (!parameters.encodings?.length) throw new Error(videoNotice());
       parameters.encodings = parameters.encodings.map((item) => ({
         ...item,
         ...encoding,
@@ -159,7 +164,7 @@ class RelaySource {
     } catch {
       if (this.closed || !same()) return;
       this.clear('relayVideo');
-      this.target.policy.notice(VIDEO_NOTICE);
+      this.target.policy.notice(videoNotice());
     }
   }
 

@@ -1,4 +1,5 @@
 import { createButton } from './record-panel.js';
+import { t } from './locale.js';
 
 const CALL = 'xxii-call-card';
 const RECORDING = 'xxii-recording-card';
@@ -23,7 +24,7 @@ const register = (tag, className) => {
       }
       if (action) this.append(createButton(action.action, action.label));
       if (action?.action === 'join-call') {
-        this.append(createButton('join-video', 'Join video'));
+        this.append(createButton('join-video', t('chat.card.joinVideo')));
       }
       if (!watch) return;
       const link = createButton('watch-recording', watch.label);

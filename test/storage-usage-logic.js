@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const usage = import('../application/static/storage-usage.js');
+const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
 const reset = import('../application/static/settings-reset.js');
 
 const MB = 1024 * 1024;
@@ -11,15 +12,15 @@ const MB = 1024 * 1024;
 test('texts show the total and the quota', async () => {
   const { usageText } = await usage;
   assert.equal(
-    usageText({ total: 100 * MB, quota: 1024 * MB }),
+    plain(usageText({ total: 100 * MB, quota: 1024 * MB })),
     'Browser storage · 100.0 MB used · 924.0 MB available of 1.0 GB',
   );
   assert.equal(
-    usageText({ total: 2048, quota: 0 }),
+    plain(usageText({ total: 2048, quota: 0 })),
     'Browser storage · 2 KB used',
   );
   assert.equal(
-    usageText({ total: 11 * 1024 * MB, quota: 64 * 1024 * MB }),
+    plain(usageText({ total: 11 * 1024 * MB, quota: 64 * 1024 * MB })),
     'Browser storage · 11.0 GB used · 53.0 GB available of 64.0 GB',
   );
 });
@@ -136,9 +137,12 @@ test('storage details show unavailable and estimated figures', async () => {
       estimated: false,
     },
   ]);
-  assert.deepEqual(rows.map(usageSize), ['about 10 B', 'Unavailable']);
+  assert.deepEqual(
+    rows.map((row) => plain(usageSize(row))),
+    ['about 10 B', 'Unavailable'],
+  );
   assert.deepEqual(usageTotal(rows), { bytes: 10, estimated: true });
-  assert.equal(usageSize({ bytes: 2048, estimated: false }), '2 KB');
+  assert.equal(plain(usageSize({ bytes: 2048, estimated: false })), '2 KB');
 });
 
 test('storage details require the library usage report', async () => {

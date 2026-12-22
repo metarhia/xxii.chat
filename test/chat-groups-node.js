@@ -105,7 +105,7 @@ test('groups with a node', { timeout: 300000 }, async (t) => {
     );
     const [text, detail] = request.texts;
     assert.equal(text, ACCEPT);
-    assert.match(detail, /^Added by @/);
+    assert.match(detail.replace(/[\u2068\u2069]/g, ''), /^Added by @/);
     assert.deepEqual(
       [request.hidden, request.rows, request.unread],
       [false, 0, 0],
@@ -158,7 +158,8 @@ test('groups with a node', { timeout: 300000 }, async (t) => {
       `app.render();
       const row = app.itemOf(${q(id)});
       return row?.classList.contains('deleted') &&
-        row.querySelector('.note').textContent === 'message deleted by @ann';`,
+        row.querySelector('.note').textContent
+          .replace(/[\\u2068\\u2069]/g, '') === 'message deleted by @ann';`,
     );
     await wait(
       ann,
@@ -289,7 +290,8 @@ test('groups with a node', { timeout: 300000 }, async (t) => {
     const deleted = `app.render();
       const row = ${row};
       return row?.classList.contains('deleted') && !row.querySelector('.more')
-        && row.querySelector('.note').textContent ===
+        && row.querySelector('.note').textContent
+          .replace(/[\\u2068\\u2069]/g, '') ===
           'message deleted by a moderator';`;
     await wait(bob, deleted);
     await shown(bob, 'kept');

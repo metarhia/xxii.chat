@@ -3,6 +3,7 @@ import { membersOf } from './members.js';
 import { RecordingSession } from './recording-session.js';
 import { CallControls } from './call-controls.js';
 import { createCallScreen } from './call-view.js';
+import { t } from './locale.js';
 import { PHONE } from './view.js';
 import './capture-panel.js';
 
@@ -164,10 +165,8 @@ class SoloCapture extends RecordingSession {
     this.paintPanel(panel, true);
     const supported =
       typeof globalThis.navigator?.mediaDevices?.getUserMedia === 'function';
-    const unsupported = !supported
-      ? 'Camera and mic capture are unavailable.'
-      : '';
-    const noScreen = !media.canScreen ? 'Screen capture is unavailable.' : '';
+    const unsupported = !supported ? t('recording.capture.unavailable') : '';
+    const noScreen = !media.canScreen ? t('recording.capture.noScreen') : '';
     panel.note = media.note || unsupported || noScreen || this.notice;
     this.controls?.paint();
   }

@@ -7,6 +7,7 @@ import { codecEdit, canRetry } from './recording-edit-codec.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { segmentsOf } from './recording-edit-logic.js';
 import { prepareWaveform } from './video-edit-silence.js';
+import { codedError } from './coded-error.js';
 
 const publishedEdit = async (id) => {
   try {
@@ -32,7 +33,10 @@ const verifyEdit = async (id, config) => {
       !output.audio &&
       segments.some(({ part }) => part.audio)
     ) {
-      throw new Error('The encoder did not preserve the audio in this edit.');
+      throw codedError(
+        'recording.error.audioLost',
+        'The encoder did not preserve the audio in this edit.',
+      );
     }
     return output;
   } finally {
@@ -74,7 +78,10 @@ const saveWith = async (options) => {
     spaceOf(estimate) === 'full' ||
     options.remux?.size > estimate?.quota - estimate?.usage
   ) {
-    throw new Error('There is too little browser storage for an edited copy.');
+    throw codedError(
+      'recording.error.editSpace',
+      'There is too little browser storage for an edited copy.',
+    );
   }
   signal.throwIfAborted();
   const id = EDIT_PREFIX + crypto.randomUUID();

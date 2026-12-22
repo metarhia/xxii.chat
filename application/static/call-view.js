@@ -1,25 +1,27 @@
 import { createCallGrid } from './call-grid.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 
 const CALL_MARKUP = `
 <header class="call-topbar">
   <button type="button" class="link-btn" data-action="back"
-    aria-label="back">‹</button>
+    data-t-aria="call.back">‹</button>
   <span class="chat-title"></span>
   <span class="call-duration" aria-hidden="true"></span>
   <button type="button" class="link-btn hidden" data-action="copy-link"
-    aria-label="Copy call link">Copy link</button>
+    data-t="call.copyLink" data-t-aria="call.copyLink.aria"></button>
   <button type="button" class="call-recording hidden"
-    data-action="record-panel" title="Recording options"></button>
+    data-action="record-panel" data-t-title="call.recording.options"></button>
   <span class="call-live hidden"></span>
-  <span class="call-backstage" hidden>backstage</span>
+  <span class="call-backstage" hidden data-t="call.backstage"></span>
   <button type="button" class="link-btn call-opt-out hidden"
-    data-action="opt-out" aria-pressed="false">opt out</button>
+    data-action="opt-out" aria-pressed="false" data-t="call.optOut"></button>
 </header>
 <p class="call-note hidden" role="status"></p>
 <div class="call-prompt hidden">
   <span></span>
   <button type="button" class="link-btn" data-action="accept-unmute"
-    >unmute</button>
+    data-t="call.unmute"></button>
 </div>
 `;
 
@@ -186,18 +188,18 @@ const register = () => {
         try {
           await doc.exitFullscreen();
         } catch {
-          notice('The browser could not exit full screen.');
+          notice(t('call.fullscreen.exit'));
         }
         return;
       }
       if (typeof target.requestFullscreen !== 'function') {
-        notice('Full screen is unavailable in this browser.');
+        notice(t('call.fullscreen.unavailable'));
         return;
       }
       try {
         await target.requestFullscreen();
       } catch {
-        notice('The browser could not enter full screen.');
+        notice(t('call.fullscreen.enter'));
       }
     }
 
@@ -207,6 +209,7 @@ const register = () => {
       const template = doc.createElement('template');
       template.innerHTML = CALL_MARKUP;
       const fragment = template.content;
+      fill(fragment);
       const topbar = fragment.querySelector('.call-topbar');
       if (sharing) topbar.append(sharing);
       const grid = createCallGrid();

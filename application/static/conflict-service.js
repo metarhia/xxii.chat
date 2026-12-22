@@ -8,6 +8,7 @@ import {
   planFor,
   preferenceKey,
 } from './conflict-strategies.js';
+import { t } from './locale.js';
 
 const MAX_TRIED = 256;
 const PAGE = 100;
@@ -15,7 +16,7 @@ const PAGE = 100;
 const failure = (error) => ({
   error: {
     code: error?.code ?? error?.name ?? 'EFAILED',
-    message: error?.message ?? 'Resolution failed',
+    message: error?.message ?? t('error.conflict.failed'),
     changed: isChanged(error),
   },
 });
@@ -87,7 +88,7 @@ const createConflictService = (options) => {
     }
     const offered = offeredStrategies(conflict, contextOf(conflict.entity));
     if (!isOffered(offered, { strategy, resolver })) {
-      const text = 'This strategy is not offered for the conflict';
+      const text = t('error.conflict.strategy');
       return failure(Object.assign(new Error(text), { code: 'EINVALID' }));
     }
     const extra = {};

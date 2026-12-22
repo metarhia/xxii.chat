@@ -13,6 +13,8 @@ import {
 import { exportNameOf, downloadUrlOf, exportFile } from './recording-export.js';
 import { pickExportFile } from './recording-export.js';
 import { mediaNameOf } from './recording-export.js';
+import { codedError, textError, shownError } from './coded-error.js';
+import { t } from './locale.js';
 import { button, trimmedOf } from './view.js';
 import { createIcon } from './icons.js';
 import { Menu } from './overlays.js';
@@ -44,12 +46,11 @@ const CARD_ACTIONS = {
   delete: (list, card) => list.deleteEntry(card.entry),
 };
 const BADGES = {
-  recording: 'recording',
-  paused: 'paused',
-  interrupted: 'interrupted',
+  recording: 'recording.badge.recording',
+  paused: 'recording.badge.paused',
+  interrupted: 'recording.badge.interrupted',
 };
-const UNEXPECTED_END = 'Recording ended unexpectedly';
-const STORAGE_UNAVAILABLE = 'Browser storage estimate unavailable';
+
 const REPAIR_CHANNEL = 'xxii-recording-repair';
 const PUBLICATIONS = 'xxii:published-recordings:';
 
@@ -90,12 +91,15 @@ const labelsOf = (meta, now = Date.now()) => {
   const { duration, size, started } = meta;
   const state = trimmedOf(meta.state);
   const hasDate = isDated(started);
-  const chat = trimmedOf(meta.chatName) || trimmedOf(meta.chat) || 'No chat';
+  const chat =
+    trimmedOf(meta.chatName) || trimmedOf(meta.chat) || t('recording.noChat');
   const saved = trimmedOf(meta.title);
   const isDefault = hasDate && saved === titleOf(chat, started);
   const isRenamed = saved !== '' && !isDefault;
-  const date = hasDate ? dateText(started, now) : 'Unknown date';
-  const sizeLabel = Number.isFinite(size) ? sizeText(size) : 'Unknown size';
+  const date = hasDate ? dateText(started, now) : t('recording.unknownDate');
+  const sizeLabel = Number.isFinite(size)
+    ? sizeText(size)
+    : t('recording.unknownSize');
   const parts = isRenamed ? [chat, date, sizeLabel] : [date, sizeLabel];
   return {
     title: isRenamed ? saved : chat,
@@ -105,17 +109,17 @@ const labelsOf = (meta, now = Date.now()) => {
     date,
     duration: Number.isFinite(duration)
       ? timeText(duration)
-      : 'Unknown duration',
+      : t('recording.unknownDuration'),
     size: sizeLabel,
     meta: parts.join(' · '),
-    badge: Object.hasOwn(BADGES, state) ? BADGES[state] : '',
+    badge: Object.hasOwn(BADGES, state) ? t(BADGES[state]) : '',
   };
 };
 
 const storageText = (capacity) =>
   capacity && Number.isFinite(capacity.usage)
     ? usageText({ total: capacity.usage, quota: capacity.quota ?? 0 })
-    : STORAGE_UNAVAILABLE;
+    : t('recording.storage.unavailable');
 
 const removable = async () =>
   (await listRecordings()).filter(isFinishedRecording);
@@ -143,7 +147,12 @@ const withRecording = (id, options, run) => {
 
 const filesApi = () => {
   const api = recordingConnection()?.api.protectedfiles;
-  if (!api) throw new Error('File storage is unavailable');
+  if (!api) {
+    throw codedError(
+      'recording.error.fileStorage',
+      'File storage is unavailable',
+    );
+  }
   return api;
 };
 
@@ -164,9 +173,7 @@ const linkCountOf = async (entries) => {
 };
 
 const linkLineOf = (count) =>
-  count === 1
-    ? 'Its shared link will stop opening the video.'
-    : `${count} shared links will stop opening the video.`;
+  count === 1 ? t('recording.link.one') : t('recording.link.many', { count });
 
 const withdrawLinks = async (entries) => {
   const files = filesApi();
@@ -189,7 +196,7 @@ const removeRecordings = async (entries) => {
 const remoteOf = (item) => ({
   id: `remote-${item.key}`,
   title: item.name,
-  chatName: 'Synced',
+  chatName: t('recording.synced'),
   state: 'done',
   started: item.at,
   stopped: item.at,
@@ -210,12 +217,12 @@ const modelOf = (card) => {
     title: labels.title,
     size: entry.size,
     meta: labels.meta,
-    source: entry.remote ? 'From another device' : '',
+    source: entry.remote ? t('recording.remote') : '',
     duration: labels.duration,
     showDuration: Number.isFinite(entry.duration),
     badge: labels.badge,
-    badgeTitle: isInterrupted ? UNEXPECTED_END : '',
-    playLabel: `Play ${labels.name}`,
+    badgeTitle: isInterrupted ? t('recording.unexpectedEnd') : '',
+    playLabel: t('recording.item.play', { name: labels.name }),
     posterUrl: entry.posterUrl,
     canPlay: Boolean(card.canPlay),
     canEdit: Boolean(card.canEdit),
@@ -228,7 +235,7 @@ const modelOf = (card) => {
 const createCardMenu = (overlay) => {
   const element = document.createElement('div');
   element.className = 'menu recording-menu hidden';
-  element.setAttribute('aria-label', 'Recording actions');
+  element.setAttribute('aria-label', t('recording.menu.actions'));
   document.body.append(element);
   return new Menu(element, overlay);
 };
@@ -237,7 +244,9 @@ const importClip = async (file, signal, onProgress) => {
   const imported = await importVideo(file, signal, { onProgress });
   try {
     const entry = await recordingApi().meta({ recording: imported.id });
-    if (!entry) throw new Error('Could not open the imported video.');
+    if (!entry) {
+      throw textError('recording.error.importOpen');
+    }
     return { entry, finish: imported.finish };
   } catch (error) {
     imported.finish();
@@ -247,14 +256,22 @@ const importClip = async (file, signal, onProgress) => {
 
 const withEditSource = async (entry, run) => {
   if (!navigator.locks?.request) {
-    throw new Error('Recording locks are unavailable.');
+    throw textError('recording.error.locksUnavailable');
   }
   return withRecording(entry.id, { mode: 'shared' }, async (lock) => {
-    if (!lock) throw new Error('The recording is still open.');
+    if (!lock) {
+      throw codedError(
+        'recording.error.stillOpen',
+        'The recording is still open.',
+      );
+    }
     if (
       !isFinishedRecording(await recordingApi().meta({ recording: entry.id }))
     ) {
-      throw new Error('The recording is still open.');
+      throw codedError(
+        'recording.error.stillOpen',
+        'The recording is still open.',
+      );
     }
     return run();
   });
@@ -263,7 +280,7 @@ const withEditSource = async (entry, run) => {
 const openSourceFile = async (entry) => {
   const current = await recordingApi().meta({ recording: entry.id });
   if (!isFinishedRecording(current)) {
-    throw new Error('The recording is not available');
+    throw textError('recording.error.notAvailable');
   }
   return recordingFile(current);
 };
@@ -315,7 +332,7 @@ class Recordings {
     this.linked = null;
     this.view = root.querySelector('xxii-recordings-library');
     this.list = this.view.list;
-    this.more = button('Show more', () => this.showMore());
+    this.more = button(t('recording.showMore'), () => this.showMore());
     this.more.hidden = true;
     this.list.after(this.more);
     this.storage = this.view.storage;
@@ -370,9 +387,7 @@ class Recordings {
       if (this.selected && this.player.error) {
         const isRemote = this.selected.startsWith('remote-');
         this.setStatus(
-          isRemote
-            ? 'This recording is not available from your devices yet.'
-            : 'Could not play this recording.',
+          isRemote ? t('recording.play.remote') : t('recording.play.failed'),
         );
       }
     });
@@ -381,7 +396,7 @@ class Recordings {
   showMore() {
     this.more.disabled = true;
     this.moreRemote()
-      .catch(() => this.setStatus('Could not load more recordings.'))
+      .catch(() => this.setStatus(t('recording.more.failed')))
       .finally(() => {
         this.more.disabled = false;
       });
@@ -400,10 +415,10 @@ class Recordings {
       const { repaired, failed } = await writer.repair();
       if (repaired > 0) this.repairChannel?.postMessage('repaired');
       if (failed > 0) {
-        notice = 'Some interrupted recordings could not be repaired.';
+        notice = t('recording.repair.partial');
       }
     } catch (error) {
-      notice = `Recording repair could not run. ${error.message}.`;
+      notice = t('recording.repair.failed', { reason: shownError(error) });
     } finally {
       writer?.stop();
       this.repairStatus.textContent = notice;
@@ -415,7 +430,7 @@ class Recordings {
     const revision = ++this.revision;
     const storage = navigator.storage;
     if (!storage?.getDirectory) {
-      this.setStatus('Browser storage for recordings is unavailable.');
+      this.setStatus(t('recording.storage.missing'));
       return;
     }
     const capacity = estimate(storage);
@@ -430,13 +445,13 @@ class Recordings {
       if (this.selected && !shown.some(isSelected)) this.stopPlayback();
       this.view.replaceItems(shown.map((entry) => this.createRow(entry)));
       this.more.hidden = !this.hasMoreRemote();
-      this.setStatus(shown.length > 0 ? '' : 'No recordings yet.');
+      this.setStatus(shown.length > 0 ? '' : t('recording.empty'));
       this.onList?.(entries.filter(isFinishedRecording).map(({ id }) => id));
       this.showLinked();
       this.refreshStorage(capacity, revision);
     } catch {
       if (revision === this.revision) {
-        this.setStatus('Could not read the recordings in browser storage.');
+        this.setStatus(t('recording.read.failed'));
         this.refreshStorage(capacity, revision);
       }
     }
@@ -522,7 +537,7 @@ class Recordings {
 
   async play(entry) {
     if (!navigator.serviceWorker?.controller) {
-      this.setStatus('Recording playback is unavailable. Reload to try again.');
+      this.setStatus(t('recording.play.unavailable'));
       return;
     }
     this.setStatus('');
@@ -623,7 +638,7 @@ class Recordings {
       publish: this.publish
         ? (id) =>
             this.publishEdited(id).catch((error) =>
-              this.setStatus(error.message),
+              this.setStatus(shownError(error)),
             )
         : null,
       name: trimmedOf(entry.title) || labels.name,
@@ -678,9 +693,11 @@ class Recordings {
         } catch (error) {
           const message =
             error.name === 'QuotaExceededError'
-              ? 'Browser storage is full. Free some space and try again.'
-              : error.message;
-          errors.push(`${file.name}. ${message}`);
+              ? t('recording.import.full')
+              : shownError(error);
+          errors.push(
+            t('recording.import.item', { name: file.name, reason: message }),
+          );
         }
       }
       const shell = this.root.closest('xxii-app');
@@ -727,7 +744,7 @@ class Recordings {
         withdraw: (hash) => files.unshare({ hash }),
       });
     } catch (error) {
-      this.setStatus(error.message);
+      this.setStatus(shownError(error));
     }
   }
 
@@ -755,7 +772,12 @@ class Recordings {
         const source = await this.editSource({ entry }, signal, true);
         const mime = typeOf(entry.mime) || TYPES[entry.extension];
         const poster = await posterText(key, signal);
-        if (!active()) throw new Error('The publishing account changed.');
+        if (!active()) {
+          throw codedError(
+            'recording.publish.account',
+            'The publishing account changed.',
+          );
+        }
         writeJson(storage, PUBLICATIONS + key, { name, details });
         await this.publish.send(target, {
           ...source,
@@ -764,7 +786,7 @@ class Recordings {
           details: { ...details, name, mime, poster },
         });
       } catch (error) {
-        this.setStatus(error.message);
+        this.setStatus(shownError(error));
       } finally {
         this.publishing.delete(key);
       }
@@ -782,13 +804,13 @@ class Recordings {
     const control = new AbortController();
     const { signal } = control;
     dialog.className = 'confirm recording-properties';
-    dialog.setAttribute('aria-label', 'Media properties');
-    heading.textContent = 'Media properties';
-    status.textContent = 'Reading media…';
+    dialog.setAttribute('aria-label', t('recording.properties.title'));
+    heading.textContent = t('recording.properties.title');
+    status.textContent = t('recording.properties.reading');
     status.setAttribute('role', 'status');
     close.className = 'icon-btn';
     close.type = 'button';
-    close.title = 'Close media properties';
+    close.title = t('recording.properties.close');
     close.setAttribute('aria-label', close.title);
     close.append(createIcon('close'));
     close.onclick = () => dialog.close();
@@ -831,16 +853,37 @@ class Recordings {
       const { size } = entry;
       const bitrate = Math.round((size * 8) / media.duration);
       const rows = [
-        ['File', labelsOf(entry).name],
-        ['Format', typeOf(entry.mime) || TYPES[entry.extension]],
-        ['Duration', timeText(media.duration)],
+        [t('recording.properties.file'), labelsOf(entry).name],
         [
-          'Dimensions',
-          media.width ? `${media.width} × ${media.height}` : 'Audio only',
+          t('recording.properties.format'),
+          typeOf(entry.mime) || TYPES[entry.extension],
         ],
-        ['Size', Number.isFinite(size) ? sizeText(size) : 'Unknown'],
-        ['Average bitrate', bitrate ? `${bitrate} kbps` : 'Unknown'],
-        ['Sound', media.audio ? 'Audio track' : 'Silent'],
+        [t('recording.properties.duration'), timeText(media.duration)],
+        [
+          t('recording.properties.dimensions'),
+          media.width
+            ? t('recording.properties.frame', {
+                width: media.width,
+                height: media.height,
+              })
+            : t('recording.properties.audioOnly'),
+        ],
+        [
+          t('recording.properties.size'),
+          Number.isFinite(size) ? sizeText(size) : t('recording.unknown'),
+        ],
+        [
+          t('recording.properties.bitrate'),
+          bitrate
+            ? t('recording.properties.kbps', { rate: bitrate })
+            : t('recording.unknown'),
+        ],
+        [
+          t('recording.properties.sound'),
+          media.audio
+            ? t('recording.properties.audioTrack')
+            : t('recording.properties.silent'),
+        ],
       ];
       status.hidden = true;
       body.replaceChildren(
@@ -855,7 +898,7 @@ class Recordings {
         }),
       );
     } catch (error) {
-      if (!signal.aborted) status.textContent = error.message;
+      if (!signal.aborted) status.textContent = shownError(error);
     }
   }
 
@@ -894,39 +937,57 @@ class Recordings {
       anchor,
       point: anchor ? null : place.point,
       trigger: anchor ?? card.more,
-      label: 'Recording actions',
+      label: t('recording.menu.actions'),
       select: (item) => this.choose(card, item),
     });
   }
 
   menuItems(card) {
     const { exports, entry } = card;
-    const share = { action: 'share', label: 'Share video' };
+    const share = { action: 'share', label: t('recording.menu.share') };
     if (entry.remote) {
-      const play = { action: 'play', label: 'Play' };
+      const play = { action: 'play', label: t('recording.menu.play') };
       return entry.mime.startsWith('video/') ? [play, share] : [play];
     }
     const isSaving = card.row.dataset.saving !== undefined;
-    const items = [{ action: 'play', label: 'Play', disabled: !card.canPlay }];
+    const items = [
+      {
+        action: 'play',
+        label: t('recording.menu.play'),
+        disabled: !card.canPlay,
+      },
+    ];
     if (card.canEdit) {
-      items.push({ action: 'edit', label: 'Edit' });
+      items.push({ action: 'edit', label: t('recording.menu.edit') });
       items.push(share);
       if (this.publish) {
-        items.push({ action: 'publish', label: 'Publish to chat or feed…' });
+        items.push({
+          action: 'publish',
+          label: t('recording.menu.publish'),
+        });
       }
     }
     if (card.canPlay) {
-      items.push({ action: 'properties', label: 'Properties' });
+      items.push({
+        action: 'properties',
+        label: t('recording.menu.properties'),
+      });
       if (card.canAttach) {
-        items.push({ action: 'attach', label: 'Attach to chat' });
+        items.push({ action: 'attach', label: t('recording.menu.attach') });
       }
     }
-    if (exports.download) items.push({ action: 'download', label: 'Download' });
-    if (exports.saveAs) {
-      items.push({ action: 'save-as', label: 'Save as…', disabled: isSaving });
+    if (exports.download) {
+      items.push({ action: 'download', label: t('recording.menu.download') });
     }
-    const rename = { action: 'rename', label: 'Rename' };
-    const remove = { action: 'delete', label: 'Delete' };
+    if (exports.saveAs) {
+      items.push({
+        action: 'save-as',
+        label: t('recording.menu.saveAs'),
+        disabled: isSaving,
+      });
+    }
+    const rename = { action: 'rename', label: t('recording.menu.rename') };
+    const remove = { action: 'delete', label: t('recording.menu.delete') };
     items.push({ ...rename, disabled: !card.canRename });
     items.push({ ...remove, disabled: !card.canDelete });
     return items;
@@ -966,8 +1027,8 @@ class Recordings {
     const progress = row.querySelector('.recording-export-progress');
     const control = new AbortController();
     const task = beginActivity({
-      title: labels?.name || 'Recording',
-      detail: 'Saving',
+      title: labels?.name || t('recording.save.title'),
+      detail: t('recording.save.detail'),
       progress: 0,
       cancel: () => control.abort(),
     });
@@ -983,7 +1044,7 @@ class Recordings {
     } catch (error) {
       progress.hidden = true;
       if (error?.name !== 'AbortError') {
-        this.setStatus('Could not save this recording.');
+        this.setStatus(t('recording.save.failed'));
       }
     } finally {
       task.finish();
@@ -998,7 +1059,7 @@ class Recordings {
   async renameTo(card, title) {
     const { row, entry } = card;
     if (!title) {
-      this.setStatus('Enter a title for the recording.');
+      this.setStatus(t('recording.rename.empty'));
       this.view.focusRename(row);
       return;
     }
@@ -1022,10 +1083,10 @@ class Recordings {
     this.setStatus('');
     try {
       const changed = await update();
-      if (!changed) this.setStatus('The recording is in use or unavailable.');
+      if (!changed) this.setStatus(t('recording.inUse'));
       return changed;
     } catch {
-      this.setStatus(`Could not ${action} this recording.`);
+      this.setStatus(t('recording.change.rename'));
       return false;
     } finally {
       this.isChanging = false;
@@ -1051,13 +1112,14 @@ class Recordings {
     if (this.isChanging) return;
     const many = entries.length > 1;
     const subject = many
-      ? `${entries.length} selected recordings`
-      : `“${labelsOf(entries[0]).name}”`;
+      ? { count: entries.length }
+      : { name: labelsOf(entries[0]).name };
+    const form = many ? 'many' : 'one';
     this.isChanging = true;
     try {
       const links = await linkCountOf(entries).catch(() => 0);
       const allowed = await askConfirm({
-        title: `Delete ${subject} from browser storage?`,
+        title: t(`recording.delete.title.${form}`, subject),
         lines: links > 0 ? [linkLineOf(links)] : [],
         action: 'delete',
       });
@@ -1069,13 +1131,16 @@ class Recordings {
       if (removed) await this.refresh();
       if (failed && this.root.isOpen) {
         const message = many
-          ? `Could not delete ${failed} of ${entries.length} recordings.`
-          : 'The recording is in use or unavailable.';
+          ? t('recording.delete.failedMany', {
+              failed,
+              count: entries.length,
+            })
+          : t('recording.inUse');
         this.setStatus(message);
       }
     } catch {
       if (this.root.isOpen) {
-        this.setStatus(`Could not delete ${subject}.`);
+        this.setStatus(t(`recording.delete.failed.${form}`, subject));
       }
     } finally {
       this.isChanging = false;

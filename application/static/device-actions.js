@@ -1,8 +1,8 @@
 import { isIceUrl, readIce, writeIce, buildIce } from './ice.js';
+import { t } from './locale.js';
 import { captureLocalPreferences, preferencesFor } from './preferences.js';
 import { resetSettings, resetPersonal } from './settings-reset.js';
 import { clearSiteData, announceCleared } from './site-data.js';
-import { plural } from './view.js';
 
 class DeviceActions {
   isChecking = false;
@@ -20,7 +20,7 @@ class DeviceActions {
     app.settings?.refresh();
     if (!next || next === this.#notified) return;
     this.#notified = next;
-    app.showNotification(`Version ${next} is ready · restart`);
+    app.showNotification(t('settings.device.version.ready', { version: next }));
   }
 
   versionClick() {
@@ -35,7 +35,7 @@ class DeviceActions {
     try {
       const installed = await app.restart();
       if (installed === false) {
-        app.showNotification('The update could not be installed', 'warning');
+        app.showNotification(t('settings.device.update.failed'), 'warning');
       }
     } finally {
       if (!app.isRestarting) this.#setChecking(false);
@@ -53,8 +53,8 @@ class DeviceActions {
     try {
       const next = await this.app.checkUpdate(true);
       const text = next
-        ? `Version ${next} is ready`
-        : 'This is the latest version';
+        ? t('settings.device.version.available', { version: next })
+        : t('settings.device.version.latest');
       this.app.showNotification(text);
     } finally {
       this.#setChecking(false);
@@ -65,26 +65,29 @@ class DeviceActions {
     const { app } = this;
     if (!visible) {
       app.prompt = null;
-      app.showNotification('App installed successfully!');
+      app.showNotification(t('settings.device.installed'));
     }
     app.settings.refresh();
   }
 
   async clearDevice() {
     const { app } = this;
-    app.logger.log('Clearing all data on this device...');
+    app.logger.log(t('settings.device.log.clearing'));
     const failed = await clearSiteData();
     if (failed.length === 0) {
-      app.logger.log('All data on this device cleared');
+      app.logger.log(t('settings.device.log.cleared'));
       announceCleared();
       app.isRestarting = true;
       return void location.replace('/');
     }
     for (const { part, error } of failed) {
-      app.logger.log(`Could not clear ${part}:`, error.message);
+      app.logger.log(
+        t('settings.device.log.clearPart', { part }),
+        error.message,
+      );
     }
     const parts = failed.map(({ part }) => part).join(', ');
-    const text = `Could not clear ${parts}. Close other tabs and try again`;
+    const text = t('settings.device.clear.failed', { parts });
     app.showNotification(text, 'error');
   }
 
@@ -92,13 +95,27 @@ class DeviceActions {
     const { app } = this;
     try {
       const { removed, failed } = await app.recordings.removeAll();
-      app.logger.log(`Recordings deleted: ${removed}, failed: ${failed}`);
-      const text = `Deleted ${plural(removed, 'recording', 'recordings')}`;
-      if (failed === 0) app.showNotification(text);
-      else app.showNotification(`${text}, ${failed} failed`, 'warning');
+      app.logger.log(t('settings.device.log.recordings', { removed, failed }));
+      const text = t('settings.device.recordings.deleted', {
+        count: removed,
+      });
+      if (failed === 0) {
+        app.showNotification(text);
+      } else {
+        app.showNotification(
+          t('settings.device.recordings.failed', {
+            count: removed,
+            failed,
+          }),
+          'warning',
+        );
+      }
     } catch (error) {
-      app.logger.log('Recordings delete failed:', error.message);
-      app.showNotification('Could not delete recordings', 'error');
+      app.logger.log(t('settings.device.log.recordingsFailed'), error.message);
+      app.showNotification(
+        t('settings.device.recordings.deleteFailed'),
+        'error',
+      );
     }
     app.refreshRecordings();
   }
@@ -107,11 +124,11 @@ class DeviceActions {
     const { app } = this;
     try {
       await app.identity.reset();
-      app.logger.log('Device identity reset');
-      app.showNotification('Device identity reset');
+      app.logger.log(t('settings.device.log.identity'));
+      app.showNotification(t('settings.device.identity.reset'));
     } catch (error) {
-      app.logger.log('Identity reset failed:', error.message);
-      app.showNotification('Could not reset device identity', 'error');
+      app.logger.log(t('settings.device.log.identityFailed'), error.message);
+      app.showNotification(t('settings.device.identity.failed'), 'error');
     }
   }
 
@@ -124,14 +141,17 @@ class DeviceActions {
         return resetPersonal(app.personal, scope);
       });
     } catch {
-      return void app.showNotification('Could not reset settings', 'error');
+      return void app.showNotification(
+        t('settings.device.settings.failed'),
+        'error',
+      );
     }
     this.forgetIce();
     this.renderIce();
     app.callStage?.volume?.forget();
     window.dispatchEvent(new window.StorageEvent('storage', { key: null }));
-    app.logger.log('Settings reset');
-    app.showNotification('Settings reset');
+    app.logger.log(t('settings.device.log.settings'));
+    app.showNotification(t('settings.device.settings.reset'));
   }
 
   #iceSettings() {
@@ -150,7 +170,7 @@ class DeviceActions {
     const saved = writeIce(preferencesFor(this.app.userId), settings);
     this.forgetIce();
     if (!saved) {
-      this.app.showNotification('Could not save network settings', 'error');
+      this.app.showNotification(t('settings.device.ice.failed'), 'error');
     }
     this.renderIce();
     return saved;
@@ -162,7 +182,7 @@ class DeviceActions {
 
   addIceServer(server) {
     if (!isIceUrl(server.url)) {
-      this.app.showNotification('Use a stun: or turn: URL', 'warning');
+      this.app.showNotification(t('settings.device.ice.url'), 'warning');
       return false;
     }
     const settings = this.#iceSettings();

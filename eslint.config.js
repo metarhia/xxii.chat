@@ -58,4 +58,10 @@ module.exports = [
       },
     },
   },
+  {
+    files: ['application/static/locale-*.js'],
+    rules: {
+      'max-len': 'off',
+    },
+  },
 ];

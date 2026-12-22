@@ -1,7 +1,9 @@
 import { generateUUID } from './metautil.js';
 import { MAX_ENABLED, DEFAULT_BITRATE } from './whip.js';
 import { WhipStream, problemOf, destinationOf } from './whip.js';
-import { STORAGE_KEY, DESTINATIONS_EVENT, LIMIT_TEXT } from './whip.js';
+import { STORAGE_KEY, DESTINATIONS_EVENT } from './whip.js';
+import { shownError } from './coded-error.js';
+import { t } from './locale.js';
 import {
   readDestinations,
   sameDestinations,
@@ -9,13 +11,9 @@ import {
 } from './whip.js';
 
 const OWNER = 'stream';
-const NO_DESTINATION = 'Enable a destination to go live';
-const NO_BROWSER = 'This browser cannot stream';
-
 const isSupported = () => typeof globalThis.RTCPeerConnection === 'function';
 
-const untoldText = (error) =>
-  `Could not tell the call about the stream: ${error.message}`;
+const untoldText = (error) => t('stream.untold', { reason: shownError(error) });
 
 const toggled = (item, id, control) =>
   item.id === id ? { ...item, enabled: control.checked } : item;
@@ -73,7 +71,7 @@ class Streaming {
     const stage = this.#stage;
     const { session, recording } = stage;
     if (session?.phase !== 'joined' || !recording) {
-      return void this.#warn('Join the call to go live');
+      return void this.#warn(t('stream.join'));
     }
     this.#notice = '';
     this.#streams.clear();
@@ -81,7 +79,9 @@ class Streaming {
     try {
       program = recording.hold(OWNER);
     } catch (error) {
-      return void this.#warn(`Could not start the program: ${error.message}`);
+      return void this.#warn(
+        t('stream.programFailed', { reason: shownError(error) }),
+      );
     }
     this.#isHolding = true;
     this.#isFlagged = true;
@@ -156,9 +156,9 @@ class Streaming {
     const count = others.filter((item) => item.enabled).length;
     this.#notice = '';
     if (!found || this.isActive) {
-      this.#notice = 'Stop the stream to change destinations';
+      this.#notice = t('stream.stopToChange');
     } else if (control.checked && count >= MAX_ENABLED) {
-      this.#notice = LIMIT_TEXT;
+      this.#notice = t('stream.limit', { count: MAX_ENABLED });
     } else {
       this.#save(this.destinations.map((item) => toggled(item, id, control)));
     }
@@ -170,7 +170,7 @@ class Streaming {
     if (streamAction === 'save-destination') return void this.#saveDraft();
     this.#notice = '';
     if (this.isActive && streamAction !== 'cancel-destination') {
-      this.#notice = 'Stop the stream to change destinations';
+      this.#notice = t('stream.stopToChange');
     } else if (streamAction === 'add-destination') {
       const bitrate = DEFAULT_BITRATE;
       const empty = { name: '', url: '', token: '', bitrate };
@@ -199,7 +199,7 @@ class Streaming {
       note: this.#noteText(),
     });
     panel.setLive({
-      label: isActive ? 'Stop live' : 'Go live',
+      label: isActive ? t('studio.stopLive') : t('studio.goLive'),
       pressed: isActive,
       disabled: !isActive && !this.canGoLive,
     });
@@ -207,8 +207,8 @@ class Streaming {
 
   #noteText() {
     if (this.#notice) return this.#notice;
-    if (!isSupported()) return NO_BROWSER;
-    if (!this.canGoLive && !this.isActive) return NO_DESTINATION;
+    if (!isSupported()) return t('stream.noBrowser');
+    if (!this.canGoLive && !this.isActive) return t('stream.noDestination');
     return '';
   }
 
@@ -216,7 +216,7 @@ class Streaming {
     const previous = this.destinations;
     this.destinations = destinations;
     const isSaved = saveDestinations(previous, destinations);
-    if (!isSaved) this.#notice = 'Could not save destinations in this browser';
+    if (!isSaved) this.#notice = t('stream.saveFailed');
   }
 
   #saveDraft() {

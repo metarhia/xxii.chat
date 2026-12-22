@@ -215,7 +215,8 @@ test(
       browser,
       left,
       `${tileFor(endpoint)}
-    const text = tile.querySelector('.tile-stats').textContent;
+    const stats = tile.querySelector('.tile-stats').textContent;
+    const text = stats.replace(/[\\u2068\\u2069]/g, '');
     return /RTT \\d+ ms/.test(text) && /video[/]/.test(text) &&
       /\\d+×\\d+/.test(text) && /\\d+ fps/.test(text) &&
       /\\d+ kbps/.test(text) &&

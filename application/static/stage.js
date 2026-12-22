@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import { userName } from './names.js';
 import { ParticipantVolume } from './call-volume.js';
 import { TileMenu } from './call-tile-menu.js';
@@ -35,7 +36,7 @@ import { orderOf, createLimiter } from './call-hands.js';
 import { takeReaction, createAutoLower, stepAutoLower } from './call-hands.js';
 import { shortcutOf, isTalkKey, createTalk, stepTalk } from './call-keys.js';
 import { CallControls, createSharing } from './call-controls.js';
-import { pipSupported, PIP_MISSING } from './call-controls.js';
+import { pipSupported, pipMissing } from './call-controls.js';
 import { timeText } from './recording-files.js';
 import { DEFAULTS, createToast, addToast } from './call-settings.js';
 import { showsToast, toastText } from './call-settings.js';
@@ -46,18 +47,11 @@ import { shapeBeat } from './ringtone.js';
 import { titleOf } from './call-settings.js';
 import { MEDIA_SLOTS } from './relay-logic.js';
 
-const LEAVE_RECORDING =
-  'You are recording this call. Stop the recording and leave?';
-const LEAVE_LIVE = 'You are live. Stop the stream and leave?';
-const LEAVE_BOTH = 'You are recording and live. Stop both and leave?';
-
 const leaveText = (isRecording, isLive) => {
-  if (isRecording && isLive) return LEAVE_BOTH;
-  return isLive ? LEAVE_LIVE : LEAVE_RECORDING;
+  if (isRecording && isLive) return t('call.leave.both');
+  return isLive ? t('call.leave.live') : t('call.leave.recording');
 };
 
-const LOCKED = 'Call is locked';
-const FULL = 'Call is full';
 const ADMISSION = {
   open: { token: 'join', other: 'join' },
   link: { token: 'join', other: 'lobby' },
@@ -66,7 +60,6 @@ const ADMISSION = {
 const RING_MS = 1600;
 const RING_PATTERN = [280, 120, 280, 920];
 const PIP_SIZE = { width: 360, height: 300 };
-const STOP_RECORDING = 'Stop the recording?';
 const STAGE_ONLY = ['fullscreen', 'layout', 'shortcuts'];
 
 const ACTIONS = {
@@ -146,9 +139,9 @@ const HOST_ACTIONS = {
 };
 
 const REMOTE_REQUEST = {
-  mute: (nick) => `${nick} muted you`,
-  stopCamera: (nick) => `${nick} stopped your camera`,
-  stopScreen: (nick) => `${nick} stopped your screen`,
+  mute: (nick) => t('call.request.mute', { name: nick }),
+  stopCamera: (nick) => t('call.request.camera', { name: nick }),
+  stopScreen: (nick) => t('call.request.screen', { name: nick }),
 };
 
 const BLOCKED = ['locked', 'full'];
@@ -157,11 +150,13 @@ const admissionOf = (preview, token) => {
   if (!preview) return { action: 'join', reason: '' };
   const direct = preview.kind === 'direct';
   if (direct || preview.admin === true) return { action: 'join', reason: '' };
-  if (preview.locked === true) return { action: 'locked', reason: LOCKED };
+  if (preview.locked === true) {
+    return { action: 'locked', reason: t('call.locked') };
+  }
   const rule = ADMISSION[preview.policy] ?? ADMISSION.link;
   const action = token ? rule.token : rule.other;
   const blocked = action === 'join' && preview.full === true;
-  if (blocked) return { action: 'full', reason: FULL };
+  if (blocked) return { action: 'full', reason: t('call.full') };
   return { action, reason: '' };
 };
 
@@ -326,7 +321,7 @@ class RingAlert {
   async play(generation) {
     const Context = audioContext();
     if (!Context) {
-      this.setNotice('sound is unavailable');
+      this.setNotice(t('call.incoming.sound.unavailable'));
       return;
     }
     let context;
@@ -334,7 +329,7 @@ class RingAlert {
       context = new Context();
     } catch {
       if (this.generation === generation) {
-        this.setNotice('sound is unavailable');
+        this.setNotice(t('call.incoming.sound.unavailable'));
       }
       return;
     }
@@ -346,7 +341,9 @@ class RingAlert {
       try {
         await context.resume();
       } catch {
-        if (this.generation === generation) this.setNotice('sound is blocked');
+        if (this.generation === generation) {
+          this.setNotice(t('call.incoming.sound.blocked'));
+        }
         closeContext(context);
         return;
       }
@@ -357,7 +354,7 @@ class RingAlert {
     }
     this.context = context;
     if (context.state !== 'running') {
-      this.setNotice('sound is blocked');
+      this.setNotice(t('call.incoming.sound.blocked'));
       return;
     }
     const oscillator = context.createOscillator();
@@ -437,7 +434,8 @@ class RingAlert {
       const clientId = await notificationClient(registration.active);
       if (this.call !== call || !document.hidden) return;
       const data = { clientId };
-      const title = `${userName(nick) || 'Someone'} is calling`;
+      const name = userName(nick) || t('call.someone');
+      const title = t('call.incoming.calling', { name });
       const loud = { tag, data, renotify: true };
       const didLoud = await notify(registration, title, loud);
       if (didLoud || this.call !== call) return;
@@ -544,7 +542,7 @@ class CallStage {
         this.paintStats(endpoint);
       },
       denied: () => {
-        this.hooks.notice?.('The admin did not let you in');
+        this.hooks.notice?.(t('call.denied'));
       },
       request: (data) => {
         this.onRequest(data).catch((error) => this.hooks.fail(error));
@@ -883,13 +881,13 @@ class CallStage {
     const waiting = this.isAdmin ? this.lobby.length : 0;
     const shown = this.shownTab;
     const unseen = shown === 'chat' || unread === 0 ? 0 : unread;
-    const note = waiting > 0 ? `${waiting} waiting` : '';
+    const note = waiting > 0 ? t('call.tab.waiting', { count: waiting }) : '';
     const isRecording = this.recording?.isActive === true;
     const isLive = this.streaming?.isActive === true;
     return {
       chat: {
         badge: unseen > 0 ? `${unseen}` : '',
-        note: `${unseen} unread`,
+        note: t('call.tab.unread', { count: unseen }),
         alert: true,
       },
       people: {
@@ -899,10 +897,14 @@ class CallStage {
       },
       record: {
         badge: isRecording ? '●' : '',
-        note: 'recording',
+        note: t('call.tab.recording'),
         alert: false,
       },
-      studio: { badge: isLive ? 'live' : '', note: 'live', alert: false },
+      studio: {
+        badge: isLive ? t('call.tab.live') : '',
+        note: t('call.tab.live'),
+        alert: false,
+      },
     };
   }
 
@@ -955,7 +957,7 @@ class CallStage {
     }
     if (this.wakeRequest || this.wakeLock) return;
     if (!navigator.wakeLock?.request) {
-      this.#onNotice('Screen wake lock unavailable in this browser.');
+      this.#onNotice(t('call.wake.unavailable'));
       return;
     }
     const request = navigator.wakeLock.request('screen');
@@ -972,7 +974,7 @@ class CallStage {
       });
     } catch {
       if (this.wakeRequest === request) {
-        this.#onNotice('Could not keep the screen awake.');
+        this.#onNotice(t('call.wake.failed'));
       }
     } finally {
       if (this.wakeRequest === request) this.wakeRequest = null;
@@ -1125,7 +1127,7 @@ class CallStage {
     } catch (error) {
       if (this.session !== session) return;
       this.joining = false;
-      this.showNote(error.message || 'Could not join');
+      this.showNote(error.message || t('error.call.join'));
       this.syncControls();
     }
   }
@@ -1175,7 +1177,10 @@ class CallStage {
     const recording = this.recording;
     if (!recording) return null;
     if (recording.isActive) {
-      const allowed = await this.acceptConfirm(STOP_RECORDING, 'stop');
+      const allowed = await this.acceptConfirm(
+        t('call.leave.stopRecording'),
+        'stop',
+      );
       if (!allowed) return null;
     }
     return recording.toggle();
@@ -1312,9 +1317,7 @@ class CallStage {
     this.studio?.paint();
     this.paintKnocks();
     if (local && wasBackstage !== !local.stage) {
-      const text = local.stage
-        ? 'You are on stage'
-        : 'You are backstage, not in the recording or stream';
+      const text = local.stage ? t('call.stage.on') : t('call.stage.off');
       this.hooks.notice?.(text, this.status.region);
     }
   }
@@ -1326,8 +1329,13 @@ class CallStage {
 
   paintRecording() {
     const recorders = this.people.filter((person) => person.recording);
-    const names = recorders.map((person) => userName(person.nick) || 'guest');
-    const text = names.length > 0 ? `● ${names.join(', ')} recording` : '';
+    const names = recorders.map(
+      (person) => userName(person.nick) || t('call.guest'),
+    );
+    const text =
+      names.length > 0
+        ? t('call.recording.others', { names: names.join(', ') })
+        : '';
     if (this.recording?.isActive !== true) {
       this.surface?.setOthersRecording?.(text);
     }
@@ -1340,7 +1348,7 @@ class CallStage {
     this.surface?.setOptOut?.({
       hidden: !byOthers,
       pressed: isOut,
-      text: isOut ? 'opted out · undo' : 'opt out',
+      text: isOut ? t('call.optOut.undo') : t('call.optOut'),
     });
   }
 
@@ -1351,10 +1359,13 @@ class CallStage {
   paintLive() {
     const names = this.people
       .filter((person) => person.live)
-      .map((person) => userName(person.nick) || 'guest');
+      .map((person) => userName(person.nick) || t('call.guest'));
     this.surface?.setLive?.({
-      text: names.length > 0 ? '● LIVE' : '',
-      title: names.length > 0 ? `${names.join(', ')} is live` : '',
+      text: names.length > 0 ? t('call.live.badge') : '',
+      title:
+        names.length > 0
+          ? t('call.live.title', { names: names.join(', ') })
+          : '',
     });
   }
 
@@ -1366,36 +1377,45 @@ class CallStage {
     const lines = [];
     for (const person of people) {
       const { endpoint, hand, recording, admin } = person;
-      const nick = userName(person.nick) || 'guest';
+      const nick = userName(person.nick) || t('call.guest');
       const before = previous.get(endpoint);
       previous.delete(endpoint);
       const local = endpoint === this.session.endpoint;
       if (!before && !local) {
         membership.push({ kind: 'join', nick: person.nick });
       }
-      if (hand && !before?.hand) lines.push(`${nick} raised a hand`);
-      if (before?.hand && !hand && local) lines.push('Your hand was lowered');
+      if (hand && !before?.hand) {
+        lines.push(t('call.announce.hand', { name: nick }));
+      }
+      if (before?.hand && !hand && local) {
+        lines.push(t('call.announce.hand.lowered'));
+      }
       if (before && local && before.admin !== admin) {
         lines.push(
-          admin ? 'You are now a call admin' : 'You are no longer a call admin',
+          admin ? t('call.announce.admin') : t('call.announce.admin.lost'),
         );
       }
       if (recording !== Boolean(before?.recording)) {
-        lines.push(`${nick} ${recording ? 'started' : 'stopped'} recording`);
+        const key = recording
+          ? 'call.announce.record.start'
+          : 'call.announce.record.stop';
+        lines.push(t(key, { name: nick }));
       }
-      if (person.live && !before?.live) lines.push(`${nick} went live`);
+      if (person.live && !before?.live) {
+        lines.push(t('call.announce.live', { name: nick }));
+      }
     }
     for (const person of previous.values()) {
       if (person.endpoint === this.session.endpoint) continue;
       membership.push({ kind: 'leave', nick: person.nick });
       if (person.recording) {
-        const name = userName(person.nick) || 'guest';
-        lines.push(`${name} stopped recording`);
+        const name = userName(person.nick) || t('call.guest');
+        lines.push(t('call.announce.record.stop', { name }));
       }
     }
     const wasLive = this.people.some((person) => person.live);
     if (wasLive && !people.some((person) => person.live)) {
-      lines.push('Live stream ended');
+      lines.push(t('call.announce.live.end'));
     }
     if (membership.length) {
       let recent = createToast();
@@ -1683,7 +1703,7 @@ class CallStage {
       const asking = admission.action === 'lobby';
       this.surface?.setJoin?.({
         disabled: this.joining || blocked,
-        label: asking ? 'ask to join' : 'join',
+        label: asking ? t('call.prejoin.ask') : t('call.prejoin.join'),
       });
     }
     if (media) {
@@ -1707,7 +1727,7 @@ class CallStage {
     if (!this.media || this.mode !== 'prejoin') return;
     const track = this.media.cameraOn ? this.media.cameraTrack : null;
     const live = track && track.readyState === 'live' ? track : null;
-    const nick = userName(this.hooks.nick()) || 'you';
+    const nick = userName(this.hooks.nick()) || t('call.you');
     const color = colorOf(this.session?.endpoint);
     this.surface?.paintPreview?.({ track: live, name: nick, color });
   }
@@ -1721,12 +1741,12 @@ class CallStage {
     const admission = admissionOf(this.preview, this.token);
     const reason = this.mode === 'prejoin' ? admission.reason : '';
     const unavailable = this.media && !this.media.canScreen;
-    const message = unavailable ? 'Screen capture is unavailable.' : '';
+    const message = unavailable ? t('call.screen.unavailable') : '';
     const notices = this.qualityNotices.slice();
     const strong = this.preferences.noise === 'strong';
     const supported = navigator.mediaDevices?.getSupportedConstraints?.();
     if (strong && !supported?.voiceIsolation) {
-      notices.push('Strong noise suppression unavailable. Using standard.');
+      notices.push(t('call.noise.fallback'));
     }
     const parts = [reason, this.mediaNote, message].concat(notices);
     const value = parts.filter(Boolean).join(' ');
@@ -1907,7 +1927,7 @@ class CallStage {
     if (!data || !mine || data.endpoint !== mine) return;
     const nick = this.nickOf(data.by);
     if (data.action === 'unmute') {
-      this.prompt = `${nick} asks you to unmute`;
+      this.prompt = t('call.request.unmute', { name: nick });
       this.status.announce(this.prompt);
       this.paintPrompt();
       return;
@@ -1924,7 +1944,7 @@ class CallStage {
 
   onRemoved(data) {
     const nick = this.nickOf(data?.by);
-    this.hooks.notice?.(`removed by ${nick}`, this.status.region);
+    this.hooks.notice?.(t('call.removed', { name: nick }), this.status.region);
   }
 
   async forceMute() {
@@ -1970,11 +1990,11 @@ class CallStage {
   }
 
   backstageSuffix(endpoint) {
-    return this.isBackstage(endpoint) ? ' · backstage' : '';
+    return this.isBackstage(endpoint) ? t('call.tile.backstage') : '';
   }
 
   nickOf(peer) {
-    if (typeof peer !== 'string' || peer === '') return 'someone';
+    if (typeof peer !== 'string' || peer === '') return t('call.someone.low');
     for (const person of this.people) {
       if (person.peer === peer && person.nick !== '') {
         return userName(person.nick);
@@ -2061,9 +2081,7 @@ class CallStage {
       this.updateViewHints();
     };
     if (view.watchSize(resize)) return;
-    this.#onNotice(
-      'Stage resize detection is unavailable; checking each second.',
-    );
+    this.#onNotice(t('call.resize.unavailable'));
     this.resizeTimer = setInterval(resize, 1000);
   }
 
@@ -2188,7 +2206,7 @@ class CallStage {
     const color = colorOf(endpoint);
     const mic = local ? this.media?.micOn : this.personOf(endpoint)?.mic;
     const paused = local && this.media?.cameraOn && this.media?.cameraPaused;
-    const status = paused ? ' · camera paused' : '';
+    const status = paused ? t('call.tile.paused') : '';
     const via = this.relaySuffix(endpoint);
     const tags = status + this.backstageSuffix(endpoint) + via;
     const poor =
@@ -2196,10 +2214,11 @@ class CallStage {
       this.quality.get(endpoint)?.poor === true &&
       !this.session?.isAudioOnly(endpoint);
     const state = local ? 'connected' : this.session.linkState(endpoint);
+    const micKey = mic ? 'call.tile.line.on' : 'call.tile.line.off';
     const line =
       state === 'connected'
-        ? `${name} · mic ${mic ? 'on' : 'off'}${tags}`
-        : `${state}… · ${name}`;
+        ? `${t(micKey, { name })}${tags}`
+        : t('call.tile.line.wait', { state, name });
     const track = this.videoTrack(endpoint);
     const order = this.hands.get(endpoint);
     tile.paintCamera({ track, name, color, line, local, poor, order });
@@ -2238,13 +2257,13 @@ class CallStage {
       const ice = this.session.iceState(endpoint);
       return ice ? `${state}\n${ice}` : state;
     }
-    const mirror = `mirror: ${this.media?.mirrorState || 'off'}`;
+    const state = this.media?.mirrorState || t('call.stats.mirror.off');
+    const mirror = t('call.stats.mirror', { state });
     const pair = this.session?.forwarding;
     if (!pair) return mirror;
     const from = this.nameOf(pair.from);
     const to = this.nameOf(pair.to);
-    return `${mirror}
-relaying for ${from} and ${to}`;
+    return `${mirror}\n${t('call.stats.relay', { from, to })}`;
   }
 
   paintStats(only = '') {
@@ -2293,11 +2312,11 @@ relaying for ${from} and ${to}`;
       }
       const local = endpoint === this.session?.endpoint;
       const localOnly = local && !this.media.screenShared;
-      const label = localOnly ? 'captured, not shared' : 'screen';
+      const key = localOnly ? 'call.tile.screen.local' : 'call.tile.screen';
       const backstage = this.backstageSuffix(endpoint);
       const via = this.relaySuffix(endpoint);
-      const text = `${this.nameOf(endpoint)} · ${label}${backstage}${via}`;
-      tile.paintScreen(track, text);
+      const base = t(key, { name: this.nameOf(endpoint) });
+      tile.paintScreen(track, `${base}${backstage}${via}`);
     }
   }
 
@@ -2334,7 +2353,7 @@ relaying for ${from} and ${to}`;
   async openPip() {
     if (this.pip || !this.session) return;
     const api = globalThis.documentPictureInPicture;
-    if (!pipSupported()) return void this.hooks.notice?.(PIP_MISSING);
+    if (!pipSupported()) return void this.hooks.notice?.(pipMissing());
     const popup = await api.requestWindow(PIP_SIZE);
     if (!this.session || this.pip) return void popup.close();
     const root = createPip(popup.document);
@@ -2410,9 +2429,9 @@ relaying for ${from} and ${to}`;
 
   nameOf(endpoint) {
     if (endpoint === this.session?.endpoint) {
-      return userName(this.hooks.nick()) || 'you';
+      return userName(this.hooks.nick()) || t('call.you');
     }
-    return userName(this.personOf(endpoint)?.nick) || 'guest';
+    return userName(this.personOf(endpoint)?.nick) || t('call.guest');
   }
 
   relaySuffix(endpoint) {

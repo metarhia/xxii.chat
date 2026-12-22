@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import { userName } from './names.js';
 
 const idOf = (endpoint, slot) => `${endpoint}/${slot}`;
@@ -45,7 +46,7 @@ const memberOf = (state, person) => {
   const { endpoint, media, speech } = state;
   const local = person.endpoint === endpoint;
   const nick = (local && state.nick) || person.nick;
-  const fallback = local ? 'you' : 'guest';
+  const fallback = local ? t('call.you') : t('call.guest');
   const tracks = local ? localTracks(media) : remoteTracks(state, person);
   const heard = speech?.get(person.endpoint);
   return {

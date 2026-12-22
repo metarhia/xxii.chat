@@ -1,4 +1,5 @@
 import { element, button, showHosted } from './view.js';
+import { t } from './locale.js';
 
 const COLLECTION_TAG = 'xxii-collection-dialog';
 
@@ -16,7 +17,7 @@ const collectionDialogType = () => {
       const header = element('header');
       const dismiss = () => dialog.close();
       const close = button('×', dismiss);
-      close.setAttribute('aria-label', 'Close');
+      close.setAttribute('aria-label', t('shell.dialog.close'));
       header.append(element('h2', '', title), close);
       const body = element('div', 'collection-body');
       dialog.setAttribute('aria-label', title);

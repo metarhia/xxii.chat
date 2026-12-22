@@ -34,6 +34,7 @@ test('collections require loaded personal storage', async () => {
   assert.equal(collections.readSaved().size, 0);
   assert.throws(() => collections.setBlocked('p1', true), {
     message: 'Could not update blocked contacts.',
+    code: 'error.collections.blocked',
   });
   assert.equal(collections.isBlocked('p1'), false);
   hub.dispose();
@@ -84,6 +85,7 @@ test('a lost personal scope refuses contact blocks', async () => {
   unit.events.emit('personal/state', unit.view);
   assert.throws(() => collections.setBlocked('p3', true), {
     message: 'Could not update blocked contacts.',
+    code: 'error.collections.blocked',
   });
   assert.equal(collections.isBlocked('p3'), false);
   hub.dispose();

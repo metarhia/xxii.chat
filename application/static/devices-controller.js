@@ -1,8 +1,9 @@
 import { buildDevicesModel, lostText } from './devices-view.js';
-import { removeLines, UNLINK_LINES } from './devices-view.js';
+import { removeLines, unlinkLines } from './devices-view.js';
 import { advance, loadSeen, saveSeen, dismissAll } from './devices-events.js';
 import { diffSnapshots } from './devices-events.js';
 import { MAX_SIZE } from './account-recovery.js';
+import { t } from './locale.js';
 import { element } from './view.js';
 import { preferencesFor } from './preferences.js';
 
@@ -18,35 +19,34 @@ const EVENTS = [
 ];
 
 const ERRORS = new Map([
-  ['admin/not-admin', 'Only the managing device can do this.'],
-  ['account/admin', 'Hand management over before removing this device.'],
-  ['account/known-device', 'A removed device can not come back.'],
-  ['device/name', 'Use a name of 1 to 32 characters.'],
-  ['device/unknown', 'That device was removed already.'],
-  ['admin/self', 'This device can not remove itself here.'],
-  ['admin/unknown', 'That device is not in this account.'],
-  ['account/busy', 'Another change of devices is running. Try again.'],
-  ['transfer/head-moved', 'The device list changed. Start again.'],
-  ['transfer/kind', 'Only a full device can manage the account.'],
-  ['transfer/stale', 'That offer no longer comes from the managing device.'],
-  ['package/checksum', 'Check the spelling of the recovery secret.'],
-  ['package/length', 'The recovery secret is incomplete.'],
-  ['package/label', 'Enter a recovery secret beginning with XXII-RC1.'],
-  ['recover/limit', 'Keep at most 31 devices.'],
-  ['recover/keep', 'Choose devices from this backup.'],
-  ['recover/user', 'Enter the account ID or choose a backup file.'],
-  ['account/denied', 'The recovery secret does not fit that account.'],
-  ['account/audience', 'The server could not prove its address. Try again.'],
-  ['recover/credential', 'The recovery secret does not open this backup.'],
-  ['recover/bundle', 'This file is not a backup of an account.'],
-  ['recover/already-linked', 'This device already belongs to the account.'],
-  ['recover/unavailable', 'Set up recovery before downloading a backup.'],
+  ['admin/not-admin', 'error.account.notAdmin'],
+  ['account/admin', 'error.account.admin'],
+  ['account/known-device', 'error.account.knownDevice'],
+  ['device/name', 'error.account.name'],
+  ['device/unknown', 'error.account.unknownDevice'],
+  ['admin/self', 'error.account.self'],
+  ['admin/unknown', 'error.account.unknown'],
+  ['account/busy', 'error.account.busy'],
+  ['transfer/head-moved', 'error.account.headMoved'],
+  ['transfer/kind', 'error.account.transferKind'],
+  ['transfer/stale', 'error.account.transferStale'],
+  ['package/checksum', 'error.account.checksum'],
+  ['package/length', 'error.account.length'],
+  ['package/label', 'error.account.label'],
+  ['recover/limit', 'error.account.recoverLimit'],
+  ['recover/keep', 'error.account.recoverKeep'],
+  ['recover/user', 'error.account.recoverUser'],
+  ['account/denied', 'error.account.denied'],
+  ['account/audience', 'error.account.audience'],
+  ['recover/credential', 'error.account.credential'],
+  ['recover/bundle', 'error.account.bundle'],
+  ['recover/already-linked', 'error.account.alreadyLinked'],
+  ['recover/unavailable', 'error.account.unavailable'],
 ]);
 
-const removedText = (removed) => {
-  if (removed === 0) return 'All devices stay.';
-  if (removed === 1) return 'One device loses access.';
-  return `${removed} devices lose access.`;
+const removedManager = (removed) => {
+  if (removed === 0) return t('account.restore.manager.none');
+  return t('account.restore.manager', { count: removed });
 };
 
 const recoveryArgs = async ({ bundle, userId, credential }) => {
@@ -58,22 +58,17 @@ const recoveryArgs = async ({ bundle, userId, credential }) => {
 
 const restoreLines = (kept, removed) => {
   const history =
-    kept > 0
-      ? 'The earlier encrypted history opens after a device that stays ' +
-        'has been online.'
-      : 'No device stays, so the earlier encrypted history stays closed.';
-  return [
-    `This device becomes the manager. ${removedText(removed)}`,
-    history,
-    'Open chats and messages from contacts stay readable.',
-  ];
+    kept > 0 ? t('account.restore.history') : t('account.restore.history.none');
+  return [removedManager(removed), history, t('account.restore.readable')];
 };
 
 const codeOf = (error) => error?.code ?? error?.message ?? 'error';
 
 const errorText = (error) => {
   const code = codeOf(error);
-  return ERRORS.get(code) ?? `Could not do that (${code})`;
+  const key = ERRORS.get(code);
+  if (key) return t(key);
+  return t('error.account.failed', { code });
 };
 
 const createDevicesController = (options) => {
@@ -211,16 +206,20 @@ const createDevicesController = (options) => {
   const confirmed = (title, lines, action) => ask({ title, lines, action });
 
   const handlers = {
-    copy: ({ text }) => copy(text, 'Copied'),
+    copy: ({ text }) => copy(text, t('account.copied')),
     pair: ({ mode }) => openPairing(mode),
     rename: ({ deviceId, name }) =>
-      act(() => api.devices.rename({ deviceId, name }), 'Name saved'),
+      act(() => api.devices.rename({ deviceId, name }), t('account.renamed')),
     remove: async ({ device: deviceId }) => {
       const device = find(deviceId);
       const lines = removeLines(device.label);
-      const isOk = await confirmed('Remove device?', lines, 'Remove');
+      const isOk = await confirmed(
+        t('account.remove.title'),
+        lines,
+        t('account.remove.action'),
+      );
       if (!isOk) return;
-      await act(() => api.link.revoke({ deviceId }), 'Device removed');
+      await act(() => api.link.revoke({ deviceId }), t('account.removed'));
     },
     retry: () => {
       const again = retry;
@@ -232,27 +231,37 @@ const createDevicesController = (options) => {
     transfer: async ({ device: deviceId }) => {
       const device = find(deviceId);
       const lines = [
-        `${device.label} must accept on its own screen first.`,
-        'It then manages the account: adding, removing and recovering ' +
-          'devices. This device stops managing it.',
+        t('account.transfer.acceptFirst', { name: device.label }),
+        t('account.transfer.effect'),
       ];
-      const isOk = await confirmed('Hand over management?', lines, 'Offer');
+      const isOk = await confirmed(
+        t('account.transfer.title'),
+        lines,
+        t('account.transfer.action'),
+      );
       if (!isOk) return;
       const to = deviceId;
       await act(
         () => api.devices.transferPropose({ to }),
-        'Waiting for the device to accept',
+        t('account.transfer.waiting'),
       );
     },
     'transfer-accept': ({ transfer }) =>
-      act(() => api.devices.transferAccept({ transfer }), 'Accepted'),
+      act(
+        () => api.devices.transferAccept({ transfer }),
+        t('account.transfer.accepted'),
+      ),
     'transfer-cancel': () => act(() => api.devices.transferCancel()),
     unlink: async () => {
-      const title = 'Unlink this device?';
-      const isOk = await confirmed(title, UNLINK_LINES, 'Unlink');
+      const title = t('account.unlink.title');
+      const isOk = await confirmed(
+        title,
+        unlinkLines(),
+        t('account.unlink.action'),
+      );
       if (!isOk) return;
       const sent = await api.devices.leave().catch(() => null);
-      if (sent === null) say('The leave request could not be sent', 'error');
+      if (sent === null) say(t('account.unlink.failed'), 'error');
       await resetIdentity();
       await refresh();
     },
@@ -267,13 +276,13 @@ const createDevicesController = (options) => {
       }
       act(
         () => api.protectedfiles.configure({ profile, mode: 'on-demand' }),
-        'Sync profile saved',
+        t('account.profile.saved'),
       );
     },
     storage: ({ patch }) =>
       act(
         () => api.protectedfiles.configure(patch),
-        'File storage settings saved',
+        t('account.storage.saved'),
       ),
     'recovery-start': async () => {
       if (preparingRecovery || flow !== null) return;
@@ -296,7 +305,7 @@ const createDevicesController = (options) => {
       paint();
     },
     'recovery-copy': () => {
-      if (flow?.package) copy(flow.package, 'Recovery secret copied');
+      if (flow?.package) copy(flow.package, t('account.recovery.copied'));
     },
     'recovery-cancel': () => {
       flow = null;
@@ -309,7 +318,7 @@ const createDevicesController = (options) => {
       const pending = { ...flow, busy: true };
       flow = pending;
       paint();
-      const done = 'Recovery enabled. Download your account backup.';
+      const done = t('account.recovery.enabled');
       const isDone = await act(task, done);
       if (flow !== pending) return;
       flow = isDone ? null : { ...pending, busy: false };
@@ -331,7 +340,7 @@ const createDevicesController = (options) => {
     },
     'recovery-review': async (request) => {
       if (request.bundle?.size > MAX_SIZE) {
-        say('The account backup is too large.', 'error');
+        say(t('account.recovery.tooLarge'), 'error');
         return;
       }
       try {
@@ -347,9 +356,9 @@ const createDevicesController = (options) => {
       if (!own) return;
       const lines = restoreLines(keep.length, removed);
       const accepted = await confirmed(
-        'Recover this account?',
+        t('account.restore.title'),
         lines,
-        'Recover',
+        t('account.restore.action'),
       );
       if (!accepted) return;
       const restore = async () => {
@@ -357,13 +366,13 @@ const createDevicesController = (options) => {
         const expected = own.userId;
         return api.devices.recoveryRestore({ ...args, expected, keep });
       };
-      await act(restore, 'Account recovered. Set up a new recovery secret.');
+      await act(restore, t('account.restore.done'));
     },
     'recovery-verify': async ({ package: text }) => {
       try {
         const found = await api.devices.recoveryVerify({ package: text });
-        if (found.isValid) say('The secret matches this account.');
-        else say('The secret does not match this account.', 'error');
+        if (found.isValid) say(t('account.recovery.match'));
+        else say(t('account.recovery.mismatch'), 'error');
       } catch (error) {
         say(errorText(error), 'error');
       }

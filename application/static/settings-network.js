@@ -1,48 +1,54 @@
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { element, emit } from './view.js';
 import { staleLines } from './stale-notice.js';
 
 const markup = `
-<h3 class="settings-group">SELECTED NODE</h3>
+<h3 class="settings-group" data-t="settings.network.node.group"></h3>
 <div class="network-panel">
   <div class="row">
     <span class="row-label" id="selected-node"></span>
     <span class="row-note" id="stale-node" role="status" hidden></span>
   </div>
   <form id="node-form" class="ice-form">
-    <input name="endpoint" type="url" aria-label="New node"
-      placeholder="https://node.example" autocomplete="off" required />
-    <button class="link-btn" type="submit">Switch node</button>
+    <input name="endpoint" type="url" data-t-aria="settings.network.node.aria"
+      data-t-placeholder="settings.network.node.placeholder"
+      autocomplete="off" required />
+    <button class="link-btn" type="submit"
+      data-t="settings.network.node.switch"></button>
   </form>
 </div>
-<h3 class="settings-group">PRIVACY</h3>
+<h3 class="settings-group" data-t="settings.network.privacy.group"></h3>
 <label class="row">
   <span class="row-text">
-    <span class="row-label">Public STUN</span>
-    <span class="row-note"
-      >These servers see your IP address</span
-    >
+    <span class="row-label" data-t="settings.network.stun"></span>
+    <span class="row-note" data-t="settings.network.stun.note"></span>
   </span>
   <input id="ice-public-stun" type="checkbox" role="switch" />
 </label>
 <label class="row">
   <span class="row-text">
-    <span class="row-label">Force relay</span>
-    <span class="row-note">Media goes only through TURN</span>
+    <span class="row-label" data-t="settings.network.relay"></span>
+    <span class="row-note" data-t="settings.network.relay.note"></span>
   </span>
   <input id="ice-force-relay" type="checkbox" role="switch" />
 </label>
 <form id="ice-form">
   <header>
-    <h3 class="settings-group">SERVERS</h3>
-    <button id="ice-add" class="link-btn" type="submit">Add server</button>
+    <h3 class="settings-group" data-t="settings.network.servers.group"></h3>
+    <button id="ice-add" class="link-btn" type="submit"
+      data-t="settings.network.servers.add"></button>
   </header>
   <div class="network-panel">
     <div class="ice-form">
-      <input id="ice-url" type="text" placeholder="stun: or turn: url"
+      <input id="ice-url" type="text"
+        data-t-placeholder="settings.network.url.placeholder"
         autocomplete="off" spellcheck="false" />
-      <input id="ice-username" type="text" placeholder="username"
+      <input id="ice-username" type="text"
+        data-t-placeholder="settings.network.username.placeholder"
         autocomplete="off" />
-      <input id="ice-credential" type="text" placeholder="credential"
+      <input id="ice-credential" type="text"
+        data-t-placeholder="settings.network.credential.placeholder"
         autocomplete="off" />
     </div>
     <ul id="ice-servers" class="list"></ul>
@@ -50,10 +56,33 @@ const markup = `
 </form>
 `;
 
+const nodeLabel = ({ endpoint, status, reason, review }) => {
+  const offline = status === 'offline';
+  const paused = status === 'suspended';
+  const params = { endpoint, reason, replacement: review?.endpoint };
+  if (offline && paused && review) {
+    return t('settings.network.node.offline.paused.review', params);
+  }
+  if (offline && paused) {
+    return t('settings.network.node.offline.paused', params);
+  }
+  if (offline && review) {
+    return t('settings.network.node.offline.review', params);
+  }
+  if (paused && review) {
+    return t('settings.network.node.paused.review', params);
+  }
+  if (offline) return t('settings.network.node.offline', params);
+  if (paused) return t('settings.network.node.paused', params);
+  if (review) return t('settings.network.node.review', params);
+  return endpoint;
+};
+
 const createIceRow = (server, index) => {
   const row = element('li', 'ice-server');
   const url = element('span', '', server.url);
-  const remove = element('button', 'link-btn', 'Remove');
+  url.setAttribute('translate', 'no');
+  const remove = element('button', 'link-btn', t('settings.network.remove'));
   remove.type = 'button';
   remove.dataset.index = index;
   row.append(url, remove);
@@ -68,6 +97,7 @@ class SettingsNetwork extends globalThis.HTMLElement {
     if (this.#connection) return;
     if (!this.#parts) {
       this.innerHTML = markup;
+      fill(this);
       const keys = [
         'public-stun',
         'force-relay',
@@ -141,15 +171,11 @@ class SettingsNetwork extends globalThis.HTMLElement {
     const lines = staleLines(stale);
     staleNode.hidden = lines.length === 0;
     staleNode.textContent = lines.join('. ');
-    let label = endpoint;
-    if (status === 'offline') label += ' · Offline';
-    if (status === 'suspended') label += ` · Synchronization paused: ${reason}`;
+    selected.textContent = nodeLabel({ endpoint, status, reason, review });
     if (review) {
-      label += ` · Verify the replacement node key for ${review.endpoint}`;
       const input = this.querySelector('#node-form input');
       if (!input.value) input.value = review.endpoint;
     }
-    selected.textContent = label;
   }
 
   set settings({ publicStun, forceRelay, servers }) {

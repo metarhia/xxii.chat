@@ -136,7 +136,10 @@ test(
       assert.equal(blocking.retry, true);
       assert.equal(blocking.review, true);
       const label = 'return app.protection.describe("node").label;';
-      assert.equal(await go(label), 'Connection blocked (EUNTRUSTED)');
+      assert.equal(
+        `${await go(label)}`.replace(/[\u2068\u2069]/g, ''),
+        'Connection blocked (EUNTRUSTED)',
+      );
       const refused = await go(state);
       assert.equal(refused.pinned, '');
       assert.equal(refused.review.fingerprint, replacement);

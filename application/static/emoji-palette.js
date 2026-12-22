@@ -1,11 +1,12 @@
 import { REACTIONS } from './chat.js';
+import { t } from './locale.js';
 import { element, emit } from './view.js';
 
 const createReactionButtons = () =>
   Object.entries(REACTIONS).map(([reaction, emoji]) => {
     const button = element('button', '', emoji);
     button.type = 'button';
-    button.title = reaction;
+    button.title = t(`chat.reaction.${reaction}`);
     button.dataset.action = 'react';
     button.dataset.reaction = reaction;
     return button;

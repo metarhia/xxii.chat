@@ -1,42 +1,19 @@
 import { preferences } from './preferences.js';
+import {
+  timeOf,
+  dateOf,
+  dayKey,
+  dayOf,
+  dayLabel,
+  formatSize,
+} from './locale.js';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const SIZE_UNITS = ['B', 'KB', 'MB'];
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+/g;
 const URL_TAIL = /[.,;:!?)\]]+$/;
-const DATE_OPTIONS = { weekday: 'long', month: 'long', day: 'numeric' };
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 const PHONE = '(max-width: 600px), (pointer: coarse) and (max-width: 900px)';
 
 const pad = (value) => `${value}`.padStart(2, '0');
-
-const timeOf = (timestamp) => {
-  const date = new Date(timestamp);
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
-
-const dateOf = (timestamp) => {
-  const date = new Date(timestamp);
-  const day = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return `${date.getFullYear()}-${day} ${timeOf(timestamp)}`;
-};
-
-const dayKey = (timestamp) => new Date(timestamp).toDateString();
-
-const dayOf = (timestamp) => {
-  if (!timestamp) return '';
-  const date = new Date(timestamp);
-  const isToday = dayKey(timestamp) === dayKey(Date.now());
-  if (isToday) return timeOf(timestamp);
-  return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}`;
-};
-
-const dayLabel = (timestamp) => {
-  const key = dayKey(timestamp);
-  if (key === dayKey(Date.now())) return 'Today';
-  if (key === dayKey(Date.now() - DAY_MS)) return 'Yesterday';
-  return new Date(timestamp).toLocaleDateString(undefined, DATE_OPTIONS);
-};
 
 const textOf = (value) => (typeof value === 'string' ? value : '');
 
@@ -44,19 +21,6 @@ const trimmedOf = (value) => textOf(value).trim();
 
 const isText = (value, limit) =>
   typeof value === 'string' && value.length <= limit;
-
-const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
-
-const formatSize = (bytes) => {
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < SIZE_UNITS.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  const digits = unit === 0 ? 0 : 1;
-  return `(${value.toFixed(digits)}${SIZE_UNITS[unit]})`;
-};
 
 const fitSize = (file, maxWidth, maxHeight) => {
   const { width, height } = file;
@@ -212,7 +176,7 @@ const isEditable = (element) => {
 
 const isReducedMotion = () => matchMedia(REDUCED_MOTION).matches;
 
-export { pad, timeOf, dateOf, dayKey, dayOf, dayLabel, plural };
+export { pad, timeOf, dateOf, dayKey, dayOf, dayLabel };
 export { textOf, trimmedOf, isText };
 export { formatSize, fitSize, readSetting, writeSetting };
 export { readJson, writeJson };

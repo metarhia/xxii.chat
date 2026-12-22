@@ -5,6 +5,7 @@
 | [layout.md](layout.md)         | Zones, bars, design rules, themes, phone, keys  |
 | [components.md](components.md) | Custom elements, controllers, menus, dialogs    |
 | [settings.md](settings.md)     | Sections, fields with defaults, storage actions |
+| [languages.md](languages.md)   | Interface languages, texts, `Intl` formats      |
 
 The interface of a call has its own page: [calls/view.md](../calls/view.md). What users
 see is described in the [README](../../../README.md#features).
@@ -20,4 +21,4 @@ see is described in the [README](../../../README.md#features).
 | Settings   | A screen in the centre with its sections in the sidebar. A change applies at once, there is no save button         |
 | Recordings | A screen of their own, apart from their defaults in Settings                                                       |
 | Danger     | A dialog says what is lost and what stays                                                                          |
-| Language   | English texts in the interface                                                                                     |
+| Language   | Catalogues per language, English as source and fallback; see [languages](languages.md)                             |

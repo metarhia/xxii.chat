@@ -1,41 +1,15 @@
 import { OPTIONS } from './call-settings.js';
 import { TITLE_LIMIT } from './call-settings.js';
+import { t } from './locale.js';
 import { canSink } from './media.js';
 import { emit, optionOf } from './view.js';
 import { createRow, createSwitch, createSelect } from './settings-rows.js';
 import { createSegments, createInput, createSaved } from './settings-rows.js';
 import { createCaption } from './settings-rows.js';
 
-const labels = {
-  joinMicOff: 'Join with mic off',
-  joinCameraOff: 'Join with camera off',
-  mirror: 'Mirror camera',
-  noise: 'Noise suppression',
-  pushToTalk: 'Push-to-talk',
-  autoLower: 'Auto-lower raised hand when speaking',
-  title: 'Title',
-  recordingLayout: 'Layout',
-  recordingAudio: 'Audio mode',
-  recordingQuality: 'Quality',
-  recordingCamera: 'Camera',
-  recordingMic: 'Mic',
-  recordingScreen: 'Screen or window',
-  recordingScreenAudio: 'Screen audio',
-};
-
-const notes = {
-  mirror: 'Flip your own camera picture, others see it as it is',
-  noise: 'How hard the browser filters background noise',
-  pushToTalk: 'Hold Space to talk while muted',
-};
-
-const deviceNames = {
-  mic: 'Microphone',
-  camera: 'Camera',
-  speaker: 'Speaker',
-};
-
+const NOTES = new Set(['mirror', 'noise', 'pushToTalk']);
 const BUTTON_GROUPS = new Set(['recordingLayout', 'recordingAudio']);
+const LABELED = new Set(['noise', 'recordingLayout', 'recordingAudio']);
 
 const QUALITIES = [
   { resolution: '720p', rate: '30', value: '720p30' },
@@ -62,13 +36,18 @@ const GROUPS = {
   ],
 };
 
+const labelOf = (name) => (value) => t(`settings.media.${name}.${value}`);
+
 const fillDevice = (select, devices, selected, noun) => {
   if (!select) return;
-  const options = [{ deviceId: '', label: 'default' }];
+  const options = [{ deviceId: '', label: t('settings.media.device.default') }];
   options.push(...devices.filter((device) => device.deviceId));
   select.replaceChildren(
     ...options.map(({ deviceId, label }, index) =>
-      optionOf(deviceId, label || `${noun} ${index}`),
+      optionOf(
+        deviceId,
+        label || t('settings.media.device.unnamed', { name: noun, index }),
+      ),
     ),
   );
   select.value = options.some((item) => item.deviceId === selected)
@@ -96,7 +75,9 @@ const qualityValue = (resolution, rate) => {
 const fillRates = (select, resolution, rate) => {
   const rates = ratesOf(resolution);
   const chosen = rates.includes(rate) ? rate : rates[0];
-  const options = rates.map((item) => optionOf(item, `${item} fps`));
+  const options = rates.map((item) =>
+    optionOf(item, t('settings.media.quality.fps', { rate: item })),
+  );
   select.replaceChildren(...options);
   select.value = chosen;
   return chosen;
@@ -133,7 +114,7 @@ const createAllow = () => {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'allow-devices link-btn';
-  button.textContent = 'allow';
+  button.textContent = t('settings.media.allow');
   button.hidden = true;
   return button;
 };
@@ -142,7 +123,7 @@ const createLevel = () => {
   const meter = document.createElement('div');
   meter.className = 'settings-meter';
   meter.setAttribute('role', 'meter');
-  meter.setAttribute('aria-label', 'Microphone level');
+  meter.setAttribute('aria-label', t('settings.media.mic.level'));
   meter.setAttribute('aria-valuemin', '0');
   meter.setAttribute('aria-valuemax', '100');
   meter.setAttribute('aria-valuenow', '0');
@@ -156,7 +137,7 @@ const createDeviceRow = (name) => {
   const select = document.createElement('select');
   select.dataset.device = name;
   const allow = createAllow();
-  const row = createRow(deviceNames[name], '', select, allow);
+  const row = createRow(t(`settings.media.${name}`), '', select, allow);
   if (name === 'mic') {
     row.classList.add('microphone-row');
     allow.before(createLevel());
@@ -166,7 +147,7 @@ const createDeviceRow = (name) => {
   video.className = 'device-preview';
   video.muted = true;
   video.playsInline = true;
-  video.setAttribute('aria-label', 'Camera preview');
+  video.setAttribute('aria-label', t('settings.media.camera.preview'));
   allow.before(video);
   return row;
 };
@@ -192,11 +173,18 @@ const qualityField = (kind, caption) => {
 const createQualityRow = () => {
   const row = document.createElement('div');
   row.className = 'row quality-row';
-  const resolution = qualityField('resolution', 'Resolution');
-  const rate = qualityField('rate', 'Frame rate');
+  const resolution = qualityField(
+    'resolution',
+    t('settings.media.quality.resolution'),
+  );
+  const rate = qualityField('rate', t('settings.media.quality.rate'));
   const select = resolution.querySelector('select');
   select.append(...RESOLUTIONS.map((value) => optionOf(value, value)));
-  row.append(createCaption('Quality', ''), resolution, rate);
+  row.append(
+    createCaption(t('settings.media.recordingQuality'), ''),
+    resolution,
+    rate,
+  );
   applyQuality(row, '1080p30');
   return row;
 };
@@ -212,18 +200,23 @@ const emitQuality = (host, control) => {
 
 const createSettingRow = (name) => {
   const choices = OPTIONS[name];
-  const caption = labels[name];
-  const note = notes[name];
+  const caption = t(`settings.media.${name}`);
+  const note = NOTES.has(name) ? t(`settings.media.${name}.note`) : '';
   if (name === 'noise' || BUTTON_GROUPS.has(name)) {
-    return createSegments(caption, note, name, choices);
+    const options = LABELED.has(name) ? { labelOf: labelOf(name) } : {};
+    return createSegments(caption, note, name, choices, options);
   }
   if (name === 'recordingQuality') return createQualityRow();
   if (name === 'title') {
-    const control = createInput(name, TITLE_LIMIT, 'e.g. Moderator');
+    const control = createInput(
+      name,
+      TITLE_LIMIT,
+      t('settings.media.title.placeholder'),
+    );
     return createRow(caption, note, control, createSaved());
   }
   if (!choices) return createRow(caption, note, createSwitch(name));
-  const control = createSelect(name, choices);
+  const control = createSelect(name, choices, labelOf(name));
   return createRow(caption, note, control);
 };
 
@@ -233,15 +226,15 @@ const createSpeakerRow = () => {
   const test = document.createElement('button');
   test.type = 'button';
   test.className = 'test-speaker link-btn';
-  test.textContent = 'test speaker';
-  const row = createRow(deviceNames.speaker, '', select, test);
+  test.textContent = t('settings.media.speaker.test');
+  const row = createRow(t('settings.media.speaker'), '', select, test);
   row.hidden = !canSink();
   return row;
 };
 
 const createField = (name) => {
   if (name === 'speaker') return createSpeakerRow();
-  if (deviceNames[name]) return createDeviceRow(name);
+  if (name === 'mic' || name === 'camera') return createDeviceRow(name);
   return createSettingRow(name);
 };
 

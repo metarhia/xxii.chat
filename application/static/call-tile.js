@@ -1,5 +1,6 @@
 import { initialsOf } from './avatar.js';
 import { videoAspect } from './layout.js';
+import { t } from './locale.js';
 import { createButton } from './record-panel.js';
 import { REACTION_SHOW_MS } from './call-hands.js';
 
@@ -94,8 +95,8 @@ const createHandBadge = (isLocal) => {
   }
   const badge = createButton('hand', '');
   badge.className = 'call-hand-badge hidden';
-  badge.title = 'Lower hand';
-  badge.setAttribute('aria-label', 'Lower hand');
+  badge.title = t('call.tile.lowerHand');
+  badge.setAttribute('aria-label', t('call.tile.lowerHand'));
   return badge;
 };
 
@@ -149,7 +150,7 @@ const registerTile = () => {
       this.#name = document.createElement('span');
       this.#name.className = 'call-name';
       const menu = createButton('tile-menu', '⋯');
-      menu.setAttribute('aria-label', 'Participant options');
+      menu.setAttribute('aria-label', t('call.tile.menu'));
       menu.setAttribute('aria-haspopup', 'true');
       menu.setAttribute('aria-expanded', 'false');
       const bars = document.createElement('button');
@@ -160,10 +161,7 @@ const registerTile = () => {
       stats.className = 'tile-stats hidden';
       this.#bars = bars;
       this.#stats = stats;
-      this.#poor = createButton(
-        'audio-only',
-        'Poor connection · try audio only',
-      );
+      this.#poor = createButton('audio-only', t('call.tile.poor'));
       this.#poor.classList.add('call-poor', 'hidden');
       this.#hand = createHandBadge(local);
       this.append(this.#video);
@@ -180,7 +178,10 @@ const registerTile = () => {
       this.#hand.classList.toggle('hidden', !order);
       this.#hand.textContent = order ? `✋ ${order}` : '';
       if (order && !local) {
-        this.#hand.setAttribute('aria-label', `hand raised, number ${order}`);
+        this.#hand.setAttribute(
+          'aria-label',
+          t('call.tile.handRaised', { order }),
+        );
       }
     }
 
@@ -201,11 +202,12 @@ const registerTile = () => {
       const marks = '▮'.repeat(count) + '▯'.repeat(4 - count);
       this.#bars.textContent = marks;
       const label = count
-        ? `Connection quality ${count} of 4`
-        : 'Connection quality unavailable';
+        ? t('call.tile.quality', { count })
+        : t('call.tile.quality.none');
+      const toggle = t('call.tile.quality.toggle', { label });
       this.#bars.setAttribute('aria-pressed', String(shown));
-      this.#bars.setAttribute('aria-label', `${label} · Toggle stats`);
-      this.#bars.title = `${label} · Toggle stats`;
+      this.#bars.setAttribute('aria-label', toggle);
+      this.#bars.title = toggle;
     }
 
     showReaction(text) {

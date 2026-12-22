@@ -816,12 +816,13 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     await openLibrary();
     assert.deepEqual(await selectGroup(), ['first', 'second']);
     await run(first, 'await app.recordings.refresh();');
-    assert.equal(
-      await run(
-        first,
-        `return document.querySelector(
+    const summary = await run(
+      first,
+      `return document.querySelector(
         '.recordings-selection-summary').textContent;`,
-      ),
+    );
+    assert.equal(
+      summary.replace(/[\u2068\u2069]/g, ''),
       `2 selected · ${Math.round((size * 2) / 1024)} KB`,
     );
     await click(first, '.settings-header [data-selection="attach"]');
@@ -844,7 +845,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     await wait(
       first,
       `return document.querySelector('.confirm-title')
-      ?.textContent.includes('2 selected recordings');`,
+      ?.textContent.replace(/[\\u2068\\u2069]/g, '')
+      .includes('2 selected recordings');`,
     );
     await click(first, '.confirm-cancel');
     await wait(first, 'return !app.recordings.isChanging;');

@@ -1,13 +1,13 @@
+import { fill } from './locale-view.js';
+
 const markup = `<p class="protection-label"></p><p
   class="protection-warning"
   role="alert"
 ></p><p class="protection-warning" data-part="actions" hidden>
-  <button class="link-btn" type="button" data-act="retry" hidden>
-    Retry
-  </button>
-  <button class="link-btn" type="button" data-act="review" hidden>
-    Review
-  </button>
+  <button class="link-btn" type="button" data-act="retry" hidden
+    data-t="shell.protection.retry"></button>
+  <button class="link-btn" type="button" data-act="review" hidden
+    data-t="shell.protection.review"></button>
 </p>`;
 
 const Element = globalThis.HTMLElement ?? class {};
@@ -25,6 +25,7 @@ class ProtectionNotice extends Element {
   connectedCallback() {
     if (!this.#label) {
       this.innerHTML = markup;
+      fill(this);
       this.#label = this.querySelector('.protection-label');
       this.#warning = this.querySelector('.protection-warning');
       this.#actions = this.querySelector('[data-part="actions"]');

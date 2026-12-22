@@ -1,6 +1,8 @@
 import { userName } from './names.js';
 import { plainOf } from './markdown.js';
 import { showPhoto } from './avatar.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { timeOf } from './view.js';
 import { protectionBoard } from './protection-board.js';
 import './capture-panel.js';
@@ -12,7 +14,8 @@ rows.innerHTML = `
   <div class="pin-item">
     <div class="who"></div>
     <div class="text"></div>
-    <button class="link-btn unpin-btn" type="button">unpin</button>
+    <button class="link-btn unpin-btn" type="button"
+      data-t="chat.panel.unpin"></button>
   </div>
   <li class="member">
     <span class="member-photo" aria-hidden="true" hidden></span>
@@ -25,14 +28,15 @@ rows.innerHTML = `
 const panel = document.createElement('template');
 panel.innerHTML = `
   <header class="panel-header">
-    <span id="panel-title" class="panel-title">Members</span>
+    <span id="panel-title" class="panel-title"
+      data-t="chat.panel.title"></span>
     <span id="panel-meta" class="panel-meta muted" hidden></span>
     <button
       id="panel-close-btn"
       class="link-btn panel-close"
       type="button"
-      title="Close panel (Esc)"
-      aria-label="Close panel"
+      data-t-title="chat.panel.close"
+      data-t-aria="chat.panel.close.aria"
     >
       ×
     </button>
@@ -62,6 +66,7 @@ class ChatPanel extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#heading) {
       this.append(panel.content.cloneNode(true));
+      fill(this);
       this.#heading = this.querySelector('#panel-title');
       this.#pins = this.querySelector('#pin-list');
       this.#members = this.querySelector('#member-list');
@@ -121,25 +126,28 @@ class ChatPanel extends globalThis.HTMLElement {
   paintPins(messages, hasMore = false) {
     const items = messages.map((message) => {
       const item = rows.content.firstElementChild.cloneNode(true);
+      fill(item);
       const time = timeOf(message.timestamp);
       item.dataset.id = message.id;
-      item.querySelector('.who').textContent =
-        `${userName(message.nick)} at ${time}:`;
+      item.querySelector('.who').textContent = t('chat.panel.pinWho', {
+        name: userName(message.nick),
+        time,
+      });
       const text = message.title ?? plainOf(message.content);
-      item.querySelector('.text').textContent = text || '📎 files';
+      item.querySelector('.text').textContent = text || t('chat.panel.files');
       return item;
     });
     if (items.length === 0) {
       const empty = this.ownerDocument.createElement('p');
       empty.className = 'empty';
-      empty.textContent = 'No pinned messages in this chat';
+      empty.textContent = t('chat.panel.pinsEmpty');
       items.push(empty);
     }
     if (hasMore) {
       const more = this.ownerDocument.createElement('button');
       more.type = 'button';
       more.className = 'link-btn load-more pins-more';
-      more.textContent = 'more pinned messages';
+      more.textContent = t('chat.panel.pinsMore');
       items.push(more);
     }
     this.#pins.replaceChildren(...items);
@@ -157,7 +165,7 @@ class ChatPanel extends globalThis.HTMLElement {
       dot.textContent = handle.slice(0, 1);
       item.querySelector('.handle-text').textContent = handle
         ? handle.slice(1)
-        : 'you';
+        : t('chat.panel.you');
       item.dataset.note = state;
       item.querySelector('.state').textContent = noteOf(peer, state);
       return item;

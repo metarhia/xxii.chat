@@ -227,11 +227,13 @@ test(
       `return app.callStage.recording.recorder?.state === 'recording';`,
     );
     const noticed = `const note = document.querySelector('.call-recording');
+      const text = note.textContent.replace(/[\\u2068\\u2069]/g, '');
       return !note.classList.contains('hidden') &&
-        note.textContent === '● @alex recording';`;
+        text === '● @alex recording';`;
     const own = `const note = document.querySelector('.call-recording');
+      const text = note.textContent.replace(/[\\u2068\\u2069]/g, '');
       return !note.classList.contains('hidden') &&
-        /^● \\d\\d:\\d\\d · [\\d.]+ (B|KB|MB)$/.test(note.textContent);`;
+        /^● \\d\\d:\\d\\d · [\\d.]+ (B|KB|MB)$/.test(text);`;
     await waitFor(browser, left, own);
     await waitFor(browser, right, noticed);
     const announced = await harness.run(
@@ -239,7 +241,12 @@ test(
       right,
       `return document.getElementById('call-announcements').textContent;`,
     );
-    assert.ok(announced.includes('alex started recording'), announced);
+    assert.ok(
+      announced
+        .replace(/[\u2068\u2069]/g, '')
+        .includes('alex started recording'),
+      announced,
+    );
 
     await delay(RECORD_MS);
     const control = await run(
@@ -254,9 +261,10 @@ test(
       };`,
     );
     assert.equal(control.text, 'stop');
-    assert.match(control.indicator, /^● \d\d:\d\d · [\d.]+ (B|KB|MB)$/);
+    const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
+    assert.match(plain(control.indicator), /^● \d\d:\d\d · [\d.]+ (B|KB|MB)$/);
     assert.equal(control.pressed, 'true');
-    assert.match(control.state, /^recording · \d\d:\d\d · /);
+    assert.match(plain(control.state), /^recording · \d\d:\d\d · /);
     assert.ok(control.active >= RECORD_MS, `active ${control.active}`);
     await stopRecording(browser, left);
     await harness.wait(
@@ -363,7 +371,9 @@ test(
       left,
       `return Array.from(document.querySelectorAll('.recording-card'))
         .some((card) =>
-          /^● @alex recorded \\d+ min▶ watch$/.test(card.textContent));`,
+          /^● @alex recorded \\d+ min▶ watch$/.test(
+            card.textContent.replace(/[\\u2068\\u2069]/g, ''),
+          ));`,
     );
     await waitFor(browser, right, stopped);
     assert.deepEqual(browser.errors, []);

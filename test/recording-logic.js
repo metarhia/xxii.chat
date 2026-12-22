@@ -329,9 +329,9 @@ test('short dates name today, yesterday, then the day and year', async () => {
   const now = new Date(2026, 10, 26, 9, 0).getTime();
   const at = (year, month, day, hour, minute) =>
     new Date(year, month, day, hour, minute).getTime();
-  assert.equal(dateText(at(2026, 10, 26, 14, 5), now), 'today 14:05');
-  assert.equal(dateText(at(2026, 10, 26, 0, 0), now), 'today 00:00');
-  assert.equal(dateText(at(2026, 10, 25, 23, 59), now), 'yesterday 23:59');
+  assert.equal(dateText(at(2026, 10, 26, 14, 5), now), 'today 02:05 PM');
+  assert.equal(dateText(at(2026, 10, 26, 0, 0), now), 'today 12:00 AM');
+  assert.equal(dateText(at(2026, 10, 25, 23, 59), now), 'yesterday 11:59 PM');
   assert.equal(dateText(at(2026, 10, 20, 14, 5), now), 'Nov 20');
   assert.equal(dateText(at(2026, 0, 3, 14, 5), now), 'Jan 3');
   assert.equal(dateText(at(2025, 10, 20, 14, 5), now), 'Nov 20 2025');

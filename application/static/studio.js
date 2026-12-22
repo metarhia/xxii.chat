@@ -14,6 +14,9 @@ import {
   readStudio,
   updateStudio,
 } from './studio-storage.js';
+import { textError, shownError } from './coded-error.js';
+import { t } from './locale.js';
+
 import { isLowerThirdEligible } from './studio-view.js';
 
 const BRAND_FIELDS = {
@@ -151,7 +154,7 @@ class Studio {
   }
 
   musicFailed(error) {
-    this.#notice = `Could not play Studio music: ${error.message}`;
+    this.#notice = t('studio.musicFailed', { reason: error.message });
     this.paint();
   }
 
@@ -160,7 +163,7 @@ class Studio {
   }
 
   clipFailed(error) {
-    this.#notice = `Could not play Studio clip: ${error.message}`;
+    this.#notice = t('studio.clipFailed', { reason: error.message });
     this.#stopClip();
     this.paint();
   }
@@ -172,7 +175,7 @@ class Studio {
   toggleComment({ id, nick, content }) {
     if (!this.enabled) return;
     const value = {
-      nick: userName(nick) || 'guest',
+      nick: userName(nick) || t('recording.guest'),
       text: commentText(content),
     };
     if (!value.text) return;
@@ -213,7 +216,7 @@ class Studio {
         const person = this.stage.personOf(entry.id);
         if (!isLowerThirdEligible(person)) continue;
         value = {
-          nick: userName(person.nick) || 'guest',
+          nick: userName(person.nick) || t('recording.guest'),
           text: person.title || '',
           local: this.stage.session?.endpoint === entry.id,
         };
@@ -295,7 +298,7 @@ class Studio {
       })
       .then(() => this.#prepareMedia())
       .catch((error) => {
-        this.#notice = error.message;
+        this.#notice = shownError(error);
       })
       .finally(() => this.paint());
     return this.#ready;
@@ -346,7 +349,7 @@ class Studio {
       .catch(() => {
         if (this.#media.get(checksum) !== entry) return;
         this.#media.delete(checksum);
-        this.#notice = `Could not load ${name}`;
+        this.#notice = t('studio.assetFailed', { name });
         this.paint();
       });
   }
@@ -360,7 +363,7 @@ class Studio {
       try {
         await change();
       } catch (error) {
-        this.#notice = error.message;
+        this.#notice = shownError(error);
       }
       if (this.#disposed) return;
       this.paint();
@@ -566,7 +569,11 @@ class Studio {
     await this.#enqueue(() => {
       this.#isNew = studioAction === 'add-scene';
       if (this.#isNew) {
-        const scene = { id: generateUUID(), name: 'Untitled', type: 'live' };
+        const scene = {
+          id: generateUUID(),
+          name: t('studio.untitled'),
+          type: 'live',
+        };
         this.#draft = sceneOf(scene, this.#defaults());
       } else {
         this.#draft = this.#settings.scenes.find((scene) => scene.id === id);
@@ -629,7 +636,7 @@ class Studio {
     if (!draft) return;
     const text = draft.text.trim();
     if (!text) {
-      this.#notice = 'Enter banner text';
+      this.#notice = t('studio.bannerEmpty');
       this.paint();
       return;
     }
@@ -675,14 +682,16 @@ class Studio {
     if (!draft) return;
     const scene = sceneOf(draft, this.#defaults());
     if (!scene) {
-      this.#notice = 'Enter a scene name';
+      this.#notice = t('studio.sceneEmpty');
       this.paint();
       return;
     }
     const isNew = this.#isNew;
     await this.#changeScenes((settings) => {
       const found = settings.scenes.some(({ id }) => id === scene.id);
-      if (!found && !isNew) throw new Error('This scene was deleted');
+      if (!found && !isNew) {
+        throw textError('studio.error.sceneDeleted');
+      }
       const scenes = found
         ? settings.scenes.map((current) =>
             current.id === scene.id ? scene : current,

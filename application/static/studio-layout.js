@@ -2,6 +2,7 @@ import { choose, flagOf, bounded, countOf } from './layout.js';
 import { REFERENCE_HEIGHT } from './layout.js';
 import { defaultsOf, PROGRAM_FIELDS } from './record-panel.js';
 import { isHashObject } from './metautil.js';
+import { t } from './locale.js';
 import { trimmedOf } from './view.js';
 
 const SCENE_TYPES = ['live', 'countdown', 'intermission'];
@@ -104,10 +105,14 @@ const sceneOf = (value, defaults = defaultsOf()) => {
 
 const builtInScenes = (defaults = defaultsOf()) => {
   const scenes = [
-    { id: 'starting-soon', name: 'Starting soon', type: 'countdown' },
-    { id: 'live', name: 'Live', type: 'live' },
-    { id: 'break', name: 'Be right back', type: 'intermission' },
-    { id: 'ending', name: 'Ending', type: 'intermission' },
+    {
+      id: 'starting-soon',
+      name: t('studio.scene.startingSoon'),
+      type: 'countdown',
+    },
+    { id: 'live', name: t('studio.scene.live'), type: 'live' },
+    { id: 'break', name: t('studio.scene.break'), type: 'intermission' },
+    { id: 'ending', name: t('studio.scene.ending'), type: 'intermission' },
   ].map((scene) => {
     const isLive = scene.type === 'live';
     return sceneOf(

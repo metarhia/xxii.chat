@@ -1,4 +1,5 @@
 import { createIcon } from './icons.js';
+import { t } from './locale.js';
 import { Menu, dismissMenu } from './overlays.js';
 import { REACTIONS } from './call-hands.js';
 import { helpOf } from './call-keys.js';
@@ -9,17 +10,17 @@ import { preferences } from './preferences.js';
 import { timeText } from './recording-files.js';
 import { CAMERA_FIELDS, labelOf } from './record-panel.js';
 
-const PIP_MISSING = 'Picture-in-picture is not available in this browser';
+const pipMissing = () => t('call.pip.missing');
 const MARGIN = 8;
-const MIC_HINT = 'Microphone · Ctrl D (hold Space to talk)';
-const REACT_HINT = 'Reactions and raise hand · Ctrl Alt H';
-const CAMERA_HINT = 'Camera · Ctrl E';
+const micHint = () => t('call.hint.mic');
+const reactHint = () => t('call.hint.react');
+const cameraHint = () => t('call.hint.camera');
 const CAMERA_CAPTIONS = {
-  placement: 'Picture',
-  cameraSize: 'Size',
-  cameraShape: 'Shape',
-  cameraVertical: 'Vertical',
-  cameraHorizontal: 'Horizontal',
+  placement: 'call.picture.placement',
+  cameraSize: 'call.picture.size',
+  cameraShape: 'call.picture.shape',
+  cameraVertical: 'call.picture.vertical',
+  cameraHorizontal: 'call.picture.horizontal',
 };
 const SEPARATOR = { kind: 'separator' };
 const STRIP_LAYOUTS = ['spotlight', 'sidebar'];
@@ -30,21 +31,29 @@ const TOOLBAR_TAG = 'xxii-call-toolbar';
 const TOOLBAR_MENU = 'xxii-call-toolbar-menu';
 
 const OPENERS = {
-  'mic-menu': { kind: 'mic', label: 'Audio options', placement: 'top' },
-  'camera-menu': { kind: 'camera', label: 'Video options', placement: 'top' },
-  reactions: { kind: 'reactions', label: 'Reactions', placement: 'top' },
-  more: { kind: 'more', label: 'More options', placement: 'top' },
+  'mic-menu': { kind: 'mic', label: 'call.controls.audio', placement: 'top' },
+  'camera-menu': {
+    kind: 'camera',
+    label: 'call.controls.video',
+    placement: 'top',
+  },
+  reactions: {
+    kind: 'reactions',
+    label: 'call.controls.reactions',
+    placement: 'top',
+  },
+  more: { kind: 'more', label: 'call.controls.more', placement: 'top' },
   'sharing-menu': {
     kind: 'sharing',
-    label: 'Sharing options',
+    label: 'call.controls.sharing',
     placement: 'bottom',
   },
 };
 
 const NO_DEVICE = {
-  mic: 'No microphone found',
-  camera: 'No camera found',
-  speaker: 'No speaker found',
+  mic: 'call.device.none.mic',
+  camera: 'call.device.none.camera',
+  speaker: 'call.device.none.speaker',
 };
 
 const deviceKey = (media) => {
@@ -131,9 +140,9 @@ const createRecord = () => {
   const button = createControl(
     'record',
     'record',
-    'record',
-    'Record',
-    'Record',
+    t('call.controls.record.label'),
+    t('call.controls.record'),
+    t('call.controls.record'),
   );
   button.classList.add('call-record-control');
   button.setAttribute('aria-pressed', 'false');
@@ -144,9 +153,9 @@ const createPause = () => {
   const button = createControl(
     'record-pause',
     'pause',
-    'pause',
-    'Pause',
-    'Pause',
+    t('call.controls.pause.label'),
+    t('call.controls.pause'),
+    t('call.controls.pause'),
   );
   button.classList.add('call-pause-control', 'hidden');
   button.setAttribute('aria-pressed', 'false');
@@ -154,7 +163,13 @@ const createPause = () => {
 };
 
 const createMore = () => {
-  const button = createControl('more', 'more', 'more', 'More options', 'More');
+  const button = createControl(
+    'more',
+    'more',
+    t('call.controls.more.label'),
+    t('call.controls.more'),
+    t('call.controls.more.hint'),
+  );
   button.setAttribute('aria-haspopup', 'menu');
   button.setAttribute('aria-expanded', 'false');
   button.classList.add('call-more');
@@ -163,8 +178,14 @@ const createMore = () => {
 };
 
 const createReactions = () => {
-  const name = 'Reactions';
-  const button = createControl('reactions', 'react', 'react', name, REACT_HINT);
+  const name = t('call.controls.reactions');
+  const button = createControl(
+    'reactions',
+    'react',
+    t('call.controls.react'),
+    name,
+    reactHint(),
+  );
   button.setAttribute('aria-haspopup', 'menu');
   button.setAttribute('aria-expanded', 'false');
   button.classList.add('call-react');
@@ -172,12 +193,12 @@ const createReactions = () => {
 };
 
 const createShare = () => {
-  const hint = 'Share screen · Ctrl Alt S';
+  const hint = t('call.hint.share');
   const button = createControl(
     'share',
     'screen',
-    'share',
-    'Share screen',
+    t('call.controls.share.label'),
+    t('call.controls.share'),
     hint,
   );
   button.setAttribute('aria-pressed', 'false');
@@ -189,9 +210,9 @@ const createLeave = () => {
   const button = createControl(
     'leave',
     'leave',
-    'leave',
-    'Leave call',
-    'Leave',
+    t('call.controls.leave.label'),
+    t('call.controls.leave'),
+    t('call.controls.leave.hint'),
   );
   button.classList.add('call-leave');
   return button;
@@ -201,28 +222,38 @@ const fillToolbar = (bar) => {
   const sound = createElement('button', 'link-btn call-sound');
   sound.type = 'button';
   sound.dataset.action = 'enable-sound';
-  sound.textContent = 'enable sound';
+  sound.textContent = t('call.controls.sound');
   const footer = createElement('footer', 'call-controls');
   footer.setAttribute('role', 'toolbar');
-  footer.setAttribute('aria-label', 'Call controls');
+  footer.setAttribute('aria-label', t('call.controls.bar'));
   const mic = createSplit(
     'mic',
     'mic',
-    'mic',
-    'Microphone',
-    MIC_HINT,
-    'Audio options',
+    t('call.controls.mic.label'),
+    t('call.controls.mic'),
+    micHint(),
+    t('call.controls.audio'),
   );
   const camera = createSplit(
     'camera',
     'camera',
-    'camera',
-    'Camera',
-    CAMERA_HINT,
-    'Video options',
+    t('call.controls.camera.label'),
+    t('call.controls.camera'),
+    cameraHint(),
+    t('call.controls.video'),
   );
-  const people = createToggle('people', 'people', 'people', 'People');
-  const chat = createToggle('chat', 'chat', 'chat', 'Chat');
+  const people = createToggle(
+    'people',
+    'people',
+    t('call.controls.people.label'),
+    t('call.controls.people'),
+  );
+  const chat = createToggle(
+    'chat',
+    'chat',
+    t('call.controls.chat.label'),
+    t('call.controls.chat'),
+  );
   footer.append(
     createGroup('left', mic, camera),
     createGroup(
@@ -242,13 +273,13 @@ const fillToolbar = (bar) => {
 const createSharing = () => {
   const pill = createElement('span', 'call-sharing hidden');
   const text = createElement('span', 'call-sharing-text');
-  text.textContent = '● sharing screen';
+  text.textContent = t('call.controls.sharing.on');
   const more = createElement('button', 'call-sharing-menu');
   more.type = 'button';
   more.dataset.action = 'sharing-menu';
   more.textContent = '⋯';
-  more.title = 'Sharing options';
-  more.setAttribute('aria-label', 'Sharing options');
+  more.title = t('call.controls.sharing');
+  more.setAttribute('aria-label', t('call.controls.sharing'));
   more.setAttribute('aria-haspopup', 'menu');
   more.setAttribute('aria-expanded', 'false');
   pill.append(text, more);
@@ -262,7 +293,7 @@ const createReactionButtons = (doc) =>
     button.title = emoji;
     button.dataset.action = 'react';
     button.dataset.reaction = emoji;
-    button.setAttribute('aria-label', `React ${emoji}`);
+    button.setAttribute('aria-label', t('call.react.emoji', { emoji }));
     button.textContent = emoji;
     return button;
   });
@@ -270,17 +301,17 @@ const createReactionButtons = (doc) =>
 const deviceItems = (kind, devices, selected, noun) => {
   const real = devices.filter((device) => device.deviceId);
   if (real.length === 0) {
-    return [{ action: 'none', label: NO_DEVICE[kind], disabled: true }];
+    return [{ action: 'none', label: t(NO_DEVICE[kind]), disabled: true }];
   }
   const isKnown = real.some(({ deviceId }) => deviceId === selected);
   const current = isKnown ? selected : '';
-  const list = [{ deviceId: '', label: 'Default' }, ...real];
+  const list = [{ deviceId: '', label: t('call.device.default') }, ...real];
   return list.map(({ deviceId, label }, index) => ({
     kind: 'radio',
     group: kind,
     action: `device-${kind}`,
     value: deviceId,
-    label: label || `${noun} ${index}`,
+    label: label || t('call.device.unnamed', { noun, index }),
     checked: deviceId === current,
   }));
 };
@@ -301,25 +332,27 @@ const checkbox = (action, label, checked) => ({
 const micItems = (stage) => {
   const { media, preferences } = stage;
   const talk = preferences.pushToTalk;
-  const mics = deviceItems('mic', media.mics, media.micId, 'Microphone');
-  const items = [{ kind: 'group', label: 'Microphone', items: mics }];
+  const micName = t('call.controls.mic');
+  const mics = deviceItems('mic', media.mics, media.micId, micName);
+  const items = [{ kind: 'group', label: micName, items: mics }];
   if (media.canSink) {
+    const speakerName = t('call.device.speaker');
     const speakers = deviceItems(
       'speaker',
       media.speakers,
       media.speakerId,
-      'Speaker',
+      speakerName,
     );
-    speakers.push(indented('test-speaker', 'Test speaker'));
-    items.push({ kind: 'group', label: 'Speaker', items: speakers });
+    speakers.push(indented('test-speaker', t('call.device.test')));
+    items.push({ kind: 'group', label: speakerName, items: speakers });
   }
   const isStrong = preferences.noise === 'strong';
   items.push(
     SEPARATOR,
-    checkbox('setting-noise', 'Strong noise suppression', isStrong),
-    checkbox('setting-pushToTalk', 'Push-to-talk (hold Space)', talk),
+    checkbox('setting-noise', t('call.device.noise'), isStrong),
+    checkbox('setting-pushToTalk', t('call.device.pushToTalk'), talk),
     SEPARATOR,
-    indented('settings', 'Audio settings…'),
+    indented('settings', t('call.device.audioSettings')),
   );
   return items;
 };
@@ -329,13 +362,20 @@ const pictureLabel = (name, value) => {
   return label[0].toUpperCase() + label.slice(1);
 };
 
+const choiceLabel = (action, name, value) => {
+  if (action === 'camera-picture') return pictureLabel(name, value);
+  if (action === 'layout-choice') return t(`call.layout.${value}`);
+  if (action === 'strip-choice') return t(`call.strip.${value}`);
+  return value;
+};
+
 const radioRow = (label, name, values, current, action = `${name}-choice`) => {
   const items = values.map((value) => ({
     kind: 'radio',
     group: name,
     action,
     value,
-    label: action === 'camera-picture' ? pictureLabel(name, value) : value,
+    label: choiceLabel(action, name, value),
     checked: value === current,
     keepOpen: true,
   }));
@@ -344,30 +384,33 @@ const radioRow = (label, name, values, current, action = `${name}-choice`) => {
 
 const cameraItems = (stage) => {
   const { media, preferences } = stage;
+  const cameraName = t('call.controls.camera');
   const cameras = deviceItems(
     'camera',
     media.cameras,
     media.cameraId,
-    'Camera',
+    cameraName,
   );
-  const items = [{ kind: 'group', label: 'Camera', items: cameras }];
+  const items = [{ kind: 'group', label: cameraName, items: cameras }];
   items.push(SEPARATOR);
-  items.push(checkbox('setting-mirror', 'Mirror camera', preferences.mirror));
+  items.push(
+    checkbox('setting-mirror', t('call.device.mirror'), preferences.mirror),
+  );
   if (stage.phone?.matches) {
-    items.push(indented('switch-camera', 'Switch front and back camera'));
+    items.push(indented('switch-camera', t('call.device.switch')));
   }
   items.push(SEPARATOR);
   const picture = stage.cameraPicture;
   for (const { name, values } of CAMERA_FIELDS) {
-    const label = `${CAMERA_CAPTIONS[name]}:`;
+    const label = t(CAMERA_CAPTIONS[name]);
     items.push(radioRow(label, name, values, picture[name], 'camera-picture'));
   }
-  items.push(SEPARATOR, indented('settings', 'Video settings…'));
+  items.push(SEPARATOR, indented('settings', t('call.device.videoSettings')));
   return items;
 };
 
 const reactionItems = (stage) => [
-  checkbox('hand', '✋ Raise hand · Ctrl Alt H', stage.isHandRaised()),
+  checkbox('hand', t('call.react.raise'), stage.isHandRaised()),
 ];
 
 const createKeys = () => {
@@ -375,6 +418,7 @@ const createKeys = () => {
   for (const row of helpOf()) {
     const name = document.createElement('dt');
     const key = document.createElement('kbd');
+    key.setAttribute('translate', 'no');
     key.textContent = row.keys;
     name.append(key);
     const text = document.createElement('dd');
@@ -396,35 +440,41 @@ const hasScreen = (media) => media.screenShared && Boolean(media.screenTrack);
 
 const recordText = (recording) => {
   const recorder = recording?.recorder;
-  if (!recorder) return 'Record';
+  if (!recorder) return t('call.record.idle');
   const time = timeText(recorder.activeMs);
   const isPaused = recorder.state === 'paused';
-  return `● Recording${isPaused ? ' paused' : ''} ${time}`;
+  const key = isPaused ? 'call.record.paused' : 'call.record.active';
+  return t(key, { time });
 };
 
 const peopleText = (stage) => {
   const waiting = stage.isAdmin ? stage.lobby.length : 0;
-  const note = waiting > 0 ? ` · ${waiting} waiting` : '';
-  return `People · ${stage.people.length}${note}`;
+  const count = stage.people.length;
+  if (waiting > 0) return t('call.people.menu.waiting', { count, waiting });
+  return t('call.people.menu', { count });
 };
 
 const unreadOf = (stage) => stage.hooks.unread?.(stage.chat) ?? 0;
 
 const chatText = (stage) => {
   const unread = unreadOf(stage);
-  return unread > 0 ? `Chat · ${unread} unread` : 'Chat';
+  return unread > 0
+    ? t('call.chat.menu', { count: unread })
+    : t('call.controls.chat');
 };
 
 const copyItems = (stage) => {
   const canCopy = stage.isAdmin && stage.kind !== 'direct';
-  return canCopy ? [option('copy-link', 'Copy call link', 'link')] : [];
+  return canCopy ? [option('copy-link', t('call.more.copy'), 'link')] : [];
 };
 
 const phoneItems = (stage) => {
   const { media } = stage;
   const items = [];
   if (media.canScreen) {
-    const label = hasScreen(media) ? 'Stop sharing' : 'Share screen';
+    const label = hasScreen(media)
+      ? t('call.more.stopShare')
+      : t('call.more.share');
     const share = option('share', label, 'screen');
     if (media.screenPending) share.disabled = true;
     items.push(share);
@@ -441,34 +491,45 @@ const phoneItems = (stage) => {
 const viewItems = (stage) => {
   const items = [];
   if (!stage.phone?.matches) {
-    items.push(radioRow('Layout', 'layout', CALL_LAYOUTS, stage.layout));
+    items.push(
+      radioRow(t('call.layout'), 'layout', CALL_LAYOUTS, stage.layout),
+    );
     if (STRIP_LAYOUTS.includes(stage.layout)) {
-      const row = radioRow('Strip', 'strip', STRIP_POSITIONS, stage.strip);
+      const row = radioRow(
+        t('call.strip'),
+        'strip',
+        STRIP_POSITIONS,
+        stage.strip,
+      );
       items.push(row);
     }
   } else if (stage.layout === 'picture') {
-    items.push(radioRow('Layout', 'layout', ['auto', 'picture'], stage.layout));
+    items.push(
+      radioRow(t('call.layout'), 'layout', ['auto', 'picture'], stage.layout),
+    );
   }
   items.push(
-    checkbox('hide-self', 'Hide self view', stage.hideSelf),
-    checkbox('hide-no-video', 'Hide tiles without video', stage.hideNoVideo),
-    checkbox('stats-overlay', 'Stats overlay', stage.statsAll),
-    option('fullscreen', 'Full screen · F', 'expand'),
+    checkbox('hide-self', t('call.view.hideSelf'), stage.hideSelf),
+    checkbox('hide-no-video', t('call.view.hideNoVideo'), stage.hideNoVideo),
+    checkbox('stats-overlay', t('call.view.stats'), stage.statsAll),
+    option('fullscreen', t('call.view.fullscreen'), 'expand'),
   );
-  const pip = option('pip', 'Picture-in-picture', 'pip');
-  const missing = { disabled: true, reason: PIP_MISSING };
+  const pip = option('pip', t('call.view.pip'), 'pip');
+  const missing = { disabled: true, reason: pipMissing() };
   items.push(pipSupported() ? pip : Object.assign(pip, missing));
   return items;
 };
 
 const programItems = (stage) => {
   const items = [
-    option('record-panel', 'Recording options', 'record'),
-    option('recordings', 'Recordings library', 'recordings'),
+    option('record-panel', t('call.recording.options'), 'record'),
+    option('recordings', t('call.program.recordings'), 'recordings'),
   ];
-  if (stage.studio) items.push(option('studio', 'Studio', 'studio'));
+  if (stage.studio) {
+    items.push(option('studio', t('call.program.studio'), 'studio'));
+  }
   if (stage.streaming?.isActive) {
-    items.push(indented('stop-live', 'Stop live'));
+    items.push(indented('stop-live', t('call.program.stopLive')));
   }
   return items;
 };
@@ -476,11 +537,11 @@ const programItems = (stage) => {
 const callItems = (stage, isPhone) => {
   const items = isPhone ? [] : copyItems(stage);
   if (!stage.session?.betweenNodes) {
-    items.push(option('handoff', 'Move to another device', 'devices'));
+    items.push(option('handoff', t('call.more.handoff'), 'devices'));
   }
   items.push(
-    option('shortcuts', 'Keyboard shortcuts · Ctrl /', 'keyboard'),
-    option('settings', 'Settings…', 'settings'),
+    option('shortcuts', t('call.more.shortcuts'), 'keyboard'),
+    option('settings', t('call.more.settings'), 'settings'),
   );
   return items;
 };
@@ -488,10 +549,13 @@ const callItems = (stage, isPhone) => {
 const moreItems = (stage) => {
   const isPhone = stage.phone?.matches === true;
   const groups = [];
-  if (isPhone) groups.push(group('Call', phoneItems(stage)));
-  groups.push(group('View', viewItems(stage)));
-  groups.push(group('Recording and studio', programItems(stage)));
-  const last = group(isPhone ? 'Settings' : 'Call', callItems(stage, isPhone));
+  if (isPhone) groups.push(group(t('call.more.group.call'), phoneItems(stage)));
+  groups.push(group(t('call.more.group.view'), viewItems(stage)));
+  groups.push(group(t('call.more.group.program'), programItems(stage)));
+  const lastLabel = isPhone
+    ? t('call.more.group.settings')
+    : t('call.more.group.call');
+  const last = group(lastLabel, callItems(stage, isPhone));
   groups.push(last);
   const items = [];
   for (const entry of groups) {
@@ -502,8 +566,8 @@ const moreItems = (stage) => {
 };
 
 const sharingItems = (stage) => [
-  checkbox('screen-motion', 'Optimize for video', stage.media.screenMotion),
-  { action: 'stop-screen', label: 'Stop sharing' },
+  checkbox('screen-motion', t('call.share.motion'), stage.media.screenMotion),
+  { action: 'stop-screen', label: t('call.more.stopShare') },
 ];
 
 const ITEMS = {
@@ -544,9 +608,9 @@ const CHOICES = {
 
 const createLeaveDialog = () => {
   const dialog = createElement('dialog', 'call-leave-dialog');
-  dialog.setAttribute('aria-label', 'Leave the call?');
+  dialog.setAttribute('aria-label', t('call.leave.title'));
   const title = createElement('p', 'call-leave-title');
-  title.textContent = 'Leave the call?';
+  title.textContent = t('call.leave.title');
   const actions = createElement('div', 'call-leave-actions');
   const make = (value, label, className) => {
     const button = createElement('button', `link-btn ${className}`);
@@ -557,9 +621,9 @@ const createLeaveDialog = () => {
     return button;
   };
   actions.append(
-    make('leave', 'leave', 'call-leave-now'),
-    make('end', 'end for everyone', 'call-leave-end'),
-    make('cancel', 'cancel', 'call-leave-cancel'),
+    make('leave', t('call.leave.now'), 'call-leave-now'),
+    make('end', t('call.leave.end'), 'call-leave-end'),
+    make('cancel', t('call.leave.cancel'), 'call-leave-cancel'),
   );
   dialog.append(title, actions);
   return dialog;
@@ -567,9 +631,9 @@ const createLeaveDialog = () => {
 
 const createKeysDialog = () => {
   const dialog = createElement('dialog', 'call-keys-dialog');
-  dialog.setAttribute('aria-label', 'Keyboard shortcuts');
+  dialog.setAttribute('aria-label', t('call.keys.title'));
   const title = createElement('p', 'call-keys-title');
-  title.textContent = 'Keyboard shortcuts';
+  title.textContent = t('call.keys.title');
   const actions = createElement('div', 'call-keys-actions');
   const make = (value, label) => {
     const button = createElement('button', 'link-btn');
@@ -579,7 +643,10 @@ const createKeysDialog = () => {
     button.dataset.choice = value;
     return button;
   };
-  actions.append(make('all', 'all shortcuts'), make('close', 'close'));
+  actions.append(
+    make('all', t('call.keys.all')),
+    make('close', t('call.keys.close')),
+  );
   dialog.append(title, createKeys(), actions);
   return dialog;
 };
@@ -632,11 +699,17 @@ const paintDeviceToggles = (mic, camera, media) => {
 };
 
 const paintReaction = (button, isRaised) => {
-  const name = isRaised ? 'Reactions, hand raised' : 'Reactions';
+  const name = isRaised
+    ? t('call.controls.reactions.raised')
+    : t('call.controls.reactions');
   button.classList.toggle('raised', isRaised);
   button.setAttribute('aria-label', name);
   const label = button.querySelector('.call-label');
-  if (label) label.textContent = isRaised ? 'hand' : 'react';
+  if (label) {
+    label.textContent = isRaised
+      ? t('call.controls.hand')
+      : t('call.controls.react');
+  }
   setIcon(button, isRaised ? 'hand' : 'react');
 };
 
@@ -656,10 +729,10 @@ const paintCapture = (root, media) => {
   paintSplit(camera, media.cameraOn, DEVICE_ICONS.camera);
   mic.classList.toggle('warn', media.micMissing);
   camera.classList.toggle('warn', media.cameraMissing);
-  const micNote = media.micMissing ? ' · No microphone found' : '';
-  const cameraNote = media.cameraMissing ? ' · No camera found' : '';
-  mic.querySelector('.call-control').title = MIC_HINT + micNote;
-  camera.querySelector('.call-control').title = CAMERA_HINT + cameraNote;
+  const micNote = media.micMissing ? t('call.device.missing.mic') : '';
+  const cameraNote = media.cameraMissing ? t('call.device.missing.camera') : '';
+  mic.querySelector('.call-control').title = micHint() + micNote;
+  camera.querySelector('.call-control').title = cameraHint() + cameraNote;
 };
 
 const isCaptureBar = (root) =>
@@ -673,7 +746,9 @@ const paintShare = (root, media, isPhone) => {
   button.classList.toggle('active', isOn);
   button.setAttribute('aria-pressed', `${isOn}`);
   button.disabled = media.screenPending;
-  button.querySelector('.call-label').textContent = isOn ? 'stop' : 'share';
+  button.querySelector('.call-label').textContent = isOn
+    ? t('call.controls.stop')
+    : t('call.controls.share.label');
   setIcon(button, isOn ? 'screen-off' : 'screen');
 };
 
@@ -683,7 +758,10 @@ const paintMore = (root, count) => {
   badge.textContent = count > 0 ? `${count}` : '';
   badge.classList.toggle('hidden', count === 0);
   more.classList.toggle('alert', count > 0);
-  const name = count > 0 ? `More options, ${count} new` : 'More options';
+  const name =
+    count > 0
+      ? t('call.controls.more.new', { count })
+      : t('call.controls.more');
   more.setAttribute('aria-label', name);
 };
 
@@ -796,7 +874,9 @@ const createToolbar = () => {
       this.dataset.mode = mode;
       const isCapture = mode === 'capture';
       const footer = this.querySelector('.call-controls');
-      const label = isCapture ? 'Recording controls' : 'Call controls';
+      const label = isCapture
+        ? t('call.controls.bar.recording')
+        : t('call.controls.bar');
       footer?.setAttribute('aria-label', label);
       this.querySelector('.call-sound')?.classList.toggle('hidden', isCapture);
       const hidden = [
@@ -828,13 +908,19 @@ const createToolbar = () => {
       const { footer } = this;
       const people = footer.querySelector('[data-action="people"]');
       const chat = footer.querySelector('[data-action="chat"]');
-      paintPanel(people, isPeople, `${peopleCount}`, 'People');
-      const peopleName = waiting > 0 ? `People, ${waiting} waiting` : 'People';
+      paintPanel(people, isPeople, `${peopleCount}`, t('call.controls.people'));
+      const peopleName =
+        waiting > 0
+          ? t('call.controls.people.waiting', { count: waiting })
+          : t('call.controls.people');
       people.setAttribute('aria-label', peopleName);
       people.classList.toggle('alert', waiting > 0);
       const count = unread > 0 ? `${unread}` : '';
-      paintPanel(chat, isChat, count, 'Chat');
-      const chatName = unread > 0 ? `Chat, ${unread} unread` : 'Chat';
+      paintPanel(chat, isChat, count, t('call.controls.chat'));
+      const chatName =
+        unread > 0
+          ? t('call.controls.chat.unread', { count: unread })
+          : t('call.controls.chat');
       chat.setAttribute('aria-label', chatName);
       paintMore(footer, isPhone ? waiting + unread : 0);
     }
@@ -933,7 +1019,8 @@ class CallControls {
 
   open(action, trigger, options = {}) {
     const stage = this.#stage;
-    const { kind, label, placement } = OPENERS[action];
+    const { kind, label: labelKey, placement } = OPENERS[action];
+    const label = t(labelKey);
     if (!stage.media) return;
     const doc = trigger.ownerDocument;
     const menu = doc === document ? this.#menu : this.#pip;
@@ -1120,5 +1207,5 @@ class CallControls {
 }
 
 export { CallControls, createSharing, createIconButton, pipSupported };
-export { paintDeviceToggles, paintReaction, PIP_MISSING, MIC_HINT };
-export { CAMERA_HINT, REACT_HINT };
+export { paintDeviceToggles, paintReaction, pipMissing };
+export { micHint, cameraHint, reactHint };

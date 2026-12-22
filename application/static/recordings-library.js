@@ -1,6 +1,8 @@
 import { createIcon } from './icons.js';
 import { Press } from './overlays.js';
 import { sizeText, timeText } from './recording-files.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { button, element, emit, paintRange } from './view.js';
 
 const ACTIONS = {
@@ -37,13 +39,17 @@ const markup = `
     <button
       class="recordings-preview-close"
       type="button"
-      aria-label="Close preview"
-      title="Close preview"
+      data-t-aria="recording.library.closePreview"
+      data-t-title="recording.library.closePreview"
     >
       ×
     </button>
   </div>
-  <ul class="recordings-list list" tabindex="0" aria-label="Recordings"></ul>
+  <ul
+    class="recordings-list list"
+    tabindex="0"
+    data-t-aria="recording.library.list"
+  ></ul>
 `;
 
 const itemMarkup = `
@@ -57,11 +63,21 @@ const itemMarkup = `
     <div class="recording-info">
       <strong class="recording-title"></strong>
       <form class="recording-form hidden">
-        <input type="text" aria-label="Recording title" required />
-        <button class="link-btn" type="submit">save</button>
-        <button class="recording-cancel link-btn" type="button">
-          cancel
-        </button>
+        <input
+          type="text"
+          data-t-aria="recording.library.title"
+          required
+        />
+        <button
+          class="link-btn"
+          type="submit"
+          data-t="recording.library.save"
+        ></button>
+        <button
+          class="recording-cancel link-btn"
+          type="button"
+          data-t="recording.library.cancel"
+        ></button>
       </form>
       <p class="recording-meta muted">
         <span class="recording-meta-text"></span>
@@ -71,40 +87,40 @@ const itemMarkup = `
         <button
           class="recording-play icon-btn"
           type="button"
-          aria-label="Play"
-          title="Play"
+          data-t-aria="recording.library.play"
+          data-t-title="recording.library.play"
         ></button>
         <button
           class="recording-edit icon-btn"
           type="button"
-          aria-label="Edit"
-          title="Edit"
+          data-t-aria="recording.library.edit"
+          data-t-title="recording.library.edit"
           hidden
         ></button>
         <a
           class="recording-download icon-btn"
-          aria-label="Download"
-          title="Download"
+          data-t-aria="recording.library.download"
+          data-t-title="recording.library.download"
           hidden
         ></a>
         <button
           class="recording-delete icon-btn"
           type="button"
-          aria-label="Delete"
-          title="Delete"
+          data-t-aria="recording.library.delete"
+          data-t-title="recording.library.delete"
         ></button>
         <button
           class="recording-more icon-btn"
           type="button"
-          aria-label="More actions"
-          title="More actions"
+          data-t-aria="recording.library.more"
+          data-t-title="recording.library.more"
           aria-haspopup="menu"
           aria-expanded="false"
         ></button>
       </div>
       <progress
         class="recording-export-progress"
-        aria-label="Recording export progress"
+        data-t-aria="recording.library.exportProgress"
         value="0"
         max="100"
         hidden
@@ -122,14 +138,18 @@ const actionOf = (control) => {
 
 const paintPlay = (player, play) => {
   const paused = player.paused || player.ended;
-  const label = paused ? 'Play recording' : 'Pause recording';
+  const label = paused
+    ? t('recording.player.play')
+    : t('recording.player.pause');
   play.setAttribute('aria-label', label);
   play.title = label;
   play.replaceChildren(createIcon(paused ? 'play' : 'pause'));
 };
 
 const paintMute = (player, mute) => {
-  const label = player.muted ? 'Unmute recording' : 'Mute recording';
+  const label = player.muted
+    ? t('recording.player.unmute')
+    : t('recording.player.mute');
   mute.title = label;
   mute.setAttribute('aria-label', label);
   mute.replaceChildren(createIcon(player.muted ? 'speaker-off' : 'speaker'));
@@ -145,7 +165,10 @@ const paintProgress = (player, progress, stop) => {
   if (!known) return void progress.removeAttribute('aria-valuetext');
   const at = timeText(currentTime * SECOND_MS);
   const total = timeText(duration * SECOND_MS);
-  progress.setAttribute('aria-valuetext', `${at} of ${total}`);
+  progress.setAttribute(
+    'aria-valuetext',
+    t('recording.player.seekValue', { at, total }),
+  );
 };
 
 const createPlayerControls = (player) => {
@@ -158,11 +181,11 @@ const createPlayerControls = (player) => {
   progress.type = 'range';
   progress.max = String(PERCENT);
   progress.step = 'any';
-  progress.setAttribute('aria-label', 'Seek recording');
-  stop.title = 'Stop recording';
+  progress.setAttribute('aria-label', t('recording.player.seek'));
+  stop.title = t('recording.player.stop');
   stop.setAttribute('aria-label', stop.title);
   stop.append(createIcon('stop'));
-  download.title = 'Download recording';
+  download.title = t('recording.player.download');
   download.setAttribute('aria-label', download.title);
   download.append(createIcon('download'));
   play.onclick = () => {
@@ -307,6 +330,7 @@ class RecordingsLibrary extends Element {
     } else {
       image.remove();
     }
+    fill(row);
     this.paint(row, model);
     return row;
   }
@@ -392,6 +416,7 @@ class RecordingsLibrary extends Element {
   #mount() {
     const doc = this.ownerDocument;
     this.innerHTML = markup;
+    fill(this);
     this.#rows = doc.createElement('template');
     this.#rows.innerHTML = itemMarkup;
     this.#list = this.querySelector('.recordings-list');
@@ -574,7 +599,10 @@ class RecordingsLibrary extends Element {
     const selected = this.#selected.has(row.dataset.id);
     row.classList.toggle('linked', selected);
     const title = row.querySelector('.recording-title').textContent;
-    row.setAttribute('aria-label', selected ? `${title}, selected` : title);
+    row.setAttribute(
+      'aria-label',
+      selected ? t('recording.item.selected', { title }) : title,
+    );
     return selected;
   }
 
@@ -593,8 +621,12 @@ class RecordingsLibrary extends Element {
     const total = sizeText(
       sizes.reduce((bytes, size) => bytes + Number(size), 0),
     );
-    const size = sizes.includes('') ? `${total} known` : total;
-    summary.textContent = bar.hidden ? '' : `${count} selected · ${size}`;
+    const size = sizes.includes('')
+      ? t('recording.selection.known', { size: total })
+      : total;
+    summary.textContent = bar.hidden
+      ? ''
+      : t('recording.selection.summary', { count, size });
     bar.querySelector('[data-selection="attach"]').disabled = selected.some(
       (row) => row.dataset.canAttach !== 'true',
     );

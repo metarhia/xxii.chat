@@ -1,6 +1,7 @@
 import { fileUrlOf } from './file-playback.js';
 import { isFileItem } from './personal-registry.js';
 import { personalScope } from './scopes.js';
+import { textError } from './coded-error.js';
 
 const hueOf = (id) => {
   let hash = 0;
@@ -46,16 +47,16 @@ const PHOTO_TYPES = [
 
 const avatarOf = async (file) => {
   if (!PHOTO_TYPES.includes(file.type) || file.size > MAX_IMPORT) {
-    throw new Error('Choose a JPEG, PNG, WebP, GIF, or AVIF up to 10 MB.');
+    throw textError('error.avatar.type');
   }
   const image = await globalThis.createImageBitmap(file).catch(() => null);
-  if (!image) throw new Error('This image could not be opened.');
+  if (!image) throw textError('error.avatar.open');
   try {
     const canvas = document.createElement('canvas');
     canvas.width = PHOTO_SIDE;
     canvas.height = PHOTO_SIDE;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('This browser could not prepare the photo.');
+    if (!ctx) throw textError('error.avatar.canvas');
     const { width, height } = image;
     const side = Math.min(width, height);
     ctx.fillStyle = '#fff';
@@ -67,7 +68,7 @@ const avatarOf = async (file) => {
       canvas.toBlob(resolve, JPEG, 0.82);
     });
     if (!avatar?.size || avatar.size > MAX_PHOTO || avatar.type !== JPEG) {
-      throw new Error('This photo could not be saved.');
+      throw textError('error.avatar.save');
     }
     return avatar;
   } finally {

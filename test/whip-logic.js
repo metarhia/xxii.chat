@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const load = () => import('../application/static/whip.js');
+const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
 
 const valid = {
   id: 'one',
@@ -213,9 +214,9 @@ test('retries: 2, 5, then 10 seconds, and give up after 5', async () => {
   assert.deepEqual(retryOf(4), { stop: false, delay: 10000 });
   assert.equal(retryOf(5).stop, true);
   assert.equal(retryOf(6).stop, true);
-  assert.equal(retryText(2, 5000), 'retrying in 5 s (attempt 2 of 5)');
+  assert.equal(plain(retryText(2, 5000)), 'retrying in 5 s (attempt 2 of 5)');
   assert.equal(
-    giveUpText('Twitch'),
+    plain(giveUpText('Twitch')),
     'Stream to Twitch stopped after 5 failed attempts',
   );
 });
@@ -228,19 +229,16 @@ test('retries: which statuses retry and which stop', async () => {
   for (const status of [200, 204, 301, 400, 401, 403, 404, 409, 415]) {
     assert.equal(isRetryStatus(status), false, `${status}`);
   }
-  assert.deepEqual(verdictOf({ status: 503, statusText: 'Unavailable' }), {
-    retry: true,
-    reason: 'Unavailable (503)',
-  });
-  assert.deepEqual(verdictOf({ status: 401, statusText: 'Unauthorized' }), {
-    retry: false,
-    reason: 'Unauthorized (401)',
-  });
-  assert.deepEqual(verdictOf({ status: 404, statusText: '' }), {
-    retry: false,
-    reason: 'Not Found (404)',
-  });
-  assert.equal(verdictOf({ status: 418 }).reason, 'Rejected (418)');
+  const unavailable = verdictOf({ status: 503, statusText: 'Unavailable' });
+  assert.equal(unavailable.retry, true);
+  assert.equal(plain(unavailable.reason), 'Unavailable (503)');
+  const unauthorized = verdictOf({ status: 401, statusText: 'Unauthorized' });
+  assert.equal(unauthorized.retry, false);
+  assert.equal(plain(unauthorized.reason), 'Unauthorized (401)');
+  const missing = verdictOf({ status: 404, statusText: '' });
+  assert.equal(missing.retry, false);
+  assert.equal(plain(missing.reason), 'Not Found (404)');
+  assert.equal(plain(verdictOf({ status: 418 }).reason), 'Rejected (418)');
 });
 
 test('retries: network errors and lost connections retry', async () => {
@@ -280,7 +278,7 @@ test('health: Mbps from two byte counters with one decimal', async () => {
   const health = healthOf(before, after, 3000);
   assert.equal(health.mbps, 5.8);
   assert.deepEqual(health.warnings, []);
-  assert.equal(health.text, 'LIVE · 5.8 Mbps');
+  assert.equal(plain(health.text), 'LIVE · 5.8 Mbps');
 });
 
 test('health: audio entries and missing fields are ignored', async () => {
@@ -302,10 +300,10 @@ test('health: warns when limited by bandwidth or cpu', async () => {
   const before = sampleOf([outbound(0)], 0);
   const slow = outbound(300000, { qualityLimitationReason: 'bandwidth' });
   const health = healthOf(before, sampleOf([slow], 2000), 3000);
-  assert.equal(health.text, 'LIVE · 1.2 Mbps · limited by bandwidth');
+  assert.equal(plain(health.text), 'LIVE · 1.2 Mbps · limited by bandwidth');
   const busy = outbound(300000, { qualityLimitationReason: 'cpu' });
   const cpu = healthOf(before, sampleOf([busy], 2000), 3000);
-  assert.deepEqual(cpu.warnings, ['limited by cpu']);
+  assert.deepEqual(cpu.warnings.map(plain), ['limited by cpu']);
 });
 
 test('health: warns above 5% loss with the rounded percentage', async () => {
@@ -314,7 +312,7 @@ test('health: warns above 5% loss with the rounded percentage', async () => {
   const lossy = (fraction) =>
     sampleOf([outbound(750000), remote(fraction, 0.04)], 2000);
   const high = healthOf(before, lossy(0.07), 3000);
-  assert.equal(high.text, 'LIVE · 3.0 Mbps · 7% loss');
+  assert.equal(plain(high.text), 'LIVE · 3.0 Mbps · 7% loss');
   assert.deepEqual(healthOf(before, lossy(0.05), 3000).warnings, []);
   assert.deepEqual(healthOf(before, lossy(0), 3000).warnings, []);
   assert.equal(lossy(0.04).rtt, 40);
@@ -327,7 +325,7 @@ test('health: low frame rate warns only after 6 seconds', async () => {
   assert.deepEqual(healthOf(before, slow, 4000).warnings, []);
   assert.deepEqual(healthOf(before, slow, 6000).warnings, []);
   const late = healthOf(before, slow, 6001);
-  assert.equal(late.text, 'LIVE · 3.0 Mbps · 14 fps');
+  assert.equal(plain(late.text), 'LIVE · 3.0 Mbps · 14 fps');
   const edge = sampleOf([outbound(750000, { framesPerSecond: 20 })], 2000);
   assert.deepEqual(healthOf(before, edge, 9000).warnings, []);
   const unknown = sampleOf([outbound(750000, { framesPerSecond: null })], 2000);
@@ -343,7 +341,7 @@ test('health: warnings combine and a reset counter reads zero', async () => {
   ];
   const health = healthOf(before, sampleOf(entries, 2000), 8000);
   assert.equal(
-    health.text,
+    plain(health.text),
     'LIVE · 0.0 Mbps · limited by cpu · 20% loss · 10 fps',
   );
   const same = healthOf(before, sampleOf([outbound(5000000)], 0), 8000);
@@ -513,7 +511,7 @@ test('relay: a refusal fails the destination without retrying', async () => {
     const stream = await makeStream(relay);
     await stream.start();
     assert.equal(stream.state, 'failed');
-    assert.equal(stream.text, 'failed: The address is not allowed');
+    assert.equal(plain(stream.text), 'failed: The address is not allowed');
   });
 });
 
@@ -526,7 +524,7 @@ test('relay: relay statuses follow the same retry rules', async () => {
     const stream = await makeStream(relay);
     await stream.start();
     assert.equal(stream.state, 'failed');
-    assert.equal(stream.text, 'failed: Unauthorized (401)');
+    assert.equal(plain(stream.text), 'failed: Unauthorized (401)');
   });
 });
 

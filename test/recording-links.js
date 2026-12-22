@@ -91,7 +91,7 @@ const linksOf = (names) => `
   const names = ${JSON.stringify(names)};
   const read = (element) => Array.from(
     element.querySelectorAll('[data-action="watch-recording"]'),
-    (button) => button.textContent);
+    (button) => button.textContent.replace(/[\u2068\u2069]/g, ''));
   const texts = {};
   for (const card of app.messageList.querySelectorAll('.call-card')) {
     texts[names[card.dataset.id] ?? card.dataset.id] = read(card);

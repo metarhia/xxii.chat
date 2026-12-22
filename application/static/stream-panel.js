@@ -1,5 +1,6 @@
 import { createButton } from './record-panel.js';
 import { NAME_LENGTH, MIN_BITRATE, MAX_BITRATE } from './whip.js';
+import { t } from './locale.js';
 import { labeled } from './view.js';
 
 const MBPS = 1000000;
@@ -9,11 +10,11 @@ const createField = (name, label, type, attributes = {}) => {
   control.dataset.stream = name;
   control.type = type;
   Object.assign(control, attributes);
-  return labeled(control, label);
+  return labeled(control, t(label));
 };
 
 const createAction = (name, label, id = '') => {
-  const button = createButton(name, label);
+  const button = createButton(name, t(label));
   delete button.dataset.action;
   button.dataset.streamAction = name;
   if (id) button.dataset.id = id;
@@ -28,16 +29,16 @@ const createEditor = () => {
   const actions = document.createElement('div');
   actions.className = 'record-actions';
   actions.append(
-    createAction('save-destination', 'Save destination'),
-    createAction('cancel-destination', 'Cancel'),
+    createAction('save-destination', 'stream.save'),
+    createAction('cancel-destination', 'stream.cancel'),
   );
   box.append(
-    createField('name', 'Destination name', 'text', {
+    createField('name', 'stream.name', 'text', {
       maxLength: NAME_LENGTH,
     }),
-    createField('url', 'WHIP endpoint', 'url'),
-    createField('token', 'Token', 'password', { autocomplete: 'off' }),
-    createField('bitrate', 'Bitrate (Mbps)', 'number', {
+    createField('url', 'stream.url', 'url'),
+    createField('token', 'stream.token', 'password', { autocomplete: 'off' }),
+    createField('bitrate', 'stream.bitrate', 'number', {
       min: MIN_BITRATE / MBPS,
       max: MAX_BITRATE / MBPS,
       step: 0.5,
@@ -70,10 +71,10 @@ const createDestinationRow = (destination) => {
   host.textContent = hostOf(url);
   const status = document.createElement('span');
   status.className = 'stream-status';
-  const edit = createAction('edit-destination', 'Edit', id);
-  edit.setAttribute('aria-label', `Edit destination: ${name}`);
-  const remove = createAction('delete-destination', 'Delete', id);
-  remove.setAttribute('aria-label', `Delete destination: ${name}`);
+  const edit = createAction('edit-destination', 'stream.edit', id);
+  edit.setAttribute('aria-label', t('stream.editAria', { name }));
+  const remove = createAction('delete-destination', 'stream.delete', id);
+  remove.setAttribute('aria-label', t('stream.deleteAria', { name }));
   row.append(label, host, status, edit, remove);
   return row;
 };
@@ -107,7 +108,7 @@ const createDestinationBox = () => {
   box.className = 'studio-options';
   box.dataset.studioSection = 'destinations';
   const legend = document.createElement('legend');
-  legend.textContent = 'Destinations';
+  legend.textContent = t('stream.destinations');
   const list = document.createElement('ul');
   list.className = 'call-roster';
   list.dataset.streamList = '';
@@ -117,7 +118,7 @@ const createDestinationBox = () => {
   box.append(
     legend,
     list,
-    createAction('add-destination', 'Add destination'),
+    createAction('add-destination', 'stream.add'),
     createEditor(),
     note,
   );

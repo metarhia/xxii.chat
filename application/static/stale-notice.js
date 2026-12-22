@@ -1,11 +1,11 @@
-const ABSENCE_TEXT = 'This device was away longer than 30 days';
-const HORIZON_TEXT = `This device missed the server's recent-change window`;
-const UNSENT_TEXT = 'Local changes are being reconciled';
+import { t } from './locale.js';
 
 const staleLines = (stale) => {
   if (!stale) return [];
-  const lines = [stale.reason === 'horizon' ? HORIZON_TEXT : ABSENCE_TEXT];
-  if (stale.unsent) lines.push(UNSENT_TEXT);
+  const horizon = stale.reason === 'horizon';
+  const reason = horizon ? 'notice.stale.horizon' : 'notice.stale.absence';
+  const lines = [t(reason)];
+  if (stale.unsent) lines.push(t('notice.stale.unsent'));
   return lines;
 };
 

@@ -4,6 +4,7 @@ import {
   preferredSpeechLanguages,
 } from './speech.js';
 import { transcribe, transcriptResult, transcriptFailure } from './speech.js';
+import { compareText, t } from './locale.js';
 import { button, element, optionOf } from './view.js';
 
 const COMMON_LANGUAGES = [
@@ -67,22 +68,22 @@ const languageOptions = (...extra) => {
     ...options.filter(([tag]) => preferred.has(tag)),
     ...options
       .filter(([tag]) => !preferred.has(tag))
-      .sort((a, b) => a[1].localeCompare(b[1])),
+      .sort((a, b) => compareText(a[1], b[1])),
   ];
 };
 
 const transcriptLanguagePicker = (choose) => {
   const panel = element('div', 'transcript-language');
   const select = element('select');
-  select.setAttribute('aria-label', 'Recording language');
-  const placeholder = optionOf('', 'Choose language');
+  select.setAttribute('aria-label', t('chat.speech.language'));
+  const placeholder = optionOf('', t('chat.speech.chooseLanguage'));
   placeholder.disabled = true;
   select.append(placeholder);
   for (const [tag, name] of languageOptions()) {
     select.append(optionOf(tag, name));
   }
   select.value = '';
-  const retry = button('Save and retry', () => choose(select.value));
+  const retry = button(t('chat.speech.retry'), () => choose(select.value));
   retry.disabled = true;
   select.onchange = () => {
     retry.disabled = !select.value;
@@ -98,14 +99,18 @@ const stopTranscription = (root) => {
   const { status, controller } = active;
   active = null;
   controller.abort();
-  status.textContent = 'Transcription stopped';
+  status.textContent = t('chat.speech.stopped');
   return true;
 };
 
 const transcribeMedia = async (load, language, signal, cloud) => {
   const source = await load(signal);
   signal.throwIfAborted();
-  if (!source) throw new Error('Media is unavailable');
+  if (!source) {
+    const error = new Error(t('error.chat.media'));
+    error.code = 'error.chat.media';
+    throw error;
+  }
   return transcribe(source, { language, signal, cloud });
 };
 
@@ -122,8 +127,9 @@ const bindTranscript = (toggle, output, options) => {
   output.append(status);
   const paint = (show) => {
     output.hidden = !show;
-    const action = show ? 'Hide transcript' : 'Show transcript';
-    const label = name ? `${action} for ${name}` : action;
+    const action = show ? t('chat.speech.hide') : t('chat.speech.show');
+    const named = show ? 'chat.speech.hideFor' : 'chat.speech.showFor';
+    const label = name ? t(named, { name }) : action;
     toggle.setAttribute('aria-label', label);
     toggle.setAttribute('aria-expanded', String(show));
     toggle.title = label;
@@ -139,7 +145,7 @@ const bindTranscript = (toggle, output, options) => {
     paint(true);
     stopTranscription();
     output.replaceChildren(status);
-    status.textContent = 'Transcribing…';
+    status.textContent = t('chat.speech.working');
     const controller = new AbortController();
     const request = { output, status, controller };
     active = request;

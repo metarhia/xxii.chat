@@ -1,14 +1,17 @@
 import { createIcon } from './icons.js';
+import { t } from './locale.js';
 import { element } from './view.js';
 
 const TABS = ['chat', 'people', 'record', 'studio'];
 
 const LABELS = {
-  chat: 'Chat',
-  people: 'People',
-  record: 'Record',
-  studio: 'Studio',
+  chat: 'call.side.chat',
+  people: 'call.side.people',
+  record: 'call.side.record',
+  studio: 'call.side.studio',
 };
+
+const labelOf = (name) => t(LABELS[name]);
 
 const createTab = (name) => {
   const tab = element('button', `call-tab call-tab-${name}`);
@@ -17,7 +20,7 @@ const createTab = (name) => {
   tab.setAttribute('role', 'tab');
   tab.setAttribute('aria-selected', 'false');
   const label = element('span', 'call-tab-label');
-  label.textContent = LABELS[name];
+  label.textContent = labelOf(name);
   const badge = element('span', 'call-tab-badge hidden');
   tab.append(label, badge);
   return tab;
@@ -27,20 +30,18 @@ const createClose = () => {
   const close = element('button', 'call-tabs-close');
   close.type = 'button';
   close.dataset.action = 'close-sheet';
-  close.title = 'Close panel';
-  close.setAttribute('aria-label', 'Close panel');
+  close.title = t('call.side.close');
+  close.setAttribute('aria-label', t('call.side.close'));
   close.textContent = '×';
   return close;
 };
-
-const SEARCH_HINT = 'Search the chat · Ctrl F';
 
 const createSearch = () => {
   const search = element('button', 'call-tabs-search hidden');
   search.type = 'button';
   search.dataset.action = 'search-chat';
-  search.title = SEARCH_HINT;
-  search.setAttribute('aria-label', 'Search the chat');
+  search.title = t('call.side.search.hint');
+  search.setAttribute('aria-label', t('call.side.search'));
   search.setAttribute('aria-pressed', 'false');
   search.append(createIcon('search'));
   return search;
@@ -50,7 +51,7 @@ const createTabs = (hasStudio) => {
   const tabs = element('div', 'call-tabs');
   const list = element('div', 'call-tablist');
   list.setAttribute('role', 'tablist');
-  list.setAttribute('aria-label', 'Call panels');
+  list.setAttribute('aria-label', t('call.side.panels'));
   const names = hasStudio ? TABS : TABS.filter((name) => name !== 'studio');
   list.append(...names.map(createTab));
   tabs.append(list, createSearch(), createClose());
@@ -95,7 +96,7 @@ const paintBadge = (tab, text, isAlert = false) => {
 };
 
 const nameOf = (name, state) => {
-  const parts = [LABELS[name]];
+  const parts = [labelOf(name)];
   if (state.badge !== '') parts.push(state.note || state.badge);
   return parts.join(', ');
 };

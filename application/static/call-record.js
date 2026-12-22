@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import { membersOf } from './members.js';
 import { RecordingSession } from './recording-session.js';
 
@@ -133,7 +134,9 @@ class CallRecording extends RecordingSession {
     const stage = this.#stage;
     const session = stage.session;
     if (!session || session.phase !== 'joined') {
-      throw new Error('Join the call to record it');
+      const error = new Error(t('error.call.recordJoin'));
+      error.code = 'error.call.recordJoin';
+      throw error;
     }
     const { chat, call } = session;
     const chatName = stage.hooks.titleOf(chat);
@@ -234,7 +237,7 @@ class CallRecording extends RecordingSession {
       await image.decode();
     } catch {
       URL.revokeObjectURL(url);
-      this.notice = 'The image could not be read';
+      this.notice = t('call.record.image');
       this.paint();
       return;
     }

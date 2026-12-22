@@ -3,6 +3,8 @@ import { colorOf, initialsOf, showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
 import { protectionBoard } from './protection-board.js';
 import { sidebarButton } from './sidebar-row.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import {
   cloneTemplate,
   element,
@@ -18,14 +20,17 @@ const statusNote = ({ id, statusLabel }) =>
 const SECTIONS = ['contact', 'feed', 'chat', 'group'];
 const NAV_BUTTONS = '.nav-item .name, .sidebar-row';
 
-const channelSection = (kind, title) => `
+const channelSection = (kind) => `
   <section class="section">
     <div class="sidebar-section-heading">
-      <h3 class="${kind === 'chat' ? 'small' : ''}">${title}</h3>
+      <h3 class="${kind === 'chat' ? 'small' : ''}"
+        data-t="sidebar.${kind}s"></h3>
       <button type="button" class="icon-btn" data-catalogue="${kind}"
-        aria-label="Browse ${kind}s" title="Browse ${kind}s"></button>
+        data-t-aria="sidebar.browse.${kind}"
+        data-t-title="sidebar.browse.${kind}"></button>
       <button type="button" class="icon-btn" data-create="${kind}"
-        aria-label="New ${kind}" title="New ${kind}"
+        data-t-aria="sidebar.create.${kind}"
+        data-t-title="sidebar.create.${kind}"
         aria-haspopup="dialog"></button>
     </div>
     <ul id="${kind}-list" class="list"></ul>
@@ -37,35 +42,33 @@ const channelSection = (kind, title) => `
 const markup = `
 <header class="brand">
   <button id="brand-home" class="brand-home" type="button"
-    aria-label="xxii.chat">
+    data-t-aria="sidebar.brand">
     <img class="logo" src="/icon.svg" alt="" />
-    <span class="brand-name">xxii.chat</span>
+    <span class="brand-name" translate="no" data-t="sidebar.brand"></span>
   </button>
   <span id="brand-context" class="brand-context" hidden></span>
 </header>
 
 <div class="sidebar-scroll">
   <section class="section">
-    <h3>CONTACTS</h3>
+    <h3 data-t="sidebar.contacts"></h3>
     <ul id="contact-list" class="list"></ul>
     <button type="button" class="sidebar-action hidden" data-show="contact"
       aria-controls="contact-list" aria-expanded="false"></button>
-    <p id="contacts-empty" class="hint">
-      Peers appear here when they come online
-    </p>
-    <button id="contact-invite" class="sidebar-action" type="button">
-      + Invite contact
-    </button>
+    <p id="contacts-empty" class="hint" data-t="sidebar.contacts.empty"></p>
+    <button id="contact-invite" class="sidebar-action" type="button"
+      data-t="sidebar.invite"></button>
   </section>
 
-  ${channelSection('feed', 'FEEDS')}
-  ${channelSection('chat', 'CHATS')}
+  ${channelSection('feed')}
+  ${channelSection('chat')}
 
   <section class="section">
     <div class="sidebar-section-heading">
-      <h3 class="small">GROUPS</h3>
+      <h3 class="small" data-t="sidebar.groups"></h3>
       <button type="button" class="icon-btn" data-create="group"
-        aria-label="New group" title="New group"
+        data-t-aria="sidebar.create.group"
+        data-t-title="sidebar.create.group"
         aria-haspopup="dialog"></button>
     </div>
     <ul id="group-list" class="list"></ul>
@@ -74,17 +77,17 @@ const markup = `
   </section>
 
   <section class="section">
-    <h3 class="small">COLLECTIONS</h3>
+    <h3 class="small" data-t="sidebar.collections"></h3>
     <ul id="collection-list" class="list"></ul>
   </section>
 
   <section id="activity-section" class="section" hidden>
-    <h3 class="small">IN PROGRESS</h3>
+    <h3 class="small" data-t="sidebar.progress"></h3>
     <ul id="activity-list" class="list"></ul>
   </section>
 
   <section class="section">
-    <h3 class="small">SETTINGS</h3>
+    <h3 class="small" data-t="sidebar.settings"></h3>
     <xxii-settings-nav></xxii-settings-nav>
   </section>
 </div>
@@ -98,13 +101,14 @@ contactItemTemplate.innerHTML = `
   <span class="icon">👤</span>
   <button class="name" type="button"><span class="dot">@</span><span
     class="handle-text"></span></button>
-  <span class="sidebar-pin" role="img" aria-label="Pinned" hidden>📌</span>
+  <span class="sidebar-pin" role="img" data-t-aria="sidebar.pinned"
+    hidden>📌</span>
   <span class="call-mark hidden"></span>
   <button
     class="link-btn mine hidden"
     type="button"
     data-action="mine"
-    title="Next unread reply to you"
+    data-t-title="sidebar.mine"
   ></button>
   <button
     class="link-btn row-more"
@@ -112,8 +116,8 @@ contactItemTemplate.innerHTML = `
     data-action="more"
     aria-haspopup="menu"
     aria-expanded="false"
-    title="Actions"
-    aria-label="Actions"
+    data-t-title="sidebar.actions"
+    data-t-aria="sidebar.actions"
   >
     ⋯
   </button>
@@ -127,15 +131,16 @@ chatItemTemplate.innerHTML = `
 <li class="nav-item chat-item">
   <span class="icon"></span>
   <button class="name" type="button"></button>
-  <span class="sidebar-pin" role="img" aria-label="Pinned" hidden>📌</span>
+  <span class="sidebar-pin" role="img" data-t-aria="sidebar.pinned"
+    hidden>📌</span>
   <button
     class="link-btn row-more"
     type="button"
     data-action="more"
     aria-haspopup="menu"
     aria-expanded="false"
-    title="Actions"
-    aria-label="Actions"
+    data-t-title="sidebar.actions"
+    data-t-aria="sidebar.actions"
   >
     ⋯
   </button>
@@ -144,19 +149,25 @@ chatItemTemplate.innerHTML = `
     class="link-btn mine hidden"
     type="button"
     data-action="mine"
-    title="Next unread reply to you"
+    data-t-title="sidebar.mine"
   ></button>
   <span class="badge hidden"></span>
   <span class="time"></span>
 </li>
 `;
 
+fill(contactItemTemplate.content);
+fill(chatItemTemplate.content);
+
 const activityCancel = (item, doc) => {
   const cancel = element('button', 'icon-btn activity-cancel');
   cancel.type = 'button';
   cancel.dataset.activity = item.id;
-  cancel.title = 'Cancel';
-  cancel.setAttribute('aria-label', `Cancel ${item.title}`);
+  cancel.title = t('sidebar.activity.cancel');
+  cancel.setAttribute(
+    'aria-label',
+    t('sidebar.activity.cancelNamed', { title: item.title }),
+  );
   cancel.append(createIcon('close', doc));
   return cancel;
 };
@@ -170,8 +181,8 @@ const paintActivityProgress = (row, { detail, progress }) => {
   const text = [detail, value].filter(Boolean).join(' · ');
   if (label.textContent !== text) label.textContent = text;
   const track = row.querySelector('.activity-track');
-  const fill = track.querySelector('.activity-fill');
-  fill.style.width = value;
+  const fillBar = track.querySelector('.activity-fill');
+  fillBar.style.width = value;
   if (percent === null) {
     track.removeAttribute('aria-valuenow');
     return;
@@ -185,8 +196,8 @@ const activityRow = (item, doc) => {
   const title = element('span', 'activity-title', item.title);
   const detail = element('span', 'activity-detail');
   const track = element('div', 'activity-track');
-  const fill = element('span', 'activity-fill');
-  track.append(fill);
+  const fillBar = element('span', 'activity-fill');
+  track.append(fillBar);
   track.setAttribute('role', 'progressbar');
   track.setAttribute('aria-valuemin', '0');
   track.setAttribute('aria-valuemax', '100');
@@ -208,7 +219,10 @@ const updateActivity = (row, item) => {
   } else if (!item.canCancel && cancel) {
     cancel.remove();
   } else if (cancel) {
-    cancel.setAttribute('aria-label', `Cancel ${item.title}`);
+    cancel.setAttribute(
+      'aria-label',
+      t('sidebar.activity.cancelNamed', { title: item.title }),
+    );
   }
   return row;
 };
@@ -284,6 +298,7 @@ class ChatSidebar extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#empty) {
       this.innerHTML = markup;
+      fill(this);
       this.#empty = this.querySelector('#contacts-empty');
       for (const button of this.querySelectorAll('[data-catalogue]')) {
         button.append(createIcon('search', this.ownerDocument));
@@ -367,7 +382,9 @@ class ChatSidebar extends globalThis.HTMLElement {
     if (!note || !home) return;
     note.hidden = context === '';
     if (context) note.textContent = `/ ${context}`;
-    const label = context ? `Leave ${context.toLowerCase()}` : 'xxii.chat';
+    const label = context
+      ? t('sidebar.brand.leave', { name: context.toLowerCase() })
+      : t('sidebar.brand');
     home.setAttribute('aria-label', label);
   }
 
@@ -441,7 +458,9 @@ class ChatSidebar extends globalThis.HTMLElement {
     const overflow = rows.length - collapsed.length;
     toggle.classList.toggle('hidden', overflow <= 0);
     toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.textContent = expanded ? 'Show less' : `Show ${overflow} more`;
+    toggle.textContent = expanded
+      ? t('sidebar.showLess')
+      : t('sidebar.showMore', { count: overflow });
   }
 
   step(direction) {

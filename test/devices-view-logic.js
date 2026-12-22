@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 
 const view = () => import('../application/static/devices-view.js');
 const events = () => import('../application/static/devices-events.js');
+const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
 
 const USER = 'u'.repeat(64);
 const idOf = (letter) => letter.repeat(64);
@@ -132,17 +133,20 @@ test('unavailable membership gives an unavailable model', async () => {
 test('removing says that a device never comes back', async () => {
   const lib = await view();
   const lines = lib.removeLines('Phone');
-  assert.equal(lines[0], 'Remove Phone?');
+  assert.equal(plain(lines[0]), 'Remove Phone?');
   assert.match(lines[1], /can not come back/);
   assert.match(lines[1], /fewer rights/);
   assert.match(lines[2], /nothing is wiped/);
-  assert.match(lib.UNLINK_LINES.join(' '), /remove this device with one click/);
+  assert.match(
+    lib.unlinkLines().join(' '),
+    /remove this device with one click/,
+  );
 });
 
 test('a lost change names what the other device did', async () => {
   const { lostText } = await view();
   assert.equal(
-    lostText(['Device b was removed']),
+    plain(lostText(['Device b was removed'])),
     'Another device of your account changed the devices first: ' +
       'Device b was removed; yours was not applied.',
   );
@@ -166,7 +170,7 @@ test('account changes become events once', async () => {
   const devices = [...accountOf().devices, deviceOf('d', 'storage', 4)];
   const added = advance(seen, accountOf({ devices, head: 'f'.repeat(64) }), 3);
   assert.deepEqual(
-    added.fresh.map(({ type, text }) => [type, text]),
+    added.fresh.map(({ type, text }) => [type, plain(text)]),
     [['added', 'Device d was added']],
   );
   seen = added.seen;
@@ -175,7 +179,7 @@ test('account changes become events once', async () => {
   const after = accountOf({ devices: left, removed, head: '1'.repeat(64) });
   const gone = advance(seen, after, 4, { [idOf('b')]: 'Tablet' });
   assert.deepEqual(
-    gone.fresh.map(({ type, text }) => [type, text]),
+    gone.fresh.map(({ type, text }) => [type, plain(text)]),
     [['removed', 'Tablet was removed']],
   );
   assert.equal(gone.seen.events.length, 2);

@@ -3,10 +3,22 @@ import { timeText } from './recording-files.js';
 import { openCollection } from './collection-dialog.js';
 import { filteredCollection } from './collections-screen.js';
 import { createIcon } from './icons.js';
-import { LATER_NAME as LATER, listIdOf } from './personal-merge.js';
+import { LATER_NAME, listIdOf } from './personal-merge.js';
 import { askConfirm } from './confirm-dialog.js';
 import { parseLink, parseChatUrl } from './file-links.js';
 import { posterOf } from './file-viewer.js';
+import { textError, shownError } from './coded-error.js';
+import { t } from './locale.js';
+
+const LATER = LATER_NAME;
+
+const listLabel = (name) => (name === LATER_NAME ? t('watch.later') : name);
+
+const listOption = (name) => {
+  const option = element('option', '', listLabel(name));
+  option.value = name;
+  return option;
+};
 
 const HISTORY = 'video-history';
 const PLAYLISTS = 'video-playlists';
@@ -44,7 +56,7 @@ const entriesOf = (hub, name) => playlists(hub).get(name)?.entries ?? [];
 
 const write = (hub, category, action) => {
   if (hub.mode() !== 'replica') {
-    throw new Error('Your watch library is unavailable.');
+    throw textError('error.watch.libraryUnavailable');
   }
   return hub.act(category, action);
 };
@@ -69,10 +81,10 @@ const rememberPosition = async (hub, video, time, duration) => {
 
 const namedList = (name, lists) => {
   const label = name.trim().slice(0, 70);
-  if (!label) throw new Error('Enter a playlist name.');
-  if (lists.has(label)) throw new Error('This playlist already exists.');
+  if (!label) throw textError('error.watch.playlistName');
+  if (lists.has(label)) throw textError('error.watch.playlistExists');
   if (lists.size >= MAX_LISTS) {
-    throw new Error('You can have up to 30 playlists.');
+    throw textError('error.watch.playlistLimit', { count: MAX_LISTS });
   }
   return label;
 };
@@ -89,11 +101,13 @@ const toggleVideo = async (hub, name, item) => {
     await write(hub, ITEMS, { type: 'remove', list: id, id: entry.id });
     return false;
   }
-  if (entries.length >= MAX_ENTRIES) throw new Error('This playlist is full.');
+  if (entries.length >= MAX_ENTRIES) {
+    throw textError('error.watch.playlistFull');
+  }
   if (!list && name !== LATER) {
     const scope = hub.scope();
     await write(hub, PLAYLISTS, { type: 'create', name, id });
-    if (hub.scope() !== scope) throw new Error('Your account changed.');
+    if (hub.scope() !== scope) throw textError('error.watch.accountChanged');
   }
   await write(hub, ITEMS, { type: 'add', list: id, video: item });
   return true;
@@ -101,34 +115,36 @@ const toggleVideo = async (hub, name, item) => {
 
 const addToPlaylist = (hub, item, saved) => {
   const scope = hub.scope();
-  openCollection('Add to playlist', (body, close) => {
+  openCollection(t('watch.playlist.dialog'), (body, close) => {
     const select = element('select');
-    select.setAttribute('aria-label', 'Playlist');
+    select.setAttribute('aria-label', t('watch.playlist.aria'));
     for (const name of playlists(hub).keys()) {
-      select.append(element('option', '', name));
+      select.append(listOption(name));
     }
     const input = element('input');
-    input.placeholder = 'New playlist name';
+    input.placeholder = t('watch.playlist.newName');
     input.setAttribute('aria-label', input.placeholder);
     input.maxLength = 70;
     const status = element('p', 'muted');
     status.setAttribute('role', 'status');
-    const add = button('Save to playlist', async () => {
+    const add = button(t('watch.playlist.save'), async () => {
       add.disabled = true;
       try {
-        if (hub.scope() !== scope) throw new Error('Your account changed.');
+        if (hub.scope() !== scope) {
+          throw textError('error.watch.accountChanged');
+        }
         const lists = playlists(hub);
         const label = input.value.trim()
           ? namedList(input.value, lists)
           : select.value;
         if (lists.has(label) && inList(hub, label, item.vid)) {
-          throw new Error('This video is already in that playlist.');
+          throw textError('error.watch.alreadyInPlaylist');
         }
         await toggleVideo(hub, label, item);
         close();
         saved(label);
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = shownError(error);
       } finally {
         add.disabled = false;
       }
@@ -175,7 +191,7 @@ const renderWatchLibrary = (hub, body, mode, files) => {
   status.setAttribute('role', 'status');
   const actions = element('div', 'collection-toolbar collections-playlists');
   const playlist = element('select');
-  playlist.setAttribute('aria-label', 'Playlist');
+  playlist.setAttribute('aria-label', t('watch.playlist.aria'));
   let current = LATER;
   let paint = () => {};
   const scope = hub.scope();
@@ -188,12 +204,8 @@ const renderWatchLibrary = (hub, body, mode, files) => {
     }
   });
   const refresh = () => {
-    if (mode === 'Playlists') {
-      playlist.replaceChildren(
-        ...[...playlists(hub).keys()].map((name) =>
-          element('option', '', name),
-        ),
-      );
+    if (mode === 'playlists') {
+      playlist.replaceChildren(...[...playlists(hub).keys()].map(listOption));
       playlist.value = current;
     }
     paint();
@@ -201,13 +213,13 @@ const renderWatchLibrary = (hub, body, mode, files) => {
   const safely = async (run) => {
     try {
       if (scope && hub.scope() !== scope) {
-        throw new Error('Your account changed.');
+        throw textError('error.watch.accountChanged');
       }
       await run();
       status.textContent = '';
       refresh();
     } catch (error) {
-      status.textContent = error.message;
+      status.textContent = shownError(error);
     }
   };
   const rows = () => {
@@ -217,7 +229,7 @@ const renderWatchLibrary = (hub, body, mode, files) => {
     const history = hub.read(HISTORY);
     const watched = new Map(history.map((item) => [item.vid, item]));
     const items =
-      mode === 'Continue Watching'
+      mode === 'continueWatching'
         ? history
         : entriesOf(hub, current).map(({ video }) => video);
     return items.flatMap((item, index) => {
@@ -225,7 +237,9 @@ const renderWatchLibrary = (hub, body, mode, files) => {
       if (!WATCH_HREF.test(href ?? '')) return [];
       const { time, duration = item.duration } = watched.get(vid) ?? item;
       const resume = Number.isFinite(time) ? timeText(time * 1000) : '';
-      const text = resume ? `${name} · Resume at ${resume}` : name;
+      const text = resume
+        ? t('watch.library.resumeName', { name, time: resume })
+        : name;
       const row = element('li', 'collection-video');
       const link = element('a', 'collection-video-link');
       link.href = atTime(href, time);
@@ -241,13 +255,13 @@ const renderWatchLibrary = (hub, body, mode, files) => {
       title.title = name;
       caption.append(title);
       if (resume) {
-        const position = `Resume at ${resume}`;
+        const position = t('watch.library.resume', { time: resume });
         caption.append(element('span', 'collection-entry-meta', position));
         if (duration > 0) {
           const progress = element('progress');
           progress.max = duration * 1000;
           progress.value = time * 1000;
-          progress.setAttribute('aria-label', 'Watch progress');
+          progress.setAttribute('aria-label', t('watch.library.progress'));
           caption.append(progress);
         }
       }
@@ -266,9 +280,9 @@ const renderWatchLibrary = (hub, body, mode, files) => {
             index: to,
           });
         });
-      const remove = button('Remove', () =>
+      const remove = button(t('watch.library.remove'), () =>
         safely(async () => {
-          if (mode !== 'Continue Watching') {
+          if (mode !== 'continueWatching') {
             await toggleVideo(hub, current, item);
           } else {
             await write(hub, HISTORY, { type: 'forget', item });
@@ -277,11 +291,11 @@ const renderWatchLibrary = (hub, body, mode, files) => {
       );
       const tools = element('div', 'collection-video-actions');
       row.append(link, tools);
-      if (mode === 'Playlists') {
+      if (mode === 'playlists') {
         const up = button('↑', () => move(-1));
         const down = button('↓', () => move(1));
-        up.setAttribute('aria-label', 'Move video up');
-        down.setAttribute('aria-label', 'Move video down');
+        up.setAttribute('aria-label', t('watch.library.moveUp'));
+        down.setAttribute('aria-label', t('watch.library.moveDown'));
         up.disabled = index === 0;
         down.disabled = index === items.length - 1;
         tools.append(up, down);
@@ -290,22 +304,27 @@ const renderWatchLibrary = (hub, body, mode, files) => {
       return [{ text, row }];
     });
   };
-  if (mode === 'Playlists') body.append(actions);
+  if (mode === 'playlists') body.append(actions);
   body.append(status);
   const empty =
-    mode === 'Continue Watching'
-      ? 'No videos in progress.'
-      : 'No videos in this playlist.';
-  paint = filteredCollection(body, { Videos: rows }, empty, true);
-  if (mode === 'Playlists') {
+    mode === 'continueWatching'
+      ? t('watch.library.emptyContinue')
+      : t('watch.library.emptyPlaylist');
+  paint = filteredCollection(
+    body,
+    { [t('watch.library.videos')]: rows },
+    empty,
+    true,
+  );
+  if (mode === 'playlists') {
     const input = element('input');
-    input.placeholder = 'New playlist name';
+    input.placeholder = t('watch.playlist.newName');
     input.setAttribute('aria-label', input.placeholder);
     input.maxLength = 70;
-    const remove = button('Delete playlist', async () => {
+    const remove = button(t('watch.library.delete'), async () => {
       if (current === LATER) return;
       const allowed = await askConfirm({
-        title: `Delete the playlist “${current}”?`,
+        title: t('watch.library.deleteConfirm', { name: current }),
         lines: [],
         action: 'delete',
       });
@@ -324,7 +343,7 @@ const renderWatchLibrary = (hub, body, mode, files) => {
       paint();
     };
     remove.disabled = true;
-    const create = button('Create', () =>
+    const create = button(t('watch.library.create'), () =>
       safely(async () => {
         const label = namedList(input.value, playlists(hub));
         await write(hub, PLAYLISTS, { type: 'create', name: label });
@@ -337,7 +356,7 @@ const renderWatchLibrary = (hub, body, mode, files) => {
   }
   refresh();
   const stop = hub.subscribe(HISTORY, refresh);
-  const lists = mode === 'Playlists' ? hub.subscribe(PLAYLISTS, refresh) : null;
+  const lists = mode === 'playlists' ? hub.subscribe(PLAYLISTS, refresh) : null;
   return () => {
     visible.disconnect();
     stop();

@@ -185,14 +185,10 @@ declare function isListed(chat: string): boolean;
 declare function isClosed(scope: string): boolean;
 /** Who can read the chat, in words; `''` for an unknown scope. */
 declare function modeText(scope: string, writers?: ChatWriters): string;
-/**
- * A note's text, the note for entries from before joining, or `''`. `word`
- * names the chat: group by default.
- */
+/** A note's text, the note for entries from before joining, or `''`. */
 declare function timelineNote(
   record: WindowRecord & { kind?: string },
   nameOf: (userId: string) => string,
-  word?: string,
 ): string;
 declare function isEarly(record: WindowRecord): boolean;
 

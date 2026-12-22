@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import { SETTINGS_KEY, readSettings } from './call-settings.js';
 import { writeSettings, validateSettings } from './call-settings.js';
 import { DEFAULTS, backendOf } from './call-settings.js';
@@ -9,7 +10,11 @@ const setters = { mic: 'setMic', camera: 'setCamera', speaker: 'setSpeaker' };
 
 const tone = async (speaker) => {
   const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
-  if (!Context) throw new Error('Speaker test unavailable in this browser');
+  if (!Context) {
+    const error = new Error(t('error.call.speakerTest'));
+    error.code = 'error.call.speakerTest';
+    throw error;
+  }
   const context = new Context();
   let output = null;
   try {
@@ -170,7 +175,7 @@ class CallPreferences {
       : writeSettings(preferences, next);
     if (!saved) {
       this.paint();
-      return void this.notice('Could not save call settings');
+      return void this.notice(t('call.prefs.save'));
     }
     this.settings = next;
     this.paint();
@@ -209,10 +214,10 @@ class CallPreferences {
       this.hasAccess = canCapture() && !isBlocked;
       this.pages.media.paintDevices({ list, saved, isBlocked, canAsk });
       if (!devices?.enumerateDevices) {
-        this.notice('Device selection unavailable in this browser');
+        this.notice(t('call.prefs.devices'));
       }
     } catch {
-      this.notice('Could not list media devices');
+      this.notice(t('call.prefs.list'));
     }
     this.syncPreview();
   }

@@ -1,4 +1,8 @@
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
+
 const MEDIA_TIMEOUT = 12000;
+
 const CHECK_MS = 5;
 
 const waitForMedia = (video, type, signal, action) => {
@@ -14,14 +18,14 @@ const waitForMedia = (video, type, signal, action) => {
       else resolve();
     };
     timer = setTimeout(
-      () => finish(new Error('The recording took too long to load or seek.')),
+      () => finish(textError('recording.error.mediaTimeout')),
       MEDIA_TIMEOUT,
     );
     video.addEventListener(type, () => finish(), options);
     video.addEventListener(
       'error',
       () => {
-        finish(new Error('The recording could not be decoded.'));
+        finish(textError('recording.error.mediaDecode'));
       },
       options,
     );
@@ -118,7 +122,7 @@ const playUntil = async (video, end, signal, onStart, onTime) => {
         onTime?.(Math.min(end, time));
         if (time >= end || video.ended) return void finish();
         if (performance.now() - advancedAt > MEDIA_TIMEOUT) {
-          finish(new Error('Playback stopped advancing.'));
+          finish(textError('recording.error.mediaStall'));
         }
       };
       timer = setInterval(check, CHECK_MS);
@@ -126,7 +130,7 @@ const playUntil = async (video, end, signal, onStart, onTime) => {
       video.addEventListener(
         'error',
         () => {
-          finish(new Error('The recording could not be played.'));
+          finish(textError('recording.error.mediaPlay'));
         },
         options,
       );
@@ -152,7 +156,9 @@ const readPart = async (player, part, signal, allowAudio = false) => {
     !Number.isSafeInteger(duration) ||
     duration <= 0
   ) {
-    throw new Error(`${part.name || 'The video'} has no playable duration.`);
+    throw textError('recording.error.noDuration', {
+      name: part.name || t('chat.video'),
+    });
   }
   const stream = video.captureStream?.() ?? video.mozCaptureStream?.();
   const noStream = Boolean(stream) && stream.getAudioTracks().length === 0;

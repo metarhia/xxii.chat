@@ -1,13 +1,15 @@
+import { t } from './locale.js';
+
 const CHANGES = {
-  accepted: ['This node accepted your account', 'info'],
-  refused: ['This node refused your request for access', 'warning'],
-  withdrawn: ['This node no longer serves your account', 'warning'],
+  accepted: ['access.changed.accepted', 'info'],
+  refused: ['access.changed.refused', 'warning'],
+  withdrawn: ['access.changed.withdrawn', 'warning'],
 };
 
 const DONE = {
-  accept: 'The account is accepted',
-  refuse: 'The request is refused',
-  withdraw: 'Service for the account is withdrawn',
+  accept: 'access.done.accept',
+  refuse: 'access.done.refuse',
+  withdraw: 'access.done.withdraw',
 };
 
 class AccessView {
@@ -87,7 +89,7 @@ class AccessView {
     this.#notice.paint(view.administrator ? 'accepted' : view.state);
     const isChanged = previous !== null && previous.state !== view.state;
     const change = isChanged ? CHANGES[view.state] : undefined;
-    if (change) this.#notify(change[0], change[1]);
+    if (change) this.#notify(t(change[0]), change[1]);
   }
 
   reset() {
@@ -132,7 +134,7 @@ class AccessView {
     const api = this.#api;
     if (!api || !DONE[action]) return;
     await api[action]({ userId, reason });
-    this.#notify(DONE[action], 'info');
+    this.#notify(t(DONE[action]), 'info');
     if (api === this.#api) await this.list(0);
   }
 }

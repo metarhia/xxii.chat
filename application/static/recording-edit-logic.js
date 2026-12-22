@@ -23,10 +23,12 @@ const normalizeEdit = (draft) => {
 };
 
 const timelineOf = (duration, draft) => {
-  if (!validRange(draft, duration)) return { error: 'Check the trim times.' };
+  if (!validRange(draft, duration)) {
+    return { error: 'recording.editor.trimTimes' };
+  }
   const { start, end, cuts } = draft;
   if (cuts.some((cut) => !validRange(cut, duration))) {
-    return { error: 'A cut must start before it ends, within the recording.' };
+    return { error: 'recording.editor.cutOrder' };
   }
   const kept = [];
   let cursor = start;
@@ -42,7 +44,7 @@ const timelineOf = (duration, draft) => {
     cursor = cut.end;
   }
   if (cursor < end) keep(end);
-  if (!output) return { error: 'Keep at least one part of the recording.' };
+  if (!output) return { error: 'recording.editor.keepPart' };
   return { kept, duration: output, changed: output !== duration };
 };
 

@@ -1,5 +1,6 @@
 import { programFileOf, recordingUrlOf } from './recording-files.js';
 import { ownerRequest } from './storage-owner.js';
+import { codedError } from './coded-error.js';
 
 let connection = null;
 
@@ -9,7 +10,12 @@ const bindRecordingStore = (metacom) => {
 
 const recordingApi = () => {
   const api = connection?.api.recordingstore;
-  if (!api) throw new Error('Recording storage is unavailable');
+  if (!api) {
+    throw codedError(
+      'recording.error.storageUnavailable',
+      'Recording storage is unavailable',
+    );
+  }
   return api;
 };
 
@@ -31,10 +37,18 @@ const rangeResponse = async (url, size, start, end, signal) => {
   const headers = { Range: `bytes=${start}-${end - 1}` };
   if (start === 0 && end === size) delete headers.Range;
   const response = await fetch(url, { headers, signal });
-  if (!response.ok) throw new Error('Recording bytes are unavailable');
+  if (!response.ok) {
+    throw codedError(
+      'recording.error.bytesUnavailable',
+      'Recording bytes are unavailable',
+    );
+  }
   const length = response.headers.get('Content-Length');
   if (length !== null && Number(length) !== end - start) {
-    throw new Error('Recording range has an unexpected length');
+    throw codedError(
+      'recording.error.rangeLength',
+      'Recording range has an unexpected length',
+    );
   }
   return response;
 };

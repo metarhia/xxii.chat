@@ -15,7 +15,8 @@ const modal = (title) => {
 const COLLECTIONS = '[data-view="collections"] #collections-view';
 const collectionText = (text) => `
   const collection = document.querySelector(${q(COLLECTIONS)});
-  return collection?.textContent.includes(${q(text)});
+  return collection?.textContent.replace(/[\\u2068\\u2069]/g, '')
+    .includes(${q(text)});
 `;
 const savedText = (text) => `
   const { items } = await app.api.personal.query({ entity: 'saved-messages' });
@@ -29,7 +30,8 @@ const choose = (label, root = 'dialog[open]') => `
 `;
 const statusIs = (text, root = 'dialog[open]') => `
   const status = document.querySelector(${q(`${root} [role=status]`)});
-  return status?.textContent.includes(${q(text)});
+  return status?.textContent.replace(/[\\u2068\\u2069]/g, '')
+    .includes(${q(text)});
 `;
 const readyVideo = (root) => `
   const note = document.querySelector(${q(root)});
@@ -274,7 +276,7 @@ test('four posters at once, skipping removed rows and bad keys', async (t) => {
       await gate.promise;
       return text;
     };
-    renderWatchLibrary(hub, host, 'Continue Watching', { details: read });
+    renderWatchLibrary(hub, host, 'continueWatching', { details: read });
     account = 'Ada';
     refresh();
     const rows = host.querySelectorAll('.collection-video');
@@ -322,7 +324,7 @@ test('four posters at once, skipping removed rows and bad keys', async (t) => {
     };
     host.replaceChildren();
     calls.length = 0;
-    renderWatchLibrary(hub, host, 'Continue Watching', { details: read });
+    renderWatchLibrary(hub, host, 'continueWatching', { details: read });
     const rows = host.querySelectorAll('.collection-video');
     for (const row of rows) row.style.cssText = 'position:fixed;inset:0';
     await decoded.promise;
@@ -427,7 +429,8 @@ test('regular and circular chat videos can play in full screen', async (t) => {
       frame.dispatchEvent(new PointerEvent('pointermove'));
       const revealed = visible();
       const seek = note.querySelector('input[type=range]');
-      const position = () => seek.ariaValueText.replace(' of ', ' / ');
+      const position = () => seek.ariaValueText
+        .replace(/[\u2068\u2069]/g, '').replace(' of ', ' / ');
       seek.value = '50';
       seek.dispatchEvent(new Event('input'));
       const sought = time.textContent === position();
@@ -940,9 +943,13 @@ test(
               const above = menu.getBoundingClientRect().bottom <= top;
               const options = [...menu.querySelectorAll('.menu-item')];
               const selected = menu.querySelector('[aria-checked=true]');
-              options.find((item) => item.textContent === '0.5×').click();
+              options.find((item) =>
+                item.textContent.replace(/[\u2068\u2069]/g, '') === '0.5×'
+              ).click();
               play.click();
-              return [...before, above, selected.textContent, matched, stable];
+              return [...before, above,
+                selected.textContent.replace(/[\u2068\u2069]/g, ''),
+                matched, stable];
             `);
             assert.deepEqual(controls, [
               true,
@@ -1008,7 +1015,8 @@ test(
               seek.dispatchEvent(new Event('input'));
               const position = player.currentTime / player.duration;
               const time = note.querySelector('.note-time').textContent;
-              return [speed.textContent, player.playbackRate, player.paused,
+              return [speed.textContent.replace(/[\u2068\u2069]/g, ''),
+                player.playbackRate, player.paused,
                 player.hidden, Math.round(position * 100), time];
             `);
             assert.deepEqual(playback.slice(0, 5), [
@@ -1282,9 +1290,10 @@ test(
         await ada.wait('return app.draft.files.length === 1;');
         await ada.run('await app.sendMessage();');
         await browser.request('Page.bringToFront', {}, lin.sessionId);
-        const selector =
-          'a[href^="/watch.html?"][aria-label^="Watch A lesson"]';
-        const link = `document.querySelector(${q(selector)})`;
+        const link = `[...document.querySelectorAll('a[href^="/watch.html?"]')]
+          .find((node) => node.getAttribute('aria-label')
+            .replace(/[\\u2068\\u2069]/g, '')
+            .startsWith('Watch A lesson'))`;
         await lin.wait(`return Boolean(${link});`, 25000);
         const url = await lin.run(`return ${link}.href;`);
         const watch = new URL(url);

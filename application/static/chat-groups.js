@@ -9,6 +9,7 @@ import { holdFile } from './file-client.js';
 import { fileUrlOf } from './file-playback.js';
 import { askConfirm } from './confirm-dialog.js';
 import { isBlocked } from './collections-store.js';
+import { t } from './locale.js';
 import { button, dateOf, dayOf, element, labeled, optionOf } from './view.js';
 import { readJson, showHosted, writeJson } from './view.js';
 
@@ -25,78 +26,89 @@ const LEADERS = ['owner', 'admin'];
 const NAMED = 3;
 const CLOSED_LIMIT = 1000;
 const CLOSED_NEAR = 900;
-const FULL = 'The group is full: a closed group takes at most 1,000 people';
+const FULL = 'chat.groups.full';
 
 const ROLE_LABELS = {
-  owner: 'Owner',
-  admin: 'Admin',
-  member: 'Member',
-  reader: 'Reader',
+  owner: 'chat.groups.role.owner',
+  admin: 'chat.groups.role.admin',
+  member: 'chat.groups.role.member',
+  reader: 'chat.groups.role.reader',
 };
 
 const OWN_ROLES = {
-  owner: 'You are an owner: you manage owners, admins and members.',
-  admin: 'You are an admin: you add and remove members and readers.',
-  member: 'You are a member.',
-  reader: 'You are a reader: you read this group and do not write.',
+  owner: 'chat.groups.own.owner',
+  admin: 'chat.groups.own.admin',
+  member: 'chat.groups.own.member',
+  reader: 'chat.groups.own.reader',
 };
 
-const REMOVED = 'You are no longer a member. The messages stay here.';
-const EARLY = 'Messages from before you joined are not available';
+const REMOVED = 'chat.groups.removed';
+const EARLY = 'chat.groups.early';
 
 const MODE_TEXTS = {
-  'chat:open': 'Everyone can read this chat. The server can read it too.',
-  'feed:open': 'Everyone can read this feed. The server can read it too.',
-  'feed:ordinary': 'Members can read this feed. The server can read it too.',
-  'comments:open': 'Everyone can read these comments. The server can too.',
-  'comments:ordinary': 'Members can read these comments. The server can too.',
-  'direct:closed': 'Only the two of you can read this chat.',
-  'group:ordinary': 'Members can read this group. The server can read it too.',
-  'group:closed':
-    'Only members can read this group. ' +
-    'New members do not see earlier messages.',
+  'chat:open': 'chat.groups.mode.chatOpen',
+  'feed:open': 'chat.groups.mode.feedOpen',
+  'feed:ordinary': 'chat.groups.mode.feedOrdinary',
+  'comments:open': 'chat.groups.mode.commentsOpen',
+  'comments:ordinary': 'chat.groups.mode.commentsOrdinary',
+  'direct:closed': 'chat.groups.mode.direct',
+  'group:ordinary': 'chat.groups.mode.groupOrdinary',
+  'group:closed': 'chat.groups.mode.groupClosed',
 };
 
-const TITLES = { chat: 'New chat', group: 'New group', feed: 'New feed' };
+const TITLES = {
+  chat: 'chat.groups.new.chat',
+  group: 'chat.groups.new.group',
+  feed: 'chat.groups.new.feed',
+};
 const ICONS = { chat: '💬', group: '👥', feed: '📢' };
-const UNNAMED = { chat: 'Chat', group: 'Group', feed: 'Feed' };
+const UNNAMED = {
+  chat: 'chat.groups.unnamed.chat',
+  group: 'chat.groups.unnamed.group',
+  feed: 'chat.groups.unnamed.feed',
+};
 const ENTRIES = { chat: 'everybody', group: 'invited', feed: 'everybody' };
 const WRITERS_OF = { chat: 'all', group: 'all', feed: 'leaders' };
 
 const READABLE = [
-  ['yes', 'Yes', 'New members see earlier messages.'],
-  ['no', 'No', 'New members do not see earlier messages.'],
+  ['yes', 'chat.groups.readable.yes', 'chat.groups.readable.yes.note'],
+  ['no', 'chat.groups.readable.no', 'chat.groups.readable.no.note'],
 ];
 
 const ENTRY = [
-  ['invited', 'Invited people', 'Its leaders add them.'],
-  ['everybody', 'Everybody', 'Anybody on this node may enter and read it.'],
+  ['invited', 'chat.groups.entry.invited', 'chat.groups.entry.invited.note'],
+  [
+    'everybody',
+    'chat.groups.entry.everybody',
+    'chat.groups.entry.everybody.note',
+  ],
 ];
 
-const OPEN_NOTE =
-  'A chat for everybody is readable by the server: anybody could enter ' +
-  'and read it anyway.';
-const FEED_NOTE = 'A feed is readable by the server: its comments need it.';
-const FIXED_NOTE = 'Both answers can not be changed later.';
+const OPEN_NOTE = 'chat.groups.openNote';
+const FEED_NOTE = 'chat.groups.feedNote';
+const FIXED_NOTE = 'chat.groups.fixedNote';
 
 const REFUSALS = {
-  'entry/admission': 'This person is not accepted on this node yet',
-  'entry/role': 'Your role in the group does not allow this',
-  'entry/member': 'This person is not a member of the group',
-  'entry/owner': 'A group keeps an owner. Name another owner first',
-  'entry/prior': 'The members changed at the same time. Try again',
+  'entry/admission': 'chat.groups.refuse.admission',
+  'entry/role': 'chat.groups.refuse.role',
+  'entry/member': 'chat.groups.refuse.member',
+  'entry/owner': 'chat.groups.refuse.owner',
+  'entry/prior': 'chat.groups.refuse.prior',
   'entry/accounts': FULL,
-  'chats/unknown': 'The group is not on the node yet. Try again',
+  'chats/unknown': 'chat.groups.refuse.unknown',
 };
 
 const ADDED = {
-  member: (names) => `added ${names}`,
-  reader: (names) => `added ${names} as reader`,
-  admin: (names) => `made ${names} admin`,
-  owner: (names) => `made ${names} owner`,
+  member: (names) => t('chat.groups.added.member', { names }),
+  reader: (names) => t('chat.groups.added.reader', { names }),
+  admin: (names) => t('chat.groups.added.admin', { names }),
+  owner: (names) => t('chat.groups.added.owner', { names }),
 };
 
-const STATUS_NOTES = { pending: ' · sending', failed: ' · refused' };
+const STATUS_NOTES = {
+  pending: 'chat.groups.status.pending',
+  failed: 'chat.groups.status.failed',
+};
 
 const ACTIONS = {
   accept: (groups, chat) => groups.accept(chat),
@@ -111,17 +123,20 @@ const isClosed = (scope) => modeOf(scope) === 'closed';
 const modeText = (scope, writers = 'all') => {
   if (!isChat(scope)) return '';
   const shown = shownAs({ scope, writers });
-  return MODE_TEXTS[`${shown}:${modeOf(scope)}`] ?? '';
+  const key = MODE_TEXTS[`${shown}:${modeOf(scope)}`];
+  return key ? t(key) : '';
 };
 
 const placesText = (chat, count) => {
   if (!isClosed(chat) || count < CLOSED_NEAR) return '';
-  if (count >= CLOSED_LIMIT) return FULL;
-  return `${count} of 1,000 people: a closed group takes no more`;
+  if (count >= CLOSED_LIMIT) return t(FULL);
+  return t('chat.groups.places', { count });
 };
 
-const refusalOf = ({ code }) =>
-  REFUSALS[code] ?? `The node refused the change ${code}`.trim();
+const refusalOf = ({ code }) => {
+  if (REFUSALS[code]) return t(REFUSALS[code]);
+  return t('chat.groups.refuse.other', { code }).trim();
+};
 
 const allows = (own, me, target, current, change) => {
   const roles = new Map([[me, own]]);
@@ -142,17 +157,32 @@ const mayRemove = (own, me, { userId, role }) =>
 const namesOf = (ids, nameOf) => {
   const names = ids.slice(0, NAMED).map(nameOf);
   const rest = ids.length - names.length;
-  if (rest > 0) return `${names.join(', ')} and ${rest} more`;
+  if (rest > 0) {
+    return t('chat.groups.names.more', {
+      names: names.join(', '),
+      count: rest,
+    });
+  }
   if (names.length < 2) return names.join('');
-  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  if (names.length === 2) {
+    return t('chat.groups.names.two', { first: names[0], second: names[1] });
+  }
+  return t('chat.groups.names.many', {
+    names: names.slice(0, -1).join(', '),
+    last: names.at(-1),
+  });
 };
 
-const membersNote = ({ author, add, remove }, nameOf, word) => {
+const membersNote = ({ author, add, remove }, nameOf) => {
   const parts = [];
   const own = add.find((item) => item.userId === author);
   if (own) {
     const isFounder = own.role === 'owner';
-    parts.push(isFounder ? `created the ${word}` : `became ${own.role}`);
+    parts.push(
+      isFounder
+        ? t('chat.groups.note.created')
+        : t(`chat.groups.note.became.${own.role}`),
+    );
   }
   for (const role of ROLES) {
     const isAdded = (item) => item.role === role && item.userId !== author;
@@ -160,30 +190,43 @@ const membersNote = ({ author, add, remove }, nameOf, word) => {
     if (ids.length > 0) parts.push(ADDED[role](namesOf(ids, nameOf)));
   }
   const removed = remove.filter((userId) => userId !== author);
-  if (removed.length > 0) parts.push(`removed ${namesOf(removed, nameOf)}`);
-  if (removed.length < remove.length) parts.push(`left the ${word}`);
-  return `${nameOf(author)} ${parts.join(', ')}`;
+  if (removed.length > 0) {
+    parts.push(
+      t('chat.groups.note.removed', { names: namesOf(removed, nameOf) }),
+    );
+  }
+  if (removed.length < remove.length) {
+    parts.push(t('chat.groups.note.left'));
+  }
+  return t('chat.groups.note.line', {
+    who: nameOf(author),
+    parts: parts.join(', '),
+  });
 };
 
-const aboutNote = ({ author, name }, nameOf, word) => {
+const aboutNote = ({ author, name }, nameOf) => {
   const who = nameOf(author);
-  if (!name) return `${who} changed the ${word} details`;
-  return `${who} named the ${word} “${name}”`;
+  if (!name) return t('chat.groups.note.details', { who });
+  return t('chat.groups.note.named', { who, name });
 };
 
 const isEarly = (record) => record.code === BEFORE_JOINING;
 
-const capital = (text) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+const capital = (text) => {
+  const start = text.startsWith('\u2068') ? 1 : 0;
+  const head = text.charAt(start).toUpperCase();
+  return `${text.slice(0, start)}${head}${text.slice(start + 1)}`;
+};
 
-const timelineNote = (record, nameOf, word = 'group') => {
-  if (isEarly(record)) return EARLY;
+const timelineNote = (record, nameOf) => {
+  if (isEarly(record)) return t(EARLY);
   if (record.kind !== 'note') return '';
   const isMembers = record.type === 'members';
   const text = isMembers
-    ? membersNote(record, nameOf, word)
-    : aboutNote(record, nameOf, word);
-  const status = STATUS_NOTES[record.status] ?? '';
-  return `${capital(text)}${status}`;
+    ? membersNote(record, nameOf)
+    : aboutNote(record, nameOf);
+  const status = STATUS_NOTES[record.status];
+  return `${capital(text)}${status ? t(status) : ''}`;
 };
 
 const choiceOf = (name, [value, label, text], chosen) => {
@@ -193,7 +236,11 @@ const choiceOf = (name, [value, label, text], chosen) => {
   input.value = value;
   input.checked = value === chosen;
   const choice = element('label', 'group-mode');
-  choice.append(input, element('strong', '', label), element('span', '', text));
+  choice.append(
+    input,
+    element('strong', '', t(label)),
+    element('span', '', t(text)),
+  );
   return choice;
 };
 
@@ -205,15 +252,15 @@ const choicesOf = (legend, name, items, chosen) => {
 };
 
 const modeFields = (entry, isFeed) => {
-  const question = 'May the server read it?';
+  const question = t('chat.groups.readable.ask');
   const readable = choicesOf(question, 'readable', READABLE, 'yes');
-  const entering = choicesOf('Who may enter?', 'entry', ENTRY, entry);
+  const entering = choicesOf(t('chat.groups.entry.ask'), 'entry', ENTRY, entry);
   const [, no] = readable.querySelectorAll('input');
   const [invited, everybody] = entering.querySelectorAll('input');
   no.disabled = isFeed;
-  const reason = element('p', '', isFeed ? FEED_NOTE : OPEN_NOTE);
+  const reason = element('p', '', t(isFeed ? FEED_NOTE : OPEN_NOTE));
   const fields = element('div', 'group-modes');
-  fields.append(readable, entering, reason, element('p', '', FIXED_NOTE));
+  fields.append(readable, entering, reason, element('p', '', t(FIXED_NOTE)));
   const update = () => {
     if (no.checked) invited.checked = true;
     everybody.disabled = no.checked;
@@ -255,16 +302,25 @@ const askGroup = ({ title, action, about = null, kind = 'group' }) => {
   const picture = element('input');
   picture.type = 'file';
   picture.accept = 'image/*';
-  const pictureLabel = about?.picture ? 'New picture' : 'Picture';
-  const pictureField = labeled(picture, `${pictureLabel}, optional`);
+  const pictureLabel = about?.picture
+    ? t('chat.groups.picture.new')
+    : t('chat.groups.picture');
+  const pictureField = labeled(
+    picture,
+    t('chat.groups.picture.optional', { label: pictureLabel }),
+  );
   const body = element('div', 'confirm-body');
   body.append(
-    labeled(name, 'Name'),
-    labeled(description, 'Description, optional'),
+    labeled(name, t('chat.groups.name')),
+    labeled(description, t('chat.groups.description')),
     pictureField,
   );
   if (!about) body.append(modeFields(ENTRIES[kind], kind === 'feed'));
-  const cancel = submitButton('confirm-cancel', 'cancel', 'cancel');
+  const cancel = submitButton(
+    'confirm-cancel',
+    t('chat.groups.cancel'),
+    'cancel',
+  );
   cancel.formNoValidate = true;
   const actions = element('div', 'confirm-actions');
   actions.append(cancel, submitButton('confirm-action', action, 'confirm'));
@@ -370,13 +426,13 @@ class ChatGroups {
     const fields = { name, at: Date.now() };
     const action = { type: 'put', key: chat, fields };
     if (this.app.personal.write(FOLLOWING, action)) return;
-    this.app.showNotification('Could not follow on this device', 'warning');
+    this.app.showNotification(t('chat.groups.followFailed'), 'warning');
   }
 
   unfollow(chat) {
     const action = { type: 'remove', key: chat };
     if (this.app.personal.write(FOLLOWING, action)) return;
-    this.app.showNotification('Could not stop following', 'warning');
+    this.app.showNotification(t('chat.groups.unfollowFailed'), 'warning');
   }
 
   isShown(chat) {
@@ -437,8 +493,10 @@ class ChatGroups {
   detailOf(chat) {
     if (!this.isRequest(chat)) return '';
     const { by, addedAt = 0 } = this.summaryOf(chat);
-    const added = `Added by ${this.app.personName(by)}`;
-    return addedAt > 0 ? `${added} on ${dateOf(addedAt)}` : added;
+    const name = this.app.personName(by);
+    return addedAt > 0
+      ? t('chat.groups.addedByOn', { name, date: dateOf(addedAt) })
+      : t('chat.groups.addedBy', { name });
   }
 
   canWrite(chat) {
@@ -457,7 +515,8 @@ class ChatGroups {
   nameOf(chat) {
     const name = this.summaryOf(chat)?.about?.name;
     if (name) return name;
-    return isClosed(chat) ? 'Closed group' : UNNAMED[this.shownOf(chat)];
+    if (isClosed(chat)) return t('chat.groups.closed');
+    return t(UNNAMED[this.shownOf(chat)]);
   }
 
   descriptionOf(chat) {
@@ -526,8 +585,10 @@ class ChatGroups {
   accept(chat) {
     const since = this.summaryOf(chat)?.since ?? 0;
     if (since === 0 || !this.#write(chat, since)) {
-      const text = 'Could not accept the group on this device';
-      return void this.app.showNotification(text, 'warning');
+      return void this.app.showNotification(
+        t('chat.groups.acceptFailed'),
+        'warning',
+      );
     }
     this.app.countUnread();
     this.app.render();
@@ -600,8 +661,12 @@ class ChatGroups {
   }
 
   async create(kind = 'chat') {
-    const title = TITLES[kind];
-    const values = await askGroup({ title, action: 'Create', kind });
+    const title = t(TITLES[kind]);
+    const values = await askGroup({
+      title,
+      action: t('chat.groups.create'),
+      kind,
+    });
     const me = this.app.userId;
     if (!values || !me) return '';
     const photo = await this.#photoOf(values.file);
@@ -611,7 +676,7 @@ class ChatGroups {
     const founding = this.#chats.found({ mode, writers });
     const chat = await founding.then(
       (founded) => founded.chat,
-      (error) => void this.#fail(error, `Could not create the ${kind}`),
+      (error) => void this.#fail(error, t(`chat.groups.createFailed.${kind}`)),
     );
     if (!chat) return '';
     if (mode === 'open') this.follow(chat, values.name);
@@ -619,7 +684,7 @@ class ChatGroups {
     if (isRostered(chat)) this.app.showPanel('members');
     const word = shownAs({ scope: chat, writers });
     await this.#sendAbout(chat, values, photo, null, '').catch((error) =>
-      this.#fail(error, `Could not save the name of the ${word}`),
+      this.#fail(error, t(`chat.groups.nameFailed.${word}`)),
     );
     return chat;
   }
@@ -627,15 +692,21 @@ class ChatGroups {
   async editAbout(chat) {
     const about = this.summaryOf(chat)?.about ?? { name: '' };
     const prior = this.priorOf(chat);
-    const title = `${UNNAMED[this.shownOf(chat)]} details`;
-    const values = await askGroup({ title, action: 'Save', about });
+    const title = t('chat.groups.details', {
+      kind: t(UNNAMED[this.shownOf(chat)]),
+    });
+    const values = await askGroup({
+      title,
+      action: t('chat.groups.save'),
+      about,
+    });
     if (!values) return;
     const photo = await this.#photoOf(values.file);
     if (photo === false) return;
     const picture = about.picture ?? null;
     const kept = photo ? null : picture;
     await this.#sendAbout(chat, values, photo, kept, prior).catch((error) =>
-      this.#fail(error, 'Could not save the details'),
+      this.#fail(error, t('chat.groups.detailsFailed')),
     );
   }
 
@@ -644,7 +715,7 @@ class ChatGroups {
     const { name, picture = null } = about;
     const values = { name, description };
     await this.#sendAbout(chat, values, null, picture, prior).catch((error) =>
-      this.#fail(error, 'Could not save the description'),
+      this.#fail(error, t('chat.groups.descriptionFailed')),
     );
   }
 
@@ -675,27 +746,26 @@ class ChatGroups {
   add(chat, userId, role) {
     const known = this.#view?.items.find((item) => item.userId === userId);
     if (known?.role === role) {
-      const text = 'This person is in the group already';
-      this.app.showNotification(text, 'warning');
+      this.app.showNotification(t('chat.groups.already'), 'warning');
       return Promise.resolve(false);
     }
     const add = [{ userId, role }];
-    return this.#change(chat, add, [], 'Could not add this person');
+    return this.#change(chat, add, [], t('chat.groups.addFailed'));
   }
 
   setRole(chat, userId, role) {
     const add = [{ userId, role }];
-    return this.#change(chat, add, [], 'Could not change the role');
+    return this.#change(chat, add, [], t('chat.groups.roleFailed'));
   }
 
   async remove(chat, { userId }, name) {
     const isSure = await askConfirm({
-      title: `Remove ${name}?`,
-      lines: ['They keep what they have and get no new messages.'],
-      action: 'Remove',
+      title: t('chat.groups.removeAsk', { name }),
+      lines: [t('chat.groups.removeNote')],
+      action: t('chat.groups.remove'),
     });
     if (!isSure) return;
-    await this.#change(chat, [], [userId], 'Could not remove this person');
+    await this.#change(chat, [], [userId], t('chat.groups.removeFailed'));
   }
 
   #isLastOwner(chat) {
@@ -709,31 +779,37 @@ class ChatGroups {
 
   async leave(chat) {
     if (this.#isLastOwner(chat)) {
-      const text = 'You are the last owner. Name another owner first';
-      return void this.app.showNotification(text, 'warning');
+      return void this.app.showNotification(
+        t('chat.groups.lastOwner'),
+        'warning',
+      );
     }
     const isRequest = this.isRequest(chat);
     const lines = isRequest
-      ? ['The group goes from this device once the node has it.']
-      : ['Its messages stay on this device. New ones do not come.'];
-    const title = 'Leave the group?';
-    const isSure = await askConfirm({ title, lines, action: 'Leave' });
+      ? [t('chat.groups.leaveRequest')]
+      : [t('chat.groups.leaveStay')];
+    const title = t('chat.groups.leaveAsk');
+    const isSure = await askConfirm({
+      title,
+      lines,
+      action: t('chat.groups.leave'),
+    });
     const me = this.app.userId;
     if (!isSure || !me) return;
-    const failure = 'Could not leave the group';
+    const failure = t('chat.groups.leaveFailed');
     const isSent = await this.#change(chat, [], [me], failure);
     if (isSent && isRequest) this.#markLeaving(chat, true);
   }
 
   async forget(chat) {
     const isSure = await askConfirm({
-      title: 'Delete the group from this device?',
-      lines: ['Its messages and files go from here. Others keep theirs.'],
-      action: 'Delete',
+      title: t('chat.groups.deleteAsk'),
+      lines: [t('chat.groups.deleteNote')],
+      action: t('chat.groups.delete'),
     });
     if (!isSure) return;
     await this.#drop(chat).catch((error) =>
-      this.#fail(error, 'Could not delete the group'),
+      this.#fail(error, t('chat.groups.deleteFailed')),
     );
   }
 
@@ -790,12 +866,14 @@ class ChatGroups {
   #conflictOf(chat, own) {
     const theirs = this.summaryOf(chat)?.about ?? null;
     const author = this.app.loadedWindow(chat)?.get(theirs?.op)?.author;
-    const who = author ? capital(this.app.personName(author)) : 'A leader';
-    const word = UNNAMED[this.shownOf(chat)].toLowerCase();
-    return (
-      `${who} changed the ${word} details at the same time: ` +
-      `"${detailsOf(theirs)}". Yours were not saved: "${detailsOf(own)}"`
-    );
+    const who = author
+      ? capital(this.app.personName(author))
+      : t('chat.groups.leader');
+    return t(`chat.groups.conflict.${this.shownOf(chat)}`, {
+      who,
+      theirs: detailsOf(theirs),
+      own: detailsOf(own),
+    });
   }
 
   reset() {
@@ -862,8 +940,8 @@ class ChatGroups {
     const description = element('p', 'group-description');
     const text = element('div', 'group-text');
     text.append(name, description);
-    const edit = button('Edit', () => this.editAbout(chat));
-    edit.setAttribute('aria-label', 'Edit the group details');
+    const edit = button(t('chat.groups.edit'), () => this.editAbout(chat));
+    edit.setAttribute('aria-label', t('chat.groups.edit.aria'));
     const about = element('div', 'group-about');
     about.append(picture, text, edit);
     const role = element('p', 'group-role');
@@ -871,12 +949,14 @@ class ChatGroups {
     places.setAttribute('role', 'status');
     const adding = this.#addForm(chat);
     const list = element('ul', 'group-members');
-    list.setAttribute('aria-label', 'Members');
+    list.setAttribute('aria-label', t('chat.groups.members'));
     const status = element('p', 'group-status');
     status.setAttribute('role', 'status');
-    const more = button('Show more members', () => this.#load(true));
-    const leave = button('Leave group', () => this.leave(chat));
-    const forget = button('Delete from this device', () => this.forget(chat));
+    const more = button(t('chat.groups.moreMembers'), () => this.#load(true));
+    const leave = button(t('chat.groups.leaveGroup'), () => this.leave(chat));
+    const forget = button(t('chat.groups.deleteDevice'), () =>
+      this.forget(chat),
+    );
     const root = element('div', 'group-view');
     root.append(about, role, places, adding.form, list, status, more);
     root.append(leave, forget);
@@ -902,15 +982,15 @@ class ChatGroups {
     const person = element('input');
     person.autocomplete = 'off';
     person.spellcheck = false;
-    person.placeholder = '64 letters and digits';
+    person.placeholder = t('chat.groups.idHint');
     const role = element('select');
-    const submit = element('button', 'link-btn', 'Add');
+    const submit = element('button', 'link-btn', t('chat.groups.add'));
     submit.type = 'submit';
     const form = element('form', 'group-add');
     form.append(
-      labeled(contact, 'Add a contact'),
-      labeled(person, 'or a person by id'),
-      labeled(role, 'Role'),
+      labeled(contact, t('chat.groups.addContact')),
+      labeled(person, t('chat.groups.addPerson')),
+      labeled(role, t('chat.groups.role')),
       submit,
     );
     form.addEventListener('submit', (event) => {
@@ -918,8 +998,10 @@ class ChatGroups {
       const typed = person.value.trim().toLowerCase();
       const userId = typed || contact.value;
       if (!isUserId(userId)) {
-        const text = 'Choose a contact or enter the id of a person';
-        return void this.app.showNotification(text, 'warning');
+        return void this.app.showNotification(
+          t('chat.groups.needPerson'),
+          'warning',
+        );
       }
       person.value = '';
       contact.value = '';
@@ -950,8 +1032,8 @@ class ChatGroups {
     const own = this.#acting(chat);
     const me = this.app.userId;
     const isRemoved = this.stateOf(chat) === 'removed';
-    const owned = OWN_ROLES[own] ?? '';
-    parts.role.textContent = isRemoved ? REMOVED : owned;
+    const owned = OWN_ROLES[own] ? t(OWN_ROLES[own]) : '';
+    parts.role.textContent = isRemoved ? t(REMOVED) : owned;
     parts.edit.hidden = !LEADERS.includes(own);
     const roles = ROLES.filter((role) => mayAdd(own, me, role));
     const count = this.summaryOf(chat)?.members ?? 0;
@@ -959,11 +1041,11 @@ class ChatGroups {
     parts.places.textContent = places;
     parts.places.hidden = places === '';
     const { adding } = parts;
-    adding.form.hidden = roles.length === 0 || places === FULL;
+    adding.form.hidden = roles.length === 0 || places === t(FULL);
     const key = roles.join();
     if (adding.roles !== key) {
       adding.roles = key;
-      const options = roles.map((role) => optionOf(role, ROLE_LABELS[role]));
+      const options = roles.map((role) => optionOf(role, t(ROLE_LABELS[role])));
       adding.role.replaceChildren(...options);
       if (roles.includes('member')) adding.role.value = 'member';
     }
@@ -983,7 +1065,10 @@ class ChatGroups {
     const options = contacts.map(({ peer }) =>
       optionOf(peer, this.app.personName(peer)),
     );
-    select.replaceChildren(optionOf('', 'Choose a contact'), ...options);
+    select.replaceChildren(
+      optionOf('', t('chat.groups.chooseContact')),
+      ...options,
+    );
     select.value = contacts.some(({ peer }) => peer === chosen) ? chosen : '';
   }
 
@@ -994,7 +1079,9 @@ class ChatGroups {
     const rows = view.items.map((member) => this.#memberRow(view, member));
     parts.list.replaceChildren(...rows);
     const isWaiting = view.loading && view.items.length === 0;
-    parts.status.textContent = isWaiting ? 'Loading members' : view.error;
+    parts.status.textContent = isWaiting
+      ? t('chat.groups.loadingMembers')
+      : view.error;
     parts.status.hidden = parts.status.textContent === '';
     parts.more.hidden = view.next === null;
     parts.more.disabled = view.loading;
@@ -1011,20 +1098,24 @@ class ChatGroups {
     const roles = ROLES.filter(isChangeable);
     if (roles.length > 1) {
       const select = element('select');
-      select.setAttribute('aria-label', `Role of ${name}`);
-      select.append(...roles.map((role) => optionOf(role, ROLE_LABELS[role])));
+      select.setAttribute('aria-label', t('chat.groups.roleOf', { name }));
+      select.append(
+        ...roles.map((role) => optionOf(role, t(ROLE_LABELS[role]))),
+      );
       select.value = member.role;
       select.addEventListener('change', () => {
         this.setRole(chat, member.userId, select.value);
       });
       row.append(select);
     } else {
-      const label = ROLE_LABELS[member.role];
+      const label = t(ROLE_LABELS[member.role]);
       row.append(element('span', 'group-member-role', label));
     }
     if (member.userId !== me && mayRemove(own, me, member)) {
-      const remove = button('Remove', () => this.remove(chat, member, name));
-      remove.setAttribute('aria-label', `Remove ${name}`);
+      const remove = button(t('chat.groups.remove'), () =>
+        this.remove(chat, member, name),
+      );
+      remove.setAttribute('aria-label', t('chat.groups.removeAria', { name }));
       row.append(remove);
     }
     return row;
@@ -1048,7 +1139,7 @@ class ChatGroups {
     } catch (error) {
       if (request !== view.request) return;
       this.app.logger.log('Group members:', error.message);
-      view.error = 'Could not load the members. Try again later';
+      view.error = t('chat.groups.membersFailed');
     } finally {
       if (request === view.request) {
         view.loading = false;

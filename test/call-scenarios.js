@@ -100,7 +100,7 @@ const click = (action) => {
 
 const CARD = `app.render();
   const text = app.messageList ? app.messageList.textContent : '';
-  if (text.includes('2 in call')) return true;
+  if (text.replace(/[\\u2068\\u2069]/g, '').includes('2 in call')) return true;
   throw new Error(text.slice(0, 120));`;
 
 const RESTORED = `if (!app.connected) throw new Error('down');

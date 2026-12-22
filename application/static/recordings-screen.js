@@ -1,39 +1,46 @@
 import './recordings-library.js';
 import { createIcon, menuButton } from './icons.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 
-const IN_CALL_TITLE = 'Use the record control in your call';
 const OPEN = '.app[data-view="recordings"]';
 
 const template = document.createElement('template');
 template.innerHTML = `
   <header class="settings-header">
-    <h2 class="settings-title">Recordings</h2>
+    <h2 class="settings-title" data-t="recording.screen.title"></h2>
     <div
       class="recordings-selection"
       role="group"
-      aria-label="Selected recordings"
+      data-t-aria="recording.screen.selected"
       hidden
     >
-      <button class="link-btn" type="button" data-selection="attach">
-        Attach to chat
-      </button>
-      <button class="link-btn" type="button" data-selection="delete">
-        Delete selected
-      </button>
+      <button
+        class="link-btn"
+        type="button"
+        data-selection="attach"
+        data-t="recording.screen.attach"
+      ></button>
+      <button
+        class="link-btn"
+        type="button"
+        data-selection="delete"
+        data-t="recording.screen.deleteSelected"
+      ></button>
     </div>
     <button
       id="recordings-capture"
       class="icon-btn"
       type="button"
-      title="New capture"
-      aria-label="New capture"
+      data-t-title="recording.screen.newCapture"
+      data-t-aria="recording.screen.newCapture"
     ></button>
     <button
       id="recordings-import"
       class="icon-btn"
       type="button"
-      title="Import recordings"
-      aria-label="Import recordings"
+      data-t-title="recording.screen.import"
+      data-t-aria="recording.screen.import"
     ></button>
     <input
       id="recordings-files"
@@ -46,8 +53,8 @@ template.innerHTML = `
       id="recordings-close"
       class="link-btn recordings-close"
       type="button"
-      title="Close recordings (Esc)"
-      aria-label="Close recordings"
+      data-t-title="recording.screen.closeTitle"
+      data-t-aria="recording.screen.close"
     >
       ×
     </button>
@@ -65,6 +72,7 @@ class RecordingsScreen extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#capture) {
       this.append(template.content.cloneNode(true));
+      fill(this);
       const doc = this.ownerDocument;
       const menu = menuButton(doc);
       menu.id = 'recordings-menu';
@@ -103,7 +111,7 @@ class RecordingsScreen extends globalThis.HTMLElement {
   #paintCapture() {
     if (!this.#capture) return;
     this.#capture.disabled = this.#captureBusy;
-    this.#capture.title = this.#captureBusy ? IN_CALL_TITLE : '';
+    this.#capture.title = this.#captureBusy ? t('recording.screen.inCall') : '';
   }
 
   #act = ({ currentTarget }) => {

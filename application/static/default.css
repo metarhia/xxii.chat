@@ -415,6 +415,7 @@ svg {
   font-size: 16px;
   font-weight: 600;
   line-height: 20px;
+  text-transform: uppercase;
 }
 
 .section h3.small {
@@ -6107,6 +6108,7 @@ xxii-settings-profile.settings-page {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .settings-group:first-child {

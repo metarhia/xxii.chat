@@ -1,4 +1,5 @@
 import { tileId } from './call-layout.js';
+import { t } from './locale.js';
 
 const TAG = 'xxii-call-grid';
 
@@ -27,7 +28,7 @@ const registerGrid = () => {
       const strip = this.ownerDocument.createElement('div');
       strip.className = 'phone-strip';
       strip.tabIndex = 0;
-      strip.setAttribute('aria-label', 'Other call tiles');
+      strip.setAttribute('aria-label', t('call.grid.others'));
       strip.setAttribute('role', 'region');
       strip.hidden = true;
       this.append(strip);

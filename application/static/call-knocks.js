@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import { userName } from './names.js';
 import { createButton } from './record-panel.js';
 import { emit } from './view.js';
@@ -35,8 +36,8 @@ const register = () => {
         for (const node of this.children) {
           if (node.dataset.endpoint === item.endpoint) toast = node;
         }
-        const nick = userName(item.nick) || 'someone';
-        const text = `${nick} wants to join`;
+        const nick = userName(item.nick) || t('call.someone.low');
+        const text = t('call.knock.wants', { name: nick });
         if (!toast) {
           this.append(this.#toast(item, text));
           continue;
@@ -60,8 +61,8 @@ const register = () => {
       label.textContent = text;
       const actions = doc.createElement('div');
       actions.className = 'knock-actions';
-      const admit = createButton('admit', 'admit');
-      const deny = createButton('deny', 'deny');
+      const admit = createButton('admit', t('call.knock.admit'));
+      const deny = createButton('deny', t('call.knock.deny'));
       actions.append(admit, deny);
       toast.append(label, actions);
       return toast;

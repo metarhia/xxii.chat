@@ -37,6 +37,8 @@ import { timeText } from './recording-files.js';
 import { paintRange, syncChildren } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
+import { textError, shownError } from './coded-error.js';
+import { plain, t } from './locale.js';
 import { isLocking } from './session-client.js';
 
 const TIME_KEYS = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
@@ -52,9 +54,16 @@ const KEY_STEP_MS = 100;
 const WAVEFORM_REFRESH_MS = 500;
 const SAVE_SHARE = 0.9;
 const SEAL_PROGRESS = 0.96;
-const RANGE_ERROR = 'Enter a time within the recording, with start before end.';
+
+const shown = (error) => {
+  if (typeof error !== 'string') return shownError(error);
+  return error.startsWith('recording.') ? t(error) : error;
+};
+
 const spanSaveStatus = (saved, total) =>
-  saved < total ? `Saved ${saved} of ${total} spans.` : '';
+  saved < total
+    ? t('recording.editor.spansSaved', { saved, count: total })
+    : '';
 const PICTURE_OPTIONS = [
   'aspect',
   'rotation',
@@ -109,7 +118,9 @@ class RecordingEditor {
       ]),
     );
     this.nodes.title.textContent = hooks.name;
-    this.nodes['copy-title'].value = `${hooks.name} (edited)`;
+    this.nodes['copy-title'].value = plain('recording.editor.editedName', {
+      name: hooks.name,
+    });
     this.lifetime = new AbortController();
     this.work = Promise.resolve();
     this.tab = 'cuts';
@@ -128,7 +139,7 @@ class RecordingEditor {
       this.lifetime.signal,
     );
     this.retry = () => this.load();
-    this.setStatus('Loading recording…');
+    this.setStatus(t('recording.editor.loading'));
     this.bind();
   }
 
@@ -140,7 +151,7 @@ class RecordingEditor {
   async load() {
     const signal = this.lifetime.signal;
     this.nodes.retry.hidden = true;
-    this.setStatus('Loading recording…');
+    this.setStatus(t('recording.editor.loading'));
     try {
       const parts = partsOf(
         await this.measure([descriptorOf(this.entry)], signal),
@@ -156,7 +167,7 @@ class RecordingEditor {
     } catch (error) {
       if (signal.aborted) return;
       this.player.clear();
-      this.setStatus(error.message);
+      this.setStatus(shown(error));
       this.nodes.retry.hidden = false;
     }
   }
@@ -387,8 +398,13 @@ class RecordingEditor {
     const { speed } = this.nodes;
     const value = Number(speed.value);
     paintRange(speed);
-    speed.setAttribute('aria-valuetext', `${value} times normal speed`);
-    this.nodes['speed-value'].value = `${value}×`;
+    speed.setAttribute(
+      'aria-valuetext',
+      t('recording.editor.speedAria', { speed: value }),
+    );
+    this.nodes['speed-value'].value = t('recording.editor.speedValue', {
+      speed: value,
+    });
   }
 
   addRecording() {
@@ -405,7 +421,7 @@ class RecordingEditor {
         button.textContent = name;
         button.onclick = () => {
           dialog.close();
-          this.runTool('Reading video clip…', (signal) =>
+          this.runTool(t('recording.editor.readingClip'), (signal) =>
             this.addParts([descriptorOf(entry)], signal),
           );
         };
@@ -450,7 +466,9 @@ class RecordingEditor {
       await run(signal);
     } catch (error) {
       if (!this.lifetime.signal.aborted) {
-        this.setStatus(signal.aborted ? 'Canceled.' : error.message);
+        this.setStatus(
+          signal.aborted ? t('recording.editor.canceled') : shown(error),
+        );
       }
     } finally {
       this.tool = null;
@@ -475,10 +493,10 @@ class RecordingEditor {
 
   importClips(files) {
     if (!files.length) {
-      this.setStatus('Choose a video file.');
+      this.setStatus(t('recording.editor.chooseVideo'));
       return;
     }
-    this.runTool('Importing video…', async (signal) => {
+    this.runTool(t('recording.editor.importing'), async (signal) => {
       const descriptors = [];
       const opened = [];
       try {
@@ -520,7 +538,7 @@ class RecordingEditor {
     if (controls.hidden) return;
     const minimum = Number(this.nodes['pause-minimum'].value);
     this.runTool(
-      'Detecting silent pauses…',
+      t('recording.editor.detecting'),
       async (signal) => {
         const cuts = await this.hooks.withSource(this.parts, () =>
           findSilentCuts(
@@ -542,13 +560,15 @@ class RecordingEditor {
           next.error ||
           next.duration === timelineOf(this.duration, this.draft).duration
         ) {
-          this.setStatus('No additional silent pauses to cut.');
+          this.setStatus(t('recording.editor.noSilence'));
           return;
         }
         this.history.apply(draft);
         this.cutIndex = -1;
         this.paint();
-        this.setStatus(`${cuts.length} silent sections marked for removal.`);
+        this.setStatus(
+          t('recording.editor.silenceMarked', { count: cuts.length }),
+        );
       },
       true,
     );
@@ -623,7 +643,9 @@ class RecordingEditor {
 
   paintCutStatus() {
     this.setStatus(
-      this.cutRows.some(({ invalid }) => invalid) ? RANGE_ERROR : '',
+      this.cutRows.some(({ invalid }) => invalid)
+        ? t('recording.editor.range')
+        : '',
     );
   }
 
@@ -734,7 +756,7 @@ class RecordingEditor {
         await run(signal);
       } catch (error) {
         if (!signal.aborted) {
-          this.setStatus(error.message);
+          this.setStatus(shown(error));
           this.nodes.retry.hidden = false;
           this.retry = retry;
         }
@@ -761,7 +783,9 @@ class RecordingEditor {
     if (this.playing === playing) return;
     this.playing = playing;
     const button = this.nodes.play;
-    const label = playing ? 'Pause' : 'Play';
+    const label = playing
+      ? t('recording.editor.pause')
+      : t('recording.editor.play');
     button.replaceChildren(createIcon(playing ? 'pause' : 'play'));
     button.setAttribute('aria-label', label);
     button.title = label;
@@ -812,7 +836,10 @@ class RecordingEditor {
     this.nodes.scrub.value = this.time;
     paintRange(this.nodes.scrub);
     const time = timeInputOf(this.time);
-    this.nodes.time.textContent = `${time} / ${timeInputOf(duration)}`;
+    this.nodes.time.textContent = t('recording.editor.time', {
+      time,
+      duration: timeInputOf(duration),
+    });
     this.nodes.scrub.setAttribute('aria-valuetext', time);
     this.timelineView.setTime(this.time, follow);
   }
@@ -825,7 +852,10 @@ class RecordingEditor {
       const start = selected && drag?.edge === 'start' ? drag.time : cut.start;
       const end = selected && drag?.edge === 'end' ? drag.time : cut.end;
       const range = `${timeInputOf(start)}–${timeInputOf(end)}`;
-      marker.title = `${marker.textContent} · ${range}`;
+      marker.title = t('recording.editor.cutMarker', {
+        index: index + 1,
+        range,
+      });
       marker.setAttribute('aria-pressed', String(selected));
       select.setAttribute('aria-pressed', String(selected));
       positioned(marker, start, end, duration);
@@ -919,12 +949,26 @@ class RecordingEditor {
     }
     this.cutRows.forEach((row, index) => {
       row.select.textContent = `#${index + 1}`;
-      row.select.setAttribute('aria-label', `Select cut ${index + 1}`);
-      row.marker.textContent = `Cut ${index + 1}`;
-      row.remove.setAttribute('aria-label', `Remove cut ${index + 1}`);
+      row.select.setAttribute(
+        'aria-label',
+        t('recording.editor.selectCut', { index: index + 1 }),
+      );
+      row.marker.textContent = t('recording.editor.cutName', {
+        index: index + 1,
+      });
+      row.remove.setAttribute(
+        'aria-label',
+        t('recording.editor.removeCut', { index: index + 1 }),
+      );
       for (const edge of EDGES) {
         const input = row[edge];
-        input.setAttribute('aria-label', `Cut ${index + 1} ${edge}`);
+        input.setAttribute(
+          'aria-label',
+          t('recording.editor.cutEdge', {
+            index: index + 1,
+            edge: t(`recording.editor.edge.${edge}`),
+          }),
+        );
         if (row.invalid) continue;
         const value = timeInputOf(row.cut[edge]);
         if (input.value !== value) input.value = value;
@@ -951,8 +995,8 @@ class RecordingEditor {
       ...this.parts.slice(1).map(({ index, start }) => {
         const mark = document.createElement('span');
         mark.textContent = this.clipsChanged
-          ? `Clip ${index + 1}`
-          : `Part ${index + 1}`;
+          ? t('recording.editor.clip', { index: index + 1 })
+          : t('recording.editor.part', { index: index + 1 });
         positioned(mark, start, null, this.duration);
         return mark;
       }),
@@ -981,13 +1025,21 @@ class RecordingEditor {
         const item = document.createElement('li');
         const name = document.createElement('span');
         name.textContent =
-          part.name || part.entry?.title || `Clip ${index + 1}`;
+          part.name ||
+          part.entry?.title ||
+          t('recording.editor.clip', { index: index + 1 });
         const button = (text, title, disabled, action) => {
           const node = document.createElement('button');
           node.type = 'button';
           node.className = 'link-btn';
           node.textContent = text;
-          node.setAttribute('aria-label', `${title} ${name.textContent}`);
+          node.setAttribute(
+            'aria-label',
+            t('recording.editor.clipAction', {
+              action: title,
+              name: name.textContent,
+            }),
+          );
           node.disabled = disabled;
           node.onclick = action;
           return node;
@@ -999,12 +1051,20 @@ class RecordingEditor {
         };
         item.append(
           name,
-          button('↑', 'Move up', index === 0, () => move(-1)),
-          button('↓', 'Move down', index === this.parts.length - 1, () =>
-            move(1),
+          button('↑', t('recording.editor.moveUp'), index === 0, () =>
+            move(-1),
           ),
-          button('×', 'Remove', this.parts.length === 1, () =>
-            this.replaceParts(this.parts.toSpliced(index, 1)),
+          button(
+            '↓',
+            t('recording.editor.moveDown'),
+            index === this.parts.length - 1,
+            () => move(1),
+          ),
+          button(
+            '×',
+            t('recording.editor.remove'),
+            this.parts.length === 1,
+            () => this.replaceParts(this.parts.toSpliced(index, 1)),
           ),
         );
         return item;
@@ -1055,13 +1115,14 @@ class RecordingEditor {
           mime: entry.extension === 'webm' ? 'video/webm' : 'video/mp4',
         }
       : encodeFormat;
-    const validation = optionsError(this.options);
+    const validation = shown(optionsError(this.options));
     const frame =
       !validation && segments.length
         ? outputFrameOf(segments[0].part, this.options)
         : null;
     const encoding =
       frame && encodingOf(frame, timeline.duration, this.options, audio);
+    const encodingError = encoding?.error ? shown(encoding.error) : '';
     const picture =
       this.video.requestVideoFrameCallback &&
       globalThis.HTMLCanvasElement?.prototype.captureStream;
@@ -1072,11 +1133,11 @@ class RecordingEditor {
     );
     const canRender = lossless || canEncode;
     const error =
-      timeline.error ||
+      shown(timeline.error) ||
       validation ||
-      encoding?.error ||
-      (audioOnly && !audio && 'There is no audio in the kept clips.') ||
-      (!canRender && 'This browser cannot render an edited recording.');
+      encodingError ||
+      (audioOnly && !audio && t('recording.editor.noAudio')) ||
+      (!canRender && t('recording.editor.cannotRender'));
     return {
       cutOnly,
       smart,
@@ -1113,9 +1174,9 @@ class RecordingEditor {
       properties.push(`${frame.width} × ${frame.height}`);
     }
     if (smart) {
-      properties.push('Original tracks, re-encoded cut edges');
+      properties.push(t('recording.editor.tracksSmart'));
     } else if (lossless) {
-      properties.push('Original encoded tracks');
+      properties.push(t('recording.editor.tracksCopy'));
     }
     nodes.format.textContent = properties.join(' · ');
     const blocked = Boolean(
@@ -1192,7 +1253,11 @@ class RecordingEditor {
     try {
       if (lossless) {
         const part = this.parts[0];
-        this.setStatus(smart ? 'Re-encoding cut edges…' : 'Finding keyframes…');
+        this.setStatus(
+          smart
+            ? t('recording.editor.reencoding')
+            : t('recording.editor.keyframes'),
+        );
         try {
           remux = await this.hooks.withSource([part], async () =>
             openRemux(
@@ -1225,22 +1290,17 @@ class RecordingEditor {
       if (remux) {
         if (remux.timeline.duration !== timeline.duration) {
           const length = timeText(remux.timeline.duration);
-          const lines = [`The saved video will be ${length}.`];
-          if (smart) {
-            lines.unshift(
-              'Exact cuts are unavailable for this video, so cuts move to ' +
-                'keyframes.',
-            );
-          }
+          const lines = [t('recording.editor.savedLength', { length })];
+          if (smart) lines.unshift(t('recording.editor.cutsMove'));
           const confirmed = await askConfirm({
-            title: 'Save the edited video?',
+            title: t('recording.editor.saveTitle'),
             lines,
-            action: 'Save',
+            action: t('recording.editor.saveAction'),
           });
           if (!confirmed) return null;
         }
         timeline = remux.timeline;
-        this.setStatus('Copying encoded tracks…');
+        this.setStatus(t('recording.editor.copying'));
       }
       const tracks = remapTracks(
         this.sourceTracks(),
@@ -1252,7 +1312,7 @@ class RecordingEditor {
         ...tracks,
       });
       if (!videoDetails) {
-        throw new Error('The edited video details exceed the 64 KB limit.');
+        throw textError('recording.editor.detailsLimit');
       }
       return await this.hooks.withSource(this.parts, () =>
         saveEdit({
@@ -1288,14 +1348,21 @@ class RecordingEditor {
         }))
       : [this.timeline];
     const copies = timelines.map((timeline, index) => ({
-      title: spans ? `${title} (span ${index + 1})` : title,
+      title: spans
+        ? plain('recording.editor.spanName', { title, index: index + 1 })
+        : title,
       timeline,
       output: this.outputOf(timeline),
       span: spans,
     }));
     const invalid = copies.find(({ output }) => output.error);
     if (invalid) {
-      this.setStatus(`${invalid.title}. ${invalid.output.error}`);
+      this.setStatus(
+        t('recording.editor.invalidSpan', {
+          title: invalid.title,
+          reason: invalid.output.error,
+        }),
+      );
       return;
     }
     const waveform = this.stopWaveforms();
@@ -1306,8 +1373,8 @@ class RecordingEditor {
     const control = new AbortController();
     this.saving = control;
     const task = beginActivity({
-      title: spans ? title : name || 'Edited video',
-      detail: 'Saving',
+      title: spans ? title : name || t('recording.editor.editedVideo'),
+      detail: t('recording.editor.savingDetail'),
       progress: 0,
       cancel: () => {
         if (this.finalizing) return;
@@ -1320,7 +1387,9 @@ class RecordingEditor {
     nodes['cancel-save'].disabled = false;
     nodes.progress.value = 0;
     nodes.progress.max = 1;
-    this.setStatus(spans ? 'Saving spans…' : 'Saving edited copy…');
+    this.setStatus(
+      spans ? t('recording.editor.savingSpans') : t('recording.editor.saving'),
+    );
     const ids = [];
     try {
       const pick =
@@ -1337,7 +1406,12 @@ class RecordingEditor {
       for (const [index, copy] of copies.entries()) {
         signal.throwIfAborted();
         if (spans) {
-          this.setStatus(`Saving span ${index + 1} of ${copies.length}…`);
+          this.setStatus(
+            t('recording.editor.savingSpan', {
+              index: index + 1,
+              count: copies.length,
+            }),
+          );
         }
         let shown = -1;
         const progress = (ratio) =>
@@ -1349,14 +1423,17 @@ class RecordingEditor {
             const percent = Math.floor(scaled * 100);
             if (percent === shown) return;
             shown = percent;
-            task.update({ detail: 'Saving', progress: scaled });
+            task.update({
+              detail: t('recording.editor.savingDetail'),
+              progress: scaled,
+            });
           },
           finalizing: () => {
             this.finalizing = true;
             nodes['cancel-save'].disabled = true;
             nodes.progress.value = progress(1);
-            const detail = 'Finalizing copy';
-            this.setStatus(`${detail}…`);
+            const detail = t('recording.editor.finalizing');
+            this.setStatus(t('recording.editor.finalizingStatus', { detail }));
             task.update({
               detail,
               progress: progress(1),
@@ -1383,15 +1460,15 @@ class RecordingEditor {
         try {
           await this.hooks.exportCopy(ids[0], format.extension, name, target);
         } catch {
-          status = 'The copy is in Recordings. The download failed.';
+          status = t('recording.editor.downloadFailed');
         }
       }
       await this.hooks.saved(ids, status);
       if (publish) this.hooks.publish(ids[0]);
     } catch (error) {
       const message = control.signal.aborted
-        ? 'Saving canceled.'
-        : error.message || 'Could not save the edited copy.';
+        ? t('recording.editor.saveCanceled')
+        : shown(error) || t('recording.editor.saveFailed');
       if (ids.length && ids.length < copies.length) {
         const status = spanSaveStatus(ids.length, copies.length);
         await this.hooks.saved(ids, `${status} ${message}`);
@@ -1424,13 +1501,13 @@ class RecordingEditor {
     this.asking = true;
     try {
       return await askConfirm({
-        title: 'Discard changes?',
+        title: t('recording.editor.discardTitle'),
         lines: [
           closing
-            ? 'Your edits will be lost. The original recording stays.'
-            : 'Restore the original timeline and clear its edit history.',
+            ? t('recording.editor.discardClose')
+            : t('recording.editor.discardReset'),
         ],
-        action: 'Discard',
+        action: t('recording.editor.discardAction'),
       });
     } finally {
       this.asking = false;

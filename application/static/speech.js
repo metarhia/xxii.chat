@@ -3,6 +3,7 @@ import {
   preferenceEntries,
   preferences,
 } from './preferences.js';
+import { t } from './locale.js';
 
 const recognitionOf = () =>
   globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
@@ -64,13 +65,7 @@ const setCloudSpeech = (allowed) => {
 };
 
 const localOnly = () =>
-  Object.assign(
-    new Error(
-      'This device has no speech of its own for this. ' +
-        'Allow the browser speech service in Settings',
-    ),
-    { code: LOCAL_ONLY },
-  );
+  Object.assign(new Error(t('error.speech.local')), { code: LOCAL_ONLY });
 
 const canRecognizeLocally = async (language) => {
   const Recognition = recognitionOf();
@@ -149,24 +144,22 @@ const preferredSpeechLanguages = (
   return [...new Set(tags.map(validLanguage).filter(Boolean))];
 };
 
-const NO_TRANSCRIPT = 'No transcript was detected';
-
 const speechError = (code) =>
   ({
-    'audio-capture': 'Could not capture audio',
-    'not-allowed': 'The browser denied speech recognition',
-    'service-not-allowed': 'The browser speech service is unavailable',
-    'language-not-supported': 'Choose a different recognition language',
-    network: 'Could not reach the browser speech service',
-    aborted: 'Speech recognition was interrupted',
-  })[code] ?? 'Speech recognition failed';
+    'audio-capture': t('error.speech.capture'),
+    'not-allowed': t('error.speech.denied'),
+    'service-not-allowed': t('error.speech.unavailable'),
+    'language-not-supported': t('error.speech.language'),
+    network: t('error.speech.network'),
+    aborted: t('error.speech.aborted'),
+  })[code] ?? t('error.speech.failed');
 
 const speechMessage = (error) =>
   String(error?.message ?? error ?? '').replace(/\.(?=\s|$)/g, '');
 
 const transcriptResult = (transcript) => ({
   transcript,
-  status: transcript ? '' : NO_TRANSCRIPT,
+  status: transcript ? '' : t('error.speech.none'),
   retryLanguage: !transcript,
 });
 
@@ -248,13 +241,10 @@ const recognize = ({ language, url, track, signal, cloud = false }) => {
       try {
         noSpeech = false;
         clearTimeout(timer);
-        timer = setTimeout(
-          () => finish('Speech recognition did not start'),
-          15000,
-        );
+        timer = setTimeout(() => finish(t('error.speech.start')), 15000);
         const input = track ?? stream?.getAudioTracks()[0];
         if (player && !input) {
-          return void finish('This media has no audio track');
+          return void finish(t('error.speech.noAudio'));
         }
         if (input) {
           startAt = position();
@@ -264,7 +254,7 @@ const recognize = ({ language, url, track, signal, cloud = false }) => {
         }
         active = true;
         if (player) {
-          player.play().catch(() => finish('Could not play this media'));
+          player.play().catch(() => finish(t('error.speech.play')));
         }
       } catch (error) {
         finish(error);
@@ -296,11 +286,7 @@ const recognize = ({ language, url, track, signal, cloud = false }) => {
       if ((!player && !track) || finishing || ended) return void finish();
       player?.pause();
       if (position() - startAt < 0.25) {
-        finish(
-          player && !noSpeech
-            ? 'Speech recognition ended before the media finished'
-            : '',
-        );
+        finish(player && !noSpeech ? t('error.speech.ended') : '');
         return;
       }
       saved = joinText(saved, current);
@@ -311,13 +297,13 @@ const recognize = ({ language, url, track, signal, cloud = false }) => {
     signal.addEventListener('abort', cancel, { once: true });
     if (!player) return void start();
     if (!canTranscribe()) {
-      return void finish('This browser cannot transcribe media files');
+      return void finish(t('error.speech.transcribe'));
     }
     player.muted = true;
     player.playsInline = true;
     player.preload = 'auto';
     player.onended = stop;
-    player.onerror = () => finish('Could not open this audio or video');
+    player.onerror = () => finish(t('error.speech.open'));
     player.onloadedmetadata = () => {
       if (settled) return;
       try {

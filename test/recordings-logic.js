@@ -7,8 +7,15 @@ const load = () => import('../application/static/recordings.js');
 
 test('the delete question names the links it ends', async () => {
   const { linkLineOf } = await load();
-  assert.equal(linkLineOf(1), 'Its shared link will stop opening the video.');
-  assert.equal(linkLineOf(3), '3 shared links will stop opening the video.');
+  const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
+  assert.equal(
+    plain(linkLineOf(1)),
+    'Its shared link will stop opening the video.',
+  );
+  assert.equal(
+    plain(linkLineOf(3)),
+    '3 shared links will stop opening the video.',
+  );
 });
 
 test('sorts newest first without changing the input', async () => {
@@ -83,9 +90,9 @@ test('the chat shows once for a default or empty title', async () => {
     title: '!general',
     chat: '!general',
     isRenamed: false,
-    name: '!general today 08:30',
-    date: 'today 08:30',
-    meta: 'today 08:30 · 2 KB',
+    name: '!general today 08:30 AM',
+    date: 'today 08:30 AM',
+    meta: 'today 08:30 AM · 2 KB',
   };
   const defaulted = { ...meta, title: titleOf('!general', started) };
   for (const input of [defaulted, { ...meta, title: '' }, meta]) {
@@ -98,7 +105,7 @@ test('the chat shows once for a default or empty title', async () => {
   }
   const renamed = labelsOf({ ...meta, title: 'Standup' }, now);
   assert.equal(renamed.title, 'Standup');
-  assert.equal(renamed.meta, '!general · today 08:30 · 2 KB');
+  assert.equal(renamed.meta, '!general · today 08:30 AM · 2 KB');
 });
 
 test('formats partial metadata and storage estimates', async () => {
@@ -120,16 +127,17 @@ test('formats partial metadata and storage estimates', async () => {
   assert.equal(labelsOf({ size: 0 }).size, '0 B');
   assert.equal(labelsOf({ size: 2048 }).size, '2 KB');
   assert.equal(storageText({}), 'Browser storage estimate unavailable');
+  const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
   assert.equal(
-    storageText({ usage: 2048, quota: 4096 }),
+    plain(storageText({ usage: 2048, quota: 4096 })),
     'Browser storage · 2 KB used · 2 KB available of 4 KB',
   );
   assert.equal(
-    storageText({ usage: 1024, quota: 0 }),
+    plain(storageText({ usage: 1024, quota: 0 })),
     'Browser storage · 1 KB used',
   );
   assert.equal(
-    storageText({ usage: 2048, quota: 1024 }),
+    plain(storageText({ usage: 2048, quota: 1024 })),
     'Browser storage · 2 KB used · 0 B available of 1 KB',
   );
 });

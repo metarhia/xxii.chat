@@ -3,27 +3,25 @@ import { linkMessage } from './file-links.js';
 import { createIcon } from './icons.js';
 import { pause } from './query-pages.js';
 import { button, element } from './view.js';
-
-const WAITING = 'Waiting for the node to accept the link…';
-const UPLOADING = 'Uploading the video. Leave this dialog open for the link.';
+import { t } from './locale.js';
 
 const copyLink = async (input, status) => {
   try {
     await navigator.clipboard.writeText(input.value);
-    status.textContent = 'Link copied.';
+    status.textContent = t('watch.share.copied');
   } catch {
     input.focus();
     input.select();
-    status.textContent = 'Select and copy the link.';
+    status.textContent = t('watch.share.copyManual');
   }
 };
 
 const openShareLinks = (name, links) =>
-  openCollection(`Share “${name}”`, (body) => {
+  openCollection(t('watch.share.title', { name }), (body) => {
     const status = element('p', 'muted');
     status.setAttribute('role', 'status');
     const list = element('ul', 'collection-list');
-    const create = button('Make a new link');
+    const create = button(t('watch.share.make'));
     const active = () =>
       body.closest('dialog')?.open && (links.active?.() ?? true);
 
@@ -46,14 +44,14 @@ const openShareLinks = (name, links) =>
       input.type = 'url';
       input.readOnly = true;
       input.value = new URL(link.url, location.origin).href;
-      input.setAttribute('aria-label', 'Video link');
+      input.setAttribute('aria-label', t('watch.share.linkAria'));
       const copy = button('', () => copyLink(input, status));
       copy.className = 'icon-btn';
-      copy.title = 'Copy link';
-      copy.setAttribute('aria-label', 'Copy link');
+      copy.title = t('watch.share.copy');
+      copy.setAttribute('aria-label', t('watch.share.copy'));
       copy.append(createIcon('copy'));
       field.append(input, copy);
-      const open = element('a', 'link-btn', 'open');
+      const open = element('a', 'link-btn', t('watch.share.open'));
       open.href = input.value;
       open.target = '_blank';
       open.rel = 'noopener noreferrer';
@@ -62,10 +60,10 @@ const openShareLinks = (name, links) =>
         const done = await links.withdraw(link.hash);
         row.remove();
         status.textContent = done
-          ? 'The link no longer opens the video.'
-          : 'Withdrawal is waiting for the node. The link may still work.';
+          ? t('watch.share.withdrawn')
+          : t('watch.share.withdrawPending');
       };
-      const remove = button('withdraw');
+      const remove = button(t('watch.share.withdraw'));
       remove.onclick = () => run(remove, withdraw);
       row.append(field, open, remove);
       return row;
@@ -80,11 +78,13 @@ const openShareLinks = (name, links) =>
         if (!active()) return;
         if (link?.linked) {
           list.prepend(rowOf(link));
-          status.textContent = 'Link made.';
+          status.textContent = t('watch.share.made');
           return;
         }
         made ??= link;
-        const next = made ? WAITING : UPLOADING;
+        const next = made
+          ? t('watch.share.waiting')
+          : t('watch.share.uploading');
         if (message !== next) status.textContent = next;
         message = next;
         await pause(delay);
@@ -103,10 +103,12 @@ const openShareLinks = (name, links) =>
         if (!active()) return;
         if (!link) continue;
         list.append(rowOf(link));
-        if (!link.linked && !status.textContent) status.textContent = WAITING;
+        if (!link.linked && !status.textContent) {
+          status.textContent = t('watch.share.waiting');
+        }
       }
       if (!list.childElementCount && !status.textContent) {
-        status.textContent = 'No links yet.';
+        status.textContent = t('watch.share.empty');
       }
     };
 

@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const load = () => import('../application/static/chat-groups.js');
 const loadStore = () => import('../application/static/collections-store.js');
 const loadPair = () => import('../application/static/pair.js');
+const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
 
 const ORDINARY = 'chat:ordinary:GroupOneGroupOneGroupA';
 const CLOSED = 'chat:closed:GroupTwoGroupTwoGroupA';
@@ -160,11 +161,11 @@ test('a group of a stranger is a request without their content', async () => {
   assert.equal(groups.isRequest(ORDINARY), true);
   assert.equal(groups.isConcealed(ORDINARY), false);
   assert.equal(groups.stateOf(ORDINARY), 'invited');
-  assert.equal(groups.detailOf(ORDINARY), 'Added by @eve');
+  assert.equal(plain(groups.detailOf(ORDINARY)), 'Added by @eve');
   const addedAt = new Date(2026, 11, 1, 9, 5).getTime();
   room.add(ORDINARY, { by: 'eve', addedAt });
-  const added = 'Added by @eve on 2026-12-01 09:05';
-  assert.equal(groups.detailOf(ORDINARY), added);
+  const added = 'Added by @eve on 12/01/2026, 09:05 AM';
+  assert.equal(plain(groups.detailOf(ORDINARY)), added);
   assert.equal(groups.nameOf(ORDINARY), 'Team');
   assert.equal(groups.pictureOf(ORDINARY), '');
   assert.equal(groups.descriptionOf(ORDINARY), '');
@@ -351,7 +352,10 @@ test('a refusal is shown once and entry/prior is sent once more', async () => {
   room.groups.changed({ chat: ORDINARY, pending: [odd] });
   await tick();
   assert.equal(room.outbox.length, 3);
-  assert.equal(room.notes.at(-1), 'The node refused the change entry/odd');
+  assert.equal(
+    plain(room.notes.at(-1)),
+    'The node refused the change entry/odd',
+  );
 });
 
 test('an about names the one it replaces, a refusal shows both', async () => {
@@ -377,7 +381,7 @@ test('an about names the one it replaces, a refusal shows both', async () => {
   groups.changed({ chat: ORDINARY, pending: [refused] });
   await tick();
   assert.equal(room.outbox.length, 1);
-  assert.deepEqual(room.notes, [
+  assert.deepEqual(room.notes.map(plain), [
     '@eve changed the group details at the same time: "Team: Plans". ' +
       'Yours were not saved: "Team: Mine"',
   ]);
@@ -420,9 +424,11 @@ test('notes of the timeline name the changes', async () => {
   const { timelineNote, isEarly } = await load();
   const nameOf = (userId) => (userId === 'me' ? 'you' : `@${userId}`);
   const members = (author, add, remove = [], status = 'confirmed') =>
-    timelineNote(
-      { kind: 'note', type: 'members', author, add, remove, status },
-      nameOf,
+    plain(
+      timelineNote(
+        { kind: 'note', type: 'members', author, add, remove, status },
+        nameOf,
+      ),
     );
   const as = (role) => (userId) => ({ userId, role });
   assert.equal(members('me', [as('owner')('me')]), 'You created the group');
@@ -448,13 +454,18 @@ test('notes of the timeline name the changes', async () => {
     '@ann added @bob · refused',
   );
   const about = (name) =>
-    timelineNote({ kind: 'note', type: 'about', author: 'ann', name }, nameOf);
+    plain(
+      timelineNote(
+        { kind: 'note', type: 'about', author: 'ann', name },
+        nameOf,
+      ),
+    );
   assert.equal(about('Team'), '@ann named the group “Team”');
   assert.equal(about(''), '@ann changed the group details');
   const early = { code: 'chat/before-joining', kind: undefined };
   assert.equal(isEarly(early), true);
   assert.equal(
-    timelineNote(early, nameOf),
+    plain(timelineNote(early, nameOf)),
     'Messages from before you joined are not available',
   );
   assert.equal(timelineNote({ code: '', author: 'ann' }, nameOf), '');

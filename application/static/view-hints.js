@@ -1,3 +1,5 @@
+import { t } from './locale.js';
+
 const tileHint = (tile, hidden) => {
   const rect = tile.getBoundingClientRect();
   const style = globalThis.getComputedStyle(tile);
@@ -32,15 +34,13 @@ class ViewHints {
     this.timer = null;
     this.onChange = () => this.refresh();
     if (!('hidden' in globalThis.document)) {
-      this.notice('Page visibility detection is unavailable in this browser.');
+      this.notice(t('call.hints.visibility'));
     }
     const Observer = globalThis.ResizeObserver;
     if (typeof Observer === 'function') {
       this.observer = new Observer(this.onChange);
     } else {
-      this.notice(
-        'Tile resize detection is unavailable; checking once a second.',
-      );
+      this.notice(t('call.hints.resize'));
     }
     globalThis.document?.addEventListener('visibilitychange', this.onChange);
     this.timer = setInterval(this.onChange, 1000);

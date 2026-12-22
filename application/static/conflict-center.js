@@ -1,8 +1,9 @@
 import { createConflictDialog } from './conflict-dialog.js';
 import { formatPreference, preferenceKey } from './conflict-strategies.js';
+import { t } from './locale.js';
 import { preferences as defaults } from './preferences.js';
 
-const CHANGED_NOTE = 'The conflict changed. Review it again.';
+const changedNote = () => t('chat.conflict.changed');
 
 const createConflictCenter = (options) => {
   const { unit, report, preferences = defaults } = options;
@@ -79,7 +80,7 @@ const createConflictCenter = (options) => {
     }
     const { conflict } = found;
     if (conflict.key !== shown.key) {
-      await present(id, CHANGED_NOTE);
+      await present(id, changedNote());
       return;
     }
     const { strategy, resolver, prefer, value } = choice;
@@ -91,7 +92,7 @@ const createConflictCenter = (options) => {
       close();
       check();
     } else if (outcome.error.changed) {
-      await present(id, CHANGED_NOTE);
+      await present(id, changedNote());
     } else {
       dialog.busy = false;
       dialog.error = outcome.error.message;
@@ -143,7 +144,11 @@ const createConflictCenter = (options) => {
 
 const bindConflicts = (metacom, options = {}) => {
   const unit = metacom.api.conflicts;
-  if (!unit?.list) throw new Error('Conflict resolution is unavailable');
+  if (!unit?.list) {
+    const error = new Error(t('error.chat.conflicts'));
+    error.code = 'error.chat.conflicts';
+    throw error;
+  }
   const { onRecovered, ...rest } = options;
   const report = (error) => console.warn('Conflicts:', error.message);
   const center = createConflictCenter({ unit, report, ...rest });

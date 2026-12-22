@@ -447,7 +447,8 @@ test(
       session,
       `const registration = await navigator.serviceWorker.ready;
     const notes = await registration.getNotifications();
-    return notes.some((note) => note.title === '@kim is calling');`,
+    const plain = (text) => text.replace(/[\\u2068\\u2069]/g, '');
+    return notes.some((note) => plain(note.title) === '@kim is calling');`,
       10000,
     );
   },
@@ -533,8 +534,9 @@ test(
         session,
         `const registration = await navigator.serviceWorker.ready;
       const notes = await registration.getNotifications();
-      return notes.filter((note) => note.title === ${JSON.stringify(title)})
-        .length === ${count};`,
+      const plain = (text) => text.replace(/[\\u2068\\u2069]/g, '');
+      return notes.filter((note) => plain(note.title) ===
+        ${JSON.stringify(title)}).length === ${count};`,
       );
 
     await hide();
@@ -685,7 +687,7 @@ test(
       const title = '@bob mentioned you in !Chat';
       await waitNote(annTab, title);
       const notice = (await notesIn(annTab)).find(
-        (note) => note.title === title,
+        (note) => note.title.replace(/[\u2068\u2069]/g, '') === title,
       );
       assert.equal(notice.body, text);
       assert.equal(notice.data.message, id);
@@ -756,10 +758,11 @@ test(
     const toast = (name, isShown) => `const toast = document.querySelector(
     '#call-toast');
     const live = document.querySelector('#call-announcements');
-    const said = live.textContent.includes('${name} joined');
+    const plain = (node) => node.textContent.replace(/[\\u2068\\u2069]/g, '');
+    const said = plain(live).includes('${name} joined');
     if (!said) throw new Error('not announced');
     if (${isShown}) {
-      return !toast.hidden && toast.textContent.includes('${name} joined');
+      return !toast.hidden && plain(toast).includes('${name} joined');
     }
     return toast.hidden;`;
     await host.run(preferences({ callToasts: false }));

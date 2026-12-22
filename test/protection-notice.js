@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const harness = require('./harness.js');
+const bare = (text) => `${text ?? ''}`.replace(/[\u2068\u2069]/g, '');
 
 const { ORIGIN, launch, startCallServer, READY_SW: READY } = harness;
 
@@ -79,14 +80,14 @@ test('the app warns that its connection is not encrypted', async (t) => {
   await wait(`return (${BANNER}?.textContent ?? '').includes('Unencrypted')`);
   const text = await run(SHOWN);
   const host = new URL(ORIGIN).host;
-  assert.match(text, new RegExp(`^Unencrypted connection to ${host}`));
+  assert.match(bare(text), new RegExp(`^Unencrypted connection to ${host}`));
   const development = await run('return app.config.development;');
   assert.deepEqual(development, { origins: [] });
   const label = await run(`
     app.openSettings('about');
     return document.querySelector('#protection-status').textContent;
   `);
-  assert.equal(label, `Server ${host}, identity not verified`);
+  assert.equal(bare(label), `Server ${host}, identity not verified`);
   const page = await run('return document.body.innerText;');
   assert.doesNotMatch(page, /trusted server/i);
   const layout = await run(`
@@ -111,7 +112,7 @@ test('a listed local development origin is not warned about', async (t) => {
   assert.equal(await run(SHOWN), '');
   const unlisted = `app.protection.configure({ origins: ['http://example.com'] });`;
   await run(unlisted);
-  assert.match(await run(SHOWN), /^Unencrypted connection to/);
+  assert.match(bare(await run(SHOWN)), /^Unencrypted connection to/);
   await run(`app.protection.configure({ origins: [location.origin] });`);
   assert.equal(await run(SHOWN), '');
   const level = await run(`return app.protection.describe('node').level;`);
@@ -146,7 +147,10 @@ test('the notice follows protection events and status changes', async (t) => {
   `;
   await run(encrypted);
   const secure = await run(PROBE);
-  assert.equal(secure.label, 'Server node.example, identity not verified');
+  assert.equal(
+    bare(secure.label),
+    'Server node.example, identity not verified',
+  );
   assert.equal(secure.warning, '');
   assert.equal(secure.level, 'basic');
 
@@ -158,7 +162,7 @@ test('the notice follows protection events and status changes', async (t) => {
   `;
   await run(plain);
   const warned = await run(PROBE);
-  assert.match(warned.warning, /^Unencrypted connection to node.example/);
+  assert.match(bare(warned.warning), /^Unencrypted connection to node.example/);
   assert.equal(warned.level, 'warning');
 
   const local = `
@@ -231,7 +235,7 @@ test('a failed connection shows its code, Retry and Review', async (t) => {
     return true;
   `);
   const blocked = await run(PROBE);
-  assert.match(blocked.warning, /^Connection blocked \(EHANDSHAKE\)/);
+  assert.match(bare(blocked.warning), /^Connection blocked \(EHANDSHAKE\)/);
   assert.equal(blocked.level, 'blocked');
   assert.deepEqual(await run(ACTIONS), ['retry']);
   await run(`document.querySelector('#probe [data-act="retry"]').click();`);
@@ -247,7 +251,7 @@ test('a failed connection shows its code, Retry and Review', async (t) => {
       kind: 'node' });
   `);
   const untrusted = await run(PROBE);
-  assert.match(untrusted.warning, /^Connection blocked \(EUNTRUSTED\)/);
+  assert.match(bare(untrusted.warning), /^Connection blocked \(EUNTRUSTED\)/);
   assert.deepEqual(await run(ACTIONS), ['review']);
   await run(`document.querySelector('#probe [data-act="review"]').click();`);
   const heard = await run(`return globalThis.probe.heard;`);

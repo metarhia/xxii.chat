@@ -3,6 +3,8 @@ import { audioLanguageStatus, canDetectAudioLanguage } from './speech.js';
 import { enableAudioLanguageDetection } from './speech.js';
 import { cloudSpeech, setCloudSpeech } from './speech.js';
 import { languageOptions } from './speech-controls.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { createRow, createSwitch } from './settings-rows.js';
 import {
   mountCallFields,
@@ -13,13 +15,13 @@ import { fillDevice, fillAccess } from './settings-call-fields.js';
 import { element, emit, optionOf } from './view.js';
 
 const markup = `
-<h3 class="settings-group">AUDIO</h3>
+<h3 class="settings-group" data-t="settings.media.audio.group"></h3>
 <div class="settings-rows" data-group="audio"></div>
-<h3 class="settings-group">VIDEO</h3>
+<h3 class="settings-group" data-t="settings.media.video.group"></h3>
 <div class="settings-rows" data-group="video"></div>
-<h3 class="settings-group">JOINING</h3>
+<h3 class="settings-group" data-t="settings.media.joining.group"></h3>
 <div class="settings-rows" data-group="joining"></div>
-<h3 class="settings-group">HANDS</h3>
+<h3 class="settings-group" data-t="settings.media.hands.group"></h3>
 <div class="settings-rows" data-group="hands"></div>
 `;
 
@@ -66,18 +68,21 @@ class SettingsMedia extends globalThis.HTMLElement {
 
   #mount() {
     this.innerHTML = markup;
+    fill(this);
     mountCallFields(this, ['audio', 'video', 'joining', 'hands']);
     this.#audio = this.querySelector('[data-group="audio"]');
     if (canSpeak()) {
       this.#language('speechLanguage', 'read-aloud-language', {
-        label: 'Read aloud language',
-        fallback: 'Automatic',
+        label: t('settings.media.speechLanguage'),
+        fallback: t('settings.media.language.automatic'),
       });
     }
     if (canRecognize()) {
       this.#language('dictationLanguage', 'dictation-language', {
-        label: 'Speech to text language',
-        fallback: canTranscribe() ? 'Automatic' : 'Browser default',
+        label: t('settings.media.dictationLanguage'),
+        fallback: canTranscribe()
+          ? t('settings.media.language.automatic')
+          : t('settings.media.language.browser'),
       });
       if (canDetectAudioLanguage()) this.#model();
     }
@@ -89,9 +94,8 @@ class SettingsMedia extends globalThis.HTMLElement {
     control.id = 'cloud-speech';
     this.#cloud = control;
     const row = createRow(
-      'Browser speech service in closed chats',
-      'When this device has no speech of its own, the audio or text of ' +
-        'closed and direct chats goes to the company that makes the browser',
+      t('settings.media.cloudSpeech'),
+      t('settings.media.cloudSpeech.note'),
       control,
     );
     this.#audio.append(row);
@@ -138,13 +142,17 @@ class SettingsMedia extends globalThis.HTMLElement {
   };
 
   #model() {
-    const download = element('button', 'link-btn', 'Download');
+    const download = element(
+      'button',
+      'link-btn',
+      t('settings.media.language.download'),
+    );
     download.type = 'button';
     download.id = 'audio-language-download';
     this.#download = download;
     const row = createRow(
-      'Automatic language detection',
-      'Download the browser model to detect languages in audio and video',
+      t('settings.media.language.detect'),
+      t('settings.media.language.detect.note'),
       download,
     );
     row.hidden = true;
@@ -159,13 +167,13 @@ class SettingsMedia extends globalThis.HTMLElement {
     const download = this.#download;
     const status = download.closest('.row').querySelector('.row-note');
     download.disabled = true;
-    status.textContent = 'Downloading the browser model…';
+    status.textContent = t('settings.media.language.downloading');
     try {
       await enableAudioLanguageDetection();
-      status.textContent = 'Automatic detection is ready for recordings';
-      download.textContent = 'Ready';
+      status.textContent = t('settings.media.language.ready.note');
+      download.textContent = t('settings.media.language.ready');
     } catch {
-      status.textContent = 'Could not download the browser model';
+      status.textContent = t('settings.media.language.failed');
       download.disabled = false;
     }
   }
@@ -193,8 +201,8 @@ class SettingsMedia extends globalThis.HTMLElement {
       select.disabled = false;
       if (name !== 'speaker' && isBlocked) {
         const note = canAsk
-          ? 'Allow camera and microphone to see device names'
-          : 'Camera and microphone are unavailable';
+          ? t('settings.media.devices.allow')
+          : t('settings.media.devices.unavailable');
         fillAccess(select, note);
       } else {
         fillDevice(select, available, saved[name], name);

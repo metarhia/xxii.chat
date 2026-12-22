@@ -1,81 +1,79 @@
 import { fingerprintRows, isEventId } from './ids.js';
+import { plain, t } from './locale.js';
 
 const KIND_TEXT = new Map([
-  ['full', 'Reads everything'],
-  ['storage', 'Keeps encrypted copies'],
+  ['full', 'account.kind.full'],
+  ['storage', 'account.kind.storage'],
 ]);
 
 const SYNC_TEXT = new Map([
-  ['ready', 'Personal data is up to date'],
-  ['reading', 'Reading personal data'],
-  ['failed', 'Personal data could not be read'],
+  ['ready', 'account.sync.ready'],
+  ['reading', 'account.sync.reading'],
+  ['failed', 'account.sync.failed'],
 ]);
 
 const STORAGE_MODES = [
-  { id: 'on-demand', label: 'On demand' },
-  { id: 'selected', label: 'Selected file types' },
-  { id: 'full', label: 'Full copy' },
+  { id: 'on-demand', label: 'account.storage.onDemand' },
+  { id: 'selected', label: 'account.storage.selected' },
+  { id: 'full', label: 'account.storage.full' },
 ];
 
 const PROFILES = [
   {
     id: 'full',
-    label: 'Full',
-    note: 'Sync personal data and conversations. Keep file content you open.',
+    label: 'account.profile.full',
+    note: 'account.profile.full.note',
   },
   {
     id: 'lightweight',
-    label: 'Lightweight',
-    note: 'Sync chats and personal data. Stream files with minimal caching.',
+    label: 'account.profile.lightweight',
+    note: 'account.profile.lightweight.note',
   },
   {
     id: 'local',
-    label: 'Local',
-    note: 'Keep personal changes here until you resume personal sync.',
+    label: 'account.profile.local',
+    note: 'account.profile.local.note',
   },
   {
     id: 'storage',
-    label: 'Storage',
-    note: 'Keep encrypted copies without reading them.',
+    label: 'account.profile.storage',
+    note: 'account.profile.storage.note',
   },
 ];
+
+const profileText = (profile) => ({
+  id: profile.id,
+  label: t(profile.label),
+  note: t(profile.note),
+});
 
 const profileOf = (current, files) => {
   const isFull = current.kind === 'full';
   const chosen = files?.settings?.profile ?? 'full';
   const id = isFull ? chosen : 'storage';
+  const found = PROFILES.find((profile) => profile.id === id) ?? null;
   return {
-    current: PROFILES.find((profile) => profile.id === id) ?? null,
-    choices: isFull ? PROFILES.slice(0, 3) : [],
+    current: found === null ? null : profileText(found),
+    choices: isFull ? PROFILES.slice(0, 3).map(profileText) : [],
   };
 };
 
-const kindLabel = (kind) => KIND_TEXT.get(kind) ?? kind;
+const kindLabel = (kind) => {
+  const key = KIND_TEXT.get(kind);
+  return key ? t(key) : kind;
+};
 
-const REMOVE_LINES = [
-  'It can not come back: a removed device is never added again. For ' +
-    'fewer rights, start it over as a new device and add that one.',
-  'The keys are replaced, so it can not read what comes later. What it ' +
-    'already downloaded can not be recalled, and nothing is wiped on it.',
+const removeLines = (name) => [
+  t('account.remove.ask', { name }),
+  t('account.remove.never'),
+  t('account.remove.keys'),
 ];
 
-const removeLines = (name) => [`Remove ${name}?`, ...REMOVE_LINES];
-
-const UNLINK_LINES = [
-  'This device stops using the account and gets a new identity of its own.',
-  'It first sends a signed request to leave. The managing device shows ' +
-    'it and can remove this device with one click. Until it does, the ' +
-    'other devices still list this one.',
-  'Nothing is deleted on this device or on the other devices. Messages ' +
-    'and files stay here but the account data is not used any more.',
+const unlinkLines = () => [
+  t('account.unlink.leave'),
+  t('account.unlink.request'),
+  t('account.unlink.keep'),
 ];
-
-const ADMIN_UNLINK_NOTE =
-  'The managing device cannot be unlinked. Hand management over to ' +
-  'another device first, or remove the other devices.';
-
-const LOST_TEXT = 'Another device of your account changed the devices first';
-const LOST_END = 'yours was not applied.';
 
 const REMINDER_KEY = 'xxii:recovery-reminder';
 const LATER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -106,8 +104,8 @@ const needsRecovery = (model, reminder, now) => {
 
 const lostText = (changes) =>
   changes.length === 0
-    ? `${LOST_TEXT}; ${LOST_END}`
-    : `${LOST_TEXT}: ${changes.join(', ')}; ${LOST_END}`;
+    ? t('account.lost.none')
+    : t('account.lost.changes', { changes: changes.join(', ') });
 
 const labelOf = (device, labels) => {
   const label = labels?.[device.deviceId];
@@ -128,7 +126,7 @@ const deviceRow = (device, input, flags) => {
   const name = labelOf(device, overview.labels);
   const label =
     !isThis && name === 'This device'
-      ? `Device ${device.deviceId.slice(0, 8)}…`
+      ? plain('account.unnamed', { id: `${device.deviceId.slice(0, 8)}…` })
       : name;
   const other = !isThis && !device.admin;
   return {
@@ -161,15 +159,13 @@ const sortRows = (rows) => {
 
 const syncOf = (personal) => {
   const state = personal?.state ?? 'off';
-  return { state, text: SYNC_TEXT.get(state) ?? 'Not synchronizing' };
+  const key = SYNC_TEXT.get(state);
+  return { state, text: key ? t(key) : t('account.sync.off') };
 };
 
 const recoveryOf = (membership, isAdmin) => {
   const { registered } = membership.recovery;
-  const warning = registered
-    ? ''
-    : 'No recovery package exists. If the managing device is lost or ' +
-      'compromised, this account cannot be recovered.';
+  const warning = registered ? '' : t('account.recovery.missing');
   return { registered, warning, canSetup: isAdmin };
 };
 
@@ -205,6 +201,9 @@ const leavesOf = (leaves, rows) =>
     label: rows.find((row) => row.deviceId === item.deviceId)?.label ?? '',
   }));
 
+const storageModes = () =>
+  STORAGE_MODES.map(({ id, label }) => ({ id, label: t(label) }));
+
 const buildDevicesModel = (input) => {
   const { identity, membership, personal } = input;
   const overview = { ...EMPTY_OVERVIEW, ...input.overview };
@@ -236,7 +235,7 @@ const buildDevicesModel = (input) => {
     sync: syncOf(personal),
     profile: profileOf(current, input.files),
     storage: {
-      modes: STORAGE_MODES,
+      modes: storageModes(),
       mode: input.files?.settings.mode ?? 'on-demand',
       available: input.files?.state === 'ready',
       selected: input.files?.settings.selected.kinds ?? [],
@@ -246,10 +245,11 @@ const buildDevicesModel = (input) => {
     },
     transfer: overview.transfer,
     leaves: leavesOf(overview.leaves, rows),
-    unlinkNote: flags.isAdmin && rows.length > 1 ? ADMIN_UNLINK_NOTE : '',
+    unlinkNote:
+      flags.isAdmin && rows.length > 1 ? t('account.unlink.admin') : '',
     enrolled: identity.enrolled,
   };
 };
 
-export { UNLINK_LINES, kindLabel, removeLines, lostText, labelOf };
+export { unlinkLines, kindLabel, removeLines, lostText, labelOf };
 export { buildDevicesModel, REMINDER_KEY, reminderOf, putOff, needsRecovery };

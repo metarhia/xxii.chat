@@ -1,5 +1,6 @@
 import { PHONE, isReducedMotion } from './view.js';
 import { createIcon } from './icons.js';
+import { bare, t } from './locale.js';
 
 const MARGIN = 8;
 const GAP = 4;
@@ -151,7 +152,7 @@ const gridTarget = (nodes, node, columns, step) => {
 
 const labelOf = (node) => {
   const label = node.querySelector('.menu-label');
-  return label ? label.textContent.trim().toLowerCase() : '';
+  return label ? bare(label.textContent).trim().toLowerCase() : '';
 };
 
 const sideOf = (placement, height, above, below) => {
@@ -519,7 +520,7 @@ class Menu {
   #createReactions({ reactions, mine }) {
     const row = createNode(this.#doc, 'div', 'menu-reactions');
     row.setAttribute('role', 'group');
-    row.setAttribute('aria-label', 'Reactions');
+    row.setAttribute('aria-label', t('shell.menu.reactions'));
     const buttons = reactions();
     const columns = Math.min(6, columnsOf(buttons.length));
     row.style.setProperty('--columns', `${columns}`);

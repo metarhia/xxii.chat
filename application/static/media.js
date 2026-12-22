@@ -1,3 +1,5 @@
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
 import { readCallStats } from './call-stats.js';
 import { createMirror, pathOf, capabilitiesOf } from './mirror.js';
 import { Emitter } from './metautil.js';
@@ -32,14 +34,14 @@ const SCREEN = {
 };
 
 const SCREEN_MESSAGES = {
-  NotAllowedError: 'Screen capture was cancelled or blocked.',
-  NotFoundError: 'No screen or window is available to capture.',
-  NotReadableError: 'The selected screen could not be captured.',
-  InvalidStateError: 'Click share again to choose a screen.',
+  NotAllowedError: 'call.media.screen.blocked',
+  NotFoundError: 'call.media.screen.missing',
+  NotReadableError: 'call.media.screen.unreadable',
+  InvalidStateError: 'call.media.screen.retry',
 };
 
 const CLOCK_FPS = 30;
-const MIRROR_NOTICE = 'Camera mirroring is unavailable';
+const mirrorNotice = () => t('call.media.mirror');
 
 const DEVICES_KEY = 'xxii:devices';
 const MOBILE = '(pointer: coarse)';
@@ -58,16 +60,15 @@ const LOSS_HOLD_MS = 5000;
 const CLEAN_HOLD_MS = 20000;
 
 const MESSAGES = {
-  NotAllowedError: 'Blocked. Allow the camera and mic in the site settings.',
-  NotFoundError: 'No camera or microphone found.',
-  NotReadableError: 'Camera or mic is in use by another app.',
-  OverconstrainedError: 'Those camera settings are not supported.',
+  NotAllowedError: 'call.media.blocked',
+  NotFoundError: 'call.media.missing',
+  NotReadableError: 'call.media.busy',
+  OverconstrainedError: 'call.media.constraints',
 };
 
 const EMPTY_DEVICES = { camera: '', mic: '', speaker: '' };
 
-const messageOf = (error) =>
-  MESSAGES[error?.name] ?? 'Could not open the camera or mic.';
+const messageOf = (error) => t(MESSAGES[error?.name] ?? 'call.media.open');
 
 const readDevices = (storage) => {
   const parsed = readJson(storage, DEVICES_KEY);
@@ -131,8 +132,9 @@ const stopStream = (stream) => {
 const capture = async (kind, constraints) => {
   const devices = globalThis.navigator?.mediaDevices;
   if (typeof devices?.getUserMedia !== 'function') {
-    const error = new Error('This browser has no camera or mic');
+    const error = new Error(t('error.call.noDevices'));
     error.name = 'NotFoundError';
+    error.code = 'error.call.noDevices';
     throw error;
   }
   try {
@@ -378,7 +380,7 @@ class LinkMediaPolicy {
     try {
       await this.apply();
     } catch {
-      this.notice('The browser could not apply call bandwidth limits.');
+      this.notice(t('call.media.bandwidth'));
     }
   }
 
@@ -404,7 +406,7 @@ class LinkMediaPolicy {
       const canSet = typeof sender.setParameters === 'function';
       const canGet = typeof sender.getParameters === 'function';
       if (!canSet || !canGet) {
-        this.notice('Call bandwidth control is unavailable in this browser.');
+        this.notice(t('call.media.bandwidth.unavailable'));
         continue;
       }
       const params = sender.getParameters();
@@ -420,7 +422,7 @@ class LinkMediaPolicy {
       try {
         await sender.setParameters(params);
       } catch {
-        this.notice('The browser could not apply call bandwidth limits.');
+        this.notice(t('call.media.bandwidth'));
       }
     }
     this.link.emit('quality', {
@@ -433,7 +435,7 @@ class LinkMediaPolicy {
     if (this.closed || this.sampling) return;
     const pc = this.link.peerConnection;
     if (typeof pc?.getStats !== 'function') {
-      this.notice('Call quality monitoring is unavailable in this browser.');
+      this.notice(t('call.media.quality.unavailable'));
       return;
     }
     this.sampling = true;
@@ -464,7 +466,7 @@ class LinkMediaPolicy {
       this.adaptation = next;
       if (changed) this.refresh();
     } catch {
-      this.notice('The browser could not read call quality.');
+      this.notice(t('call.media.quality.read'));
     } finally {
       this.sampling = false;
     }
@@ -500,17 +502,17 @@ class CallLevels extends Emitter {
     const receiver = this.session.receiver(endpoint, 'mic');
     if (!receiver) return 0;
     if (typeof receiver.getSynchronizationSources !== 'function') {
-      this.notice('Remote speaking detection is unavailable in this browser.');
+      this.notice(t('call.media.remoteSpeak'));
       return 0;
     }
     try {
       const source = receiver.getSynchronizationSources()[0];
       if (source && !Number.isFinite(source.audioLevel)) {
-        this.notice('Remote microphone levels are unavailable.');
+        this.notice(t('call.media.remoteLevels'));
       }
       return source?.audioLevel ?? 0;
     } catch {
-      this.notice('The browser could not read remote microphone levels.');
+      this.notice(t('call.media.remoteLevels.read'));
       return 0;
     }
   }
@@ -853,7 +855,7 @@ class MediaCapture {
       const mirror = await createMirror(source, { clock });
       return { track: mirror.track, mirror, state: mirror.path };
     } catch {
-      this.notice = MIRROR_NOTICE;
+      this.notice = mirrorNotice();
       return { track: source, mirror: null, state: 'failed' };
     }
   }
@@ -865,7 +867,7 @@ class MediaCapture {
     this.cameraSource = source;
     this.cameraTrack = wrapped.track;
     this.mirrorState = wrapped.state;
-    if (wrapped.state !== 'failed' && this.notice === MIRROR_NOTICE) {
+    if (wrapped.state !== 'failed' && this.notice === mirrorNotice()) {
       this.notice = '';
     }
     previous?.stop();
@@ -897,7 +899,7 @@ class MediaCapture {
       return;
     }
     if (!this.canScreen) {
-      this.message = 'Screen capture is unavailable in this browser.';
+      this.message = t('call.media.screen.unavailable');
       this.#notify();
       return;
     }
@@ -921,7 +923,7 @@ class MediaCapture {
       if (generation !== this.#screenGen) return void stopStream(stream);
       const track = stream.getVideoTracks()[0] ?? null;
       if (!track || track.readyState !== 'live') {
-        throw new Error('No live screen video was returned.');
+        throw textError('error.call.screenVideo');
       }
       this.#focusScreen(controller, track);
       this.#screenStream = stream;
@@ -934,8 +936,9 @@ class MediaCapture {
       stopStream(stream);
       if (generation !== this.#screenGen) return;
       this.stopScreen();
-      this.message =
-        SCREEN_MESSAGES[error?.name] ?? 'Could not capture the screen.';
+      this.message = t(
+        SCREEN_MESSAGES[error?.name] ?? 'call.media.screen.failed',
+      );
     } finally {
       if (generation === this.#screenGen) this.screenPending = false;
       this.#notify();
@@ -965,14 +968,14 @@ class MediaCapture {
     const surface = track.getSettings?.().displaySurface;
     const canFocus = typeof controller?.setFocusBehavior === 'function';
     if (!canFocus) {
-      this.notice = 'Screen focus control is unavailable in this browser.';
+      this.notice = t('call.media.focus.unavailable');
       return;
     }
     if (surface !== 'browser' && surface !== 'window') return;
     try {
       controller.setFocusBehavior('no-focus-change');
     } catch {
-      this.notice = 'The browser could not keep the call in front.';
+      this.notice = t('call.media.focus.failed');
     }
   }
 
@@ -980,17 +983,17 @@ class MediaCapture {
     if ('contentHint' in track) {
       track.contentHint = this.screenMotion ? 'motion' : 'detail';
     } else {
-      this.notice = 'Screen content hints are unavailable in this browser.';
+      this.notice = t('call.media.hint.unavailable');
     }
     if (typeof track.applyConstraints !== 'function') {
-      this.notice = 'Screen frame rate control is unavailable.';
+      this.notice = t('call.media.fps.unavailable');
       return;
     }
     const ideal = this.screenMotion ? 30 : 15;
     try {
       await track.applyConstraints({ frameRate: { ideal, max: 30 } });
     } catch {
-      this.notice = 'The browser could not apply the screen frame rate.';
+      this.notice = t('call.media.fps.failed');
     }
   }
 
@@ -999,7 +1002,7 @@ class MediaCapture {
     try {
       await element.setSinkId(this.speakerId);
     } catch {
-      this.notice = 'That speaker is not available.';
+      this.notice = t('call.media.speaker');
     }
   }
 
@@ -1018,7 +1021,7 @@ class MediaCapture {
       this.#bindMeter(track);
     } catch {
       this.#closeMeter();
-      this.notice = 'Local speaking detection is unavailable in this browser.';
+      this.notice = t('call.media.localSpeak');
     }
     if (track && !this.micOn) this.#armMute();
     this.#notify();
@@ -1058,7 +1061,7 @@ class MediaCapture {
       this.cameraId = '';
       this.cameraMissing = true;
       this.cameraOn = false;
-      this.notice = 'Saved camera is missing. Using the default.';
+      this.notice = t('call.media.camera.saved');
       this.#cameraGen += 1;
       this.stopCamera();
     }
@@ -1066,13 +1069,13 @@ class MediaCapture {
       this.micId = '';
       this.micMissing = true;
       this.micOn = false;
-      this.notice = 'Saved microphone is missing. Using the default.';
+      this.notice = t('call.media.mic.saved');
       this.#micGen += 1;
       this.useMic(null);
     }
     if (speakerGone) {
       this.speakerId = '';
-      this.notice = 'Saved speaker is missing. Using the default.';
+      this.notice = t('call.media.speaker.saved');
     }
     if (cameraGone || micGone || speakerGone) this.#save();
   }
@@ -1084,7 +1087,7 @@ class MediaCapture {
     const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
     const Stream = globalThis.MediaStream;
     if (!Context || !Stream) {
-      this.notice = 'Local speaking detection is unavailable in this browser.';
+      this.notice = t('call.media.localSpeak');
       return;
     }
     const context = new Context();
