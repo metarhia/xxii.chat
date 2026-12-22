@@ -16,6 +16,13 @@ const texts = {
   'settings.appearance.density.comfortable': 'Comfortable',
   'settings.appearance.density.compact': 'Compact',
   'settings.appearance.sample': 'The quick brown fox jumps over the lazy dog',
+  'settings.appearance.language.group': 'Language',
+  'settings.appearance.language': 'Language',
+  'settings.appearance.language.note':
+    'System follows the language of the browser',
+  'settings.appearance.language.system': 'System',
+  'settings.appearance.language.reload':
+    'The new language applies when the call or recording ends',
   'error.session.wrong': 'Wrong password',
   'error.session.wait': 'Too many attempts, wait a bit',
   'error.session.password': 'Use at least 8 characters',

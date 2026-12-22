@@ -27,23 +27,34 @@ Screen texts live in catalogues, not in the modules. English is
    translated text through `innerHTML`.
 6. Pairing codes, Person IDs, hashes, versions and shortcuts stay in
    ASCII with `translate="no"`.
-7. Run `npm test` and `node --test test/locale-logic.js`.
+7. Add the translation under the same key to every `locale-<tag>.js`.
+   The catalogue test fails on a missing key, a wrong placeholder or a
+   wrong set of plural forms.
+8. Run `npm test` and `node --test test/locale-logic.js`.
+
+The Service Worker cannot call `import()`, so it does not load the
+catalogues. A text the worker builds itself, such as a notification of
+a locked device, is also copied to `worker-texts.js` for every
+language. Prefer to send a code from the worker and choose the text in
+the tab. The start, watch and 404 pages show their texts before the
+catalogue is loaded, so `startup-texts.js` holds a copy of them too.
+The catalogue test compares both copies with the catalogues.
 
 See the Appearance page in `settings-appearance.js` for the first
 converted screen.
 
 ## Add a language
 
-1. Add the tag to `LANGUAGES` in `locale.js`.
+1. Add the tag to `LANGUAGES` in `locale.js`. Settings, Appearance
+   lists the languages from there, each under its own name.
 2. Write `application/static/locale-<tag>.js` with every key of
    `locale-en.js`. The file is a top-level ES module, so the release
-   picks it up.
-3. Load it with `loadLanguage` in a tab. The Service Worker cannot call
-   `import()`: its own texts stay in a module imported statically.
+   picks it up. A tab loads it with `import()` at start.
+3. Copy its texts to `worker-texts.js` and to `startup-texts.js`.
 4. Check `Intl` for that tag in the test browser. If a formatter has no
    data, add a fallback in `FORMAT_FALLBACK`.
-5. Right-to-left languages also need `dir` on the page. Layout uses
-   logical CSS properties. See
+5. A right-to-left language also goes to `RTL` in `locale.js` and to
+   the pattern in `theme.js`. Layout uses logical CSS properties. See
    [languages](../../specs/features/ui/languages.md).
 
 A missing text falls back to English. Do not ship a catalogue with a

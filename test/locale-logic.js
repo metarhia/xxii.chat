@@ -90,3 +90,87 @@ test('format fallbacks cover languages the browser may lack', async () => {
   assert.equal(FORMAT_FALLBACK.be, 'ru');
   assert.equal(FORMAT_FALLBACK.jv, 'id');
 });
+
+test('every catalogue matches English keys and placeholders', async () => {
+  const { LANGUAGES } = await load();
+  const english = (await import('../application/static/locale-en.js')).default;
+  const placeholders = (value) =>
+    (JSON.stringify(value).match(/\{[A-Za-z][A-Za-z0-9]*\}/g) ?? [])
+      .sort()
+      .join();
+  for (const tag of LANGUAGES) {
+    const catalogue = (await import(`../application/static/locale-${tag}.js`))
+      .default;
+    assert.deepEqual(Object.keys(catalogue), Object.keys(english), tag);
+    for (const key of Object.keys(english)) {
+      const source = english[key];
+      const text = catalogue[key];
+      if (typeof source === 'string') {
+        assert.equal(typeof text, 'string', `${tag} ${key}`);
+        assert.equal(placeholders(text), placeholders(source), `${tag} ${key}`);
+      } else {
+        assert.equal(typeof text, 'object', `${tag} ${key}`);
+        const forms = new Intl.PluralRules(tag).resolvedOptions();
+        assert.deepEqual(
+          Object.keys(text).sort(),
+          [...forms.pluralCategories].sort(),
+          `${tag} ${key}`,
+        );
+        const known = Object.values(source).map(placeholders);
+        for (const form of Object.values(text)) {
+          assert.ok(known.includes(placeholders(form)), `${tag} ${key}`);
+        }
+      }
+    }
+  }
+});
+
+test('worker texts repeat the catalogues', async () => {
+  const { LANGUAGES } = await load();
+  const texts = (await import('../application/static/worker-texts.js')).default;
+  const tags = LANGUAGES.filter((tag) => tag !== 'en');
+  assert.deepEqual(Object.keys(texts), tags);
+  const keys = Object.keys(texts.ru);
+  for (const tag of tags) {
+    const catalogue = (await import(`../application/static/locale-${tag}.js`))
+      .default;
+    const expected = keys.map((key) => [key, catalogue[key]]);
+    assert.deepEqual(texts[tag], Object.fromEntries(expected), tag);
+  }
+});
+
+test('start page texts repeat the catalogues', async () => {
+  const { LANGUAGES } = await load();
+  const texts = (await import('../application/static/startup-texts.js'))
+    .default;
+  const keys = {
+    title: 'shell.title',
+    starting: 'startup.starting',
+    startup: 'startup.progress',
+    retry: 'startup.retry',
+    missing: 'startup.missing',
+    notFound: 'startup.notFound',
+    home: 'startup.home',
+  };
+  assert.deepEqual(Object.keys(texts), LANGUAGES);
+  for (const tag of LANGUAGES) {
+    const catalogue = (await import(`../application/static/locale-${tag}.js`))
+      .default;
+    assert.ok(texts[tag].watch.endsWith(' · xxii.chat'), tag);
+    for (const [name, key] of Object.entries(keys)) {
+      assert.equal(texts[tag][name], catalogue[key], `${tag} ${name}`);
+    }
+  }
+});
+
+test('the worker loads its own texts and falls back to English', async () => {
+  const locale = await load();
+  const { applyWorkerLanguage } =
+    await import('../application/static/locale-worker.js');
+  assert.equal(await applyWorkerLanguage('de'), 'de');
+  const german = (await import('../application/static/locale-de.js')).default;
+  assert.equal(locale.t('notice.locked.body'), german['notice.locked.body']);
+  assert.equal(locale.t('time.today'), 'Today');
+  assert.equal(await applyWorkerLanguage(), 'de');
+  locale.setLanguage('en');
+});

@@ -101,7 +101,8 @@ bundles `globalstorage.js`, `metacom.js`, `metautil.js` in
 
 - Separate elements by background color, not by 1 px borders.
 - Every control works with keyboard and has an accessible name.
-- Screen texts are short English sentences without codes.
+- Screen texts live in catalogues. English is the source. A new text
+  gets a key; see [texts](texts.md).
 
 ## Style
 

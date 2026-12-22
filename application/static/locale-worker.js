@@ -1,14 +1,15 @@
-import english from './locale-en.js';
 import { bestLanguage, loadLanguage, setCatalogue } from './locale.js';
+import texts from './worker-texts.js';
 
-const catalogues = { en: english };
+let chosen = '';
 
 const applyWorkerLanguage = async (tag = '') => {
-  for (const [name, texts] of Object.entries(catalogues)) {
-    if (name !== 'en') setCatalogue(name, texts);
+  if (tag) chosen = tag;
+  for (const [name, catalogue] of Object.entries(texts)) {
+    setCatalogue(name, catalogue);
   }
-  const next = tag || bestLanguage(globalThis.navigator?.languages ?? []);
-  return loadLanguage(next);
+  const languages = globalThis.navigator?.languages ?? [];
+  return loadLanguage(chosen || bestLanguage(languages));
 };
 
-export { applyWorkerLanguage, catalogues };
+export { applyWorkerLanguage };

@@ -52,7 +52,8 @@ Run one file with `node --test test/<name>.js`. Add a new test file to a suite
 in `test/run.js`.
 
 Rules for code are in [AGENTS.md](AGENTS.md), they are the same for people and
-AI agents. How the application works is in [docs/](docs/README.md), what it must
+AI agents. A text on the screen goes to the catalogues of all languages, see
+[docs/development/texts.md](docs/development/texts.md). How the application works is in [docs/](docs/README.md), what it must
 do is in [specs/](specs/README.md).
 
 ## Pull Requests

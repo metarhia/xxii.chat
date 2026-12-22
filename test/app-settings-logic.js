@@ -305,7 +305,8 @@ test('neighboring light surfaces are told apart without borders', () => {
   assert.deepEqual(failures, []);
 });
 
-test('the release includes every file in the static module graph', () => {
+test('the release includes every file in the static module graph', async () => {
+  const { LANGUAGES } = await import('../application/static/locale.js');
   const { assets } = describeRelease(STATIC);
   const specifier =
     /(?:from\s+|import\s+|(?:import|new URL)\s*\(\s*)['"]([./][^'"]+)['"]/g;
@@ -343,6 +344,7 @@ test('the release includes every file in the static module graph', () => {
   visit('chat-shell.html');
   visit('watch-shell.html');
   visit('worker.js');
+  for (const tag of LANGUAGES) visit(`locale-${tag}.js`);
   const manifest = JSON.parse(readStatic('manifest.json'));
   for (const icon of manifest.icons) visit(icon.src);
   assert.deepEqual(missing, []);
