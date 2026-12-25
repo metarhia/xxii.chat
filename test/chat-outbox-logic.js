@@ -835,7 +835,7 @@ test('a replayed text whose id is taken goes under a new id', async (t) => {
     chat: CLOSED,
     copy: {
       head: async () => lost,
-      scan: async () => ({ entries: [lost] }),
+      scan: async () => ({ entries: [lost], next: null }),
     },
     deviceId: alice.devices.a.deviceId,
     check: () => {},
@@ -928,8 +928,9 @@ test('a restored direct chat replays one page at a time', async (t) => {
     head: async () => entries.at(-1),
     scan: async ({ before = entries.length + 1, limit }) => {
       assert.equal(limit, 64);
-      const part = entries.slice(Math.max(0, before - limit - 1), before - 1);
-      return { entries: part.reverse() };
+      const from = Math.max(0, before - limit - 1);
+      const part = entries.slice(from, before - 1).reverse();
+      return { entries: part, next: from > 0 ? from + 1 : null };
     },
   };
   const saved = [];
@@ -999,4 +1000,85 @@ test('a local outage lets guest offers pass a full batch', async (t) => {
     await until(() => offers.includes(item.opId), 'next guest offer');
   }
   assert.equal(offers.length, 66);
+});
+
+const LARGE = 'ж'.repeat(65536);
+const MESSAGE_BYTES = 4 * 1024 * 1024;
+
+const bytesOf = (parsed) => {
+  const ops = parsed.map((entry) => JSON.stringify(entry));
+  return Buffer.byteLength(JSON.stringify({ ops }));
+};
+
+test('a queue of the largest posts goes in small batches', async (t) => {
+  const ctx = await setup(t);
+  const { node, outbox } = ctx;
+  await knownKey(ctx, CLOSED);
+  node.online = false;
+  const items = [];
+  for (let i = 0; i < 63; i++) {
+    items.push(await outbox.add(message(ctx, LARGE)));
+  }
+  await until(() => isOffline(outbox, CLOSED, items[0].opId), 'offline');
+  node.online = true;
+  outbox.reconnected();
+  const left = () => items.filter((item) => item.state !== 'stored').length;
+  while (left() > 0) {
+    const count = left();
+    await until(() => left() < count, 'the next batch');
+  }
+  const sizes = node.calls.map(({ parsed }) => bytesOf(parsed));
+  assert.ok(Math.max(...sizes) < MESSAGE_BYTES, String(sizes));
+  assert.ok(Math.max(...sizes) < 530000, String(sizes));
+  assert.deepEqual(
+    sentOps(node),
+    items.map((item) => item.opId),
+  );
+});
+
+test('a replay goes on past a page cut by its size', async (t) => {
+  const ctx = await setup(t);
+  const { alice, node, outbox, entry, storage } = ctx;
+  const { open: openStore } = require('globalstorage');
+  const { productSchema } = await import(`${STATIC}storage-schema.js`);
+  const { deviceId, keys } = alice.devices.a;
+  node.online = false;
+  const log = storage.entryLog('chat-entry', ORDINARY);
+  const home = await openStore({ memory: true, schema: productSchema });
+  t.after(() => home.close());
+  const copy = home.entryCopy('chat-entry', ORDINARY);
+  for (let i = 0; i < 80; i++) {
+    const opId = opIdOf(++counter);
+    const made = await entry.createListEntry({
+      scope: ORDINARY,
+      userId: alice.userId,
+      deviceId,
+      signPrivate: keys.signPrivate,
+      type: 'message',
+      opId,
+      target: '',
+      seen: 0,
+      blobs: [],
+      body: { content: LARGE, nick: 'A', timestamp: 1 },
+    });
+    const content = { op: made.text, shown: i + 1 };
+    await log.append([{ operation: opId, content }]);
+    await copy.store(await log.read({ limit: 1 }));
+  }
+  const saved = [];
+  const restore = {
+    chat: ORDINARY,
+    copy,
+    deviceId,
+    check: () => {},
+    read: async () => ({ head: { seq: 0 }, entries: [] }),
+    find: async () => [],
+    parse: async (stored) => entry.readEntry(stored.content.op),
+    save: async (before) => saved.push(before),
+  };
+  assert.equal(await outbox.recover(restore), true);
+  assert.ok(saved[0] > 17, `first page ends at ${saved[0]}`);
+  assert.equal(saved.at(-1), 0);
+  await outbox.resume(ORDINARY);
+  assert.equal(outbox.list(ORDINARY).length, 80);
 });

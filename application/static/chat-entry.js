@@ -32,6 +32,7 @@ import { readKeysBody } from './list-keys.js';
 
 const LIST_VERSION = 3;
 const ENTRY_MAX_BYTES = 262144;
+const BATCH_BYTES = 524288;
 const HEADER_MAX_BYTES = 8192;
 const BODY_MAX_BYTES = 196608;
 const TAG_BYTES = 16;
@@ -593,9 +594,13 @@ const openEntry = async (parsed, material) => {
   return checkContent(header, body);
 };
 
+// Bytes of a text in the message of a call, where JSON escapes it again
+const wireBytes = (text) => utf8(JSON.stringify(text)).length + 1;
+
 export {
   LIST_VERSION,
   ENTRY_MAX_BYTES,
+  BATCH_BYTES,
   HEADER_MAX_BYTES,
   BODY_MAX_BYTES,
   MAX_BLOBS,
@@ -636,4 +641,5 @@ export {
   readStored,
   verifyListEntry,
   openEntry,
+  wireBytes,
 };

@@ -211,6 +211,7 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
     state.pending?.abort();
     domain.auth.table.drop(client);
     guests.sessions.set(client, session);
+    domain.auth.know(client);
     const expire = () => {
       const left = config.auth.idle - (Date.now() - session.usedAt);
       if (left <= 0) {
@@ -307,6 +308,7 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
     const session = sessions.get(client);
     if (!session) return;
     sessions.delete(client);
+    client.finalizeSession();
     clearTimeout(session.timer);
     session.controller.abort();
     db.globalstorage.permissions.revokeClient(client);

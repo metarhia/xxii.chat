@@ -39,7 +39,6 @@ interface StunAddress {
 interface StunCodec {
   COOKIE: 0x2112a442;
   HEADER_SIZE: 20;
-  FINGERPRINT_XOR: 0x5354554e;
   INTEGRITY_SIZE: 24;
   FINGERPRINT_SIZE: 8;
   CLASSES: StunKind[];
@@ -65,11 +64,13 @@ interface StunCodec {
     realm: 0x0014;
     nonce: 0x0015;
     xorRelayedAddress: 0x0016;
+    requestedAddressFamily: 0x0017;
     requestedTransport: 0x0019;
     xorMappedAddress: 0x0020;
     software: 0x8022;
     fingerprint: 0x8028;
   };
+  paddedSize(size: number): number;
   typeOf(method: number, kind: StunKind): number;
   methodOf(type: number): number;
   classOf(type: number): StunKind;
@@ -77,10 +78,7 @@ interface StunCodec {
   decode(buffer: Buffer, maxAttributes?: number): StunMessage | null;
   find(message: StunMessage, type: number): StunDecodedAttribute | undefined;
   attribute(type: number, value: Buffer): Buffer;
-  header(type: number, length: number, transactionId: Buffer): Buffer;
   encode(options: StunEncodeOptions): Buffer;
-  hmac(key: string | Buffer, data: Buffer): Buffer;
-  crc(data: Buffer): Buffer;
   verifyIntegrity(
     buffer: Buffer,
     message: StunMessage,
@@ -111,10 +109,12 @@ interface IceServerOptions {
   port?: number;
   tlsPort?: number;
   tls?: { key: string; cert: string } | null;
+  /** An IP address, or an empty string to select one of the host. */
   publicAddress?: string;
   /** UDP relay ports must be integers with `1 <= first <= last <= 65535`. */
   relayPorts?: [first: number, last: number];
   secret?: string;
+  /** The same as for `credentials`, the times of revocations rely on it. */
   credentialTtl?: number;
   allocationsPerPeer?: number;
   allocationLifetime?: [number, number];
@@ -122,6 +122,7 @@ interface IceServerOptions {
   channelLifetime?: number;
   relayBitrate?: number;
   allowPrivatePeers?: boolean;
+  /** TCP and TLS connections in total. */
   maxConnections?: number;
   /** Connections without an allocation from one IPv4 address or IPv6 /64. */
   connectionsPerAddress?: number;
@@ -145,11 +146,22 @@ interface IceServerStats {
   dropped: number;
 }
 
+interface IceRevocation {
+  peer: string;
+  /** Milliseconds, as from `Date.now()`, in the years 2001 to 5138. */
+  time: number;
+}
+
 declare class IceServer {
   constructor(options?: IceServerOptions);
   readonly ports: IceServerPorts;
   listen(): Promise<void>;
   stats(): IceServerStats;
+  /**
+   * Refuses the credentials issued to the peers up to the second of `time`
+   * and closes their relays.
+   */
+  revoke(revocations: readonly IceRevocation[]): void;
   close(): Promise<void>;
 }
 
@@ -175,9 +187,8 @@ interface IceConnectionInfo {
 }
 
 interface IceServiceContext {
-  name: string;
-  console: IceServerConsole;
-  mode: string;
+  console?: IceServerConsole;
+  mode?: string;
   protocols?: readonly string[];
   thread?: IceThread;
 }
@@ -187,6 +198,7 @@ interface IceProviderContext extends IceServiceContext {
 }
 
 interface IceService {
+  revoke(revocations: readonly IceRevocation[]): void;
   stop(): Promise<void>;
 }
 
@@ -208,6 +220,7 @@ declare function start(
 declare const protocols: readonly ['stun.turn', 'stun.nat-discovery'];
 
 interface CredentialsOptions {
+  /** A non-empty string. */
   secret: string;
   /** 1 to 128 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`. */
   peer: string;
@@ -258,6 +271,7 @@ export {
   IceServerOptions,
   IceServerPorts,
   IceServerStats,
+  IceRevocation,
   IceServer,
   IceThread,
   IceRemote,

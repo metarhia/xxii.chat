@@ -257,7 +257,7 @@ class RecordingWriter {
     return sendBlob(
       recordingConnection(),
       blob,
-      (id) => call({ ...args, id }),
+      (id) => call({ ...args, id }, { streams: [id] }),
       options,
     );
   }

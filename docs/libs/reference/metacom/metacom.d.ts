@@ -17,32 +17,60 @@ export class MetacomError extends Error {
   constructor(options: { message: string; code: number | string });
 }
 
+// Whether the code, one of text such as 'ETIMEOUT' or 'EPROTECTION', and the
+// message of an error are ones Metacom writes itself: the message can be shown
+// to a client. True also for such an error of another thread or server, if it
+// kept its code: a server answers a thrown 'ETIMEOUT' with the code 408.
+// MetacomError does not tell: a reply with any message makes one
+export function isMetacomError(error: unknown): boolean;
+
 // Options of a call: `api[unit][name](args, options)` and `peer.call`.
 // `timeout` (ms, integer 0..2147483647, else TypeError) defaults to
-// `callTimeout`; `0` starts no timer and needs a `signal`, so a call without a timer always has an owner who can end it.
+// `callTimeout`; `0` starts no timer and needs a `signal`, so a call without
+// a timer always has an owner who can end it.
 // An abort rejects the call with `signal.reason` and cancels it on the callee.
 export interface CallOptions {
   signal?: AbortSignal;
   timeout?: number;
 }
 
+export interface RemoteCallOptions extends CallOptions {
+  // Ids of the uploads the call reads. A worker sends them to the server
+  // before the call, or fails all of them with it. They end with their
+  // connection, so offline such a call is rejected with 503, never queued
+  streams?: string[];
+}
+
 // Inbound streams of one peer that no handler claimed yet: how many are
-// open and how many bytes they hold, each its id, its name and 256 bytes
-// besides its chunks. A new one past either bound is refused with 429, a
-// chunk past maxBytes fails its stream
+// open and how many bytes they hold, each its id, its name and 256 bytes,
+// and 256 more for each chunk besides its own. A new one past either bound is
+// refused with 429, a chunk past maxBytes fails its stream
 export class StreamQuota {
   streams: number;
   bytes: number;
   maxStreams: number;
-  maxBytes: number;
-  // Defaults: 4096 streams and 64 MiB
-  constructor(options?: UnclaimedStreamOptions);
-  readonly isFull: boolean;
+  // The lower one of both limits while the peer is not known
+  readonly maxBytes: number;
+  // Defaults: 4096 streams, 64 MiB and 4 MiB. isKnown is asked for each use,
+  // without it the peer is known
+  constructor(options?: UnclaimedStreamOptions, isKnown?: () => boolean);
+  // Whether a new stream with this id and name fits
+  accepts(id: string, name: string): boolean;
 }
 
+// Bounds of the inbound streams that no one claimed yet: those a client opens
+// on a server, a server on its client, or an RTC peer on the other. A stream
+// a client expects with createReadable() does not count
 export interface UnclaimedStreamOptions {
+  // 4096 by default
   maxUnclaimedStreams?: number;
+  // 64 MiB by default
   maxUnclaimedBytes?: number;
+  // The same while the peer is not known, 4 MiB by default. A server knows a
+  // client by its application session or by an endpoint session whose client
+  // key `trusted` or `verify` accepted, an end of a WebRTC link its peer by
+  // such an endpoint session
+  maxInitialUnclaimedBytes?: number;
 }
 
 export interface ReadableOptions {
@@ -203,7 +231,7 @@ export type EndpointIdentity =
       publicKey: CryptoKey;
       privateKey: CryptoKey;
       sign?: undefined;
-      // JSON shown to the peer, at most 64 KiB
+      // JSON shown to the peer, at most 64 KiB and 1000 nested levels
       credential?: unknown;
     }
   | {
@@ -305,7 +333,15 @@ export interface TransportAttachOptions {
   maxBodySize?: number;
   maxMessageSize?: number;
   path?: string;
+  // Bytes of a body of a request without the cookie of a live session
+  maxInitialBodySize?: number;
+  // Whether a session of the application with this token is in memory
+  hasSession?: (token: string) => boolean;
+  // Time in which a message has to go on, see Options
+  messageTimeout?: number;
   verifyClient?: (info: { req: IncomingMessage }) => boolean;
+  // Whether an HTTP request may call, given when Server has `origins`
+  verifyRequest?: (info: { req: IncomingMessage }) => boolean;
   // Built from the trustedProxies option of Server, null when it is empty
   trustedProxies?: BlockList | null;
 }
@@ -330,8 +366,9 @@ export class ClientTransport extends Emitter {
   // Optional: stop and restart reading while received data waits
   pause?(): void;
   resume?(): void;
+  // Optional: bytes a received message may have, asked for each
+  limitMessages?(limit: (isBinary: boolean) => number): void;
   cancel(id: string): void;
-  announce(id: string): void;
   online(): void;
   offline(): void;
   // Links from this side outward. A transport that does not override it is
@@ -340,6 +377,9 @@ export class ClientTransport extends Emitter {
   hops(): ProtectionHop[];
   // False for one exchange per request, like HTTP: it carries no session
   duplex: boolean;
+  // True when a router at the other end has to be told of each readable
+  // the client expects, by the packet `metacom:stream`; false by default
+  announces: boolean;
   // Endpoint a session is meant for: the URL origin or 'rtc:<peerId>'
   audience(): string;
   // Endpoint state when another context negotiates for this connection
@@ -381,6 +421,8 @@ export interface RtcChannelOptions {
   maxQueueBytes?: number;
   highWaterBytes?: number;
   maxFragments?: number;
+  // Milliseconds in which a message in fragments has to end or to bring
+  // 64 KiB more, 10000 by default
   assemblyTimeout?: number;
   maxMessageSize?: number;
 }
@@ -424,6 +466,9 @@ export class RtcChannelEndpoint extends Emitter {
   constructor(channel: RTCDataChannel, options?: RtcChannelOptions);
   write(data: string | ArrayBuffer | ArrayBufferView): boolean;
   drain(): Promise<void>;
+  // Bytes a message may have, asked when its first fragment arrives, besides
+  // maxMessageBytes for all of them. A longer one closes the channel
+  limitMessages(limit: ((isBinary: boolean) => number) | null): void;
   close(error?: Error | null): void;
 }
 
@@ -459,6 +504,8 @@ export class Metacom extends Emitter {
   static transport: typeof TRANSPORTS;
 
   url: string;
+  // Loaded units. A method named as a member of Emitter, or `then`, is not
+  // here, only in call()
   api: Record<string, Emitter>;
   readonly active: boolean;
   // Facts about the path of this connection, also while it is closed
@@ -486,7 +533,7 @@ export class Metacom extends Emitter {
     unit: string,
     name: string,
     args?: unknown,
-    options?: CallOptions,
+    options?: RemoteCallOptions,
   ): Promise<any>;
   // Direct WebRTC only. Other transports throw TypeError.
   register(
@@ -511,8 +558,9 @@ export class Metacom extends Emitter {
   // Forward a trusted local port's packet (null for a binary chunk).
   // The upstream seals selected traffic and packets of protected calls
   // and streams. Set protect to require sealing for this packet as well.
-  // Returns false if protection is unavailable. Queue failures and later
-  // refusals of calls are reported to the proxy.
+  // Returns false if protection is unavailable and throws when the packet
+  // is not taken for another reason. A call refused after it was queued is
+  // reported to the proxy.
   relay(
     packet: MetacomPacket | null,
     data: string | Uint8Array,
@@ -535,11 +583,21 @@ export class Metacom extends Emitter {
 export interface PacketProxy {
   packet(packet: MetacomPacket, data: string, sealed?: boolean): void;
   binary(id: string, data: Uint8Array, sealed?: boolean): void;
+  // A relayed or delivered call left the queue and was not written
+  refuse(id: string, error: { message: string; code: number | string }): void;
 }
 
 export interface MetacomOptions extends UnclaimedStreamOptions {
-  // Direct WebRTC only, per connection. Default 1024.
+  // Handlers of incoming calls that run at once, 1024 by default: per
+  // connection of a direct WebRTC client, and per port of a MetacomRouter
+  // that has a network behind it. Tabs have no such limit
   maxCalls?: number;
+  // Bytes of a text message a peer over WebRTC may send, 4 MiB by default,
+  // and 256 KiB until the link has an endpoint session whose peer key was
+  // accepted by `trusted` or `verify`. A longer one closes the link. Texts of
+  // a server have no such limit
+  maxTextSize?: number;
+  maxInitialTextSize?: number;
   rtc?: RtcOptions;
   bridge?: RtcBridgeOptions;
   transport?: string;
@@ -563,20 +621,24 @@ export interface MetacomProxyOptions extends MetacomOptions {
   localStreams?: boolean;
   localIntrospection?: boolean;
   // A call without a local method goes upstream only when this returns
-  // true, others are answered 503; by default every call goes
-  forwards?: (unit: string, name: string) => boolean;
+  // true, others are answered 503; by default every call goes. Called
+  // without a name it tells whether the unit may have methods there
+  forwards?: (unit: string, name?: string) => boolean;
   url?: string;
   sweepInterval?: number;
 }
 
 export interface RouterClient extends Emitter {
   readonly id: string;
+  // True once the port is detached, before signals of its calls abort
+  readonly closed: boolean;
   // The port of this client: local for a MessagePort (a tab), the RTC link
   // for an RTC peer, unknown for any other port
   readonly protection: Protection;
   emit(name: EventName, data?: unknown): Promise<void>;
-  getStream(id: string): MetaReadable;
-  // A protected stream goes sealed or to a local port, else EPROTECTION
+  // `sealed` as for Client of Server
+  getStream(id: string, sealed?: boolean): MetaReadable;
+  // A protected stream needs a local port, else EPROTECTION
   createStream(
     name: string,
     size: number,
@@ -619,7 +681,8 @@ export interface HostlessRegisterOptions {
 }
 
 // Over WebRTC a thrown error without a numeric code, ETIMEOUT or EPROTECTION
-// gives the caller 500 Internal Server Error. The local 'error' listener
+// gives the caller 500 Internal Server Error, and so does an ETIMEOUT of a
+// system call, one with a syscall. The local 'error' listener
 // receives the original error. Local worker calls keep the message.
 export type ProxyHandler = (
   args: any,
@@ -681,6 +744,9 @@ export interface PeerOptions extends UnclaimedStreamOptions {
   rtc: RtcOptions | RtcOptions[];
   // Concurrent incoming handlers per peer. Default 1024.
   maxCalls?: number;
+  // Bytes of a text message, see MetacomOptions
+  maxTextSize?: number;
+  maxInitialTextSize?: number;
   generateId?: () => string;
   callTimeout?: number;
   reconnectTimeout?: number;
@@ -718,7 +784,7 @@ export interface PeerTarget {
   peerId?: string;
 }
 
-export type PeerCallOptions = PeerTarget & CallOptions;
+export type PeerCallOptions = PeerTarget & RemoteCallOptions;
 export type PeerStreamOptions = PeerTarget & StreamProtection;
 
 export interface PeerProtectionEvent {
@@ -823,6 +889,8 @@ export class ServerTransport extends Emitter {
   // Optional: stop and restart reading while received data waits
   pause?(): void;
   resume?(): void;
+  // Optional: bytes a message may have, asked for each one
+  limitMessages?(limit: (isBinary: boolean) => number): void;
   error(code?: number | string, options?: ErrorOptions): void;
   send(obj: object, code?: number): void;
   write(data: string | Buffer, code?: number): boolean | void;
@@ -851,6 +919,8 @@ export interface WebSocketPeerInfo {
   readonly secure: boolean;
   readonly localAddress: string;
   readonly remoteAddress: string;
+  // Origin of the page that opened it, empty for a client that sent none
+  readonly origin: string;
 }
 
 export class ServerWsTransport extends ServerTransport {
@@ -865,6 +935,7 @@ export class ServerWsTransport extends ServerTransport {
   write(data: string | Buffer): boolean;
   pause(): void;
   resume(): void;
+  limitMessages(limit: (isBinary: boolean) => number): void;
 }
 
 export class ServerEventTransport extends ServerTransport {
@@ -924,6 +995,10 @@ export interface Options extends UnclaimedStreamOptions {
   protocol?: string;
   ports?: Array<number>;
   cors?: { origin: string };
+  // Origins of pages that may open a WebSocket or call over HTTP, ['*'] for
+  // any. By default a WebSocket is open to cors.origin when it is set, else
+  // to any, and HTTP to any. A program that sends no Origin may do both
+  origins?: Array<string>;
   nagle?: boolean;
   key?: string;
   cert?: string;
@@ -935,8 +1010,33 @@ export interface Options extends UnclaimedStreamOptions {
   retry?: number;
   websocketPath?: string;
   generateId?: () => string;
+  // Bytes of an HTTP request body, 4 MiB by default
   maxBodySize?: number;
+  // The same for a request without the cookie of a session that is in the
+  // memory of the process, 256 KiB by default
+  maxInitialBodySize?: number;
+  // Bytes of any WebSocket message, 16 MiB by default
   maxMessageSize?: number;
+  // Bytes of a WebSocket text message, 4 MiB by default
+  maxTextSize?: number;
+  // The same while the client is not known, 256 KiB by default: it has no
+  // application session, and no endpoint session with a client key that
+  // `trusted` or `verify` accepted
+  maxInitialTextSize?: number;
+  // Bytes of a binary WebSocket message of such a client, 1 MiB by default
+  maxInitialBinarySize?: number;
+  // Calls in flight of one connection, 1024 by default; past them a new one
+  // is answered 429
+  maxCalls?: number;
+  // Packets that break the protocol a connection may send, 8 by default;
+  // the next one closes it
+  maxMalformedPackets?: number;
+  // Milliseconds in which a WebSocket message that has begun has to end or to
+  // bring 64 KiB more, 30000 by default. So a message may take the limit of
+  // its size divided by 64 KiB of them: 256 for the 16 MiB of a binary one.
+  // Output that waits, a reply over HTTP too, has to move by 1 MiB, or all of
+  // it, in each 16 of them
+  messageTimeout?: number;
   // Responder policy for every client
   protection?: ProtectionPolicy;
   // Addresses and subnets of HTTP proxies, such as '10.0.0.1', '10.0.0.0/8'
@@ -944,7 +1044,8 @@ export interface Options extends UnclaimedStreamOptions {
   // read from X-Forwarded-For. Empty by default, an invalid entry throws
   trustedProxies?: string[];
   // Bytes waiting to be sent to a client above which its connection is no
-  // longer read, 16 MiB by default
+  // longer read, 16 MiB by default. Each packet counts 256 besides its own,
+  // one reply the socket has begun to send does not count
   maxUnsentBytes?: number;
 }
 
@@ -958,6 +1059,9 @@ export interface ErrorOptions {
 export interface TransportOptions {
   headers?: Record<string, string>;
   maxBodySize?: number;
+  maxInitialBodySize?: number;
+  hasSession?: (token: string) => boolean;
+  messageTimeout?: number;
   generateId?: () => string;
   trustedProxies?: BlockList | null;
 }
@@ -979,6 +1083,10 @@ export class Client extends Emitter {
   // address it forwarded. connection.remoteAddress stays the TCP peer
   source: string;
   readonly connection: WebSocketPeerInfo | null;
+  // True from the moment the connection is closed, before the event 'close':
+  // who keeps something for the client until 'close' refuses it then. An HTTP
+  // client is closed once its reply is sent
+  readonly closed: boolean;
   // Facts about the link of this client, fixed for the connection
   readonly protection: Protection;
   // 32 bytes both ends of the established endpoint session derive for an
@@ -996,14 +1104,28 @@ export class Client extends Emitter {
     options?: Pick<
       Options,
       | 'generateId'
+      | 'maxCalls'
+      | 'maxTextSize'
+      | 'maxInitialTextSize'
+      | 'maxInitialBinarySize'
+      | 'maxMalformedPackets'
       | 'maxUnsentBytes'
       | 'maxUnclaimedStreams'
       | 'maxUnclaimedBytes'
+      | 'maxInitialUnclaimedBytes'
     >,
   );
   error(code: number, options?: ErrorOptions): void;
   // Answers a call that needed an endpoint session with EPROTECTION
   refuse(id: string, method?: string): void;
+  // Answers an error in a packet and logs it as one line without a stack.
+  // protect: seal the answer, as that of a sealed packet is
+  refusePacket(
+    code: number,
+    id: string,
+    error?: Error | null,
+    protect?: boolean,
+  ): void;
   // protect: seal the packet or throw EPROTECTION
   send(
     obj: object,
@@ -1018,10 +1140,14 @@ export class Client extends Emitter {
   selects(name: string): boolean;
   // Whether a stream of this client travels sealed
   protects(id: string): boolean;
+  // As many calls in flight as `maxCalls` allows
+  readonly busy: boolean;
   // Inbound streams of this client that no handler claimed yet
   readonly quota: StreamQuota;
-  // Claims an inbound stream
-  getStream(id: string): MetaReadable | MetaWritable;
+  // Claims an inbound stream. With `sealed`, whether the call that asks is
+  // sealed, a stream that differs from it throws EPROTECTION; without it any
+  // stream is given, so a handler uses context.getStream
+  getStream(id: string, sealed?: boolean): MetaReadable | MetaWritable;
   // Gives a chunk to an inbound stream; while a claimed reader can not take
   // it the connection is not read. A reader that takes nothing for 30 s
   // fails the stream
@@ -1032,12 +1158,15 @@ export class Client extends Emitter {
     id?: string,
     options?: StreamProtection,
   ): MetaWritable;
-  // A session stays in memory while a client holds it
+  // A session stays in memory while a client holds it. False once the
+  // client is closed
   initializeSession(token: string, data?: object): boolean;
-  // Ends the session for every client: none restores it any more
+  // Ends the session for every client that holds it: their next calls have
+  // none and nobody restores it
   finalizeSession(): boolean;
   // Also sets the token cookie over HTTP: host-only, HttpOnly,
-  // SameSite=Lax, Secure over TLS, ending with the browser session
+  // SameSite=Lax, Secure over TLS to this server or to a trusted proxy that
+  // sends X-Forwarded-Proto: https, ending with the browser session
   startSession(token: string, data?: object): boolean;
   // A session another client of this process holds
   restoreSession(token: string): boolean;
@@ -1104,6 +1233,12 @@ export interface ListenerOptions {
   handlers?: ListenerHandlers;
   nagle?: boolean;
   timeouts?: ListenerTimeouts;
+  // Requests of one HTTP/2 connection that are not answered yet, 100 by
+  // default; a client that keeps to it has the next ones wait
+  maxConcurrentStreams?: number;
+  // Open TCP connections of all ports together, no limit by default. One past
+  // it is closed at once
+  maxConnections?: number;
   console?: Console;
 }
 
@@ -1143,6 +1278,8 @@ export interface State {
 }
 
 export class Session {
+  // Held by a client; false once it was finalized or the last one left
+  readonly active: boolean;
   token: string;
   state: State;
   constructor(token: string, data: State, context: ApplicationContext);
@@ -1178,6 +1315,8 @@ export interface CallPacket {
   args: object;
   // Read by routers only, ms, 0 means no timer
   timeout?: number;
+  // Read by routers only, ids of the uploads the call reads
+  streams?: string[];
 }
 
 export interface CancelPacket {
@@ -1260,6 +1399,9 @@ export interface WebsocketServerOptions {
   pingInterval?: number;
   maxBuffer?: number;
   closeTimeout?: number;
+  // Milliseconds in which a message that has begun has to end or to bring
+  // 64 KiB more, 30000 by default
+  messageTimeout?: number;
   path?: string;
   verifyClient?: (info: VerifyClientInfo) => boolean;
 }
@@ -1281,6 +1423,9 @@ export interface ConnectionOptions {
   isClient?: boolean;
   maxBuffer?: number;
   closeTimeout?: number;
+  // Milliseconds in which a message that has begun has to end or to bring
+  // 64 KiB more, 30000 by default
+  messageTimeout?: number;
 }
 
 export interface Result<T> {
@@ -1363,6 +1508,10 @@ export declare class Connection extends EventEmitter {
   sendClose(reason?: string, code?: number): void;
   drain(): Promise<void>;
   terminate(): void;
+  // All that was read from the peer, parts of an unfinished frame included
+  readonly bytesReceived: number;
+  // Bytes a message may have, asked when a frame of one arrives
+  limitMessages(limit: (isBinary: boolean) => number): void;
 
   on(
     event: 'message',
@@ -1371,4 +1520,9 @@ export declare class Connection extends EventEmitter {
   on(event: 'error', listener: (error: Error) => void): this;
   on(event: 'close', listener: () => void): this;
   on(event: 'pong', listener: (payload: Buffer) => void): this;
+  // Before the error of a connection closed for a limit, with 1008 or 1009
+  on(
+    event: 'refuse',
+    listener: (refusal: { code: number; reason: string }) => void,
+  ): this;
 }

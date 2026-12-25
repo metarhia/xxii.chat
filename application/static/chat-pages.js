@@ -90,8 +90,11 @@ const createChatPages = (options) => {
   const { readState, learnChanges, refusedOf, keepAllowed } = options;
   const { pinnedStates } = options;
 
-  const storeWire = (chat, entries, head) =>
-    copyOf(chat).store({ entries, head: trustedOf(head) });
+  // Pages come from the own node only, so what it erased is erased here
+  const storeWire = (chat, entries, head) => {
+    const page = { entries, head: trustedOf(head) };
+    return copyOf(chat).store(page, { erasures: true });
+  };
 
   const storeOnly = async (chat, entries, head) => {
     const result = await storeWire(chat, entries, head);
@@ -238,11 +241,14 @@ const createChatPages = (options) => {
   async function readPositions(chat, positions) {
     const entries = [];
     for (const group of groupsOf(positions)) {
-      const limit = group.last - group.first + 1;
-      const range = { after: group.first - 1, limit };
-      const found = await readWindow(chat, range);
-      for (const entry of found.entries) {
-        if (positions.has(entry.seq)) entries.push(entry);
+      let after = group.first - 1;
+      while (after !== null && after < group.last) {
+        const range = { after, limit: group.last - after };
+        const found = await readWindow(chat, range);
+        for (const entry of found.entries) {
+          if (positions.has(entry.seq)) entries.push(entry);
+        }
+        after = found.next;
       }
     }
     return entries;
@@ -377,9 +383,7 @@ const createChatPages = (options) => {
       ? await direct.searchable(current, chat, items)
       : await keepAllowed(chat, items);
     const found = allowed.filter((item) => matches(item.body, needle));
-    const lowest = scan.entries.at(-1)?.seq ?? 0;
-    const isDone = scan.entries.length < limit || lowest <= 1;
-    return { found, next: isDone ? 0 : lowest, scanned: scan.entries.length };
+    return { found, next: scan.next ?? 0, scanned: scan.entries.length };
   };
 
   const chatsFrom = async (current, from) => {
@@ -445,10 +449,8 @@ const createChatPages = (options) => {
     const found = items.filter(hasFiles);
     const taken = found.slice(0, limit);
     const isCut = taken.length < found.length;
-    const isEnd = scan.entries.length < FILES_SCAN;
-    const lowest = scan.entries.at(-1)?.seq ?? 0;
-    if (isCut) return { items: taken, next: taken.at(-1).seq };
-    return { items: taken, next: isEnd || lowest <= 1 ? 0 : lowest };
+    const next = isCut ? taken.at(-1).seq : scan.next;
+    return { items: taken, next: next ?? 0 };
   };
 
   const listFiles = async (args) => {

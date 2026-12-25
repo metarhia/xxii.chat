@@ -91,7 +91,14 @@ message text.
 | `stream/*`                                                                                                                                                 | `forbidden`, `rate`, `refused` (address), `failed` (no answer)                                          | For `failed` retry                              |
 
 Transport level replies use HTTP style numbers: 400, 403, 404, 408 (time
-limit), 409, 500, 503 (queue full or shutting down).
+limit; over HTTP the status is 504 and the code in the body 408), 409, 413 (an
+HTTP body over its limit, too many transfers under one file grant, or a
+transfer that is too slow), 429 (too many calls at once), 500, 503 (queue full
+or shutting down).
+
+A WebSocket message over the limit of the node gets no reply. The connection
+closes and its calls fail with `ECONNRESET`. See
+[limits of a connection](server.md#limits-of-a-connection).
 
 ## Library errors
 
@@ -109,7 +116,7 @@ limit), 409, 500, 503 (queue full or shutting down).
 | `EUNTRUSTED`                          | Metacom, GlobalStorage | A key or signature is not accepted                            |
 | `EHANDSHAKE`, `EPROTECTION`           | Metacom                | The endpoint session failed; a call is not sealed as required |
 | `EUNENCRYPTED`                        | Metacom                | The policy refuses a connection without TLS                   |
-| `ETIMEOUT`, `ECANCELED`, `ECONNRESET` | Metacom                | Time limit; cancelled; connection lost                        |
+| `ETIMEOUT`, `ECANCELED`, `ECONNRESET` | Metacom                | Time limit; cancelled; connection lost or closed by the node  |
 
 ## Families inside the browser
 

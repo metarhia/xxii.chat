@@ -11,6 +11,7 @@ export interface Task {
   name: string;
   every: string;
   args: object;
+  // A function in lib, domain, db, bus or api, such as 'lib.reports.daily'
   run: string;
 }
 
@@ -25,9 +26,20 @@ export interface Scheduler {
 }
 
 export interface InvokeTarget {
+  // As in run of a task
   method: string;
   args: object;
+  // Runs alone on its worker, after the jobs that run there have ended
   exclusive?: boolean;
+}
+
+export interface ProviderTarget {
+  // The package of the protocol provider, as in dependencies
+  name: string;
+  // An own function of its handler except connection, datagram and stop
+  method: string;
+  // Its only argument, data that v8.serialize takes, up to 32 MiB of it
+  args?: unknown;
 }
 
 export interface StaticFile {
@@ -94,10 +106,16 @@ export interface Application extends EventEmitter {
   resources: Static;
   schemas: Schemas;
   scheduler: Scheduler;
-  // An unversioned unit uses its highest version with methods
+  // An unversioned unit uses its highest version with methods. Takes up to
+  // 64 names, a longer list is refused with 400
   introspect: (units: Array<string>) => Promise<object>;
   // Rejects with ENOTHREAD if the pool cannot supply a worker
   invoke: (target: InvokeTarget) => Promise<unknown>;
+  // Calls the method in every thread that runs the provider, in each one after
+  // the calls before it. The last args that no thread has refused are kept for
+  // threads that start later, so pass the whole state. Rejects with
+  // EPROVIDER when it is refused, with ETIMEOUT when a thread does not answer
+  callProviders: (target: ProviderTarget) => Promise<void>;
   register(
     unit: string,
     methods: Record<string, ServiceMethod>,

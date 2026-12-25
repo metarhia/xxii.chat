@@ -33,7 +33,7 @@
       const close = () => {
         for (const listener of listeners) listener();
       };
-      const bound = session.createSession();
+      const bound = { ...session.SESSION, ...session.createSession() };
       return { events: seen, source, on, emit, close, ...bound };
     };
 

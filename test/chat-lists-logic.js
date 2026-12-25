@@ -158,6 +158,7 @@ const sign = (ctx, tag, chat, type, body, extra = {}) => {
     target: extra.target ?? '',
     seen: extra.seen ?? 0,
     blobs: extra.blobs ?? [],
+    parts: extra.parts,
     body,
   };
   if (extra.key === undefined) return ctx.entry.createListEntry(options);
@@ -2972,4 +2973,96 @@ test('a new direct offer includes the key waiting on the guest', async (t) => {
   await until(() => offers.length, 'direct');
   assert.equal(offers[0].opId, opId);
   assert.equal(offers[0].keys, key);
+});
+
+test('an entry the node erased is erased in the copy', async (t) => {
+  const ctx = await setup(t, ['alice']);
+  const { chat } = await found(ctx, 'alice', 'ordinary');
+  await write(ctx, 'alice', chat, 'message', text('secret'));
+  const device = await deviceOf(t, ctx, 'alice', 'a');
+  await loaded(device, chat, (page) => page.items.length === 2);
+  const copy = device.storage.entryCopy('chat-entry', chat);
+  const stored = async () => (await copy.read({ after: 1, limit: 1 })).entries;
+  assert.equal((await stored())[0].erased, false);
+  const { chats } = device.client.api;
+  const { read } = chats;
+  chats.read = async (args) => {
+    const page = await read(args);
+    const entries = page.entries.map((entry) =>
+      entry.seq === 2
+        ? { ...entry, salt: null, content: null, erased: true }
+        : entry,
+    );
+    return { ...page, entries };
+  };
+  await device.lists.api.page({ chat });
+  await until(async () => (await stored())[0].erased, 'the erasure');
+  assert.deepEqual(device.errors, []);
+});
+
+const POST = 65536;
+const POSTS = 120;
+
+// A feed whose posts have the largest size, all in the copy of a device
+// that is offline: a page of the copy ends long before its limit
+const largeFeed = async (t) => {
+  const ctx = await setup(t, ['alice', 'bob']);
+  const chat = await foundOpen(ctx, 'bob', 'leaders');
+  const file = { blob: 'c'.repeat(64), key: '', details: '' };
+  const named = { ...file, name: 'a.png', mime: 'image/png', size: 3 };
+  const posts = [];
+  for (let i = 0; i < POSTS; i++) {
+    const body = text(`post ${i} `.padEnd(POST, 'x'));
+    const isFirst = i === 0;
+    const files = isFirst ? [named] : [];
+    const extra = isFirst ? { blobs: [named.blob], parts: 1 } : {};
+    const full = { ...body, files };
+    posts.push(await write(ctx, 'bob', chat, 'message', full, extra));
+  }
+  const pin = (post) =>
+    write(ctx, 'bob', chat, 'pin', { at: 1 }, { target: post.opId });
+  await pin(posts[0]);
+  await pin(posts[90]);
+  const device = await deviceOf(t, ctx, 'alice', 'a');
+  const { api } = device.lists;
+  await loaded(device, chat, (page) => page.items.length > 0);
+  const copy = device.storage.entryCopy('chat-entry', chat);
+  const head = await ctx.node.chats.get(chat).log.head();
+  const entries = await ctx.node.entries(chat);
+  for (let end = entries.length; end > 0; end -= 20) {
+    await copy.store({ head, entries: entries.slice(Math.max(0, end - 20)) });
+  }
+  await api.pins({ chat });
+  device.client.active = false;
+  return { chat, api, posts, device, copy };
+};
+
+test('a search reaches the first of many large posts', async (t) => {
+  const { chat, api, posts } = await largeFeed(t);
+  const { items } = await api.search({ chat, text: 'post 0 ' });
+  assert.deepEqual(
+    items.map((item) => item.opId),
+    [posts[0].opId],
+  );
+});
+
+test('offline files of many large posts are all listed', async (t) => {
+  const { chat, api, posts } = await largeFeed(t);
+  const found = [];
+  let before;
+  do {
+    const page = await api.files({ chat, before });
+    found.push(...page.items.map((item) => item.opId));
+    before = page.next;
+  } while (before !== 0);
+  assert.deepEqual(found, [posts[0].opId]);
+});
+
+test('offline pins far apart among large posts are all shown', async (t) => {
+  const { chat, api, posts } = await largeFeed(t);
+  const { items } = await api.pins({ chat });
+  assert.deepEqual(
+    items.map((item) => item.opId).toSorted(),
+    [posts[0].opId, posts[90].opId].toSorted(),
+  );
 });

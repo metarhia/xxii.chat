@@ -293,6 +293,10 @@ declare function entryDigest(text: string): Promise<string>;
 
 declare const LIST_VERSION: 3;
 declare const ENTRY_MAX_BYTES: number;
+/** Bytes of the texts in one append, unless a single text is larger. */
+declare const BATCH_BYTES: number;
+/** Bytes a text takes in the message of a call. */
+declare function wireBytes(text: string): number;
 declare const HEADER_MAX_BYTES: number;
 declare const BODY_MAX_BYTES: number;
 declare const MAX_BLOBS: number;
@@ -417,6 +421,8 @@ export {
   entryDigest,
   LIST_VERSION,
   ENTRY_MAX_BYTES,
+  BATCH_BYTES,
+  wireBytes,
   HEADER_MAX_BYTES,
   BODY_MAX_BYTES,
   MAX_BLOBS,

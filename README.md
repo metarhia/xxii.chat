@@ -763,7 +763,7 @@ Settings > Network still holds public STUN, user servers, and force relay.
 
 Set the displayed version in `application/static/manifest.json` for each
 release. Start `node server` from a complete application checkout. It writes
-`application/static/.release-v9.json` with the release ID and a SHA-256 digest
+`application/static/release-v10.json` with the release ID and a SHA-256 digest
 for each shell asset before starting Impress. A deployment that ships the
 descriptor for its worker contract can use a read-only static directory.
 

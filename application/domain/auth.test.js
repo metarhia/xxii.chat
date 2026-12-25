@@ -27,7 +27,8 @@
         for (const listener of listeners) listener();
       };
       const bound = session.createSession();
-      return { events: seen, source, on, emit, close, ...bound };
+      const client = { events: seen, source, on, emit, close };
+      return { ...client, ...session.SESSION, ...bound };
     };
 
     const ok = (value) => {
@@ -464,6 +465,22 @@
       isCode(await domain.auth.require(gone, 'read'), 'auth/required');
       isCode(await login(gone, c), 'auth/revoked');
       finish([keep, gone]);
+    });
+
+    await section('Only a served device is known to Metacom', async () => {
+      const client = createClient();
+      ok(await login(client, a));
+      const { token } = client.session;
+      ok(await login(client, a));
+      node.assert.notStrictEqual(client.session.token, token);
+      domain.auth.close(client, 'expired');
+      node.assert.strictEqual(client.session, null);
+      const waiting = await build.createUser(lib, 'auth-waiting');
+      const as = { userId: waiting.userId, events: waiting.texts() };
+      const other = createClient();
+      ok(await login(other, waiting.devices.a, as));
+      node.assert.strictEqual(other.session, null);
+      finish([client, other]);
     });
 
     await section('A storage device only reads', async () => {

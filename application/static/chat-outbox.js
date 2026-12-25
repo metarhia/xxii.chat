@@ -1,6 +1,7 @@
 import { fail } from './canonical.js';
 import { chatOf, isSealed, openEntry, readEntry } from './chat-entry.js';
 import { createListEntry, sealListEntry } from './chat-entry.js';
+import { BATCH_BYTES, wireBytes } from './chat-entry.js';
 import { bounded } from './chat-peers.js';
 import { randomId } from './ids.js';
 import { queueLock } from './queue-lock.js';
@@ -462,7 +463,7 @@ const createChatOutbox = (options) => {
       }
     }
     while (before !== 0) {
-      const { entries } = await copy.scan({ before, limit: BATCH });
+      const { entries, next } = await copy.scan({ before, limit: BATCH });
       const own = new Map();
       for (const entry of entries) {
         if (entry.erased) continue;
@@ -490,7 +491,8 @@ const createChatOutbox = (options) => {
         if (closed) fail('auth/required');
         await putBack(chat, entry, parsed);
       }
-      before = shared || entries.length < BATCH ? 0 : entries.at(-1).seq;
+      const rest = next ?? 0;
+      before = shared ? 0 : rest;
       await save(before);
     }
     return true;
@@ -905,6 +907,7 @@ const createChatOutbox = (options) => {
   const prepareWith = async (queue) => {
     const now = Date.now();
     const batch = [];
+    let bytes = 0;
     const unstaged = [];
     const targets = new Set();
     for (const item of queue) {
@@ -916,7 +919,10 @@ const createChatOutbox = (options) => {
         continue;
       }
       const isMade = item.attempted ? true : await sealWith(item);
-      if (isMade && isKept(item)) batch.push(item);
+      if (!isMade || !isKept(item)) continue;
+      bytes += wireBytes(item.text);
+      if (batch.length > 0 && bytes > BATCH_BYTES) break;
+      batch.push(item);
     }
     return { batch, item: null, unstaged };
   };
@@ -951,6 +957,7 @@ const createChatOutbox = (options) => {
     const unstaged = [];
     const waiting = new Set();
     const room = BATCH - 1;
+    let bytes = 0;
     let key = null;
     let change = null;
     for (const item of queue) {
@@ -969,7 +976,10 @@ const createChatOutbox = (options) => {
         const isKeys = isOwnKey(item);
         const isKeyed = isClosed || isKeys;
         if (isKeyed && key === null && isAdding(change)) break;
-        if (isKeyed && key === null) key = await keyFor(item, change, batch);
+        if (isKeyed && key === null) {
+          key = await keyFor(item, change, batch);
+          if (key.made) bytes += wireBytes(key.made.text);
+        }
         if (isKeyed && key.error !== undefined) {
           await failOrHold(item, key.error);
           waiting.add(item.opId);
@@ -1003,7 +1013,10 @@ const createChatOutbox = (options) => {
         unstaged.push(item);
         continue;
       }
-      if (isKept(item)) batch.push(item);
+      if (!isKept(item)) continue;
+      bytes += wireBytes(item.text);
+      if (batch.length > 0 && bytes > BATCH_BYTES) break;
+      batch.push(item);
     }
     return { batch, item: null, unstaged };
   };

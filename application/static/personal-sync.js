@@ -399,7 +399,8 @@ const createPersonalSync = (options) => {
   const storePage = async (current, page) => {
     try {
       const head = trustedOf(page.head);
-      await current.copy.store({ entries: page.entries, head });
+      const { entries } = page;
+      await current.copy.store({ entries, head }, { erasures: true });
       return page.entries.filter((entry) => 'content' in entry);
     } catch (error) {
       const code = codeOf(error);

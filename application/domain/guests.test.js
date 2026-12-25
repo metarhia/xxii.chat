@@ -733,6 +733,7 @@
         equal(guests.access(client, 'chats/mark', 'chat:open:other'), null);
         const gone = await login(p, { label: 'b' });
         ok(gone.reply);
+        node.assert.ok(gone.client.session);
         const removed = await p.alice.remove('b');
         equal(
           await p.evidence({
@@ -744,6 +745,7 @@
           true,
         );
         equal(guests.sessions.has(gone.client), false);
+        equal(gone.client.session, null);
         refused((await login(p, { label: 'b' })).reply);
         ok((await login(p)).reply);
       },
@@ -1731,6 +1733,10 @@
           client.api.chats.mark({ chat: p.chat, op: kit.randomId() }),
           { code: 'entry/target' },
         );
+        const large = { chat: p.chat, op: 'x'.repeat(300 * 1024) };
+        await node.assert.rejects(client.api.chats.mark(large), {
+          code: 'chats/invalid',
+        });
         await node.assert.rejects(api.authenticate(args), denied);
         await node.assert.rejects(
           client.api.presence.list({ scope: p.chat }),

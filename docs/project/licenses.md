@@ -9,22 +9,22 @@ people, not to this license.
 
 ## Runtime packages in the lockfile
 
-| Package             | Version | License | Comes from                     |
-| ------------------- | ------- | ------- | ------------------------------ |
-| `impress`           | 3.1.2   | MIT     | Git, pinned                    |
-| `metacom`           | 3.2.6   | MIT     | Git, pinned                    |
-| `globalstorage`     | 1.0.0   | MIT     | Git, pinned                    |
-| `metaice`           | 0.0.1   | MIT     | Git, pinned                    |
-| `metautil`          | 5.5.2   | MIT     | npm                            |
-| `metaschema`        | 2.2.2   | MIT     | Git, pinned                    |
-| `metavm`            | 1.4.5   | MIT     | npm                            |
-| `metawatch`         | 2.0.0   | MIT     | npm                            |
-| `metalog`           | 3.1.18  | MIT     | npm                            |
-| `metaconfiguration` | 3.0.3   | MIT     | npm                            |
-| `concolor`          | 1.1.4   | MIT     | npm                            |
-| `metaskills`        | 1.0.6   | MIT     | npm, by Metaschema             |
-| `js-yaml`           | 5.6.1   | MIT     | npm, by Impress and Metaschema |
-| `argparse`          | 3.0.5   | PSF-2.0 | npm, by js-yaml                |
+| Package             | Version       | License | Comes from         |
+| ------------------- | ------------- | ------- | ------------------ |
+| `impress`           | 3.1.2         | MIT     | Git, pinned        |
+| `metacom`           | 3.2.6         | MIT     | Git, pinned        |
+| `globalstorage`     | 1.0.0         | MIT     | Git, pinned        |
+| `metaice`           | 0.0.1         | MIT     | Git, pinned        |
+| `metautil`          | 6.0.0-alpha.0 | MIT     | Git, pinned        |
+| `metaschema`        | 2.2.2         | MIT     | Git, pinned        |
+| `metavm`            | 1.4.5         | MIT     | npm                |
+| `metawatch`         | 2.0.0         | MIT     | npm                |
+| `metalog`           | 3.1.18        | MIT     | npm                |
+| `metaconfiguration` | 3.0.3         | MIT     | npm                |
+| `concolor`          | 1.1.4         | MIT     | npm                |
+| `metaskills`        | 1.0.6         | MIT     | npm, by Metaschema |
+| `js-yaml`           | 5.6.1         | MIT     | npm, by Metaschema |
+| `argparse`          | 3.0.5         | PSF-2.0 | npm, by js-yaml    |
 
 PSF-2.0 (Python Software Foundation License) is permissive and compatible with
 MIT: keep its text with the package.

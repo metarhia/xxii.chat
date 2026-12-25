@@ -225,7 +225,12 @@ export interface FileSystem {
     names: ReadonlyArray<readonly [from: string, to: string]>,
     options?: { signal?: AbortSignal },
   ): Promise<void>;
-  list(folder: string): Promise<string[]>;
+  /**
+   * Names of the files in a folder. With `temporary`, also the files that a
+   * write cut short left under a temporary name (`.partial-` and a UUID), so
+   * that the caller can remove them.
+   */
+  list(folder: string, options?: { temporary?: boolean }): Promise<string[]>;
   /**
    * Direct children of a folder (the root when omitted), one directory read
    * and no lock. A file reports the size seen by the file system and the disk
@@ -314,6 +319,10 @@ export interface StorageOptions {
    * `ELOCKED`.
    */
   signer?: (Signer | KeySigner) & { epoch?: number; version?: number };
+  /**
+   * The public key of a signer this storage accepts, or null: his signatures
+   * then do not count, and a version without any other is `EACCESS`.
+   */
   resolveSigner?: (
     id: string,
     version: number,
@@ -326,6 +335,13 @@ export interface StorageOptions {
   journalEntries?: number;
   journalAgeMs?: number;
   journalBytes?: number;
+  /**
+   * Bytes a received state of a mutable or immutable record may take in
+   * memory (two for a character), alone and joined into the stored one,
+   * 8 MiB by default. A larger one is refused with `ELIMIT`. Local writes
+   * are not limited.
+   */
+  maxStateBytes?: number;
   /**
    * Clock of entry periods in ms (default `Date.now`): an entry is
    * accepted into the 5-minute UTC period of this time, or of the newest
@@ -389,14 +405,28 @@ export interface RecordMeta extends Omit<Snapshot, 'data'> {
   deleted: boolean;
   checksum: string;
   encrypted: string | null;
-  proof?: {
-    keyId: string;
-    version: number;
-    epoch: number;
-    serial: number;
-    parent: string | null;
-    signature: string;
-  };
+  /** The only signature of the record; it names all heads. */
+  proof?: RecordProof;
+  /**
+   * Instead of `proof`, when versions made apart compete and nobody has
+   * signed them together, or when several people signed the same version: each
+   * signature with the heads it names, 16 at most. A head that no part names
+   * is not signed.
+   */
+  proofs?: {
+    heads: string[];
+    schema: number;
+    deleted: boolean;
+    proof: RecordProof;
+  }[];
+}
+export interface RecordProof {
+  keyId: string;
+  version: number;
+  epoch: number;
+  serial: number;
+  parent: string | null;
+  signature: string;
 }
 export interface MutationOptions {
   /**
@@ -410,6 +440,10 @@ export interface MutationOptions {
   entity?: string;
   scope?: string;
   revision?: string | null;
+  /**
+   * Published revisions a versioned write follows. An `update` takes one that
+   * holds a value; over several it is `ECONFLICT`, `set` writes the whole value.
+   */
   parents?: string[];
   /**
    * This replica's edit session of the record (`session.session`): a
@@ -419,6 +453,10 @@ export interface MutationOptions {
   edit?: string;
   /** `local`, or the collection's policy; anything else is `ESCHEMA`. */
   sync?: SyncPolicy;
+  /**
+   * Signs the record. No conflict policy runs under a signature: a signed
+   * write with `edit` never takes in a concurrent change, both heads stay.
+   */
   sign?: boolean;
   signal?: AbortSignal;
 }
@@ -521,7 +559,7 @@ export class Storage {
     changes: RecordFields,
     expected?: RecordFields,
     options?: MutationOptions,
-  ): Promise<string | false>;
+  ): Promise<boolean>;
   /**
    * Runs the commands in order, not as a transaction. A failure carries
    * `completed`: the commands committed before it.
@@ -546,8 +584,9 @@ export class Storage {
     options?: MutationOptions,
   ): Promise<string | false>;
   /**
-   * Drops a record from this replica. `EINVALID` for a record that a change
-   * list names: a storage with period hashes keeps those.
+   * Drops a record from this replica, also one whose signature is no longer
+   * accepted: a session then takes the version it refused. `EINVALID` for a
+   * record that a change list names: a storage with period hashes keeps those.
    */
   evict(
     id: string,
@@ -578,9 +617,11 @@ export class Storage {
    * state: this storage closes no more periods.
    */
   on(name: 'superseded', listener: (event: { opening: string }) => void): this;
+  /** Also what listeners of the storage and of record views throw. */
   on(name: 'error', listener: (error: Error | MergeRefusal) => void): this;
   on(name: string, listener: (event: any) => void): this;
   off(name: string, listener: (event: any) => void): this;
+  /** The returned function ends this subscription only, once. */
   subscribe(id: string, listener: (event: StorageEvent) => void): () => void;
   record<T extends RecordFields = RecordFields>(
     id: string,
@@ -663,7 +704,7 @@ export class Storage {
     id: string,
     options: import('./lib/conflicts').ResolveOptions,
   ): Promise<string | null>;
-  /** Known unexpired registrations of the record, sorted by expiry. */
+  /** Known unexpired registrations: reservations first, then by start. */
   editing(id: string): import('./lib/editing').EditRegistration[];
   /**
    * Ignores the retention policy and the settled gate; keeps merge bases
@@ -717,9 +758,12 @@ export class Storage {
   invocations(contract: string): EntryLog;
   usage(options?: { signal?: AbortSignal }): Promise<StorageUsage>;
   /**
-   * Reads every stored revision node and reports the first that is
-   * damaged or a missing head. Encrypted nodes wait for unlock, cancelled
-   * by `signal`.
+   * Reads every stored revision node and checks the signatures of every
+   * record that has or needs one. Reports the first damaged node, missing
+   * head, record without an accepted signature, or versioned or signed
+   * record of a collection that the schema lacks. Bodies of mutable and
+   * immutable records are left to their reads. Encrypted nodes wait for
+   * unlock, cancelled by `signal`.
    */
   validate(options?: {
     signal?: AbortSignal;
@@ -731,6 +775,10 @@ export class Storage {
   close(): Promise<void>;
 }
 
+/**
+ * `scope` and `entity` do not reserve ids: a `write` right can create a
+ * record under any free id unless `ids`, `prefix` or `validate` names it
+ */
 export interface GrantRule {
   scope?: string;
   entity?: string;
@@ -750,10 +798,28 @@ export interface GrantOptions {
   /**
    * The replica that holds the grant, attested by the application from its
    * own authentication (well-formed, 1 to 256 UTF-8 bytes). It grants no right; without
-   * it the grant is anonymous and its progress is not recorded.
+   * it the grant is anonymous and its progress is not recorded. When it is
+   * the id of the client's storage (`storage.replica`, a UUID), a pushed
+   * version has to be its own and may name edits of other replicas only when
+   * the heads here have seen them. Without such an id versions of a
+   * versioned `snapshot` collection are refused, see `trustClocks`.
    */
   replica?: string;
+  /**
+   * Takes pushed versions of versioned `snapshot` collections without
+   * checking what their clocks say of other replicas, for a relay or a
+   * recovery. The peer can then replace any edit without a conflict. Default
+   * false for a grant, and true for `Permissions.local` without `replica`.
+   */
+  trustClocks?: boolean;
+  /**
+   * Binds the grant to a client and revokes it when the client closes. A
+   * client whose `closed` is true is refused with `EACCESS`. One without
+   * the property emits nothing after its close: after an `await`, pass a
+   * `signal` too
+   */
   client?: object;
+  /** Seals what `SyncOptions.key` names, with the same key on both sides */
   cipher?: CryptoKey;
   validate?(
     meta: RecordResource,
@@ -779,8 +845,19 @@ export interface GrantOptions {
 export interface Access {
   readonly token: string;
   readonly replica: string | null;
+  /** Versions are taken without it only when `replica` is a storage id. */
+  readonly trustClocks?: boolean;
   readonly signal: AbortSignal;
   readonly needsData: boolean;
+  /**
+   * Whether `canRead` asks more than rules by entity, scope and id. Entry
+   * lists refuse such an access, and an export runs the filter outside its
+   * lock. Required: an access object without it is a `TypeError` at its
+   * first use.
+   */
+  readonly hasReadFilter: boolean;
+  /** Whether `validate` can refuse. Required, as `hasReadFilter`. */
+  readonly hasValidator: boolean;
   readonly cipher: CryptoKey | null;
   permit(right: Right, resource: RecordResource, data?: unknown): boolean;
   /** Whether some rule could grant the right on the record, for any data */
@@ -856,9 +933,11 @@ export interface SyncOptions {
   policyId?: string;
   unit?: string;
   /**
-   * Seals each request and reply, the grant's `cipher` on the other side.
-   * A reply is sealed with the fresh `nonce` of its request, so a relay
-   * cannot answer a call with an older reply.
+   * Seals records, revisions, edit registrations, contract calls and binary
+   * bytes, the grant's `cipher` on the other side. Manifests and the
+   * arguments of pulls and binary calls stay readable to a relay. A reply is
+   * sealed with the fresh `nonce` of its request, so a relay cannot answer a
+   * call with an older reply, and a sealed request is served once.
    */
   key?: CryptoKey;
   direction?: 'push' | 'pull' | 'both';
@@ -877,7 +956,9 @@ export interface PeerSession extends SyncState {
   /**
    * Asks again for what this session refused, offers again what the
    * uplink refused, then synchronizes: up to 1,024 kept refusals of each
-   * direction, from where the last retry or session stopped.
+   * direction, from where the last retry or session stopped. A history
+   * refused for its size goes again only here or once the record changed,
+   * and one that met conflicts goes at once.
    */
   retry(): Promise<void>;
   close(): Promise<void>;
@@ -971,8 +1052,11 @@ export interface Synchronization {
     query?: import('./lib/conflicts').RefusedQuery,
   ): Promise<import('./lib/conflicts').RefusedPage>;
   /**
-   * Removes an entry: the record stays as this replica has it, or absent.
-   * A dismissed push refusal lets retention compact the record's history.
+   * Removes the entries of all sessions: the record stays as this replica
+   * has it, or absent. A dismissed push refusal lets retention compact the
+   * record's history; the next version of the uplink still conflicts with it.
+   * The same refusal of the same version is not listed again. Without this,
+   * retention waits for the record until the refusal is `absence` old.
    */
   dismiss(
     id: string,
@@ -981,7 +1065,8 @@ export interface Synchronization {
   /**
    * Asks the uplink again for the records this replica refused, offers it
    * again those it refused, then synchronizes. A new session does that by
-   * itself. `EDETACHED` without an uplink.
+   * itself, except for a history the uplink refused for its size.
+   * `EDETACHED` without an uplink.
    */
   retry(): Promise<void>;
   invokeContract(
@@ -1104,6 +1189,34 @@ export function registerStorage(
      */
     methods: { [route in StorageRoute]?: string };
     unit?: string;
+    /** Binary handles one grant holds at once, 16 by default. */
+    maxTransfers?: number;
+    /**
+     * Milliseconds a range transfer waits for its peer for each 64 KiB
+     * before it fails with status 413, 30000 by default.
+     */
+    transferIdle?: number;
+    /**
+     * Pushed revision imports the service has open, 64 by default. One more
+     * takes the place of the one that waited longest for its pusher.
+     */
+    maxImports?: number;
+    /** Pushed revision imports one client has open, 2 by default. */
+    clientImports?: number;
+    /**
+     * Bytes of disk that the revision bodies the open imports of one client
+     * have staged take together, 256 MiB by default. Each body counts as whole
+     * blocks of 4 KiB, so it also bounds their number: 65,536 by default. A
+     * record above it is refused with `ELIMIT` and its staging removed. One
+     * that finds no room beside other imports gets a conflict, and a session
+     * sends it again by itself.
+     */
+    stagedBytes?: number;
+    /**
+     * Milliseconds a pushed revision import waits until its next page has
+     * arrived whole, 300000 by default. Then it is dropped.
+     */
+    importIdle?: number;
     authorizeContract?(
       request: import('./lib/contract').ContractAuthorization,
       context: object,

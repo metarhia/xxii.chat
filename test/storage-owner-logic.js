@@ -665,11 +665,11 @@ const tabPort = (port) => {
     waiting.delete(packet.id);
   };
   const post = (packet) => port.postMessage(JSON.stringify(packet));
-  const call = (method, args) => {
+  const call = (method, args, options = {}) => {
     const id = String(++sequence);
     const { promise, resolve } = Promise.withResolvers();
     waiting.set(id, resolve);
-    post({ type: 'call', id, method, args });
+    post({ type: 'call', id, method, args, ...options });
     return promise;
   };
   return { packets, post, call };
@@ -736,14 +736,16 @@ test('an upload for the worker never goes to the node', async (t) => {
   const { node, port, tab } = await limitedRouter(t);
   const stream = 'upload-1';
   tab.post({ type: 'stream', id: stream, name: 'photo.jpg', size: 3 });
-  const reply = await tab.call('protectedfiles/hold', { stream, size: 3 });
+  const args = { stream, size: 3 };
+  const options = { streams: [stream] };
+  const reply = await tab.call('protectedfiles/hold', args, options);
   assert.equal(reply.error.code, 503);
   port.postMessage(chunkEncode(stream, new Uint8Array([1, 2, 3])));
   tab.post({ type: 'stream', id: stream, status: 'end' });
   await settle(10);
   assert.deepEqual(node.relayed, []);
   const ended = tab.packets.find((packet) => packet.id === stream);
-  assert.equal(ended.status, 'terminate');
+  assert.equal(ended.error.code, 503);
   const unnamed = 'upload-2';
   tab.post({ type: 'stream', id: unnamed, name: 'draft.txt', size: 3 });
   port.postMessage(chunkEncode(unnamed, new Uint8Array([4, 5, 6])));

@@ -343,7 +343,7 @@ See [node access](../operations/configuration.md#access-to-the-node).
 | ----------------------------------- | --------------------------------------------------------------------- |
 | Browser OPFS, root of GlobalStorage | records, revisions, list copies, binaries, keys, journal, metadata    |
 | Browser IndexedDB                   | storage lease and rebuildable indexes                                 |
-| Browser Cache Storage               | release caches (`xxii.release.v9-<id>`) and `xxii.release.v9.meta`    |
+| Browser Cache Storage               | release caches (`xxii.release.v10-<id>`) and `xxii.release.v10.meta`  |
 | Browser `localStorage`              | not used; the worker puts the theme into the page it serves           |
 | Node `<XXII_DATA>/globalstorage`    | records, ledgers, lists, keys, signed periods, disk indexes and files |
 | Node memory                         | presence, calls, pairings, video rooms, rate limits                   |

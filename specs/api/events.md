@@ -72,7 +72,7 @@ Messages outside Metacom:
 
 | Channel                                   | Messages                                                     |
 | ----------------------------------------- | ------------------------------------------------------------ |
-| `BroadcastChannel xxii:update:v9`         | a release is installed                                       |
+| `BroadcastChannel xxii:update:v10`        | a release is installed                                       |
 | `BroadcastChannel xxii:session`           | lock, activity                                               |
 | `BroadcastChannel xxii:site-data-cleared` | all local data was removed                                   |
 | `BroadcastChannel xxii-recording-repair`  | a recording was repaired                                     |

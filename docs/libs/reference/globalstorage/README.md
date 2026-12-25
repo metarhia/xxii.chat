@@ -58,6 +58,13 @@ try {
 Use the example inside an async function in CommonJS. A runnable equivalent is
 provided in [example.js](./example.js).
 
+[Metautil](https://github.com/metarhia/metautil) 6 is the only runtime
+dependency, for now from its branch `shared-utilities`. npm 12 installs a
+dependency from Git with `--allow-git=all`. The browser module imports
+`./metautil.js`: serve `metautil.mjs` of the same Metautil under that name
+beside it, also for a Service Worker and Dedicated Workers, which have to be
+module workers.
+
 Entity declarations support a flat field map and options such as
 `{ sign: 'optional' }`. When a policy name and value also describe a field
 type, the flat field declaration takes precedence. Use an explicit `fields`
@@ -78,6 +85,10 @@ source, so a crash can leave a file at both names, or its source beside an
 empty target, never at neither; a write that fails removes a target it
 created.
 Revision imports publish their staged nodes through `move`.
+`list(folder)` gives the names of the files. A file system that writes under
+temporary names of its own leaves them out, and lists them as well when it is
+called as `list(folder, { temporary: true })`: the storage finds in this way
+what a stopped process left. One that writes in place ignores the option.
 
 ## Browser and server ownership
 
@@ -234,7 +245,9 @@ an open view remain available through `delta()` while the history is resolved.
 
 Only `delete` removes a record: the data of `insert`, `set` and `update`,
 and the changes of `swap`, must be a plain object. Anything else, null
-included, is `ESCHEMA` and writes nothing.
+included, is `ESCHEMA` and writes nothing. The order of its fields is not
+kept: a record is stored with them in alphabetical order, and an application
+sees them so after a restart.
 `set`, `update`, `delete` and `swap` can compare the observed revision under
 the writer lock. A failed comparison returns false. Collection record views
 keep pending edits until `save` succeeds. Changes appear in subscription
@@ -278,9 +291,11 @@ references and tokenized text fields. Inspect the returned `truncated` flag
 when a selection must be complete. Encrypted collections keep record values
 out of persistent derived indexes. A record that would give one index more
 than 1,000 keys, such as an indexed array or a `many` reference with more
-elements, is refused with `ELIMIT` before anything is stored, also when it
-arrives by synchronization; a text field keeps its first 1,000 tokens
-instead.
+elements, a key of more than 1,024 characters, or keys of more than 256 K
+characters together, is refused with `ELIMIT` before anything is stored, also
+when it arrives by synchronization. A string takes three characters more than
+its length, and a compound index repeats it for each value beside it. A text
+field keeps its first 1,000 tokens instead.
 
 A file index is a B+ tree of JSON pages, `indexes/<xx>/<id>.json`, named by
 `indexes/state.json`. A changed page gets a new id, so a saved page never
@@ -333,6 +348,9 @@ An invalid id makes a mutation throw `TypeError('Invalid record id')`. Reads
 (`get`, `has`, `metadata`, `heads`, `record`) return `null`, `false` or `[]`.
 References, permission rules (`ids`, `prefix`), indexes, signatures, revision
 identities, contracts and synchronization all use the id you chose.
+
+A scope is a string of at most 255 characters. A longer one makes a write
+fail with `ESCHEMA`, and a received record with it is refused (`EPROTOCOL`).
 
 An id never reaches a path. A record is stored as `records/<xx>/<slot>.json`,
 where `slot` is the SHA-256 of a fixed domain line and the id, in 64 hex
@@ -419,7 +437,10 @@ can be combined with a range on the same field. Once the index is
 built, only the page's records are loaded, and `total` counts all matches.
 This requires a declared scalar field and no other predicates or `permit`
 callback. Other sorted queries can examine up to 10,000 candidates. Check
-`truncated` before treating such a page as complete.
+`truncated` before treating such a page as complete. With `scope` the index
+gives candidates of that scope alone. A `permit` is asked about candidates of
+every scope, so name the scope beside it where records of others could fill
+the 10,000.
 
 Readers release the shared lock between batches. If a writer commits during
 the read, an ordinary query retries once under a single shared lock.
@@ -464,7 +485,11 @@ already holds, or one repeated in the call, appends nothing and returns the
 stored entry, so a retried request is safe. `find(operation)` returns that
 entry. `read` returns entries in ascending order with the `head`: the newest
 `limit` entries (default 50, at most 1,024), those before a position, or
-those after one. `head()` returns `{ seq, hash, period }`.
+those after one. Stored contents that take more than 8 MiB in memory end a
+page early, with one entry at least, so its length does not tell the end.
+`next` does: pass it as `before`, or as `after` in a page asked with
+`after`, to go on in the same direction; it is null when nothing is left.
+`head()` returns `{ seq, hash, period }`.
 
 Each entry has a position `seq` from 1, the start of the 5-minute UTC
 `period` in which this storage accepted it, links `prev` and `skip` to the
@@ -556,7 +581,7 @@ of an entry, as canonical JSON, may take up to 512 KiB; more fails an
 append, or a page given to a copy, with `ELIMIT`. As the head keeps the
 newest entries until their block is full, each append writes them again:
 an entry of 512 KiB is written up to 16 times. Put large content into
-binaries and keep their ids in the entries.
+binaries and keep their references in the entries.
 `operations-<n>.json` are the buckets of the operation index: about 128
 operation ids each with their positions, addressed by linear hashing over
 the length of the list, so the index keeps no state of its own. The bucket
@@ -655,11 +680,11 @@ const page = async ({ room, before, after, limit, known }) => {
 
 // Device: the newest page first, then older pages on demand
 const copy = storage.entryCopy('Message', 'room-1', 'node-1');
-// Pages of the node erase; pages from another device take `erasures: false`
+// Pages of the node may erase; pages from another device must not
 const ask = async (options) => {
   const known = (await copy.head()).seq;
   const page = await api.chat.page({ room: 'room-1', known, ...options });
-  return copy.store(page);
+  return copy.store(page, { erasures: true });
 };
 await ask({ limit: 50 });
 const shown = await copy.read({ limit: 50 });
@@ -678,23 +703,23 @@ back. A head past the stored one must link back to it through the given
 page or a skip path (a join), which the server above adds for `known`.
 So a copy always holds one history.
 
-- `EREWRITTEN`: the owner rewrote history. Another head or entry at a
-  stored position, or a link to the stored head or a stored entry that
-  names another hash.
+- `EREWRITTEN`: the owner rewrote history. Another head, or another entry
+  that the head or a linked entry names, at a stored position, or a link to
+  the stored head or a stored entry that names another hash.
 - `ECONFLICT`: the head is older than the stored one, as with a late
   response.
 - `EUNTRUSTED`: an entry fails its hash, digest, list start, period or
   links, is past the head or is linked to nothing, or a new head is not
   linked to the stored head.
 
-Each changes nothing. The same page again changes nothing. A page of the
-owner, the node, erases: an erased entry erases the stored one with the
-same hash, or is stored erased in a hole, and an erased entry never gets
-its content back, so an erasure reaches every copy, also one that comes
-back after a year. `erased` is not covered by the hash, so any other
-sender could mark an entry erased: store its pages with `{ erasures: false
-}`, and an erased entry then never touches a stored one, and one for a hole
-only serves as a link: the hole stays.
+Each changes nothing. The same page again changes nothing. `erased` is not
+covered by the hash, so any sender could mark an entry erased. By default an
+erased entry therefore never touches a stored one, and one for a hole only
+serves as a link: the hole stays. Store the pages of the owner, the node,
+with `{ erasures: true }`: an erased entry then erases the stored one with
+the same hash, or is stored erased in a hole, and never gets its content
+back, so an erasure reaches every copy, also one that comes back after a
+year.
 
 The copy keeps proof links. A matching whole entry fills a link, even in
 the same page, and a link never replaces an entry. An allowed erasure
@@ -708,7 +733,8 @@ with `ECONFLICT` or `EREWRITTEN` and leaves the copy intact, even if an
 administrator signed a restart.
 
 `read` takes the windows of an own list and returns the stored entries of
-the window, ascending, its `missing` ranges `{ first, last }` and the head.
+the window, ascending, its `missing` ranges `{ first, last }`, the head and
+`next`, which goes on past the holes too.
 Positions with only a link are in `missing` along with holes. `scan` skips
 them, `find` returns null and `replay` stops with `ENOTFOUND` at the first
 missing entry.
@@ -717,8 +743,8 @@ positions between its old head and that page then read as missing until it
 asks for them. Holes fill from either side in pages: `before` the stored
 entry above a hole, or `after` the one below it with the path to the head.
 `scan({ before, limit })` returns up to `limit` stored entries before a
-position, newest first, skipping holes, for a search; the next page is
-`before` the last one returned. `drop({ first, last })` removes the entries
+position, newest first, skipping holes, for a search, and ends early like
+`read`; pass `next` as `before` for the next page until it is null. `drop({ first, last })` removes the entries
 and links of a range to free space and counts only the entries. They become
 a hole and the head stays. `size()` returns the `files` and `bytes` of the
 copy's folder. `remove()` deletes the whole copy and returns whether there
@@ -902,8 +928,9 @@ in a later step keeps the first mark and its hour and adds none. The node
 lists the marks once after it opens and then looks up the marks of one
 entry, so these calls cost the same however many marks wait.
 
-Periods never go back. The node trusts its clock while it moves forward by
-no more than the elapsed time, `elapsed`, plus a minute. A larger jump, or
+Periods never go back. The node trusts its clock while it runs ahead of the
+elapsed time, `elapsed`, by no more than a minute. Small steps add up, and a
+gain of a minute a day is forgiven as drift. A clock further ahead, or
 a start more than a day after the time it saved last, holds the periods:
 entries go on into the last open period and no period closes until an
 administrator calls `storage.periods.confirm({ time })` with the time read
@@ -1120,7 +1147,9 @@ An encrypted namespace seals bytes and chunks, not names: a sealed binary
 and its manifest are named by the SHA-256 of the plaintext, and the
 manifest keeps its chunk digests readable. Whoever has the files can tell
 whether they hold a binary he knows. Leave out of encrypted namespaces the
-binaries whose bare existence must stay hidden.
+binaries whose bare existence must stay hidden. It is written in sectors of
+64 KiB: a draft bound to a manifest with several chunks below that size is
+refused with `ELIMIT`, and local callers should write whole sectors.
 
 Call `await storage.binary.estimate()` to query the browser origin's storage
 estimate or the Node filesystem's capacity. It returns
@@ -1149,14 +1178,18 @@ In the browser, attached I/O workers write fragments in place through
 `FileSystemSyncAccessHandle`; the owner itself writes through
 `createWritable`.
 
-Use a collection's encryption, signing and authority options to establish
-its publication policy. The KeyStore manages named key versions. What a node
-holds is proven by its period hashes and change lists above.
-`validate({ signal })` reads every stored revision node of every versioned
-record, heads and history alike: a node that does not match its hash, or a
-missing head, makes the result `valid: false` with a `reason` naming the
-record. Encrypted nodes are read with their key, so on a locked store this
-waits for unlock, cancelled by `signal`.
+Use a collection's encryption, signing and authority options to establish its
+publication policy. The KeyStore manages named key versions. What a node holds
+is proven by its period hashes and change lists above. `validate({ signal })`
+reads every stored revision node of every versioned record, heads and history
+alike, and checks the signatures of every record that has or needs one: a node
+that does not match its hash, a missing head, a record without an accepted
+signature, or a versioned or signed record of a collection that the schema lacks
+makes the result `valid: false`. It stops at the first one, and `reason` names
+the record. The body of a mutable or immutable record is not checked here but by
+each read of it: an encrypted one is not opened, and one without a signature is
+not read at all. Encrypted nodes are read with their key, so on a locked store
+this waits for unlock, cancelled by `signal`.
 
 `storage.audit(data, { scope, operation })` keeps an application event as
 an entry of the system list `audit` in `scope` (default `default`) and
@@ -1193,11 +1226,26 @@ never names a write that did not commit. This holds for the public API:
 code that loads the library's internal files is trusted like a contract.
 A conflict or a failure of the procedure is an entry with
 `status: 'conflict'` or `'failed'` and no result. `execute` returns `{ result,
-revision, entry, evidence }`, where `entry` is `{ seq, hash }`. Once a record
-covers the entry, the `contractEvidence` route answers `{ entry, proof }` and
-before that `{ pending: true }`. `SmartContract.verifyEvidence(packet,
-reference, trust, output)` checks the proof against the node's period records,
-then that the entry is the call of `reference` with the digest of `output`.
+revision, entry, evidence, blinding }`, where `entry` is `{ seq, hash }`. Once
+a record covers the entry, the `contractEvidence` route answers `{ entry,
+proof, blinding }`, to a caller who may read every record the call read
+(`EACCESS` otherwise), and before that `{ pending: true }`.
+`SmartContract.verifyEvidence(packet, reference, trust, output)` checks the
+proof against the node's period records, then that the entry is the call of
+`reference` with the digest of `output`.
+
+The digest in an entry mixes the output with `blinding`, 16 random bytes in hex,
+so a reader of the list cannot test guesses of a short output such as yes or no
+when the target is encrypted: its `revision` in the entry is keyed as well. For
+a target without encryption the output is not protected. The `revision` ties the
+call to the state it wrote and anyone can compute it from the record, so it
+confirms a guess of the output. Encrypt the entity whose results are secret.
+`execute` and `invokeContract` give the value to the caller. The entry keeps it
+only for a target of an encrypted entity, sealed with the data key, and the
+evidence route opens it for whoever may read the target. For any other target
+the entry has `blinding: null`: the caller keeps the value and passes it on to a
+verifier in `reference.blinding`. Without a value `verifyEvidence` confirms the
+call and answers false for any `output`.
 
 Without `unlockKey`, the KeyStore keeps key material unsealed beside the data
 it encrypts. That does not protect against extraction of the whole root. This
@@ -1258,7 +1306,11 @@ runs. It reads the records in batches of 32, each under a short shared lock,
 so a write waits for one batch, not for the whole scan; under the lock of
 its sweep it reads again only the records the journal lists as changed
 meanwhile. A store whose journal was reset during the scan reads every
-record under that lock.
+record under that lock. The contents of entry lists, own and copied, keep
+the binaries they name as records do, until the entry is erased or dropped.
+The scan reads every list the same way, in batches of 32 blocks, and marks
+entries added meanwhile as they are written. `storage.audit` events are
+never erased, so name a binary there by its digest, not its reference.
 
 A transfer that stops before its seal leaves its draft, the receipt, the
 manifest and the bytes received, so that it can resume. Collection keeps
@@ -1288,9 +1340,10 @@ A lock drops private indexes, which are built again on their next use. A
 record view of an encrypted entity drops its data and unsaved changes, emits
 `locked` once with `{ id }` and is disposed: its fields, `data()`, `save()`
 and `refresh()` then throw `ELOCKED`, and the application reads a new view
-after unlock. A change of an encrypted
-entity that completes after the lock reaches listeners as meta only, with
-`delta` set to `null`. Closing the storage, or the end of its owner, drops
+after unlock. A view of an encrypted entity disposed by the application
+drops its data at once, and the same calls throw `ECLOSED`. A change of an
+encrypted entity that completes after the lock reaches listeners as meta
+only, with `delta` set to `null`. Closing the storage, or the end of its owner, drops
 its keys. Plaintext and keys that the application copied out stay readable:
 a lock cannot revoke them.
 
@@ -1357,8 +1410,8 @@ from `Permissions` after authenticating the connection. Clients use
 grant and record formats. Local-only records remain on their installation.
 Each acknowledged import saves the remote journal position with the local
 outbound cursor. An authenticated restore that moves backward reconciles the
-eligible inventory in both directions. A changed identity or conflicting
-signed history suspends synchronization for manual recovery.
+eligible inventory in both directions. A changed identity suspends
+synchronization for manual recovery.
 
 For a Metacom host, use a build with the route removal and cancellation
 support in [Metacom #573](https://github.com/metarhia/metacom/pull/573).
@@ -1394,36 +1447,134 @@ or cross-process coordination.
 Versioned inventory entries of a `history` collection advertise their heads.
 The receiver requests missing ancestors in bounded batches, using an opaque
 continuation for each subsequent batch. It stops at revisions already in its
-published history.
-Received bodies are staged in `staging/` for the import alone: no other
-reader, export or retention plan sees them. A history of any length imports;
-only the storage quota bounds a whole history, while each batch (64 nodes,
-1 MiB) and the set of requested parents stay bounded. Every rebuilt state is
-validated outside the storage's exclusive lock. One commit then moves the
+published history. A keyframe whose sender compacted its parent away keeps
+that cut only on a receiver without the parent in its own history: what a
+replica stores leaves by its own retention alone. When the parent arrives
+later, it is stored below the keyframe with what came with it and the cut ends,
+also when no head changes: the record is then committed again with the same
+heads and revision. A `compact` or `bounded` replica does not take what its
+retention would cut again at once. A record whose heads would all stay on an
+earlier schema version refuses the import with `ESCHEMA`; after `upgrade`, a
+later session asks for it again. The depth of a keyframe without its parent is
+a claim of its sender. When a replica holds both and the depths do not follow
+one another, the keyframe is not linked to that parent on any replica: it
+stands for a history of its own, and the two stay competing heads.
+
+A keyframe can also name a revision that this replica would make only later:
+another device made the same change and went on, or a writer foresaw it. That
+write or merge is refused with `ECONFLICT` ('A received revision follows this
+change'), whatever depth the keyframe claims, since its author has not seen what
+already follows it. Nothing is written or signed. The record then has competing
+heads: read them, and write the change with all of them as `parents` (16 in one
+write, more in steps), or save it in an edit session opened now. The refused
+call gives the same answer each time; a refused `merge()` is replaced by such a
+write.
+
+A replica that takes a compacted record can hold an older head it cannot place
+below the new one: a tablet that was off for longer than `absence`, say, while
+the others changed the record more often than `bounded` or `compact` keeps. In
+a session with its uplink the replica drops such heads for the ones the uplink
+offers, when two things show that the uplink has them below: it has
+acknowledged this very state of the record, and what it offers was cut above
+them. A conflict that it has seen resolved goes in the same way. The dropped
+versions leave the disk with the next retention of the record; `full` keeps
+them, though nothing leads to them. An edit session opened on one keeps it, and
+its save conflicts with the new version.
+
+Both stay heads in the other cases:
+
+- the record has a change that the uplink has not acknowledged, was refused, or
+  was never offered, as in a session that only pulls, or one whose access may
+  not read the record. This is a real edit made apart, and all heads of the
+  record stay with it. A session remembers only the newest change that it passed
+  over unread, and takes no version away that is older. A connection that broke
+  before the answer to a push looks the same, although the uplink has the edit:
+  then an old version can return as a conflict, on some replicas only, and one
+  resolution may not end it on the others;
+- the uplink offers a history that is whole, or cut only below the older head.
+  It lost the edit, as a node restored from a backup does, or one that evicted
+  the record, and gets it back;
+- another node has taken the place of the one that acknowledged;
+- the older head is signed: only a signature that follows it can replace it,
+  and what the uplink says is none;
+- the other side is no uplink: a peer of `sync.exchange()`, or pages that two
+  storages exchange directly.
+
+One loss stays unseen. A node that went back to a backup, or evicted the record,
+and then took so many changes that its history is cut above the lost edit
+answers as one that has the edit below. The device drops it then. Open a
+restored copy with `{ restored: true }`: its new replica id tells the devices
+that it is not the node that acknowledged, and they keep and send what it lacks.
+Evict a record on a node only when its uplink holds it.
+
+The conflict then reaches the uplink and every replica without the whole
+history. The import does not ask a peer for the history between the two, as one
+small change could then cost the whole history each time. For such heads
+`merge()` answers `missing`, however often it is asked: a person decides with
+`resolve`, or a write with all heads as `parents` joins them on every replica.
+
+Received bodies are staged in `staging/` for the import alone: no other reader,
+export or retention plan sees them. Only the storage quota bounds a history that
+is pulled, and `stagedBytes` below one that is pushed, while each batch (64
+nodes, 1 MiB) and the set of requested parents stay bounded. Every rebuilt state
+is validated outside the storage's exclusive lock. One commit then moves the
 validated bodies into `revisions/`, 256 per file system call, and the
-collection's retention runs afterwards in a write of its own; a crash before
-it leaves the full history to the next write of the record or the next
-`retain()`. A write of the same record during the transfer does not restart
-it: within one `importPage` call, or one pushed import, the import goes on
-where it was, or asks again from the top after a compaction or a new cut, and
-validates from scratch. After 8 such changes the record fails with
-`ECONFLICT`, and its page with it. The staging goes when the call ends,
-whatever the outcome, and the next open removes staging that a crash left. A
-failed transfer, a quota error while staging included, thus leaves nothing
-behind and starts over in a later call.
-An offer whose record changed after its export is stale: `revisionNodes`
-answers `ECONFLICT` 'Revision offer is stale', not `EACCESS`, and an uplink
-pushing it leaves the record to its next cycle, which runs in the same
-`sync()`. A cycle that fails while further changes wait is reported as an
-`'error'` event and the next cycle runs, up to 8 failures in a row: `sync()`
-resolves once a cycle succeeds and rejects after the eighth failure.
-Limits that remain: a storage service holds at most 8 pending pushed imports,
-one per grant, each until it publishes, fails, is replaced by a new offer of
-its grant or the grant ends; staging has no budget of its own beyond the
-storage quota; and on Node.js a crash inside a staging write can leave a
-`.partial-` temporary file in `staging/`, which no sweep removes.
-A network session performs this exchange automatically. When copying a page
-directly between stores, use the exporting grant for the revision resolver.
+collection's retention runs afterwards in a write of its own; a crash before it
+leaves the full history to the next write of the record or the next `retain()`.
+A write of the same record during the transfer does not restart it: within one
+`importPage` call, or one pushed import, the import goes on where it was, or
+asks again from the top after a compaction or a new cut, and validates from
+scratch. After 8 such changes the record fails with `ECONFLICT`, and its page
+with it. The staging goes when the call ends, whatever the outcome, and the next
+open removes staging that a crash left. A failed transfer, a quota error while
+staging included, thus leaves nothing behind and starts over in a later call. An
+offer whose record changed after its export is stale: `revisionNodes` answers
+`ECONFLICT` 'Revision offer is stale', not `EACCESS`, and an uplink pushing it
+leaves the record to its next cycle, which runs in the same `sync()`. A cycle
+that fails while further changes wait is reported as an `'error'` event and the
+next cycle runs, up to 8 failures in a row: `sync()` resolves once a cycle
+succeeds and rejects after the eighth failure. When the uplink answers a call
+with a conflict, the cycle runs again without a change too, after 0.1 seconds
+and then after twice as long each time. After the eighth failure a `live`
+session emits `'error'` and tries again in a minute, also when that was its
+first run: `attach` does not reject then.
+
+A conflict over one pushed history, such as one that finds no room beside other
+imports, holds up nothing else: the other records go on, and the history goes
+once more after them. When that fails too, it is in `sync.refused()` with the
+code `ECONFLICT`, and the uplink does not count as having it. The session sends
+it again after a minute, then after twice as long each time, up to an hour; a
+session that is not `live` does so in the first `sync()` after that time. A
+change of the record, `sync.retry()` or a new session sends it at once, and the
+times start anew. A push that fails for another reason and starts again passes
+over a history that waits. A dismissed one waits for a change of the record.
+
+Limits that remain: a storage service holds at most `maxImports` (64 by default)
+pending pushed imports, one per grant and `clientImports` (2 by default) per
+client, each until it publishes, fails, is replaced by a new offer of its grant,
+waits longer than `importIdle` milliseconds (300,000 by default) until its next
+page has arrived whole, or the grant ends. The timeout of the pusher's calls
+bounds a page as well, so clients on slow links need a longer one there too. An
+offer over a limit takes the place of the import that waited longest, whose
+pusher starts that record again in its next cycle. The bodies that all open
+imports of one client have staged take at most `stagedBytes` (256 MiB by
+default) of the disk. Each body is a file of its own and counts as whole blocks
+of 4 KiB, however short it is. So the default admits a history of up to 65,536
+revisions when each takes up to 4 KiB, and 256 MiB of longer ones; the same
+number bounds the hashes an import holds in memory. A history above it is
+refused with `ELIMIT`, its staging is removed at once, and the pusher lists the
+record as refused. One that would fit alone and only finds the room taken by
+other imports is answered with a conflict and sent again as above; the sessions
+of one connection push their histories one after another, so they do not meet
+there. The pusher of a refused history does not upload the same history again in
+later sessions: the record goes again once it has changed there, after
+`sync.retry()`, or when the uplink was reset. After raising the limit of a node,
+call `sync.retry()` on its clients. A client is one connection, so a user with
+many connections has that much on each, and a service can hold up to
+`maxImports` times `stagedBytes` of unfinished histories. A pull has no such
+limit: the client trusts its uplink. A network session performs this exchange
+automatically. When copying a page directly between stores, use the exporting
+grant for the revision resolver.
 
 ```js
 const page = await source.sync.exportPage(cursor, { access: sourceAccess });
@@ -1444,17 +1595,31 @@ A peer that serves only byte ranges can register the unit with
 `registerStorage(host, storage, { permissions, unit, binaryOnly: true, methods })`,
 where `methods` lists only binary routes, for example `manifest`, `readRanges`
 and `release`.
+One grant holds at most `maxTransfers` binary handles at once (16 by default)
+across `prepare`, `readRanges`, `writeRanges` and `finish`, and a range
+transfer ends when it waits for its peer for `transferIdle` milliseconds
+(30,000 by default) and receives less than 64 KiB in them. Both are options of
+`registerStorage`, and both answer status 413. Transfers of all services leave
+`binary.reservedHandles` of the 256 handles of a storage (32 by default) to its
+local callers.
 The application grants access to each permitted binary reference and manages
 its connection lifetime. Await `close({ grace })` to drain inbound work.
 The worker uses the same manifest and range methods as the selected uplink.
 Each transfer carries its authorized byte ranges on one Metacom stream.
 An upload can send disjoint ranges that cross hash-chunk boundaries. The
-receiver tracks incomplete fragments separately until it verifies a whole chunk. Ordinary downloads retain confirmed ranges for
+receiver tracks incomplete fragments separately until it verifies a whole chunk.
+One transfer has at most 64 parts more than the manifest has chunks
+(`EPROTOCOL`), and a draft keeps at most 256 disjoint fragments and, with
+chunks below 64 KiB, 1,024 disjoint ranges (`ELIMIT`). Ordinary downloads retain confirmed ranges for
 resumption. Use `retainPartial: false` when a transient peer transfer must
 discard its incomplete local draft on failure.
 
-Uploads of one binary share a draft whatever grant sends them, so a
-transfer resumes under a new grant, and `prepare` answers no missing
+Uploads of one binary with one manifest share a draft whatever grant sends
+them, so a transfer resumes under a new grant. `writeRanges` and `finish` name
+the manifest by the digest in `prepared`. Another manifest of the same binary
+has a draft of its own, so a wrong one does not stop the right one, and a
+draft whose chunks match a manifest with the wrong digest is removed by its
+seal. Also `prepare` answers no missing
 ranges and `finish` publishes at once when the binary is already present.
 So whoever knows a digest can publish it under a write grant without its
 bytes. `permissions.grant(rules, { requireUpload: true })` closes that:
@@ -1469,18 +1634,50 @@ fails with `ENOTFOUND`, and with a draft missing bytes with `ECONFLICT`, in
 both cases. The drafts live with the grant: a new grant uploads again, and
 `collectBinary(namespace, { draftsBefore })` removes those left behind.
 
+`permissions.grant(rules, { cipher })` with the same key as `key` in
+`sync.attach` seals an exchange end to end over a peer that forwards it:
+records, revisions, edit registrations, contract calls and the bytes of
+binaries. The forwarding peer still sees the token, the arguments of pulls
+and binary calls, and manifests. A sealed reply belongs to one request, and a
+sealed request is served once: a repeated one is refused with `EPROTOCOL`, as
+is one without a `nonce`. A request may arrive after up to 1,024 later ones;
+one that is overtaken by more may be refused the same way.
+
 ### Synchronization policies
 
 A collection's `sync` option names what leaves the installation. Grants
 decide who may exchange it: each rule names its `read`, `write` and `delete`
 rights, and a network operation needs only its own right. A rule with any
-other key, such as a `sync` right, is refused with `TypeError`.
+other key, such as a `sync` right, or with a key whose value is `undefined`
+is refused with `TypeError`.
+
+Record ids are one namespace for the whole storage: `scope` and `entity` in a
+rule do not divide it. A grant with `write` on one scope can create a record
+under any id that is still free, also one that another scope would derive
+later, and the id then belongs to the first scope for good. Where ids can be
+derived or guessed, name them in the rule by `prefix` or `ids`, or bind the
+id to the scope in the grant's `validate`.
+
+`permissions.grant(rules, { client })` revokes the grant when the client
+closes. A client that has closed before the call, as its `closed` property
+says, is refused with `EACCESS`, also when it uses a grant without a client
+for the first time. Metacom's clients have the property. For another client
+object without it a grant after an `await` can outlive the connection: pass a
+`signal` that aborts with the connection as well.
 
 | Policy     | Default for        | Mutable and immutable records                | Versioned records                |
 | ---------- | ------------------ | -------------------------------------------- | -------------------------------- |
 | `local`    | none               | never synchronized                           | never synchronized               |
 | `snapshot` | mutable, immutable | delta-state exchange, full states to recover | head versions with causal clocks |
 | `history`  | versioned          | not allowed (`ESCHEMA`)                      | the retained revision graph      |
+
+An application may pass an access object of its own instead of one made by
+`Permissions`. It says with booleans whether its `canRead` filters by more
+than rules (`hasReadFilter`) and whether its `validate` can refuse
+(`hasValidator`). Without either field the first operation that gets the
+object throws a `TypeError` that names it, before anything is read. An entry
+list has no record to filter or validate, so it refuses an object where
+either is true, as it refuses a grant with `filter` or `validate`.
 
 Any other name, including the former `'sync'`, is `ESCHEMA`. A record is
 `local` or follows its collection: `sync: 'local'` on a write or
@@ -1502,8 +1699,23 @@ record revision on every replica. Each replica keeps its own local history
 of the versions it stored. An export sends the current heads with their
 states and clocks; `revisionNodes` answers `EACCESS` for these records. The
 receiver drops versions that its heads have seen, adopts successors and keeps
-concurrent versions as competing heads; `get` then answers `ECONFLICT`. Two
-competing heads reconcile automatically only when their states are equal,
+concurrent versions as competing heads; `get` then answers `ECONFLICT`.
+
+The heads of a record have to fit in one page together: 1 MiB as UTF-16, about
+524,000 characters. A version of more never leaves its replica, and of a record
+above about 262,000 characters a node cannot hold two versions, however small
+the edits. It keeps the one that came first and refuses the other with
+`ELIMIT`. The replica whose edit was refused takes the version of its uplink
+beside its own all the same: its person sees the conflict, and the resolution,
+one version again, goes to the node and to everyone. Until then the others see
+the first version alone, and the refused one is in `sync.refused()` there. A
+pull from the uplink can leave on a record the versions this replica made and
+one page of versions of others; one beyond that is refused. Versions of this
+replica that come back from the uplink after an eviction count with the others,
+and so does everything a peer of `sync.exchange()` sends. Keep long documents
+and images in binaries.
+
+Two competing heads reconcile automatically only when their states are equal,
 or when this replica holds every common version both clocks witnessed and
 those agree, and the three-way merge has no field conflict (the collection's
 `conflicts` policy, below, can keep them instead). Nothing is decided by
@@ -1521,6 +1733,18 @@ change would be lost without a word, and a sealed state it stored before
 could be served again as the newest. Do not give a node an encrypted
 collection whose records several devices change without its key; an entry
 list, which never merges, can be stored by such a node.
+
+The revisions of an encrypted entity are HMACs under a key derived from the
+first version of its data key. So a reader of the files cannot check a guess
+of a record against its revision, and every replica with the key names the
+same content alike, also after a rotation. A record whose revision was made
+with another key, or by a replica that keeps the entity unencrypted, is
+refused with `EPROTOCOL`. Give a replica the key before its first record,
+every version from the first in order: `keys.export(id, 'raw', { private:
+true, version })` on one side, `importKey(bytes, 'data', 'secret', {
+extractable: true })` and `keys.import(id, 'data', { secretKey })` on the
+other.
+
 A clock lists, by replica, the edit counters it has seen as closed intervals
 `[[start, end], ...]`: ascending, neither overlapping nor adjacent, so a gap
 costs one interval. It holds at most 256 replicas and 64 intervals per
@@ -1536,6 +1760,42 @@ original issued after the backup: open it once with `{ restored: true }`,
 which gives it a new replica id. Its edits then never reuse a stamp, a
 version dot or a counter, its persisted indexes are rebuilt, and its peers
 reconcile with a new replica.
+The clock of a received version is a claim: nothing signs it, and versions it
+has seen are dropped, so its writers have to be trusted with it. A grant whose
+`replica` is the id of the client's storage (`storage.replica`, a UUID) is held
+to its own edits: its versions may name edits of other replicas only when the
+receiver's heads have seen them, and are `EPROTOCOL` otherwise, whatever else
+the message carries. The price is that such a client cannot bring what another
+replica wrote, or its own edits on top of it, before that replica did; the
+session lists them as refused and offers them again. After the receiver lost
+records (an older backup, an eviction) they have to come back under a grant
+with `trustClocks: true`. Under any other label, or none, a grant brings no
+versions of these collections: each is refused with `EACCESS` ('Versions need
+a grant with a storage id'), and the session lists it as refused. Records of
+other kinds, and the revision graphs of `history` collections, need no id.
+
+`permissions.grant(rules, { trustClocks: true })` takes versions without this
+check, for a peer that brings the edits of others or restores lost ones. It
+gives up what the check is for: such a peer can claim to have seen any edit of
+a colleague, and its version then replaces that edit without a conflict and
+without a trace. Give it to a node you trust as your own, never to a user. An
+access object of the application's own needs `trustClocks: true` or a storage
+id as `replica` too. The clocks a client pulls are not checked: it trusts its
+uplink, and `Permissions.local(rules)` without a `replica` trusts them unless
+told `trustClocks: false`. No version is signed by the replica that made it.
+
+So a device trusts its own node, for `snapshot` and for `history` alike. A
+compromised node can say that a version has seen an edit of the device, also one
+of a `snapshot` collection that the device has not sent yet, since those are
+numbered in a row. The device then replaces that edit without a conflict, and
+the application gets an ordinary `change` from outside. The replaced version
+stays in the local history under `retention: 'full'`. An honest node cannot do
+this by mistake, and neither can another client through an honest node. A node
+can also withhold edits or offer old ones, which no check on a device finds. For
+an application whose node is not trusted, sign the records (`sign: 'required'`
+or an `authority`): a node cannot make a signed version, nor put an unsigned one
+in its place.
+
 A received version that reuses the edit of a different version is
 `EPROTOCOL` too. Each version is always checked against the current heads
 and the other versions of its message; older stored versions are checked
@@ -1543,11 +1803,32 @@ only as far as the bounded search of one message reaches.
 
 With an `authority`, only that key writes, and its signed heads replace the
 receiver's when their clocks have seen every local head; a concurrent or
-stale authority state is `EACCESS` and changes nothing. Other signed records
-adopt only a successor of the local state: concurrent signed versions are
-`EACCESS` and change nothing. A `resolveSigner` callback receives the
-record metadata and must not derive a public key from it: that would let a
-message claim the authority.
+stale authority state is `EACCESS` and changes nothing. In other signed records
+concurrent versions compete (see
+[Conflicts and signatures](#conflicts-and-signatures)).
+
+Each signature of an authority has a higher `serial` than the one before. Who
+holds its key can name the highest there is, 9007199254740991: every replica
+takes that state as the last, and each later write is refused with `ELIMIT`
+where it is made. The key can also delete or change any record of the
+collection, so guard it as the collection itself.
+
+A `resolveSigner` callback answers with the public key of a signer it accepts,
+or with null for one it does not know. It receives the record metadata and must
+not derive a public key from it: that would let a message claim the authority. A
+signed write asks it for its own signature too and is `EACCESS` when that one is
+not accepted. An open does not ask it, so a storage opens whatever happened to a
+key: each read of a record checks its signatures, and `validate()` those of the
+whole storage. A version that only a refused key has signed cannot be read
+(`EACCESS`), and a query or an export that meets it fails. Nor does it take a
+successor: a pull refuses the next version with `EACCESS` and lists it, also one
+signed by an accepted key. The way out is `storage.evict` with a
+`remoteAvailable`, which does not check the signature: the next session, or
+`sync.retry()`, then takes a version that was refused as a new device does.
+`sync.confirmed` answers false while the uplink has a newer version than this
+one, so here the application decides by itself. When a member leaves, better go
+on accepting his key for what he signed before, and take away his right to write
+instead.
 
 Content grants, with field rules or a read filter, never receive versioned
 records; an export page skips them and sends the rest.
@@ -1565,8 +1846,9 @@ cursor per peer, `selection` and `policyId`. Change `policyId` whenever the
 grant's read rules change: a delta already sent under the old rules is not
 sent again.
 
-An export page reads at most 256 record headers past its cursor. A header
-that no read rule of the grant could match is skipped before its record is
+An export page reads at most 256 record headers past its cursor. An id of
+`selection.ids` counts whether or not it has a record, so a page does not
+tell. A header that no read rule of the grant could match is skipped before its record is
 read, so a page never decrypts a record outside the grant. A page can thus
 come back empty with `more: true`: ask again with its cursor. Under a read
 filter, a write during the page makes the exporter read the page again, up
@@ -1600,47 +1882,79 @@ service applies the rest of a pushed page, revision offers included, and
 names each refused record in its answer by id, code and the fixed public
 message of the code.
 
-The uplink session lists a refused record without its content, one entry
-per record id and direction, `{ id, entity, scope, revision, code,
-message, peer, source, direction, time }`, and emits `refused` with it on
-the storage. `direction` is `pull` for a record this replica refused and
-`push` for one the uplink refused; `peer` names the uplink and `source` is
-the session key, as `sync.replicas()` lists it.
-`sync.refused({ entity, scope, source, direction, cursor, limit })` pages
-through the entries. An entry goes when its record passes later: a pull
-applies it, or a push of its next change is accepted. A change of a listed
-record is pulled or pushed with its whole state, since the other side
-does not hold the state a delta would follow. Every new session,
-and `sync.retry()` on the active one, first asks the uplink again for the
-records it refused and offers it again the records it refused, by id, from
-their current state: an entry stays while its record is refused again, and
-goes when the record passes or is no longer offered. One session reads up
-to 1,024 entries of each direction from one listing of the folder and
-saves where it stopped; the next goes on there and starts again after the
-last, so every entry is asked for again in turn. Fixing the cause,
-such as a grant, the schema or a device clock, therefore needs no other
-step. `sync.dismiss(id, direction)` drops an entry, keeping the record as
-this replica has it. A store keeps every entry until it goes: there is no
-limit on their number; entries of an earlier session with another
-selection or `policyId` stay until dismissed.
+A received state of a mutable or immutable record is refused with `ELIMIT`
+when it takes more than `maxStateBytes` in memory, two bytes for a character
+(8 MiB by default, an option of `open`), and so is a change that would make
+the stored state larger than that. The default admits everything one text
+message of Metacom holds with its default limit of 4 MiB. Local writes are not
+limited, so an application keeps the records it synchronizes below the limits
+of its connection; large content belongs in a binary. A record that several
+write fills up for all of them: one writer can bring its state close to the
+limit, and then every received change that makes it larger is refused. Clearing
+a large value passes, but removing many small fields is refused as well, since
+a mutable state remembers each removed field. A deletion of the record always
+passes and gives the room back. Two replicas that each add a large value to
+one record can both stay below the limit while the joined state is above it.
+Each then refuses the change of the other with `ELIMIT`, and they differ until
+one of them clears its value or deletes the record.
 
-The uplink's acknowledged position passes a record it refused, so
-retention also asks the list: a record with a `push` entry is not settled,
-and keeps its history until the record passes or the entry is dismissed.
-Eviction asks the application's `remoteAvailable`; `sync.confirmed(meta)`
-answers false for a revision the uplink refused, since it does not hold it.
+A session lists a refused record without its content, one entry per record id,
+direction and session, `{ id, entity, scope, revision, code, message, peer,
+source, direction, time }`, and emits `refused` with it on the storage.
+`direction` is `pull` for a record this replica refused and `push` for one the
+other side refused; `peer` names the other side and `source` is the session key,
+as `sync.replicas()` lists it. What one session gets through says nothing of
+another: a record that a peer of `sync.exchange()` takes is still refused by the
+uplink. `sync.refused({ entity, scope, source, direction, cursor, limit })`
+pages through the entries. An entry goes when its record passes later: a pull
+applies it, or a push of its next change is accepted. A change of a listed
+record is pulled or pushed with its whole state, since the other side does not
+hold the state a delta would follow. Every new session, and `sync.retry()` on
+the active one, first asks the uplink again for the records it refused and
+offers it again the records it refused, by id, from their current state: an
+entry stays while its record is refused again, and goes when the record passes.
+It also goes when the uplink no longer offers the record, or this replica no
+longer has it to push; one that the grant of the session may not read stays
+listed. One session reads up to 1,024 entries of each direction from one listing
+of the folder and saves where it stopped; the next goes on there and starts
+again after the last, so every entry is asked for again in turn. Fixing the
+cause, such as a grant, the schema or a device clock, therefore needs no other
+step, except for a history that the uplink refused for its size (`ELIMIT`): only
+`sync.retry()` or a change of the record sends it again. `sync.dismiss(id,
+direction)` drops the entries of all sessions, keeping the record as this
+replica has it; that the uplink lacks this state stays known, so its next
+version conflicts with it. When the uplink refuses the same version again with
+the same code, it stays dismissed. A store keeps every entry until it goes.
+There is no limit on their number for records this replica holds; of others a
+session adds 10,000 at most and then its pull stops with `ELIMIT`, since the
+uplink alone decides how many it sends. An entry keeps 1,024 characters of
+`entity`, `scope` and `message` each. A record outside the selection of the
+session is not listed: it stops the pull with `EPROTOCOL`. Entries of an earlier
+session with another selection or `policyId`, or of a peer that does not come
+back, stay until dismissed, also when the record has passed since in another
+session. A damaged file of entries is not listed; it goes when the record passes
+in any session, and `dismiss` replaces a damaged one of a push.
+
+The uplink's acknowledged position passes a record it refused, so retention also
+asks the list: a record with a `push` entry is not settled, and keeps its
+history until the record passes, the entry is dismissed or no session has met
+the refusal again for `absence` (30 days by default), as for a replica that
+stays away. The entry itself stays in the list. An entry whose file is damaged
+holds no history. Eviction asks the application's `remoteAvailable`;
+`sync.confirmed(meta)` answers false for a revision the uplink refused, since it
+does not hold it.
 
 ### Retention
 
 A collection's `retention` option says how much editing history its
 versioned records keep:
 
-| Policy    | Default for        | Keeps                                                                      |
-| --------- | ------------------ | -------------------------------------------------------------------------- |
-| `full`    | versioned          | every revision                                                             |
-| `compact` | none               | each head and its delta chain down to the nearest snapshot                 |
-| `bounded` | none               | revisions within `bounds`: `count` levels below the deepest head, `age` ms |
-| `state`   | mutable, immutable | the heads; every revision is written as a snapshot                         |
+| Policy    | Default for        | Keeps                                                                              |
+| --------- | ------------------ | ---------------------------------------------------------------------------------- |
+| `full`    | versioned          | every revision                                                                     |
+| `compact` | none               | each head and its delta chain down to the nearest snapshot                         |
+| `bounded` | none               | revisions within `bounds`: `count` back from the heads that lead to them, `age` ms |
+| `state`   | mutable, immutable | the heads; every revision is written as a snapshot                                 |
 
 Mutable and immutable collections accept only `state`, since they have no
 editing history. `bounded` requires `bounds: { count, age }` with at least
@@ -1648,6 +1962,19 @@ one positive integer; `bounds` with another policy is `ESCHEMA`. Every policy
 keeps heads, deletion heads, the merge bases of competing heads and the base
 of every unexpired edit session, local or registered here by another
 replica, and `age` keeps a revision whose store time is unknown.
+
+`count` is a depth, the steps back from a head, not a number of revisions. A
+revision of several parents keeps them, so retention never cuts right below a
+merge and a history with merges holds more than `count`:
+
+- a merge and an ordinary edit in turn: about 31 revisions at `count: 20`;
+- merges one on another, without an edit between them: two more for each,
+  without end. A device that only pushes (`direction: 'push'`) does this, when
+  someone else has changed the record: each of its edits is merged.
+
+The edit after a merge is stored as a snapshot, where retention can cut.
+`compact` is back to its size with the first ordinary edit, `bounded` with as
+many as `count`. What bounds the rest is the quota of the disk.
 
 | Data                                          | Kept by                                              |
 | --------------------------------------------- | ---------------------------------------------------- |
@@ -1717,23 +2044,29 @@ await session.renew();
 await session.release();
 ```
 
-A session is durable at once in `edits/`. Its `base` is the record's heads
-(`[]` for a new versioned record, with `entity` and `scope` given to
-`edit`), or null for a mutable record. A write with `{ edit }` takes the
-base as its parents: when the heads moved meanwhile it branches, and the
-collection's policy reconciles the two heads in the same write. The base
-then moves to the new head and the session renews. It moves with the commit
-even when its file cannot be written (reported as `error`), and an open
-after a crash between the commit and that file finds the move; a move naming
-nodes the record does not hold, or malformed, is ignored and reported as
-`error`. Retention keeps the base until release or expiry; a write whose
-base is gone rejects with `ECONFLICT` ('Edit base is no longer available')
-and writes nothing, so the draft stays with the caller. `duration` defaults
-to 10 minutes and is at most one hour (`RangeError`); `renew()` extends it.
-Expiry ends a session, local or remote, whichever process opened it: the
-next `retain()` sweep drops it, as does `edit()` when the storage holds
-1,024 local sessions, before it refuses with `ELIMIT`. A write through a
-dropped session is a `TypeError` ('Unknown edit session').
+A session is durable at once in `edits/`. Its `base` is the record's heads (`[]`
+for a new versioned record, with `entity` and `scope` given to `edit`), or null
+for a mutable record. A write with `{ edit }` takes the base as its parents:
+when the heads moved meanwhile it branches, and the collection's policy
+reconciles the two heads in the same write, unless the write is signed (see
+[Conflicts and signatures](#conflicts-and-signatures)). The base then moves to
+the new head and the session renews. It moves with the commit even when its file
+cannot be written (reported as `error`), and an open after a crash between the
+commit and that file finds the move; a move naming nodes the record does not
+hold, or malformed, is ignored and reported as `error`. Retention keeps the base
+until release or expiry; a write whose base is gone rejects with `ECONFLICT`
+('Edit base is no longer available') and writes nothing, so the draft stays with
+the caller. An `update` changes one version: in a session opened on competing
+heads, or on a record that was not there, it rejects with `ECONFLICT`, since it
+would drop every field it does not name. Resolve the conflict and open a new
+session, since this one stays on the versions it was opened on, or write the
+whole value with `set`: after a resolution that conflicts with it. The same
+holds for an `update` with several `parents`. `duration` defaults to 10 minutes
+and is at most one hour (`RangeError`); `renew()` extends it. Expiry ends a
+session, local or remote, whichever process opened it: the next `retain()` sweep
+drops it, as does `edit()` when the storage holds 1,024 local sessions, before
+it refuses with `ELIMIT`. A write through a dropped session is a `TypeError`
+('Unknown edit session').
 
 `set`, `update`, `delete`, `merge` and `resolve` without `edit` are atomic:
 they read and write their base under one lock, so they need no session.
@@ -1758,36 +2091,37 @@ expiry revokes nothing, and a reservation made offline only informs the
 local application. Writes reach only their own session.
 
 The `editing` route needs a grant with an attested `replica`. Registering
-needs `write` on the record; renewing or releasing another replica's session
-is `EACCESS`. A registration is shown, in replies, in `list` and in the
+needs `write` on the record; registering, renewing or releasing the session
+of another replica is `EACCESS`, also after it expired. Others see a digest
+of the session's id, never the id. A registration is shown, in replies, in `list` and in the
 `${unit}/editing` notification, only for a record that `exportPage` gives
 the grant, at the record's current policy: never in a local collection or a
 record made local, a versioned record only to grants that receive its
 history, and only to grants that may `read` it. Field rules and read filters
 are checked against its current value, and a check that fails denies. While
 keys are locked, a check that needs a protected value answers 423. A replica
-registers with its uplink only, one hop; a server holds at most 64
-registrations per replica and 4,096 in all.
+registers with its uplink only, one hop; a server holds at most 4
+registrations per replica and record, 64 per replica and 4,096 in all.
 
 A versioned record view edits through a session on the heads it shows when a
 change starts its pending edits, and `save()` writes with it: a compatible
-concurrent change merges, an incompatible one leaves the view conflicted.
-Edits in the second half of the session renew it; a save on an expired or
-released session opens one again on the base of the pending edits, so a
-concurrent change to the same field still conflicts. When that base is gone,
-the save rejects with `ECONFLICT` ('Edit base is no longer available') and
-keeps the edits: read them with `delta()` and apply them to a new view. An
-edit made while a save is in flight builds on what that save wrote, unless a
-concurrent change that landed after it changed one of its paths: then it
-keeps the heads the view showed then as its base, so that change still
-conflicts with it. Paths compare as conflict paths do, objects per field.
-A view's saves run one after another: each takes the pending edits, base and
-session when the saves before it settled, failed ones included, and those
-still queued when the view is disposed reject with `ECLOSED` unwritten. A
-save on a locked or disposed view queues behind none: it rejects at once.
+concurrent change merges, an incompatible one leaves the view conflicted. Edits
+in the second half of the session renew it; a save on an expired or released
+session opens one again on the base of the pending edits, so a concurrent change
+to the same field still conflicts. When that base is gone, the save rejects with
+`ECONFLICT` ('Edit base is no longer available') and keeps the edits: read them
+with `delta()` and apply them to a new view. An edit made while a save is in
+flight builds on what that save wrote, unless a concurrent change that landed
+after it changed one of its paths: then it keeps the heads the view showed then
+as its base, so that change still conflicts with it. A conflicted view starts no
+edit: assigning a field throws `ECONFLICT` until the conflict is resolved, and
+edits already pending stay. Paths compare as conflict paths do, objects per
+field. A view's saves run one after another: each takes the pending edits, base
+and session when the saves before it settled, failed ones included, and those
+still queued when the view is disposed reject with `ECLOSED` unwritten. A save
+on a locked or disposed view queues behind none: it rejects at once.
 `view.reserve()` reserves the record and `view.conflict()` describes its
-conflict; `dispose()` releases both. Mutable views keep their revision
-check.
+conflict; `dispose()` releases both. Mutable views keep their revision check.
 
 ### Conflicts
 
@@ -1843,15 +2177,69 @@ lock; an edit write whose resolver or validator ran while another write of
 the same record committed starts again from the current state, up to 8
 times, before it rejects with `ECONFLICT`.
 
-Concurrent signed versions are still refused with `EACCESS`, under
-`snapshot` and `history` alike. Keeping them would need per-version proofs
-or signatures by every receiver, which would change the trust model.
+### Conflicts and signatures
+
+A signature covers only what its signer provided. A write is signed when it
+has `{ sign: true }`, when the entity has `sign: 'required'` or an
+`authority`, or when the record already has a signature. No policy runs
+under a signature: a signed write with an edit session whose base is behind
+leaves both heads, also when their states are equal or a resolver is
+registered, and an import never joins heads when the stored record or the
+offered one is signed: versions that people made apart on two devices compete,
+whether both signed or one. The person who saw both versions resolves them:
+
+```js
+const { key, heads } = await storage.conflict(id);
+const value = { ...heads[0].value, title: 'Agreed' };
+await storage.resolve(id, { key, strategy: 'manual', value, sign: true });
+```
+
+`resolve` and `merge` name the versions they join, so the caller answers for
+the result. Both sign it when the record already has a signature and take
+`sign: true` otherwise. When the policy has joined an earlier save of the
+session without a signature, a signed save starts from the session's own
+version before that join, and the conflict shows the difference; a new
+session, or a record view that has shown the joined value, starts from it.
+
+While heads compete, each keeps the signatures it came with, and a write signs
+only the version it makes. The metadata then has `proofs`, a list of `{ heads,
+schema, deleted, proof }`, in place of `proof`; a head that no part names has no
+signature. In a `history` collection two people who make the same change make
+the same version: both sign it, and `proofs` names both, also when it is the
+only head. One signature names 16 heads at most, and a record has 256
+signatures at most; an offer beyond that is refused with `EACCESS`.
+
+The signers of a version are the keys in the parts that name its head, each of
+which vouches for that version by itself. Only signatures whose key is accepted
+count: those of a member who left, or of one not known on this device yet, are
+left out of the metadata and of what is stored next. So nobody can take a
+version away by signing it too: it stays readable and writable while one of its
+signatures is accepted. `EACCESS` is the answer to a version that has
+signatures and none accepted, and to an invalid signature of an accepted key.
+With `sign: 'required'` every head needs one accepted signature, whoever gave
+it, and an offer that lacks any is refused with `EACCESS`.
+
+A signature that was left out does not go on from here: a node that does not
+know a new member yet drops his signature for every device behind it, without a
+refusal to him, and gets it only with the next change of the record. Make a new
+key known to the nodes first.
+
+A resolution is signed as one version: it has `proof` again and replaces the
+others on every replica. A device without a signer shows such a conflict and
+cannot resolve it (`EACCESS`). A signed version goes only under a signature: an
+unsigned one that claims to follow it is refused with `EACCESS`, and an offer
+without the signature takes none away. An `authority` signs all heads itself,
+and its concurrent states are refused. A signed `update` without `edit`,
+`parents` or `revision` changes the value stored at that moment, whoever wrote
+it, and signs the result: name the `revision` the user has seen. In a mutable
+record concurrent fields are one state by design, and a signature covers that
+whole state: keep content that people sign in versioned records.
 
 ## Development
 
-Run `npm ci`, `npm run build` and `npm test` from the checkout. The build
-regenerates the browser module from the shared source. Node.js 22 or later is
-required.
+Run `npm ci --allow-git=all`, `npm run build` and `npm test` from the
+checkout. The build regenerates the browser module from the shared source.
+Node.js 22 or later is required.
 
 ## Contributors
 

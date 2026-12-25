@@ -18,7 +18,7 @@ and the fallback `session/error`.
 `cache/current` gives `{ id, version, contract }` or null before the first
 install. `cache/check` checks for a release and returns the installed
 one. `cache/features` returns `{ contract, protocol }`. The current worker
-contract is 9 and the sign-in protocol is 1.
+contract is 10 and the sign-in protocol is 1.
 
 A call of a method the worker has not registered goes on to the node only
 for the node's units `admission`, `call`, `ice`, `presence`, `signal`,
@@ -26,10 +26,13 @@ for the node's units `admission`, `call`, `ice`, `presence`, `signal`,
 checks `NODE_UNITS` of `owner-lifecycle.js`. Any other call, also while
 the worker starts, locks or its storage owner ends and its own units are
 gone, is answered at once with 503 `Service Unavailable`, as when the
-worker is not reachable, and the uploads it names are terminated.
-Introspection does not list the node's other methods. An upload goes to the
-node only with a call to the node that names it; any other stays in the
-worker. When the account's services stop, on a lock or at the end of the
+worker is not reachable, and the uploads it lists end with the same error.
+Introspection does not list the node's other methods.
+
+A tab lists the uploads a call reads in the option `streams` of the call,
+as in `api.hold(args, { streams: [id] })`. A listed upload goes where its
+call goes: they reach the node together or fail together. An upload that no
+call to the node lists stays in the worker. When the account's services stop, on a lock or at the end of the
 storage owner, the worker closes its connection to the node before it
 removes their units.
 
