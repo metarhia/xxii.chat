@@ -83,6 +83,12 @@ const RELEASES = [
     });
   },
 
+  // Metacom takes large messages only from a client with a session of the
+  // application. The token stays in the node and opens nothing
+  know(client) {
+    client.initializeSession(node.crypto.randomUUID());
+  },
+
   watch(client) {
     const { watched } = domain.auth;
     if (watched.has(client)) return;
@@ -397,6 +403,7 @@ const RELEASES = [
     members.add(client);
     auth.sessions.set(principal.userId, members);
     auth.total++;
+    if (domain.admission.serves(state.principal)) auth.know(client);
     state.failures = 0;
     return auth.describe(state.principal);
   },
@@ -405,6 +412,7 @@ const RELEASES = [
     const { principal } = state;
     if (principal === null) return;
     state.principal = null;
+    client.finalizeSession();
     domain.auth.retirePermissions(state);
     const members = domain.auth.sessions.get(principal.userId);
     if (members) {

@@ -4,6 +4,21 @@ Files: `application/api`. `?` marks an optional argument. Error codes are in
 [errors.md](errors.md), limits in the
 [configuration reference](../../docs/operations/configuration.md).
 
+## Limits of a connection
+
+The node uses the defaults of Metacom and Impress:
+
+| Limit                                                           | Value   | Beyond it                              |
+| --------------------------------------------------------------- | ------- | -------------------------------------- |
+| Text message, the JSON of one call                              | 4 MiB   | The connection closes                  |
+| Text message before sign-in to a served account or as a guest   | 256 KiB | The connection closes                  |
+| Binary message, one chunk of a stream                           | 16 MiB  | The connection closes                  |
+| Binary message before sign-in to a served account or as a guest | 1 MiB   | The connection closes                  |
+| Body of an HTTP request                                         | 4 MiB   | 413                                    |
+| Body of an HTTP request without a session of the application    | 256 KiB | 413                                    |
+| Calls at once of an account over all its devices, or an address | 64      | 429                                    |
+| Silence of a client                                             | 10 s    | A ping, without an answer it is closed |
+
 ## auth: sign-in
 
 | Method         | Arguments                                                   | Result                                                                                           |
@@ -377,7 +392,9 @@ file transfers and links also draw on this budget.
   id. Devices
   compare the encrypted times of all `edits` and `ends`, breaking ties by
   operation id. The single `end` position is a hint.
-- `append` takes 1 to 64 texts of at most 256 KiB each in order. A target
+- `append` takes 1 to 64 texts of at most 256 KiB each in order. Devices
+  end a batch at 512 KiB of JSON, with one text at least, so it stays far
+  below the limit of a message. A target
   can occur earlier in the batch. Identical texts under one id count
   once, even within a batch. The stored text or the first text stands.
   A different text gives `chats/conflict`. Erased ids stay spent: the
@@ -832,7 +849,8 @@ writes. `files/linked` grants reads by link.
 Use the granted reference with its size. Range methods complete without
 a result body. Each has a 180 s timeout and permits 16 concurrent calls
 per account or anonymous address. Each queue runs 256 calls and holds
-256 more for up to 15 s. After either transfer return the grant with
+256 more for up to 15 s. A transfer that waits 30 s for its peer and
+receives less than 64 KiB in them ends with 413. After either transfer return the grant with
 `blob/transfer` in `release` mode. See the
 [GlobalStorage reference](../../docs/libs/reference/globalstorage/README.md)
 for the binary and range formats.
@@ -898,7 +916,7 @@ a nonempty answer.
 | `/`                 | The shell page                                |
 | `/watch.html`       | The page for shared videos                    |
 | `/manifest.json`    | Version and PWA manifest; a good health check |
-| `/.release-v9.json` | Release id and SHA-256 of each shell file     |
+| `/release-v10.json` | Release id and SHA-256 of each shell file     |
 | `/api`              | RPC over HTTP POST and the WebSocket upgrade  |
 
 Inside the browser the worker also answers `/recordings/<id>/<file>`, protected

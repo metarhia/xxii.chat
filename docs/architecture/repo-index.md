@@ -113,6 +113,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `domain-sync.js`      | Part of `app` for data shared between devices: drafts, read marks                    |     |
 | `protocol.js`         | Protocol version shared by browser and server                                        | S   |
 | `release-contract.js` | Worker contract number, release file and channel names                               |     |
+| `release-download.js` | Download and verify release files with an idle timeout                               |     |
 
 ### Service Worker and storage ownership
 

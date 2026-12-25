@@ -17,6 +17,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-
       - run: npm ci
+      - name: Check the browser bundles
+        run: |
+          npm run static
+          git diff --exit-code -- application/static
       - name: Install Chrome
         run: sudo apt-get update && sudo apt-get install -y google-chrome-stable
       - run: npm run test:smoke
@@ -101,8 +105,6 @@ jobs:
       - run: npm ci
       - name: Install Chrome
         run: sudo apt-get update && sudo apt-get install -y google-chrome-stable
-      - name: Fetch metaice fixtures
-        run: git clone --depth 1 https://github.com/metarhia/metaice.git "$GITHUB_WORKSPACE/../metaice"
       - name: Create a self-signed certificate
         run: sh application/cert/default/generate.sh
       - run: node test/run.js browser --shard ${{ matrix.shard }}

@@ -5,6 +5,9 @@
   async run(t) {
     const ADA = '00000000-0000-4000-8000-00000000000a';
     const BOB = '00000000-0000-4000-8000-00000000000b';
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const session = open('./test/fixtures/multi-device/session-client.js');
+
     const createClient = () => {
       const events = [];
       const listeners = [];
@@ -13,16 +16,13 @@
       const close = () => {
         for (const listener of listeners) listener();
       };
-      return { events, on, emit, close };
+      return { events, on, emit, close, ...session.SESSION };
     };
 
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { guestPair } = open('test/fixtures/two-nodes.js');
-    const { createFakes } = open('test/fixtures/multi-device/fake-accounts.js');
+    const { guestPair } = open('./test/fixtures/two-nodes.js');
+    const { createFakes } = open(
+      './test/fixtures/multi-device/fake-accounts.js',
+    );
     const fakes = createFakes(domain);
     const { admit } = fakes;
 
@@ -141,7 +141,7 @@
 
     // Calls of direct chats and their resume need real accounts with
     // signed entries and conversations
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.12', isRefused });
     const point = (user, label, n = 1) =>

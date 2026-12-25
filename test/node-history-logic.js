@@ -235,7 +235,8 @@ const createDevice = async (m, first, lib = library, admin = null) => {
   device.service = device.serviceOn(storage);
   device.copy = async (node, chat = CHAT) => {
     const page = await node.log(chat).read({ limit: 100 });
-    await storage.entryCopy(LOG, chat, node.name).store(page);
+    const copy = storage.entryCopy(LOG, chat, node.name);
+    await copy.store(page, { erasures: true });
   };
   device.findings = () => device.service.api.findings();
   device.close = async () => {
@@ -1207,4 +1208,22 @@ test('only explicit trust resumes a comparison after restart', async (t) => {
   await device.service.refresh();
   await device.service.refresh();
   assert.deepEqual(calls, [{}, { before: 34 }]);
+});
+
+test('a covered entry is found behind large ones', async (t) => {
+  const { node, device } = await setup(t);
+  await node.add('covered');
+  await node.advance(T0 + FIVE);
+  const large = 'x'.repeat(250000);
+  const copy = device.storage.entryCopy(LOG, CHAT, node.name);
+  for (let i = 0; i < 20; i++) {
+    const entry = await node.add(`large ${i}`, large);
+    const { seq, hash, period } = entry;
+    const page = await node.log().read({ limit: i === 0 ? 2 : 1 });
+    const head = { seq, hash, period };
+    await copy.store({ entries: page.entries, head });
+  }
+  await device.service.connected();
+  await device.service.opened(CHAT);
+  assert.equal(calls(node, 'prove').length, 1);
 });

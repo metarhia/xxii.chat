@@ -97,7 +97,7 @@ const closeServices = (owned) => {
     lifetime.abort();
     await attempt(() => host?.server?.close());
     await attempt(() => transfer?.close());
-    while (removers.length > 0) removers.pop()();
+    while (removers.length > 0) await attempt(removers.pop());
     while (stops.length > 0) await attempt(stops.pop());
     if (errors.length > 0) throw errors[0];
   };

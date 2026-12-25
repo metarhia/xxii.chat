@@ -19,7 +19,7 @@ of the globals and configs: [impress.d.ts](reference/impress/impress.d.ts),
 | `application.register(unit, methods, …)`  | The `globalstorage` unit, with limits from `config/services.js`                                  |
 | `application.setProtection({ identity })` | The node's key, in the start hook of the database                                                |
 | `application.setGuard`                    | `domain.admission.check` applies the rule for each RPC, including guest sessions and file grants |
-| `application.setLimitKey`                 | `domain.auth` groups range calls by account, falling back to the client address                  |
+| `application.setLimitKey`                 | `domain.auth` counts calls in flight by account, falling back to the client address              |
 | Start and stop hooks                      | `db/globalstorage/start.js`, `stop.js`, `start` methods of domains                               |
 | Live reload                               | Changed files of `application` are loaded again                                                  |
 | Test runner                               | `**/*.test.js` with `MODE=test`                                                                  |

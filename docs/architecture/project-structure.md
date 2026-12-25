@@ -67,5 +67,5 @@ screens (xxii-*)  →  app, controllers  →  worker units  →  services  →  
 
 ## Not in Git
 
-`application/data`, `*.pem`, `application/static/.release-v*.json`,
+`application/data`, `*.pem`, `application/static/release-v*.json`,
 `log/`, `node_modules/`. See `.gitignore` for the exact list.

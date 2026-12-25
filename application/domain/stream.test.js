@@ -13,6 +13,9 @@
     const OFFER = 'v=0\r\no=secret-offer-sdp';
     const ANSWER = 'v=0\r\no=answer';
 
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { SESSION } = open('./test/fixtures/multi-device/session-client.js');
+
     const createClient = () => {
       const listeners = [];
       const on = (name, listener) => listeners.push(listener);
@@ -20,13 +23,12 @@
       const close = () => {
         for (const listener of listeners) listener();
       };
-      return { on, emit, close };
+      return { on, emit, close, ...SESSION };
     };
 
-    const root = process.cwd();
-    const fixture = 'test/fixtures/multi-device/fake-accounts.js';
-    const path = node.path.join(root, fixture);
-    const { createFakes } = node.module.createRequire(path)(path);
+    const { createFakes } = open(
+      './test/fixtures/multi-device/fake-accounts.js',
+    );
     const fakes = createFakes(domain);
 
     const person = (clients, peer) => {

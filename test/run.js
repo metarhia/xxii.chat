@@ -22,6 +22,7 @@ const files = fs
 
 const UNIT = [
   'activity-logic.js',
+  'release-logic.js',
   'pairing-relay-logic.js',
   'app-settings-logic.js',
   'settings-sync-logic.js',
@@ -198,6 +199,7 @@ const BROWSER = [
   'calls.js',
   'chat-actions.js',
   'chat-groups-browser.js',
+  'worker-uploads.js',
   'chat-groups-node.js',
   'chat-markdown.js',
   'chat-replies.js',

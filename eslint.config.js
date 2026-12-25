@@ -13,6 +13,14 @@ module.exports = [
   { ignores: VENDOR },
   ...init,
   {
+    files: ['test/fixtures/upload-worker.mjs'],
+    languageOptions: {
+      sourceType: 'module',
+      globals: { self: true },
+    },
+    rules: { strict: 'off' },
+  },
+  {
     files: ['application/**/*.js'],
     rules: {
       strict: 'off',

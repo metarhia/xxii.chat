@@ -110,7 +110,10 @@ const addAsset = async (owner, file) => {
       await sendBlob(
         metacom,
         chunk,
-        (id) => api.append({ owner, upload, id, offset }),
+        (id) => {
+          const args = { owner, upload, id, offset };
+          return api.append(args, { streams: [id] });
+        },
         { quiet: true, signal: control.signal, onBytes },
       );
     }

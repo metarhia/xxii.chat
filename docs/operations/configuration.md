@@ -17,8 +17,11 @@ Impress reads `<name>.js`, then `<name>.<MODE>.js` over it, for example
 | `XXII_TRUSTED_PROXIES` | empty       | Reverse proxies in front of the API, addresses or CIDR ranges, separated by commas |
 | `MODE`                 | `prod`      | Config suffix; `test` runs the application tests                                   |
 
-Impress counts concurrent range calls by signed-in account or by address
-for anonymous clients. Sign-in and admission also have address limits.
+Impress counts calls in flight by signed-in account or by address for
+anonymous clients: up to 64 of all units together, and up to 16 of each
+range method. Visitors behind a proxy that `XXII_TRUSTED_PROXIES` does not
+list share one count. A node that needs more sets `client` in
+`config/services.js`. Sign-in and admission also have address limits.
 List only the reverse proxies you operate in `XXII_TRUSTED_PROXIES`.
 Metacom follows `X-Forwarded-For` from the trusted end of the chain.
 Otherwise it uses the socket address.

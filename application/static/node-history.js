@@ -598,11 +598,11 @@ const createNodeHistory = (options) => {
     const copy = await copyOf(address, chat);
     let before;
     for (let page = 0; page < SCAN_PAGES; page++) {
-      const { entries } = await copy.scan({ before, limit: SCAN_LIMIT });
+      const { entries, next } = await copy.scan({ before, limit: SCAN_LIMIT });
       const covered = entries.find((entry) => entry.period <= record.start);
       if (covered !== undefined) return covered;
-      if (entries.length < SCAN_LIMIT) return null;
-      before = entries.at(-1).seq;
+      if (next === null) return null;
+      before = next;
     }
     return null;
   };

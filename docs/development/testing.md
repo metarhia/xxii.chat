@@ -47,6 +47,9 @@ their own Chrome profile. Your running server and browser are not touched.
 `chat-groups-browser.js` needs no node: it serves `application/static` from
 a small server of its own and tries the components alone;
 `chat-groups-node.js` tries the same groups with a node and three accounts.
+`worker-uploads.js` runs the real tab and worker bundles against a local
+Metacom server. It checks a failed restore, a locked file store, uploads by
+all three tab clients and the bytes of a GlobalStorage upload to the node.
 `openAs` follows and opens the node's general chat. It asks to follow
 again only after the last ask ended: each ask is a personal write, and
 later writes of the tab wait behind it. Use `app.chat` in the

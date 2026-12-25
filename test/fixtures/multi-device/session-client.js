@@ -67,6 +67,20 @@ const channelOf = async (auth, client, challenge) => {
   return client.exportBinding(auth.AUTH_CHANNEL, context);
 };
 
+// The session of the application that Metacom keeps for a client
+const SESSION = {
+  session: null,
+  initializeSession(token, data = {}) {
+    this.session = { token, state: data };
+    return true;
+  },
+  finalizeSession() {
+    const isHeld = this.session !== null;
+    this.session = null;
+    return isHeld;
+  },
+};
+
 const createClient = (source) => {
   const events = [];
   const listeners = [];
@@ -75,7 +89,8 @@ const createClient = (source) => {
   const close = () => {
     for (const listener of listeners) listener();
   };
-  return { events, source, on, emit, close, ...createSession() };
+  const client = { events, source, on, emit, close };
+  return { ...client, ...SESSION, ...createSession() };
 };
 
 const createLogin = ({ domain, protocol, origin, network, isRefused }) => {
@@ -146,6 +161,7 @@ const patch = (target, values) => {
 
 module.exports = {
   descriptorOf,
+  SESSION,
   createSession,
   createClient,
   createLogin,

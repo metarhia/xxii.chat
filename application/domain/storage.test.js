@@ -109,7 +109,8 @@
           clients.map((client) => client.load('globalstorage')),
         );
         const stalled = await upload('stalled upload');
-        const token = permissions.grant(stalled.rules);
+        const own = { requireUpload: true };
+        const token = permissions.grant(stalled.rules, own);
         const { reference, manifest } = stalled;
         const args = { token, reference };
         const api = first.api.globalstorage;
@@ -135,7 +136,7 @@
         const refused = await write();
         node.assert.strictEqual(refused?.code, 429);
         const served = await upload('served upload');
-        const other = permissions.grant(served.rules);
+        const other = permissions.grant(served.rules, own);
         const peer = second.api.globalstorage;
         const target = { token: other, reference: served.reference };
         const parts = await peer.prepare({

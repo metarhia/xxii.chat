@@ -165,7 +165,8 @@ test('Metacom returns authorized contract evidence', async (t) => {
   assert.deepEqual(await peer.get(target), { count: 5 });
   assert.equal((await peer.metadata(target)).revision, reference.revision);
   assert.equal(runs, 1);
-  const { entry, ...query } = reference;
+  const { entry, blinding, ...query } = reference;
+  assert.match(blinding, /^[0-9a-f]{32}$/);
   assert.deepEqual(await peer.sync.contractEvidence(query), { pending: true });
   time += 600000;
   defer(t, () => host.close());

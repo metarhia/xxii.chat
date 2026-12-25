@@ -10,7 +10,7 @@ dependencies and, after a library update, copying three generated bundles.
 | ------------- | ----------------------------- | -------------------------------------------------------- |
 | Node.js       | 24 or later                   | everything                                               |
 | npm           | CI uses 11.21.3 on Node.js 25 | installing Git dependencies (`.npmrc`: `allow-git=root`) |
-| Git           | any                           | four dependencies come from GitHub                       |
+| Git           | any                           | six dependencies come from GitHub                        |
 | Google Chrome | current                       | browser and media tests                                  |
 | openssl       | any                           | TLS tests and a local certificate                        |
 | FFmpeg        | optional                      | remux and studio media checks                            |
@@ -56,12 +56,16 @@ See [testing.md](testing.md) to run one file.
 `.github/workflows/test.yml` runs on each pull request: smoke, then unit and
 `npm test` on Node.js 24 and 25, then backend on both, then four browser and
 two media shards. A failure cancels the other shards of that same job.
+Before smoke tests, CI copies the three installed browser bundles and
+checks them against Git. Browser tests use the MetaIce revision installed
+from the lockfile.
 
 ## Update a library
 
-`metacom`, `impress`, `globalstorage`, `metaice` and `metaschema` are Git
-dependencies. The branch is in `package.json`, the exact commit in
-`package-lock.json`.
+`metacom`, `impress`, `globalstorage`, `metaice`, `metaschema` and
+`metautil` are Git dependencies. The branch is in `package.json`, the exact
+commit in `package-lock.json`. All libraries share the
+[one Metautil](../libs/metautil.md#one-copy) of `overrides`.
 
 1. Merge the library change into its main branch first, as a fast-forward, so
    the commit id stays the same.
@@ -91,7 +95,7 @@ from a clean install of the lockfile.
 5. Merge, tag `v<version>`, deploy ([docs/operations/README.md](../operations/README.md)).
 
 At start `server.js` hashes every shell file and writes
-`application/static/.release-v<contract>.json`. Browsers see a new release
+`application/static/release-v<contract>.json`. Browsers see a new release
 when that id changes. There is nothing to upload anywhere.
 
 With a read-only static folder, create this file beforehand by starting the

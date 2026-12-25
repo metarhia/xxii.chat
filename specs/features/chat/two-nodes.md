@@ -253,12 +253,14 @@ replicas, initially zero. Reconnection or `chats/head` resumes an
 unfinished pass. Whenever idle with A's head above `checked`, it sets
 `through` to that head position and `before` to `through + 1`.
 
-- It scans up to 64 consecutive positions below `before` down to
+- It scans up to 64 consecutive positions, fewer when their texts are
+  large, below `before` down to
   `checked + 1`, waiting at gaps. For Alice's unerased entries it asks B
   `chats/have({ chat, ops })` with 1 to 64 pairs `[opId, digest]`, using
   lowercase hex SHA-256 of the signed UTF-8 text. Only exact matches by
   this account in this chat return in `{ ops: [opId] }`.
-- It sends missing texts, starting with keys and targets. It saves the
+- It sends missing texts, starting with keys and targets, in batches of at
+  most 64 texts and 512 KiB of JSON, with one text at least. It saves the
   lowest scanned position as `before` only after confirmation or saving
   outstanding ids locally. It repeats a step on a lost reply and scans
   to the bottom even after a full match. Then `checked` becomes `through`.

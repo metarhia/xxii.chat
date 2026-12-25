@@ -149,6 +149,9 @@
     });
 
     await t.test('Changes reach the devices that listed a scope', async () => {
+      // Only this test sends the notices, however long its steps take
+      clearTimeout(presence.timer);
+      presence.timer = 0;
       const { alice, bob, eve } = await people();
       const a = await online(alice, 'a');
       const x = await online(bob, 'a');
@@ -179,6 +182,7 @@
       node.assert.strictEqual(watched, false);
       const gone = ok(await presence.list(a.client, { scope: own }));
       node.assert.deepStrictEqual(peersOf(gone), [a.peer]);
+      presence.timer = null;
     });
 
     await t.test(

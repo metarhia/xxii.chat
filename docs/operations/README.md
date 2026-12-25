@@ -127,12 +127,12 @@ See [access and guest limits](configuration.md#access-to-the-node).
 
 ## Data
 
-| Path                            | Content                                     | Backup   |
-| ------------------------------- | ------------------------------------------- | -------- |
-| `<XXII_DATA>/globalstorage`     | Chat lists, files, identity and period keys | yes      |
-| `application/config`            | Your changes                                | yes      |
-| `log/`                          | Logs of 100 days                            | optional |
-| `application/static/.release-*` | Written at start                            | no       |
+| Path                           | Content                                     | Backup   |
+| ------------------------------ | ------------------------------------------- | -------- |
+| `<XXII_DATA>/globalstorage`    | Chat lists, files, identity and period keys | yes      |
+| `application/config`           | Your changes                                | yes      |
+| `log/`                         | Logs of 100 days                            | optional |
+| `application/static/release-*` | Written at start                            | no       |
 
 **Back up** with the process stopped or use a file system snapshot.
 Copy the whole `globalstorage` folder. Copying files one at a time while
@@ -174,7 +174,7 @@ There is no metrics endpoint. Useful signs:
 | Check                     | What to look for                                       |
 | ------------------------- | ------------------------------------------------------ |
 | `GET /manifest.json`      | 200 and the expected `version`                         |
-| `GET /.release-v9.json`   | 200 with an id                                         |
+| `GET /release-v10.json`   | 200 with an id                                         |
 | Log at start              | the storage opens, ports are listening, no stack trace |
 | Disk under `XXII_DATA`    | keep space above the 1 GiB reserve                     |
 | `chats/disk`, `blob/busy` | investigate free space or transfer load                |
