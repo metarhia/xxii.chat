@@ -112,6 +112,8 @@ const sessionError = (code, message, fields = {}) => {
   return error;
 };
 
+const lockedError = () => sessionError('ELOCKED', 'Storage is locked');
+
 const lockedResponse = () =>
   new Response('Storage is locked', {
     status: 423,
@@ -122,4 +124,4 @@ export { SESSION_TYPE, SESSION_CHANNEL, LOCK_KEY, LOCK_DEFAULTS, IDLE_CHOICES };
 export { SKEW_MS, ACTIVITY_MS, PARTICIPANTS_MS, MIN_PASSWORD, MAX_DELAY_MS };
 export { lockSettingsOf, lockText, skewOf, sessionProblem, deadlineOf };
 export { retryDelay, newDerivation, isDerivation, isCurrentDerivation };
-export { deriveUnlockKey, sessionError, lockedResponse };
+export { deriveUnlockKey, sessionError, lockedError, lockedResponse };

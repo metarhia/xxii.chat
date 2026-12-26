@@ -1,6 +1,6 @@
 import { listRecordings } from './recording-client.js';
 import { isFinishedRecording } from './recording-files.js';
-import { plural } from './view.js';
+import { t } from './locale.js';
 
 const localIdsOf = async () => {
   const entries = await listRecordings();
@@ -24,6 +24,6 @@ const linksOf = (items, local, localOf = (id) => id) => {
   return byCall;
 };
 
-const callLinkText = (count) => `▶ ${plural(count, 'recording', 'recordings')}`;
+const callLinkText = (count) => t('recording.call.links', { count });
 
 export { localIdsOf, sameIds, linksOf, callLinkText };

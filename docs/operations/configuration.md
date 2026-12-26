@@ -17,8 +17,12 @@ Impress reads `<name>.js`, then `<name>.<MODE>.js` over it, for example
 | `XXII_TRUSTED_PROXIES` | empty       | Reverse proxies in front of the API, addresses or CIDR ranges, separated by commas |
 | `MODE`                 | `prod`      | Config suffix; `test` runs the application tests                                   |
 
-Impress counts concurrent range calls by signed-in account or by address
-for anonymous clients. Sign-in and admission also have address limits.
+Impress counts calls in flight by signed-in account or by address for
+anonymous clients: up to 64 of all units together, and up to 16 of each
+range method. Visitors behind a proxy that `XXII_TRUSTED_PROXIES` does not
+list share one count, and all video guests behind it count as one address and
+share its 40 TURN allocations. A node that needs more sets `client` in
+`config/services.js`. Sign-in and admission also have address limits.
 List only the reverse proxies you operate in `XXII_TRUSTED_PROXIES`.
 Metacom follows `X-Forwarded-For` from the trusted end of the chain.
 Otherwise it uses the socket address.
@@ -62,7 +66,8 @@ readers share 16 transfers in total, at most 4 per address. A video room
 requires a valid file link or access to the open entry holding the file.
 On first admission `video/announce` supplies ICE servers for that room.
 Unserved viewers get at most 4 rooms per connection and 2 places per
-address in a room.
+address in a room. Those behind one IPv4 address or in one IPv6 /64 share the
+40 TURN allocations of that address on each listener.
 
 **Guests from another node.** An accepted direct contact can sign in
 for that chat on either access mode. A guest can signal, submit its own
@@ -96,13 +101,15 @@ See [two-node chats](../../specs/features/chat/two-nodes.md).
 
 For a loopback WHIP test over HTTP, set both `XXII_STREAM_ALLOW_HTTP`
 and `XXII_STREAM_ALLOW_PRIVATE` to `true`. The first enables the scheme.
-The second permits the loopback address.
+The second permits the loopback address. Loopback is `localhost`, names
+under `.localhost`, `127.0.0.0/8` and `[::1]`.
 
 With `XXII_ICE_BIND_HOST` unset or empty, the STUN/TURN listener follows
 `XXII_BIND_HOST` and UDP relay sockets use the wildcard address. The optional
 TURN over TLS listener always uses loopback. MetaIce splits the UDP
 relay range between the enabled provider threads. With a secret, a
-served device gets TURN credentials after `presence/announce`. Each
+served device gets TURN credentials after `presence/announce`. The node
+stores revocations of credentials and sends them to these threads. Each
 participant uses their own node for ICE. **Force relay** needs TURN.
 
 A group call link is for an eligible reader of that chat. Under `link`,
@@ -136,7 +143,7 @@ callee's node. They have no lobby, link, handoff or resume.
 | `periods.js`                  | Hashes of periods: 600 calls a minute per account, pages of 64, signing key `xxii-periods`, a check a day in steps of 256 lists 10 s apart                                                |
 | `admission.js`                | Access mode, administrators, download 30 days after withdrawal, 20 requests per hour and address, 1 024 waiting, a quarter of them per address, 16 public visitor connections per address |
 | `call.js`                     | 8 people, 6 cameras, 2 screens, lobby 20, 3 calls per host, ring 45 s, 100 signals/s and 10 updates/s per endpoint, group policy `link`                                                   |
-| `metaice.js`                  | Host, ports, relay range 49160 to 49359, realm, credential lifetime 24 h, 10 allocations per peer, 5 Mbit/s per relay, external ICE servers                                               |
+| `metaice.js`                  | Host, ports, relay range 49160 to 51159, realm, credential lifetime 24 h, 40 allocations per listener for a served device or guest address, 5 Mbit/s per relay, external ICE servers      |
 | `stream.js`                   | WHIP relay: 10 s, body 64 KiB                                                                                                                                                             |
 | `services.js`                 | Range reads and writes each have 180 s, 16 per account or anonymous address, 256 running and 256 waiting up to 15 s. Shutdown grace 2.5 s                                                 |
 | `network.js`                  | Request 5 s, 1,000 running and 2,000 waiting up to 3 s                                                                                                                                    |

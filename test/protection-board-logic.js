@@ -11,6 +11,7 @@ const STATIC = '../application/static/';
 const MODULE = `${STATIC}protection-board.js`;
 
 const load = () => import(MODULE);
+const bare = (text) => `${text ?? ''}`.replace(/[\u2068\u2069]/g, '');
 
 const through = (url) => {
   const hops = [facts.serviceWorkerHop(), facts.urlHop('websocket', url, true)];
@@ -36,21 +37,24 @@ test('a direct connection is painted on open, change and close', async () => {
   const connection = connectionOf('wss://example.com');
   const seen = changes(board);
   board.watch('page', connection, { kind: 'ordinary' });
-  assert.equal(board.summary.label, 'Not connected');
+  assert.equal(bare(board.summary.label), 'Not connected');
   connection.active = true;
   connection.emit('open');
   assert.equal(
-    board.summary.label,
+    bare(board.summary.label),
     'Connection to example.com, encrypted in transit only',
   );
-  assert.equal(board.summary.notice, '');
+  assert.equal(bare(board.summary.notice), '');
   connection.protection = through('ws://example.com');
   connection.emit('protection', connection.protection);
   assert.equal(board.summary.level, 'warning');
-  assert.match(board.summary.notice, /^Unencrypted connection to example.com/);
+  assert.match(
+    bare(board.summary.notice),
+    /^Unencrypted connection to example.com/,
+  );
   connection.emit('close');
-  assert.equal(board.summary.label, 'Not connected');
-  assert.equal(board.summary.notice, '');
+  assert.equal(bare(board.summary.label), 'Not connected');
+  assert.equal(bare(board.summary.notice), '');
   assert.equal(seen.length, 4);
 });
 
@@ -59,24 +63,24 @@ test('a tab behind the proxy follows the status of the proxy', async () => {
   const board = createProtectionBoard();
   const connection = connectionOf('wss://example.com');
   board.watch('node', connection, { kind: 'node', proxied: true });
-  assert.equal(board.summary.label, 'Not connected');
+  assert.equal(bare(board.summary.label), 'Not connected');
   connection.active = true;
   connection.emit('open');
-  assert.equal(board.summary.label, 'Not connected');
+  assert.equal(bare(board.summary.label), 'Not connected');
   const secure = through('wss://example.com');
   connection.emit('status', { connected: true, protection: secure });
   assert.equal(
-    board.summary.label,
+    bare(board.summary.label),
     'Server example.com, identity not verified',
   );
-  assert.equal(board.summary.notice, '');
+  assert.equal(bare(board.summary.notice), '');
   const plain = through('ws://other.example');
   connection.emit('status', { connected: true, protection: plain });
   assert.equal(board.summary.level, 'warning');
-  assert.match(board.summary.notice, /other.example/);
+  assert.match(bare(board.summary.notice), /other.example/);
   connection.emit('status', { connected: false, protection: plain });
   assert.equal(board.summary.level, 'idle');
-  assert.equal(board.summary.notice, '');
+  assert.equal(bare(board.summary.notice), '');
 });
 
 test('a status without a description keeps the connection one', async () => {
@@ -97,7 +101,7 @@ test('the development list is applied when it is configured', async () => {
   assert.equal(board.summary.level, 'warning');
   board.configure({ origins: ['http://localhost:8000'] });
   assert.equal(board.summary.level, 'development');
-  assert.equal(board.summary.notice, '');
+  assert.equal(bare(board.summary.notice), '');
   board.configure({ origins: [] });
   assert.equal(board.summary.level, 'warning');
   board.configure(null);
@@ -114,9 +118,12 @@ test('connections of one page share the notice', async () => {
   node.emit('status', { connected: true });
   pieces.emit('status', { connected: true });
   assert.equal(board.summary.level, 'warning');
-  assert.match(board.summary.label, /^Server example.com, identity not/);
-  assert.match(board.summary.label, /Connection to example.com$/);
-  assert.match(board.summary.notice, /Unencrypted connection to example.com/);
+  assert.match(bare(board.summary.label), /^Server example.com, identity not/);
+  assert.match(bare(board.summary.label), /Connection to example.com$/);
+  assert.match(
+    bare(board.summary.notice),
+    /Unencrypted connection to example.com/,
+  );
   const stop = board.watch('late', connectionOf('ws://example.com'));
   stop();
   assert.equal(board.summary.descriptions.length, 2);
@@ -132,11 +139,11 @@ test('peers are described without a client connection', async () => {
   const hop = facts.webrtcHop('peer-1', { fingerprints, route: 'relay' });
   const protection = facts.describeProtection([hop]);
   board.set('swarm:peer-1', { protection, kind: 'swarm' });
-  assert.equal(board.summary.label, 'Through a relay, peer not verified');
-  assert.equal(board.summary.notice, '');
+  assert.equal(bare(board.summary.label), 'Through a relay, peer not verified');
+  assert.equal(bare(board.summary.notice), '');
   board.remove('swarm:peer-1');
   assert.equal(board.summary.level, 'idle');
-  assert.equal(board.summary.label, '');
+  assert.equal(bare(board.summary.label), '');
 });
 
 test('stopping a watch forgets the connection', async () => {
@@ -213,19 +220,19 @@ test('plain connections under one name keep their own entries', async () => {
   second.active = true;
   second.emit('open');
   assert.equal(board.summary.descriptions.length, 2);
-  assert.match(board.summary.notice, /example.com/);
-  assert.match(board.summary.notice, /other.example/);
+  assert.match(bare(board.summary.notice), /example.com/);
+  assert.match(bare(board.summary.notice), /other.example/);
   stopFirst();
   assert.equal(board.summary.descriptions.length, 1);
   assert.equal(board.summary.level, 'warning');
   assert.match(
-    board.summary.notice,
+    bare(board.summary.notice),
     /^Unencrypted connection to other.example/,
   );
   first.emit('close');
   second.emit('close');
   assert.equal(board.summary.level, 'idle');
-  assert.equal(board.describe('signal').label, 'Not connected');
+  assert.equal(bare(board.describe('signal').label), 'Not connected');
 });
 
 test('a connection that drops does not change another one', async () => {
@@ -241,7 +248,10 @@ test('a connection that drops does not change another one', async () => {
   }
   first.emit('close');
   assert.equal(board.summary.level, 'warning');
-  assert.match(board.summary.notice, /Unencrypted connection to example.com/);
+  assert.match(
+    bare(board.summary.notice),
+    /Unencrypted connection to example.com/,
+  );
 });
 
 test('releasing one holder keeps the entry for the others', async () => {
@@ -275,7 +285,7 @@ test('a proxied connection that is up reads its current state', async () => {
     facts.unknownHop(),
   ]);
   board.watch('node', waiting, { kind: 'node', proxied: true });
-  assert.equal(board.describe('node').label, 'Not connected');
+  assert.equal(bare(board.describe('node').label), 'Not connected');
   waiting.emit('status', { connected: true, protection: through('wss://a.b') });
   assert.equal(board.describe('node').level, 'basic');
 });
@@ -308,9 +318,9 @@ test('an entry is tracked by name and released by its handle', async () => {
   first.release();
   first.release();
   const left = board.state('mesh:a').description;
-  assert.match(left.label, /^Through a relay/);
+  assert.match(bare(left.label), /^Through a relay/);
   second.update({ protection: peerOf('direct') });
-  assert.match(board.state('mesh:a').description.label, /^Direct/);
+  assert.match(bare(board.state('mesh:a').description.label), /^Direct/);
   second.release();
   second.update({ protection: peerOf('relay') });
   assert.equal(board.state('mesh:a'), null);
@@ -323,7 +333,7 @@ test('mesh entries never reach the notice of the whole app', async () => {
   const seen = changes(board);
   const protection = failedOf('EUNTRUSTED');
   board.track('mesh:a', { protection, kind: 'mesh' });
-  assert.equal(board.summary.notice, '');
+  assert.equal(bare(board.summary.notice), '');
   assert.equal(board.summary.blocking, null);
   assert.equal(board.summary.descriptions.length, 0);
   assert.equal(seen.length, 0);
@@ -378,7 +388,7 @@ test('an owner is described by its first live entry', async () => {
     kind: 'mesh',
     owner,
   });
-  assert.match(board.describeOwner(owner).label, /^Direct/);
+  assert.match(bare(board.describeOwner(owner).label), /^Direct/);
   handle.release();
   assert.equal(board.describeOwner(owner), null);
 });
@@ -396,7 +406,7 @@ test('a blocked connection is described with its code and retry', async () => {
   assert.equal(blocking.name, 'swarm:a');
   assert.equal(blocking.retry, true);
   assert.equal(blocking.review, false);
-  assert.match(notice, /^Connection blocked \(EHANDSHAKE\)/);
+  assert.match(bare(notice), /^Connection blocked \(EHANDSHAKE\)/);
   assert.equal(seen.length, 1);
   board.remove('swarm:a');
   assert.equal(board.summary.blocking, null);
@@ -464,7 +474,7 @@ test('an entry that is connecting reads as connecting', async () => {
     connecting: true,
   });
   const found = board.state('connecting:a').description;
-  assert.equal(found.label, 'Connecting…');
+  assert.equal(bare(found.label), 'Connecting…');
   assert.equal(found.level, 'idle');
   entry.update({ protection: failedOf('EHANDSHAKE'), kind: 'mesh' });
   assert.equal(board.state('connecting:a').description.level, 'blocked');
@@ -495,27 +505,38 @@ test('a node is a trusted server once its pin is announced', async () => {
     protection: connection.protection,
   });
   assert.equal(
-    board.summary.label,
+    bare(board.summary.label),
     'Server example.com, identity not verified',
   );
   const updates = [];
   board.on('update', (name) => updates.push(name));
   board.pin('node', print);
-  assert.equal(board.summary.label, 'Trusted server example.com');
+  assert.equal(bare(board.summary.label), 'Trusted server example.com');
   assert.deepEqual(updates, ['node']);
   board.pin('node', print);
   assert.deepEqual(updates, ['node']);
   board.pin('node', `sha-256:${'b'.repeat(64)}`);
   assert.equal(
-    board.summary.label,
+    bare(board.summary.label),
     'Server example.com, identity not verified',
   );
   board.pin('node', print);
   board.pin('node', '');
   assert.equal(
-    board.summary.label,
+    bare(board.summary.label),
     'Server example.com, identity not verified',
   );
+});
+
+test('an entry released while its pin changes stays released', async () => {
+  const { createProtectionBoard } = await load();
+  const board = createProtectionBoard();
+  const print = `sha-256:${'a'.repeat(64)}`;
+  const protection = established('wss://example.com', print);
+  const handle = board.track('node', { protection, kind: 'node' });
+  board.on('update', () => handle.release());
+  board.pin('node', print);
+  assert.equal(board.state('node'), null);
 });
 
 test('a pin announced before the connection waits for it', async () => {
@@ -531,10 +552,10 @@ test('a pin announced before the connection waits for it', async () => {
     connected: true,
     protection: connection.protection,
   });
-  assert.equal(board.summary.label, 'Trusted server example.com');
+  assert.equal(bare(board.summary.label), 'Trusted server example.com');
   board.pin('node', 7);
   assert.equal(
-    board.summary.label,
+    bare(board.summary.label),
     'Server example.com, identity not verified',
   );
 });

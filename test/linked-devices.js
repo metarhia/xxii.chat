@@ -301,6 +301,15 @@ test(
           uniformButtons: true,
         });
         await admin.run(`
+        ${PAGE}.querySelector('[data-p="verify"]').value = 'XXII-RC1-AAAA';
+        ${act('recovery-verify')}.click();
+        return true;`);
+        await admin.wait(
+          `return ${PAGE}.querySelector('.devices-notice')?.textContent
+          .includes('The recovery secret is incomplete.');`,
+          30000,
+        );
+        await admin.run(`
         const input = ${PAGE}.querySelector('[data-p="verify"]');
         input.value = ${JSON.stringify(text)}; return true;`);
         await admin.run(`await app.devicesController.refresh(); return true;`);

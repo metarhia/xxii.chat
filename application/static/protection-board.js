@@ -93,12 +93,11 @@ class ProtectionBoard extends Emitter {
     const isText = typeof fingerprint === 'string' && fingerprint !== '';
     if (isText) this.#pins.set(name, fingerprint);
     else this.#pins.delete(name);
-    for (const [id, entry] of this.#entries) {
+    for (const entry of this.#entries.values()) {
       if (entry.name !== name) continue;
       const before = signatureOf(entry);
       this.#describe(entry);
       if (signatureOf(entry) !== before) this.emit('update', name);
-      this.#entries.set(id, entry);
     }
     this.#publish();
   }

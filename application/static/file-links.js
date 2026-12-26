@@ -1,11 +1,10 @@
-import { b64u, fail, isB64u, unb64u } from './canonical.js';
-import { isHex64, isRandomId } from './ids.js';
+import { fail, isB64u } from './canonical.js';
+import { TOKEN_BYTES, isHex64, isRandomId } from './ids.js';
 import { isChat } from './chat-entry.js';
+import { t } from './locale.js';
 
-const TOKEN_BYTES = 32;
 const KEY_BYTES = 32;
 const WATCH = '/watch.html';
-const MAX_PAGE = 256;
 const MAX_LINKS = 512;
 
 const checkLinkHash = (hash) => {
@@ -16,47 +15,37 @@ const linkMessage = (error) => {
   const code = typeof error?.code === 'string' ? error.code : error?.message;
   switch (code) {
     case 'files/limit':
-      return `You have ${MAX_LINKS} links. Withdraw one to make another.`;
+      return t('error.files.limit', { count: MAX_LINKS });
     case 'files/size':
-      return 'Check the video size. It must be between 1 byte and 256 GiB.';
+      return t('error.files.size');
     case 'file/quota':
-      return 'Browser storage is full. Free some space and try again.';
+      return t('error.files.quota');
     case 'chats/rate':
     case 'blob/busy':
-      return 'The node is busy. Try again later.';
+      return t('error.files.busy');
     case 'sync/offline':
-      return 'Check your connection and try again.';
+      return t('error.files.offline');
     case 'auth/required':
     case 'files/no-access':
     case 'admission/required':
-      return 'You need an account accepted by this node.';
+      return t('error.files.admission');
     case 'auth/denied':
     case 'auth/revoked':
-      return 'Use a full device that has access to this account.';
+      return t('error.files.device');
     case 'files/missing':
     case 'files/unknown':
     case 'files/unavailable':
     case 'recordings/unavailable':
     case 'file/unavailable':
-      return 'This video is unavailable.';
+      return t('error.files.unavailable');
     default:
-      return 'There was a problem with this video link. Try again.';
+      return t('error.files.problem');
   }
 };
 
 const isKey = (key) => key === '' || isB64u(key, KEY_BYTES);
 
 const isDetails = (details) => details === '' || isHex64(details);
-
-const newToken = () =>
-  b64u(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES)));
-
-const tokenHashOf = async (token) => {
-  if (!isB64u(token, TOKEN_BYTES)) fail('files/invalid');
-  const bytes = unb64u(token, TOKEN_BYTES);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return b64u(new Uint8Array(digest));
-};
 
 const linkUrlOf = ({ blob, token, key, details = '' }) => {
   const isLink =
@@ -106,27 +95,6 @@ const parseChatUrl = (search) => {
   return isEntry ? { chat, operation, blob, details } : null;
 };
 
-const createLinkClient = ({ files }) => ({
-  create: async ({ blob, operation, key, details = '' }) => {
-    const token = newToken();
-    const hash = await tokenHashOf(token);
-    const url = linkUrlOf({ blob, token, key, details });
-    const made = await files.link({ digest: blob, operation, hash });
-    return { url, hash: made.hash, created: made.created };
-  },
-  list: async ({ after = '', limit = 64 } = {}) => {
-    if (after !== '') checkLinkHash(after);
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) {
-      fail('files/invalid');
-    }
-    return files.links({ after, limit });
-  },
-  withdraw: async (hash) => {
-    checkLinkHash(hash);
-    return files.unlink({ hash });
-  },
-});
-
 export { MAX_LINKS, checkLinkHash, linkMessage };
-export { TOKEN_BYTES, newToken, tokenHashOf, linkUrlOf, chatUrlOf };
-export { parseLink, parseChatUrl, createLinkClient };
+export { linkUrlOf, chatUrlOf };
+export { parseLink, parseChatUrl };

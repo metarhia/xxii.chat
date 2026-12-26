@@ -5,24 +5,19 @@ const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/account-build.js');
 const { createPersonalNode } = require('./fixtures/personal-node.js');
+const { createUntil } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const WAIT_MS = 5000;
+const HOUR_MS = 3600000;
+const ERASED = { salt: '', content: null, erased: true };
 
 const pause = (ms) =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
 
-const until = async (check, what) => {
-  const started = Date.now();
-  for (;;) {
-    const isDone = await check();
-    if (isDone) return;
-    if (Date.now() - started > WAIT_MS) assert.fail(`waited for ${what}`);
-    await pause(5);
-  }
-};
+const until = createUntil({ waitMs: WAIT_MS, stepMs: 5 });
 
 const setup = async (t) => {
   const lib = await build.load();
@@ -194,6 +189,79 @@ test('a new device reads living records and refuses a gap', async (t) => {
   assert.deepEqual(c.sync.state().code, 'personal/index');
   assert.equal(c.sync.state().state, 'failed');
   assert.equal(await valueOf(c, 'contacts', 'contacts:z'), null);
+});
+
+test('erased entries hold a device back only until a checkpoint', async (t) => {
+  const ctx = await setup(t);
+  const target = 'contacts:x';
+  const list = ctx.node.listOf(ctx.alice.userId);
+  const gone = new Set();
+  // A link of a path has no content and stays as it is
+  const shown = (entry) => {
+    const isGone = 'content' in entry && gone.has(entry.seq);
+    return isGone ? { ...entry, ...ERASED } : entry;
+  };
+  const erasing = (api) => ({
+    online: () => api.online(),
+    call: async (method, args) => {
+      const page = await api.call(method, args);
+      return page.entries
+        ? { ...page, entries: page.entries.map(shown) }
+        : page;
+    },
+  });
+  let ahead = 0;
+  let reads = 0;
+  const now = () => {
+    reads++;
+    return Date.now() + ahead;
+  };
+  const a = await ctx.deviceOf('a', undefined, now);
+  // A write reads the clock for its stamp and then for its checkpoint
+  const write = async (fields) => {
+    const checked = reads + 2;
+    await a.sync.api.mutate(contact(target, fields));
+    await until(() => isSettled(a, target), 'the write');
+    await until(() => reads === checked, 'the check for a checkpoint');
+  };
+  const writeWithCheckpoint = async (fields) => {
+    const { checkpoint } = list;
+    ahead = 2 * HOUR_MS;
+    await write(fields);
+    await until(() => list.checkpoint > checkpoint, 'a checkpoint');
+    await a.sync.reconnected();
+    ahead = 0;
+  };
+  const eraseReplaced = async () => {
+    const { seq } = await list.log.head();
+    const living = [...list.index.values(), list.checkpoint];
+    for (let i = 1; i <= seq; i++) if (!living.includes(i)) gone.add(i);
+  };
+  await writeWithCheckpoint({ name: 'one' });
+  const b = await ctx.deviceOf('b', erasing);
+  assert.deepEqual(await valueOf(b, 'contacts', target), { name: 'one' });
+  b.client.online = false;
+  await write({ name: 'two' });
+  await writeWithCheckpoint({ name: 'three' });
+  await eraseReplaced();
+  assert.deepEqual([...gone], [1, 2, 3]);
+  b.client.online = true;
+  await b.sync.reconnected();
+  assert.equal(b.sync.state().state, 'ready');
+  assert.deepEqual(await valueOf(b, 'contacts', target), { name: 'three' });
+  b.client.online = false;
+  await write({ name: 'four' });
+  await write({ name: 'five' });
+  await eraseReplaced();
+  b.client.online = true;
+  await b.sync.reconnected();
+  assert.equal(b.sync.state().state, 'ready');
+  assert.deepEqual(await valueOf(b, 'contacts', target), { name: 'three' });
+  await writeWithCheckpoint({ name: 'six' });
+  await eraseReplaced();
+  await b.sync.reconnected();
+  assert.equal(b.sync.state().state, 'ready');
+  assert.deepEqual(await valueOf(b, 'contacts', target), { name: 'six' });
 });
 
 test('a left draft goes to the list and a send removes it', async (t) => {

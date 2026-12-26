@@ -3,24 +3,18 @@
   options: {},
 
   async run(t) {
-    const open = (file) => {
-      const path = node.path.join(process.cwd(), file);
-      return node.module.createRequire(path)(path);
-    };
+    const open = node.module.createRequire(`${process.cwd()}/`);
     const { createKit, ORIGIN } = open(
-      'test/fixtures/multi-device/chats-kit.js',
+      './test/fixtures/multi-device/chats-kit.js',
     );
-    const session = open('test/fixtures/multi-device/session-client.js');
-    const codec = open('application/static/conversation-record.js');
-    const protocol = open('application/static/auth.js');
+    const session = open('./test/fixtures/multi-device/session-client.js');
+    const codec = open('./application/static/conversation-record.js');
+    const protocol = open('./application/static/auth.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.63', isRefused });
+    const { ok } = kit;
     const { auth, accounts, admission, conversation: talks, guests } = domain;
     const { strictEqual: equal } = node.assert;
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), value?.code);
-      return value;
-    };
     const refused = (value, code = 'guest/unavailable') =>
       equal(value?.code, code);
     const plain = (value) =>
@@ -733,6 +727,7 @@
         equal(guests.access(client, 'chats/mark', 'chat:open:other'), null);
         const gone = await login(p, { label: 'b' });
         ok(gone.reply);
+        node.assert.ok(gone.client.session);
         const removed = await p.alice.remove('b');
         equal(
           await p.evidence({
@@ -744,6 +739,7 @@
           true,
         );
         equal(guests.sessions.has(gone.client), false);
+        equal(gone.client.session, null);
         refused((await login(p, { label: 'b' })).reply);
         ok((await login(p)).reply);
       },
@@ -1316,6 +1312,39 @@
       equal(ok(await chats.keys(owner, { chat })).key.commit, keys.key.commit);
     });
 
+    await t.test('A failed save waits for the saves beside it', async () => {
+      const { chat, guest, append, keys, seal, alice } = await delivery();
+      ok(await append(guest, keys.text));
+      const remove = () => {
+        const target = kit.randomId();
+        return seal(alice, { type: 'delete', target, body: { at: 1 } });
+      };
+      const { saveState } = chats;
+      let started = 0;
+      let finished = 0;
+      const restore = session.patch(chats, {
+        async saveState(...args) {
+          if (++started === 1) throw new Error('No space');
+          await new Promise((resolve) => {
+            setTimeout(resolve, 50);
+          });
+          await saveState(...args);
+          finished++;
+        },
+      });
+      try {
+        const texts = [await remove(), await remove()];
+        refused(await append(guest, ...texts), 'chats/invalid');
+        equal(started, 2);
+        equal(finished, 1);
+        equal(await chats.metaOf({ scope: chat }), 1);
+      } finally {
+        restore();
+      }
+      ok(await append(guest, await seal(alice)));
+      equal(await chats.metaOf({ scope: chat }), 4);
+    });
+
     await t.test('A block in the chat queue stops a guest write', async () => {
       const { chat, guest, keys, append, policy, owner } = await delivery();
       const { serial } = chats;
@@ -1731,6 +1760,10 @@
           client.api.chats.mark({ chat: p.chat, op: kit.randomId() }),
           { code: 'entry/target' },
         );
+        const large = { chat: p.chat, op: 'x'.repeat(300 * 1024) };
+        await node.assert.rejects(client.api.chats.mark(large), {
+          code: 'chats/invalid',
+        });
         await node.assert.rejects(api.authenticate(args), denied);
         await node.assert.rejects(
           client.api.presence.list({ scope: p.chat }),

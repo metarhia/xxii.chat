@@ -1,8 +1,11 @@
 import { createConflictDialog } from './conflict-dialog.js';
 import { formatPreference, preferenceKey } from './conflict-strategies.js';
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
 import { preferences as defaults } from './preferences.js';
+import { rerunner } from './rerunner.js';
 
-const CHANGED_NOTE = 'The conflict changed. Review it again.';
+const changedNote = () => t('chat.conflict.changed');
 
 const createConflictCenter = (options) => {
   const { unit, report, preferences = defaults } = options;
@@ -10,8 +13,7 @@ const createConflictCenter = (options) => {
   const later = new Set();
   let dialog = null;
   let shown = null;
-  let checking = null;
-  let again = false;
+  const check = rerunner(() => run().catch((error) => report?.(error)));
 
   const pending = async () => {
     let cursor = null;
@@ -79,7 +81,7 @@ const createConflictCenter = (options) => {
     }
     const { conflict } = found;
     if (conflict.key !== shown.key) {
-      await present(id, CHANGED_NOTE);
+      await present(id, changedNote());
       return;
     }
     const { strategy, resolver, prefer, value } = choice;
@@ -91,25 +93,22 @@ const createConflictCenter = (options) => {
       close();
       check();
     } else if (outcome.error.changed) {
-      await present(id, CHANGED_NOTE);
+      await present(id, changedNote());
     } else {
       dialog.busy = false;
       dialog.error = outcome.error.message;
     }
   }
 
-  const run = async () => {
-    do {
-      again = false;
-      const item = await pending();
-      if (item === null) {
-        close();
-      } else if (shown?.id !== item.id || shown.key !== item.key) {
-        close();
-        await present(item.id);
-      }
-    } while (again);
-  };
+  async function run() {
+    const item = await pending();
+    if (item === null) {
+      close();
+    } else if (shown?.id !== item.id || shown.key !== item.key) {
+      close();
+      await present(item.id);
+    }
+  }
 
   const unresolved = async () => {
     let count = 0;
@@ -128,22 +127,14 @@ const createConflictCenter = (options) => {
     return unresolved();
   };
 
-  function check() {
-    again = true;
-    checking ??= run()
-      .catch((error) => report?.(error))
-      .finally(() => {
-        checking = null;
-      });
-    return checking;
-  }
-
   return { check, close, review };
 };
 
 const bindConflicts = (metacom, options = {}) => {
   const unit = metacom.api.conflicts;
-  if (!unit?.list) throw new Error('Conflict resolution is unavailable');
+  if (!unit?.list) {
+    throw textError('error.chat.conflicts');
+  }
   const { onRecovered, ...rest } = options;
   const report = (error) => console.warn('Conflicts:', error.message);
   const center = createConflictCenter({ unit, report, ...rest });

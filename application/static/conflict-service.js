@@ -1,3 +1,4 @@
+import { remember } from './metautil.js';
 import {
   CHANGED,
   STRATEGIES,
@@ -8,6 +9,7 @@ import {
   planFor,
   preferenceKey,
 } from './conflict-strategies.js';
+import { t } from './locale.js';
 
 const MAX_TRIED = 256;
 const PAGE = 100;
@@ -15,7 +17,7 @@ const PAGE = 100;
 const failure = (error) => ({
   error: {
     code: error?.code ?? error?.name ?? 'EFAILED',
-    message: error?.message ?? 'Resolution failed',
+    message: error?.message ?? t('error.conflict.failed'),
     changed: isChanged(error),
   },
 });
@@ -41,12 +43,6 @@ const createConflictService = (options) => {
   const savedOf = async (entity) => {
     const text = await preferences.read(preferenceKey(entity));
     return parsePreference(text);
-  };
-
-  const remember = (map, id, value) => {
-    map.delete(id);
-    map.set(id, value);
-    if (map.size > MAX_TRIED) map.delete(map.keys().next().value);
   };
 
   const describe = async ({ id } = {}) => {
@@ -87,7 +83,7 @@ const createConflictService = (options) => {
     }
     const offered = offeredStrategies(conflict, contextOf(conflict.entity));
     if (!isOffered(offered, { strategy, resolver })) {
-      const text = 'This strategy is not offered for the conflict';
+      const text = t('error.conflict.strategy');
       return failure(Object.assign(new Error(text), { code: 'EINVALID' }));
     }
     const extra = {};
@@ -106,10 +102,10 @@ const createConflictService = (options) => {
     const offered = offeredStrategies(conflict, contextOf(conflict.entity));
     const plan = planFor(saved, conflict, offered);
     if (plan === null || tried.get(id) === key) return false;
-    remember(tried, id, key);
+    remember(tried, id, key, MAX_TRIED);
     const outcome = await apply(conflict, plan);
     if (!outcome.error) return true;
-    remember(refused, id, outcome.error);
+    remember(refused, id, outcome.error, MAX_TRIED);
     return false;
   };
 

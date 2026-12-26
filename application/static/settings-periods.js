@@ -1,74 +1,81 @@
 import { askConfirm } from './confirm-dialog.js';
-import { dateOf, element, emit } from './view.js';
-
-const NOTICE =
-  'This node changed its history. Details are in Settings, Node history';
-const CLOCK_NOTICE =
-  'The clock of this node jumped: periods wait for an administrator';
+import { t, dateOf, formatList } from './locale.js';
+import { fill } from './locale-view.js';
+import { element, emit } from './view.js';
 
 const KINDS = {
-  conflict:
-    'The history of the node went back or forked: it gave another record ' +
-    'under a number it had signed',
-  rollback:
-    'The history of the node went back, for example after it was restored ' +
-    'from a copy',
-  signature: 'A record is not signed by the key of the node',
-  key: 'The signing key of the node changed without the old key',
-  node: 'The node gave a record signed as another storage',
-  previous: 'A record of the node does not follow the one before it',
-  replaced: 'A record is signed with a key the node had replaced',
-  proof: 'A message is not in the history the node signed',
-  reference: 'A message names a record the node does not give',
-  storage: 'The node runs a new storage: its history starts again',
-  unverifiable: 'The records of the node could not be checked',
+  conflict: 'settings.periods.kind.conflict',
+  rollback: 'settings.periods.kind.rollback',
+  signature: 'settings.periods.kind.signature',
+  key: 'settings.periods.kind.key',
+  node: 'settings.periods.kind.node',
+  previous: 'settings.periods.kind.previous',
+  replaced: 'settings.periods.kind.replaced',
+  proof: 'settings.periods.kind.proof',
+  reference: 'settings.periods.kind.reference',
+  storage: 'settings.periods.kind.storage',
+  unverifiable: 'settings.periods.kind.unverifiable',
 };
 
+const REASONS = {
+  'Unknown key version': 'settings.periods.reason.unknownKey',
+  'Invalid key history': 'settings.periods.reason.badKey',
+  'Proof of another list': 'settings.periods.reason.otherList',
+  'The proof does not cover the message': 'settings.periods.reason.notProven',
+  'The proof names another record under a kept seq':
+    'settings.periods.reason.notKept',
+  'No records': 'settings.periods.reason.noRecords',
+  'Record of another node': 'settings.periods.reason.otherNode',
+  'The node runs a new storage': 'settings.periods.reason.newStorage',
+  'The trusted version is missing': 'settings.periods.reason.trustedMissing',
+  'Another key under the trusted version':
+    'settings.periods.reason.trustedOther',
+  'Bad signature': 'settings.periods.reason.signature',
+  'Not linked to the record': 'settings.periods.reason.unlinked',
+  'Wrong skip link': 'settings.periods.reason.skip',
+  'Key version does not sign this record': 'settings.periods.reason.keySign',
+  'The path misses the newest record': 'settings.periods.reason.path',
+};
+
+const reasonText = (reason) => (REASONS[reason] ? t(REASONS[reason]) : reason);
+
 const CHECKS = {
-  open: 'Not checked yet: the period of this message is still open',
-  unknown: 'Not checked yet: this device has no record of that time',
-  missing: 'This device does not hold this message yet',
-  offline: 'Not checked: there is no connection to the node',
+  open: 'settings.periods.check.open',
+  unknown: 'settings.periods.check.unknown',
+  missing: 'settings.periods.check.missing',
+  offline: 'settings.periods.check.offline',
 };
 
 const FAILURES = {
-  'periods/unverifiable': 'the records of the node do not verify',
-  'periods/disabled': 'this app or node does not check signed periods',
-  'periods/damaged': 'the stored history of the node is damaged',
-  'periods/rate': 'too many checks, try again in a minute',
-  'periods/clock': 'the time of this device is more than a minute off',
-  'periods/admin': 'the node knows no administrator device',
-  'periods/untrusted': 'this device does not sign for the administrator',
-  'sync/offline': 'there is no connection to the node',
+  'periods/unverifiable': 'error.periods.unverifiable',
+  'periods/disabled': 'error.periods.disabled',
+  'periods/damaged': 'error.periods.damaged',
+  'periods/rate': 'error.periods.rate',
+  'periods/clock': 'error.periods.clock',
+  'periods/admin': 'error.periods.admin',
+  'periods/untrusted': 'error.periods.untrusted',
+  'sync/offline': 'error.sync.offline',
 };
 
-const TRUST = {
-  title: 'Trust the history of this node as it is now?',
+const trustAsk = () => ({
+  title: t('settings.periods.trust.title'),
   lines: [
-    'The history of this node went back or changed: it lost or replaced ' +
-      'what it had signed before, for example after it was restored from ' +
-      'a copy.',
-    'Trusting it is your choice. Only go on if its administrator told you ' +
-      'why.',
-    'This device will use the chats the node has now and send its own ' +
-      'missing messages again. The findings stay.',
-    'Messages from other people may disappear until their devices send ' +
-      'them again.',
+    t('settings.periods.trust.line1'),
+    t('settings.periods.trust.line2'),
+    t('settings.periods.trust.line3'),
+    t('settings.periods.trust.line4'),
   ],
-  action: 'Trust as it is now',
-};
+  action: t('settings.periods.trust.action'),
+});
 
-const RESTART = {
-  title: 'Restart the signed history of this node?',
+const restartAsk = () => ({
+  title: t('settings.periods.restart.title'),
   lines: [
-    'A device kept a record that this node no longer gives: its history ' +
-      'went back, for example after it was restored from a copy.',
-    'The node closes no periods until you restart it from its newest ' +
-      'record. Devices that kept newer records still report that the ' +
-      'history went back.',
+    t('settings.periods.restart.line1'),
+    t('settings.periods.restart.line2'),
   ],
-  action: 'Restart',
-};
+  action: t('settings.periods.restart.action'),
+});
 
 const RESTART_REASON = 'Restarted by an administrator';
 
@@ -81,53 +88,50 @@ const QUIET_ENDORSE = [
   'sync/offline',
 ];
 
-const TRUSTED = 'This device now trusts the history the node gives';
-
 const markup = `
-<h3 class="settings-group">SIGNED HISTORY</h3>
-<p class="row-note settings-note">
-  The node signs a record of every period of messages. This device keeps
-  these records and notices when the node changes what it signed.
-</p>
+<h3 class="settings-group" data-t="settings.periods.history.group"></h3>
+<p class="row-note settings-note" data-t="settings.periods.history.note"></p>
 <div class="settings-rows">
   <div class="row">
-    <span class="row-text"><span class="row-label">Node</span></span>
+    <span class="row-text"><span class="row-label"
+      data-t="settings.periods.node"></span></span>
     <span class="row-field">
       <span class="row-note" id="periods-node"></span>
     </span>
   </div>
   <div class="row">
     <span class="row-text">
-      <span class="row-label">Newest closed period</span>
+      <span class="row-label" data-t="settings.periods.closed"></span>
     </span>
     <span class="row-field">
       <span class="row-note" id="periods-closed"></span>
     </span>
   </div>
   <div class="row">
-    <span class="row-text"><span class="row-label">Newest record</span></span>
+    <span class="row-text"><span class="row-label"
+      data-t="settings.periods.record"></span></span>
     <span class="row-field">
       <span class="row-note" id="periods-record"></span>
     </span>
   </div>
   <div class="row">
-    <span class="row-text"><span class="row-label">Last compared</span></span>
+    <span class="row-text"><span class="row-label"
+      data-t="settings.periods.checked"></span></span>
     <span class="row-field">
       <span class="row-note" id="periods-checked"></span>
     </span>
   </div>
 </div>
-<h3 class="settings-group">FINDINGS</h3>
+<h3 class="settings-group" data-t="settings.periods.findings.group"></h3>
 <div class="settings-rows" id="periods-findings"></div>
-<p class="row-note" id="periods-none">
-  Nothing found: the node kept its history
-</p>
+<p class="row-note" id="periods-none"
+  data-t="settings.periods.findings.none"></p>
 <p class="row-note" id="periods-trusted" hidden></p>
-<button class="link-btn" type="button" id="periods-trust" hidden>
-  Trust the history as it is now
+<button class="link-btn" type="button" id="periods-trust" hidden
+  data-t="settings.periods.trust">
 </button>
 <div id="periods-admin" hidden>
-  <h3 class="settings-group">CLOCK OF THE NODE</h3>
+  <h3 class="settings-group" data-t="settings.periods.clock.group"></h3>
   <div class="settings-rows">
     <div class="row">
       <span class="row-text">
@@ -135,52 +139,61 @@ const markup = `
         <span class="row-note" id="periods-times"></span>
       </span>
       <span class="row-field">
-        <button class="link-btn" type="button" id="periods-confirm" hidden>
-          Confirm the clock
+        <button class="link-btn" type="button" id="periods-confirm" hidden
+          data-t="settings.periods.clock.confirm">
         </button>
       </span>
     </div>
     <div class="row" id="periods-stopped" hidden>
       <span class="row-text">
-        <span class="row-label">
-          Stopped: the history of the node went back
-        </span>
-        <span class="row-note">
-          No period closes until an administrator restarts it
-        </span>
+        <span class="row-label" data-t="settings.periods.stopped"></span>
+        <span class="row-note" data-t="settings.periods.stopped.note"></span>
       </span>
       <span class="row-field">
-        <button class="link-btn" type="button" id="periods-restart">
-          Restart
+        <button class="link-btn" type="button" id="periods-restart"
+          data-t="settings.periods.restart">
         </button>
       </span>
     </div>
   </div>
-  <h3 class="settings-group">CONFIRMATIONS</h3>
+  <h3 class="settings-group"
+    data-t="settings.periods.confirmations.group"></h3>
   <div class="settings-rows" id="periods-confirmations"></div>
-  <p class="row-note" id="periods-unconfirmed">
-    The clock was never confirmed
-  </p>
-  <button class="link-btn" type="button" id="periods-more" hidden>
-    Show more
+  <p class="row-note" id="periods-unconfirmed"
+    data-t="settings.periods.confirmations.none"></p>
+  <button class="link-btn" type="button" id="periods-more" hidden
+    data-t="settings.periods.more">
   </button>
-  <h3 class="settings-group">CHECK OF THE NODE</h3>
+  <h3 class="settings-group" data-t="settings.periods.run.group"></h3>
   <div class="settings-rows" id="periods-run"></div>
 </div>
 <p class="row-note" id="periods-error" role="alert" hidden></p>
 `;
 
-const timeText = (ms) => (ms > 0 ? dateOf(ms) : 'never');
+const timeText = (ms) => (ms > 0 ? dateOf(ms) : t('settings.periods.never'));
 
 const periodText = (start, end = 0) => {
-  const until = end > 0 ? ` to ${dateOf(end)}` : '';
-  return `period from ${dateOf(start)}${until}`;
+  if (end > 0) {
+    return t('settings.periods.period.until', {
+      start: dateOf(start),
+      end: dateOf(end),
+    });
+  }
+  return t('settings.periods.period', { start: dateOf(start) });
 };
 
 const closedText = ({ closed, end }) =>
-  closed < 0 ? 'none yet' : periodText(closed, end);
+  closed < 0 ? t('settings.periods.none') : periodText(closed, end);
 
-const recordText = (record) => (record > 0 ? `number ${record}` : 'none yet');
+const recordText = (record) =>
+  record > 0
+    ? t('settings.periods.number', { record: `${record}` })
+    : t('settings.periods.none');
+
+const failureText = (error) => {
+  const { code } = error;
+  return t(FAILURES[code] ?? 'error.app.request');
+};
 
 const noteRow = (label, note = '') => {
   const row = element('div', 'row');
@@ -194,37 +207,78 @@ const noteRow = (label, note = '') => {
 const findingRow = (finding, node) => {
   const notes = [timeText(finding.at)];
   if (finding.node !== node) notes.push(finding.node);
-  if (finding.record > 0) notes.push(`record ${finding.record}`);
-  if (finding.start >= 0) notes.push(periodText(finding.start));
-  if (finding.seq > 0) notes.push(`message ${finding.seq} of ${finding.chat}`);
-  notes.push(finding.reason);
-  if (finding.settled > 0) {
-    notes.push(`trusted again ${timeText(finding.settled)}`);
+  if (finding.record > 0) {
+    notes.push(
+      t('settings.periods.finding.record', { record: `${finding.record}` }),
+    );
   }
-  const label = KINDS[finding.kind] ?? finding.reason;
+  if (finding.start >= 0) notes.push(periodText(finding.start));
+  if (finding.seq > 0) {
+    notes.push(
+      t('settings.periods.finding.message', {
+        seq: `${finding.seq}`,
+        chat: finding.chat,
+      }),
+    );
+  }
+  notes.push(reasonText(finding.reason));
+  if (finding.settled > 0) {
+    notes.push(
+      t('settings.periods.finding.trusted', {
+        time: timeText(finding.settled),
+      }),
+    );
+  }
+  const label = KINDS[finding.kind]
+    ? t(KINDS[finding.kind])
+    : reasonText(finding.reason);
   return noteRow(label, notes.join(' · '));
 };
 
 const confirmationRow = ({ userId, deviceId, at, from, to }) =>
   noteRow(
-    `${timeText(at)} by ${userId}`,
-    `Device ${deviceId}: from ${timeText(from)} to ${timeText(to)}`,
+    t('settings.periods.confirmation', {
+      time: timeText(at),
+      user: userId,
+    }),
+    t('settings.periods.confirmation.note', {
+      device: deviceId,
+      from: timeText(from),
+      to: timeText(to),
+    }),
   );
 
-const problemNote = ({ period, scope, seq, reason }) => {
+const problemNote = ({ period, scope, seq }) => {
   const when = period >= 0 ? periodText(period) : '';
-  const entry = seq > 0 ? `${scope} entry ${seq}` : scope;
-  return [when, entry, reason].filter(Boolean).join(' · ');
+  const entry =
+    seq > 0
+      ? t('settings.periods.problem.entry', { scope, seq: `${seq}` })
+      : scope;
+  return [when, entry].filter(Boolean).join(' · ');
 };
 
 const runRows = (run, label) => {
   if (!run) return [];
-  const result = run.error || (run.valid ? 'no problem' : 'problems found');
-  const notes = [`${run.count} lists`, `started ${timeText(run.started)}`];
-  if (run.finished > 0) notes.push(`finished ${timeText(run.finished)}`);
-  const rows = [noteRow(`${label}: ${result}`, notes.join(', '))];
+  let result = t('settings.periods.run.problems');
+  if (run.error) result = run.error;
+  else if (run.valid) result = t('settings.periods.run.ok');
+  const notes = [
+    t('settings.periods.run.lists', { count: run.count }),
+    t('settings.periods.run.started', { time: timeText(run.started) }),
+  ];
+  if (run.finished > 0) {
+    notes.push(
+      t('settings.periods.run.finished', { time: timeText(run.finished) }),
+    );
+  }
+  const rows = [
+    noteRow(
+      t('settings.periods.run.label', { label, result }),
+      formatList(notes),
+    ),
+  ];
   for (const problem of run.problems) {
-    rows.push(noteRow(problem.reason, problemNote(problem)));
+    rows.push(noteRow(reasonText(problem.reason), problemNote(problem)));
   }
   return rows;
 };
@@ -234,11 +288,15 @@ const checkText = (checked) => {
   if (result === 'valid') {
     const period = periodText(start, end);
     const what =
-      proven === 'link' ? 'the place of a deleted message' : 'this message';
-    return `Checked: the node signed ${what} in the ${period}`;
+      proven === 'link'
+        ? t('settings.periods.check.link')
+        : t('settings.periods.check.message');
+    return t('settings.periods.check.valid', { what, period });
   }
-  if (result === 'invalid') return `This node changed its history: ${reason}`;
-  return CHECKS[result] ?? 'Not checked';
+  if (result === 'invalid') {
+    return t('settings.periods.check.invalid', { reason: reasonText(reason) });
+  }
+  return CHECKS[result] ? t(CHECKS[result]) : t('settings.periods.check.none');
 };
 
 class PeriodsPage extends globalThis.HTMLElement {
@@ -246,7 +304,10 @@ class PeriodsPage extends globalThis.HTMLElement {
   #admin = null;
 
   connectedCallback() {
-    if (!this.querySelector('#periods-findings')) this.innerHTML = markup;
+    if (!this.querySelector('#periods-findings')) {
+      this.innerHTML = markup;
+      fill(this);
+    }
     this.addEventListener('click', this.#click);
     this.#paint();
   }
@@ -287,7 +348,10 @@ class PeriodsPage extends globalThis.HTMLElement {
   #paint() {
     if (!this.querySelector('#periods-findings')) return;
     const view = this.#overview;
-    this.#text('#periods-node', view?.node || 'no node yet');
+    const node = this.querySelector('#periods-node');
+    node.textContent = view?.node || t('settings.periods.node.none');
+    if (view?.node) node.setAttribute('translate', 'no');
+    else node.removeAttribute('translate');
     this.#text('#periods-closed', view ? closedText(view) : '');
     this.#text('#periods-record', recordText(view?.record ?? 0));
     this.#text('#periods-checked', timeText(view?.checked ?? 0));
@@ -302,7 +366,9 @@ class PeriodsPage extends globalThis.HTMLElement {
     const trusted = this.querySelector('#periods-trusted');
     const trustedAt = view?.trustedAt ?? 0;
     trusted.hidden = trustedAt === 0;
-    trusted.textContent = `Trusted again ${timeText(trustedAt)}`;
+    trusted.textContent = t('settings.periods.trusted.at', {
+      time: timeText(trustedAt),
+    });
     this.#paintAdmin();
   }
 
@@ -311,13 +377,15 @@ class PeriodsPage extends globalThis.HTMLElement {
     this.querySelector('#periods-admin').hidden = admin === null;
     if (admin === null) return;
     const { clock, confirmations, more, run } = admin;
-    const held = clock.held ? 'Held: periods wait' : 'Running';
+    const held = clock.held
+      ? t('settings.periods.clock.held')
+      : t('settings.periods.clock.running');
     const times = [
-      `Clock ${timeText(clock.clock)}`,
-      `trusted ${timeText(clock.trusted)}`,
+      t('settings.periods.clock.time', { time: timeText(clock.clock) }),
+      t('settings.periods.clock.trusted', { time: timeText(clock.trusted) }),
     ];
     this.#text('#periods-held', held);
-    this.#text('#periods-times', times.join(', '));
+    this.#text('#periods-times', formatList(times));
     this.querySelector('#periods-confirm').hidden = !clock.held;
     this.querySelector('#periods-stopped').hidden = !clock.stopped;
     const list = this.querySelector('#periods-confirmations');
@@ -326,10 +394,12 @@ class PeriodsPage extends globalThis.HTMLElement {
     this.querySelector('#periods-unconfirmed').hidden = !isEmpty;
     this.querySelector('#periods-more').hidden = !more;
     const rows = [
-      ...runRows(run.current, 'Running'),
-      ...runRows(run.last, 'Last check'),
+      ...runRows(run.current, t('settings.periods.run.current')),
+      ...runRows(run.last, t('settings.periods.run.last')),
     ];
-    if (rows.length === 0) rows.push(noteRow('Not checked yet'));
+    if (rows.length === 0) {
+      rows.push(noteRow(t('settings.periods.run.none')));
+    }
     this.querySelector('#periods-run').replaceChildren(...rows);
   }
 
@@ -385,7 +455,9 @@ class NodeHistoryView {
   };
 
   #clock = () => {
-    if (this.#isAdministrator()) this.#notify(CLOCK_NOTICE, 'warning');
+    if (this.#isAdministrator()) {
+      this.#notify(t('settings.periods.clock.notice'), 'warning');
+    }
     if (this.#shown) this.#changed();
   };
 
@@ -408,8 +480,9 @@ class NodeHistoryView {
     try {
       await task();
     } catch (error) {
-      const text = FAILURES[error?.code] ?? error.message;
-      this.#page.error = `Not done: ${text}`;
+      this.#page.error = t('settings.periods.error', {
+        reason: failureText(error),
+      });
     } finally {
       this.#page.busy = false;
     }
@@ -422,7 +495,7 @@ class NodeHistoryView {
       const isFirst = await api.noticed({ id: finding.id });
       isNew ||= isFirst;
     }
-    if (isNew) this.#notify(NOTICE, 'warning');
+    if (isNew) this.#notify(t('settings.periods.notice'), 'warning');
   }
 
   async refresh() {
@@ -486,10 +559,10 @@ class NodeHistoryView {
   async restart() {
     const api = this.#api;
     if (!api) return;
-    const isConfirmed = await this.#ask(RESTART);
+    const isConfirmed = await this.#ask(restartAsk());
     if (!isConfirmed || api !== this.#api) return;
     await api.restart({ reason: RESTART_REASON });
-    this.#notify('The signed history of the node goes on', 'info');
+    this.#notify(t('settings.periods.restart.done'), 'info');
     await this.#paintAdmin(api);
   }
 
@@ -497,7 +570,7 @@ class NodeHistoryView {
     const api = this.#api;
     if (!api) return;
     await api.confirm();
-    this.#notify('The clock of the node is confirmed', 'info');
+    this.#notify(t('settings.periods.clock.done'), 'info');
     await this.#paintAdmin(api);
   }
 
@@ -505,10 +578,10 @@ class NodeHistoryView {
     const api = this.#api;
     const node = this.#node;
     if (!api || node === '') return;
-    const isConfirmed = await this.#ask(TRUST);
+    const isConfirmed = await this.#ask(trustAsk());
     if (!isConfirmed || api !== this.#api) return;
     await api.trust({ node });
-    this.#notify(TRUSTED, 'info');
+    this.#notify(t('settings.periods.trusted'), 'info');
     await this.refresh();
   }
 
@@ -527,7 +600,7 @@ class NodeHistoryView {
     const api = this.#api;
     const isStored = Number.isInteger(seq) && seq > 0;
     if (!api || !isStored) {
-      this.#notify(CHECKS.missing, 'info');
+      this.#notify(t('settings.periods.check.missing'), 'info');
       return;
     }
     try {
@@ -535,8 +608,10 @@ class NodeHistoryView {
       const type = checked.result === 'invalid' ? 'warning' : 'info';
       this.#notify(checkText(checked), type);
     } catch (error) {
-      const text = FAILURES[error?.code] ?? error.message;
-      this.#notify(`Not checked: ${text}`, 'warning');
+      this.#notify(
+        t('settings.periods.check.failed', { reason: failureText(error) }),
+        'warning',
+      );
     }
   }
 }

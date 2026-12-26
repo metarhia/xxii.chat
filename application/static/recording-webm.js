@@ -1,6 +1,7 @@
 import { concat } from './canonical.js';
 
 const EBML_HEADER = 0x1a45dfa3;
+const EBML_MAGIC = [0x1a, 0x45, 0xdf, 0xa3];
 const SEGMENT = 0x18538067;
 const INFO = 0x1549a966;
 const SEEK_HEAD = 0x114d9b74;
@@ -34,6 +35,8 @@ const SEGMENT_CHILDREN = new Set([
   CHAPTERS,
   TAGS,
 ]);
+
+const isWebm = (head) => EBML_MAGIC.every((byte, i) => head[i] === byte);
 
 const lengthOf = (first) => {
   if (first === 0) return 0;
@@ -188,4 +191,4 @@ const readElement = async (read, at, limit) => {
 
 export { encodeSize, durationSlotOf, durationBytesOf, EBML_HEADER, SEGMENT };
 export { INFO, CLUSTER, TRACKS, TIMECODE, SEGMENT_CHILDREN, childrenOf };
-export { unsignedOf, scaleOf, readElement, readSize };
+export { isWebm, unsignedOf, scaleOf, readElement, readSize };

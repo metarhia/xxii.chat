@@ -663,7 +663,8 @@ test(
     await joiner.wait(`return !app.settings.storage.isCounting;`);
     const progress = '1 of 1 direct chats complete';
     await joiner.wait(
-      `return app.settings.storage.textContent.includes('${progress}');`,
+      `return app.settings.storage.textContent
+        .replace(/[\\u2068\\u2069]/g, '').includes('${progress}');`,
       60000,
     );
     await harness.stopServer(server);

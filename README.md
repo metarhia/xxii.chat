@@ -560,7 +560,8 @@ recording mix.
 Studio can also send the program live over WHIP (RFC 9725) to a media server
 such as MediaMTX or a service with a WHIP ingest. In the Studio panel, add
 **Destinations** with a name, the WHIP address (`https:`, or `http:` for
-`localhost`), a token, and a bitrate of 1 to 20 Mbps, and enable up to two.
+`localhost` and other loopback addresses), a token, and a bitrate of 1 to 20
+Mbps, and enable up to two.
 They are saved in this browser (`xxii:destinations`), and the token is never
 sent to the call. **Go live** works with Studio on or off and uses the same
 program as recording, so both can run together. Each destination shows
@@ -590,8 +591,9 @@ stay in their browsers and have no link, and a deleted recording loses its
 link.
 A card shows the chat name as its title until you rename the recording, and
 then the chat moves to the line below. That line reads the chat (only when
-renamed), the date (`today 14:05`, `yesterday 14:05`, `Nov 20`, or `Nov 20
-2025`), and the size. The duration sits on the poster at the bottom right, and a recording
+renamed), the date (`today 02:05 PM`, `yesterday 02:05 PM`, `Nov 20`, or
+`Nov 20, 2025` in English; it follows the interface language), and the
+size. The duration sits on the poster at the bottom right, and a recording
 that is open or ended unexpectedly shows a badge at the top left. Click the
 poster, press `Enter` on it, or use the play button to play. Icon buttons play,
 edit, download, and delete. The `⋯` button, a right click, or a long press on
@@ -755,7 +757,7 @@ config is a `.js` or `.json` options file. `SIGINT` and `SIGTERM` exit 0.
 A failed listen exits 1.
 
 Open the ICE port for UDP and TCP and the relay range for UDP. The default
-relay range is `49160-49359`. Open the TLS port only when TLS is configured.
+relay range is `49160-51159`. Open the TLS port only when TLS is configured.
 
 Settings > Network still holds public STUN, user servers, and force relay.
 
@@ -763,7 +765,7 @@ Settings > Network still holds public STUN, user servers, and force relay.
 
 Set the displayed version in `application/static/manifest.json` for each
 release. Start `node server` from a complete application checkout. It writes
-`application/static/.release-v9.json` with the release ID and a SHA-256 digest
+`application/static/release-v10.json` with the release ID and a SHA-256 digest
 for each shell asset before starting Impress. A deployment that ships the
 descriptor for its worker contract can use a read-only static directory.
 
@@ -917,6 +919,9 @@ along with the account's standing on the node.
 - `npm run test:app`: application tests in impress test mode
 - `npm run test:calls`: headless Chrome with fake camera, microphone, and
   screen capture for call scenarios
+- `node --test test/turn-revocation.js`: a removed device loses its TURN relay,
+  and stays without it after a restart; guests of one address share a relay name
+  until the link of the last one is withdrawn
 - `node --test test/ice.js`: STUN and TURN URL checks. Calls network
   settings keep public STUN off by default, store user servers, and can
   force relay

@@ -16,7 +16,9 @@ import { bindAttachments, isImage, readFile } from './files.js';
 import { imageSize } from './files.js';
 import { hasFileWork, withFileWork } from './files.js';
 import { isVideoFile, importVideo } from './video-library.js';
-import { timeOf, dayKey, dayOf, plural, formatSize } from './view.js';
+import { timeOf, dayKey, dayOf, formatSize } from './view.js';
+import { formatList, t } from './locale.js';
+import { codedError, shownError as codedText } from './coded-error.js';
 import { readSetting, writeSetting } from './view.js';
 import { readJson, writeJson } from './view.js';
 import {
@@ -27,6 +29,7 @@ import {
   refreshLocalPreferences,
 } from './preferences.js';
 import { isEditable, isReducedMotion } from './view.js';
+import { inlineStep, isRtl } from './view.js';
 import { parseMarkdown, plainOf } from './markdown.js';
 import './chat-composer.js';
 import { choicesOf, votesOf } from './voting.js';
@@ -56,13 +59,13 @@ import { Draft } from './chat-draft.js';
 import { LiveCalls } from './live-calls.js';
 import { CallBook } from './call-book.js';
 import { dismissMenu } from './overlays.js';
-import { ChatGroups, isListed, isClosed, modeText } from './chat-groups.js';
-import { isRostered } from './chat-entry.js';
+import { ChatGroups, isClosed, modeText } from './chat-groups.js';
+import { isListed, isRostered } from './chat-entry.js';
 import { timelineNote, isEarly } from './chat-groups.js';
 import { ChatWindow, scopeOf as listScope } from './chat-window.js';
 import { commentsOf, placeOf, watchUrlOf, needsDelete } from './chat-window.js';
 import { deliveryOf, Transfers } from './delivery.js';
-import { generateUUID } from './metautil.js';
+import { chunksOf, generateUUID } from './metautil.js';
 import { Mesh } from './mesh.js';
 import { createPairingController } from './pairing-controller.js';
 import { createDevicesController } from './devices-controller.js';
@@ -115,7 +118,7 @@ import {
 } from './domain-logical.js';
 import { volumeBackend } from './call-volume.js';
 import { createDomainSync } from './domain-sync.js';
-import { personalScope } from './scopes.js';
+import { isDirectScope, personalScope } from './scopes.js';
 import { ChatMedia } from './chat-media.js';
 import { ChatSpeech } from './chat-speech.js';
 import { DeviceActions } from './device-actions.js';
@@ -134,7 +137,7 @@ import { openCollection } from './collection-dialog.js';
 import { renderCatalogue } from './chat-catalogue.js';
 import { button, element } from './view.js';
 import { atTime, renderWatchLibrary } from './watch-library.js';
-import { timeText, typeOf } from './recording-files.js';
+import { timeText, typeOf, SOLO_NAME } from './recording-files.js';
 
 const CLOSING_REASONS = ['escape', 'tab', 'select'];
 const MENU_GLYPHS = {
@@ -144,9 +147,9 @@ const MENU_GLYPHS = {
 };
 
 const PANELS = {
-  pins: 'Pinned',
-  members: 'Members',
-  capture: 'Recording',
+  pins: 'shell.panel.pins',
+  members: 'shell.panel.members',
+  capture: 'shell.panel.recording',
 };
 
 const SHORTCUTS = {
@@ -171,47 +174,47 @@ const COLLECTION_NAV = ['recordings', ...COLLECTION_COMMANDS];
 const COMMANDS = {
   playlists: {
     iconName: 'playlist',
-    label: 'Playlists',
+    label: 'shell.command.playlists',
     run: (app) => app.openWatchCollection('playlists'),
   },
   later: {
     iconName: 'clock',
-    label: 'Watch Later',
+    label: 'shell.command.later',
     run: (app) => app.openWatchCollection('later'),
   },
   continueWatching: {
     iconName: 'resume',
-    label: 'Continue Watching',
+    label: 'shell.command.continueWatching',
     run: (app) => app.openWatchCollection('continueWatching'),
   },
   saved: {
     iconName: 'bookmark',
-    label: 'Saved Messages',
+    label: 'shell.command.saved',
     run: (app) => app.collections.openSaved(),
   },
   followed: {
     iconName: 'threads',
-    label: 'Followed threads',
+    label: 'shell.command.followed',
     run: (app) => app.collections.openFollowed(),
   },
   settings: {
     icon: '⚙',
-    label: 'Settings',
+    label: 'shell.command.settings',
     run: (app) => app.openSettings(''),
   },
   shortcuts: {
     icon: '⌨',
-    label: 'Keyboard shortcuts',
+    label: 'shell.command.shortcuts',
     run: (app) => app.openSettings('shortcuts'),
   },
   recordings: {
     iconName: 'recordings',
-    label: 'Recordings',
+    label: 'shell.command.recordings',
     run: (app) => app.openLibrary(),
   },
   capture: {
     icon: '⏺',
-    label: 'New capture',
+    label: 'shell.command.capture',
     run: (app) => app.openCapture(''),
   },
 };
@@ -222,23 +225,34 @@ const NAV_ACTIONS = {
 };
 
 const HIDING = {
-  chat: { kind: 'chats', text: (name) => `Left ${name}` },
-  feed: { kind: 'feeds', text: (name) => `Unsubscribed from ${name}` },
-  contact: { kind: 'contacts', text: (name) => `Removed ${name}` },
-  group: { kind: 'chats', text: (name) => `Hidden ${name}` },
+  chat: {
+    kind: 'chats',
+    text: (name) => t('shell.hide.left', { name }),
+  },
+  feed: {
+    kind: 'feeds',
+    text: (name) => t('shell.hide.unsubscribed', { name }),
+  },
+  contact: {
+    kind: 'contacts',
+    text: (name) => t('shell.hide.removed', { name }),
+  },
+  group: {
+    kind: 'chats',
+    text: (name) => t('shell.hide.hidden', { name }),
+  },
 };
 
-const RESTORE_CONTACT = 'Invite them again or use a valid link they sent you.';
-
-const NO_CHAT =
-  'No chat yet. Find the chats of this node with 🔍 next to CHATS, ' +
-  'or start one with +.';
-
 const LEAVE_LABELS = {
-  chat: 'Leave chat',
-  feed: 'Unsubscribe',
-  contact: 'Remove contact',
-  group: 'Hide group',
+  chat: 'shell.nav.leave.chat',
+  feed: 'shell.nav.leave.feed',
+  contact: 'shell.nav.leave.contact',
+  group: 'shell.nav.leave.group',
+};
+
+const HIDE_LABELS = {
+  chat: 'shell.nav.hide.chat',
+  feed: 'shell.nav.hide.feed',
 };
 
 const NAV_MENU_ACTIONS = {
@@ -271,16 +285,12 @@ const revealVideo = (name) =>
       resolve();
     };
     const timer = setTimeout(finish, VIDEO_REVEAL_MS);
+    const done = () => {
+      clearTimeout(timer);
+      finish();
+    };
     const arm = (video) => {
-      if (video.readyState >= 2) {
-        clearTimeout(timer);
-        finish();
-        return;
-      }
-      const done = () => {
-        clearTimeout(timer);
-        finish();
-      };
+      if (video.readyState >= 2) return void done();
       video.addEventListener('loadeddata', done, { once: true });
       video.addEventListener('error', done, { once: true });
     };
@@ -304,14 +314,14 @@ const revealVideos = async (openings) => {
 const beginVideoTask = (file) => {
   const control = new AbortController();
   const task = beginActivity({
-    title: file.name || 'Video',
-    detail: 'Preparing',
+    title: file.name || t('chat.video'),
+    detail: t('chat.activity.preparing'),
     progress: 0,
     cancel: () => control.abort(),
   });
   let uploading = false;
   const update = (patch) => {
-    if (patch.detail === 'Uploading') uploading = true;
+    if (patch.detail === t('chat.activity.uploading')) uploading = true;
     else if (patch.detail !== undefined) uploading = false;
     const ratio = patch.progress;
     const shouldScale = uploading && typeof ratio === 'number';
@@ -325,8 +335,23 @@ const beginVideoTask = (file) => {
   };
 };
 
-const CALL_ERRORS = {
-  'call/forbidden': 'Only people who may write in this chat start its call',
+const ERROR_KEYS = {
+  'chat/pins': 'error.chat.pins',
+  'chat/identity': 'error.chat.identity',
+  'chat/account': 'error.chat.accountChanged',
+  'chat/video': 'error.chat.videoPending',
+  'chat/files': 'error.chat.noFiles',
+  'chat/forward': 'error.chat.forwardProtected',
+  'chat/missing': 'error.chat.fileMissing',
+  'call/start': 'error.call.notStarted',
+  'call/forbidden': 'error.call.forbidden',
+};
+
+const fail = (code) => codedError(code, t(ERROR_KEYS[code]));
+
+const shownError = (error) => {
+  const key = ERROR_KEYS[error?.code];
+  return key ? t(key) : codedText(error);
 };
 
 const beginCall = (app, options) => {
@@ -381,7 +406,7 @@ const commandEntries = () => {
       kind,
       icon,
       iconName,
-      label,
+      label: t(label),
       unread: 0,
       time: 0,
       searchOnly,
@@ -501,11 +526,11 @@ const LIGHTBOX_KEYS = { ArrowLeft: -1, ArrowRight: 1 };
 const CHAT_KEYS = { ArrowUp: -1, ArrowDown: 1 };
 
 const STATES = {
-  linked: 'webrtc',
-  online: 'online',
-  away: 'away',
-  offline: 'offline',
-  unknown: 'known author',
+  linked: 'shell.status.linked',
+  online: 'shell.status.online',
+  away: 'shell.status.away',
+  offline: 'shell.status.offline',
+  unknown: 'shell.status.unknown',
 };
 
 const STATUS_ORDER = ['linked', 'online', 'away', 'offline', 'unknown'];
@@ -521,7 +546,7 @@ const UNITS = [
 const PERSON_FLAGS = ['mic', 'camera', 'screen', 'windowShare', 'hand'];
 const PROGRAM_FLAGS = ['recording', 'live', 'optOut'];
 const CALL_FLAGS = PERSON_FLAGS.concat(PROGRAM_FLAGS);
-const TITLE = 'XXII Chat';
+const TITLE = 'shell.title';
 const DIRECT_ENCRYPTION = describeApplication(true);
 const NARROW = '(max-width: 900px)';
 const COARSE = '(pointer: coarse)';
@@ -531,6 +556,7 @@ const MINUTE_MS = 60 * 1000;
 const UNDO_MS = 5000;
 const DELETE_DELAY_MS = UNDO_MS + 2000;
 const QUEUED = ['pending', 'failed'];
+const COVERS = ['collections', 'dashboard', 'settings'];
 const FLASH_MS = 1600;
 const MENU_INDENT_PX = 48;
 const BOTTOM_PX = 40;
@@ -690,27 +716,28 @@ const quoteOf = (id, view, nameOf, fragment = '') => {
   const parent = view.records.get(id);
   if (fragment) {
     const label = !parent
-      ? 'quoted message is not here'
-      : !hasFragment(parent, fragment) && 'not in the quoted message';
+      ? t('chat.quote.missing')
+      : !hasFragment(parent, fragment) && t('chat.quote.absent');
     if (label) return { id, nick: '', label, text: fragment };
     return { id, nick: nameOf(parent), text: fragment };
   }
-  if (!parent) return { id, nick: '', text: 'reply to an earlier message' };
+  if (!parent) return { id, nick: '', text: t('chat.quote.earlier') };
   const files = view.attachments.get(id) ?? [];
-  const names = files.map((file) => file.name).join(', ');
+  const names = formatList(files.map((file) => file.name));
   const line = (parent.title ?? plainOf(parent.content)).split('\n')[0];
-  const text = line || (names ? `📎 ${names}` : '');
+  const text = line || (names ? t('chat.quote.files', { names }) : '');
   return { id, nick: nameOf(parent), text };
 };
 
-const articleInfo = (view) => {
-  const count = plural(view.shown.length - 1, 'reply', 'replies');
-  return `post · ${count}`;
-};
+const articleInfo = (view) =>
+  t('chat.article.info', { count: view.shown.length - 1 });
 
 const pointBelow = (item) => {
   const rect = item.getBoundingClientRect();
-  return { x: rect.left + MENU_INDENT_PX, y: rect.bottom };
+  const x = isRtl(item)
+    ? rect.right - MENU_INDENT_PX
+    : rect.left + MENU_INDENT_PX;
+  return { x, y: rect.bottom };
 };
 
 const isGrouped = (previous, message, isSameThread) => {
@@ -730,13 +757,15 @@ const minutesBetween = (start, end) => {
 const minutesOf = (record) => minutesBetween(record.timestamp, record.ended);
 
 const recordingLabel = (record, isLive) => {
-  const nick = userName(record.nick) || 'guest';
+  const nick = userName(record.nick) || t('chat.guest');
   if (typeof record.stopped === 'number') {
     const minutes = minutesBetween(record.timestamp, record.stopped);
-    const action = record.call === '' ? 'captured' : 'recorded';
-    return `● ${nick} ${action} ${minutes} min`;
+    const key =
+      record.call === '' ? 'call.card.captured' : 'call.card.recordedMin';
+    return t(key, { nick, minutes });
   }
-  return isLive ? `● ${nick} recording` : `● ${nick} recorded`;
+  const key = isLive ? 'call.card.recording' : 'call.card.recorded';
+  return t(key, { nick });
 };
 
 const isInCall = (session) =>
@@ -745,28 +774,28 @@ const isInCall = (session) =>
 const isMissed = (record) => record.peak === 1 && isPair(record.chat);
 
 const callLabel = (record, live) => {
-  const nick = userName(record.nick) || 'guest';
+  const nick = userName(record.nick) || t('chat.guest');
   if (typeof record.ended === 'number') {
     const missed = isMissed(record);
-    if (missed) return `📞 missed call from ${nick}`;
+    if (missed) return t('call.card.missed', { nick });
     const minutes = minutesOf(record);
-    const names = (record.names || '').split(', ').map(userName).join(', ');
-    return `📞 ${nick} · ${minutes} min · ${names}`;
+    const people = (record.names || '').split(', ').map(userName);
+    const names = formatList(people);
+    return t('call.card.ended', { nick, minutes, names });
   }
   const time = timeOf(record.timestamp);
-  const started = `📞 ${nick} · started ${time}`;
-  if (!live) return started;
-  return `${started} · ${live.count} in call`;
+  if (!live) return t('call.card.started', { nick, time });
+  return t('call.card.live', { nick, time, count: live.count });
 };
 
 const callAction = (record, live) => {
   if (typeof record.ended !== 'number') {
     if (!live) return null;
-    return { action: 'join-call', label: 'Join audio' };
+    return { action: 'join-call', label: t('call.join.audio') };
   }
   const missed = isMissed(record);
   if (!missed) return null;
-  return { action: 'call-back', label: 'call back' };
+  return { action: 'call-back', label: t('call.card.callBack') };
 };
 
 const isNarrow = () => matchMedia(NARROW).matches;
@@ -820,7 +849,7 @@ class ChatApplication extends Application {
     this.personalReady = null;
     this.personal = createPersonalHub({
       report: (error) => this.logger.log('Personal state:', error.message),
-      onFail: () => this.showNotification('A change could not sync', 'error'),
+      onFail: () => this.showNotification(t('error.chat.sync'), 'error'),
     });
     const canUse = () => this.canUsePersonal();
     const onChange = () => this.personalChanged();
@@ -891,6 +920,7 @@ class ChatApplication extends Application {
     this.marking = new Map();
     this.commentAsks = new Set();
     this.recordingCards = new Map();
+    this.languageHolds = new Set();
     this.cardLocals = {};
     this.cardOwner = null;
     this.chatsBound = false;
@@ -944,7 +974,7 @@ class ChatApplication extends Application {
       notify: (text, type) => this.showNotification(text, type),
       report: (error) => this.report(error),
       account: () => this.userId,
-      copy: (userId) => this.writeClipboard(userId, 'Person ID copied'),
+      copy: (userId) => this.writeClipboard(userId, t('app.copy.person')),
     });
     const recovery = this.app.recovery;
     recovery.addEventListener('xxii-recovery-later', () => {
@@ -1209,7 +1239,7 @@ class ChatApplication extends Application {
     profile.savePhoto = (file, signal) => this.ownProfile.set(file, signal);
     network.addEventListener('xxii-network-switch-node', ({ detail }) => {
       this.switchNode(detail).catch((error) =>
-        this.showNotification(error.message, 'warning'),
+        this.showNotification(shownError(error), 'warning'),
       );
     });
     network.addEventListener('xxii-network-flags', ({ detail }) => {
@@ -1268,7 +1298,7 @@ class ChatApplication extends Application {
     );
     const collections = COLLECTION_NAV.map((id) => {
       const { iconName, label } = COMMANDS[id];
-      return { id, iconName, label };
+      return { id, iconName, label: t(label) };
     });
     this.sidebar.paintCollections(collections);
     watchActivity((items) => this.sidebar.paintActivity(items));
@@ -1594,15 +1624,9 @@ class ChatApplication extends Application {
     if (this.historyProblem === problem) return;
     this.historyProblem = problem;
     if (problem === 'space') {
-      this.showNotification(
-        'Chat history paused. Free space and retry in Storage settings.',
-        'warning',
-      );
+      this.showNotification(t('shell.history.space'), 'warning');
     } else if (problem === 'rewritten') {
-      this.showNotification(
-        'The node changed a chat’s history. Your copy was kept.',
-        'warning',
-      );
+      this.showNotification(t('shell.history.rewritten'), 'warning');
     }
   }
 
@@ -1629,8 +1653,7 @@ class ChatApplication extends Application {
   noteClock() {
     if (this.clockNoted) return;
     this.clockNoted = true;
-    const text = 'The clock of this device is wrong. Set the date and time';
-    this.showNotification(text, 'warning');
+    this.showNotification(t('shell.clock'), 'warning');
   }
 
   noteSummaries(items, isNews) {
@@ -1680,17 +1703,15 @@ class ChatApplication extends Application {
       state.review?.endpoint === new URL(endpoint).origin ? state.review : null;
     const lines = [endpoint];
     if (review) {
-      lines.push(`Previous key: ${review.previous}`);
-      lines.push(`Replacement key: ${review.fingerprint}`);
-      lines.push('Confirm this fingerprint with the node operator.');
+      lines.push(t('shell.node.previous', { key: review.previous }));
+      lines.push(t('shell.node.replacement', { key: review.fingerprint }));
+      lines.push(t('shell.node.confirm'));
     }
-    lines.push('This device keeps its account, local data, and pending work.');
+    lines.push(t('shell.node.keeps'));
     const approved = await askConfirm({
-      title: review
-        ? 'Verify the replacement node key?'
-        : 'Switch to this node?',
+      title: review ? t('shell.node.verify') : t('shell.node.switch'),
       lines,
-      action: 'Switch node',
+      action: t('shell.node.action'),
     });
     if (!approved || owner !== this.userId) return;
     await this.api.uplink.switch({
@@ -1712,7 +1733,7 @@ class ChatApplication extends Application {
     for (const [id, item] of this.directList) {
       if (!item.keyChanged || previous.get(id)?.keyChanged) continue;
       const name = this.personName(item.peer);
-      this.showNotification(`${name}’s server key changed.`, 'warning');
+      this.showNotification(t('account.keyChanged', { name }), 'warning');
     }
     this.directUser = this.userId;
     this.paintRecovery();
@@ -1756,10 +1777,7 @@ class ChatApplication extends Application {
   showContactNotices(notices) {
     for (const { userId, nick } of notices) {
       const name = userName(nick) || this.personName(userId);
-      const text =
-        `${name} changed identity. ` +
-        'Verify them before trusting new messages';
-      this.showNotification(text, 'warning');
+      this.showNotification(t('account.identityChanged', { name }), 'warning');
     }
     if (notices.length > 0) this.scheduleRender();
   }
@@ -2028,7 +2046,8 @@ class ChatApplication extends Application {
   updateTitle() {
     let total = 0;
     for (const count of this.unread.values()) total += count;
-    const title = total > 0 ? `(${total}) ${TITLE}` : TITLE;
+    const title =
+      total > 0 ? t('shell.title.unread', { count: total }) : t(TITLE);
     this.refreshDashboard();
     if (title === document.title) return;
     document.title = title;
@@ -2053,10 +2072,10 @@ class ChatApplication extends Application {
 
   peopleOf() {
     if (this.people) return this.people;
-    const contacts = this.collectContacts();
+    const given = this.givenNames();
+    const contacts = this.collectContacts(given);
     const isReachable = ({ status }) =>
       status !== 'offline' && status !== 'unknown';
-    const given = this.givenNames();
     this.people = {
       contacts,
       reachable: contacts.filter(isReachable).length,
@@ -2093,7 +2112,7 @@ class ChatApplication extends Application {
   }
 
   nameOf(userId, nick = '') {
-    if (userId === this.userId) return this.username || nick || 'you';
+    if (userId === this.userId) return this.username || nick || t('chat.you');
     const { given, nicks } = this.peopleOf();
     return given.get(userId) || nicks.get(userId) || nick || shortId(userId);
   }
@@ -2129,7 +2148,7 @@ class ChatApplication extends Application {
     return this.peopleOf().nicks;
   }
 
-  collectContacts() {
+  collectContacts(given) {
     const contacts = new Map();
     const contactOf = (peer) => {
       const contact = contacts.get(peer) ?? createContact(peer);
@@ -2151,21 +2170,18 @@ class ChatApplication extends Application {
     for (const item of this.directList.values()) {
       if (!OPEN.includes(item.state) || !isStrongId(item.peer)) continue;
       const contact = contactOf(item.peer);
-      const last = timeOfItem(this.summaryOf(item.conversation)?.last);
+      const last = this.lastTime(item.conversation);
       if (last > 0) contact.time = last;
     }
     for (const link of this.mesh.links.values()) {
       const user = this.userOfDevice(link.remote);
       if (link.connected && user !== '') contactOf(user).status = 'linked';
     }
-    if (this.canUsePersonal()) {
-      for (const { key, name } of this.personal.read('contacts')) {
-        if (!isStrongId(key)) continue;
-        const isKnown = contacts.has(key);
-        const contact = contactOf(key);
-        if (name) contact.nick = name;
-        if (!isKnown) contact.imported = true;
-      }
+    for (const [userId, name] of given) {
+      const isKnown = contacts.has(userId);
+      const contact = contactOf(userId);
+      if (name) contact.nick = name;
+      if (!isKnown) contact.imported = true;
     }
     contacts.delete(this.userId);
     for (const contact of contacts.values()) {
@@ -2184,7 +2200,7 @@ class ChatApplication extends Application {
     for (const entry of this.mesh.peers.values()) {
       if (isStrongId(entry.userId)) nicks.set(entry.userId, entry.nick);
     }
-    nicks.set(this.userId, 'you');
+    nicks.set(this.userId, t('chat.you'));
     return nicks;
   }
 
@@ -2234,11 +2250,12 @@ class ChatApplication extends Application {
     const { peer, nick, status, avatar } = contact;
     const pair = pairOf(this.userId, peer);
     const state = this.contactState(pair);
-    const time = state === 'incoming' ? 'request' : dayOf(contact.time);
+    const time =
+      state === 'incoming' ? t('shell.contact.request') : dayOf(contact.time);
     const row = this.navRow(pair, peer, 'contact', nick, time);
     const statusLabel = contact.imported
-      ? 'unverified address'
-      : STATES[status];
+      ? t('shell.contact.unverified')
+      : t(STATES[status]);
     return { ...row, status, avatar, statusLabel };
   }
 
@@ -2272,7 +2289,7 @@ class ChatApplication extends Application {
   }
 
   personName(userId) {
-    if (userId === this.userId) return 'you';
+    if (userId === this.userId) return t('chat.you');
     return userName(this.shownName(userId));
   }
 
@@ -2323,8 +2340,10 @@ class ChatApplication extends Application {
     const isOwnDirect = isPair(this.chat) && this.isOwn(message.author);
     if (message.kind || !isOwnDirect || !message.seq) return label;
     const peer = this.summaryOf(this.chat)?.peer ?? 0;
-    if (message.seq > peer) return label || 'sent';
-    return message.code === 'chat/copy' ? 'read · copy failed' : 'read';
+    if (message.seq > peer) return label || t('chat.delivery.sent');
+    return message.code === 'chat/copy'
+      ? t('chat.delivery.readCopyFailed')
+      : t('chat.delivery.read');
   }
 
   deliveryDetails(message) {
@@ -2372,13 +2391,9 @@ class ChatApplication extends Application {
     const votes = isGone ? null : view.votes.get(id);
     const isContinued = false;
     const isThreadContinued = false;
-    const { deletedBy = '' } = message;
-    const isModerated = isGone && deletedBy && deletedBy !== message.author;
-    const isOpen = isListed(this.chat) && !isRostered(this.chat);
-    const deleter = isOpen ? 'a moderator' : this.personName(deletedBy);
     return {
       ...this.deliveryDetails(message),
-      deleter: isModerated ? deleter : '',
+      deletion: isGone ? this.deletionOf(message) : '',
       deletable: this.canDelete(message),
       isArticle,
       threadRoot,
@@ -2392,6 +2407,14 @@ class ChatApplication extends Application {
     };
   }
 
+  deletionOf({ author, deletedBy = '' }) {
+    if (!deletedBy || deletedBy === author) return '';
+    const isOpen = isListed(this.chat) && !isRostered(this.chat);
+    if (isOpen) return t('chat.timeline.deletedBy.moderator');
+    if (deletedBy === this.userId) return t('chat.timeline.deletedBy.you');
+    return t('chat.timeline.deletedBy', { name: this.personName(deletedBy) });
+  }
+
   askComments(opened) {
     if (!opened || !this.isFeedChat()) return;
     const chats = [];
@@ -2401,8 +2424,7 @@ class ChatApplication extends Application {
       this.commentAsks.add(scope);
       chats.push(scope);
     }
-    for (let at = 0; at < chats.length; at += SUMMARY_PAGE) {
-      const part = chats.slice(at, at + SUMMARY_PAGE);
+    for (const part of chunksOf(chats, SUMMARY_PAGE)) {
       this.api.chat
         .summary({ chats: part })
         .then(({ items }) => this.noteSummaries(items, false))
@@ -2446,6 +2468,7 @@ class ChatApplication extends Application {
     let isMarked = false;
     let wasEarly = false;
     const nameOf = (userId) => this.personName(userId);
+    const reader = { me: this.userId, nameOf };
     for (let i = 0; i < visible.length; i++) {
       const message = visible[i];
       const early = isEarly(message);
@@ -2459,7 +2482,7 @@ class ChatApplication extends Application {
         parts.push({ key, section, nodes });
         previous = null;
       }
-      const note = timelineNote(message, nameOf);
+      const note = timelineNote(message, reader);
       if (note) {
         const view = { label: note };
         const create = () => this.messageList.label('member-note', note);
@@ -2468,7 +2491,9 @@ class ChatApplication extends Application {
         continue;
       }
       if (!isMarked && this.isNew(message)) {
-        nodes.push(this.messageList.label('new-divider', 'new messages'));
+        nodes.push(
+          this.messageList.label('new-divider', t('chat.timeline.new')),
+        );
         isMarked = true;
         previous = null;
       }
@@ -2497,7 +2522,7 @@ class ChatApplication extends Application {
       previous = message;
       previousRoot = threadRoot;
       if (!details.isArticle) continue;
-      const count = plural(visible.length - 1, 'reply', 'replies');
+      const count = t('chat.replies', { count: visible.length - 1 });
       nodes.push(this.messageList.label('replies-divider', count));
       previous = null;
     }
@@ -2565,29 +2590,22 @@ class ChatApplication extends Application {
 
   emptyTimelineText() {
     if (this.isSearching() && this.room.found) {
-      return 'Nothing found in the messages on this device';
+      return t('chat.empty.search');
     }
-    if (this.chat === '') return NO_CHAT;
+    if (this.chat === '') return t('chat.empty.none');
     const opened = this.loadedWindow(this.chat);
-    if (opened && !opened.loaded) return 'Loading messages…';
+    if (opened && !opened.loaded) return t('chat.empty.loading');
     const isFeedOpen = this.isFeedChat();
-    return isFeedOpen
-      ? 'No posts yet: the first line of a post is its title'
-      : 'No messages yet, say hello 👋';
+    return isFeedOpen ? t('chat.empty.posts') : t('chat.empty.messages');
   }
 
   timelineNotice(opened) {
     const summary = opened ? this.summaries.get(opened.scope) : null;
     const isRewritten =
       opened?.problem === 'rewritten' || summary?.problem === 'rewritten';
-    if (isRewritten) {
-      return (
-        'The node changed the history of this chat, so this device ' +
-        'stopped loading it. The messages stored here are kept.'
-      );
-    }
+    if (isRewritten) return t('chat.timeline.rewritten');
     if (opened?.missing.length > 0 && !this.isSearching()) {
-      return 'Some messages are not on this device and can not be loaded now';
+      return t('chat.timeline.missing');
     }
     return '';
   }
@@ -2598,14 +2616,14 @@ class ChatApplication extends Application {
     const before = opened?.more.before === true && !isArticle;
     const after = opened?.more.after === true && !isArticle && !found;
     const label = found?.cursor
-      ? 'more results'
-      : 'only messages on this device were searched · load older ones';
+      ? t('chat.paging.more')
+      : t('chat.paging.local');
     this.chatScroll.paintPaging({
       older: found
         ? Boolean(found.cursor) || (before && !isPair(this.chat))
         : before,
       newer: after,
-      label: found ? label : 'load older messages',
+      label: found ? label : t('chat.paging.older'),
     });
   }
 
@@ -2630,15 +2648,15 @@ class ChatApplication extends Application {
     if (!isPair(this.chat)) {
       const description = this.groups.descriptionOf(this.chat);
       if (description) return description;
-      const noun = this.isFeedChat()
-        ? ['post', 'posts']
-        : ['message', 'messages'];
+      const key = this.isFeedChat()
+        ? 'chat.header.posts'
+        : 'chat.header.messages';
       const shown = this.summaryOf(this.chat)?.head.shown ?? 0;
-      return plural(shown, noun[0], noun[1]);
+      return t(key, { count: shown });
     }
     const peer = this.peerOf(this.chat);
     const linked = this.mesh.reachable().some(({ userId }) => userId === peer);
-    return linked ? 'Direct device connected' : DIRECT_ENCRYPTION.label;
+    return linked ? t('chat.header.direct') : DIRECT_ENCRYPTION.label;
   }
 
   renderHeader(view) {
@@ -2701,7 +2719,7 @@ class ChatApplication extends Application {
   recordingCardView(record) {
     const local = this.localOf(record.id);
     const watch = this.localRecordings.has(local)
-      ? { label: '▶ watch', ids: local }
+      ? { label: t('call.card.watch'), ids: local }
       : null;
     return {
       id: record.id,
@@ -2717,20 +2735,29 @@ class ChatApplication extends Application {
     const root = this.view?.records.get(this.room.article);
     const recipient = this.view?.records.get(this.targetId());
     const to = recipient?.nick || root?.nick;
-    const noun = isPostMode ? 'post' : 'message';
+    const chat = this.chatName();
     const target = to
-      ? `reply to ${userName(to)}`
-      : `new ${noun} to ${this.chatName()}`;
-    const nick = userName(this.username) || 'set your nick first';
-    const hint = isPostMode ? ', first line is the title, Ctrl+Enter' : '';
-    const keys = this.callStage?.inCall ? ' · Ctrl D mic · Ctrl E camera' : '';
+      ? t('chat.composer.replyNamed', { name: userName(to) })
+      : t(isPostMode ? 'chat.composer.newPost' : 'chat.composer.newMessage', {
+          chat,
+        });
+    const named = Boolean(userName(this.username));
+    const nick = userName(this.username);
+    const inCall = Boolean(this.callStage?.inCall);
+    const stem = named ? 'chat.composer.nick' : 'chat.composer.nickFirst';
+    let infoKey = stem;
+    if (isPostMode && inCall) infoKey = `${stem}.postCall`;
+    else if (isPostMode) infoKey = `${stem}.post`;
+    else if (inCall) infoKey = `${stem}.call`;
     const inThread = quote && this.threads.items(this.view).includes(quote.id);
     this.composerView.paint({
       placeholder: target,
       maxLength: isPostMode ? TEXT_LENGTH : MAX_LENGTH,
-      info: `${nick}${hint}${keys}`,
+      info: named ? t(infoKey, { nick }) : t(infoKey),
       reply: quote && {
-        prefix: inThread ? '↩ to thread:' : 'reply to',
+        prefix: inThread
+          ? t('chat.composer.thread')
+          : t('chat.composer.replyTo'),
         author: userName(quote.nick),
         text: quote.text,
         hasQuote: this.draft.fragment !== '',
@@ -2764,7 +2791,7 @@ class ChatApplication extends Application {
     }));
     const keyOfChoice = ({ label, occurrence }) => `${occurrence}:${label}`;
     set.sort((a, b) => (keyOfChoice(a) < keyOfChoice(b) ? -1 : 1));
-    const failure = 'Could not save the vote';
+    const failure = t('error.chat.vote');
     const body = { choices: set };
     const sent = { opId: '', mine };
     this.votesSent.set(message, sent);
@@ -2806,10 +2833,9 @@ class ChatApplication extends Application {
     for (const reaction of Object.keys(REACTIONS)) {
       const authors = byReaction.get(reaction);
       if (!authors?.size) continue;
-      const names = Array.from(authors, (id) =>
-        id === this.userId ? 'you' : userName(nicks.get(id) ?? shortId(id)),
-      );
       const mine = authors.has(this.userId);
+      const others = Array.from(authors).filter((id) => id !== this.userId);
+      const names = others.map((id) => userName(nicks.get(id) ?? shortId(id)));
       const count = authors.size;
       summary.push({ reaction, count, mine, names: names.toSorted() });
     }
@@ -2942,8 +2968,10 @@ class ChatApplication extends Application {
       ?.find(({ id }) => id === fileId);
     if (!file) return;
     const entries = [];
-    if (isVideoFile(file)) entries.push(['save-video', 'Save', 'bookmark']);
-    entries.push(['download', 'Download', 'download']);
+    if (isVideoFile(file)) {
+      entries.push(['save-video', t('chat.menu.save'), 'bookmark']);
+    }
+    entries.push(['download', t('chat.menu.download'), 'download']);
     const items = entries.map(([action, label, icon]) => ({
       action,
       label,
@@ -2956,7 +2984,7 @@ class ChatApplication extends Application {
       ...place,
       id,
       items,
-      label: 'Attachment actions',
+      label: t('chat.menu.attachment'),
       select: (entry, button) => this.chooseMenuItem(button, id, false),
       close: (reason) => this.menuDismissed(reason),
     });
@@ -3008,7 +3036,7 @@ class ChatApplication extends Application {
     const select = (entry, button) => this.chooseMenuItem(button, id, isLifted);
     const close = (reason) => this.menuDismissed(reason);
     const lifted = isLifted ? item : null;
-    const label = 'Message actions';
+    const label = t('chat.menu.message');
     const options = { id, mine, items, anchor, point, item: lifted, label };
     this.menu.open({ ...options, reactions, select, close });
     this.updateBackdrop();
@@ -3020,48 +3048,52 @@ class ChatApplication extends Application {
     const kind = this.messageList.kind(item);
     const items = [];
     if (kind === 'post') {
-      items.push({ action: 'article', label: 'Open post' });
+      items.push({ action: 'article', label: t('chat.menu.openPost') });
     } else {
-      items.push({ action: 'reply', label: 'Reply' });
-      items.push({ action: 'reply-quote', label: 'Quote' });
+      items.push({ action: 'reply', label: t('chat.menu.reply') });
+      items.push({ action: 'reply-quote', label: t('chat.menu.quote') });
     }
     if (kind === 'message') {
-      items.push({ action: 'selection', label: 'Thread' });
-      items.push({ action: 'share', label: 'Share' });
-      items.push({ action: 'forward', label: 'Forward' });
+      items.push({ action: 'selection', label: t('chat.menu.thread') });
+      items.push({ action: 'share', label: t('chat.menu.share') });
+      items.push({ action: 'forward', label: t('chat.menu.forward') });
     }
     if (this.isOwn(record?.author)) {
-      items.push({ action: 'edit', label: 'Edit' });
+      items.push({ action: 'edit', label: t('chat.menu.edit') });
     }
     if (this.canDelete(record)) {
-      items.push({ action: 'delete', label: 'Delete' });
+      items.push({ action: 'delete', label: t('chat.menu.delete') });
     }
-    if (kind === 'message') items.push({ action: 'pick', label: 'Select' });
+    if (kind === 'message') {
+      items.push({ action: 'pick', label: t('chat.menu.select') });
+    }
     const studio = kind === 'message' && this.commentStudio(record);
     if (studio) {
       const label = studio.isCommentShown(id)
-        ? 'Hide from screen'
-        : 'Show on screen';
+        ? t('chat.menu.hideScreen')
+        : t('chat.menu.showScreen');
       items.push({ action: 'screen-comment', label });
     }
-    const pinLabel = record?.pinned ? 'Unpin' : 'Pin';
+    const pinLabel = record?.pinned ? t('chat.menu.unpin') : t('chat.menu.pin');
     items.push({ action: 'pin', label: pinLabel });
     items.push({
       action: 'bookmark',
-      label: isSaved ? 'Remove bookmark' : 'Bookmark',
+      label: isSaved ? t('chat.menu.unbookmark') : t('chat.menu.bookmark'),
     });
     items.push({
       action: 'follow',
-      label: isFollowed ? 'Unfollow thread' : 'Follow thread',
+      label: isFollowed ? t('chat.menu.unfollow') : t('chat.menu.follow'),
     });
     const hasText = Boolean(record?.content || record?.title);
-    if (hasText) items.push({ action: 'copy', label: 'Copy text' });
+    if (hasText) items.push({ action: 'copy', label: t('chat.menu.copy') });
     if (record?.seq > 0) {
-      items.push({ action: 'check-history', label: 'Check this message' });
+      items.push({ action: 'check-history', label: t('chat.menu.check') });
     }
     const spoken = record && (record.title || record.content?.trim());
     if (canSpeak() && spoken) {
-      const label = this.speech.isReading(id) ? 'Stop reading' : 'Read aloud';
+      const label = this.speech.isReading(id)
+        ? t('chat.menu.stopReading')
+        : t('chat.menu.readAloud');
       items.push({ action: 'read-aloud', label });
     }
     for (const entry of items) {
@@ -3188,7 +3220,8 @@ class ChatApplication extends Application {
       preview: (isOn) => this.preferences.setPreview(isOn),
       personId: () => this.userId,
       device: () => this.deviceId,
-      copy: (text, notice = 'Copied') => this.writeClipboard(text, notice),
+      copy: (text, notice = t('app.copy.copied')) =>
+        this.writeClipboard(text, notice),
       library: () => this.openLibrary(),
       about: () => this.aboutState(),
       versionAction: () => actions.versionClick(),
@@ -3203,6 +3236,8 @@ class ChatApplication extends Application {
       history: (retry) => this.readHistory(retry),
       storageDetails: (signal) => this.measureStorage(signal),
       isRecording: () => this.isRecording(),
+      holdsLanguage: () => this.holdsLanguage(),
+      report: (error) => this.report(error),
       isOffline: () => !navigator.onLine || !this.connected,
       periods: (isShown) => this.nodeHistory.toggle(isShown),
     };
@@ -3305,7 +3340,7 @@ class ChatApplication extends Application {
 
   presentPair(fragment) {
     if (this.link) return void this.openPairing('join', fragment);
-    this.showNotification('Linked devices are unavailable', 'warning');
+    this.showNotification(t('account.linked.unavailable'), 'warning');
   }
 
   async identityChanged(reason) {
@@ -3315,7 +3350,7 @@ class ChatApplication extends Application {
     this.access.reset();
     await this.refreshIdentity();
     if (reason === 'enroll' || reason === 'recover') {
-      this.showNotification('This device now uses the linked account');
+      this.showNotification(t('account.linked.enrolled'));
     }
     await this.identity.sync();
   }
@@ -3418,7 +3453,8 @@ class ChatApplication extends Application {
   }
 
   paintBrand() {
-    const context = this.app.viewName === 'dashboard' ? 'Dashboard' : '';
+    const context =
+      this.app.viewName === 'dashboard' ? t('shell.dashboard') : '';
     this.sidebar.paintBrand(context);
   }
 
@@ -3460,16 +3496,16 @@ class ChatApplication extends Application {
   }
 
   openWatchCollection(id) {
-    const { label } = COMMANDS[id];
+    const label = t(COMMANDS[id].label);
     const details = (page) => this.api.protectedfiles.details(page);
     this.openCollectionView(id, label, (body) =>
-      renderWatchLibrary(this.personal, body, label, { details }),
+      renderWatchLibrary(this.personal, body, id, { details }),
     );
   }
 
   openCatalogue() {
     const { groups } = this;
-    this.openCollectionView('catalogue', 'Chats on this node', (body) =>
+    this.openCollectionView('catalogue', t('shell.catalogue'), (body) =>
       renderCatalogue(body, {
         load: (args) => this.api.chat.catalogue(args),
         open: (chat) => {
@@ -3497,7 +3533,7 @@ class ChatApplication extends Application {
   async listInCatalogue(chat) {
     try {
       await this.api.chat.list({ chat, shown: true });
-      this.showNotification('Shown in the catalogue of this node');
+      this.showNotification(t('shell.catalogue.shown'));
     } catch (error) {
       this.report(error);
     }
@@ -3628,13 +3664,33 @@ class ChatApplication extends Application {
     }
   }
 
+  get isCalling() {
+    return Boolean(this.callOpening || this.callSession);
+  }
+
+  holdsLanguage() {
+    const isBusy = this.isCalling;
+    return isBusy || this.isRecording() || this.languageHolds.size > 0;
+  }
+
+  holdLanguage(pending) {
+    if (!pending) return;
+    const release = () => {
+      this.languageHolds.delete(pending);
+      this.settings?.releaseLanguage();
+    };
+    this.languageHolds.add(pending);
+    pending.finally(release);
+  }
+
   renderRecordingsState() {
     const isOpen = this.recordingsView.isOpen;
-    const isBusy = Boolean(this.callOpening || this.callSession);
+    const isBusy = this.isCalling;
     const isRecording = this.isRecording();
     this.recordingsView.captureBusy = isBusy;
     this.sidebar.paintRecordings(isOpen, isRecording);
     this.settings?.refresh();
+    this.settings?.releaseLanguage();
   }
 
   isRecording() {
@@ -3709,7 +3765,7 @@ class ChatApplication extends Application {
   handlePin({ id, isUnpin }) {
     if (isUnpin) {
       const scope = this.room.pins?.scope ?? '';
-      const failure = 'Could not change the pin';
+      const failure = t('error.chat.pin');
       const body = { at: Date.now() };
       return void this.sendChange(scope, 'unpin', id, body, failure);
     }
@@ -3722,7 +3778,7 @@ class ChatApplication extends Application {
     this.header.panel = this.panel;
     this.renderCaptureButtons();
     if (!this.panel) return;
-    this.panelView.heading = PANELS[this.panel];
+    this.panelView.heading = t(PANELS[this.panel]);
     this.panelView.caption = this.panel === 'capture';
     if (this.panel === 'pins') this.renderPins();
     else if (this.panel === 'members') this.renderMembers(contacts);
@@ -3773,12 +3829,16 @@ class ChatApplication extends Application {
     self.nick = this.username;
     self.avatar = this.ownProfile.photo;
     self.status = this.connected || this.mesh.linked > 0 ? 'online' : 'offline';
-    const role = this.mesh.isLeader ? 'mesh tab' : 'follower tab';
-    const members = [{ ...self, state: `you, ${role}` }];
+    const role = this.mesh.isLeader
+      ? t('shell.member.mesh')
+      : t('shell.member.follower');
+    const members = [{ ...self, state: t('shell.member.you', { role }) }];
     for (const contact of contacts) {
-      const state = STATES[contact.status];
-      const seen = contact.time ? `, ${dayOf(contact.time)}` : '';
-      members.push({ ...contact, state: `${state}${seen}` });
+      const status = t(STATES[contact.status]);
+      const state = contact.time
+        ? t('shell.member.seen', { status, day: dayOf(contact.time) })
+        : status;
+      members.push({ ...contact, state });
     }
     this.panelView.paintMembers(members);
   }
@@ -3817,9 +3877,9 @@ class ChatApplication extends Application {
 
   renderCaptureButtons() {
     const supported = typeof MediaRecorder === 'function';
-    const inCall = Boolean(this.callOpening || this.callSession);
+    const inCall = this.isCalling;
     const direct = isPair(this.chat);
-    const title = inCall ? 'Use the record control in your call' : '';
+    const title = inCall ? t('shell.capture.busy') : '';
     const captureChat = this.capture?.context().chat;
     this.header.paintCapture({
       hidden: !supported || !direct,
@@ -3832,19 +3892,11 @@ class ChatApplication extends Application {
 
   openCapture(chat) {
     const canRecord = typeof MediaRecorder === 'function';
-    const isBusy = Boolean(this.callOpening || this.callSession);
+    const isBusy = this.isCalling;
     const isShared = Boolean(chat && !isPair(chat));
     if (!canRecord || isBusy || isShared) return;
-    if (this.app.viewName === 'collections') {
-      this.closeCollections();
-      return void this.afterPop(() => this.openCapture(chat));
-    }
-    if (this.app.viewName === 'dashboard') {
-      this.closeDashboard();
-      return void this.afterPop(() => this.openCapture(chat));
-    }
-    if (this.settings.isOpen) {
-      this.closeSettings();
+    if (COVERS.includes(this.app.viewName)) {
+      this.closeViews('recordings');
       return void this.afterPop(() => this.openCapture(chat));
     }
     if (this.capture?.context().chat === chat) return void this.closePanel();
@@ -3857,7 +3909,7 @@ class ChatApplication extends Application {
     if (this.capture) this.stopCaptureNow();
     const context = {
       chat,
-      chatName: chat ? this.chatName(chat) : 'capture',
+      chatName: chat ? this.chatName(chat) : SOLO_NAME,
       call: '',
     };
     const hooks = {
@@ -3902,8 +3954,13 @@ class ChatApplication extends Application {
     const capture = this.capture;
     if (!capture) return;
     this.capture = null;
+    const ending = Promise.withResolvers();
+    this.holdLanguage(ending.promise);
     this.renderRecordingsState();
-    capture.dispose().catch((error) => this.report(error));
+    capture
+      .dispose()
+      .catch((error) => this.report(error))
+      .finally(ending.resolve);
   }
 
   askLeaveCapture(next = () => {}) {
@@ -3932,9 +3989,9 @@ class ChatApplication extends Application {
       try {
         return Boolean(
           await askConfirm({
-            title: 'Stop the recording and close?',
-            lines: ['You are recording.'],
-            action: 'stop',
+            title: t('shell.capture.stop'),
+            lines: [t('shell.capture.recording')],
+            action: t('shell.capture.stop.action'),
           }),
         );
       } catch {
@@ -4038,8 +4095,7 @@ class ChatApplication extends Application {
     const { article } = this.room;
     const root = isMessage ? threadRootOf(this.view, id, article) : '';
     if (!root) {
-      const text = 'No replies to this message yet';
-      return void this.showNotification(text, 'warning');
+      return void this.showNotification(t('chat.notice.noReplies'), 'warning');
     }
     this.enterThread(root, id);
     if (scroll && this.isFar(id)) this.scrollToSelection(this.itemOf(id));
@@ -4208,8 +4264,7 @@ class ChatApplication extends Application {
 
   startQuotedReply(id) {
     const text = plainOf(this.recordOf(id)?.content ?? '');
-    const line = text.replace(/\s+/g, ' ').trim();
-    const prefix = line.slice(0, QUOTE_LENGTH).trim();
+    const prefix = squash(text).slice(0, QUOTE_LENGTH).trim();
     this.startReply(id, this.menuFragment || prefix);
   }
 
@@ -4235,7 +4290,7 @@ class ChatApplication extends Application {
     if (room !== this.room) return false;
     if (!found) {
       if (room.linked === id) room.linked = '';
-      this.showNotification('The message is not available', 'warning');
+      this.showNotification(t('chat.notice.unavailable'), 'warning');
       return false;
     }
     this.renderMessages(false);
@@ -4349,7 +4404,7 @@ class ChatApplication extends Application {
       return void this.handleSettingsKey(event);
     }
     if (this.lightbox.isOpen) {
-      const step = LIGHTBOX_KEYS[event.key];
+      const step = inlineStep(event.target, LIGHTBOX_KEYS[event.key]);
       if (step) this.lightbox.step(step);
       return;
     }
@@ -4607,7 +4662,7 @@ class ChatApplication extends Application {
     const { room } = this;
     const args = { chat: scope, text, limit: SEARCH_LIMIT };
     if (cursor) args.cursor = cursor;
-    const direct = scope.startsWith('direct:');
+    const direct = isDirectScope(scope);
     const search = this.searchTimer;
     let result;
     do {
@@ -4697,7 +4752,7 @@ class ChatApplication extends Application {
       trigger: anchor ?? item?.querySelector('.row-more'),
       anchor,
       point: anchor ? null : place.point,
-      label: 'Actions',
+      label: t('shell.menu.actions'),
       select: (entry) => this.chooseNavItem(entry, target),
     });
   }
@@ -4705,26 +4760,38 @@ class ChatApplication extends Application {
   navMenuItems(target) {
     const pinned = this.isSidebarPinned(keyOf(target));
     const items = [
-      { action: 'pin', label: pinned ? 'Unpin' : 'Pin', pinned: !pinned },
+      {
+        action: 'pin',
+        label: pinned ? t('shell.nav.unpin') : t('shell.nav.pin'),
+        pinned: !pinned,
+      },
     ];
     if (target.kind === 'contact') {
       const blocked = isBlocked(target.id);
       if (!blocked) {
-        items.push({ action: 'contact-request', label: 'Request contact' });
+        items.push({
+          action: 'contact-request',
+          label: t('shell.nav.requestContact'),
+        });
       }
       items.push({
         action: 'contact-block',
-        label: blocked ? 'Unblock contact' : 'Block contact',
+        label: blocked ? t('shell.nav.unblock') : t('shell.nav.block'),
       });
     }
     const isOpen = isListed(target.id) && !isRostered(target.id);
     if (isOpen && this.access.isAdministrator) {
-      items.push({ action: 'catalogue', label: 'Show in the catalogue' });
+      items.push({
+        action: 'catalogue',
+        label: t('shell.nav.catalogue'),
+      });
     }
     const isKept = target.kind === 'contact' || target.kind === 'group';
     const isFollowed = this.groups.isOnlyFollowed(target.id);
-    const label =
-      isKept || isFollowed ? LEAVE_LABELS[target.kind] : `Hide ${target.kind}`;
+    const leave = isKept || isFollowed;
+    const label = leave
+      ? t(LEAVE_LABELS[target.kind])
+      : t(HIDE_LABELS[target.kind]);
     items.push({ action: 'leave', label });
     return items;
   }
@@ -4736,7 +4803,7 @@ class ChatApplication extends Application {
       await this.personalReady;
       if (!userId || userId !== this.userId) return;
       if (!this.canUsePersonal()) {
-        throw new Error('Sidebar pins are unavailable.');
+        throw fail('chat/pins');
       }
       await this.personal.act('sidebar-pins', { type: 'pin', key, pinned });
     } catch (error) {
@@ -4777,18 +4844,14 @@ class ChatApplication extends Application {
       target.kind === 'contact' && this.directList.get(chat)?.state === 'open';
     if (remove) {
       if (this.contactState(chat) === 'blocked') {
-        this.showNotification('Unblock this contact before removing them.');
+        this.showNotification(t('chat.notice.unblockRemove'));
         return;
       }
       const expected = { userId: this.userId, deviceId: this.deviceId };
       const confirmed = await askConfirm({
-        title: 'Remove contact?',
-        lines: [
-          name,
-          'History stays. Your earlier links stop working for this person.',
-          RESTORE_CONTACT,
-        ],
-        action: 'Remove contact',
+        title: t('chat.remove.title'),
+        lines: [name, t('chat.remove.history'), t('account.restore')],
+        action: t('chat.remove.action'),
       });
       if (!confirmed) return;
       try {
@@ -4802,7 +4865,8 @@ class ChatApplication extends Application {
     if (isFollowed) this.groups.unfollow(chat);
     else if (!this.hidden.hide(rule.kind, target.id)) return;
     const isKept = target.kind === 'contact' || target.kind === 'group';
-    const message = isKept || isFollowed ? rule.text(name) : `Hidden ${name}`;
+    const message =
+      isKept || isFollowed ? rule.text(name) : t('shell.hide.hidden', { name });
     this.logger.log(message);
     if (this.chat === chat) this.selectChat(this.homeChat(chat));
     else this.render();
@@ -4917,11 +4981,11 @@ class ChatApplication extends Application {
   hasNick() {
     this.syncUsername();
     if (!this.userId) {
-      this.showNotification('Your device identity is not ready', 'warning');
+      this.showNotification(t('chat.notice.identity'), 'warning');
       return false;
     }
     if (this.username) return true;
-    this.showNotification('Please enter your nick', 'warning');
+    this.showNotification(t('chat.notice.nick'), 'warning');
     this.openSettings('profile');
     this.afterPop(() => this.settingsScreen.pages.profile.focusNick());
     return false;
@@ -5044,8 +5108,10 @@ class ChatApplication extends Application {
         continue;
       }
       const max = formatSize(MAX_PROTECTED_FILE);
-      const text = `${file.name}: files from 1 byte to ${max}`;
-      this.showNotification(text, 'warning');
+      this.showNotification(
+        t('chat.notice.fileSize', { name: file.name, max }),
+        'warning',
+      );
     }
     draft.files = pending;
     if (chat !== this.chat) return;
@@ -5083,7 +5149,7 @@ class ChatApplication extends Application {
     const isEmpty = content === '' && media.length === 0;
     if (isEmpty || !this.hasNick() || this.contactState(chat)) return;
     if (!this.windowOf(chat)) {
-      return void this.showNotification('This conversation is not available');
+      return void this.showNotification(t('chat.notice.conversation'));
     }
     const outgoing = this.outgoingOf(content);
     const taken = this.takeDraft();
@@ -5094,8 +5160,7 @@ class ChatApplication extends Application {
       this.returnDraft(chat, draft, taken);
       if (error?.name === 'AbortError') return;
       this.report(error);
-      const text = 'Could not send the message. Your draft is still here.';
-      return void this.showNotification(text, 'error');
+      return void this.showNotification(t('error.chat.send'), 'error');
     }
     if (this.drafts.get(chat) === draft) this.storeDraft(chat);
     if (!sent) return;
@@ -5153,12 +5218,12 @@ class ChatApplication extends Application {
   }
 
   async holdOne(file, scope, tracking) {
-    const fallback = isVideoFile(file) ? 'Video' : 'file';
+    const fallback = isVideoFile(file) ? t('chat.video') : t('chat.file');
     const name = nfc(file.name || fallback);
     const mime = typeOf(file.type) || 'application/octet-stream';
     const task = tracking?.task ?? null;
     const signal = tracking?.signal ?? null;
-    task?.update({ detail: 'Uploading' });
+    task?.update({ detail: t('chat.activity.uploading') });
     const meta = { chat: scope, name, mime, task, signal };
     const held = await holdFile(this.metacom, file, meta);
     const dimensions = await imageSize(file);
@@ -5168,7 +5233,7 @@ class ChatApplication extends Application {
   async sendDraft(outgoing, media) {
     const { content, targets } = outgoing;
     const owner = this.userId;
-    if (!owner) throw new Error('Device identity is unavailable');
+    if (!owner) throw fail('chat/identity');
     const files = [];
     const openings = [];
     const closeOpenings = () => {
@@ -5185,7 +5250,7 @@ class ChatApplication extends Application {
           if (file.details) sent.details = file.details;
           files.push(sent);
           if (!task) continue;
-          const detail = 'Opening the video in the chat';
+          const detail = t('chat.activity.opening');
           task.update({ detail, progress: UPLOAD_SHARE });
           openings.push({ task, name: held.name });
         } catch (error) {
@@ -5194,7 +5259,7 @@ class ChatApplication extends Application {
         }
       }
       if (owner !== this.userId) {
-        throw new Error('The account has changed');
+        throw fail('chat/account');
       }
       const body = outgoing.isPost
         ? this.postBodyOf(content, files, targets)
@@ -5224,7 +5289,7 @@ class ChatApplication extends Application {
     if (active) mine.add(reaction);
     else mine.delete(reaction);
     const reactions = [...mine].sort();
-    const failure = 'Could not save the reaction';
+    const failure = t('error.chat.reaction');
     const body = { reactions };
     const { scope } = holder;
     const sent = await this.sendChange(scope, 'react', id, body, failure);
@@ -5241,7 +5306,7 @@ class ChatApplication extends Application {
       await this.api.chat.retry({ chat: holder.scope, opId: id });
     } catch (error) {
       this.report(error);
-      this.showNotification('Could not send the message again', 'error');
+      this.showNotification(t('error.chat.resend'), 'error');
     }
   }
 
@@ -5254,14 +5319,14 @@ class ChatApplication extends Application {
       this.transfers.forget(id);
     } catch (error) {
       this.report(error);
-      this.showNotification('Could not cancel the message', 'error');
+      this.showNotification(t('error.chat.cancelSend'), 'error');
     }
   }
 
   copyText(id) {
     const record = this.recordOf(id);
     const parts = [record?.title, record?.content].filter(Boolean);
-    this.writeClipboard(parts.join('\n'), 'Copied to clipboard');
+    this.writeClipboard(parts.join('\n'), t('app.copy.clipboard'));
   }
 
   checkMessage(id) {
@@ -5282,7 +5347,7 @@ class ChatApplication extends Application {
       if (chat === this.chat) this.closeRecordings();
       this.afterPop(() => this.addFiles(files, chat));
     } catch (error) {
-      this.showNotification(error.message, 'warning');
+      this.showNotification(shownError(error), 'warning');
     }
   }
 
@@ -5292,7 +5357,7 @@ class ChatApplication extends Application {
     await this.saveVideo(id, record.chat, async () => {
       const blob = await loadFile(record);
       if (!blob) {
-        throw new Error('The video is not available yet. Try again shortly.');
+        throw fail('chat/video');
       }
       return new File([blob], record.name, { type: record.mime });
     });
@@ -5310,12 +5375,12 @@ class ChatApplication extends Application {
       const imported = await importVideo(file, signal, { chat, chatName });
       try {
         await this.refreshRecordings();
-        this.showNotification('Video saved to Recordings');
+        this.showNotification(t('chat.notice.videoSaved'));
       } finally {
         imported.finish();
       }
     } catch (error) {
-      this.showNotification(error.message, 'warning');
+      this.showNotification(shownError(error), 'warning');
     } finally {
       saving.delete(key);
     }
@@ -5334,16 +5399,13 @@ class ChatApplication extends Application {
     if (!this.hasNick()) return null;
     const destinations = this.switchEntries()
       .filter(({ hidden, peer, locked }) => !hidden && !peer && !locked)
-      .map((entry) => ({
-        id: entry.peer ? pairOf(this.userId, entry.peer) : entry.id,
-        label: entry.label,
-      }));
+      .map(({ id, label }) => ({ id, label }));
     return { destinations, current: this.chat };
   }
 
   publishFile(chat, file) {
     if (!this.scopeOf(chat) || this.contactState(chat)) {
-      throw new Error('This chat can not receive files.');
+      throw fail('chat/files');
     }
     this.selectChat(chat);
     this.addFiles([file], chat);
@@ -5371,7 +5433,7 @@ class ChatApplication extends Application {
     shareContact({
       api: this.api.direct,
       expected,
-      copy: (link) => this.writeClipboard(link, 'Contact link copied'),
+      copy: (link) => this.writeClipboard(link, t('app.copy.contact')),
       open: (link) => this.openContactLink(link, expected),
     });
   }
@@ -5400,16 +5462,13 @@ class ChatApplication extends Application {
       this.directState(view);
       this.offerContact(result.peer, link, result.endpoint);
     } catch {
-      this.showNotification('Ask for a new contact link', 'warning');
+      this.showNotification(t('account.link.renew'), 'warning');
     }
   }
 
   offerContact(peer, link, endpoint) {
     if (!isStrongId(peer)) {
-      return void this.showNotification(
-        'Ask for a new contact link',
-        'warning',
-      );
+      return void this.showNotification(t('account.link.renew'), 'warning');
     }
     if (peer === this.userId) return;
     const chat = pairOf(this.userId, peer);
@@ -5420,18 +5479,18 @@ class ChatApplication extends Application {
     if (state !== 'none' && !canAsk) return;
     const expected = { userId: this.userId, deviceId: this.deviceId };
     const nick = this.nickMap().get(peer) ?? shortId(peer);
-    openCollection('Request contact', (body, close) => {
+    const ask = (body, close) => {
       const alias = element('input');
-      alias.setAttribute('aria-label', 'Your nickname');
-      alias.placeholder = 'Your nickname';
+      alias.setAttribute('aria-label', t('account.request.nick'));
+      alias.placeholder = t('account.request.nick');
       alias.maxLength = 32;
       body.append(
-        element('p', '', `Send a contact request to ${userName(nick)}?`),
+        element('p', '', t('account.request.ask', { name: userName(nick) })),
       );
       if (endpoint) body.append(element('p', 'pairing-rows', endpoint));
       if (!this.username) body.append(alias);
       body.append(
-        button('Send request', () => {
+        button(t('account.request.send'), () => {
           if (!this.username) {
             if (!alias.value.trim()) return void alias.focus();
             this.settingsScreen.pages.profile.nick = alias.value;
@@ -5441,7 +5500,8 @@ class ChatApplication extends Application {
           close();
         }),
       );
-    });
+    };
+    this.afterPop(() => openCollection(t('account.request.title'), ask));
   }
 
   contactState(chat) {
@@ -5467,7 +5527,7 @@ class ChatApplication extends Application {
       this.directState(await api.state());
     } catch (error) {
       this.report(error);
-      this.showNotification('Could not update the contact request', 'error');
+      this.showNotification(t('error.chat.contactRequest'), 'error');
     }
   }
 
@@ -5486,21 +5546,18 @@ class ChatApplication extends Application {
     this.composerView.unavailable = Boolean(state) || chat === '';
     const waiting = item?.pending && !state;
     const note = waiting
-      ? 'Waiting for this contact to accept your new request.'
+      ? t('account.request.waiting')
       : this.groups.detailOf(chat);
-    const detail = item?.keyChanged
-      ? 'This contact’s server key changed. Delivery to that server is ' +
-        'paused. Check with your contact before using a new invitation.'
-      : note;
+    const detail = item?.keyChanged ? t('account.request.keyChanged') : note;
     this.requestBar.paint(chat, state, detail);
     if (isPair(chat) && state === 'removed') {
-      this.requestBar.replaceChildren(element('p', '', RESTORE_CONTACT));
+      this.requestBar.replaceChildren(element('p', '', t('account.restore')));
     }
     if (
       (waiting || state === 'outgoing') &&
       !this.requestBar.querySelector('button')
     ) {
-      const cancel = element('button', 'link-btn', 'Cancel');
+      const cancel = element('button', 'link-btn', t('account.request.cancel'));
       cancel.dataset.action = 'cancel';
       this.requestBar.append(cancel);
     }
@@ -5535,7 +5592,9 @@ class ChatApplication extends Application {
     const files = this.view.attachments.get(id);
     saveRecord(this.chat, record, files)
       .then((isSaved) => {
-        const text = isSaved ? 'Message bookmarked' : 'Bookmark removed';
+        const text = isSaved
+          ? t('chat.notice.bookmarked')
+          : t('chat.notice.unbookmarked');
         this.showNotification(text);
       })
       .catch((error) => this.report(error));
@@ -5550,7 +5609,9 @@ class ChatApplication extends Application {
     this.collections
       .follow(this.chat, id)
       .then((isFollowed) => {
-        const text = isFollowed ? 'Following thread' : 'Unfollowed thread';
+        const text = isFollowed
+          ? t('chat.notice.following')
+          : t('chat.notice.unfollowed');
         this.showNotification(text);
       })
       .catch((error) => this.report(error));
@@ -5561,7 +5622,7 @@ class ChatApplication extends Application {
     const record = holder?.get(id);
     if (!record) return;
     const type = record.pinned === true ? 'unpin' : 'pin';
-    const failure = 'Could not change the pin';
+    const failure = t('error.chat.pin');
     const body = { at: Date.now() };
     this.sendChange(holder.scope, type, id, body, failure);
   }
@@ -5577,15 +5638,14 @@ class ChatApplication extends Application {
 
   shareMessage(id) {
     const url = messageUrl(this.chat, id);
-    this.writeClipboard(url, 'Link copied');
+    this.writeClipboard(url, t('app.copy.link'));
   }
 
   openOrigin(id) {
     const record = this.recordOf(id);
     const chat = record?.source ? placeOf(record.source)?.chat : '';
     if (!chat) {
-      const text = 'The original message is not available';
-      return void this.showNotification(text, 'warning');
+      return void this.showNotification(t('chat.notice.origin'), 'warning');
     }
     this.openLink({ chat, message: record.forwarded });
   }
@@ -5602,13 +5662,11 @@ class ChatApplication extends Application {
   openLink({ chat, message, at = null }) {
     const peer = this.peerOf(chat);
     if (isPair(chat) && !peer) {
-      const text = 'This link points to a direct chat of other people';
-      return void this.showNotification(text, 'warning');
+      return void this.showNotification(t('chat.notice.linkDirect'), 'warning');
     }
     const isKnown = this.summaries.has(chat) && !this.groups.isConcealed(chat);
     if (isRostered(chat) && !isKnown) {
-      const text = 'This link points to a group you are not in';
-      return void this.showNotification(text, 'warning');
+      return void this.showNotification(t('chat.notice.linkGroup'), 'warning');
     }
     this.closeCollections();
     this.closeDashboard();
@@ -5657,19 +5715,21 @@ class ChatApplication extends Application {
     const { chat, userId } = this;
     const records = this.deletableRecords(ids);
     if (records.length === 0) return false;
-    const count = plural(records.length, 'message', 'messages');
-    const question = records.length === 1 ? 'this message' : count;
+    const title =
+      records.length === 1
+        ? t('chat.delete.one')
+        : t('chat.delete.many', { count: records.length });
     const scope = this.windowHolding(records[0].id)?.scope ?? '';
     const isOthers = records.some((record) => !this.isOwn(record.author));
     const allowed = await askConfirm({
-      title: `Delete ${question}?`,
-      lines: isOthers ? ['It goes for everybody in this chat.'] : [],
-      action: 'delete',
+      title,
+      lines: isOthers ? [t('chat.delete.others')] : [],
+      action: t('chat.delete.action'),
     });
     if (!allowed || !scope) return false;
     const at = Date.now();
     const target = this.targetId();
-    const failure = 'Could not delete the selected messages';
+    const failure = t('error.chat.delete');
     const deleted = [];
     for (const { id } of records) {
       if (userId !== this.userId || chat !== this.chat) return false;
@@ -5695,9 +5755,9 @@ class ChatApplication extends Application {
       if (id === this.room.editing) this.dropEdit();
       if (id === target) this.setQuote('');
     }
-    this.logger.log('Deleted:', count);
+    this.logger.log('Deleted:', deleted.length);
     if (deleted.length > 0) {
-      this.showUndo(`Deleted ${count}`, () => {
+      this.showUndo(t('chat.delete.undo', { count: deleted.length }), () => {
         for (const { id, mark } of deleted) {
           this.restoreMessage(scope, id, mark).catch((error) => {
             this.report(error);
@@ -5720,7 +5780,7 @@ class ChatApplication extends Application {
     const cancel = mark && this.api.chat.cancel({ chat: scope, opId: mark });
     if (await cancel) return;
     if (this.directList.get(placeOf(scope)?.chat)?.foreign) return;
-    const failure = 'Could not restore the message';
+    const failure = t('error.chat.restore');
     await this.sendChange(scope, 'restore', id, { at: Date.now() }, failure);
   }
 
@@ -5777,8 +5837,7 @@ class ChatApplication extends Application {
     if (isPost(record)) return void this.savePostEdit(record, content);
     const hasFiles = (this.view?.attachments.get(id) ?? []).length > 0;
     if (content === '' && !hasFiles) {
-      const text = 'A message needs text or files, use Delete to remove it';
-      return void this.showNotification(text, 'warning');
+      return void this.showNotification(t('chat.notice.emptyEdit'), 'warning');
     }
     if (content === record.content) return void this.cancelEdit();
     const holder = this.windowHolding(id);
@@ -5789,7 +5848,7 @@ class ChatApplication extends Application {
     );
     const edited = Date.now();
     const body = withMentions({ content: nfc(content), edited }, targets);
-    const failure = 'Could not save the edit';
+    const failure = t('error.chat.edit');
     const sent = await this.sendChange(holder.scope, 'edit', id, body, failure);
     if (!sent) return;
     if (this.chat === chat && this.room.editing === id) this.cancelEdit();
@@ -5801,10 +5860,7 @@ class ChatApplication extends Application {
     const title = lines[0].trim();
     const content = lines.slice(1).join('\n').trim();
     if (!title || title.length > MAX_LENGTH || content.length > TEXT_LENGTH) {
-      return void this.showNotification(
-        'A post needs a title and text within the length limit',
-        'warning',
-      );
+      return void this.showNotification(t('chat.notice.postLimit'), 'warning');
     }
     this.cancelEdit();
     if (title === record.title && content === record.content) return;
@@ -5816,7 +5872,7 @@ class ChatApplication extends Application {
     const fields = { content: nfc(content), edited, title: nfc(title) };
     const body = withMentions(fields, targets);
     const scope = this.windowHolding(record.id)?.scope ?? '';
-    const failure = 'Could not save the edit';
+    const failure = t('error.chat.edit');
     this.sendChange(scope, 'edit', record.id, body, failure);
   }
 
@@ -5826,8 +5882,7 @@ class ChatApplication extends Application {
       .filter((record) => record && !isPost(record) && !isDeleted(record));
     if (records.length === 0) return;
     this.forwarding = records.map((record) => record.id);
-    const count = plural(records.length, 'message', 'messages');
-    const prompt = `Forward ${count} to`;
+    const prompt = t('chat.forward.prompt', { count: records.length });
     this.switcher.open(this.forwardEntries(), prompt);
     this.updateBackdrop();
     this.pushLayer('switcher');
@@ -5857,19 +5912,20 @@ class ChatApplication extends Application {
       const files = attachments.get(id) ?? [];
       try {
         if (files.length && isClosed(holder.scope)) {
-          throw new Error('Protected attachments cannot be forwarded');
+          throw fail('chat/forward');
         }
         const original = { id, ...record };
         await this.forwardOne(scope, holder.scope, original, files);
       } catch (error) {
         this.report(error);
-        this.showNotification('Could not forward the selected messages');
+        this.showNotification(t('error.chat.forward'));
         return;
       }
     }
-    const count = plural(ids.length, 'message', 'messages');
-    this.showNotification(`Forwarded ${count} to ${entry.label}`);
-    this.logger.log(`Forwarded ${count} to`, entry.label);
+    this.showNotification(
+      t('chat.forward.done', { count: ids.length, name: entry.label }),
+    );
+    this.logger.log('Forwarded', ids.length, entry.label);
   }
 
   async forwardOne(scope, source, record, files) {
@@ -5901,7 +5957,7 @@ class ChatApplication extends Application {
     const copies = [];
     for (const file of files) {
       const blob = await loadFile(file);
-      if (!blob) throw new Error('A file is not on this device yet');
+      if (!blob) throw fail('chat/missing');
       const { name, mime } = file;
       const meta = { chat: scope, name, mime };
       const held = await holdFile(this.metacom, blob, meta);
@@ -6002,9 +6058,11 @@ class ChatApplication extends Application {
   copyPicked() {
     const lineOf = (record) => pickLine(record, this.authorOf(record));
     const lines = this.pickedIds().map((id) => lineOf(this.recordOf(id)));
-    const count = plural(lines.length, 'message', 'messages');
     this.closePicking();
-    this.writeClipboard(lines.join('\n'), `Copied ${count}`);
+    this.writeClipboard(
+      lines.join('\n'),
+      t('app.copy.count', { count: lines.length }),
+    );
   }
 
   forwardPicked() {
@@ -6059,7 +6117,9 @@ class ChatApplication extends Application {
   }
 
   showStatus(connected) {
-    const text = connected ? 'Server connected' : 'Server disconnected';
+    const text = connected
+      ? t('shell.server.connected')
+      : t('shell.server.disconnected');
     const isReconnect = !connected || this.hasConnected;
     const type = connected ? 'info' : 'warning';
     this.hasConnected ||= connected;
@@ -6072,7 +6132,7 @@ class ChatApplication extends Application {
 
   report(error) {
     this.logger.log('Request failed:', error.message);
-    this.showNotification('Request failed', 'error');
+    this.showNotification(t('error.app.request'), 'error');
   }
 
   canRestart() {
@@ -6089,8 +6149,7 @@ class ChatApplication extends Application {
     return (
       isFree &&
       !hasFileWork() &&
-      !this.callOpening &&
-      !this.callSession &&
+      !this.isCalling &&
       !this.recordingsView.isOpen &&
       !this.recordings?.importing &&
       !this.recordings?.publishing.size &&
@@ -6123,10 +6182,7 @@ class ChatApplication extends Application {
       mounted: (mode) => {
         if (mode === 'mini') return;
         this.speech.close();
-        this.closeSettings();
-        this.closeRecordings();
-        this.closeCollections();
-        this.closeDashboard();
+        this.closeViews();
       },
       nick: () => this.username,
       hasNick: () => this.username !== '',
@@ -6141,8 +6197,7 @@ class ChatApplication extends Application {
       stream: (args) => this.api.stream.whip(args),
       recordStart: (record) => this.recordRecordingStart(record),
       recordStop: (record) => this.recordRecordingStop(record),
-      confirm: (title, action = 'ok') =>
-        askConfirm({ title, lines: [], action }),
+      confirm: (title, action) => askConfirm({ title, lines: [], action }),
       focusChat: (id) => this.focusCallChat(id),
       unread: (chat) => this.unreadOf(chat),
       changed: () => this.scheduleRender(),
@@ -6159,9 +6214,11 @@ class ChatApplication extends Application {
       copyLink: (call) => this.copyCallLink(call),
       handoff: () => this.handoffCall(),
       ready: () => this.linkReady ?? Promise.resolve(),
-      closed: () => {
+      closed: (ending) => {
         this.callSession = null;
+        this.holdLanguage(ending);
         this.renderRecordingsState();
+        this.settings.releaseLanguage();
       },
       leave: () => this.closeCall(),
       isText: (element) => isEditable(element),
@@ -6258,7 +6315,7 @@ class ChatApplication extends Application {
     if (typeof call !== 'string') return;
     const stage = this.callStage;
     if (stage?.session?.call === call && data.by) {
-      const text = `${stage.nickOf(data.by)} ended the call`;
+      const text = t('call.ended', { name: stage.nickOf(data.by) });
       this.showNotification(text, 'info', stage.announcements);
     }
     this.endLive(call);
@@ -6346,7 +6403,7 @@ class ChatApplication extends Application {
       const id = state?.call;
       const token = typeof result?.token === 'string' ? result.token : '';
       if (typeof id !== 'string' || id === '') {
-        throw new Error('Call did not start');
+        throw fail('call/start');
       }
       return { id, token, state, created: true };
     } catch (error) {
@@ -6362,13 +6419,17 @@ class ChatApplication extends Application {
     if (this.callLeaving) await this.callLeaving;
     const session = this.callStage?.session;
     if (!session) return;
-    this.callStage.detach();
-    const leaving = session.leave().catch((error) => this.report(error));
-    this.callLeaving = leaving;
+    const closing = Promise.withResolvers();
+    this.holdLanguage(closing.promise);
+    let leaving = null;
     try {
+      this.callStage.detach();
+      leaving = session.leave().catch((error) => this.report(error));
+      this.callLeaving = leaving;
       await leaving;
     } finally {
       if (this.callLeaving === leaving) this.callLeaving = null;
+      closing.resolve();
     }
   }
 
@@ -6401,20 +6462,21 @@ class ChatApplication extends Application {
     const devices = await session.api.call.handoff({ call, endpoint });
     if (this.callSession !== session) return;
     if (devices.length === 0) {
-      return void this.showNotification('Open XXII on another linked device');
+      return void this.showNotification(t('call.move.none'));
     }
-    openCollection('Move call', (body, close) => {
+    openCollection(t('call.move.title'), (body, close) => {
       for (const { deviceId, name } of devices) {
-        const label = `${name} · ${deviceId.slice(0, 6)}`;
+        const label = t('call.move.device', {
+          name,
+          id: deviceId.slice(0, 6),
+        });
         body.append(
           button(label, () => {
             close();
             if (this.callSession !== session) return;
             session.api.call
               .handoff({ call, endpoint, target: deviceId })
-              .then(() =>
-                this.showNotification('Continue the call on that device'),
-              )
+              .then(() => this.showNotification(t('call.move.continue')))
               .catch((error) => this.report(error));
           }),
         );
@@ -6427,9 +6489,9 @@ class ChatApplication extends Application {
     if (!owner || this.callSession || expires < Date.now()) return;
     if (isPair(chat) && this.contactState(chat)) return;
     const confirmed = await askConfirm({
-      title: 'Move the call to this device?',
-      lines: ['The other device leaves once you join here.'],
-      action: 'Continue',
+      title: t('call.move.ask'),
+      lines: [t('call.move.leaves')],
+      action: t('call.move.action'),
     });
     if (!confirmed || owner !== this.userId || expires < Date.now()) return;
     if (this.callSession) return;
@@ -6549,7 +6611,7 @@ class ChatApplication extends Application {
   }
 
   async openPresentedCall(link) {
-    if (this.callSession || this.callOpening) return;
+    if (this.isCalling) return;
     const left = await this.leaveCapture();
     if (!left) return;
     this.attachCallEvents();
@@ -6601,7 +6663,7 @@ class ChatApplication extends Application {
     const result = await this.callApi().link({ call });
     const token = typeof result?.token === 'string' ? result.token : '';
     const url = callUrl(call, token);
-    await this.writeClipboard(url, 'Link copied');
+    await this.writeClipboard(url, t('app.copy.link'));
     return url;
   }
 
@@ -6618,9 +6680,8 @@ class ChatApplication extends Application {
   }
 
   callFailed(error) {
-    const text = CALL_ERRORS[error?.code];
-    if (text) this.showNotification(text, 'warning');
-    else this.report(error);
+    if (error?.code !== 'call/forbidden') return void this.report(error);
+    this.showNotification(shownError(error), 'warning');
   }
 
   async startCall(chat, options = {}) {
@@ -6731,6 +6792,7 @@ class ChatApplication extends Application {
       return opId;
     });
     this.recordingCards.set(id, card);
+    this.holdLanguage(card);
     if (typeof stopped === 'number') this.endRecordingCard(id, chat, stopped);
     this.refreshRecordings();
   }
@@ -6748,9 +6810,10 @@ class ChatApplication extends Application {
     const card = this.recordingCards.get(id) ?? Promise.resolve(stored);
     this.recordingCards.delete(id);
     const body = { at: Math.round(stopped) };
-    card
+    const ended = card
       .then((opId) => opId && this.sendCard(chat, 'end', body, opId))
       .catch((error) => this.report(error));
+    this.holdLanguage(ended);
   }
 
   recordRecordingStop({ id, chat, stopped }) {
@@ -6781,8 +6844,7 @@ class ChatApplication extends Application {
   }
 
   conflictsRecovered(count) {
-    const noun = count === 1 ? 'conflict needs' : 'conflicts need';
-    this.showNotification(`${count} ${noun} review`, 'warning');
+    this.showNotification(t('shell.conflicts', { count }), 'warning');
   }
 
   showNotification(message, type = 'info', region = null) {

@@ -21,6 +21,7 @@ const PEER = {
 const MODULE = `${STATIC}transport-protection.js`;
 
 const load = () => import(MODULE);
+const bare = (text) => `${text ?? ''}`.replace(/[\u2068\u2069]/g, '');
 
 const server = (url, link = 'websocket') => {
   const hops = [facts.serviceWorkerHop(), facts.urlHop(link, url, true)];
@@ -59,9 +60,12 @@ test('a node over TLS is never called trusted', async () => {
   const { describeTransport } = await load();
   const node = { kind: 'node' };
   const description = describeTransport(server('wss://example.com'), node);
-  assert.equal(description.label, 'Server example.com, identity not verified');
+  assert.equal(
+    bare(description.label),
+    'Server example.com, identity not verified',
+  );
   assert.equal(description.level, 'basic');
-  assert.equal(description.warning, '');
+  assert.equal(bare(description.warning), '');
   assert.doesNotMatch(JSON.stringify(description), /trusted/i);
   assert.doesNotMatch(description.detail, /end-to-end/i);
 });
@@ -70,7 +74,10 @@ test('a node with an accepted key is not trusted yet', async () => {
   const { describeTransport } = await load();
   const protection = sealed('wss://example.com', 'selected');
   const description = describeTransport(protection, { kind: 'node' });
-  assert.equal(description.label, 'Server example.com, identity not verified');
+  assert.equal(
+    bare(description.label),
+    'Server example.com, identity not verified',
+  );
   assert.doesNotMatch(JSON.stringify(description), /trusted/i);
 });
 
@@ -79,7 +86,7 @@ test('ordinary traffic on TLS is not end-to-end protected', async () => {
   const protection = server('wss://example.com:8443');
   const description = describeTransport(protection, { kind: 'ordinary' });
   assert.equal(
-    description.label,
+    bare(description.label),
     'Connection to example.com:8443, encrypted in transit only',
   );
   assert.equal(description.level, 'basic');
@@ -91,7 +98,10 @@ test('an unencrypted network hop warns', async () => {
   const protection = server('ws://example.com');
   const description = describeTransport(protection, { kind: 'node' });
   assert.equal(description.level, 'warning');
-  assert.match(description.warning, /^Unencrypted connection to example.com/);
+  assert.match(
+    bare(description.warning),
+    /^Unencrypted connection to example.com/,
+  );
   assert.equal(description.blocking, false);
   const ordinary = describeTransport(protection, { kind: 'ordinary' });
   assert.equal(ordinary.level, 'warning');
@@ -100,7 +110,7 @@ test('an unencrypted network hop warns', async () => {
 test('sealing all traffic in the session suppresses the warning', async () => {
   const { describeTransport } = await load();
   const all = describeTransport(sealed('ws://example.com', 'all'));
-  assert.equal(all.warning, '');
+  assert.equal(bare(all.warning), '');
   assert.equal(all.level, 'basic');
   const selected = describeTransport(sealed('ws://example.com', 'selected'));
   assert.equal(selected.level, 'warning');
@@ -111,7 +121,7 @@ test('a hop that is not known may be unencrypted', async () => {
   for (const protection of [null, undefined, {}, { hops: [] }]) {
     const description = describeTransport(protection, { kind: 'node' });
     assert.equal(description.level, 'warning');
-    assert.match(description.warning, /unknown/);
+    assert.match(bare(description.warning), /unknown/);
   }
   const unknown = facts.describeProtection([facts.unknownHop()]);
   assert.equal(describeTransport(unknown).level, 'warning');
@@ -123,8 +133,8 @@ test('a connection that is closed has nothing to warn about', async () => {
   const options = { kind: 'node', connected: false };
   const description = describeTransport(protection, options);
   assert.equal(description.level, 'idle');
-  assert.equal(description.label, 'Not connected');
-  assert.equal(description.warning, '');
+  assert.equal(bare(description.label), 'Not connected');
+  assert.equal(bare(description.warning), '');
 });
 
 test('a link inside the origin is local', async () => {
@@ -132,7 +142,7 @@ test('a link inside the origin is local', async () => {
   const protection = facts.describeProtection([facts.portHop()]);
   const description = describeTransport(protection);
   assert.equal(description.level, 'local');
-  assert.equal(description.warning, '');
+  assert.equal(bare(description.warning), '');
 });
 
 test('exemption needs a listed origin and loopback', async () => {
@@ -142,7 +152,7 @@ test('exemption needs a listed origin and loopback', async () => {
   const exempt = describeTransport(local, { development: listed });
   assert.equal(exempt.level, 'development');
   assert.equal(exempt.warning, '');
-  assert.equal(exempt.detail, 'Unencrypted local development server.');
+  assert.equal(bare(exempt.detail), 'Unencrypted local development server.');
   const unlisted = describeTransport(local, { development: { origins: [] } });
   assert.equal(unlisted.level, 'warning');
   const missing = describeTransport(local);
@@ -224,32 +234,35 @@ test('every unencrypted hop must be exempt', async () => {
 test('a verified peer session is end-to-end encrypted', async () => {
   const { describeTransport } = await load();
   const direct = describeTransport(channel('direct', {}), { kind: 'mesh' });
-  assert.equal(direct.label, 'Direct, end-to-end encrypted');
+  assert.equal(bare(direct.label), 'Direct, end-to-end encrypted');
   assert.equal(direct.level, 'protected');
   assert.equal(direct.warning, '');
   const relayed = describeTransport(channel('relay', {}), { kind: 'mesh' });
-  assert.equal(relayed.label, 'Through a relay that sees only encrypted data');
+  assert.equal(
+    bare(relayed.label),
+    'Through a relay that sees only encrypted data',
+  );
   assert.equal(relayed.level, 'protected');
   const unknown = describeTransport(channel('unknown', {}), { kind: 'mesh' });
-  assert.equal(unknown.label, 'End-to-end encrypted, route unknown');
+  assert.equal(bare(unknown.label), 'End-to-end encrypted, route unknown');
 });
 
 test('a peer without a verified session is not verified', async () => {
   const { describeTransport } = await load();
   const options = { kind: 'swarm' };
   const direct = describeTransport(channel('direct'), options);
-  assert.equal(direct.label, 'Direct connection, peer not verified');
+  assert.equal(bare(direct.label), 'Direct connection, peer not verified');
   assert.equal(direct.level, 'basic');
   assert.equal(direct.warning, '');
   const relay = describeTransport(channel('relay'), options);
-  assert.equal(relay.label, 'Through a relay, peer not verified');
+  assert.equal(bare(relay.label), 'Through a relay, peer not verified');
   const unknown = describeTransport(channel('unknown'), options);
-  assert.equal(unknown.label, 'Peer connection, peer not verified');
+  assert.equal(bare(unknown.label), 'Peer connection, peer not verified');
   const pending = describeTransport(channel('direct', { state: 'pending' }));
-  assert.equal(pending.label, 'Direct connection, peer not verified');
+  assert.equal(bare(pending.label), 'Direct connection, peer not verified');
   const unverified = { peer: { ...PEER, verified: false } };
   const rejected = describeTransport(channel('direct', unverified));
-  assert.equal(rejected.label, 'Direct connection, peer not verified');
+  assert.equal(bare(rejected.label), 'Direct connection, peer not verified');
 });
 
 test('a failed session is a blocking notice with a retry', async () => {
@@ -264,7 +277,7 @@ test('a failed session is a blocking notice with a retry', async () => {
   assert.equal(node.retry, true);
   assert.equal(node.review, true);
   assert.equal(node.code, 'EUNTRUSTED');
-  assert.match(node.label, /EUNTRUSTED/);
+  assert.match(bare(node.label), /EUNTRUSTED/);
   const mesh = describeTransport(failed('EUNTRUSTED', hops), { kind: 'mesh' });
   assert.equal(mesh.review, false);
   assert.equal(mesh.retry, true);
@@ -296,9 +309,9 @@ test('a node that offers no session blocks, and says why', async () => {
   assert.equal(description.level, 'blocked');
   assert.equal(description.blocking, true);
   assert.equal(description.code, 'EPROTECTION');
-  assert.equal(description.label, 'Connection blocked (EPROTECTION)');
+  assert.equal(bare(description.label), 'Connection blocked (EPROTECTION)');
   assert.equal(
-    description.detail,
+    bare(description.detail),
     'The server does not support protected sessions.',
   );
   assert.equal(description.review, false);
@@ -333,12 +346,12 @@ test('a node whose key matches its pin is a trusted server', async () => {
   const protection = sealed('wss://example.com', 'selected');
   const pinned = protection.endpoint.peer.fingerprint;
   const description = describeTransport(protection, { kind: 'node', pinned });
-  assert.equal(description.label, 'Trusted server example.com');
+  assert.equal(bare(description.label), 'Trusted server example.com');
   assert.equal(description.level, 'basic');
-  assert.equal(description.warning, '');
-  assert.match(description.detail, /pinned key/);
-  assert.match(description.detail, /TLS/);
-  assert.match(description.detail, /can read/);
+  assert.equal(bare(description.warning), '');
+  assert.match(bare(description.detail), /pinned key/);
+  assert.match(bare(description.detail), /TLS/);
+  assert.match(bare(description.detail), /can read/);
   assert.doesNotMatch(description.detail, /end-to-end/i);
 });
 
@@ -349,7 +362,7 @@ test('a node is trusted only with every condition at once', async () => {
   const pinned = endpoint.peer.fingerprint;
   const node = { kind: 'node', pinned };
   const trusted = (value, options = node) =>
-    /^Trusted server/.test(describeTransport(value, options).label);
+    /^Trusted server/.test(bare(describeTransport(value, options).label));
   assert.equal(trusted(protection), true);
   assert.equal(trusted(protection, { kind: 'node' }), false);
   assert.equal(trusted(protection, { kind: 'node', pinned: '' }), false);
@@ -404,7 +417,7 @@ test('application encryption is read from the application', async () => {
   const { describeApplication } = await load();
   const description = describeApplication(true);
   assert.equal(
-    description.label,
+    bare(description.label),
     'End-to-end encrypted; the server stores ciphertext',
   );
   assert.equal(description.level, 'protected');
@@ -415,7 +428,10 @@ test('application encryption is read from the application', async () => {
 
 test('forwarded media names who can see and hear it', async () => {
   const { describeRelayedMedia } = await load();
-  assert.equal(describeRelayedMedia('Ann'), 'via Ann, who can see and hear it');
+  assert.equal(
+    bare(describeRelayedMedia('Ann')),
+    'via Ann, who can see and hear it',
+  );
   assert.equal(
     describeRelayedMedia(''),
     'via a participant, who can see and hear it',
@@ -439,7 +455,10 @@ test('a plain hop next to a peer hop still warns', async () => {
   const protection = facts.describeProtection(hops);
   const description = describeTransport(protection, { kind: 'mesh' });
   assert.equal(description.level, 'warning');
-  assert.match(description.warning, /^Unencrypted connection to example.com/);
+  assert.match(
+    bare(description.warning),
+    /^Unencrypted connection to example.com/,
+  );
   const first = facts.describeProtection([peer, plain]);
   assert.equal(describeTransport(first).level, 'warning');
   const secure = facts.urlHop('websocket', 'wss://example.com');
@@ -494,11 +513,11 @@ test('a peer is verified by a bound, verified session', async () => {
   const hop = forged.hops[0];
   assert.equal(hop.authenticated, 'verified');
   const description = describeTransport(forged, { kind: 'mesh' });
-  assert.equal(description.label, 'Direct connection, peer not verified');
+  assert.equal(bare(description.label), 'Direct connection, peer not verified');
   assert.equal(description.level, 'basic');
   const unbound = { ...verified.endpoint, binding: 'none' };
   const loose = describeTransport({ ...verified, endpoint: unbound });
-  assert.equal(loose.label, 'Direct connection, peer not verified');
+  assert.equal(bare(loose.label), 'Direct connection, peer not verified');
   const clear = verified.hops.map((item) => ({ ...item, encryption: 'none' }));
   const plain = describeTransport({ ...verified, hops: clear });
   assert.equal(plain.level, 'warning');
@@ -533,13 +552,13 @@ test('the time of the next automatic retry is told in words', async () => {
   assert.equal(describeRetry(Number.NaN, now), '');
   assert.equal(describeRetry(now, now), 'Retrying now.');
   assert.equal(describeRetry(now - 1000, now), 'Retrying now.');
-  const text = describeRetry(now + 30_000, now);
+  const text = bare(describeRetry(now + 30_000, now));
   assert.match(text, /^Automatic retry at \d{1,2}[:.]\d{2}[:.]\d{2}/);
-  const clock = new Date(now + 30_000).toLocaleTimeString([], {
+  const clock = new Intl.DateTimeFormat('en', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-  });
+  }).format(now + 30_000);
   assert.equal(text, `Automatic retry at ${clock}.`);
 });
 
@@ -559,7 +578,7 @@ test('a blocked connection offers a retry only when one can run', async () => {
 test('a link that is being built says that it connects', async () => {
   const { describeConnecting } = await load();
   const description = describeConnecting('mesh');
-  assert.equal(description.label, 'Connecting…');
+  assert.equal(bare(description.label), 'Connecting…');
   assert.equal(description.level, 'idle');
   assert.equal(description.blocking, false);
   assert.equal(description.kind, 'mesh');

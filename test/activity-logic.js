@@ -55,3 +55,11 @@ test('activity lists running work and drops it when finished', async () => {
     ],
   );
 });
+
+test('progress is reported once for each whole percent', async () => {
+  const { eachPercent } = await import('../application/static/activity.js');
+  const shown = [];
+  const report = eachPercent((ratio) => shown.push(ratio));
+  for (const ratio of [0, 0.004, 0.011, 0.019, 0.02, 1, 1]) report(ratio);
+  assert.deepEqual(shown, [0, 0.011, 0.02, 1]);
+});

@@ -7,6 +7,7 @@ import {
 import { fingerprintRows, isEventId } from './ids.js';
 import { askConfirm } from './confirm-dialog.js';
 import { preferenceEntries, preferencesFor } from './preferences.js';
+import { t } from './locale.js';
 
 const BOOK_KEY = 'xxii:contact-trust:';
 const OPEN = ['open', 'incoming', 'requested'];
@@ -108,20 +109,14 @@ const verifyContact = async (app, userId) => {
   const found = before.users[userId];
   if (!owner || !found) return;
   const head = found.changed || found.head;
-  const lines = [
-    'Compare with your contact under Verify account in Profile.',
-    ...fingerprintRows(userId),
-  ];
+  const lines = [t('account.verify.compare'), ...fingerprintRows(userId)];
   if (isEventId(found.changed)) {
-    lines.push(
-      'Compare the device list fingerprint too.',
-      ...fingerprintRows(head),
-    );
+    lines.push(t('account.verify.devices'), ...fingerprintRows(head));
   }
   const accepted = await askConfirm({
-    title: 'Verify contact',
+    title: t('account.verify.title'),
     lines,
-    action: 'Fingerprints match',
+    action: t('account.verify.action'),
   });
   if (!accepted || app.userId !== owner) return;
   const { contactBook: current } = app;

@@ -1,8 +1,11 @@
-import { entryDigest, readEntry } from './chat-entry.js';
-import { productId, productRecord } from './storage-schema.js';
+import { chunksOf } from './metautil.js';
+import { BATCH_BYTES, entryDigest } from './chat-entry.js';
+import { readEntry, wireBytes } from './chat-entry.js';
+import { productRecord } from './storage-schema.js';
 import { storageProducts } from './storage-products.js';
 import { queryPage } from './query-pages.js';
 import { queueLock } from './queue-lock.js';
+import { isDirectScope, pairOfScope } from './scopes.js';
 
 const ENTITY = 'chat-outbox';
 const LIMIT = 64;
@@ -29,6 +32,18 @@ const rank = ({ header }) => {
   return header.target ? 2 : 1;
 };
 
+// The next items one append takes, by their number and their bytes
+const partOf = (items, start) => {
+  const part = [];
+  let bytes = 0;
+  for (const item of items.slice(start, start + LIMIT)) {
+    bytes += wireBytes(item.text);
+    if (part.length > 0 && bytes > BATCH_BYTES) break;
+    part.push(item);
+  }
+  return part;
+};
+
 const createChatDelivery = (options) => {
   const { storage, userId, copyOf, replica, remote, nodes, heldOf } = options;
   const { verify, keyOf, pending, changed, report } = options;
@@ -38,7 +53,7 @@ const createChatDelivery = (options) => {
   let closed = false;
 
   const scopeOf = (chat) => {
-    if (!chat.startsWith('direct:')) return '';
+    if (!isDirectScope(chat)) return '';
     const other = remote(chat);
     if (!other) return '';
     const side = chat.endsWith(userId) ? 1 : 0;
@@ -89,16 +104,13 @@ const createChatDelivery = (options) => {
 
   const drop = async (job, scope, id) => {
     await check(job);
-    return storage.delete(productId(ENTITY, scope, id), {
-      entity: ENTITY,
-      scope,
-    });
+    return products.delete(ENTITY, scope, id);
   };
 
   const call = async (job, method, args) => {
     await check(job);
     const { chat } = job;
-    const reply = await nodes.call(chat.slice(7), `chats/${method}`, {
+    const reply = await nodes.call(pairOfScope(chat), `chats/${method}`, {
       chat,
       ...args,
     });
@@ -171,10 +183,10 @@ const createChatDelivery = (options) => {
       await save(job, scope, 'pass', { checked: done, through, before });
     }
     const limit = Math.min(LIMIT, before - done - 1);
-    const { entries } = await copy.read({ before, limit });
-    if (entries.length !== limit) return false;
+    const page = await copy.read({ before, limit });
+    if (page.missing.length > 0) return false;
     const own = [];
-    for (const entry of entries) {
+    for (const entry of page.entries) {
       const parsed = await checked(job, entry);
       if (parsed) own.push(parsed);
     }
@@ -188,7 +200,7 @@ const createChatDelivery = (options) => {
       missing.set(opId, item);
     }
     if (missing.size) await send(job, missing);
-    before -= limit;
+    before = page.next ?? 1;
     const more = before > done + 1;
     const next = more
       ? { checked: done, through, before }
@@ -232,9 +244,7 @@ const createChatDelivery = (options) => {
       available.add(commit);
       missing.set(key.header.opId, key);
     }
-    const extra = [...missing.values()];
-    for (let i = 0; i < extra.length; i += LIMIT) {
-      const items = extra.slice(i, i + LIMIT);
+    for (const items of chunksOf([...missing.values()], LIMIT)) {
       const known = await have(job, items);
       for (const item of items) {
         const { opId } = item.header;
@@ -278,8 +288,10 @@ const createChatDelivery = (options) => {
   async function send(job, batch) {
     const available = await dependencies(job, batch);
     const items = [...batch.values()].sort((a, b) => rank(a) - rank(b));
-    for (let start = 0; start < items.length; start += LIMIT) {
-      const part = items.slice(start, start + LIMIT);
+    let start = 0;
+    while (start < items.length) {
+      const part = partOf(items, start);
+      start += part.length;
       const results = await append(job, part);
       for (const [index, item] of part.entries()) {
         const { opId } = item.header;

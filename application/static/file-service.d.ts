@@ -229,6 +229,11 @@ interface FileService {
   describe(
     route: FileRoute,
   ): Promise<{ name: string; mime: string; length: number }>;
+  /**
+   * Whether `error` of `describe` or `range` is final: the node has the
+   * entry and not its file. Otherwise the file may still arrive.
+   */
+  isGone(route: FileRoute, error: unknown): Promise<boolean>;
   /** A cache miss returns `null`. A HEAD request never queues a download. */
   serveLocal(
     route: FileRoute,
@@ -263,6 +268,8 @@ declare function createFileService(options: {
     operation: string,
     blob: string,
   ): Promise<Uint8Array | null>;
+  /** Whether the own node has the entry, as far as the device knows. */
+  isStored?(chat: FileScope, operation: string): Promise<boolean>;
   nodeBlobs?: NodeBlobs | null;
   /** Devices and members to ask, in order, before the node. */
   peers?(entry: FileEntry): BlobPeer[];

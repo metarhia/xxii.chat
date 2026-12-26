@@ -1,14 +1,15 @@
 import { element, emit } from './view.js';
+import { t } from './locale.js';
 
 const NOTICES = {
-  unknown: 'This node has not accepted your account yet.',
-  requested: 'Your request for access waits for an administrator.',
-  refused: 'This node refused your request for access.',
-  withdrawn: 'This node no longer serves your account.',
+  unknown: 'notice.access.unknown',
+  requested: 'notice.access.requested',
+  refused: 'notice.access.refused',
+  withdrawn: 'notice.access.withdrawn',
 };
 
 const ACTIONS = {
-  unknown: 'Ask for access',
+  unknown: 'notice.access.ask',
 };
 
 class AccessNotice extends globalThis.HTMLElement {
@@ -27,13 +28,18 @@ class AccessNotice extends globalThis.HTMLElement {
   };
 
   paint(state) {
-    const text = NOTICES[state] ?? '';
+    const key = NOTICES[state] ?? '';
+    const text = key === '' ? '' : t(key);
     this.classList.toggle('hidden', text === '');
     if (state === this.#state) return;
     this.#state = state;
     this.replaceChildren();
     if (text === '') return;
-    const action = element('button', 'link-btn', ACTIONS[state] ?? 'Details');
+    const action = element(
+      'button',
+      'link-btn',
+      t(ACTIONS[state] ?? 'notice.access.details'),
+    );
     action.type = 'button';
     this.append(element('p', '', text), action);
   }

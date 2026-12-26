@@ -1,3 +1,4 @@
+import { chunksOf } from './metautil.js';
 import { fail } from './canonical.js';
 import { chatOf, isChat, shownAs } from './chat-entry.js';
 import { isRandomId } from './ids.js';
@@ -64,8 +65,7 @@ const createChatFollowing = (options) => {
   // node call, two when the node names a newer `about`
   const cardsOf = async (current, cards) => {
     const items = [];
-    for (let i = 0; i < cards.length; i += CARD_READS) {
-      const part = cards.slice(i, i + CARD_READS);
+    for (const part of chunksOf(cards, CARD_READS)) {
       const read = part.map((card) => cardOf(current, card));
       const done = await Promise.all(read);
       items.push(...done);

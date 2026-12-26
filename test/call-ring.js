@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
+const { watchNotices } = require('./fixtures/notices.js');
 const { JOIN } = require('./fixtures/media-call.js');
 
 const { CALL_FLAGS, ORIGIN, launch, front, waitFront } = harness;
@@ -39,8 +40,7 @@ const openTab = async (browser, browserContextId, nick, source = '') => {
   return { browserContextId, targetId, sessionId };
 };
 
-const waitFor = (browser, session, body, timeoutMs = 15000) =>
-  harness.waitUntil(browser, session, body, { timeoutMs });
+const waitFor = harness.waiter({ timeoutMs: 15000 });
 
 const grantNotes = async (browser, browserContextId) => {
   const permission = { name: 'notifications' };
@@ -112,7 +112,8 @@ const START = `app.syncUsername('${NICK}');
 const toastOf = () => `app.render();
   const toast = document.getElementById('incoming-call');
   if (!toast) throw new Error('no toast');
-  const text = toast.textContent || '';
+  const shown = toast.textContent || '';
+  const text = shown.replace(/[\\u2068\\u2069]/g, '');
   const title = ${JSON.stringify(`@${NICK} is calling`)};
   if (!text.includes(title)) throw new Error(text);
   const video = toast.querySelector('[data-action="video"]');
@@ -134,7 +135,8 @@ const GONE = `app.render();
 
 const MISSED = `app.render();
   const list = app.messageList;
-  const text = list ? list.textContent : '';
+  const shown = list ? list.textContent : '';
+  const text = shown.replace(/[\\u2068\\u2069]/g, '');
   const title = ${JSON.stringify(`missed call from @${NICK}`)};
   if (text.includes(title) && text.includes('call back')) return true;
   throw new Error(text.slice(0, 180));`;
@@ -222,10 +224,13 @@ test(
     const again = await grantNotes(browser, contextId);
     const permission = await readPermission(browser, backTab.sessionId);
     const noteTry = `${grant}; ${again}; permission=${permission}`;
+    const notices = await watchNotices(browser, backTab.sessionId);
     await run(caller.sessionId, START);
     await waitFront(browser, frontTab.sessionId, toastOf());
     await waitFront(browser, frontTab.sessionId, TONE);
     if (permission === 'granted') {
+      const tag = await run(backTab.sessionId, 'return app.ring.tag;');
+      await notices.until((notice) => notice.tag === tag);
       await waitFor(browser, backTab.sessionId, NOTE, 8000);
       await waitFor(browser, frontTab.sessionId, QUIET);
     } else {

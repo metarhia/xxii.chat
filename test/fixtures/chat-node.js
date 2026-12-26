@@ -221,8 +221,8 @@ const createChatNode = async ({ accounts = null }) => {
     for (;;) {
       const page = await chat.log.read({ after, limit: 128 });
       all.push(...page.entries);
-      if (page.entries.length < 128) return all;
-      after = page.entries.at(-1).seq;
+      if (page.next === null) return all;
+      after = page.next;
     }
   };
 

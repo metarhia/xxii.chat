@@ -86,8 +86,6 @@ declare const PAGE: number;
 /** Most targets or operations asked or learned at once. */
 declare const MAX_TARGETS: number;
 
-declare function chunksOf<T>(list: T[], size: number): T[][];
-
 /**
  * The entries of chats: fetched from the node in pages and kept in the
  * copy, verified and learned, read back as windows, pins, search results
@@ -95,11 +93,4 @@ declare function chunksOf<T>(list: T[], size: number): T[][];
  */
 declare function createChatPages(options: ChatPagesOptions): ChatPages;
 
-export {
-  ChatPagesOptions,
-  ChatPages,
-  PAGE,
-  MAX_TARGETS,
-  chunksOf,
-  createChatPages,
-};
+export { ChatPagesOptions, ChatPages, PAGE, MAX_TARGETS, createChatPages };

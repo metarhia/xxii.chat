@@ -104,6 +104,15 @@ To be released as 0.2.0. Changes since 0.1.74.
 - Watch in full screen, keep playlists and resume from your saved
   position. **Keep a copy** works offline after the download finishes,
   even for guests. A partial download can be resumed or removed.
+- A device removed from an account, and every device of an account whose
+  access is withdrawn, loses the TURN relay at once and after a restart.
+
+### Languages
+
+- Choose the interface language in Settings, Appearance. There are 26
+  languages, and **System** follows the browser. Arabic, Hebrew and
+  Persian are laid out right to left. Dates, numbers and sizes follow
+  the language.
 
 ### Nodes and storage
 

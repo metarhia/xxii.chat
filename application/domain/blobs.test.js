@@ -3,28 +3,16 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
     const { patch, createClient } = open(
-      'test/fixtures/multi-device/session-client.js',
+      './test/fixtures/multi-device/session-client.js',
     );
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.1', isRefused });
+    const { ok, isCode } = kit;
     const service = domain.blobs;
     const { storage } = db.globalstorage;
-
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code}`);
-      return value;
-    };
-    const isCode = (value, code) => {
-      node.assert.ok(isRefused(value), `${code} expected`);
-      node.assert.strictEqual(value.code, code);
-    };
 
     const alice = await kit.user('blob-alice');
     const bob = await kit.user('blob-bob');
@@ -37,18 +25,7 @@
     const founded = { chat: general, ops: [opened.text] };
     node.assert.ok(!isRefused(await domain.chats.append(writer, founded)));
 
-    const namespaceOf = () => 'files';
-    const store = async (scope, bytes) => {
-      const namespace = namespaceOf(scope);
-      const draft = await storage.binary.open({
-        namespace,
-        size: bytes.length,
-      });
-      await draft.write(bytes, 0);
-      const binary = await draft.seal();
-      await draft.close();
-      return binary;
-    };
+    const store = (bytes) => kit.store(storage, bytes);
     const fresh = (size = 64) => {
       const bytes = node.crypto.randomBytes(size);
       const id = node.crypto.hash('sha256', bytes);
@@ -104,7 +81,7 @@
       const files = [];
       for (let i = 0; i < count; i++) {
         const file = fresh(16);
-        file.binary = await store(scope, file.bytes);
+        file.binary = await store(file.bytes);
         await service.stage(scope, operation, file.binary, userId);
         files.push(file);
       }
@@ -181,7 +158,7 @@
         'protected/size',
       );
       const grant = ok(await write(writer, general, operation, file));
-      node.assert.strictEqual(grant.reference.namespace, namespaceOf(general));
+      node.assert.strictEqual(grant.reference.namespace, 'files');
       const ref = await service.refOf(
         general,
         alice.userId,
@@ -196,7 +173,7 @@
         'protected/record',
       );
       node.assert.strictEqual(await release(writer, grant), true);
-      const binary = await store(general, file.bytes);
+      const binary = await store(file.bytes);
       const upload = ok(await write(writer, general, operation, file));
       node.assert.ok(upload.token);
       ok(await release(writer, upload));
@@ -210,7 +187,7 @@
       async () => {
         const file = fresh();
         const sent = kit.randomId();
-        const binary = await store(general, file.bytes);
+        const binary = await store(file.bytes);
         await service.stage(general, sent, binary, alice.userId);
         const other = kit.randomId();
         const uploads = async (client, operation) => {
@@ -258,7 +235,7 @@
         const files = [fresh(), fresh()];
         const sent = kit.randomId();
         for (const file of files) {
-          file.binary = await store(general, file.bytes);
+          file.binary = await store(file.bytes);
           await service.stage(general, sent, file.binary, alice.userId);
         }
         const size = 64;
@@ -483,7 +460,7 @@
     await t.test('An unfinished ref never opens an existing body', async () => {
       const op = kit.randomId();
       const other = fresh();
-      const binary = await store(general, other.bytes);
+      const binary = await store(other.bytes);
       const grant = ok(await write(writer, general, op, other));
       await release(writer, grant);
       const [file] = await upload(general, op, alice.userId, 1);
@@ -537,6 +514,7 @@
         serves: (who) => who.userId !== userId && serves(who),
       });
       const undo = patch(pair, { foreign: userId });
+      conversation.index(pair);
       try {
         const keys = await kit.keysFor(a, 'a', chat, [a, b]);
         const file = fresh();
@@ -582,6 +560,7 @@
         guests.end(guest);
         restore();
         undo();
+        conversation.index(pair);
         accounts.foreign.delete(userId);
       }
     };
@@ -619,6 +598,26 @@
       }),
     );
 
+    await t.test('A pair signs its files, also from another node', () =>
+      direct(async ({ userId, pair, args }) => {
+        const { foreign } = domain.accounts;
+        const stranger = await kit.user('stranger');
+        foreign.set(stranger.userId, { state: stranger.state() });
+        const local = pair.from === userId ? pair.to : pair.from;
+        const lease = { scope: args.chat, principal: { userId: local } };
+        const signer = await service.signerOf(lease, userId);
+        node.assert.strictEqual(signer.userId, userId);
+        const others = [stranger.userId, alice.userId];
+        try {
+          for (const id of others) {
+            node.assert.strictEqual(await service.signerOf(lease, id), null);
+          }
+        } finally {
+          foreign.delete(stranger.userId);
+        }
+      }),
+    );
+
     await t.test('Two writers prove one file under its signer', () =>
       direct(
         async ({ guest, owner, userId, args, keys, ask, access, file }) => {
@@ -638,7 +637,7 @@
           const resized = { ...file.reference, size: 1 };
           isCode(await ask(guest, { reference: resized }), 'guest/unavailable');
           const local = access(owner, ok(second));
-          const binary = await store(chat, file.bytes);
+          const binary = await store(file.bytes);
           await local.publishedBinary(binary);
           await grant.publishedBinary(binary);
           node.assert.strictEqual(await refsOf(chat, operation), 1);
@@ -777,7 +776,7 @@
           ids: [file.id],
         });
       const old = kit.randomId();
-      const binary = await store(scope, file.bytes);
+      const binary = await store(file.bytes);
       await service.stage(scope, old, binary, alice.userId);
       await sealed(old, [alice]);
       await change([bob], []);
@@ -840,7 +839,7 @@
         const file = fresh();
         const own = `personal:${alice.userId}`;
         const first = kit.randomId();
-        const binary = await store(general, file.bytes);
+        const binary = await store(file.bytes);
         await service.stage(general, first, binary, alice.userId);
         const second = kit.randomId();
         await service.stage(own, second, binary, alice.userId);
@@ -900,7 +899,7 @@
     await t.test('One copy of the bytes serves two chats', async () => {
       const file = fresh();
       const own = `personal:${alice.userId}`;
-      const binary = await store(general, file.bytes);
+      const binary = await store(file.bytes);
       const first = kit.randomId();
       const second = kit.randomId();
       await service.stage(general, first, binary, alice.userId);
@@ -915,7 +914,7 @@
     // Over the wire: each write grant needs the account's own bytes
     const { host, port } = application.server;
     const origin = `http://${host || '127.0.0.1'}:${port}`;
-    const { connectAs } = open('test/fixtures/multi-device/node-client.js');
+    const { connectAs } = open('./test/fixtures/multi-device/node-client.js');
     const local = await npm.globalstorage.open({ memory: true });
     const manifestOf = async (bytes) => {
       const namespace = 'local';

@@ -1,6 +1,12 @@
 const BOOT_KEY = 'xxii:starting';
 const FAILED = 'XXII Chat could not start';
 
+const failedError = (code, message) => {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+};
+
 const waitForActivation = (service, registration, signal) => {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -25,7 +31,12 @@ const waitForActivation = (service, registration, signal) => {
         worker.addEventListener('statechange', check, options);
       }
       if (!worker || worker.state === 'redundant') {
-        finish(new Error('The service worker could not be installed.'));
+        finish(
+          failedError(
+            'error.shell.workerInstall',
+            'The service worker could not be installed.',
+          ),
+        );
       }
     };
     signal.addEventListener('abort', () => finish(signal.reason), options);
@@ -108,7 +119,10 @@ const registerNew = async (service, signal) => {
 const start = async (signal) => {
   signal.throwIfAborted();
   if (sessionStorage.getItem(BOOT_KEY) === location.href) {
-    throw new Error('The application shell could not be loaded.');
+    throw failedError(
+      'error.shell.shellLoad',
+      'The application shell could not be loaded.',
+    );
   }
   const service = navigator.serviceWorker;
   let registration = await service.getRegistration();
@@ -142,7 +156,9 @@ const show =
   (() => {
     const status = document.querySelector('[role="status"]');
     const retry = document.querySelector('button');
-    status.textContent = 'Could not start XXII Chat.';
+    const { failed = 'Could not start XXII Chat.' } =
+      status.parentElement.dataset;
+    status.textContent = failed;
     retry.hidden = false;
     retry.onclick = () => {
       sessionStorage.removeItem(BOOT_KEY);

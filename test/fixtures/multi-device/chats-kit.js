@@ -1,5 +1,6 @@
 'use strict';
 
+const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const build = require('./account-build.js');
 const session = require('./session-client.js');
@@ -17,6 +18,26 @@ const createKit = async ({ domain, network, isRefused }) => {
   const personal = await import(`${STATIC}personal-list.js`);
   const options = { domain, protocol, origin: ORIGIN, network, isRefused };
   const logins = session.createLogin(options);
+
+  const ok = (value) => {
+    assert.ok(!isRefused(value), `${value?.code} ${value?.cause}`);
+    return value;
+  };
+
+  const isCode = (value, code) => {
+    assert.ok(isRefused(value), `${code} expected`);
+    assert.strictEqual(value.code, code);
+  };
+
+  // Bytes the node holds, as an upload leaves them
+  const store = async (storage, bytes) => {
+    const size = bytes.length;
+    const draft = await storage.binary.open({ namespace: 'files', size });
+    await draft.write(bytes, 0);
+    const binary = await draft.seal();
+    await draft.close();
+    return binary;
+  };
 
   const signer = (user, label) => {
     const device = user.devices[label];
@@ -174,6 +195,9 @@ const createKit = async ({ domain, network, isRefused }) => {
     entry,
     keys,
     ...logins,
+    ok,
+    isCode,
+    store,
     user,
     publish,
     add,

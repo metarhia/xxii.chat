@@ -3,15 +3,17 @@ import { plainOf } from './markdown.js';
 import { DEFAULTS } from './app-settings.js';
 import { containerOf, isDeleted, isPair } from './chat.js';
 import { ChatWindow } from './chat-window.js';
+import { t } from './locale.js';
 
 const TEXT_LIMIT = 100;
-const NO_TEXT = 'New message';
 const TIMELINE = ['message', 'post'];
 
 const bodyOf = (content, withText) => {
-  if (!withText || typeof content !== 'string') return NO_TEXT;
+  if (!withText || typeof content !== 'string') {
+    return t('notice.message.empty');
+  }
   const text = plainOf(content).trim().slice(0, TEXT_LIMIT);
-  return text === '' ? NO_TEXT : text;
+  return text === '' ? t('notice.message.empty') : text;
 };
 
 const kindOf = ({ isDirect, isReply, isMention, settings }) => {
@@ -50,11 +52,12 @@ const noticeOf = ({
   });
   if (kind === '') return null;
   const nick = userName(names.nick(record.author, record.nick, chat));
-  const place = kind === 'reply' ? ` replied in ${names.chat(chat)}` : '';
-  const title =
-    kind === 'mention'
-      ? `${nick} mentioned you in ${names.chat(chat)}`
-      : `${nick}${place}`;
+  let title = nick;
+  if (kind === 'mention') {
+    title = t('notice.message.mention', { nick, chat: names.chat(chat) });
+  } else if (kind === 'reply') {
+    title = t('notice.message.reply', { nick, chat: names.chat(chat) });
+  }
   const body = bodyOf(record.content, settings.notifyText);
   const tag = `message:${id}`;
   return { type: 'xxii:notify', title, body, tag, chat, message: id };

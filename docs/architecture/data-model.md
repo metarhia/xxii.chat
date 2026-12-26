@@ -1,8 +1,7 @@
 # Data model
 
 Source of truth: `application/static/storage-schema.js`, used by both the
-browser and the node. `application/schemas/*.js` describes some entities in
-Metaschema syntax, but storage does not read it.
+browser and the node.
 
 ## Identity of a record
 
@@ -37,7 +36,7 @@ derive the same key for the same record. The two preference entities and
 | Personal collections  | `contacts`, `saved-messages`, `followed-threads`, `blocked-contacts`, `accepted-groups`, `direct-pairs`, `hidden`, `sidebar-pins`, `video-playlists`, `playlist-items`, `video-history`, `drafts`, `recordings`, `shared` | mutable   | `local`                    |
 | Local media           | `local-recording`, `local-recording-poster`, `local-file`, `local-studio-asset`, `local-studio-settings`                                                                                                                  | mutable   | `local`                    |
 | Files on the device   | `file-state`, `file-cache`, `file-hold` (encrypted at rest), `file-use`, `file-unlink`, `recording-publication`                                                                                                           | mutable   | `local`                    |
-| Node and installation | `selected-uplink`, `admission`, `installation`, `storage-maintenance`, `admin-transfers`, `leave-requests`, `period-check`                                                                                                | mutable   | `local`                    |
+| Node and installation | `selected-uplink`, `admission`, `installation`, `storage-maintenance`, `admin-transfers`, `leave-requests`, `period-check`, `turn-revocation`                                                                             | mutable   | `local`                    |
 | Signed history        | `period-node`, `period-finding`                                                                                                                                                                                           | mutable   | `local`                    |
 | Lists of chats        | `chat-entry` (lists on the node, their copies on devices), `chat-files`, `period-confirmation` (the node's confirmations of its clock), `account-entry` (account lists, a ledger)                                         | log       | `local`                    |
 | Chats on the node     | `chat-state`, `chat-meta`, `chat-read`, `chat-key`, `chat-member`, `chat-group`, `chat-author`, `chat-commit`, `chat-listed`, `blob-ref`, `file-link`, `erase-due`, `personal-name`, `personal-dead`, `personal-sweep`    | mutable   | `local`                    |
@@ -343,7 +342,7 @@ See [node access](../operations/configuration.md#access-to-the-node).
 | ----------------------------------- | --------------------------------------------------------------------- |
 | Browser OPFS, root of GlobalStorage | records, revisions, list copies, binaries, keys, journal, metadata    |
 | Browser IndexedDB                   | storage lease and rebuildable indexes                                 |
-| Browser Cache Storage               | release caches (`xxii.release.v9-<id>`) and `xxii.release.v9.meta`    |
+| Browser Cache Storage               | release caches (`xxii.release.v10-<id>`) and `xxii.release.v10.meta`  |
 | Browser `localStorage`              | not used; the worker puts the theme into the page it serves           |
 | Node `<XXII_DATA>/globalstorage`    | records, ledgers, lists, keys, signed periods, disk indexes and files |
 | Node memory                         | presence, calls, pairings, video rooms, rate limits                   |

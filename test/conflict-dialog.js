@@ -83,7 +83,7 @@ test('the conflict dialog and remembered choices', async (t) => {
 
   await run(FAKE);
   await run('await window.__conflicts.center.check(); return true;');
-  const shown = await run(TEXT);
+  const shown = (await run(TEXT)).replace(/[\u2068\u2069]/g, '');
   for (const part of [
     'Resolve a conflict',
     'The same fields changed in both versions',
@@ -105,7 +105,11 @@ test('the conflict dialog and remembered choices', async (t) => {
   await run(
     submit(0, `dialog.querySelector('textarea').value = '{ not json';`),
   );
-  assert.ok((await run(TEXT)).includes('The result is not valid JSON'));
+  assert.ok(
+    (await run(TEXT))
+      .replace(/[\u2068\u2069]/g, '')
+      .includes('The result is not valid JSON'),
+  );
   assert.equal(await run('return __conflicts.state.resolved.length;'), 0);
 
   const typed = `{"title":"typed","body":"y"}`;
@@ -181,7 +185,7 @@ test('the conflict dialog and remembered choices', async (t) => {
     await __conflicts.center.check();
     return true;
   `);
-  const authority = await run(TEXT);
+  const authority = (await run(TEXT)).replace(/[\u2068\u2069]/g, '');
   assert.ok(authority.includes('Only the authority of this collection'));
   assert.equal(
     await run(`return document.querySelector('xxii-conflict .confirm-action')

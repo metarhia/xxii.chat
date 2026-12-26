@@ -6,6 +6,7 @@ import { productRecord } from './storage-schema.js';
 import { storageProducts } from './storage-products.js';
 import { queryPage } from './query-pages.js';
 import { queueLock } from './queue-lock.js';
+import { isDirectScope } from './scopes.js';
 
 const POSITION = 'key-position';
 const MATERIAL = 'list-key';
@@ -82,7 +83,7 @@ const createKeyChain = (options) => {
 
   const place = (chat, position) => {
     const scope = positionScope(chat);
-    if (chat.startsWith('direct:')) return direct.place(scope, position);
+    if (isDirectScope(chat)) return direct.place(scope, position);
     return products.set(POSITION, scope, String(position.seq), position);
   };
 
@@ -126,7 +127,7 @@ const createKeyChain = (options) => {
   };
 
   const declareBroken = async (chat, commit) => {
-    if (chat.startsWith('direct:')) {
+    if (isDirectScope(chat)) {
       const members = await membersOf(chat);
       const states = await statesOf(chat, members);
       const numbers = new Map(members.map((id) => [id, states.get(id).number]));
@@ -185,7 +186,7 @@ const createKeyChain = (options) => {
     const keyed = await keyedAt(chat, commit);
     if (keyed === null) return { isKnown: false, material: null };
     if (keyed.seq >= seq || keyed.refused !== '') fail('entry/key');
-    if (!chat.startsWith('direct:')) {
+    if (!isDirectScope(chat)) {
       const last = await lastBefore(chat, seq);
       if (last?.seq !== keyed.seq) fail('entry/key');
     }
@@ -254,12 +255,12 @@ const createKeyChain = (options) => {
     const isPending =
       pending !== undefined &&
       isSameAccounts(pending.accounts, members, numbers);
-    const current = chat.startsWith('direct:')
+    const current = isDirectScope(chat)
       ? await direct.choose(positionScope(chat), members, numbers)
       : null;
     let newest = current;
     if (!newest && isPending) newest = pending;
-    if (!newest && !chat.startsWith('direct:')) {
+    if (!newest && !isDirectScope(chat)) {
       newest = await lastBefore(chat, NEWEST);
     }
     const isKeyed = newest?.kind === 'keys' && newest.refused === '';

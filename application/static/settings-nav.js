@@ -1,21 +1,22 @@
+import { t } from './locale.js';
 import { sidebarButton } from './sidebar-row.js';
 import { emit } from './view.js';
 
 const SECTIONS = [
-  ['profile', 'profile', 'Profile'],
-  ['appearance', 'appearance', 'Appearance'],
-  ['notifications', 'bell', 'Notifications'],
-  ['media', 'av', 'Audio & video'],
-  ['network', 'network', 'Network'],
-  ['access', 'people', 'Node access'],
-  ['periods', 'clock', 'Node history'],
-  ['recordings', 'recordings', 'Recordings'],
-  ['streaming', 'studio', 'Streaming'],
-  ['storage', 'storage', 'Storage'],
-  ['conflicts', 'sync', 'Sync conflicts'],
-  ['security', 'lock', 'Security'],
-  ['shortcuts', 'keyboard', 'Keyboard shortcuts'],
-  ['about', 'info', 'About'],
+  ['profile', 'profile'],
+  ['appearance', 'appearance'],
+  ['notifications', 'bell'],
+  ['media', 'av'],
+  ['network', 'network'],
+  ['access', 'people'],
+  ['periods', 'clock'],
+  ['recordings', 'recordings'],
+  ['streaming', 'studio'],
+  ['storage', 'storage'],
+  ['conflicts', 'sync'],
+  ['security', 'lock'],
+  ['shortcuts', 'keyboard'],
+  ['about', 'info'],
 ];
 
 class SettingsNav extends globalThis.HTMLElement {
@@ -27,8 +28,9 @@ class SettingsNav extends globalThis.HTMLElement {
       const doc = this.ownerDocument;
       const nav = doc.createElement('nav');
       nav.className = 'settings-list list';
-      nav.setAttribute('aria-label', 'Settings sections');
-      this.#buttons = SECTIONS.map(([section, icon, label]) => {
+      nav.setAttribute('aria-label', t('settings.nav.aria'));
+      this.#buttons = SECTIONS.map(([section, icon]) => {
+        const label = t(`settings.nav.${section}`);
         const button = sidebarButton(doc, { icon, label });
         button.dataset.section = section;
         if (section !== 'about') return button;

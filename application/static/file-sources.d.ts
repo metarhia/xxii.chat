@@ -43,7 +43,8 @@ declare function createShared<K, D, T>(): SharedRequests<K, D, T>;
  * One function that gives a blob checked by its digest. With `wait` 0
  * (start, seeking, short buffer) the node first, then peers; else peers
  * for up to `wait`, then the node. Busy, limited or missing on the node
- * still asks the peers before its error is given. Requests under way are
+ * still asks the peers before its error is given: `file/unavailable`
+ * when none has the blob, with `away` true when the node was not asked. Requests under way are
  * shared by id: only the bytes, never a refusal of another route, and
  * the last caller who leaves stops it.
  */

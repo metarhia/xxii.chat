@@ -30,8 +30,7 @@ const PING = `setInterval(() => {
 }, 500);
 return true;`;
 
-const waitFor = (browser, session, body, timeoutMs = 15000) =>
-  harness.waitUntil(browser, session, body, { timeoutMs });
+const waitFor = harness.waiter({ timeoutMs: 15000 });
 
 const selectorOf = (endpoint) =>
   JSON.stringify(`#call-view [data-endpoint="${endpoint}"]`);
@@ -100,7 +99,7 @@ const click = (action) => {
 
 const CARD = `app.render();
   const text = app.messageList ? app.messageList.textContent : '';
-  if (text.includes('2 in call')) return true;
+  if (text.replace(/[\\u2068\\u2069]/g, '').includes('2 in call')) return true;
   throw new Error(text.slice(0, 120));`;
 
 const RESTORED = `if (!app.connected) throw new Error('down');

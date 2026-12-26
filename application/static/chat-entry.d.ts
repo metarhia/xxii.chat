@@ -293,6 +293,10 @@ declare function entryDigest(text: string): Promise<string>;
 
 declare const LIST_VERSION: 3;
 declare const ENTRY_MAX_BYTES: number;
+/** Bytes of the texts in one append, unless a single text is larger. */
+declare const BATCH_BYTES: number;
+/** Bytes a text takes in the message of a call. */
+declare function wireBytes(text: string): number;
 declare const HEADER_MAX_BYTES: number;
 declare const BODY_MAX_BYTES: number;
 declare const MAX_BLOBS: number;
@@ -319,6 +323,11 @@ declare const TARGETS: Readonly<
 declare function chatOf(scope: string): ChatScope;
 declare function isChat(scope: string): boolean;
 /**
+ * A chat, group or feed: `chat:<mode>:<id>`, not its comments. Each has a
+ * roster; open chats keep only their owners and admins.
+ */
+declare function isListed(scope: string): boolean;
+/**
  * A chat of kind `chat` in mode `ordinary` or `closed`: members with
  * roles, a roster and requests. Open chats, comments and direct chats
  * have none of them on the device.
@@ -326,6 +335,7 @@ declare function isChat(scope: string): boolean;
 declare function isRostered(scope: string): boolean;
 /** `null`, or `{ seq, hash }` with a count and 64 hex characters. */
 declare function isRecordRef(value: unknown): value is RecordRef | null;
+declare function isParts(header: { parts: unknown; blobs: string[] }): boolean;
 declare function isShown(type: string): boolean;
 declare function isSealed(chat: ChatScope, type: EntryType): boolean;
 declare function fitsTarget(type: EntryType, targetType: EntryType): boolean;
@@ -361,6 +371,32 @@ declare function filesOf(body: object): FileItem[];
 declare function readEntry(text: string): ParsedEntry;
 /** A GlobalStorage entry of `chat-entry`. */
 declare function readStored(entry: StoredEntry): ReadStored;
+/**
+ * Reads the entry behind a stored one once for the life of the object given;
+ * `null` when erased, an `entry/` code each time when it is wrong. Every
+ * reader gets the same frozen result.
+ */
+type EntryReader = (entry: StoredEntry) => Readonly<ParsedEntry> | null;
+declare function createEntryReader(): EntryReader;
+declare function signedOf<T extends object>(
+  header: T,
+  bytes: Uint8Array,
+): Promise<T & { content: string }>;
+
+declare function derive(
+  material: Uint8Array,
+  header: { salt: string },
+): Promise<{ hash: Uint8Array; key: Uint8Array; nonce: Uint8Array }>;
+
+declare function finish<T extends { opId: string }>(
+  header: T,
+  payload: object,
+  bytes: Uint8Array,
+  signPrivate: CryptoKey,
+): Promise<{ text: string; header: T; opId: string }>;
+
+declare function readCt(text: unknown): Uint8Array;
+
 /** Open and ordinary chats, and `keys`, `members` in closed ones. */
 declare function createListEntry(
   options: ListCreateOptions,
@@ -412,11 +448,14 @@ export {
   StoredContent,
   StoredEntry,
   ReadStored,
+  EntryReader,
   HaveEntries,
   GuestChats,
   entryDigest,
   LIST_VERSION,
   ENTRY_MAX_BYTES,
+  BATCH_BYTES,
+  wireBytes,
   HEADER_MAX_BYTES,
   BODY_MAX_BYTES,
   MAX_BLOBS,
@@ -438,22 +477,29 @@ export {
   TARGETS,
   chatOf,
   isChat,
+  isListed,
   isRostered,
   shownAs,
   typesOf,
   chatIdOf,
   checkFounding,
   isRecordRef,
+  isParts,
   isShown,
   isSealed,
   fitsTarget,
   isTargetOf,
   checkBody,
   filesOf,
+  signedOf,
+  derive,
+  finish,
   createListEntry,
   sealListEntry,
+  readCt,
   readEntry,
   readStored,
+  createEntryReader,
   verifyListEntry,
   openEntry,
 };

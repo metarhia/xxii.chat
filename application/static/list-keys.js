@@ -1,7 +1,8 @@
 import { fail, b64u, unb64u, isB64u, isHex } from './canonical.js';
 import { canonical, domainBytes, hasExactKeys, isCount } from './canonical.js';
-import { randomBytes, hashBody, isAgreementPublic } from './suite.js';
+import { randomBytes, hashBody } from './suite.js';
 import { sealBase, openBase } from './hpke.js';
+import { isPublicText } from './account-keys.js';
 
 const KEY_BYTES = 32;
 const PUBLIC_BYTES = 32;
@@ -69,9 +70,6 @@ const sealFor = async (scope, commit, key, member) => {
   const sealed = await sealBase(target, info, EMPTY, key);
   return [userId, number, b64u(sealed.enc), b64u(sealed.ct)];
 };
-
-const isPublicText = (text) =>
-  isB64u(text, PUBLIC_BYTES) && isAgreementPublic(unb64u(text));
 
 const makeChatKey = async (scope, members, broken = '') => {
   const isSealable = members.every((member) => isPublicText(member.public));

@@ -61,39 +61,32 @@ const bindWorker = ({
     );
   };
 
-  mesh.on('pairing', inbound);
-  link.on('outbound', outbound);
-  mesh.on('links', report);
-  mesh.board.on('update', changed);
-  link.on('retry', retry);
-  if (peerchat) {
-    mesh.on('sync', frame);
-    peerchat.on('outbound', send);
-    peerchat.on('reach', reach);
+  const listeners = [
+    [mesh, 'pairing', inbound],
+    [link, 'outbound', outbound],
+    [mesh, 'links', report],
+    [mesh.board, 'update', changed],
+    [link, 'retry', retry],
+    [peerchat ? mesh : null, 'sync', frame],
+    [peerchat, 'outbound', send],
+    [peerchat, 'reach', reach],
+    [peerfiles, 'request', file],
+    [peertransfer, 'request', transfer],
+    [peertransfer, 'cancel', cancel],
+    [direct, 'state', contacts],
+  ];
+  for (const [source, event, listener] of listeners) {
+    source?.on(event, listener);
   }
-  peerfiles?.on('request', file);
-  peertransfer?.on('request', transfer);
-  peertransfer?.on('cancel', cancel);
-  direct?.on('state', contacts);
   direct?.state?.().then(contacts, () => {});
   const timer = setInterval(report, interval);
   report();
 
   return () => {
     clearInterval(timer);
-    mesh.off('links', report);
-    mesh.board.off('update', changed);
-    link.off('retry', retry);
-    peerfiles?.off('request', file);
-    peertransfer?.off('request', transfer);
-    peertransfer?.off('cancel', cancel);
-    direct?.off('state', contacts);
-    mesh.off('pairing', inbound);
-    link.off('outbound', outbound);
-    if (!peerchat) return;
-    mesh.off('sync', frame);
-    peerchat.off('outbound', send);
-    peerchat.off('reach', reach);
+    for (const [source, event, listener] of listeners) {
+      source?.off(event, listener);
+    }
   };
 };
 

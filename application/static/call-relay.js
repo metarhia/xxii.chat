@@ -12,11 +12,13 @@ import {
   relayVideoEncoding,
   MEDIA_SLOTS,
 } from './relay-logic.js';
+import { timeoutify } from './metautil.js';
+import { t } from './locale.js';
 
 const SOUND_MS = 2500;
 const HINT_OWNER = 'peer-relay';
 const VIDEO_SLOTS = ['camera', 'screen'];
-const VIDEO_NOTICE = 'The browser could not limit forwarded video.';
+const videoNotice = () => t('call.relay.video');
 const VIDEO_WORK = new WeakMap();
 
 const liveTrack = (link, slot) => {
@@ -38,19 +40,6 @@ const stopPlayback = (element) => {
   element.pause();
   element.srcObject = null;
   element.remove();
-};
-
-const playMic = async (audio) => {
-  let timer = null;
-  const expired = new Promise((resolve, reject) => {
-    const fail = () => reject(new Error('Audio playback timed out'));
-    timer = setTimeout(fail, SOUND_MS);
-  });
-  try {
-    await Promise.race([audio.play(), expired]);
-  } finally {
-    clearTimeout(timer);
-  }
 };
 
 class RelaySource {
@@ -97,7 +86,7 @@ class RelaySource {
     try {
       audio.srcObject = new MediaStream([track]);
       document.body.append(audio);
-      await playMic(audio);
+      await timeoutify(audio.play(), SOUND_MS);
       if (this.audio === audio) await this.target.setTrack('relayAudio', track);
     } catch {
       if (this.audio === audio) this.soundFailed(this);
@@ -146,7 +135,7 @@ class RelaySource {
     try {
       const sender = this.target.sender('relayVideo');
       const parameters = sender.getParameters();
-      if (!parameters.encodings?.length) throw new Error(VIDEO_NOTICE);
+      if (!parameters.encodings?.length) throw new Error(videoNotice());
       parameters.encodings = parameters.encodings.map((item) => ({
         ...item,
         ...encoding,
@@ -159,7 +148,7 @@ class RelaySource {
     } catch {
       if (this.closed || !same()) return;
       this.clear('relayVideo');
-      this.target.policy.notice(VIDEO_NOTICE);
+      this.target.policy.notice(videoNotice());
     }
   }
 

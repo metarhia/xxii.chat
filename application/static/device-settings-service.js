@@ -1,5 +1,5 @@
 import { coded } from './canonical.js';
-import { deviceOf } from './account-list.js';
+import { deviceOf, isPresent } from './account-list.js';
 import { isRegistered } from './account-view.js';
 import { isDeviceId, randomId } from './ids.js';
 import { payloadOf, createCredential, deriveKeys } from './recovery-keys.js';
@@ -34,11 +34,6 @@ const offerOf = (item) => {
   } catch {
     return null;
   }
-};
-
-const isPresent = (state, deviceId) => {
-  const device = deviceOf(state, deviceId);
-  return device !== null && device.removed === 0;
 };
 
 const createDeviceSettings = (options) => {
@@ -94,7 +89,7 @@ const createDeviceSettings = (options) => {
     if (!isDeviceId(deviceId)) throw coded('device/id');
     const label = nameOf(name);
     const state = await current();
-    if (!isPresent(state, deviceId)) throw coded('device/unknown');
+    if (!isPresent(deviceOf(state, deviceId))) throw coded('device/unknown');
     const ops = label === '' ? removeOps(LABELS, deviceId) : null;
     await send(ops ?? putOps(LABELS, deviceId, { name: label }));
     return { deviceId, name: label };
@@ -179,7 +174,7 @@ const createDeviceSettings = (options) => {
     if (!isDeviceId(to)) throw coded('device/id');
     const { deviceId, state } = await adminContext();
     const device = deviceOf(state, to);
-    const isActive = isPresent(state, to) && to !== deviceId;
+    const isActive = isPresent(device) && to !== deviceId;
     if (!isActive) throw coded('transfer/inactive');
     if (device.kind !== 'full') throw coded('transfer/kind');
     await drop(outgoingOf(await transfersOf(), deviceId));
@@ -245,7 +240,8 @@ const createDeviceSettings = (options) => {
     const found = await own();
     const state = await current();
     if (state.admin === found.deviceId) throw coded('leave/admin');
-    if (!isPresent(state, found.deviceId)) throw coded('leave/not-member');
+    const device = deviceOf(state, found.deviceId);
+    if (!isPresent(device)) throw coded('leave/not-member');
     if (personal.state().state !== 'ready') throw coded('leave/unavailable');
     const keys = await identity.use((value) => value);
     const text = await createLeave({

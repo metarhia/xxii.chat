@@ -2,11 +2,12 @@ import { EDIT_PREFIX, createMeta, spaceOf } from './recording-files.js';
 import { recordingApi } from './recording-client.js';
 import { programFileOf, recordingUrlOf } from './recording-files.js';
 import { RecordingWriter } from './recorder.js';
-import { renderEdit, posterOf } from './recording-edit-render.js';
+import { renderEdit, videoPoster } from './recording-edit-render.js';
 import { codecEdit, canRetry } from './recording-edit-codec.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
 import { segmentsOf } from './recording-edit-logic.js';
 import { prepareWaveform } from './video-edit-silence.js';
+import { codedError } from './coded-error.js';
 
 const publishedEdit = async (id) => {
   try {
@@ -32,7 +33,10 @@ const verifyEdit = async (id, config) => {
       !output.audio &&
       segments.some(({ part }) => part.audio)
     ) {
-      throw new Error('The encoder did not preserve the audio in this edit.');
+      throw codedError(
+        'recording.error.audioLost',
+        'The encoder did not preserve the audio in this edit.',
+      );
     }
     return output;
   } finally {
@@ -46,14 +50,8 @@ const copyEdit = async (options, write) => {
   let poster;
   try {
     await player.seek(parts[0], timeline.kept[0].start, signal);
-    const canvas = document.createElement('canvas');
-    const factor = Math.min(1, 480 / Math.max(parts[0].width, parts[0].height));
-    canvas.width = Math.max(1, Math.round(parts[0].width * factor));
-    canvas.height = Math.max(1, Math.round(parts[0].height * factor));
-    canvas
-      .getContext('2d')
-      .drawImage(player.video, 0, 0, canvas.width, canvas.height);
-    poster = await posterOf(canvas);
+    const { width, height } = parts[0];
+    poster = await videoPoster(player.video, width, height);
   } finally {
     player.clear();
   }
@@ -74,7 +72,10 @@ const saveWith = async (options) => {
     spaceOf(estimate) === 'full' ||
     options.remux?.size > estimate?.quota - estimate?.usage
   ) {
-    throw new Error('There is too little browser storage for an edited copy.');
+    throw codedError(
+      'recording.error.editSpace',
+      'There is too little browser storage for an edited copy.',
+    );
   }
   signal.throwIfAborted();
   const id = EDIT_PREFIX + crypto.randomUUID();

@@ -1,11 +1,13 @@
-import { fail } from './canonical.js';
+import { codeOf, fail } from './canonical.js';
 import { chatOf, isSealed, openEntry, readEntry } from './chat-entry.js';
 import { createListEntry, sealListEntry } from './chat-entry.js';
+import { BATCH_BYTES, wireBytes } from './chat-entry.js';
 import { bounded } from './chat-peers.js';
 import { randomId } from './ids.js';
 import { queueLock } from './queue-lock.js';
-import { productId } from './storage-schema.js';
+import { rerunner } from './rerunner.js';
 import { storageProducts } from './storage-products.js';
+import { isDirectScope } from './scopes.js';
 
 const ENTITY = 'chat-outbox';
 const BATCH = 64;
@@ -51,8 +53,6 @@ const WAITS = new Map([
 ]);
 
 const waitOf = (code) => WAITS.get(code) ?? '';
-
-const codeOf = (error) => (typeof error?.code === 'string' ? error.code : '');
 
 const isRefusal = (code) =>
   code.startsWith('entry/') ||
@@ -160,14 +160,13 @@ const createChatOutbox = (options) => {
   const waits = new Map();
 
   const holds = new Map();
+  const placing = new Set();
+  const unplaced = [];
+  let placers = 0;
 
   const uploads = new Map();
 
   let lastOrder = 0;
-
-  let running = null;
-
-  let again = false;
 
   let timer = null;
 
@@ -182,6 +181,8 @@ const createChatOutbox = (options) => {
   };
 
   const isOpen = () => !closed;
+
+  const passes = rerunner(pass, isOpen);
 
   const itemsOf = (chat) => {
     let found = chats.get(chat);
@@ -220,8 +221,7 @@ const createChatOutbox = (options) => {
     found.delete(item.opId);
     holds.delete(item.opId);
     if (found.size === 0) chats.delete(item.chat);
-    const id = productId(ENTITY, scope, item.opId);
-    await storage.delete(id, { entity: ENTITY, scope });
+    await products.delete(ENTITY, scope, item.opId);
     if (item.files.length > 0 && item.state !== 'stored') {
       await files.release(item.chat, item.opId, item.files).catch(report);
     }
@@ -288,7 +288,7 @@ const createChatOutbox = (options) => {
 
   const withdraw = ({ chat, opId, text, type }) => {
     if (remote(chat)) return;
-    if (!direct || !chat.startsWith('direct:') || text === '') return;
+    if (!direct || !isDirectScope(chat) || text === '') return;
     if (!UNOFFERED.includes(type)) direct({ chat, cancel: opId });
   };
 
@@ -342,8 +342,7 @@ const createChatOutbox = (options) => {
   const saveReplay = async (chat, first, paused) => {
     const id = `replay:${chat}`;
     if (!first) {
-      const key = productId(ENTITY, scope, id);
-      await storage.delete(key, { entity: ENTITY, scope });
+      await products.delete(ENTITY, scope, id);
       replays.delete(chat);
       return;
     }
@@ -372,7 +371,7 @@ const createChatOutbox = (options) => {
     }
     await saveReplay(chat, id, false);
     for (const op of loaded) {
-      await storage.delete(productId(ENTITY, source.scope, op), source);
+      await products.delete(ENTITY, source.scope, op);
     }
   };
 
@@ -462,7 +461,7 @@ const createChatOutbox = (options) => {
       }
     }
     while (before !== 0) {
-      const { entries } = await copy.scan({ before, limit: BATCH });
+      const { entries, next } = await copy.scan({ before, limit: BATCH });
       const own = new Map();
       for (const entry of entries) {
         if (entry.erased) continue;
@@ -490,7 +489,8 @@ const createChatOutbox = (options) => {
         if (closed) fail('auth/required');
         await putBack(chat, entry, parsed);
       }
-      before = shared || entries.length < BATCH ? 0 : entries.at(-1).seq;
+      const rest = next ?? 0;
+      before = shared ? 0 : rest;
       await save(before);
     }
     return true;
@@ -515,7 +515,8 @@ const createChatOutbox = (options) => {
 
   const isHeld = (item, now) => {
     const isWaiting = (holds.get(item.opId)?.at ?? 0) > now;
-    return isLater(item.notBefore, now) || isWaiting;
+    const isPlacing = placing.has(item.opId);
+    return isLater(item.notBefore, now) || isWaiting || isPlacing;
   };
 
   const list = (chat) => {
@@ -523,15 +524,12 @@ const createChatOutbox = (options) => {
     return found.filter((item) => SHOWN.includes(item.state)).sort(byOrder);
   };
 
-  const waiting = () => {
-    const found = [];
-    for (const items of chats.values()) {
-      for (const item of items.values()) {
-        if (item.state === 'stored') found.push(item);
-      }
-    }
-    return found;
+  const allItems = function* () {
+    for (const items of chats.values()) yield* items.values();
   };
+
+  const waiting = () =>
+    [...allItems()].filter((item) => item.state === 'stored');
 
   // Own `keys` entries not stored yet by the key they give; a key in parts
   // is not given along
@@ -558,12 +556,10 @@ const createChatOutbox = (options) => {
   const offers = () => {
     const now = Date.now();
     const found = [];
-    for (const items of chats.values()) {
-      for (const item of items.values()) {
-        const isOwn = item.state === 'pending' && !item.received;
-        const isDue = item.text !== '' && !isLater(item.notBefore, now);
-        if (isOwn && isDue && !UNOFFERED.includes(item.type)) found.push(item);
-      }
+    for (const item of allItems()) {
+      const isOwn = item.state === 'pending' && !item.received;
+      const isDue = item.text !== '' && !isLater(item.notBefore, now);
+      if (isOwn && isDue && !UNOFFERED.includes(item.type)) found.push(item);
     }
     const byKey = keyTexts(chats.values());
     return found.sort(byOrder).map((item) => offerOf(item, byKey));
@@ -624,7 +620,7 @@ const createChatOutbox = (options) => {
 
   const sendDirect = async (item) => {
     const { chat, type } = item;
-    if (!direct || !chat.startsWith('direct:') || UNOFFERED.includes(type)) {
+    if (!direct || !isDirectScope(chat) || UNOFFERED.includes(type)) {
       return;
     }
     if (!isKept(item)) return;
@@ -705,8 +701,7 @@ const createChatOutbox = (options) => {
     const found = itemsOf(item.chat);
     found.delete(from);
     holds.delete(from);
-    const id = productId(ENTITY, scope, from);
-    await storage.delete(id, { entity: ENTITY, scope });
+    await products.delete(ENTITY, scope, from);
     Object.assign(item, { opId, text: '', keyId: '', attempted: false });
     Object.assign(item, { filed: null, staged: item.files.length === 0 });
     item.replay = false;
@@ -905,6 +900,7 @@ const createChatOutbox = (options) => {
   const prepareWith = async (queue) => {
     const now = Date.now();
     const batch = [];
+    let bytes = 0;
     const unstaged = [];
     const targets = new Set();
     for (const item of queue) {
@@ -916,7 +912,10 @@ const createChatOutbox = (options) => {
         continue;
       }
       const isMade = item.attempted ? true : await sealWith(item);
-      if (isMade && isKept(item)) batch.push(item);
+      if (!isMade || !isKept(item)) continue;
+      bytes += wireBytes(item.text);
+      if (batch.length > 0 && bytes > BATCH_BYTES) break;
+      batch.push(item);
     }
     return { batch, item: null, unstaged };
   };
@@ -951,6 +950,7 @@ const createChatOutbox = (options) => {
     const unstaged = [];
     const waiting = new Set();
     const room = BATCH - 1;
+    let bytes = 0;
     let key = null;
     let change = null;
     for (const item of queue) {
@@ -969,7 +969,10 @@ const createChatOutbox = (options) => {
         const isKeys = isOwnKey(item);
         const isKeyed = isClosed || isKeys;
         if (isKeyed && key === null && isAdding(change)) break;
-        if (isKeyed && key === null) key = await keyFor(item, change, batch);
+        if (isKeyed && key === null) {
+          key = await keyFor(item, change, batch);
+          if (key.made) bytes += wireBytes(key.made.text);
+        }
         if (isKeyed && key.error !== undefined) {
           await failOrHold(item, key.error);
           waiting.add(item.opId);
@@ -1003,7 +1006,10 @@ const createChatOutbox = (options) => {
         unstaged.push(item);
         continue;
       }
-      if (isKept(item)) batch.push(item);
+      if (!isKept(item)) continue;
+      bytes += wireBytes(item.text);
+      if (batch.length > 0 && bytes > BATCH_BYTES) break;
+      batch.push(item);
     }
     return { batch, item: null, unstaged };
   };
@@ -1038,6 +1044,36 @@ const createChatOutbox = (options) => {
     await drop(item);
   };
 
+  const placeOne = async (item) => {
+    const { opId } = item;
+    try {
+      if (isKept(item)) await options.place(item);
+    } catch {
+      const delay = holds.get(opId)?.delay ?? RETRY_MS;
+      if (isKept(item)) holds.set(opId, { delay, at: Date.now() + delay });
+    }
+    placing.delete(opId);
+    placers--;
+    placeNext();
+    kick();
+  };
+
+  function placeNext() {
+    if (closed) return;
+    while (placers < UPLOADS && unplaced.length > 0) {
+      placers++;
+      placeOne(unplaced.shift());
+    }
+  }
+
+  // The entry makes no attempt until its files are placed
+  const placeFiles = (item) => {
+    if (!options.place || placing.has(item.opId)) return;
+    placing.add(item.opId);
+    unplaced.push(item);
+    placeNext();
+  };
+
   const settle = async (batch, reply) => {
     const seqs = [];
     let isWaiting = false;
@@ -1058,12 +1094,7 @@ const createChatOutbox = (options) => {
         const missing = code === 'entry/key' && (item.received || isWaiting);
         if (missing || code === 'entry/target' || code === 'entry/blobs') {
           hold(item);
-          if (code === 'entry/blobs' && item.received) {
-            options
-              .place?.(item)
-              .then(kick)
-              .catch(() => {});
-          }
+          if (code === 'entry/blobs' && item.received) placeFiles(item);
           continue;
         }
       }
@@ -1142,9 +1173,9 @@ const createChatOutbox = (options) => {
 
   function prepareDirect(item) {
     const { chat } = item;
-    if (!chat.startsWith('direct:') || !isFiled(item)) return;
+    if (!isDirectScope(chat) || !isFiled(item)) return;
     if (!direct && !remote(chat)) return;
-    if (running === null && isDue(chat) && !remote(chat)) return;
+    if (passes.isIdle() && isDue(chat) && !remote(chat)) return;
     sealing(async () => {
       if (!isKept(item) || item.text !== '' || item.state !== 'pending') return;
       await prepare(chat, [item], generationOf(chat));
@@ -1167,7 +1198,7 @@ const createChatOutbox = (options) => {
   const sendChat = async (chat) => {
     let idle = 0;
     for (;;) {
-      const prepared = chat.startsWith('direct:')
+      const prepared = isDirectScope(chat)
         ? await sealing(() => nextBatch(chat))
         : await nextBatch(chat);
       if (prepared === null) return true;
@@ -1222,12 +1253,12 @@ const createChatOutbox = (options) => {
       if (time > now && time < at) at = time;
     };
     for (const wait of waits.values()) note(wait.at);
-    for (const wait of holds.values()) note(wait.at);
-    for (const items of chats.values()) {
-      for (const item of items.values()) {
-        const isWaiting = item.state === 'pending';
-        if (isWaiting && isLater(item.notBefore, now)) note(item.notBefore);
-      }
+    for (const [opId, wait] of holds) {
+      if (!placing.has(opId)) note(wait.at);
+    }
+    for (const item of allItems()) {
+      const isWaiting = item.state === 'pending';
+      if (isWaiting && isLater(item.notBefore, now)) note(item.notBefore);
     }
     return at;
   };
@@ -1271,28 +1302,23 @@ const createChatOutbox = (options) => {
     await Promise.all(senders);
   };
 
-  const run = async () => {
-    do {
-      again = false;
-      passed = Date.now();
+  // A pass takes all that is due, so an armed timer has nothing to add
+  async function pass() {
+    if (timer !== null) timers.clear(timer);
+    timer = null;
+    passed = Date.now();
+    try {
       startUploads();
       await sendAll();
-    } while (again && isOpen());
+    } catch (error) {
+      report(error);
+    }
     schedule();
-  };
+  }
 
   // Uploads and timers that the sender starts call it again when they end
   function kick() {
-    if (closed) return;
-    if (running !== null) {
-      again = true;
-      return;
-    }
-    running = run()
-      .catch(report)
-      .finally(() => {
-        running = null;
-      });
+    if (!closed) passes();
   }
 
   // A new `about` of the person replaces their refused ones
@@ -1325,19 +1351,15 @@ const createChatOutbox = (options) => {
     return item;
   };
 
-  const receivedFrom = (deviceId) => {
-    const found = [];
-    for (const items of chats.values()) {
-      for (const item of items.values()) {
-        if (item.received && item.deviceId === deviceId) found.push(item);
-      }
-    }
-    return found;
-  };
+  const receivedFrom = (deviceId) =>
+    [...allItems()].filter(
+      (item) => item.received && item.deviceId === deviceId,
+    );
 
   const withdrawn = async (deviceId, opId) => {
     const item = receivedFrom(deviceId).find((item) => item.opId === opId);
-    if (!item?.chat.startsWith('direct:') || item.type === 'keys') return;
+    const isOffer = isDirectScope(item?.chat ?? '') && item.type !== 'keys';
+    if (!isOffer) return;
     if (item.bring) return;
     if (await drop(item)) changed(item.chat);
   };
@@ -1352,7 +1374,7 @@ const createChatOutbox = (options) => {
     const count = (item) => fits(item.chat, JSON.stringify(item.text).length);
     for (const item of receivedFrom(deviceId)) {
       const isSame = offered.get(item.opId)?.text === item.text;
-      const isDirect = mode === 'direct' || item.chat.startsWith('direct:');
+      const isDirect = mode === 'direct' || isDirectScope(item.chat);
       const stays = isDirect && mode !== 'deny' && !offered.has(item.opId);
       if (isSame || stays || item.bring) {
         count(item);
@@ -1444,6 +1466,8 @@ const createChatOutbox = (options) => {
     generations.clear();
     waits.clear();
     holds.clear();
+    placing.clear();
+    unplaced.length = 0;
     uploads.clear();
   };
 

@@ -47,6 +47,9 @@ subscribers.
 - A stream goes beside a call: create it, pass its `id` as an argument, write,
   `end()`. The receiver uses `getStream(id)`. Await `drain()` when `write()`
   returns `false`.
+- A call from a tab to its worker or the node lists the uploads it reads:
+  `api.hold(args, { streams: [id] })`. Without the list the call goes before
+  its upload.
 - `metacom.protection` describes the link: hops, encryption, endpoint session.
 
 ## Rules
@@ -64,6 +67,17 @@ subscribers.
 
 - Cancellation is a request. A handler that ignores `signal` goes on.
 - HTTP transport has no endpoint session.
+- The server allows large messages only to a client with a session of the
+  application. The node gives it one (`client.initializeSession`) when a
+  served device signs in or a guest attaches, and ends it with the sign-in.
+  Its token stays in the node.
+- A text message has at most 4 MiB, 256 KiB without that session. This
+  holds for WebSocket and for WebRTC. A longer one closes the connection, so
+  split a list of texts by its bytes as well as by its count. `BATCH_BYTES` of
+  `chat-entry.js` is the size of one `chats/append`.
+- A binary message has at most 16 MiB, 1 MiB without that session.
+  `createBlobUploader` sends chunks of 64 KiB, `stream.write(bytes)` sends
+  what it gets as one message.
 
 ## Work on it
 

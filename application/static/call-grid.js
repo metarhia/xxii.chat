@@ -1,4 +1,5 @@
 import { tileId } from './call-layout.js';
+import { t } from './locale.js';
 
 const TAG = 'xxii-call-grid';
 
@@ -8,6 +9,16 @@ const camerasOf = (grid) =>
 const dropTile = (tile) => {
   tile.clearVideo();
   tile.remove();
+};
+
+const retained = (tiles, endpoints) => {
+  const kept = new Map();
+  for (const tile of tiles) {
+    const endpoint = tile.endpoint;
+    if (endpoints.has(endpoint)) kept.set(endpoint, tile);
+    else dropTile(tile);
+  }
+  return kept;
 };
 
 const registerGrid = () => {
@@ -27,7 +38,7 @@ const registerGrid = () => {
       const strip = this.ownerDocument.createElement('div');
       strip.className = 'phone-strip';
       strip.tabIndex = 0;
-      strip.setAttribute('aria-label', 'Other call tiles');
+      strip.setAttribute('aria-label', t('call.grid.others'));
       strip.setAttribute('role', 'region');
       strip.hidden = true;
       this.append(strip);
@@ -35,23 +46,11 @@ const registerGrid = () => {
     }
 
     retainCameras(endpoints) {
-      const kept = new Map();
-      for (const tile of camerasOf(this)) {
-        const endpoint = tile.endpoint;
-        if (endpoints.has(endpoint)) kept.set(endpoint, tile);
-        else dropTile(tile);
-      }
-      return kept;
+      return retained(camerasOf(this), endpoints);
     }
 
     retainScreens(endpoints) {
-      const kept = new Map();
-      for (const tile of this.querySelectorAll('.screen-tile')) {
-        const endpoint = tile.endpoint;
-        if (endpoints.has(endpoint)) kept.set(endpoint, tile);
-        else dropTile(tile);
-      }
-      return kept;
+      return retained(this.querySelectorAll('.screen-tile'), endpoints);
     }
 
     tile(endpoint, slot) {

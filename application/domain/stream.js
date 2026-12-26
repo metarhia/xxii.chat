@@ -4,14 +4,14 @@ const RATE_SWEEP = 64;
 const URL_LENGTH = 2048;
 const TOKEN_LENGTH = 4096;
 const TOKEN = /^[\x21-\x7e]+$/;
-const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 const SDP = /^application\/sdp\s*(?:;|$)/i;
 const REFUSED = 'stream/refused';
 const FAILED = 'stream/failed';
 
-const isText = (value) => typeof value === 'string';
+const { fail, isFailure } = lib.shared;
+const { isLoopback } = metarhia.metautil;
 
-const fail = (code) => new DomainError(code);
+const isText = (value) => typeof value === 'string';
 
 const failure = (message, code) => Object.assign(new Error(message), { code });
 
@@ -31,8 +31,8 @@ const targetOf = (text, options) => {
     return null;
   }
   if (url.username || url.password) return null;
-  const isLoopback = LOOPBACK.includes(url.hostname);
-  const isHttp = url.protocol === 'http:' && options.allowHttp && isLoopback;
+  const isLocal = options.allowHttp && isLoopback(url.hostname);
+  const isHttp = url.protocol === 'http:' && isLocal;
   if (url.protocol !== 'https:' && !isHttp) return null;
   if (!options.allowPrivate && isBlockedLiteral(url)) return null;
   return url;
@@ -161,7 +161,7 @@ const offer = async (args, options) => {
   const headers = headersOf(token, { ...type, 'Content-Length': body.length });
   const init = { method: 'POST', headers, body, isReading: true };
   const result = await send(target, init, options);
-  if (result instanceof DomainError) return result;
+  if (isFailure(result)) return result;
   const location = locationOf(result.location, target);
   return { ...result, location };
 };
@@ -172,7 +172,7 @@ const remove = async (args, options) => {
   if (!target || !isTokenValid(token)) return fail(REFUSED);
   const init = { method: 'DELETE', headers: headersOf(token, {}) };
   const result = await send(target, init, options);
-  if (result instanceof DomainError) return result;
+  if (isFailure(result)) return result;
   return { status: result.status };
 };
 

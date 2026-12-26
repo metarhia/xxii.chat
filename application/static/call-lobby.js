@@ -1,8 +1,8 @@
-import { createButton } from './record-panel.js';
 import { createSideBar, createSideBody } from './call-side.js';
+import { t } from './locale.js';
+import { actionButton } from './view.js';
 
 const TAG = 'xxii-call-lobby';
-const LOBBY = 'Request sent · waiting for an admin to let you in';
 
 const register = () => {
   const registry = globalThis.customElements;
@@ -24,9 +24,11 @@ const register = () => {
       const doc = this.ownerDocument;
       const text = doc.createElement('p');
       text.setAttribute('role', 'status');
-      text.textContent = LOBBY;
+      text.textContent = t('call.lobby.wait');
       const body = createSideBody(text);
-      const footer = createSideBar(createButton('cancel', 'Cancel request'));
+      const footer = createSideBar(
+        actionButton('cancel', t('call.lobby.cancel')),
+      );
       this.append(body, footer);
       this.#ready = true;
     }

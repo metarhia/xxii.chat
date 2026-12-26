@@ -135,19 +135,17 @@ const openBase = async (enc, recipient, info, aad, ciphertext) => {
   return open(context, aad, ciphertext);
 };
 
-const deriveKeyPair = async (ikm) => {
-  const prk = await labeledExtract(KEM_SUITE, EMPTY, 'dkp_prk', ikm);
-  const seed = await labeledExpand(KEM_SUITE, prk, 'sk', EMPTY, 32);
-  const pkcs8 = seedToPkcs8('x25519', seed);
-  const privateKey = await importPrivate('x25519', pkcs8);
-  const publicKey = await publicOf('x25519', pkcs8);
-  return { seed, privateKey, publicKey };
-};
-
 const keyPairFromSeed = async (seed) => {
   const pkcs8 = seedToPkcs8('x25519', seed);
   const privateKey = await importPrivate('x25519', pkcs8);
   return { privateKey, publicKey: await publicOf('x25519', pkcs8) };
+};
+
+const deriveKeyPair = async (ikm) => {
+  const prk = await labeledExtract(KEM_SUITE, EMPTY, 'dkp_prk', ikm);
+  const seed = await labeledExpand(KEM_SUITE, prk, 'sk', EMPTY, 32);
+  const pair = await keyPairFromSeed(seed);
+  return { seed, ...pair };
 };
 
 const setupBaseSForTest = async (recipientPublic, info, seed, ids) => {

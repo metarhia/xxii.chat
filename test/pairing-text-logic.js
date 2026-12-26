@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const STATIC = path.join(__dirname, '../application/static');
 const load = () => import('../application/static/pairing-text.js');
+const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
 
 const INTERNAL = new Set([
   'identity/off',
@@ -41,9 +42,9 @@ test('every user-facing service error has its own text', async () => {
   assert.ok(codes.size > 10);
   for (const code of codes) {
     if (INTERNAL.has(code)) continue;
-    assert.ok(!errorText(code).includes(code), code);
+    assert.ok(!plain(errorText(code)).includes(code), code);
   }
-  assert.equal(errorText('x/y'), 'Pairing failed (x/y)');
+  assert.equal(plain(errorText('x/y')), 'Pairing failed (x/y)');
 });
 
 test('the countdown never goes below zero', async () => {
@@ -62,7 +63,7 @@ test('the join confirmation reflects account, terms and merge', async () => {
     terms: { kind: 'storage' },
   };
   const replace = impactLines(view);
-  assert.match(replace[0], /AAAA BBBB/);
+  assert.match(plain(replace[0]), /AAAA BBBB/);
   assert.match(replace[1], /storage device: it keeps encrypted copies/);
   const full = impactLines({ ...view, terms: { kind: 'full' } });
   assert.match(full[1], /full device: it reads and writes everything/);
@@ -72,5 +73,5 @@ test('the join confirmation reflects account, terms and merge', async () => {
     merge: { contacts: 2, notes: 1 },
   });
   assert.notDeepEqual(merge.slice(2), replace.slice(2));
-  assert.match(merge.join('\n'), /2 contact addresses, 1 saved note\b/);
+  assert.match(plain(merge.join('\n')), /2 contact addresses, 1 saved note\b/);
 });

@@ -9,21 +9,24 @@ calls: [specs/features/calls/network.md](../../specs/features/calls/network.md).
 
 ## What XXII.chat uses
 
-| Part                          | Use                                                              | Code                                                |
-| ----------------------------- | ---------------------------------------------------------------- | --------------------------------------------------- |
-| Protocol provider `stun.turn` | Impress listens on UDP and TCP of `XXII_ICE_PORT`                | `config/server.js` group `rtc`, `config/metaice.js` |
-| `iceServers(options)`         | The list for browsers, with credentials of 24 hours for one peer | `application/domain/ice.js`                         |
-| `isPrivate(address)`          | Refuse private addresses in the stream relay                     | `application/domain/stream.js`                      |
+| Part                           | Use                                                              | Code                                                |
+| ------------------------------ | ---------------------------------------------------------------- | --------------------------------------------------- |
+| Protocol provider `stun.turn`  | Impress listens on UDP and TCP of `XXII_ICE_PORT`                | `config/server.js` group `rtc`, `config/metaice.js` |
+| `iceServers(options)`          | The list for browsers, with credentials of 24 hours for one peer | `application/domain/ice.js`                         |
+| `revoke(list)` of the provider | Refuse the credentials of removed devices and guest addresses    | `application/domain/ice.js`                         |
+| `isPrivate(address)`           | Refuse private addresses in the stream relay                     | `application/domain/stream.js`                      |
 
 ## How it behaves
 
 Impress supplies UDP datagrams and TCP connections to the `stun.turn`
 provider. The optional `turnTls` listener accepts TLS on loopback.
 MetaIce uses UDP for the relay leg. The configured relay range is
-49160–49359. The listeners share that range.
+49160–51159. The listeners share that range.
 
 `video/announce` supplies ICE servers to a new member of a video room
-after checking a file link or an open chat entry. It uses the room peer id.
+after checking a file link or an open chat entry. The credential of a served
+account names its device. A guest's names its address: one name for an IPv4
+address or an IPv6 /64.
 
 `ice/servers` is for accounts the node serves. It uses `metaice.host` or a
 valid host supplied by the browser, then adds `external` servers. Without
@@ -33,10 +36,21 @@ contains the expiry and peer id. Its password is an HMAC of that name.
 The credential lasts 24 hours. Each person in a call across nodes asks
 their own node for ICE servers.
 
-XXII.chat sets a limit of 10 allocations per peer. Each allocation lasts
-10 to 60 minutes per grant or refresh and shares 5 Mbit/s between the two
-directions. The provider checks the peer address before granting a TURN
-permission. Leave `allowPrivatePeers` off outside tests.
+`revoke` takes a list of `{ peer, time }` and adds it to the earlier ones. The
+latest time of a peer counts. A credential issued in the second of `time` or
+earlier is refused, and its allocations close. The application calls it through
+[`application.callProviders`](impress.md). Impress keeps the last list for a
+thread that starts, so the application stores the list and sends all of it each
+time.
+
+XXII.chat sets a limit of 40 allocations per peer. Chrome opens one for each
+network interface and TURN URL of a link. A device in a full call has 7
+links, and one that also watches a video in a full group has up to 13 more,
+all under its device id. Viewers without a served account have one peer id for
+each IPv4 address or IPv6 /64, so those behind one address share its 40. Each
+allocation lasts 10 to 60 minutes per grant or refresh and shares 5 Mbit/s
+between the two directions. The provider checks the peer address before
+granting a TURN permission. Leave `allowPrivatePeers` off outside tests.
 
 See [deployment and verification](../operations/README.md#verify-turn).
 

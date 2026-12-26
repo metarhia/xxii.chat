@@ -67,11 +67,10 @@ const originalOf = (tab, title) =>
 `);
 
 const waveformCached = (id) => `
-  const { audioCacheOf, readAudioCache } =
+  const { AUDIO_WINDOW_MS, audioCacheOf, readAudioCache } =
     await import('/recording-audio-cache.js');
   const { recordingApi } = await import('/recording-client.js');
-  const { AUDIO_WINDOW_MS, emptyLevels } =
-    await import('/video-edit-silence.js');
+  const { emptyLevels } = await import('/video-edit-silence.js');
   const entry = await recordingApi().meta({ recording: ${q(id)} });
   const { duration } = entry;
   const part = { entry, localIndex: 0, duration };
@@ -282,7 +281,7 @@ test(
     await choose(tab, first, 'properties');
     await tab.wait(`
     return document.querySelector('.recording-properties dl')?.textContent
-      .includes('128 × 72');
+      .replace(/[\u2068\u2069]/g, '').includes('128 × 72');
   `);
     assert.equal(
       await tab.run(`
@@ -419,13 +418,12 @@ test(
         tab.sessionId,
       );
     }
-    assert.deepEqual(
-      await tab.run(`
+    const speed = await tab.run(`
       const editor = app.recordings.editor;
       return [editor.options.speed, editor.nodes['speed-value'].value];
-    `),
-      [1.05, '1.05×'],
-    );
+    `);
+    speed[1] = `${speed[1]}`.replace(/[\u2068\u2069]/g, '');
+    assert.deepEqual(speed, [1.05, '1.05×']);
     await click(tab, edit('undo'));
     await click(tab, toolTab('clips'));
     await click(tab, edit('add-recording'));

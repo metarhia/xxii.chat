@@ -1,6 +1,9 @@
-import { beginActivity } from './activity.js';
+import { anySignal } from './metautil.js';
+import { beginActivity, eachPercent } from './activity.js';
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
 
-const DEFAULT_NAME = 'file';
+const DEFAULT_NAME = 'chat.files.default';
 const IMAGE = /^image\/(png|jpeg|gif|webp|avif)$/;
 const ACTIVITY_BYTES = 1024 * 1024;
 
@@ -25,23 +28,20 @@ const bindAttachments = async (metacom) => {
 
 const apiOf = () => {
   const api = connection?.api.chatfiles;
-  if (!api) throw new Error('Attachment storage is unavailable');
+  if (!api) {
+    throw textError('error.chat.attachments');
+  }
   return api;
 };
 
 const trackedBlob = (blob, task, signal, onBytes) => {
   const total = blob.size;
   let sent = 0;
-  let shown = -1;
   let reader = null;
+  const show = eachPercent((progress) => task.update({ progress }));
   const report = () => {
     onBytes?.(sent);
-    if (!task) return;
-    const ratio = total > 0 ? Math.min(1, sent / total) : 0;
-    const percent = Math.floor(ratio * 100);
-    if (percent === shown) return;
-    shown = percent;
-    task.update({ progress: ratio });
+    if (task) show(total > 0 ? Math.min(1, sent / total) : 0);
   };
   const stop = () => reader?.cancel();
   signal?.addEventListener('abort', stop);
@@ -56,7 +56,7 @@ const trackedBlob = (blob, task, signal, onBytes) => {
           if (signal?.aborted) {
             await reader.cancel();
             const error = new DOMException(
-              'The upload was canceled',
+              t('error.chat.uploadCanceled'),
               'AbortError',
             );
             controller.error(error);
@@ -90,16 +90,14 @@ const sendBlob = (client, blob, call, options = {}) =>
     const control = new AbortController();
     const activity = owned
       ? beginActivity({
-          title: blob.name || DEFAULT_NAME,
-          detail: 'Uploading',
+          title: blob.name || t(DEFAULT_NAME),
+          detail: t('chat.files.uploading'),
           progress: 0,
           cancel: () => control.abort(),
         })
       : task;
     const given = options.signal ?? null;
-    const signal = given
-      ? AbortSignal.any([given, control.signal])
-      : control.signal;
+    const signal = anySignal(given, control.signal);
     const tracked = activity !== null || onBytes !== null || given !== null;
     const source = tracked
       ? trackedBlob(blob, activity, signal, onBytes)
@@ -142,7 +140,9 @@ const readFile = async ({ checksum, size, mime }) => {
     const blob = await readBlob(connection, (id) =>
       download({ id, checksum, size }),
     );
-    if (blob.size !== size) throw new Error('Attachment size changed');
+    if (blob.size !== size) {
+      throw textError('error.chat.attachmentSize');
+    }
     return mime ? blob.slice(0, size, mime) : blob;
   } catch (error) {
     const code = error?.code ?? error?.message;

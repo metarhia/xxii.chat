@@ -22,6 +22,7 @@ const files = fs
 
 const UNIT = [
   'activity-logic.js',
+  'locale-logic.js',
   'pairing-relay-logic.js',
   'app-settings-logic.js',
   'settings-sync-logic.js',
@@ -136,6 +137,7 @@ const UNIT = [
   'conflict-center-logic.js',
   'stale-announcer-logic.js',
   'query-pages-logic.js',
+  'rerunner-logic.js',
   'recording-edit-logic.js',
   'recording-export-logic.js',
   'recording-hints.js',
@@ -170,6 +172,7 @@ const BROWSER = [
   'conflict-dialog.js',
   'stale-alert.js',
   'period-clock.js',
+  'turn-revocation.js',
   'node-history-node.js',
   'chat-delivery-node.js',
   'two-node-files.js',
@@ -216,6 +219,7 @@ const BROWSER = [
   'notifications-settings.js',
   'search.js',
   'settings.js',
+  'languages.js',
   'site-data.js',
   'protection-notice.js',
   'sidebar-actions.js',

@@ -1,13 +1,18 @@
 import { ORIGINS, REASONS, labelOf, pathText } from './conflict-strategies.js';
+import { formatList, t } from './locale.js';
 import { element, emit, optionOf, showHosted } from './view.js';
 
 const TAG = 'xxii-conflict';
 
-const valueText = (value) => JSON.stringify(value, null, 2) ?? 'none';
+const valueText = (value) =>
+  JSON.stringify(value, null, 2) ?? t('chat.conflict.none');
 
 const versionOf = (head, index) => {
-  const origin = ORIGINS[head.origin];
-  return `Version ${index + 1}: ${origin}${head.deleted ? ', deleted' : ''}`;
+  const origin = t(ORIGINS[head.origin]);
+  const key = head.deleted
+    ? 'chat.conflict.versionDeleted'
+    : 'chat.conflict.version';
+  return t(key, { index: index + 1, origin });
 };
 
 const section = (title, text) => {
@@ -25,9 +30,9 @@ const detailsOf = (title, text) => {
 };
 
 const headline = (conflict) => {
-  const lines = [REASONS[conflict.reason] ?? REASONS.conflict];
-  if (conflict.stale) lines.push('Found after this device was away');
-  if (conflict.kept) lines.push('Both versions are kept for now');
+  const lines = [t(REASONS[conflict.reason] ?? REASONS.conflict)];
+  if (conflict.stale) lines.push(t('chat.conflict.stale'));
+  if (conflict.kept) lines.push(t('chat.conflict.kept'));
   return lines;
 };
 
@@ -43,10 +48,14 @@ const needsVersion = (conflict, strategy) => {
 const build = ({ conflict, offered, saved, refused }, note) => {
   const root = element('form', 'conflict');
   root.method = 'dialog';
-  root.append(element('h2', 'confirm-title', 'Resolve a conflict'));
+  root.append(element('h2', 'confirm-title', t('chat.conflict.title')));
   const body = element('div', 'confirm-body');
   root.append(body);
-  const about = element('p', '', `${conflict.entity} record ${conflict.id}`);
+  const about = element(
+    'p',
+    '',
+    t('chat.conflict.record', { entity: conflict.entity, id: conflict.id }),
+  );
   body.append(about, ...headline(conflict).map((x) => element('p', '', x)));
   const messages = element('p', 'conflict-error');
   messages.setAttribute('role', 'alert');
@@ -54,29 +63,33 @@ const build = ({ conflict, offered, saved, refused }, note) => {
   messages.hidden = !note;
   body.append(messages);
   if (refused) {
-    const text = `Your saved choice could not be applied: ${refused.message}`;
+    const text = t('chat.conflict.refused', { reason: refused.message });
     body.append(element('p', 'conflict-refused', text));
   }
   conflict.heads.forEach((head, index) => {
-    const text = head.deleted ? 'Deleted' : valueText(head.value);
+    const text = head.deleted
+      ? t('chat.conflict.deleted')
+      : valueText(head.value);
     body.append(section(versionOf(head, index), text));
   });
   if (conflict.base) {
     body.append(
-      detailsOf('Common starting version', valueText(conflict.base.value)),
+      detailsOf(t('chat.conflict.base'), valueText(conflict.base.value)),
     );
   }
+  const paths = formatList(conflict.paths.map(pathText));
   if (conflict.merged !== null && conflict.merged !== undefined) {
-    body.append(section('Merged automatically', valueText(conflict.merged)));
-    const paths = conflict.paths.map(pathText).join(', ');
-    body.append(section('Still in conflict', paths || 'nothing'));
+    body.append(section(t('chat.conflict.merged'), valueText(conflict.merged)));
+    body.append(
+      section(t('chat.conflict.paths'), paths || t('chat.conflict.nothing')),
+    );
   } else if (conflict.paths.length > 0) {
-    const paths = conflict.paths.map(pathText).join(', ');
-    body.append(section('Still in conflict', paths));
+    body.append(section(t('chat.conflict.paths'), paths));
   }
   if (offered.length === 0) {
-    const text = 'Only the authority of this collection can resolve it';
-    body.append(element('p', 'conflict-authority', text));
+    body.append(
+      element('p', 'conflict-authority', t('chat.conflict.authority')),
+    );
   }
   const choices = element('fieldset', 'conflict-choices');
   offered.forEach((choice, index) => {
@@ -92,11 +105,11 @@ const build = ({ conflict, offered, saved, refused }, note) => {
   const typed = element('textarea', 'conflict-typed');
   typed.name = 'value';
   typed.rows = 8;
-  typed.setAttribute('aria-label', 'Result as JSON');
+  typed.setAttribute('aria-label', t('chat.conflict.json'));
   typed.value = valueText(conflict.merged ?? conflict.heads[0]?.value ?? {});
   const version = element('select', 'confirm-select');
   version.name = 'prefer';
-  version.setAttribute('aria-label', 'Version to keep');
+  version.setAttribute('aria-label', t('chat.conflict.keep'));
   version.append(
     ...conflict.heads.map((head, index) =>
       optionOf(head.revision, versionOf(head, index)),
@@ -106,14 +119,27 @@ const build = ({ conflict, offered, saved, refused }, note) => {
   const box = element('input');
   box.type = 'checkbox';
   box.name = 'remember';
-  remember.append(box, ` Remember this choice for ${conflict.entity} records`);
+  remember.append(
+    box,
+    t('chat.conflict.remember', { entity: conflict.entity }),
+  );
   if (offered.length > 0) body.append(choices, typed, version, remember);
-  const savedText = saved ? `Saved choice: ${labelOf(saved)}` : '';
+  const savedText = saved
+    ? t('chat.conflict.saved', { choice: labelOf(saved) })
+    : '';
   if (savedText) body.append(element('p', 'conflict-saved', savedText));
   const actions = element('div', 'confirm-actions');
-  const later = element('button', 'link-btn conflict-later', 'Decide later');
+  const later = element(
+    'button',
+    'link-btn conflict-later',
+    t('chat.conflict.later'),
+  );
   later.type = 'button';
-  const apply = element('button', 'link-btn confirm-action', 'Apply');
+  const apply = element(
+    'button',
+    'link-btn confirm-action',
+    t('chat.conflict.apply'),
+  );
   apply.type = 'submit';
   apply.disabled = offered.length === 0;
   actions.append(later, apply);
@@ -137,7 +163,7 @@ const conflictDialogType = () => {
       const first = this.#dialog === null;
       if (first) {
         this.#dialog = element('dialog', 'confirm conflict');
-        this.#dialog.setAttribute('aria-label', 'Resolve a conflict');
+        this.#dialog.setAttribute('aria-label', t('chat.conflict.title'));
         this.append(this.#dialog);
         this.#lifetime = new AbortController();
       }
@@ -197,7 +223,7 @@ const conflictDialogType = () => {
         try {
           detail.value = JSON.parse(typed.value);
         } catch {
-          this.error = 'The result is not valid JSON';
+          this.error = t('error.chat.conflictJson');
           return;
         }
       }

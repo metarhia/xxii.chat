@@ -1,3 +1,4 @@
+import { anySignal } from './metautil.js';
 import { coded } from './canonical.js';
 import { MAX_CHUNK, TAG_BYTES, blobIdOf } from './file-manifest.js';
 import { isChat } from './chat-entry.js';
@@ -7,7 +8,7 @@ import {
   binaryNamespace,
   leasedBinarySources,
   readBytes,
-  writeBytes,
+  sealBytes,
 } from './binary-io.js';
 
 const TIMEOUT = 20_000;
@@ -228,16 +229,8 @@ const createFileLinks = ({
     }
   };
 
-  const stage = async (namespace, bytes) => {
-    const draft = await storage.binary.open({ namespace, size: bytes.length });
-    try {
-      await writeBytes(draft, bytes, 0);
-      return await draft.seal();
-    } finally {
-      await draft.close();
-      await storage.binary.discard({ namespace, id: draft.id }).catch(report);
-    }
-  };
+  const stage = (namespace, bytes) =>
+    sealBytes(storage.binary, namespace, bytes, { report });
 
   const openTransfer = async (input, context) => {
     const { device, scope, id } = input ?? {};
@@ -249,8 +242,7 @@ const createFileLinks = ({
     const cancel = () => controller.abort(coded('file/peer-gone'));
     const task = { client, device, cancel };
     const timeout = AbortSignal.timeout(TIMEOUT);
-    const signals = [controller.signal, timeout, context.signal];
-    const signal = AbortSignal.any(signals.filter(Boolean));
+    const signal = anySignal(controller.signal, timeout, context.signal);
     outgoing.add(task);
     let done = false;
     let source;
@@ -299,9 +291,7 @@ const createFileLinks = ({
     const controller = new AbortController();
     const cancel = () => controller.abort(coded('file/peer-gone'));
     const task = { client, device, cancel };
-    const signal = requested
-      ? AbortSignal.any([requested, controller.signal])
-      : controller.signal;
+    const signal = anySignal(requested, controller.signal);
     const authorize = () => allowed(client, device, entryOf(entry));
     const check = async () => {
       const permitted = await authorize();

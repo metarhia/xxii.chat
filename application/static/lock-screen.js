@@ -1,46 +1,55 @@
 import { askConfirm } from './confirm-dialog.js';
-import { clearSiteData, announceCleared } from './site-data.js';
+import { clearSiteData, announceCleared, partsText } from './site-data.js';
+import { sessionText } from './session-client.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 
 const markup = `
 <form class="lock-form" autocomplete="off">
-  <h1 class="lock-title">XXII Chat</h1>
-  <p class="lock-state">Locked</p>
+  <h1 class="lock-title" data-t="lock.title"></h1>
+  <p class="lock-state" data-t="lock.state"></p>
   <input class="lock-password" name="password" type="password"
-    aria-label="Password" placeholder="Password"
+    data-t-aria="lock.password" data-t-placeholder="lock.password"
     autocomplete="off" required />
   <p class="lock-error" role="alert"></p>
-  <button class="lock-unlock link-btn" type="submit">Unlock</button>
-  <button class="lock-forgot link-btn" type="button">Forgot password</button>
+  <button class="lock-unlock link-btn" type="submit"
+    data-t="lock.unlock"></button>
+  <button class="lock-forgot link-btn" type="button"
+    data-t="lock.forgot"></button>
 </form>
 `;
 
-const FORGOT = {
-  title: 'Delete all data on this device?',
+const forgot = () => ({
+  title: t('lock.forgot.title'),
   lines: [
-    'The password cannot be recovered.',
-    'This deletes every message, file, recording and key on this device.',
-    'Use account recovery or another linked device to sign in again.',
+    t('lock.forgot.password'),
+    t('lock.forgot.data'),
+    t('lock.forgot.recover'),
   ],
-  action: 'Delete all data',
-};
+  action: t('lock.forgot.action'),
+});
 
 const messageOf = (error) => {
-  if (error.code === 'session/wrong') return 'Wrong password';
+  if (error.code === 'session/wrong') return t('error.lock.wrong');
   if (error.code === 'session/wait') {
     const seconds = Math.ceil((error.retryAt - Date.now()) / 1000);
-    return `Too many attempts. Try again in ${Math.max(1, seconds)} s`;
+    return t('error.lock.wait', { seconds: Math.max(1, seconds) });
   }
-  if (error instanceof RangeError) return 'Wrong password';
-  return error.message;
+  if (error.code === 'session/worker') return t('error.lock.worker');
+  if (error.code === 'session/incompatible') {
+    return t('error.lock.incompatible');
+  }
+  if (error.code === 'session/timeout') return t('error.lock.busy');
+  if (error instanceof RangeError) return t('error.lock.wrong');
+  return sessionText(error);
 };
 
 const forgetDevice = async (doc) => {
-  const confirmed = await askConfirm(FORGOT);
+  const confirmed = await askConfirm(forgot());
   if (!confirmed) return '';
   const failed = await clearSiteData();
   if (failed.length > 0) {
-    const parts = failed.map(({ part }) => part).join(', ');
-    return `Could not delete ${parts}. Close other tabs and try again`;
+    return t('lock.forgot.failed', { parts: partsText(failed) });
   }
   announceCleared();
   doc.defaultView.location.replace('/');
@@ -52,6 +61,7 @@ const showLockScreen = (doc, client) =>
     const screen = doc.createElement('main');
     screen.className = 'lock-screen';
     screen.innerHTML = markup;
+    fill(screen);
     const form = screen.querySelector('form');
     const field = screen.querySelector('.lock-password');
     const error = screen.querySelector('.lock-error');
@@ -86,7 +96,7 @@ const showLockScreen = (doc, client) =>
       try {
         error.textContent = await forgetDevice(doc);
       } catch (reason) {
-        error.textContent = reason.message;
+        error.textContent = messageOf(reason);
       }
       busy(false);
     });

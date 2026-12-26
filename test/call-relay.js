@@ -67,7 +67,7 @@ const tile = (page, slot = CAMERA) => {
 const chip = (other, relay) => `
   const chip = document.querySelector(${quote(`${tile(other)} .call-name`)});
   const text = ${quote(`via @${relay.nick}, who can see and hear it`)};
-  return chip?.textContent.includes(text);
+  return chip?.textContent.replace(/[\\u2068\\u2069]/g, '').includes(text);
 `;
 
 const clickTrusted = async (page, selector) => {
@@ -339,8 +339,9 @@ test(
     );
     await c.run('app.callStage.toggleStats();');
     await c.wait(`return document.querySelector(
-      ${quote(`${tile(c)} .tile-stats`)}).textContent.includes(
-        ${quote(`relaying for @${a.nick} and @${b.nick}`)});`);
+      ${quote(`${tile(c)} .tile-stats`)}).textContent
+        .replace(/[\\u2068\\u2069]/g, '')
+        .includes(${quote(`relaying for @${a.nick} and @${b.nick}`)});`);
     await a.wait(`
       const sender = app.callSession.sender(${quote(c.endpoint)}, 'camera');
       return sender?.getParameters().encodings[0].active === true;

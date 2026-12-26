@@ -1,14 +1,9 @@
+import { remember } from './metautil.js';
 import { fail } from './canonical.js';
 import { entryOf, fileKeyText, openManifest } from './file-manifest.js';
 
 const OPENED_BYTES = 8 * 1024 * 1024;
 const CHUNKS = 65_536;
-
-const remember = (map, key, value, limit) => {
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > limit) map.delete(map.keys().next().value);
-};
 
 const isSameKey = (a, b) =>
   a === b || (a !== null && b !== null && fileKeyText(a) === fileKeyText(b));

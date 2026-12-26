@@ -33,14 +33,17 @@ import { onCleared } from './site-data.js';
 import { startStorageIo } from './storage-owner.js';
 import { createSessionClient } from './session-client.js';
 import { openSession } from './lock-screen.js';
+import { textError, shownError } from './coded-error.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 
 const markup = `
 <header>
-  <a class="link-btn" href="/">xxii.chat</a>
-  <h1 id="watch-title">Shared video</h1>
+  <a class="link-btn" href="/" translate="no">xxii.chat</a>
+  <h1 id="watch-title" data-t="watch.title"></h1>
 </header>
 <video id="watch-player" controls playsinline hidden></video>
-<p id="watch-status" role="status">Opening the video…</p>
+<p id="watch-status" role="status" data-t="watch.opening"></p>
 <xxii-protection id="watch-protection"></xxii-protection>
 <div class="watch-actions">
   <button
@@ -48,28 +51,25 @@ const markup = `
     class="link-btn watch-icon-action"
     type="button"
     data-watch-action="keep"
+    data-t="watch.keep"
     hidden
-  >
-    Keep a copy
-  </button>
+  ></button>
   <button
     id="watch-remove"
     class="link-btn"
     type="button"
     data-watch-action="remove"
+    data-t="watch.remove"
     hidden
-  >
-    Remove copy
-  </button>
+  ></button>
   <button
     id="watch-retry"
     class="link-btn"
     type="button"
     data-watch-action="retry"
+    data-t="watch.retry"
     hidden
-  >
-    retry playback
-  </button>
+  ></button>
 </div>
 <div class="watch-actions" id="watch-tools" hidden>
   <button
@@ -77,51 +77,58 @@ const markup = `
     class="link-btn"
     type="button"
     data-watch-action="copyTime"
+    data-t="watch.copyTime"
     disabled
-  >
-    Copy link at current time
-  </button>
-  <a id="watch-discuss" class="link-btn" hidden>Reply at current time</a>
+  ></button>
+  <a
+    id="watch-discuss"
+    class="link-btn"
+    data-t="watch.replyTime"
+    hidden
+  ></a>
   <button
     id="watch-later"
     class="link-btn watch-icon-action"
     type="button"
     data-watch-action="later"
+    data-t="watch.later"
     disabled
-  >
-    Watch Later
-  </button>
+  ></button>
   <button
     id="watch-playlist"
     class="link-btn"
     type="button"
     data-watch-action="playlist"
+    data-t="watch.playlist.add"
     disabled
-  >
-    Add to playlist
-  </button>
+  ></button>
   <button
     id="watch-transcribe"
     class="link-btn"
     type="button"
     aria-controls="watch-transcript"
     aria-expanded="false"
+    data-t="watch.transcript.show"
     hidden
-  >
-    Show transcript
-  </button>
+  ></button>
 </div>
 <div id="watch-transcript" class="speech-transcript" hidden></div>
 <div class="watch-actions">
-  <a id="watch-lists" class="link-btn" href="/?collection=playlists">
-    Playlists
-  </a>
-  <a id="watch-continue" class="link-btn" href="/?collection=continueWatching">
-    Continue Watching
-  </a>
+  <a
+    id="watch-lists"
+    class="link-btn"
+    href="/?collection=playlists"
+    data-t="watch.lists"
+  ></a>
+  <a
+    id="watch-continue"
+    class="link-btn"
+    href="/?collection=continueWatching"
+    data-t="watch.continue"
+  ></a>
 </div>
 <div id="watch-details" hidden></div>
-<p class="muted">This tab shares checked parts of this video while open.</p>
+<p class="muted" data-t="watch.shareNote"></p>
 `;
 
 const WATCH_CONTROLS = [
@@ -145,7 +152,10 @@ class WatchView extends globalThis.HTMLElement {
   #controls = null;
 
   connectedCallback() {
-    if (!this.#controls) this.innerHTML = markup;
+    if (!this.#controls) {
+      this.innerHTML = markup;
+      fill(this.ownerDocument);
+    }
     this.#controls ??= Object.fromEntries(
       WATCH_CONTROLS.map((name) => [
         name,
@@ -180,7 +190,7 @@ class WatchView extends globalThis.HTMLElement {
 
   set watchLater(saved) {
     const { later } = this.#controls;
-    const label = saved ? 'Remove from Watch Later' : 'Watch Later';
+    const label = saved ? t('watch.later.remove') : t('watch.later');
     later.replaceChildren(createIcon('bookmark'), label);
     later.setAttribute('aria-pressed', String(saved));
   }
@@ -196,7 +206,7 @@ class WatchView extends globalThis.HTMLElement {
     this.status = status;
     keep.hidden = false;
     keep.disabled = busy || complete;
-    const label = complete ? 'copy saved' : 'Keep a copy';
+    const label = complete ? t('watch.keep.saved') : t('watch.keep');
     keep.replaceChildren(createIcon('download'), label);
     remove.hidden = !started;
     remove.disabled = busy;
@@ -260,7 +270,7 @@ let personalReady = null;
 const personal = createPersonalHub({ report: console.error });
 const appearance = new Appearance(window, personal);
 
-const nameOf = () => viewer?.details?.name || 'Shared video';
+const nameOf = () => viewer?.details?.name || t('watch.title');
 
 const videoItem = () => {
   const known = Number.isFinite(video.duration) && video.duration > 0;
@@ -290,19 +300,28 @@ const paintLater = () => {
 
 const paint = () => {
   if (!viewer) {
-    view.status = notice || 'Opening the video…';
+    view.status = notice || t('watch.opening');
     return;
   }
   const name = nameOf();
-  document.title = `${name} · xxii.chat`;
+  document.title = t('watch.documentTitle', { name });
   const { node, peers, served } = viewer.swarm.stats;
-  const taken = `↓ ${sizeText(peers)} from viewers, ${sizeText(node)} node`;
-  const given = `↑ ${sizeText(served)}`;
+  const taken = t('watch.traffic.in', {
+    peers: sizeText(peers),
+    node: sizeText(node),
+  });
+  const given = t('watch.traffic.out', { served: sizeText(served) });
   const { stored, complete, started } = viewer.copy;
   const total = viewer.manifest.chunks.length;
   const saving = copyAction === 'keep';
-  const count = saving || started ? `${stored} / ${total} chunks saved` : '';
-  const progress = saving ? `Saving a copy… ${count}` : count;
+  const progress =
+    saving || started
+      ? t(saving ? 'watch.copy.saving' : 'watch.copy.progress', {
+          stored,
+          total,
+          count: stored,
+        })
+      : '';
   const status = [copyNotice, progress, notice, taken, given]
     .filter(Boolean)
     .join(' · ');
@@ -320,11 +339,11 @@ const changeCopy = async (action) => {
     await viewer[action]();
   } catch (error) {
     if (action === 'remove') {
-      copyNotice = 'Could not remove the copy.';
+      copyNotice = t('watch.copy.removeFailed');
     } else if (error.code === 'file/quota') {
-      copyNotice = 'Browser storage is full.';
+      copyNotice = t('watch.copy.full');
     } else {
-      copyNotice = 'Saving stopped. Choose Keep a copy to continue.';
+      copyNotice = t('watch.copy.stopped');
     }
   } finally {
     copyAction = '';
@@ -442,7 +461,7 @@ const joinSwarm = async (workerClient) => {
   await client.open();
   await client.load('video');
   if (signals !== client) return void client.close();
-  if (!client.api.video) throw new Error('The node is not reachable.');
+  if (!client.api.video) throw textError('error.watch.nodeUnreachable');
   swarmLink = createSwarmLink({
     api: client.api.video,
     client,
@@ -475,7 +494,7 @@ const showVideo = () => {
 };
 
 const start = async () => {
-  if (!page) throw new Error('This video link is incomplete.');
+  if (!page) throw textError('watch.link.incomplete');
   workerReady ??= worker();
   const client = await workerReady;
   await personalReady;
@@ -492,13 +511,13 @@ const start = async () => {
   showVideo();
   if (!online) return;
   joinSwarm(served ? client : null).catch(() => {
-    notice = 'Could not connect to other viewers.';
+    notice = t('watch.swarm.failed');
     paint();
   });
 };
 
 video.addEventListener('error', () => {
-  notice = 'Playback paused while waiting for the video.';
+  notice = t('watch.playback.waiting');
   view.retryVisible = true;
   paint();
 });
@@ -513,7 +532,7 @@ video.addEventListener('playing', () => {
 video.addEventListener('progress', paint);
 
 const failed = (error) => {
-  notice = page ? linkMessage(error) : 'This video link is incomplete.';
+  notice = page ? linkMessage(error) : t('watch.link.incomplete');
   if (viewer) return void paint();
   view.status = notice;
   view.retryVisible = Boolean(page);
@@ -599,9 +618,9 @@ video.addEventListener('ended', savePosition);
 const copyTime = async () => {
   try {
     await navigator.clipboard.writeText(atTime(location.href, currentTime()));
-    notice = 'Timestamp link copied.';
+    notice = t('watch.time.copied');
   } catch {
-    notice = 'Could not copy the timestamp link.';
+    notice = t('watch.time.copyFailed');
   }
   paint();
 };
@@ -610,13 +629,13 @@ const toggleLater = async () => {
     await toggleVideo(personal, LATER, videoItem());
     paintLater();
   } catch (error) {
-    notice = error.message;
+    notice = shownError(error);
     paint();
   }
 };
 const showPlaylists = () => {
   addToPlaylist(personal, videoItem(), (label) => {
-    notice = `Saved to ${label}`;
+    notice = t('watch.savedTo', { label });
     paint();
   });
 };

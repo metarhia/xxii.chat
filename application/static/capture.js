@@ -3,7 +3,8 @@ import { membersOf } from './members.js';
 import { RecordingSession } from './recording-session.js';
 import { CallControls } from './call-controls.js';
 import { createCallScreen } from './call-view.js';
-import { PHONE } from './view.js';
+import { t } from './locale.js';
+import { PHONE, canCapture } from './view.js';
 import './capture-panel.js';
 
 const LAYOUTS = {
@@ -104,7 +105,8 @@ class SoloCapture extends RecordingSession {
     this.controls = new CallControls(this);
     const bar = this.controls.create();
     bar.setMode('capture');
-    panel.mount(createCallScreen(context.chatName, null, bar, 'capture'));
+    const name = context.chat ? context.chatName : t('recording.capture.name');
+    panel.mount(createCallScreen(name, null, bar, 'capture'));
     panel.bind({ click: (event) => this.#click(event) });
     const ready = media.start();
     this.#live = true;
@@ -162,12 +164,8 @@ class SoloCapture extends RecordingSession {
     const panel = this.#panel;
     this.#syncOptions();
     this.paintPanel(panel, true);
-    const supported =
-      typeof globalThis.navigator?.mediaDevices?.getUserMedia === 'function';
-    const unsupported = !supported
-      ? 'Camera and mic capture are unavailable.'
-      : '';
-    const noScreen = !media.canScreen ? 'Screen capture is unavailable.' : '';
+    const unsupported = canCapture() ? '' : t('recording.capture.unavailable');
+    const noScreen = !media.canScreen ? t('recording.capture.noScreen') : '';
     panel.note = media.note || unsupported || noScreen || this.notice;
     this.controls?.paint();
   }

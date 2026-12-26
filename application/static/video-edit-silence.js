@@ -1,12 +1,13 @@
 import {
+  AUDIO_WINDOW_MS,
   MAX_AUDIO_CACHE_BYTES,
   audioCacheOf,
   readAudioCache,
   writeAudioCache,
 } from './recording-audio-cache.js';
 import { recordingFile } from './recording-client.js';
+import { textError, workerError } from './coded-error.js';
 
-const AUDIO_WINDOW_MS = 50;
 const QUIET_LEVEL = 0.0126;
 const EDGE_MS = 125;
 const MAX_DECODE_MS = 2 * 60 * 60 * 1000;
@@ -93,15 +94,16 @@ const workerLevels = (file, part, values, signal, progress, sampled) => {
       once: true,
       signal: listeners.signal,
     });
-    worker.onerror = (event) => finish(new Error(event.message));
-    worker.onmessageerror = () =>
-      finish(new Error('Could not read the waveform.'));
+    worker.onerror = worker.onmessageerror = () =>
+      finish(textError('recording.error.waveform'));
     let received = 0;
     worker.onmessage = ({ data }) => {
-      if (data.error) return void finish(new Error(data.error));
+      if (data.error) {
+        return void finish(workerError(data, 'recording.error.waveform'));
+      }
       const end = received + data.values.length;
       if (data.start * 2 !== received || end > values.length) {
-        return void finish(new Error('Unexpected audio analysis data.'));
+        return void finish(textError('recording.error.waveform'));
       }
       values.set(data.values, received);
       received = end;
@@ -144,7 +146,7 @@ const decode = async (file, part, values, signal, progress, sampled) => {
     part.duration > MAX_DECODE_MS ||
     file.size > MAX_DECODE_BYTES
   ) {
-    throw new Error('Audio analysis is unavailable for this video.');
+    throw textError('recording.error.analysis');
   }
   signal.throwIfAborted();
   const audio = new globalThis.OfflineAudioContext(1, 1, 16000);
@@ -225,7 +227,6 @@ const findSilentCuts = async (
 };
 
 export {
-  AUDIO_WINDOW_MS,
   audioLevels,
   emptyLevels,
   silenceCuts,

@@ -9,7 +9,7 @@ const { open } = require('globalstorage');
 
 const build = require('./fixtures/multi-device/account-build.js');
 const { createChatNode } = require('./fixtures/chat-node.js');
-const { flush, stubProperty } = require('./fakes.js');
+const { createUntil, flush, stubProperty } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const WAIT_MS = 5000;
@@ -32,15 +32,7 @@ const FILES = {
 
 const coded = (code) => Object.assign(new Error(code), { code });
 
-const until = async (check, what, ms = WAIT_MS) => {
-  const started = Date.now();
-  for (;;) {
-    const isDone = await check();
-    if (isDone) return;
-    if (Date.now() - started > ms) assert.fail(`waited for ${what}`);
-    await pause(10);
-  }
-};
+const until = createUntil({ waitMs: WAIT_MS, stepMs: 10 });
 
 const fakeUser = (n) =>
   crypto.createHash('sha256').update(`member-${n}`).digest('hex');
@@ -158,6 +150,7 @@ const sign = (ctx, tag, chat, type, body, extra = {}) => {
     target: extra.target ?? '',
     seen: extra.seen ?? 0,
     blobs: extra.blobs ?? [],
+    parts: extra.parts,
     body,
   };
   if (extra.key === undefined) return ctx.entry.createListEntry(options);
@@ -1830,6 +1823,123 @@ const refuse = (ctx, ...methods) => {
   for (const method of methods) ctx.node.gates.set(method, refused);
 };
 
+const ROSTER_READS = ['read', 'roster', 'heads'];
+
+const allow = (ctx) => {
+  for (const method of ROSTER_READS) ctx.node.gates.delete(method);
+};
+
+const beforeRoster = async (t) => {
+  const ctx = await setup(t, ['alice', 'bob']);
+  const { chat } = await found(ctx, 'alice', 'closed');
+  refuse(ctx, 'read', 'roster');
+  const device = await deviceOf(t, ctx, 'alice', 'a');
+  await device.lists.reconnected();
+  await until(() => summaryOf(device, chat)?.role === 'owner', 'the role');
+  return { ctx, chat, device };
+};
+
+const adding = (ctx, tag) => ({ add: [as(ctx, tag, 'member')], remove: [] });
+
+// The own items of a chat as the tabs were last told
+const toldOf = (device, chat) =>
+  device.events
+    .filter(({ event, data }) => event === 'chat/changed' && data.chat === chat)
+    .at(-1)?.data.pending ?? [];
+
+const outcomeOf = async (device, chat, opId) => {
+  const settled = () => {
+    const item = toldOf(device, chat).find((found) => found.opId === opId);
+    const isTold = item?.status === 'failed' || Boolean(item?.waits);
+    return isTold ? item : null;
+  };
+  await until(settled, 'an item that waits or failed');
+  const { status, code, waits } = settled();
+  return `${status}:${code}:${waits}`;
+};
+
+test('a member is added before the roster is known', async (t) => {
+  const { ctx, chat, device } = await beforeRoster(t);
+  const { api } = device.lists;
+  const body = adding(ctx, 'bob');
+  const { opId } = await api.send({ chat, type: 'members', body });
+  const outcome = await outcomeOf(device, chat, opId);
+  assert.equal(outcome, 'pending::sync/offline');
+  assert.deepEqual(typesIn(ctx, chat), []);
+  allow(ctx);
+  const group = ctx.node.chats.get(chat);
+  await until(() => group.members.has(ctx.users.bob.userId), 'the member');
+  assert.deepEqual(typesIn(ctx, chat), ['members']);
+});
+
+test('a sealed message is written before the roster is known', async (t) => {
+  const { ctx, chat, device } = await beforeRoster(t);
+  const { api } = device.lists;
+  const message = { chat, type: 'message', body: text('early') };
+  const { opId } = await api.send(message);
+  const outcome = await outcomeOf(device, chat, opId);
+  assert.equal(outcome, 'pending::sync/offline');
+  allow(ctx);
+  await until(() => typesIn(ctx, chat).length === 2, 'the message');
+  assert.deepEqual(typesIn(ctx, chat), ['keys', 'message']);
+});
+
+test('changes after a founding wait until it is read back', async (t) => {
+  const ctx = await setup(t, ['alice', 'bob']);
+  const device = await deviceOf(t, ctx, 'alice', 'a');
+  await device.lists.reconnected();
+  const { api } = device.lists;
+  refuse(ctx, ...ROSTER_READS);
+  const { chat } = await api.found({ mode: 'closed', writers: 'all' });
+  await until(() => ctx.node.chats.get(chat)?.roster === 1, 'the founding');
+  const body = adding(ctx, 'bob');
+  const { opId } = await api.send({ chat, type: 'members', body });
+  await api.send({ chat, type: 'message', body: text('early') });
+  const outcome = await outcomeOf(device, chat, opId);
+  assert.equal(outcome, 'pending::sync/offline');
+  allow(ctx);
+  await until(() => typesIn(ctx, chat).length === 4, 'the message');
+  const types = ['members', 'members', 'keys', 'message'];
+  assert.deepEqual(typesIn(ctx, chat), types);
+  assert.ok(ctx.node.chats.get(chat).members.has(ctx.users.bob.userId));
+});
+
+test('a roster without a founding does not hold other chats', async (t) => {
+  const ctx = await setup(t, ['alice', 'bob']);
+  const { chat } = await found(ctx, 'alice', 'closed');
+  const other = await found(ctx, 'bob', 'ordinary', { alice: 'member' });
+  const forged = { prior: 2, ...adding(ctx, 'bob') };
+  const made = await sign(ctx, 'bob', chat, 'members', forged);
+  const group = ctx.node.chats.get(chat);
+  const content = { op: made.text, shown: group.shown };
+  await group.log.append([{ operation: made.opId, content }]);
+  group.roster = 2;
+  refuse(ctx, 'read');
+  const device = await deviceOf(t, ctx, 'alice', 'a');
+  await device.lists.reconnected();
+  await until(() => summaryOf(device, chat)?.role === 'owner', 'the role');
+  const { api } = device.lists;
+  const message = { type: 'message', body: text('hello') };
+  const { opId } = await api.send({ chat, ...message });
+  await api.send({ chat: other.chat, ...message });
+  await until(() => typesIn(ctx, other.chat).length === 1, 'the other chat');
+  const outcome = await outcomeOf(device, chat, opId);
+  assert.equal(outcome, 'failed:entry/founding:');
+  assert.deepEqual(typesIn(ctx, chat), []);
+});
+
+test('a removed account is told that its message is not sent', async (t) => {
+  const { ctx, chat, device } = await beforeRoster(t);
+  ctx.node.tellRemoved(chat, ctx.users.alice, 'a');
+  await until(() => summaryOf(device, chat)?.role === null, 'no role');
+  const { api } = device.lists;
+  const message = { chat, type: 'message', body: text('late') };
+  const { opId } = await api.send(message);
+  const outcome = await outcomeOf(device, chat, opId);
+  assert.equal(outcome, 'failed:chats/forbidden:');
+  assert.deepEqual(typesIn(ctx, chat), []);
+});
+
 const admission = async (t, isFollowed) => {
   const { ChatWindow } = await import(`${STATIC}chat-window.js`);
   const ctx = await setup(t, ['ada', 'bob']);
@@ -2464,6 +2574,25 @@ test('a fetched key puts the open messages back in time order', async (t) => {
   );
 });
 
+test('a waiting position read again drops no other one', async (t) => {
+  const { ctx, chat } = await historyChat(t, 500);
+  const { lists, events } = await deviceOf(t, ctx, 'bob', 'a');
+  const release = gate(ctx.node, 'find');
+  const waiting = async (before) => {
+    const page = await lists.api.page({ chat, before, limit: 100 });
+    return page.items.filter((item) => item.body === null).length;
+  };
+  for (let before = 502; before > 2; before -= 100) {
+    assert.equal(await waiting(before), 100);
+  }
+  assert.equal(await waiting(102), 100);
+  events.length = 0;
+  release();
+  const reopened = () => events.find(({ data }) => data.seqs?.length > 0);
+  await until(reopened, 'the fetched key');
+  assert.equal(reopened().data.seqs.length, 500);
+});
+
 test('a missing key needs a proof to advance history', async (t) => {
   const { ctx } = await historyChat(t, 51);
   const { lists, client, errors } = await deviceOf(t, ctx, 'bob', 'a');
@@ -2972,4 +3101,96 @@ test('a new direct offer includes the key waiting on the guest', async (t) => {
   await until(() => offers.length, 'direct');
   assert.equal(offers[0].opId, opId);
   assert.equal(offers[0].keys, key);
+});
+
+test('an entry the node erased is erased in the copy', async (t) => {
+  const ctx = await setup(t, ['alice']);
+  const { chat } = await found(ctx, 'alice', 'ordinary');
+  await write(ctx, 'alice', chat, 'message', text('secret'));
+  const device = await deviceOf(t, ctx, 'alice', 'a');
+  await loaded(device, chat, (page) => page.items.length === 2);
+  const copy = device.storage.entryCopy('chat-entry', chat);
+  const stored = async () => (await copy.read({ after: 1, limit: 1 })).entries;
+  assert.equal((await stored())[0].erased, false);
+  const { chats } = device.client.api;
+  const { read } = chats;
+  chats.read = async (args) => {
+    const page = await read(args);
+    const entries = page.entries.map((entry) =>
+      entry.seq === 2
+        ? { ...entry, salt: null, content: null, erased: true }
+        : entry,
+    );
+    return { ...page, entries };
+  };
+  await device.lists.api.page({ chat });
+  await until(async () => (await stored())[0].erased, 'the erasure');
+  assert.deepEqual(device.errors, []);
+});
+
+const POST = 65536;
+const POSTS = 120;
+
+// A feed whose posts have the largest size, all in the copy of a device
+// that is offline: a page of the copy ends long before its limit
+const largeFeed = async (t) => {
+  const ctx = await setup(t, ['alice', 'bob']);
+  const chat = await foundOpen(ctx, 'bob', 'leaders');
+  const file = { blob: 'c'.repeat(64), key: '', details: '' };
+  const named = { ...file, name: 'a.png', mime: 'image/png', size: 3 };
+  const posts = [];
+  for (let i = 0; i < POSTS; i++) {
+    const body = text(`post ${i} `.padEnd(POST, 'x'));
+    const isFirst = i === 0;
+    const files = isFirst ? [named] : [];
+    const extra = isFirst ? { blobs: [named.blob], parts: 1 } : {};
+    const full = { ...body, files };
+    posts.push(await write(ctx, 'bob', chat, 'message', full, extra));
+  }
+  const pin = (post) =>
+    write(ctx, 'bob', chat, 'pin', { at: 1 }, { target: post.opId });
+  await pin(posts[0]);
+  await pin(posts[90]);
+  const device = await deviceOf(t, ctx, 'alice', 'a');
+  const { api } = device.lists;
+  await loaded(device, chat, (page) => page.items.length > 0);
+  const copy = device.storage.entryCopy('chat-entry', chat);
+  const head = await ctx.node.chats.get(chat).log.head();
+  const entries = await ctx.node.entries(chat);
+  for (let end = entries.length; end > 0; end -= 20) {
+    await copy.store({ head, entries: entries.slice(Math.max(0, end - 20)) });
+  }
+  await api.pins({ chat });
+  device.client.active = false;
+  return { chat, api, posts, device, copy };
+};
+
+test('a search reaches the first of many large posts', async (t) => {
+  const { chat, api, posts } = await largeFeed(t);
+  const { items } = await api.search({ chat, text: 'post 0 ' });
+  assert.deepEqual(
+    items.map((item) => item.opId),
+    [posts[0].opId],
+  );
+});
+
+test('offline files of many large posts are all listed', async (t) => {
+  const { chat, api, posts } = await largeFeed(t);
+  const found = [];
+  let before;
+  do {
+    const page = await api.files({ chat, before });
+    found.push(...page.items.map((item) => item.opId));
+    before = page.next;
+  } while (before !== 0);
+  assert.deepEqual(found, [posts[0].opId]);
+});
+
+test('offline pins far apart among large posts are all shown', async (t) => {
+  const { chat, api, posts } = await largeFeed(t);
+  const { items } = await api.pins({ chat });
+  assert.deepEqual(
+    items.map((item) => item.opId).toSorted(),
+    [posts[0].opId, posts[90].opId].toSorted(),
+  );
 });

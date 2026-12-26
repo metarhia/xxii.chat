@@ -1,5 +1,7 @@
 import { Emitter, jsonParse, isHashObject } from './metautil.js';
 import { RtcConnection, emitError } from './metacom.js';
+import { codedError } from './coded-error.js';
+import { t } from './locale.js';
 import { CODECS, LinkMediaPolicy, validateHint } from './media.js';
 import { RELAY_SLOTS } from './relay-logic.js';
 import { PeerRelay } from './call-relay.js';
@@ -237,7 +239,7 @@ class CallLink extends Emitter {
     const canRead =
       typeof globalThis.RTCRtpSender?.getCapabilities === 'function';
     if (!canPrefer || !canRead) {
-      this.policy.notice('Codec preferences are unavailable in this browser.');
+      this.policy.notice(t('call.codec.unavailable'));
     }
     this.emit('connect');
   }
@@ -426,9 +428,10 @@ class CallSession extends Emitter {
     if (!pc) return '';
     const { iceServers, iceTransportPolicy } = pc.getConfiguration();
     const turn = hasTurn(iceServers);
-    const policy = iceTransportPolicy === 'relay' ? ' · relay only' : '';
-    const relay = turn ? 'TURN configured' : 'No TURN server';
-    return `ICE ${pc.iceConnectionState}\n${relay}${policy}`;
+    const policy = iceTransportPolicy === 'relay' ? t('call.ice.relay') : '';
+    const relay = turn ? t('call.ice.turn') : t('call.ice.none');
+    const ice = t('call.ice.line', { state: pc.iceConnectionState });
+    return `${ice}\n${relay}${policy}`;
   }
 
   get forwarding() {
@@ -572,9 +575,7 @@ class CallSession extends Emitter {
     if (result?.status !== 'joined') return result;
     const shown = await this.#shown();
     if (shown) return result;
-    const error = new Error('Call not found');
-    error.code = 'call/not-found';
-    throw error;
+    throw codedError('call/not-found', t('error.call.notFound'));
   }
 
   async #attemptResume(input) {

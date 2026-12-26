@@ -1,7 +1,9 @@
+import { chunksOf, jsonParse, trimOldest } from './metautil.js';
 import { isCount, isPlainObject } from './canonical.js';
 import { isRostered, readEntry } from './chat-entry.js';
 import { conversationIdOf, isDeviceId, isRandomId, isUserId } from './ids.js';
 import { LINK_LIMIT, SYNC_TEXT_MAX, mayRead, meshScope } from './mesh-rules.js';
+import { isDirectScope } from './scopes.js';
 
 const OFFER_MS = 2000;
 const MAX_PEERS = LINK_LIMIT;
@@ -43,7 +45,7 @@ const isAck = (ops) =>
   ops.length <= PER_CHAT &&
   ops.every(isRandomId);
 
-const isDirect = (item) => item.chat.startsWith('direct:');
+const isDirect = (item) => isDirectScope(item.chat);
 
 // Readers only leave a group, its owners and admins name it
 const mayWrite = (chat, type, member) => {
@@ -112,7 +114,7 @@ const createChatPeers = (options) => {
 
   // The own account, both accounts of a direct chat, members of a group
   const mayReach = async (peer, chat, roster) => {
-    if (chat.startsWith('direct:') && peer.kind !== 'full') return false;
+    if (isDirectScope(chat) && peer.kind !== 'full') return false;
     const member = await roster(chat, peer.userId);
     return mayRead({ local: local(), peer, chat, member });
   };
@@ -162,9 +164,7 @@ const createChatPeers = (options) => {
     const { sentOps } = session;
     if (item.keys !== null) sentOps.add(JSON.parse(item.keys).opId);
     sentOps.add(item.opId);
-    while (sentOps.size > PER_DEVICE) {
-      sentOps.delete(sentOps.keys().next().value);
-    }
+    trimOldest(sentOps, PER_DEVICE);
   };
 
   const give = async (session, item) => {
@@ -300,8 +300,8 @@ const createChatPeers = (options) => {
     if (ops.length === 0) return;
     const present = await linked(session);
     if (!present) return;
-    for (let i = 0; i < ops.length; i += PER_CHAT) {
-      transmit(session, { t: 'ack', ops: ops.slice(i, i + PER_CHAT) });
+    for (const part of chunksOf(ops, PER_CHAT)) {
+      transmit(session, { t: 'ack', ops: part });
     }
   };
 
@@ -423,12 +423,8 @@ const createChatPeers = (options) => {
 
   const parse = (text) => {
     if (typeof text !== 'string' || text.length > SYNC_TEXT_MAX) return null;
-    try {
-      const found = JSON.parse(text);
-      return isPlainObject(found) ? found : null;
-    } catch {
-      return null;
-    }
+    const found = jsonParse(text);
+    return isPlainObject(found) ? found : null;
   };
 
   // `hello`: the other side started and gets the whole offer again

@@ -2,6 +2,7 @@ import { readJson, writeJson } from './view.js';
 import { validLanguage } from './speech.js';
 import { flagOf, countOf } from './layout.js';
 import { itemOfSettings } from './personal-local.js';
+import { LANGUAGES } from './locale.js';
 
 const SETTINGS_KEY = 'xxii:settings';
 const VOLUME_MAX = 100;
@@ -19,12 +20,14 @@ const DEFAULTS = {
   callToasts: true,
   speechLanguage: '',
   dictationLanguage: '',
+  language: 'system',
 };
 
 const OPTIONS = {
   theme: ['system', 'dark', 'light'],
   textSize: ['s', 'm', 'l', 'xl'],
   density: ['comfortable', 'compact'],
+  language: ['system', ...LANGUAGES],
 };
 
 const volumeOf = (value, fallback) => countOf(value, 0, VOLUME_MAX, fallback);

@@ -18,7 +18,7 @@ and the fallback `session/error`.
 `cache/current` gives `{ id, version, contract }` or null before the first
 install. `cache/check` checks for a release and returns the installed
 one. `cache/features` returns `{ contract, protocol }`. The current worker
-contract is 9 and the sign-in protocol is 1.
+contract is 10 and the sign-in protocol is 1.
 
 A call of a method the worker has not registered goes on to the node only
 for the node's units `admission`, `call`, `ice`, `presence`, `signal`,
@@ -26,10 +26,18 @@ for the node's units `admission`, `call`, `ice`, `presence`, `signal`,
 checks `NODE_UNITS` of `owner-lifecycle.js`. Any other call, also while
 the worker starts, locks or its storage owner ends and its own units are
 gone, is answered at once with 503 `Service Unavailable`, as when the
-worker is not reachable, and the uploads it names are terminated.
-Introspection does not list the node's other methods. An upload goes to the
-node only with a call to the node that names it; any other stays in the
-worker. When the account's services stop, on a lock or at the end of the
+worker is not reachable, and the uploads it lists end with the same error.
+Introspection does not list the node's other methods.
+
+A refusal of a unit of the account services reaches the tab with its own
+`code`: `family/reason`, or the catalogue key of a text. Any other failure
+has code 500, or 408 after a time limit, and a reply of the node keeps its
+code. The tab chooses its text by the code, never by the message.
+
+A tab lists the uploads a call reads in the option `streams` of the call,
+as in `api.hold(args, { streams: [id] })`. A listed upload goes where its
+call goes: they reach the node together or fail together. An upload that no
+call to the node lists stays in the worker. When the account's services stop, on a lock or at the end of the
 storage owner, the worker closes its connection to the node before it
 removes their units.
 
@@ -250,9 +258,17 @@ waiting for a key at sign-in.
 
 The device keeps its own roster of a group, derived from verified
 `members` entries in the order of `prior` (`membersRule`); a newcomer
-walks them back from the newest. An open chat also has a roster, but
-readers need no membership. The first `members` entry must be the
-founding whose hash is the chat id, or the roster stops with `entry/founding`.
+walks them back from the newest. The node can tell the role, or store the
+founding, before the device has verified the roster. Only the founding
+goes with `prior` 0: every other `members` item and the key of a closed
+group wait for the verified roster, on the founder's device too, and
+`waits` is `sync/offline` while it cannot be read. After the account was
+removed they fail with `chats/forbidden`. Leaving a request that is not
+accepted takes `prior` from the node's head and reads no roster. An open
+chat also has a roster, but readers need no membership. The first
+`members` entry must be the founding whose hash is the chat id, and each
+later one names an earlier position in `prior`, or the roster stops with
+`entry/founding`; without a verified roster the items fail with it.
 The roster of a closed group or the two accounts of a direct chat and
 their account lists decide who gets a key (`list-key-chain.js`). In a
 closed group the device seals with the newest key for the current
@@ -373,9 +389,12 @@ linked device if needed.
 serves one. The node checks the entry `op` that lists the file. The size
 comes from that entry. Without a size the worker only streams the file.
 A ranged `HEAD` returns the same range headers as `GET` without reading
-chunks or starting a download. While a message waits, the worker seals
-and uploads its files. `state` gives `{ state: 'ready', settings, bytes,
-limit, active, sending }` or `{ state: 'no-access', settings }`. Downloads
+chunks or starting a download. A file that may still arrive is answered
+with 503 and `Retry-After`: the node is away, or does not have the entry
+yet. A file that the node no longer holds for an entry it has, and no
+linked device gives, is answered with 404, as any other refusal. While a
+message waits, the worker seals and uploads its files. `state` gives
+`{ state: 'ready', settings, bytes, limit, active, sending }` or `{ state: 'no-access', settings }`. Downloads
 appear in `active`, uploads in `sending`. Invalid references give
 `files/scope`, `files/blob` or `files/operation`.
 `protectedfiles/sending` counts file bytes, excluding encryption tags,
@@ -410,7 +429,8 @@ video, or `null` if missing. The tab keeps the file key.
 `recordingstore` takes a `recording` id for every method except `list`
 and `repair`. A stream `id` belongs to the calling tab. Up to eight
 recordings may be open. Metadata has a 32 KiB limit and a new title
-must be nonblank and at most 512 characters.
+must be nonblank and at most 512 characters. A refusal that the tab
+shows has its catalogue key, such as `recording.error.empty`, as `code`.
 
 | Method                      | Other arguments                                | Result                                                             |
 | --------------------------- | ---------------------------------------------- | ------------------------------------------------------------------ |
@@ -430,7 +450,9 @@ must be nonblank and at most 512 characters.
 on every other call. `assets({ owner, after? })` gives `{ items, cursor }`
 in pages of 64. `save({ owner, revision, values, remove? })` requires the
 current revision (409 if changed) and at most 128 KiB of settings.
-It gives `{ warning }`.
+It gives `{ warning }`. Settings over the limit, a busy store and another
+account are refused with the catalogue key of the text as `code`:
+`studio.error.limit`, `studio.error.busy`, `studio.error.account`.
 
 `begin({ owner, name, type, size })` returns `{ upload }`. Two uploads
 can be open at a time. Images, audio and video have limits of 10, 50
@@ -528,7 +550,7 @@ self-removal (`admin/self`).
 
 ### Connections and history
 
-`uplink/state` gives `{ endpoint, status, review, stale, pinned, reason? }`.
+`uplink/state` gives `{ endpoint, status, review, stale, pinned }`.
 `switch({ endpoint, approved: true, fingerprint? })` changes the selected
 node and returns `{ endpoint, status }`. `retry` returns a boolean.
 

@@ -1,3 +1,5 @@
+import { chunksOf } from './metautil.js';
+
 const DELAY_MS = 50;
 const BATCH = 64;
 
@@ -50,9 +52,8 @@ class AuthorPictures {
     const wanted = this.#wanted;
     this.#wanted = new Map();
     for (const [chat, users] of wanted) {
-      const all = [...users];
-      for (let index = 0; index < all.length; index += BATCH) {
-        this.#load(chat, all.slice(index, index + BATCH));
+      for (const authors of chunksOf([...users], BATCH)) {
+        this.#load(chat, authors);
       }
     }
   }

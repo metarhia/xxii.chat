@@ -1,5 +1,3 @@
-import type { KeyPair } from './suite.js';
-
 type DeviceKind =
   'full' | 'storage' | 'desktop' | 'mobile' | 'tablet' | 'server';
 
@@ -16,46 +14,6 @@ interface DeviceRecord extends DeviceBody {
   sig: string;
 }
 
-interface RecoveryField {
-  sign: string;
-  enc: string | null;
-  serial: number;
-}
-
-interface GenesisBody {
-  v: number;
-  suite: string;
-  created: number;
-  device: DeviceBody;
-  recovery: RecoveryField | null;
-  nonce: string;
-}
-
-interface GenesisRecord extends GenesisBody {
-  sig: string;
-}
-
-interface DeviceEntry {
-  deviceId: string;
-  descriptor: DeviceBody;
-  perms: string[];
-  since: number;
-}
-
-interface MembershipState {
-  userId: string;
-  gen: number;
-  seq: number;
-  head: string;
-  admin: string;
-  devices: Map<string, DeviceEntry>;
-  revoked: Set<string>;
-  recovery: RecoveryField | null;
-  epoch: number;
-  usedAdmissions: Set<string>;
-  usedTransfers: Set<string>;
-}
-
 interface DeviceInput {
   signPublic: Uint8Array;
   encPublic: Uint8Array;
@@ -63,21 +21,6 @@ interface DeviceInput {
   kind: DeviceKind;
 }
 
-interface GenesisOptions {
-  device: DeviceBody;
-  signPrivate: CryptoKey;
-  recovery?: { sign: Uint8Array; enc: Uint8Array | null } | null;
-  created?: number;
-  nonce?: Uint8Array;
-}
-
-interface EncChallenge {
-  secret: Uint8Array;
-  enc: Uint8Array;
-  ct: Uint8Array;
-}
-
-declare const INTERACTIVE_PERMS: string[];
 declare function bodyOf(
   record: Record<string, unknown>,
 ): Record<string, unknown>;
@@ -96,51 +39,16 @@ declare function toRecord(
   input: string | Uint8Array | object,
   maxBytes: number,
 ): object;
-declare function createGenesis(options: GenesisOptions): Promise<{
-  text: string;
-  record: GenesisRecord;
-  userId: string;
-}>;
-declare function readGenesis(input: string | Uint8Array | object): Promise<{
-  record: GenesisRecord;
-  body: GenesisBody;
-  userId: string;
-  device: DeviceBody;
-  state: MembershipState;
-}>;
-declare function challengeEnc(
-  encPublic: Uint8Array,
-  binding: Uint8Array,
-): Promise<EncChallenge>;
-declare function answerEnc(
-  encKeys: KeyPair,
-  binding: Uint8Array,
-  challenge: { enc: Uint8Array; ct: Uint8Array },
-): Promise<Uint8Array>;
-declare function proveEncPossession(encKeys: KeyPair): Promise<void>;
 
 export {
   DeviceKind,
   DeviceBody,
   DeviceRecord,
-  RecoveryField,
-  GenesisBody,
-  GenesisRecord,
-  DeviceEntry,
-  MembershipState,
   DeviceInput,
-  GenesisOptions,
-  EncChallenge,
-  INTERACTIVE_PERMS,
   toRecord,
   bodyOf,
   describeDevice,
   deviceName,
   signDescriptor,
   readDescriptor,
-  createGenesis,
-  readGenesis,
-  challengeEnc,
-  answerEnc,
-  proveEncPossession,
 };

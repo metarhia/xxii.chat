@@ -7,6 +7,7 @@ const { flush, stubProperty } = require('./fakes.js');
 const settings = import('../application/static/app-settings.js');
 const notice = import('../application/static/message-notice.js');
 const worker = import('../application/static/notifications.js');
+const plainText = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
 
 const ME = 'a'.repeat(64);
 const OTHER = 'b'.repeat(64);
@@ -71,7 +72,7 @@ test('a reply in a group names the chat', async () => {
   const { noticeOf } = await notice;
   const record = { chat: 'general', replyTo: 'm0', content: 'agreed' };
   const result = noticeOf(input(record, { isReply: true }));
-  assert.equal(result.title, '@alex replied in !general');
+  assert.equal(plainText(result.title), '@alex replied in !general');
   assert.equal(result.body, 'agreed');
   assert.equal(result.chat, 'general');
 });
@@ -80,7 +81,7 @@ test('a post reply uses the feed label', async () => {
   const { noticeOf } = await notice;
   const record = { feed: 'news', replyTo: 'm0', content: 'nice' };
   const result = noticeOf(input(record, { isReply: true }));
-  assert.equal(result.title, '@alex replied in !news');
+  assert.equal(plainText(result.title), '@alex replied in !news');
 });
 
 test('a followed thread and a mention notify too', async () => {
@@ -88,11 +89,11 @@ test('a followed thread and a mention notify too', async () => {
   const record = { chat: 'general', replyTo: 'm0', content: 'more' };
   const isFollowed = (chat, root) => chat === 'general' && root === 'm0';
   const followed = noticeOf(input(record, { isFollowed }));
-  assert.equal(followed.title, '@alex replied in !general');
+  assert.equal(plainText(followed.title), '@alex replied in !general');
   const isMention = () => true;
   const plain = { chat: 'general', content: '@me look' };
   const mention = noticeOf(input(plain, { isMention }));
-  assert.equal(mention.title, '@alex mentioned you in !general');
+  assert.equal(plainText(mention.title), '@alex mentioned you in !general');
   const quiet = { ...ON, notifyReplies: false };
   assert.equal(noticeOf(input(plain, { isMention, settings: quiet })), null);
 });
@@ -266,7 +267,7 @@ test('counts that moved before their entry still mention', async (t) => {
   notices.update(ahead, arrived);
   await flush();
   assert.deepEqual(
-    posted.map(({ title }) => title),
+    posted.map(({ title }) => plainText(title)),
     [`@alex mentioned you in !${PAIR}`],
   );
 });
@@ -313,7 +314,7 @@ test('an unknown followed thread waits and keeps the order', async (t) => {
   answers[0](true);
   await flush();
   assert.deepEqual(
-    posted.map(({ message, title }) => [message, title]),
+    posted.map(({ message, title }) => [message, plainText(title)]),
     [
       ['op2', `@alex replied in !${GENERAL}`],
       ['op3', `@alex replied in !${GENERAL}`],

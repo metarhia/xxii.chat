@@ -1,9 +1,11 @@
-import { fail, isCount } from './canonical.js';
+import { chunksOf } from './metautil.js';
+import { codeOf, fail, isCount } from './canonical.js';
 import { chatOf, isShown } from './chat-entry.js';
 import { createDirectPages, prepareHistory } from './direct-pages.js';
 import { isRandomId } from './ids.js';
 import { namedOf } from './chat-states.js';
 import { headView, trustedOf } from './chat-heads.js';
+import { isDirectScope } from './scopes.js';
 
 const PAGE = 50;
 const MAX_PAGE = 100;
@@ -14,15 +16,13 @@ const SEARCH_SCAN = 512;
 const FILES_SCAN = 512;
 const TEXT_LENGTH = 256;
 
-const codeOf = (error) => (typeof error?.code === 'string' ? error.code : '');
-
 const isWhole = (entry) => 'content' in entry;
 
 const isWindow = (args) => {
   const { before, after, around, limit = PAGE } = args;
   const isLimit = Number.isSafeInteger(limit) && limit > 0 && limit <= MAX_PAGE;
   const given = [before, after, around].filter((value) => value !== undefined);
-  const direct = args.chat?.startsWith('direct:');
+  const direct = isDirectScope(args.chat ?? '');
   const isPosition = (value) =>
     value === undefined || isCount(value) || (direct && isRandomId(value));
   const isAround = around === undefined || isRandomId(around);
@@ -56,14 +56,6 @@ const groupsOf = (positions) => {
 
 const namedSeqs = (state) => namedOf(state).filter((seq) => seq > 0);
 
-const chunksOf = (list, size) => {
-  const chunks = [];
-  for (let i = 0; i < list.length; i += size) {
-    chunks.push(list.slice(i, i + size));
-  }
-  return chunks;
-};
-
 const isNewestOf = (args) =>
   [args.before, args.after, args.around].every((value) => value === undefined);
 
@@ -90,8 +82,11 @@ const createChatPages = (options) => {
   const { readState, learnChanges, refusedOf, keepAllowed } = options;
   const { pinnedStates } = options;
 
-  const storeWire = (chat, entries, head) =>
-    copyOf(chat).store({ entries, head: trustedOf(head) });
+  // Pages come from the own node only, so what it erased is erased here
+  const storeWire = (chat, entries, head) => {
+    const page = { entries, head: trustedOf(head) };
+    return copyOf(chat).store(page, { erasures: true });
+  };
 
   const storeOnly = async (chat, entries, head) => {
     const result = await storeWire(chat, entries, head);
@@ -116,7 +111,7 @@ const createChatPages = (options) => {
     await changeHead(current, chat, (head) =>
       head.problem === 'rewritten' ? head : { ...head, problem: 'rewritten' },
     );
-    if (chat.startsWith('direct:')) {
+    if (isDirectScope(chat)) {
       await current.history.add(chat, 0, 'rewritten');
     }
     tell(current, chat);
@@ -170,18 +165,18 @@ const createChatPages = (options) => {
       const code = codeOf(error);
       if (code === 'EREWRITTEN') await rewritten(current, chat);
       else if (code !== 'ECONFLICT' && code !== 'EUNTRUSTED') throw error;
-      if (chat.startsWith('direct:')) throw error;
+      if (isDirectScope(chat)) throw error;
       return;
     }
     const entries = reply.entries.filter(isWhole);
-    if (commits && chat.startsWith('direct:')) {
+    if (commits && isDirectScope(chat)) {
       const waiting = current.unopened.get(chat);
       if (waiting?.size) {
         const opened = await readPositions(chat, new Set(waiting));
         entries.push(...opened);
       }
     }
-    const targets = chat.startsWith('direct:')
+    const targets = isDirectScope(chat)
       ? (await learnEntries(current, chat, entries, 0)).targets
       : await learnChanges(current, chat, entries);
     if (targets.length > 0) tell(current, chat, [], targets);
@@ -191,7 +186,7 @@ const createChatPages = (options) => {
     const epoch = epochOf(current, chat);
     const check = options.guard(current);
     const reply = await call(current, method, args);
-    if (chat.startsWith('direct:') && !args.commits) {
+    if (isDirectScope(chat) && !args.commits) {
       await prepareHistory(current, chat, reply.entries, null, options);
     }
     const task = async () => {
@@ -224,7 +219,7 @@ const createChatPages = (options) => {
   };
 
   async function learnEntries(current, chat, entries, stored) {
-    if (!chat.startsWith('direct:')) await learnGroup(current, chat, entries);
+    if (!isDirectScope(chat)) await learnGroup(current, chat, entries);
     const head = await readHead(current, chat);
     const counted = await countNew(current, chat, entries, head);
     await changeHead(current, chat, countInto(counted, stored));
@@ -238,11 +233,14 @@ const createChatPages = (options) => {
   async function readPositions(chat, positions) {
     const entries = [];
     for (const group of groupsOf(positions)) {
-      const limit = group.last - group.first + 1;
-      const range = { after: group.first - 1, limit };
-      const found = await readWindow(chat, range);
-      for (const entry of found.entries) {
-        if (positions.has(entry.seq)) entries.push(entry);
+      let after = group.first - 1;
+      while (after !== null && after < group.last) {
+        const range = { after, limit: group.last - after };
+        const found = await readWindow(chat, range);
+        for (const entry of found.entries) {
+          if (positions.has(entry.seq)) entries.push(entry);
+        }
+        after = found.next;
       }
     }
     return entries;
@@ -298,7 +296,7 @@ const createChatPages = (options) => {
   };
 
   const pendingChanges = async (current, chat, pending) => {
-    if (!chat.startsWith('direct:')) return [];
+    if (!isDirectScope(chat)) return [];
     const bases = pending.filter((item) => isShown(item.type));
     if (bases.length === 0) return [];
     const changes = await relatedOf(current, chat, bases);
@@ -369,7 +367,7 @@ const createChatPages = (options) => {
   };
 
   const searchChat = async (current, chat, needle, before, budget) => {
-    const isDirect = chat.startsWith('direct:');
+    const isDirect = isDirectScope(chat);
     const limit = isDirect ? Math.min(budget, PAGE) : budget;
     const scan = await copyOf(chat).scan({ before, limit });
     const items = await verifyItems(current, chat, scan.entries);
@@ -377,9 +375,7 @@ const createChatPages = (options) => {
       ? await direct.searchable(current, chat, items)
       : await keepAllowed(chat, items);
     const found = allowed.filter((item) => matches(item.body, needle));
-    const lowest = scan.entries.at(-1)?.seq ?? 0;
-    const isDone = scan.entries.length < limit || lowest <= 1;
-    return { found, next: isDone ? 0 : lowest, scanned: scan.entries.length };
+    return { found, next: scan.next ?? 0, scanned: scan.entries.length };
   };
 
   const chatsFrom = async (current, from) => {
@@ -445,10 +441,8 @@ const createChatPages = (options) => {
     const found = items.filter(hasFiles);
     const taken = found.slice(0, limit);
     const isCut = taken.length < found.length;
-    const isEnd = scan.entries.length < FILES_SCAN;
-    const lowest = scan.entries.at(-1)?.seq ?? 0;
-    if (isCut) return { items: taken, next: taken.at(-1).seq };
-    return { items: taken, next: isEnd || lowest <= 1 ? 0 : lowest };
+    const next = isCut ? taken.at(-1).seq : scan.next;
+    return { items: taken, next: next ?? 0 };
   };
 
   const listFiles = async (args) => {
@@ -475,7 +469,7 @@ const createChatPages = (options) => {
       entries,
       stored,
     );
-    if (chat.startsWith('direct:') && current.connected) {
+    if (isDirectScope(chat) && current.connected) {
       await current.history.add(chat, head.seq, head.problem);
     }
     if (current.watched.get(chat) === null) {
@@ -584,7 +578,7 @@ const createChatPages = (options) => {
     const stored = await copyOf(chat).head();
     const loading = refreshNewest(current, chat, limit);
     if (stored.seq > 0) return;
-    if (chat.startsWith('direct:') && current.outbox.list(chat).length) return;
+    if (isDirectScope(chat) && current.outbox.list(chat).length) return;
     await loading;
   };
 
@@ -597,7 +591,7 @@ const createChatPages = (options) => {
     if (isNewest) await openNewest(current, chat, args.limit ?? PAGE);
     const cursor = args.before ?? args.after;
     const numeric = typeof cursor === 'number';
-    if (chat.startsWith('direct:') && !numeric) {
+    if (isDirectScope(chat) && !numeric) {
       const query = { ...args, limit: args.limit ?? PAGE };
       return direct.page(current, chat, query);
     }
@@ -671,4 +665,4 @@ const createChatPages = (options) => {
   };
 };
 
-export { createChatPages, chunksOf, MAX_TARGETS, PAGE };
+export { createChatPages, MAX_TARGETS, PAGE };

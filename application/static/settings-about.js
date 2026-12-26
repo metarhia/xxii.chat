@@ -1,67 +1,64 @@
-import { timeOf, plural } from './view.js';
+import { bare, t, timeOf } from './locale.js';
+import { fill } from './locale-view.js';
 
 const MAX_LINES = 500;
 const STANDALONE = '(display-mode: standalone)';
 
 const template = document.createElement('template');
 template.innerHTML = `
-  <h3 class="settings-group">APP</h3>
+  <h3 class="settings-group" data-t="settings.about.app.group"></h3>
   <div class="row">
     <span class="row-text">
       <span class="row-label"
-        >xxii.chat <span id="version-text">v…</span></span
+        >xxii.chat <span id="version-text" translate="no">v…</span></span
       >
       <span id="version-state" class="row-note" role="status"
-        >Version unknown</span
-      >
+        data-t="settings.about.version.unknown"></span>
     </span>
     <span class="row-field about-actions">
-      <button id="version-btn" class="link-btn" type="button">
-        check now
+      <button id="version-btn" class="link-btn" type="button"
+        data-t="settings.about.version.check">
       </button>
-      <button id="install-btn" class="link-btn hidden" type="button">
-        install app
+      <button id="install-btn" class="link-btn hidden" type="button"
+        data-t="settings.about.install">
       </button>
       <span id="install-state" class="row-note" hidden></span>
     </span>
   </div>
-  <h3 class="settings-group">CONNECTION</h3>
+  <h3 class="settings-group" data-t="settings.about.connection.group"></h3>
   <div class="row">
-    <span class="row-label">Server</span>
+    <span class="row-label" data-t="settings.about.server"></span>
     <span id="connection-status" class="status offline"
-      >offline</span
-    >
+      data-t="settings.about.offline"></span>
   </div>
   <div class="row">
-    <span class="row-label">Protection</span>
+    <span class="row-label" data-t="settings.about.protection"></span>
     <span id="protection-status" class="row-value"></span>
   </div>
   <div class="row">
-    <span class="row-label">Mesh</span>
+    <span class="row-label" data-t="settings.about.mesh"></span>
     <span id="mesh-status" class="row-value"></span>
   </div>
   <div class="row">
-    <span class="row-label">This tab</span>
+    <span class="row-label" data-t="settings.about.tab"></span>
     <span id="tab-role" class="row-value"></span>
   </div>
   <div class="row">
-    <span class="row-label">Peers</span>
+    <span class="row-label" data-t="settings.about.peers"></span>
     <span id="peers-linked" class="row-value"></span>
   </div>
-  <h3 class="settings-group">DIAGNOSTICS</h3>
+  <h3 class="settings-group" data-t="settings.about.diagnostics.group"></h3>
   <div class="row">
     <span class="row-text">
-      <span class="row-label">Log</span>
-      <span class="row-note"
-        >Events of this tab, kept until it closes</span
-      >
+      <span class="row-label" data-t="settings.about.log"></span>
+      <span class="row-note" data-t="settings.about.log.note"></span>
     </span>
     <span class="row-field">
-      <button id="log-copy" class="link-btn" type="button">
-        copy
+      <button id="log-copy" class="link-btn" type="button"
+        data-t="settings.about.log.copy">
       </button>
-      <button id="clear-log-btn" class="link-btn" type="button">
-        clear
+      <button id="clear-log-btn" class="link-btn" type="button"
+        data-t="settings.about.log.clear">
       </button>
     </span>
   </div>
@@ -71,14 +68,15 @@ template.innerHTML = `
 const versionTextOf = ({ version }) => (version ? `v${version}` : 'v…');
 
 const stateTextOf = ({ next, checkedAt }) => {
-  if (next) return `Version ${next} is ready`;
-  if (!checkedAt) return 'Updates install automatically';
-  return `Up to date · checked ${timeOf(checkedAt)}`;
+  if (next) return t('settings.about.version.ready', { version: next });
+  if (!checkedAt) return t('settings.about.version.auto');
+  return t('settings.about.version.checked', { time: timeOf(checkedAt) });
 };
 
 const meshTextOf = ({ online, leader, linked }) => {
-  if (!online) return 'network offline';
-  return leader ? `rtc: ${linked} linked` : 'rtc: via leader tab';
+  if (!online) return t('settings.about.mesh.offline');
+  if (!leader) return t('settings.about.mesh.leader');
+  return t('settings.about.mesh.linked', { count: linked });
 };
 
 const linkOf = ({ connected, linked }) => {
@@ -86,13 +84,24 @@ const linkOf = ({ connected, linked }) => {
   return linked > 0 ? 'p2p' : 'offline';
 };
 
-const WORDS = { server: 'online', p2p: 'peers only', offline: 'offline' };
+const WORDS = {
+  server: 'settings.about.link.online',
+  p2p: 'settings.about.link.peers',
+  offline: 'settings.about.link.offline',
+};
 
 const summaryOf = (info) => {
-  const word = WORDS[linkOf(info)];
-  if (!info.online) return `${word} · network offline`;
-  const role = info.leader ? 'mesh tab' : 'follower tab';
-  return `${word} · ${role} · ${plural(info.linked, 'peer', 'peers')}`;
+  const link = linkOf(info);
+  if (!info.online) {
+    if (link === 'server') return t('settings.about.summary.offline.online');
+    if (link === 'p2p') return t('settings.about.summary.offline.peers');
+    return t('settings.about.summary.offline.offline');
+  }
+  const role = info.leader ? 'mesh' : 'follower';
+  let head = 'offline';
+  if (link === 'server') head = 'online';
+  else if (link === 'p2p') head = 'peers';
+  return t(`settings.about.summary.${head}.${role}`, { count: info.linked });
 };
 
 const isStandalone = () => globalThis.matchMedia?.(STANDALONE).matches === true;
@@ -119,7 +128,7 @@ class AboutPage extends globalThis.HTMLElement {
     );
     onClick(this.querySelector('#clear-log-btn'), () => this.clear());
     onClick(this.querySelector('#log-copy'), () => {
-      const detail = this.#output.textContent;
+      const detail = bare(this.#output.textContent);
       this.dispatchEvent(new CustomEvent('xxii-about-copy-log', { detail }));
     });
   }
@@ -130,6 +139,7 @@ class AboutPage extends globalThis.HTMLElement {
 
   #mount() {
     this.append(template.content.cloneNode(true));
+    fill(this);
     this.version = this.querySelector('#version-text');
     this.state = this.querySelector('#version-state');
     this.action = this.querySelector('#version-btn');
@@ -159,18 +169,26 @@ class AboutPage extends globalThis.HTMLElement {
   paint(info) {
     this.version.textContent = versionTextOf(info);
     this.state.textContent = stateTextOf(info);
-    this.action.textContent = info.next ? 'restart now' : 'check now';
+    this.action.textContent = info.next
+      ? t('settings.about.version.restart')
+      : t('settings.about.version.check');
     this.action.disabled = Boolean(info.isCheckingVersion);
     const link = linkOf(info);
-    this.server.textContent = WORDS[link];
+    this.server.textContent = t(WORDS[link]);
     this.server.className = `status ${link}`;
     this.protection.textContent = info.protection;
     this.mesh.textContent = meshTextOf(info);
-    this.tab.textContent = info.leader ? 'mesh tab' : 'follower tab';
-    this.peers.textContent = plural(info.linked, 'peer', 'peers');
+    this.tab.textContent = info.leader
+      ? t('settings.about.role.mesh')
+      : t('settings.about.role.follower');
+    this.peers.textContent = t('settings.about.peers.count', {
+      count: info.linked,
+    });
     const installed = isStandalone();
     this.install.classList.toggle('hidden', !info.canInstall);
-    this.installState.textContent = installed ? 'Installed' : '';
+    this.installState.textContent = installed
+      ? t('settings.about.installed')
+      : '';
     this.installState.hidden = !installed;
   }
 }

@@ -233,7 +233,7 @@ test('sources hold a camera and a screen per member', async () => {
   assert.equal(ada.speakingSince, BASE);
   assert.equal(ada.stage, true);
   assert.equal(share.kind, 'screen');
-  assert.equal(share.nick, '@ada · screen');
+  assert.equal(share.nick.replace(/[\u2068\u2069]/g, ''), '@ada · screen');
   assert.equal(share.hasVideo, true);
   assert.equal(share.track, screen);
   assert.equal(share.spokeAt, 0);

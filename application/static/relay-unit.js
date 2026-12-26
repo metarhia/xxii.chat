@@ -30,4 +30,14 @@ const createRelayUnit = (name, offline, configure) => {
   };
 };
 
-export { checkRelay, createRelayUnit };
+const callRelay = async (connection, load, task) => {
+  const server = connection();
+  checkRelay(connection, server);
+  const api = await load(server);
+  checkRelay(connection, server);
+  const answer = await task(api, server);
+  checkRelay(connection, server);
+  return answer;
+};
+
+export { callRelay, checkRelay, createRelayUnit };

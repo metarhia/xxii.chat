@@ -1,20 +1,23 @@
 import { createIcon, menuButton } from './icons.js';
 import { findButton, findField, ScreenFind } from './screen-find.js';
+import { formatNumber, t } from './locale.js';
+import { fill } from './locale-view.js';
 import { emit } from './view.js';
 
 const TOOLS = [
-  ['call', 'phone', 'Call'],
-  ['direct-capture', 'record', 'Capture'],
-  ['pins', 'pin-list', 'Pin list'],
-  ['members', 'people', 'Members'],
-  ['pin-chat', 'pin', 'Pin'],
-  ['shared-media', 'media', 'Shared media'],
-  ['follow', 'bell', 'Follow'],
+  ['call', 'phone', 'shell.header.call'],
+  ['direct-capture', 'record', 'shell.header.capture'],
+  ['pins', 'pin-list', 'shell.header.pins'],
+  ['members', 'people', 'shell.header.members'],
+  ['pin-chat', 'pin', 'shell.header.pin'],
+  ['shared-media', 'media', 'shell.header.media'],
+  ['follow', 'bell', 'shell.header.follow'],
 ];
 
-const toolButton = ([id, , label]) => `
+const toolButton = ([id, , key]) => `
   <button id="${id}-btn" class="icon-btn" type="button"
-    data-action="${id}" title="${label}" aria-label="${label}"></button>
+    data-action="${id}" data-t-title="${key}"
+    data-t-aria="${key}"></button>
 `;
 
 const markup = `
@@ -26,7 +29,7 @@ const markup = `
       class="link-btn mine hidden"
       type="button"
       data-action="mine"
-      title="Next unread reply to you"
+      data-t-title="shell.header.mine"
     ></button>
     <span id="chat-info" class="description"></span>
     <form id="topic-form" class="topic-form hidden">
@@ -34,11 +37,11 @@ const markup = `
         id="topic-input"
         type="text"
         maxlength="256"
-        placeholder="description, Enter to save"
+        data-t-placeholder="shell.header.topic"
       />
     </form>
   </div>
-  <nav id="chat-actions" class="actions" aria-label="Conversation actions">
+  <nav id="chat-actions" class="actions" data-t-aria="shell.header.actions">
     ${TOOLS.map(toolButton).join('')}
   </nav>
 </header>
@@ -63,19 +66,16 @@ class ChatHeader extends globalThis.HTMLElement {
     if (this.#connection) return;
     if (!this.#parts) {
       this.innerHTML = markup;
+      fill(this);
       const doc = this.ownerDocument;
       const menu = menuButton(doc);
       menu.id = 'menu-btn';
-      menu.title = 'Chats (Esc)';
+      menu.title = t('shell.header.menu');
       this.querySelector('header').prepend(menu);
-      const search = findButton(doc, 'Search', 'search-btn');
+      const search = findButton(doc, t('shell.header.search'), 'search-btn');
       search.dataset.action = 'search';
       this.querySelector('#pins-btn').before(search);
-      const field = findField(
-        doc,
-        'filter messages in this chat',
-        'search-input',
-      );
+      const field = findField(doc, t('shell.header.filter'), 'search-input');
       field.bar.id = 'search-bar';
       this.append(field.bar);
       this.#find = new ScreenFind(
@@ -197,11 +197,13 @@ class ChatHeader extends globalThis.HTMLElement {
     parts['chat-info'].classList.toggle('editable', editable);
     const mine = parts['mine-btn'];
     mine.dataset.chat = chat;
-    mine.textContent = `↩ ${replies}`;
+    mine.textContent = `↩ ${formatNumber(replies)}`;
     mine.classList.toggle('hidden', replies === 0);
     const button = parts['call-btn'];
     const live = call.count !== null;
-    button.title = live ? `Join call · ${call.count}` : 'Call';
+    button.title = live
+      ? t('shell.header.joinCall', { count: call.count })
+      : t('shell.header.call');
     button.setAttribute('aria-label', button.title);
     const count = button.querySelector('.call-count');
     count.hidden = !live;
@@ -209,13 +211,15 @@ class ChatHeader extends globalThis.HTMLElement {
     button.classList.toggle('hidden', call.hidden);
     button.classList.toggle('active', live);
     const pin = parts['pin-chat-btn'];
-    pin.title = pinned ? 'Unpin' : 'Pin';
+    pin.title = pinned ? t('shell.header.unpin') : t('shell.header.pin');
     pin.setAttribute('aria-label', pin.title);
     pin.setAttribute('aria-pressed', String(pinned));
     pin.classList.toggle('active', pinned);
     const following = parts['follow-btn'];
     following.hidden = follow === null;
-    following.title = follow ? 'Stop following' : 'Follow';
+    following.title = follow
+      ? t('shell.header.unfollow')
+      : t('shell.header.follow');
     following.setAttribute('aria-label', following.title);
     following.setAttribute('aria-pressed', String(Boolean(follow)));
     following.classList.toggle('active', Boolean(follow));
@@ -227,7 +231,7 @@ class ChatHeader extends globalThis.HTMLElement {
     button.classList.toggle('hidden', hidden);
     button.classList.toggle('active', active);
     button.disabled = disabled;
-    button.title = title || 'Capture';
+    button.title = title || t('shell.header.capture');
   }
 }
 

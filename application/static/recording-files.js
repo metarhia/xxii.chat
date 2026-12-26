@@ -1,3 +1,4 @@
+import { formatDecimal, shortDateOf, t } from './locale.js';
 import { pad, timeOf } from './view.js';
 
 const POSTER_FILE = 'poster.jpg';
@@ -11,25 +12,17 @@ const GIGABYTE = 1024 * MEGABYTE;
 const LOW_BYTES = 2 * GIGABYTE;
 const STOP_BYTES = 500 * MEGABYTE;
 const KIBIBYTE = 1024;
-const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+const SIZE_UNITS = [
+  'recording.size.b',
+  'recording.size.kb',
+  'recording.size.mb',
+  'recording.size.gb',
+  'recording.size.tb',
+];
 const SECOND_MS = 1000;
 const MINUTE_SECONDS = 60;
 const HOUR_SECONDS = 3600;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MONTHS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
 
 const RANGE = /^bytes=(\d*)-(\d*)$/;
 const ROUTE = /^\/recordings\/([\w-]+)\/([\w.-]+)$/;
@@ -80,12 +73,12 @@ const dateText = (started, now = Date.now()) => {
   const today = new Date(now);
   const clock = timeOf(started);
   const days = Math.round((dayStartOf(today) - dayStartOf(date)) / DAY_MS);
-  if (days === 0) return `today ${clock}`;
-  if (days === 1) return `yesterday ${clock}`;
-  const day = `${MONTHS[date.getMonth()]} ${date.getDate()}`;
-  const year = date.getFullYear();
-  return year === today.getFullYear() ? day : `${day} ${year}`;
+  if (days === 0) return `${t('recording.date.today')} ${clock}`;
+  if (days === 1) return `${t('recording.date.yesterday')} ${clock}`;
+  return shortDateOf(started, date.getFullYear() !== today.getFullYear());
 };
+
+const SOLO_NAME = 'capture';
 
 const titleOf = (chatName, started) => `${chatName} ${stampOf(started, ':')}`;
 
@@ -110,7 +103,7 @@ const sizeText = (bytes) => {
     unit++;
   }
   const digits = unit < 2 ? 0 : 1;
-  return `${value.toFixed(digits)} ${SIZE_UNITS[unit]}`;
+  return `${formatDecimal(value, digits)} ${t(SIZE_UNITS[unit])}`;
 };
 
 const encodeAttr = (char) =>
@@ -249,6 +242,7 @@ export {
   dateText,
   fileNameOf,
   titleOf,
+  SOLO_NAME,
   programFileOf,
   dispositionOf,
 };

@@ -11,6 +11,17 @@ const text = (status, body, extra = {}) =>
     headers: { 'Content-Type': 'text/plain', ...extra },
   });
 
+const later = () =>
+  text(503, 'File content is not available yet', {
+    'Retry-After': '30',
+    'Cache-Control': 'no-store',
+  });
+
+const missing = async (service, route, error) => {
+  const isGone = await service.isGone?.(route, error);
+  return isGone ? text(404, 'Not found') : later();
+};
+
 const isProtectedFileUrl = (url, origin = globalThis.location?.origin) =>
   url.origin === origin && url.pathname.startsWith(PREFIX);
 
@@ -104,8 +115,9 @@ const serveProtectedFile = async (
   let view;
   try {
     view = await service.describe(route);
-  } catch {
-    return text(404, 'Not found');
+  } catch (error) {
+    if (error?.code !== 'file/unavailable') return text(404, 'Not found');
+    return missing(service, route, error);
   }
   const headers = headersOf(view, url);
   try {
@@ -144,12 +156,9 @@ const serveProtectedFile = async (
     const first = await iterator.next();
     const body = streamOf(iterator, first, request, waitUntil);
     return new Response(body, { status: range.status, headers });
-  } catch {
+  } catch (error) {
     await iterator.return?.();
-    return text(503, 'File content is not available yet', {
-      'Retry-After': '30',
-      'Cache-Control': 'no-store',
-    });
+    return missing(service, route, error);
   }
 };
 

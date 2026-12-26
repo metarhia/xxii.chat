@@ -162,7 +162,8 @@ const METHODS = new Map([
   ['video/signal', 'linked'],
 ]);
 
-const { fail } = lib.shared;
+const { fail, isFailure, emit, sourceOf } = lib.shared;
+const { isIntegerInRange } = metarhia.metautil;
 
 const deny = (code) => fail(code).toError(domain.admission.errors);
 
@@ -216,15 +217,6 @@ const byPriority = (left, right) => {
   const first = Number(left.state !== 'requested');
   const second = Number(right.state !== 'requested');
   return first - second || right.at - left.at;
-};
-
-const emit = (client, data) => {
-  try {
-    client.emit('admission/changed', data);
-    return true;
-  } catch {
-    return false;
-  }
 };
 
 ({
@@ -371,7 +363,7 @@ const emit = (client, data) => {
   visit(client) {
     const { guests, visitors } = domain.admission;
     if (guests.has(client)) return null;
-    const source = `${client.source ?? ''}`;
+    const source = sourceOf(client);
     const known = visitors.get(source) ?? new Set();
     if (known.size >= config.admission.guests) {
       return deny('admission/crowded');
@@ -387,7 +379,7 @@ const emit = (client, data) => {
     const { guests, visitors } = domain.admission;
     if (!guests.has(client)) return;
     guests.delete(client);
-    const source = `${client.source ?? ''}`;
+    const source = sourceOf(client);
     const known = visitors.get(source);
     known?.delete(client);
     if (known?.size === 0) visitors.delete(source);
@@ -395,17 +387,11 @@ const emit = (client, data) => {
 
   touch(client) {
     const { sources } = domain.admission;
-    const { window, perSource } = config.admission;
-    const now = Date.now();
-    if (sources.size >= config.admission.sources) {
-      for (const [source, entry] of sources) {
-        if (now - entry.start >= window) sources.delete(source);
-      }
-    }
-    const source = `${client.source ?? ''}`;
-    const options = { now, window, rate: perSource, code: 'admission/rate' };
+    const { window, perSource: rate, sources: size } = config.admission;
+    const source = sourceOf(client);
+    const limits = { window, rate, size, code: 'admission/rate' };
     try {
-      lib.limiter.touch(sources, source, options);
+      lib.limiter.touch(sources, source, { ...limits, now: Date.now() });
     } catch {
       const opens = new Date(sources.get(source).start + window);
       throw fail('admission/rate', opens.toISOString());
@@ -479,7 +465,7 @@ const emit = (client, data) => {
       }
       if (self.standingOf(current) !== 'unknown') return self.viewOf(current);
       const { waiting, share } = config.admission;
-      const source = `${client.source ?? ''}`;
+      const source = sourceOf(client);
       const isFull =
         self.waiting() >= waiting ||
         self.waitingFrom(source) >= waiting * share;
@@ -506,8 +492,7 @@ const emit = (client, data) => {
     }
     const { after = 0, state = '' } = args ?? {};
     const isFilter = state === '' || STATES.includes(state);
-    const isAfter = Number.isSafeInteger(after) && after >= 0;
-    if (!isFilter || !isAfter) return fail('admission/invalid');
+    if (!isFilter || !isIntegerInRange(after)) return fail('admission/invalid');
     await self.load();
     const all = [];
     for (const [userId, record] of self.records) {
@@ -549,10 +534,13 @@ const emit = (client, data) => {
       const text = reason.trim();
       const at = Date.now();
       const record = changeOf(previous, decision.state, by, at, text);
+      const isWithdrawal = decision.state === 'withdrawn';
       if (decision.state === 'accepted') await self.found(userId);
+      if (isWithdrawal) await domain.ice.remember(await self.ended(userId));
       await self.save(userId, record);
       if (decision.state === 'refused') await self.dropFounding(userId);
       self.apply(userId, record);
+      if (isWithdrawal) await domain.ice.revoke(await self.ended(userId));
       return itemOf(userId, record);
     });
   },
@@ -560,7 +548,7 @@ const emit = (client, data) => {
   // The founding events name the signed-in device as present
   async founds(principal, events) {
     const state = await domain.accounts.check(events);
-    if (state instanceof DomainError) return state;
+    if (isFailure(state)) return state;
     const { userId, deviceId } = principal;
     const device = state.devices.find((item) => item.deviceId === deviceId);
     const isOwn = state.userId === userId && device?.removed === 0;
@@ -573,9 +561,7 @@ const emit = (client, data) => {
   },
 
   async dropFounding(userId) {
-    const { storage, productId } = db.globalstorage;
-    const recordId = productId(FOUNDING, SCOPE, userId);
-    await storage.evict(recordId, { entity: FOUNDING, scope: SCOPE });
+    await db.globalstorage.products.drop(FOUNDING, SCOPE, userId);
   },
 
   // The list is founded at accept, from the events that waited with the
@@ -583,12 +569,19 @@ const emit = (client, data) => {
   // sign-in
   async found(userId) {
     const { products } = db.globalstorage;
-    const options = { entity: FOUNDING, scope: SCOPE };
-    const found = await products.read(userId, options);
-    const events = found?.data?.events ?? null;
+    const found = await products.data(FOUNDING, SCOPE, userId);
+    const events = found?.events ?? null;
     if (events === null) return;
     await domain.accounts.found(userId, events);
     await domain.admission.dropFounding(userId);
+  },
+
+  // Devices whose right to TURN ends with the account
+  async ended(userId) {
+    const account = await domain.accounts.recordOf(userId);
+    const present = account?.devices.filter((device) => device.removed === 0);
+    const devices = present?.map((device) => device.deviceId) ?? [];
+    return domain.ice.endedOf(userId, devices);
   },
 
   async save(userId, record) {
@@ -604,27 +597,27 @@ const emit = (client, data) => {
     const clients = members ? [...members] : [];
     for (const client of clients) domain.auth.close(client, 'admission');
     const data = { userId, state: record.state };
-    for (const client of clients) emit(client, data);
+    for (const client of clients) emit(client, 'admission/changed', data);
     domain.admission.announce(data);
   },
 
   remind(client, principal) {
     const { state } = domain.admission.viewOf(principal);
-    emit(client, { userId: principal.userId, state });
+    emit(client, 'admission/changed', { userId: principal.userId, state });
   },
 
   notify(userId, data) {
     const members = domain.auth.sessions.get(userId);
     if (!members) return;
-    for (const client of [...members]) emit(client, data);
+    for (const client of [...members]) emit(client, 'admission/changed', data);
   },
 
   announce(data) {
     const { sessions, states } = domain.auth;
     for (const members of sessions.values()) {
       for (const client of members) {
-        const principal = states.get(client)?.principal;
-        if (principal?.administrator === true) emit(client, data);
+        const isAdmin = states.get(client)?.principal?.administrator === true;
+        if (isAdmin) emit(client, 'admission/changed', data);
       }
     }
   },

@@ -99,6 +99,8 @@ declare function deviceOf(
   state: AccountState,
   deviceId: string,
 ): DeviceEntry | null;
+/** A device of the list that was not removed. */
+declare function isPresent(device: DeviceEntry | null): boolean;
 declare function isFullAt(
   state: AccountState,
   deviceId: string,
@@ -168,6 +170,7 @@ export {
   verifyIssuer,
   replay,
   deviceOf,
+  isPresent,
   isFullAt,
   fullDevices,
   verifyPop,

@@ -1,9 +1,10 @@
 import { concat } from './canonical.js';
 import { fileBoxAt } from './recording-mp4-fragments.js';
 import { boxesOf, viewOf } from './recording-mp4.js';
+import { textError } from './coded-error.js';
 
 const invalid = () => {
-  throw new Error('This MP4 layout cannot be cut losslessly.');
+  throw textError('recording.error.mp4Layout');
 };
 const check = (ok) => {
   if (!ok) invalid();
@@ -37,6 +38,7 @@ const children = (data) => {
 const child = (items, type) => items.find((item) => item.type === type)?.data;
 const field = (bytes, at) => viewOf(bytes).getUint32(at);
 const stamp = (bytes) => (bytes[0] === 1 ? 20 : 12);
+const movieScaleOf = (mvhd) => field(mvhd, stamp(mvhd));
 const wide = (bytes, at) => {
   const n = Number(viewOf(bytes).getBigUint64(at));
   check(Number.isSafeInteger(n));
@@ -332,7 +334,7 @@ const mp4Tracks = async (file, read, signal) => {
         check(!movie);
         movie = children(bytes);
         mvhd = child(movie, 'mvhd');
-        const scale = field(mvhd, stamp(mvhd));
+        const scale = movieScaleOf(mvhd);
         tracks = movie
           .filter((b) => b.type === 'trak')
           .map((b) => trackOf(b.data, scale));
@@ -356,8 +358,6 @@ const mp4Tracks = async (file, read, signal) => {
   check(video.samples[0].key);
   return { tracks, mvhd };
 };
-
-const movieScaleOf = (mvhd) => field(mvhd, stamp(mvhd));
 
 const mp4Time = (t, s, cts = s.cts) =>
   ((s.dts + cts - t.trim) / t.scale + t.delay) * 1000;
@@ -429,7 +429,7 @@ const selectTrack = (track, timeline, sourceDuration, scale) => {
 };
 
 const mp4Layout = (tracks, mvhd, timeline) => {
-  const scale = field(mvhd, stamp(mvhd));
+  const scale = movieScaleOf(mvhd);
   const ftyp = box('ftyp', ascii('isom'), words(512), ascii('isomiso2mp41'));
   const duration = Math.round((timeline.duration * scale) / 1000);
   check(duration <= 0xffffffff);
@@ -469,7 +469,7 @@ const mp4Index = async (file, read, signal) => {
   const keys = video.samples
     .filter((s) => s.key)
     .map((s) => Math.round(mp4Time(video, s)));
-  const scale = field(mvhd, stamp(mvhd));
+  const scale = movieScaleOf(mvhd);
   const build = (timeline, sourceDuration) => {
     for (const track of tracks) {
       selectTrack(track, timeline, sourceDuration, scale);

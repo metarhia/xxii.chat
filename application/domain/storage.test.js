@@ -68,12 +68,11 @@
       const local = await open({ memory: true });
       const origin = `http://${host || '127.0.0.1'}:${port}`;
       const { Metacom } = metarhia.metacom;
-      const fixture = (file) => {
-        const path = node.path.join(process.cwd(), 'test/fixtures', file);
-        return node.module.createRequire(path)(path);
-      };
-      const { createKit } = fixture('multi-device/chats-kit.js');
-      const { connectAs } = fixture('multi-device/node-client.js');
+      const fixture = node.module.createRequire(
+        `${process.cwd()}/test/fixtures/`,
+      );
+      const { createKit } = fixture('./multi-device/chats-kit.js');
+      const { connectAs } = fixture('./multi-device/node-client.js');
       const isRefused = (value) => value instanceof DomainError;
       const kit = await createKit({ domain, network: '10.0.31', isRefused });
       const account = await kit.user('slots');
@@ -109,7 +108,8 @@
           clients.map((client) => client.load('globalstorage')),
         );
         const stalled = await upload('stalled upload');
-        const token = permissions.grant(stalled.rules);
+        const own = { requireUpload: true };
+        const token = permissions.grant(stalled.rules, own);
         const { reference, manifest } = stalled;
         const args = { token, reference };
         const api = first.api.globalstorage;
@@ -135,7 +135,7 @@
         const refused = await write();
         node.assert.strictEqual(refused?.code, 429);
         const served = await upload('served upload');
-        const other = permissions.grant(served.rules);
+        const other = permissions.grant(served.rules, own);
         const peer = second.api.globalstorage;
         const target = { token: other, reference: served.reference };
         const parts = await peer.prepare({

@@ -35,8 +35,7 @@ const y4mOf = () => {
   return Buffer.concat([Buffer.from(header)].concat(frames));
 };
 
-const waitFor = (browser, session, body) =>
-  harness.waitUntil(browser, session, body, { timeoutMs: 20000, front: true });
+const waitFor = harness.waiter({ timeoutMs: 20000, front: true });
 
 const SAMPLE = `window.sampleHalves = (selector) => {
   const video = document.querySelector(selector);
@@ -138,8 +137,9 @@ test(
       browser,
       left,
       `const tile = document.querySelector('.call-tile.local .tile-stats');
-      return tile.textContent === 'mirror: ' +
-        app.callStage.media.mirrorState && !tile.classList.contains('hidden');`,
+      const text = tile.textContent.replace(/[\\u2068\\u2069]/g, '');
+      return text === 'mirror: ' + app.callStage.media.mirrorState &&
+        !tile.classList.contains('hidden');`,
     );
 
     await run(left, 'window.setupCounts();');
@@ -193,7 +193,7 @@ test(
       browser,
       left,
       `return document.querySelector('.call-tile.local .tile-stats')
-        .textContent === 'mirror: off';`,
+        .textContent.replace(/[\\u2068\\u2069]/g, '') === 'mirror: off';`,
     );
 
     await run(

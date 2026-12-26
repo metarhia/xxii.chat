@@ -63,3 +63,33 @@ test('studio assets page on when a sorted query has no total', async (t) => {
   } while (after !== null);
   assert.deepEqual(seen, expected);
 });
+
+test('refusals of the studio store keep their code', async (t) => {
+  const { createStudioStore } =
+    await import('../application/static/studio-store.js');
+  const { recordingHost } =
+    await import('../application/static/owner-lifecycle.js');
+  const storage = await productStorage();
+  t.after(() => storage.close());
+  const userId = '11'.repeat(32);
+  const deviceId = '22'.repeat(32);
+  const units = new Map();
+  const router = { register: (name, methods) => units.set(name, methods) };
+  const proxy = recordingHost(router, []);
+  createStudioStore({
+    storage,
+    proxy,
+    account: async () => ({ userId, deviceId }),
+    report: assert.fail,
+  });
+  const { settings, save } = units.get('studiostore');
+  const { owner, revision } = await settings();
+  const values = { texts: 'x'.repeat(128 * 1024) };
+  const large = await save({ owner, revision, values });
+  assert.equal(large.code, 'studio.error.limit');
+  const other = await save({ owner: 'other', revision, values: {} });
+  assert.equal(other.code, 'studio.error.account');
+  await assert.rejects(save({ owner, revision, values: { other: 1 } }), {
+    message: 'Invalid Studio settings',
+  });
+});

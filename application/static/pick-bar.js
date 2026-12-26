@@ -1,25 +1,27 @@
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { emit } from './view.js';
 
 const markup = `
 <span id="pick-count" class="pick-count"></span>
-<button id="pick-copy" class="link-btn" type="button">copy</button>
-<button id="pick-forward" class="link-btn" type="button">
-  forward
-</button>
+<button id="pick-copy" class="link-btn" type="button"
+  data-t="chat.pick.copy"></button>
+<button id="pick-forward" class="link-btn" type="button"
+  data-t="chat.pick.forward"></button>
 <button
   id="pick-delete"
   class="link-btn"
   type="button"
-  title="Only your own messages can be deleted"
+  data-t="chat.pick.delete"
+  data-t-title="chat.pick.delete.hint"
 >
-  delete
 </button>
 <button
   id="pick-close"
   class="link-btn pick-close"
   type="button"
-  title="Clear the selection (Esc)"
-  aria-label="Clear the selection"
+  data-t-title="chat.pick.close"
+  data-t-aria="chat.pick.close.aria"
 >
   ✕
 </button>
@@ -32,6 +34,7 @@ class PickBar extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#buttons) {
       this.innerHTML = markup;
+      fill(this);
       this.#count = this.querySelector('.pick-count');
       this.#buttons = this.querySelectorAll('button');
     }
@@ -51,7 +54,7 @@ class PickBar extends globalThis.HTMLElement {
     this.classList.toggle('hidden', selection === null);
     if (!selection) return;
     const { count, deletable } = selection;
-    this.#count.textContent = `${count} selected`;
+    this.#count.textContent = t('chat.pick.count', { count });
     const [copy, forward, remove] = this.#buttons;
     copy.disabled = forward.disabled = count === 0;
     remove.disabled = count === 0 || !deletable;

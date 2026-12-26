@@ -420,7 +420,7 @@ test(
         await clickEdit(tab, 'zoom-in');
         await tab.wait(`
         return document.querySelector(${q(control('zoom-level'))})
-          .textContent === '4×';
+          .textContent.replace(/[\\u2068\\u2069]/g, '') === '4×';
       `);
         const viewport = q(control('viewport'));
         const wheel = await tab.run(`
@@ -677,7 +677,8 @@ test(
               roomForRows: list.clientHeight > 240,
               fits: list.scrollWidth === list.clientWidth,
               labels: [start, end].map((cell) =>
-                cell.getAttribute('aria-label')),
+                cell.getAttribute('aria-label')
+                  .replace(/[\\u2068\\u2069]/g, '')),
               startAligned: bounds(start).left === bounds(startHeading).left,
               endAligned: bounds(end).left === bounds(endHeading).left,
               sameHeight: bounds(start).bottom === bounds(end).bottom,

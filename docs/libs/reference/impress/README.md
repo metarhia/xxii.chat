@@ -15,14 +15,23 @@ HTTP and WebSocket, and validates API data and configuration with MetaSchema.
 
 ## Quick start
 
-Use Node.js 22 or later. While testing this branch, use Metacom
-[xxii-unified](https://github.com/metarhia/metacom/pull/573) from commit
-`6e70f6f` or later on both the server and the client. Impress loads the
-application's copy first. Rebuild any bundled clients.
+Use Node.js 22 or later. While testing this branch, use the latest Metacom
+[xxii-unified](https://github.com/metarhia/metacom/pull/573) on both the
+server and the client. Impress loads the application's copy first. Rebuild
+any bundled clients.
 
-This branch pins MetaSchema `123b84f` for strict records, dictionary keys
-and bounded integers. The published 2.2.2 lacks these declarations.
-Once both Git revisions are available to your checkout, run
+This branch takes MetaSchema from its `master` for strict records, dictionary
+keys and bounded integers. The published 2.2.2 lacks these declarations.
+`package-lock.json` holds the tested revision.
+It also needs Metautil 6 from its branch
+[shared-utilities](https://github.com/metarhia/metautil/pull/364), which is
+not published yet. All packages here share it through `overrides` of
+`package.json`. An application needs the same dependency and `overrides` in
+its own `package.json`, since npm reads them only there. When the application
+has a Metautil or Metacom of its own beside that of Impress, the server works
+with both and logs a warning at the start. It names the package, both versions
+and their places.
+Once the Git revisions are available to your checkout, run
 `npm ci --allow-git=root` with npm 12, followed by `npm test`.
 
 In an Impress project, put this method in `application/api/math/add.js`.
@@ -65,13 +74,51 @@ the highest version that has methods. Removing its last method brings
 back the previous version. When files return, the first method makes that
 version available again.
 
+A call without arguments, or with `null` for them, counts as one with an empty
+object, for API files, registered services and the guard alike.
+
+## Broken files
+
+Files in `schemas`, `lib`, `db`, `bus` and `domain` are code that the whole
+application shares. One of them can install the guard or open the storage,
+so a file that fails to load there stops the start with code 1 before any
+start hook runs. So does a `start` hook that is not an async function or
+that fails. Impress still loads the other files first and reports every
+broken one. An application without a guard starts as usual.
+
+A broken file in `api` only makes its own methods unavailable. They answer
+404, and an unversioned call does not fall back to an older version of the
+unit while the file is broken. Files that can not be read in `static` and
+`resources` are logged and skipped.
+
+While the server runs, a changed file replaces the previous one only when
+it has loaded. If it is broken, Impress logs the error and the last valid
+version stays. A new version of an API file takes its old methods away in
+the same step, including those it no longer has. Start hooks do not run
+again after a change.
+
+Schemas are the files of the directory `schemas` itself. A directory in it is
+ignored, at the start and when it changes.
+
 ## Errors
 
 A method reports an expected failure by returning an error or a
-`DomainError`, or by throwing an error with a numeric code. The client
+`DomainError`, or by throwing an `Error` with a numeric code. The client
 gets its message and code. Any other exception thrown by a method, its
 `validate` or a registered service is answered with code 500 and the text
-`Internal Server Error`. Its message and stack go to the server log.
+`Internal Server Error`. Its message and stack go to the server log. That
+includes exceptions with a code of their own that are not made with the
+`Error` of the application (the one of Metautil), such as a `DOMException`, a
+timeout of `node:dns`, an error of a database driver, or one that
+`application.invoke` or another server has answered. Catch such an error and
+return or throw your own to tell the client about it. Only a job that runs out
+of `workers.timeout` is answered as a timeout without that, like a method.
+
+When a method or a job runs out of time, the client gets an error with the code
+`408`. Over HTTP the status of the reply is 504 and only the body has the code
+`408`, since that status would let a browser send the request again by itself.
+The work can still go on after this answer. For work that must not be done
+twice, take a key from the client and keep it with the result.
 
 ```js
 ({
@@ -86,9 +133,17 @@ gets its message and code. Any other exception thrown by a method, its
 ```
 
 Arguments that do not match `parameters` are answered with code 400 and
-the list of mismatches. A result that does not match `returns` is a fault
-of the server and is answered 500. A timeout keeps 408 and its message,
+the first ten mismatches. A result that does not match `returns` is a fault
+of the server and is answered 500. A timeout keeps the code 408 and its message,
 and a call refused for missing protection keeps `EPROTECTION`.
+
+Impress writes the message of an error to the log on one line of at most 1000
+characters, followed by the frames of its stack and by its causes. Line breaks
+and other control characters, which a client can send in its arguments, are
+escaped as `\u{a}`, also in URLs and in the names of fields that did not match.
+The answer to the client keeps these names as they are. Errors of loading a file
+of the application keep the lines of source that they show. What the application
+itself writes with `console` stays as it is.
 
 ## Configuration
 
@@ -116,9 +171,13 @@ advertise other protocols through `metarhia.protocols` in their package
 manifests. A group can override the network defaults, balance another
 group or redirect to HTTPS. A redirect leads to the first port of the first
 group with `tls`, or to 443 without one. Balance and redirect groups listen
-like the others, so `tls` and `domains` apply to them too.
+like the others, so `tls` and `domains` apply to them too. They take only
+`http/1.1` and `h2`, another protocol stops the start. They redirect to
+the host that the request names, so list your `domains` when a shared cache
+stands in front of them. Another host is then answered 421, and one that is
+not a name or an address 400.
 `timeouts.request` of the group limits the execution of its methods. A
-method that runs out of time is answered with 408.
+method that runs out of time is answered with the code 408.
 
 Impress reads `key.pem` and `cert.pem` from each folder under `cert`.
 It handles changes in order within each folder. If either file is removed,
@@ -147,12 +206,96 @@ header is then ignored. Metacom applies it to HTTP requests and WebSocket
 connections and reads the header only from a listed address. See
 "Behind an HTTP proxy" in Metacom for the rules.
 
-The built-in provider in `api.auth.provider` keeps sessions in memory. They
-expire when unused for `expire` milliseconds from `sessions.js`. Each call
+A group can also limit what a client sends. Absent fields leave the defaults
+of Metacom:
+
+- `maxBodySize`: bytes of an HTTP body, 4 MiB by default, a longer one is
+  answered 413, and `maxInitialBodySize` the same for a request without the
+  cookie of a session that Metacom keeps in the memory of the process, 256 KiB.
+  An application whose clients send more over HTTP before that raises it.
+- `maxMessageSize`: bytes of any WebSocket message, 16 MiB by default.
+- `maxTextSize`: bytes of a WebSocket text message, 4 MiB by default, and
+  `maxInitialTextSize` the same before the client has a session, 256 KiB.
+- `maxInitialBinarySize`: bytes of a binary WebSocket message before the
+  client has a session, 1 MiB by default.
+- `maxInitialUnclaimedBytes`: bytes of uploads that no method has taken yet from
+  a client without a session, 4 MiB by default.
+- `messageTimeout`: milliseconds in which a WebSocket message that has begun,
+  in one frame or in many, ends or brings 64 KiB more, 30000 by default.
+  Events and replies, those over HTTP too, that wait for a slow client have to
+  move by 1 MiB, or all of them, in each 16 of these times.
+- `maxCalls`: calls in flight of one connection, one more is answered 429.
+  `client` of `services.js` counts those of a visitor over all connections.
+- `maxMalformedPackets`: packets that break the protocol, the next one closes
+  the connection.
+- `maxConcurrentStreams`: requests of one HTTP/2 connection without a whole
+  reply, 100 by default. The client is told the number and lets the next ones
+  wait. It holds for balance and redirect groups too.
+- `maxConnections`: open TCP connections of one thread of the group on all its
+  ports, whatever their protocol. One more is closed at once. There is no limit
+  by default. It does not tell visitors apart, so leave a limit for each address
+  to the proxy in front, such as `limit_conn` of nginx.
+
+Past a limit of a WebSocket message the connection is closed. A connection
+without any traffic is pinged and closed when it does not answer, one that
+still sends or takes data is not.
+
+`maxPipelined` of the group is a limit of Impress itself: how many requests
+for static files one HTTP/1 connection may have without a whole reply, 16 by
+default and at least 2. One more closes the connection. Browsers and proxies
+send the next request after the reply, only a client that sends several ahead
+can meet it.
+
+`timeouts.send` of the group, or of `network.js` for all groups, ends an
+HTTP/1 connection or an HTTP/2 stream that takes nothing of its replies with
+static files for so many milliseconds, at the latest after the double. It is
+30000 by default, and 0 switches it off. A slow reader that goes on is not
+ended. A browser asks for the rest of a download that was paused for longer
+with a range. A method called ahead on the same HTTP/1 connection as a file
+has to answer within this time too.
+
+`cors.origin` names the origin whose pages may read HTTP replies. When it is
+set and not `'*'`, only pages of that origin may open a WebSocket too. Pages
+that Impress serves itself are then refused with 403, unless `cors.origin` is
+their own origin. Pages of any site can still call methods over HTTP, without
+seeing the reply. List in `origins` every origin that may do either, the own
+one included. Others are answered 403:
+
+```js
+({
+  api: {
+    ports: [8000],
+    protocols: ['http/1.1'],
+    cors: { origin: 'https://chat.example.com' },
+    origins: ['https://chat.example.com', 'https://example.com'],
+  },
+});
+```
+
+An origin has a scheme, a host and a port if it is not the default one, but
+no path and no `*`. Its scheme is that of the page, `https` and not `wss`,
+or the own one of an installed application. It holds visible ASCII characters
+only, as a browser sends it. Another entry stops the start, and so does
+another `cors.origin`, which is `'*'` or one origin in lower case. `['*']`
+accepts every page. Only it, or no restriction at all, admits a sandboxed
+frame, whose origin is `null`, and a page opened from a local file, which has
+no origin that can be listed. A client that sends no `Origin`, as programs
+other than browsers do, is accepted.
+
+The limits of a client and of connections and the check of origins need a
+Metacom that knows them. An older one ignores them and has other defaults.
+
+The built-in provider in `api.auth.provider` makes tokens of `length` from
+`characters` in `sessions.js`, the last four being a checksum with `secret`.
+The start stops unless `length` is at least 36, there are at least 16
+different `characters` and `secret` is not empty. Sessions stay in memory
+and expire when unused for `expire` milliseconds from `sessions.js`. Each call
 made in a session counts as its use. After that a `session` method returns
 403 on an open connection too, while public methods can start a new session.
 Zero keeps sessions until they are deleted. Deleting a session signs it out
-on every open connection that uses it.
+on every open connection that uses it. A call that waits in a queue checks
+its session again before it runs, and answers 403 if the session has ended
+or the connection has started another one.
 
 Set `owner: true` on one application group with a single thread if it should
 own a storage root. Guard storage startup with `application.worker.owner`.
@@ -165,8 +308,23 @@ Optional `cache.js` controls the static file cache. `maxFileSize` limits the
 size of a single cached file. Larger files in `static` are read from the disk
 for each request. Files in `resources` are always loaded whole, since
 application code reads them from memory. The static reader has no aggregate
-memory cap. Static files answer byte ranges whether cached or not. Request
-paths are decoded once, and a broken encoding is answered with 400.
+memory cap. Static files answer one byte range whether cached or not. A
+request for several ranges gets the whole file. They answer `GET` and
+`HEAD`, any other method gets 405. Request paths are decoded once, and a
+broken encoding is answered with 400. Links in `static` work as long as they
+lead to a file inside of `static`, which may be a link itself. Others are
+logged and answered with 404. Links in `resources` can lead anywhere, since
+only the application reads them.
+
+A file of `static` whose extension Impress does not know goes out as
+`application/octet-stream`, and every reply has
+`X-Content-Type-Options: nosniff`. Files and directories with a name that
+begins with a dot are not served and answered with 404. The exceptions are
+the directory `.well-known` and the pages that Impress answers with:
+`.virtual.html` for the paths of a directory without a file, and pages of a
+status, such as `.404.html`, of the nearest directory above the path that
+has one. These are served by their own name too. A link shows what it leads to
+inside of `static`, names that begin with a dot included.
 
 ## Services
 
@@ -197,7 +355,10 @@ belong to this call. A later replacement survives.
 Registered methods take priority over API files of the same name. Removing
 a registration reveals the file again. The built-in `system/introspect`
 combines both sources for `client.load('unit', 'unit.2')`. An explicit
-`system/introspect` method can override discovery.
+`system/introspect` method can override discovery. One call describes up to
+64 names of units and answers 400 to a longer list, also when a method of
+the application calls `application.introspect`. Names that differ only after
+the version are described once.
 
 Registered methods default to `access: 'public'`. Choose `access: 'session'`
 to require an application session. API files default to session access.
@@ -207,14 +368,15 @@ See [protection of connections](#protection-of-connections).
 ### Limits and shutdown
 
 Optional `application/config/services.js` sets limits for registered
-services. Its `client` limits API files too. Durations are in milliseconds.
+services. Its `client` limits API files too, is 256 without a setting or
+without the file, and `0` switches it off. Durations are in milliseconds.
 
 ```js
 ({
   timeout: 5000,
   grace: 2500,
   queue: { concurrency: 100, size: 1000, timeout: 3000 },
-  client: 64,
+  client: 256,
   units: {
     globalstorage: {
       client: 32,
@@ -235,6 +397,7 @@ services. Its `client` limits API files too. Durations are in milliseconds.
    429 before admission. The section's `client` also covers API files and
    discovery. By default Impress counts calls by IPv4 address or IPv6
    `/64` network, using `context.client.source` (see `trustedProxies`).
+   Visitors behind a proxy that is not listed there share one count.
    IPv4-mapped IPv6 addresses share the count of the IPv4 address.
    The application can name another key, such as a signed-in account.
 
@@ -276,14 +439,17 @@ services. Its `client` limits API files too. Durations are in milliseconds.
    bounds each wait. Zero means fail immediately if all slots are busy.
 3. The execution timer starts after admission. The first defined timeout
    wins in this order — method, unit, services, `timeouts.request` of the
-   server group, `network.timeouts.request`.
+   server group, `network.timeouts.request`. An API file sets its own
+   with `timeout`, and its own queue with `queue`. A value that no timer or
+   queue can use makes the file broken.
    A service timeout of zero disables the timer and requires a configured
    queue at that scope or above it.
 4. Cancellation, disconnect, timeout and shutdown reach `context.signal`.
    A queued cancellation immediately frees its place. A timeout aborts the
-   signal with `ETIMEOUT` and returns 408. Running handlers retain their
-   queue slots and client counts until they settle. Pass the signal to
-   cancellable operations and finish any pending cleanup before returning.
+   signal with `ETIMEOUT` and answers with the code 408. Running handlers
+   retain their queue slots and client counts until they settle. Pass the
+   signal to cancellable operations and finish any pending cleanup before
+   returning.
 
 Shutdown rejects new and queued calls with 503. Active handlers get `grace`
 milliseconds to finish, then receive an abort with code 503. The default
@@ -292,11 +458,13 @@ that outer deadline. Impress waits for handlers before closing listeners,
 connections, domain modules, storage and libraries. A handler that ignores
 its signal can delay shutdown until the main process forces exit.
 
-Before closing the listener, Impress gives Metacom the remaining time in
-`lifecycle.stop` to seal pending replies and finish local writes. If that
-wait expires, Impress logs a warning and continues shutdown. The client
-can still disconnect before receiving a reply. Check the stored result
-before retrying a write whose outcome is unknown.
+Before closing the listener, Impress gives Metacom half of the remaining time
+in `lifecycle.stop` to seal pending replies and finish local writes, and then
+half of what is left to close the connections. The rest is for the `stop`
+hooks, storage and libraries, so a client that does not read its reply can not
+keep them from running. If a wait expires, Impress logs a warning and
+continues shutdown. The client can still disconnect before receiving a reply.
+Check the stored result before retrying a write whose outcome is unknown.
 
 ## Protection of connections
 
@@ -462,7 +630,9 @@ one-time task, Impress keeps the task due in its file and tries again
 after one second. If shutdown interrupts the wait or a retry, the task
 runs when the planner opens, even after its scheduled minute.
 `application.scheduler.remove(id)` also cancels a task waiting for a
-queue slot or a worker. An interval task that gets no worker waits for
+queue slot or a worker. It ignores an id that names no task. Ids are easy
+to guess, so check that a task belongs to the client before removing it by
+an id the client has sent. An interval task that gets no worker waits for
 its next interval. Once Impress sends a job to a worker, a failure or
 lost reply counts as a run.
 
@@ -471,29 +641,100 @@ lost reply counts as a run.
 Every thread talks to the main thread over its own metacom link: a
 `MetacomPeer` on a MessagePort, where packets travel as objects. The main
 thread serves `thread` (start and test exit), `planner` (scheduler tasks),
-and `pool` (`application.invoke`, routed to a pool worker and released when
-the call settles); threads serve `thread/stop` and, with application code,
-`pool/run` and `pool/idle`. A job that ignores its signal outlives its
-reply, so an exclusive worker takes the next job only when `pool/idle`
-tells it has ended, or after the worker has been replaced. A `thread/ready` event tells threads that all of them started,
-and application code gets it as the `ready` event of `application`. A
-thread started again after a failure gets it once it has started.
+`pool` (`application.invoke`, routed to a pool worker and released when the
+call settles) and `provider` (`application.callProviders`); threads serve
+`thread/stop`, with application code `pool/run` and `pool/idle`, and with a
+protocol provider `provider/call`. A job that ignores its signal outlives its
+reply, so it holds its worker until `pool/idle` tells that it has ended, or
+the worker has been replaced. A `thread/ready` event tells threads that all
+of them started, and application code gets it as the `ready` event of
+`application`. A thread started again after a failure gets it once it has
+started.
 
-If the pool cannot supply a worker, `application.invoke` rejects with
-`ENOTHREAD`. A job of `application.invoke` or of the scheduler is called as
-`handler(args, context)`. `context.signal` aborts with `ETIMEOUT` after
-`workers.timeout` and with code 503 when shutdown has given it the `grace`
+A worker runs any number of shared jobs at once, or one job with
+`exclusive: true` alone. An exclusive job claims the worker with the fewest
+jobs, which takes no new ones from then on, and starts when those have
+ended. `workers.wait` limits this wait too. A job that waits for the result
+of an exclusive job occupies its own worker, so it needs a second one.
+
+If the pool cannot supply a worker in time, `application.invoke` rejects
+with `ENOTHREAD`. A job of `application.invoke` or of the scheduler is
+called as `handler(args, context)`. Its name, such as `lib.reports.daily`,
+leads through own properties to a function in `lib`, `domain`, `db`, `bus` or
+`api`, and `args` is an object. `context.signal` aborts with `ETIMEOUT`
+after `workers.timeout` and with code 503 when shutdown has given it the `grace`
 of `services.js`. Shutdown refuses new jobs and waits for running ones like
 for method calls. A module's `stop` hook can return a plain value or a
 promise. If it throws or the promise rejects, Impress logs the error and
-continues with the other hooks, storage and the logger.
+continues with the other hooks, storage and the logger. The same goes for
+a listener or a protocol provider that fails to close.
 
 The first application's `lifecycle.start` limits the time for all
 applications in `.applications` to start. A timeout or a thread failure
-before its application is ready ends startup with code 1. Once its own
-application is ready, a thread that exits with an error is started again,
-even while other applications are starting. If the thread ran for less
-than a second, Impress waits one second before restarting it.
+before its application is ready ends startup with code 1. The threads that
+run by then stop as after a signal: their `stop` hooks run and
+`lifecycle.stop` limits the time. Once its own application is ready, a
+thread that ends is started again with a line in the log, whatever its exit
+code and even while other applications are starting. So `process.exit()` in the
+code of an application replaces its thread and does not stop the server. If the
+thread ran for less than a second, Impress waits one second before restarting
+it.
+
+A thread that only redirects or runs a protocol provider loads the packages of
+Metarhia and none of the other dependencies of the application. A provider loads
+its own.
+
+### Calls to protocol providers
+
+A protocol provider, such as a TURN server, runs in the threads of the groups
+that list its protocol. Any thread with application code can call a method of
+its handler, the object that `start` of the provider has returned:
+
+```js
+await application.callProviders({
+  name: 'metaice', // the package, a dependency with `metarhia.protocols`
+  method: 'revoke',
+  args: revocations,
+});
+```
+
+- The method gets `args` as its only argument in every thread that runs the
+  provider. The call resolves when all of them have run it, a promise that it
+  returns included. What it returns is dropped.
+- The main thread keeps the last `args` for each application, provider and
+  method, and a thread that starts or restarts gets them before it opens its
+  ports. So always pass the whole state, such as the full list, and not only
+  what has changed. Nothing is kept after the application has stopped, and the
+  application gives the state again after a start.
+- A call goes to all threads at once, so a slow or blocked thread does not delay
+  the others. Each thread runs the calls to one provider one after another, in
+  the order in which they reached the main thread, and an older value never ends
+  up over a newer one, also when the method is asynchronous.
+- `args` are data that `v8.serialize` takes, at most 32 MiB of it. A list of
+  100000 entries with a name of 64 characters and a time has 9 MB.
+- It rejects with the code `EPROVIDER` when `package.json` lists no such
+  provider, when its handler has no own function of this name, when `args` are
+  too large and when a handler throws, with its message. `connection`,
+  `datagram` and `stop` can not be called.
+- A value that a thread has refused is not kept. The other threads that took it
+  hold it until the next call, and a thread that starts gets the value before.
+  So make a call with a good value after a refusal.
+- It rejects with `ETIMEOUT` when a thread has not answered in 10 seconds. The
+  value is kept then, as nobody has refused it, and the thread still runs the
+  call when it can. A method that never ends holds back all later calls in its
+  thread, and each of them ends with `ETIMEOUT`. A thread that ends during the
+  call does not fail it.
+- The call resolves when no thread of the provider runs, and nobody has checked
+  its `args` then. The next thread that starts keeps its ports closed until its
+  handler has run them. If the handler refuses them, the thread ends like one
+  that fails to start: with the server at its start, later again and again, with
+  a pause of a second, until a call brings `args` that the handler takes.
+- An older version of a provider can lack the method. Each call rejects with
+  `EPROVIDER` then, nothing is kept and the provider goes on without it, so
+  treat this as an error of the application. The methods are known from the
+  first start of the provider on, also while none of its threads runs. A call
+  before that resolves unchecked, and the thread that lacks the method ends with
+  the reason in the log, which stops the start of the server.
 
 ## TODO list
 

@@ -17,6 +17,8 @@ import {
   VERSION_URL,
   WORKER_CONTRACT,
 } from './release-contract.js';
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
 
 const CHECK_MS = 30 * 60 * 1000;
 const MIN_CHECK_MS = 60 * 1000;
@@ -26,10 +28,7 @@ const PROTECTED_CALL_MS = 120 * 1000;
 const STORAGE_START_MS = 30 * 1000;
 const ACTIVITY = ['pointerdown', 'keydown', 'wheel'];
 const RESTART_KEY = 'xxii:restart-attempt';
-const STORAGE_UNSUPPORTED = [
-  'Local storage was created by an earlier version;',
-  'clear site data to continue',
-].join(' ');
+const STORAGE_UNSUPPORTED = 'error.shell.storageUnsupported';
 
 const CONFIG_DEFAULTS = {
   notificationTimeout: 3000,
@@ -58,7 +57,7 @@ const openStorage = async (metacom) => {
     const connected = await first.promise;
     if (connected || metacom.active) return;
     metacom.close();
-    throw new Error('Local storage could not start.');
+    throw textError('error.shell.storageStart');
   } finally {
     clearTimeout(timer);
     metacom.off('open', ready);
@@ -74,14 +73,14 @@ const listenStorage = (metacom, unsupported) => {
 const negotiate = async (metacom, recovered) => {
   const { features } = metacom.api.cache;
   if (typeof features !== 'function') {
-    throw new Error('Incompatible service worker.');
+    throw textError('error.shell.worker');
   }
   const offered = await features();
   if (
     offered?.contract !== WORKER_CONTRACT ||
     offered.protocol !== PROTOCOL_VERSION
   ) {
-    throw new Error('Incompatible identity protocol.');
+    throw textError('error.shell.protocol');
   }
   await metacom.load(
     'identity',
@@ -204,11 +203,11 @@ class Application extends Emitter {
     await metacom.load('cache');
     const current = metacom.api.cache?.current;
     if (typeof current !== 'function') {
-      throw new Error('Incompatible service worker.');
+      throw textError('error.shell.worker');
     }
     const release = await current();
     if (release?.contract !== WORKER_CONTRACT) {
-      throw new Error('Incompatible service worker.');
+      throw textError('error.shell.worker');
     }
     this.identity = await negotiate(metacom, (count) => {
       this.conflictsRecovered?.(count);
@@ -260,12 +259,13 @@ class Application extends Emitter {
   }
 
   storageUnsupported() {
-    if (this.storageError === STORAGE_UNSUPPORTED) return;
-    this.storageError = STORAGE_UNSUPPORTED;
-    this.logger?.log(STORAGE_UNSUPPORTED);
+    const message = t(STORAGE_UNSUPPORTED);
+    if (this.storageError === message) return;
+    this.storageError = message;
+    this.logger?.log(message);
     this.emit('storage', {
       state: 'unsupported',
-      message: STORAGE_UNSUPPORTED,
+      message,
     });
   }
 
@@ -320,13 +320,13 @@ class Application extends Emitter {
   }
 
   async checkUpdate(isForced = false, isStarting = false) {
-    if (!this.api) throw new Error('Service worker is not connected');
+    if (!this.api) throw textError('error.shell.workerGone');
     const isRecent = Date.now() - this.checkedAt < MIN_CHECK_MS;
     if (isRecent && !isForced) return this.nextVersion;
     this.checkedAt = Date.now();
     const release = await this.api.cache.check();
     if (release?.contract !== WORKER_CONTRACT) {
-      throw new Error('Incompatible service worker.');
+      throw textError('error.shell.worker');
     }
     await this.#versionLoaded;
     this.#prepareUpdate(release, isStarting);

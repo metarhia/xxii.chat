@@ -225,6 +225,40 @@ test('closing the peer service refuses new calls and settles', async (t) => {
   assert.equal(await closing, undefined);
 });
 
+test('a cancel in the turn of the answer ends the request', async (t) => {
+  const { createPeerTransfer } = await import(`${STATIC}peer-transfer.js`);
+  const { open } = await import(`${STATIC}globalstorage.js`);
+  const storage = await open({ memory: true });
+  t.after(() => storage.close());
+  const units = {};
+  const proxy = {
+    register: (name, methods) => {
+      units[name] = { ...units[name], ...methods };
+      return () => {};
+    },
+  };
+  const transfer = createPeerTransfer(storage, proxy);
+  t.after(() => transfer.close());
+  const client = new EventEmitter();
+  const abort = new AbortController();
+  const cancelled = [];
+  client.on('peertransfer/request', async ({ request }) => {
+    const answer = { request, result: null };
+    assert.equal(await units.peertransfer.reply(answer, { client }), true);
+  });
+  client.on('peertransfer/cancel', ({ request }) => cancelled.push(request));
+  const options = { client, device: PEER, resource: {} };
+  assert.equal(await transfer.download(options), null);
+  client.removeAllListeners('peertransfer/request');
+  client.on('peertransfer/request', ({ request }) => {
+    units.peertransfer.reply({ request, result: null }, { client });
+    abort.abort(new Error('Stopped by the viewer'));
+  });
+  const stopped = transfer.download({ ...options, signal: abort.signal });
+  await assert.rejects(stopped, /Stopped by the viewer/);
+  assert.equal(cancelled.length, 1);
+});
+
 const bridge = async (t, overrides = {}) => {
   const { createPeerTransferLink } = await import(
     `${STATIC}peer-transfer-link.js`

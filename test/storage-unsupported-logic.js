@@ -19,8 +19,11 @@ const page = () => {
 
 test('an unsupported storage broadcast reaches the page', async () => {
   const { Application, STORAGE_UNSUPPORTED, listenStorage } = await load();
+  const { t } = await import('../application/static/locale.js');
+  const message = t('error.shell.storageUnsupported');
+  assert.equal(STORAGE_UNSUPPORTED, 'error.shell.storageUnsupported');
   assert.equal(
-    STORAGE_UNSUPPORTED,
+    message,
     'Local storage was created by an earlier version; clear site data to ' +
       'continue',
   );
@@ -30,9 +33,8 @@ test('an unsupported storage broadcast reaches the page', async () => {
   listenStorage(metacom, unsupported);
   metacom.api.storage.emit('unsupported', {});
   metacom.api.storage.emit('unsupported', {});
-  assert.equal(app.storageError, STORAGE_UNSUPPORTED);
-  assert.deepEqual(app.logged, [STORAGE_UNSUPPORTED]);
-  const message = STORAGE_UNSUPPORTED;
+  assert.equal(app.storageError, message);
+  assert.deepEqual(app.logged, [message]);
   assert.deepEqual(app.events, [
     ['storage', { state: 'unsupported', message }],
   ]);

@@ -705,6 +705,19 @@ test('highlight: Go, Rust, C, C++, Java, C#', async () => {
   assert.ok(has(cs, 'comment', '// c'));
 });
 
+test('highlight: a preprocessor line after the first line', async () => {
+  const c = await tokensOf('#include <a.h>\nint x;\n  #define A 1', 'c');
+  assert.ok(has(c, 'meta', '#include <a.h>'));
+  assert.ok(has(c, 'meta', '#define A 1'));
+  const folded = await tokensOf('int x;\n#define A \\\n  1\nint y;', 'cpp');
+  assert.ok(has(folded, 'meta', '#define A \\\n  1'));
+  const cs = await tokensOf('var s = 1;\n#region R\n#endregion', 'cs');
+  assert.ok(has(cs, 'meta', '#region R'));
+  assert.ok(has(cs, 'meta', '#endregion'));
+  const inside = await tokensOf('int x;\nint y = a # b;', 'c');
+  assert.ok(!typesOf(inside).includes('meta'));
+});
+
 test('highlight: PHP and Ruby', async () => {
   const php = await tokensOf('<?php $a = 1; echo "x"; # c\n?>', 'php');
   assert.ok(has(php, 'meta', '<?php'));

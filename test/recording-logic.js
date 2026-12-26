@@ -166,6 +166,64 @@ test('staged tab writes fold into the next stage', async (t) => {
   }
 });
 
+test('a refusal of the recording store keeps its code', async (t) => {
+  const { MetacomRouter } = require('metacom/lib/router.js');
+  const { createRecordingStore } =
+    await import('../application/static/recording-store.js');
+  const { recordingHost } =
+    await import('../application/static/owner-lifecycle.js');
+  const { shownError } = await import('../application/static/coded-error.js');
+  const locale = await import('../application/static/locale.js');
+  const router = new MetacomRouter({});
+  t.after(() => router.close());
+  const { port1, port2 } = new MessageChannel();
+  t.after(() => port2.close());
+  router.attach(port1, { id: 'tab' });
+  const waiting = new Map();
+  port2.onmessage = ({ data }) => {
+    const packet = JSON.parse(data);
+    waiting.get(packet.id)?.(packet);
+    waiting.delete(packet.id);
+  };
+  let sequence = 0;
+  const call = (name, args) => {
+    const id = String(++sequence);
+    const reply = new Promise((resolve) => {
+      waiting.set(id, resolve);
+    });
+    const method = `recordingstore/${name}`;
+    port2.postMessage(JSON.stringify({ type: 'call', id, method, args }));
+    return reply;
+  };
+  const storage = await productStorage();
+  t.after(() => storage.close());
+  const store = createRecordingStore({
+    storage,
+    account: () => ({ userId: '11'.repeat(32), deviceId: '22'.repeat(32) }),
+    proxy: recordingHost(router, []),
+    report: assert.fail,
+  });
+  t.after(() => store.close());
+  const recording = input.id;
+  const opened = await call('open', { recording, meta: input });
+  assert.equal(opened.error, undefined);
+  const closed = await call('close', { recording, duration: 0 });
+  assert.equal(closed.error.code, 'recording.error.empty');
+  const russian = (await import('../application/static/locale-ru.js')).default;
+  await locale.loadLanguage('ru');
+  t.after(() => locale.setLanguage('en'));
+  assert.equal(shownError(closed.error), russian['recording.error.empty']);
+  assert.notEqual(shownError(closed.error), closed.error.message);
+  const absent = await call('resume', { recording: 'r-absent' });
+  assert.equal(absent.error.code, 'recording.error.notOpenTab');
+  const broken = await call('open', null);
+  assert.equal(broken.error.code, 500);
+  await assert.rejects(
+    store.api.close({ recording: 'r-absent', duration: 0 }, {}),
+    { code: 'recording.error.notOpenTab' },
+  );
+});
+
 test('recordings page on when a sorted query reports no total', async (t) => {
   const { createRecordingStore } =
     await import('../application/static/recording-store.js');
@@ -329,13 +387,13 @@ test('short dates name today, yesterday, then the day and year', async () => {
   const now = new Date(2026, 10, 26, 9, 0).getTime();
   const at = (year, month, day, hour, minute) =>
     new Date(year, month, day, hour, minute).getTime();
-  assert.equal(dateText(at(2026, 10, 26, 14, 5), now), 'today 14:05');
-  assert.equal(dateText(at(2026, 10, 26, 0, 0), now), 'today 00:00');
-  assert.equal(dateText(at(2026, 10, 25, 23, 59), now), 'yesterday 23:59');
+  assert.equal(dateText(at(2026, 10, 26, 14, 5), now), 'today 02:05 PM');
+  assert.equal(dateText(at(2026, 10, 26, 0, 0), now), 'today 12:00 AM');
+  assert.equal(dateText(at(2026, 10, 25, 23, 59), now), 'yesterday 11:59 PM');
   assert.equal(dateText(at(2026, 10, 20, 14, 5), now), 'Nov 20');
   assert.equal(dateText(at(2026, 0, 3, 14, 5), now), 'Jan 3');
-  assert.equal(dateText(at(2025, 10, 20, 14, 5), now), 'Nov 20 2025');
-  assert.equal(dateText(at(2025, 11, 31, 23, 59), now), 'Dec 31 2025');
+  assert.equal(dateText(at(2025, 10, 20, 14, 5), now), 'Nov 20, 2025');
+  assert.equal(dateText(at(2025, 11, 31, 23, 59), now), 'Dec 31, 2025');
 });
 
 test('content disposition has ASCII and UTF-8 names', async () => {

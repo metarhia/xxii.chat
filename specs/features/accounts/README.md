@@ -53,6 +53,8 @@ a rule is refused.
   to list.
 - A private node gives nothing else before acceptance: no chats, names,
   presence, calls, videos, relay or TURN credentials.
+- Withdrawing an account and removing a device also revoke their
+  [TURN credentials](../calls/security.md#turn).
 - A public node also lets signed-in accounts that it does not serve read
   open chats and feeds.
 - On a public node anyone with a valid link may watch its video without

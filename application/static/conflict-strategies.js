@@ -1,3 +1,6 @@
+import { jsonParse } from './metautil.js';
+import { t } from './locale.js';
+
 const PREFIX = 'xxii:conflicts:';
 const STRATEGIES = [
   'manual',
@@ -10,45 +13,39 @@ const STRATEGIES = [
 const CHANGED = 'Conflict changed';
 
 const LABELS = {
-  manual: 'Edit the result by hand',
-  'prefer-local': 'Keep this device version',
-  'prefer-remote': 'Keep the other version',
-  'keep-both': 'Keep both versions for now',
-  custom: 'Use the collection rule',
-  'prefer-authority': 'Keep the authority version',
+  manual: 'chat.conflict.strategy.manual',
+  'prefer-local': 'chat.conflict.strategy.local',
+  'prefer-remote': 'chat.conflict.strategy.remote',
+  'keep-both': 'chat.conflict.strategy.both',
+  custom: 'chat.conflict.strategy.custom',
+  'prefer-authority': 'chat.conflict.strategy.authority',
 };
 
 const labelOf = ({ strategy, resolver }) =>
-  strategy === 'custom' ? `Use the ${resolver} rule` : LABELS[strategy];
+  strategy === 'custom'
+    ? t('chat.conflict.strategy.rule', { resolver })
+    : t(LABELS[strategy]);
 
 const REASONS = {
-  '': 'The versions can be merged',
-  conflict: 'The same fields changed in both versions',
-  missing: 'The common starting version is gone',
-  ambiguous: 'The versions have no single common starting version',
-  unrelated: 'The versions share no history',
-  limit: 'The history is too long to compare',
+  '': 'chat.conflict.reason.ok',
+  conflict: 'chat.conflict.reason.conflict',
+  missing: 'chat.conflict.reason.missing',
+  ambiguous: 'chat.conflict.reason.ambiguous',
+  unrelated: 'chat.conflict.reason.unrelated',
+  limit: 'chat.conflict.reason.limit',
 };
 
 const ORIGINS = {
-  local: 'This device',
-  remote: 'Another device',
-  unknown: 'Unknown source',
+  local: 'chat.conflict.origin.local',
+  remote: 'chat.conflict.origin.remote',
+  unknown: 'chat.conflict.origin.unknown',
 };
 
 const preferenceKey = (entity) => PREFIX + entity;
 
-const readJson = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-};
-
 const parsePreference = (text) => {
   if (typeof text !== 'string') return null;
-  const { strategy, resolver } = readJson(text) ?? {};
+  const { strategy, resolver } = jsonParse(text) ?? {};
   if (!STRATEGIES.includes(strategy)) return null;
   if (strategy === 'custom') {
     return typeof resolver === 'string' ? { strategy, resolver } : null;
@@ -99,7 +96,7 @@ const isChanged = (error) =>
   error?.code === 'ECONFLICT' && error.message === CHANGED;
 
 const pathText = (path) =>
-  path.length === 0 ? 'the whole record' : path.join('.');
+  path.length === 0 ? t('chat.conflict.whole') : path.join('.');
 
 export { PREFIX, STRATEGIES, LABELS, REASONS, ORIGINS, CHANGED };
 export { preferenceKey, parsePreference, formatPreference };

@@ -161,13 +161,15 @@ const visit = async (browser, url) => {
       sessionId,
       `(async () => {
         const { sha256Hex } = await import('/hash.js');
-        const video = document.querySelector('#watch-player');
-        const retry = document.querySelector('#watch-retry');
         const deadline = AbortSignal.timeout(20000);
-        while (!video.readyState && retry.hidden) {
+        const pause = async () => {
           deadline.throwIfAborted();
           await new Promise((resolve) => setTimeout(resolve, 100));
-        }
+        };
+        while (!document.querySelector('#watch-player')) await pause();
+        const video = document.querySelector('#watch-player');
+        const retry = document.querySelector('#watch-retry');
+        while (!video.readyState && retry.hidden) await pause();
         if (video.hidden || video.error) {
           return document.querySelector('#watch-status').textContent;
         }

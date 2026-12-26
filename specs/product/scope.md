@@ -46,7 +46,7 @@
 ## Assumptions
 
 - A node is reached over HTTPS by a name with a valid certificate. Plain HTTP
-  is for localhost.
+  is for localhost and other loopback addresses.
 - Users keep the recovery package offline. Without it a lost managing device
   cannot be replaced.
 - Operators open the API, STUN/TURN and relay ports

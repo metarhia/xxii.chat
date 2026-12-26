@@ -14,10 +14,8 @@ const RETRIES = 3;
 
 const isRoom = (value) => typeof value === 'string' && ROOM.test(value);
 const isPeer = (value) => typeof value === 'string' && PEER.test(value);
-const isSmallString = (value, limit) =>
-  typeof value === 'string' && value.length <= limit;
 
-const isFailure = (value) => value instanceof DomainError;
+const { isFailure } = lib.shared;
 
 const isServed = (client) => {
   const principal = domain.auth.states.get(client)?.principal ?? null;
@@ -55,41 +53,12 @@ const rightOf = async (client, room, { token, chat, operation }) => {
   return binary ? { link: null, scope, operation } : null;
 };
 
-const validSignal = (from, to, data) => {
-  if (
-    data?.protocol !== 'metacom:rtc' ||
-    data.version !== 1 ||
-    data.source !== from ||
-    data.target !== to ||
-    !isPeer(data.generation)
-  ) {
-    return false;
-  }
-  const { description, candidate } = data;
-  if (description) {
-    return (
-      candidate === undefined &&
-      ['offer', 'answer'].includes(description.type) &&
-      typeof description.sdp === 'string' &&
-      description.sdp.length <= 65536
-    );
-  }
-  return (
-    isSmallString(candidate?.candidate, 2048) &&
-    (candidate.sdpMid === null || isSmallString(candidate.sdpMid, 64)) &&
-    (candidate.sdpMLineIndex === null ||
-      Number.isSafeInteger(candidate.sdpMLineIndex)) &&
-    (candidate.usernameFragment === null ||
-      candidate.usernameFragment === undefined ||
-      isSmallString(candidate.usernameFragment, 256))
-  );
-};
-
 ({
   rooms: new Map(),
   groups: new Map(),
   open: new Map(),
   guests: new Map(),
+  names: new Map(),
   count: 0,
   swept: 0,
   members: new WeakMap(),
@@ -165,6 +134,14 @@ const validSignal = (from, to, data) => {
     else guests.delete(room);
   },
 
+  // Present guests by TURN name, in all rooms
+  countName(name, step) {
+    const { names } = domain.video;
+    const count = (names.get(name) ?? 0) + step;
+    if (count > 0) names.set(name, count);
+    else names.delete(name);
+  },
+
   leave(client, { room, peer }) {
     const self = domain.video;
     const peers = self.rooms.get(room);
@@ -175,7 +152,10 @@ const validSignal = (from, to, data) => {
     group.delete(peer);
     peers.delete(peer);
     self.members.get(client)?.delete(peer);
-    if (member.guest) self.countGuest(room, member.source, -1);
+    if (member.guest) {
+      self.countGuest(room, member.source, -1);
+      self.countName(member.name, -1);
+    }
     self.fit(room, group);
     if (group.size > 0) {
       self.publish(room, group);
@@ -191,30 +171,42 @@ const validSignal = (from, to, data) => {
     return true;
   },
 
-  // A right ended: the member leaves at once and learns it
-  expel(room, peer) {
-    const client = domain.video.rooms.get(room)?.get(peer)?.client;
-    if (!client) return;
-    domain.video.leave(client, { room, peer });
-    client.emit('video/peers', { room, peers: [] });
+  // A right ended: the members leave at once and learn it. The TURN name of
+  // an address ends with its last guest in any room
+  expel(members) {
+    const self = domain.video;
+    const ended = new Set();
+    for (const { room, peer } of members) {
+      const member = self.rooms.get(room)?.get(peer);
+      if (!member) continue;
+      const { client, guest, name } = member;
+      self.leave(client, { room, peer });
+      client.emit('video/peers', { room, peers: [] });
+      if (guest) ended.add(name);
+    }
+    if (ended.size === 0) return;
+    self.sweep();
+    domain.ice.revoke([...ended].filter((name) => !self.names.has(name)));
   },
 
   unlinked(hash) {
     const self = domain.video;
     self.epoch++;
     const held = self.links.get(hash);
-    for (const { room, peer } of held?.values() ?? []) self.expel(room, peer);
+    if (held) self.expel([...held.values()]);
   },
 
   ended(scope, operation) {
     const self = domain.video;
     self.epoch++;
+    const members = [];
     for (const [room, group] of self.rooms) {
       for (const [peer, { right }] of group) {
         const isEnded = right.scope === scope && right.operation === operation;
-        if (isEnded) self.expel(room, peer);
+        if (isEnded) members.push({ room, peer });
       }
     }
+    self.expel(members);
   },
 
   drop(client) {
@@ -266,7 +258,7 @@ const validSignal = (from, to, data) => {
     const existing = peers.get(peer);
     if (existing && existing.client !== client) return null;
     if (existing && right === null) {
-      self.leave(client, { room, peer });
+      self.expel([{ room, peer }]);
       return null;
     }
     if (right === null) return null;
@@ -300,6 +292,7 @@ const validSignal = (from, to, data) => {
       client,
       group,
       guest,
+      name: guest ? domain.ice.guestOf(address) : '',
       source: address,
       right: null,
       last: now,
@@ -310,11 +303,16 @@ const validSignal = (from, to, data) => {
     group.set(peer, member);
     peers.set(peer, member);
     self.fit(room, group);
-    if (guest) self.countGuest(room, address, 1);
+    if (guest) {
+      self.countGuest(room, address, 1);
+      self.countName(member.name, 1);
+    }
     self.publish(room, group);
+    const name = guest ? member.name : await domain.ice.deviceOf(client);
+    if (peers.get(peer) !== member) return null;
     return {
       peers: [...group.keys()],
-      iceServers: domain.ice.servers(peer, host),
+      iceServers: domain.ice.servers(name, host),
     };
   },
 
@@ -323,38 +321,18 @@ const validSignal = (from, to, data) => {
     const peers = domain.video.rooms.get(room);
     const source = peers?.get(from);
     const target = peers?.get(to);
-    if (
-      source?.client !== client ||
-      target?.group !== source.group ||
-      from === to ||
-      !validSignal(from, to, message)
-    ) {
+    if (source?.client !== client || target?.group !== source.group) {
       return false;
     }
+    const data = lib.signal.frameOf(message, from, to);
+    // The links of a room carry data only
+    if (data === null || data.media) return false;
     const now = Date.now();
     if (now - source.window >= SIGNAL_WINDOW) {
       source.window = now;
       source.signals = 0;
     }
     if (++source.signals > MAX_SIGNALS) return false;
-    const { protocol, version, generation, description, candidate } = message;
-    const data = { protocol, version, source: from, target: to, generation };
-    if (description) {
-      data.description = { type: description.type, sdp: description.sdp };
-    } else {
-      const {
-        candidate: line,
-        sdpMid,
-        sdpMLineIndex,
-        usernameFragment,
-      } = candidate;
-      data.candidate = {
-        candidate: line,
-        sdpMid,
-        sdpMLineIndex,
-        usernameFragment,
-      };
-    }
     target.client.emit('video/signal', { room, message: data });
     return true;
   },

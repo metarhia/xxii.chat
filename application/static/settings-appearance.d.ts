@@ -2,6 +2,7 @@ interface AppearanceSettings {
   theme: 'system' | 'dark' | 'light';
   textSize: 's' | 'm' | 'l' | 'xl';
   density: 'comfortable' | 'compact';
+  language: string;
 }
 
 type AppearanceChange = {

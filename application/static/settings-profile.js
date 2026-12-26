@@ -1,4 +1,6 @@
 import { createIcon } from './icons.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { paintAvatar } from './profile-row.js';
 import {
   mountCallFields,
@@ -9,7 +11,8 @@ import { emit } from './view.js';
 
 const markup = `
 <section class="profile-section" aria-labelledby="profile-account-heading">
-<h3 id="profile-account-heading" class="settings-group">Your profile</h3>
+<h3 id="profile-account-heading" class="settings-group"
+  data-t="settings.profile.heading"></h3>
 <div class="profile-card">
 <div class="profile-photo">
   <div class="profile-photo-frame">
@@ -17,10 +20,12 @@ const markup = `
       aria-hidden="true">?</span>
     <div class="profile-photo-actions">
       <button id="profile-photo-choose" class="icon-btn" type="button"
-        title="Choose photo" aria-label="Choose profile photo" disabled>
+        data-t-title="settings.profile.photo.choose"
+        data-t-aria="settings.profile.photo.choose.aria" disabled>
       </button>
       <button id="profile-photo-remove" class="icon-btn" type="button"
-        title="Remove photo" aria-label="Remove profile photo" disabled>
+        data-t-title="settings.profile.photo.remove"
+        data-t-aria="settings.profile.photo.remove.aria" disabled>
       </button>
     </div>
   </div>
@@ -35,7 +40,7 @@ const markup = `
 <div class="profile-card-fields">
 <label class="row">
   <span class="row-text">
-    <span class="row-label">Nickname</span>
+    <span class="row-label" data-t="settings.profile.nick"></span>
   </span>
   <span class="row-field">
     <span class="saved" role="status"></span>
@@ -43,7 +48,7 @@ const markup = `
       id="username-input"
       type="text"
       maxlength="32"
-      placeholder="guest"
+      data-t-placeholder="settings.profile.nick.placeholder"
       autocomplete="off"
     />
   </span>
@@ -53,35 +58,39 @@ const markup = `
 </div>
 <div class="row">
   <span class="row-text">
-    <span class="row-label">Person ID</span>
+    <span class="row-label" data-t="settings.profile.person"></span>
   </span>
   <span class="row-field">
-    <code id="person-id" class="id-preview"></code>
+    <code id="person-id" class="id-preview" translate="no"></code>
     <button id="person-copy" class="link-btn" type="button"
-      aria-label="Copy full Person ID" disabled>
-      Copy
+      data-t="settings.profile.person.copy"
+      data-t-aria="settings.profile.person.copy.aria" disabled>
     </button>
   </span>
 </div>
 </section>
 <section class="profile-section" aria-labelledby="profile-device-heading">
-<h3 id="profile-device-heading" class="settings-group">This device</h3>
+<h3 id="profile-device-heading" class="settings-group"
+  data-t="settings.profile.device.heading"></h3>
 <form id="device-name-form" class="row">
   <div class="row-text">
-    <label class="row-label" for="device-name-input">Device name</label>
+    <label class="row-label" for="device-name-input"
+      data-t="settings.profile.device.name"></label>
     <span id="device-name-status" class="row-note" role="status"></span>
   </div>
   <input id="device-name-input" type="text" maxlength="32"
-    autocomplete="off" placeholder="Default device name" disabled />
+    autocomplete="off"
+    data-t-placeholder="settings.profile.device.placeholder" disabled />
 </form>
 <div class="row">
   <span class="row-text">
-    <span class="row-label">Device ID</span>
+    <span class="row-label" data-t="settings.profile.device.id"></span>
   </span>
   <span class="row-field">
-    <code id="device-id" class="id-preview"></code>
+    <code id="device-id" class="id-preview" translate="no"></code>
     <button id="device-copy" class="link-btn" type="button"
-      aria-label="Copy full Device ID" disabled>Copy</button>
+      data-t="settings.profile.device.copy"
+      data-t-aria="settings.profile.device.copy.aria" disabled></button>
   </span>
 </div>
 </section>
@@ -113,6 +122,7 @@ class SettingsProfile extends globalThis.HTMLElement {
     if (this.#connection) return;
     if (!this.#parts) {
       this.innerHTML = markup;
+      fill(this);
       mountCallFields(this, ['profile']);
       const keys = [
         'preview',
@@ -186,7 +196,7 @@ class SettingsProfile extends globalThis.HTMLElement {
     const saved = target.closest('.row')?.querySelector('.saved');
     if (!saved) return;
     clearTimeout(this.#timers.get(saved));
-    saved.textContent = 'saved';
+    saved.textContent = t('settings.profile.saved');
     const timer = setTimeout(() => {
       saved.textContent = '';
       this.#timers.delete(saved);
@@ -219,7 +229,9 @@ class SettingsProfile extends globalThis.HTMLElement {
     if (!this.#photoReady || this.#photoBusy || !this.savePhoto) return false;
     this.#photoBusy = true;
     this.#paintPhotoControls();
-    status.textContent = file ? 'Preparing photo…' : 'Removing photo…';
+    status.textContent = file
+      ? t('settings.profile.photo.preparing')
+      : t('settings.profile.photo.removing');
     try {
       await this.savePhoto(file, signal);
       if (signal.aborted) return false;
@@ -285,7 +297,7 @@ class SettingsProfile extends globalThis.HTMLElement {
         this.#namedDevice?.deviceId === device.deviceId &&
         field.value === value
       ) {
-        status.textContent = 'Could not save the device name.';
+        status.textContent = t('settings.profile.device.saveFailed');
       }
     } finally {
       this.#savingDevice = false;

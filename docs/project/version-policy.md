@@ -29,11 +29,11 @@ Each has its own number and changes only when the format does.
 | Account events and sign-in                | 2            | `account-list.js`, `auth.js`              | Check signed formats and fixtures                 |
 | Chat entries and contact records          | 3            | `chat-entry.js`, `conversation-record.js` | Check signed formats and fixtures                 |
 | Personal entries                          | 1            | `personal-list.js`                        | Check signed formats and fixtures                 |
-| Contract between worker and tabs          | 9            | `release-contract.js`                     | Old tabs must close before the new worker starts  |
+| Contract between worker and tabs          | 10           | `release-contract.js`                     | Old tabs must close before the new worker starts  |
 | GlobalStorage formats (`gs:…:<n>`)        | per format   | GlobalStorage                             | Check the exact diagnostic. Preserve damaged data |
 | Metacom endpoint session and wire records | per format   | Metacom                                   | Required sessions fail closed                     |
 
-When you raise `WORKER_CONTRACT`, the file `.release-v<n>.json`, the cache name
+When you raise `WORKER_CONTRACT`, the file `release-v<n>.json`, the cache name
 and the update channel follow automatically; fix the mentions in `README.md`.
 
 ## Dependencies
@@ -41,7 +41,7 @@ and the update channel follow automatically; fix the mentions in `README.md`.
 | Package                                          | Rule                                                              |
 | ------------------------------------------------ | ----------------------------------------------------------------- |
 | `globalstorage`, `impress`, `metacom`, `metaice` | Branch in `package.json`, **exact commit** in `package-lock.json` |
-| `metautil`                                       | Semver range from npm                                             |
+| `metautil`                                       | The same, one copy for all libraries by `overrides`               |
 | Others                                           | Come with the libraries. New direct ones need approval            |
 
 - `npm ci` installs the lockfile exactly; use `npm install` only to change it.

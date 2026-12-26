@@ -15,6 +15,12 @@ const encoder = new TextEncoder();
 
 const changed = () => new Error('Local preference account changed');
 
+const valueOf = (record, entity, scope, key) => {
+  if (record?.scope !== scope || record.entity !== entity) return null;
+  const { value, key: stored } = record.data;
+  return stored === key && typeof value === 'string' ? value : null;
+};
+
 const readInstallPreference = async (storage, key, options = {}) => {
   if (preferenceKey(key)?.group !== 'install') {
     throw new TypeError('Not an installation preference');
@@ -24,9 +30,7 @@ const readInstallPreference = async (storage, key, options = {}) => {
     entity: ENTITY,
     scope: INSTALL,
   });
-  if (record?.scope !== INSTALL || record.entity !== ENTITY) return null;
-  const { value, key: stored } = record.data;
-  return stored === key && typeof value === 'string' ? value : null;
+  return valueOf(record, ENTITY, INSTALL, key);
 };
 
 const createLocalPreferences = (options) => {
@@ -76,9 +80,7 @@ const createLocalPreferences = (options) => {
       scope: lease.scope,
     });
     await lease.check();
-    if (record?.scope !== lease.scope || record.entity !== ENTITY) return null;
-    const { value, key: stored } = record.data;
-    return stored === key && typeof value === 'string' ? value : null;
+    return valueOf(record, ENTITY, lease.scope, key);
   };
 
   const appSettings = async (userId) => {
@@ -166,13 +168,8 @@ const createLocalPreferences = (options) => {
       scope: lease.scope,
     });
     await lease.check();
-    const value = record?.data.value;
-    const isIce =
-      record?.scope === lease.scope &&
-      record.entity === PRIVATE &&
-      record.data.key === ICE &&
-      typeof value === 'string';
-    return { items: isIce ? [[ICE, value]] : [], next: null };
+    const value = valueOf(record, PRIVATE, lease.scope, ICE);
+    return { items: value === null ? [] : [[ICE, value]], next: null };
   };
 
   const privatePage = async ({ binding, after = null, watch = false } = {}) => {

@@ -16,6 +16,8 @@ import './settings-shortcuts.js';
 import './settings-nav.js';
 import './settings-screen.js';
 import { Appearance } from './appearance.js';
+import { codedError } from './coded-error.js';
+import { t } from './locale.js';
 import { preferenceEntries, preferences } from './preferences.js';
 import {
   PREFIX,
@@ -23,29 +25,30 @@ import {
   parsePreference,
 } from './conflict-strategies.js';
 import { LOCK_KEY, lockSettingsOf, lockText } from './session-rules.js';
+import { sessionText } from './session-client.js';
 
 const DEFAULT_SECTION = 'profile';
 const SECURITY_DONE = {
-  enable: 'Password protection is on',
-  change: 'Password changed',
-  disable: 'Password protection is off',
+  enable: 'settings.security.done.enable',
+  change: 'settings.security.done.change',
+  disable: 'settings.security.done.disable',
 };
 
 const securityError = (error) => {
-  if (error.code === 'session/wrong') return 'Wrong password';
-  if (error.code === 'session/wait') return 'Too many attempts, wait a bit';
-  if (error instanceof RangeError) return 'Use at least 8 characters';
-  return error.message;
+  if (error.code === 'session/wrong') return t('error.session.wrong');
+  if (error.code === 'session/wait') return t('error.session.wait');
+  if (error instanceof RangeError) return t('error.session.password');
+  return sessionText(error);
 };
 
 const protectionOutcome = async (session) => {
   try {
     const unlocked = await session.open();
     if (!unlocked) session.lock('request');
-    if (session.isProtected) return 'Password protection is on';
-    return 'Password protection is off';
+    if (session.isProtected) return t('settings.security.outcome.on');
+    return t('settings.security.outcome.off');
   } catch {
-    return 'The protection state is unknown';
+    return t('settings.security.outcome.unknown');
   }
 };
 
@@ -82,23 +85,34 @@ class SettingsView {
     };
     this.appearance.watch(paintSettings);
     paintSettings(this.appearance.settings);
-    const save = ({ detail }) => {
-      this.appearance.set(detail.name, detail.value);
+    const report = (error) => {
+      paintSettings(this.appearance.settings);
+      this.hooks.report?.(error);
     };
+    const save = ({ detail }) => {
+      const isSaved = this.appearance.set(detail.name, detail.value);
+      if (detail.name !== 'language') return;
+      if (isSaved) this.applyLanguage().catch(report);
+      else report(new Error('The language is not saved'));
+    };
+    this.pendingLanguage = false;
+    window.addEventListener('languagechange', () => {
+      if (this.appearance.storedLanguage === 'system') this.showLanguage();
+    });
     root.addEventListener('xxii-appearance-change', save);
     root.addEventListener('xxii-notifications-change', save);
     root.addEventListener('xxii-speech-setting', save);
     about.addEventListener('xxii-about-version', () => hooks.versionAction());
     about.addEventListener('xxii-about-install', () => hooks.install());
     about.addEventListener('xxii-about-copy-log', ({ detail }) => {
-      hooks.copy(detail, 'Log copied');
+      hooks.copy(detail, t('settings.copy.log'));
     });
     profile.addEventListener('xxii-settings-copy-person', () => {
-      hooks.copy(hooks.personId(), 'Person ID copied');
+      hooks.copy(hooks.personId(), t('settings.copy.person'));
     });
     profile.addEventListener('xxii-settings-copy-device', () => {
       const device = hooks.device();
-      if (device) hooks.copy(device, 'Device ID copied');
+      if (device) hooks.copy(device, t('settings.copy.device'));
     });
     recordings.addEventListener('xxii-recordings-open', () => hooks.library());
     conflicts.addEventListener('xxii-conflict-preference', ({ detail }) => {
@@ -106,7 +120,7 @@ class SettingsView {
     });
     security.addEventListener('xxii-security-action', ({ detail }) => {
       this.secure(detail).catch((error) => {
-        security.error = error.message;
+        security.error = securityError(error);
       });
     });
     security.addEventListener('xxii-security-policy', ({ detail }) => {
@@ -203,7 +217,8 @@ class SettingsView {
     if (this.section === 'storage') this.storage.paint();
     if (this.section === 'security') this.paintSecurity();
     if (this.section === 'conflicts') this.paintConflicts();
-    if (this.section === 'profile' && !this.devices.hidden) {
+    const isProfile = this.isOpen && this.section === 'profile';
+    if (isProfile && !this.devices.hidden) {
       this.hooks.linked?.show(this.devices, this.profile);
     }
   }
@@ -232,7 +247,9 @@ class SettingsView {
 
   async secure({ action, current, password }) {
     const session = this.hooks.session();
-    if (!session) throw new Error('The service worker is not ready');
+    if (!session) {
+      throw codedError('session/worker', t('error.session.worker'));
+    }
     if (action === 'lock') return void session.lock('request');
     const run = {
       enable: () => session.enable(password),
@@ -245,7 +262,7 @@ class SettingsView {
     try {
       await run();
       this.security.done();
-      this.hooks.notify(SECURITY_DONE[action]);
+      this.hooks.notify(t(SECURITY_DONE[action]));
     } catch (error) {
       const outcome = await protectionOutcome(session);
       this.security.error = `${securityError(error)}. ${outcome}`;
@@ -254,6 +271,27 @@ class SettingsView {
       this.paintSecurity();
     }
     return undefined;
+  }
+
+  async applyLanguage() {
+    if (await this.appearance.saveLanguage()) this.showLanguage();
+  }
+
+  showLanguage() {
+    this.pendingLanguage = !this.appearance.isLanguageShown;
+    if (!this.pendingLanguage) return;
+    if (this.hooks.holdsLanguage?.() === true) {
+      this.hooks.notify(t('settings.appearance.language.reload'));
+      return;
+    }
+    location.reload();
+  }
+
+  releaseLanguage() {
+    if (!this.pendingLanguage) return;
+    if (this.hooks.holdsLanguage?.() === true) return;
+    this.pendingLanguage = !this.appearance.isLanguageShown;
+    if (this.pendingLanguage) location.reload();
   }
 
   sync(key) {

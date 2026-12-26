@@ -1,4 +1,4 @@
-import { fail } from './canonical.js';
+import { fail, isCount } from './canonical.js';
 import { canonical } from './globalstorage.js';
 import { isDeviceId, isEventId, isRandomId, isUserId } from './ids.js';
 import { checkValue, portableFields } from './personal-registry.js';
@@ -58,20 +58,16 @@ const countOf = (settings, items) => ({
   ...countOfItems(items),
 });
 
-const isCount = (value) =>
-  Number.isInteger(value) && value >= 0 && value <= MAX_ITEMS;
-
 const validCounts = (counts) =>
-  Number.isInteger(counts?.app) &&
-  counts.app >= 0 &&
-  counts.app <= portableFields('app-settings').length &&
-  Number.isInteger(counts.call) &&
-  counts.call >= 0 &&
-  counts.call < portableFields('call-settings').length &&
-  isCount(counts.contacts) &&
-  isCount(counts.drafts) &&
-  isCount(counts.notes) &&
-  isCount(counts.follows);
+  isCount(counts?.app, portableFields('app-settings').length) &&
+  isCount(counts.call, portableFields('call-settings').length - 1) &&
+  isCount(counts.contacts, MAX_ITEMS) &&
+  isCount(counts.drafts, MAX_ITEMS) &&
+  isCount(counts.notes, MAX_ITEMS) &&
+  isCount(counts.follows, MAX_ITEMS);
+
+const isSameSource = (a, b) =>
+  a.from === b.from && a.deviceId === b.deviceId && a.head === b.head;
 
 const matches = (record, { id, from, to, deviceId }) =>
   record?.id === id &&
@@ -226,13 +222,7 @@ const createEnrollmentMerge = ({ storage, identity, personal }) => {
       return;
     }
     const source = await standalone();
-    if (
-      source.from !== record.from ||
-      source.deviceId !== record.deviceId ||
-      source.head !== record.head
-    ) {
-      fail('pairing/merge-changed');
-    }
+    if (!isSameSource(source, record)) fail('pairing/merge-changed');
     await save(record, null);
   };
 
@@ -254,13 +244,7 @@ const createEnrollmentMerge = ({ storage, identity, personal }) => {
     if (enrolled && matches(stored.record, enrolled)) return;
     const source = await standalone();
     const { record } = stored;
-    if (
-      source.from !== record.from ||
-      source.deviceId !== record.deviceId ||
-      source.head !== record.head
-    ) {
-      fail('pairing/merge-source');
-    }
+    if (!isSameSource(source, record)) fail('pairing/merge-source');
   };
 
   const current = async () => {

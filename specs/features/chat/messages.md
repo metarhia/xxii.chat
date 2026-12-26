@@ -127,7 +127,8 @@ Reply, Quote, Thread, Share, Forward and Select.
 - Deleting a message of somebody else asks first and says that it goes
   for everybody. **Undo** works as for own messages. In an open chat the
   row says `message deleted by a moderator`. In an ordinary group it
-  names the person who deleted it, for example `message deleted by @anna`.
+  names the person who deleted it, for example `message deleted by @anna`,
+  or says `message deleted by you`.
 - A deleted post shows the same notice on the card and in the article.
   The card still opens the comments, which have their own list.
 - A deleted message stays as `message deleted` while its thread contains

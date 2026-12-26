@@ -1,24 +1,29 @@
+import { t } from './locale.js';
+
 const MAX_PERCENT = 99;
 
 const STATUS_LABELS = {
-  pending: 'sending',
-  unconfirmed: 'not confirmed yet',
+  pending: 'chat.delivery.sending',
+  unconfirmed: 'chat.delivery.unconfirmed',
 };
 
 const REFUSALS = {
-  ECLOCK: 'not sent: the clock of this device is wrong',
-  'chat/unfounded': 'not sent: the chat could not be created',
-  'chats/conflict': 'not sent: another message took its place',
+  ECLOCK: 'chat.delivery.clock',
+  'chat/unfounded': 'chat.delivery.unfounded',
+  'chats/conflict': 'chat.delivery.conflict',
 };
 
 const WAITS = {
-  'chats/disk': 'the server has no room, waiting',
-  'sync/offline': 'waiting for a connection',
-  'keys/none': 'waiting for its key',
-  'chat/blocked': 'waiting while the contact is blocked',
+  'chats/disk': 'chat.delivery.disk',
+  'sync/offline': 'chat.delivery.offline',
+  'keys/none': 'chat.delivery.key',
+  'chat/blocked': 'chat.delivery.blocked',
 };
 
-const STAGES = { sealing: 'preparing', uploading: 'sending' };
+const STAGES = {
+  sealing: 'chat.delivery.preparing',
+  uploading: 'chat.delivery.sendingPercent',
+};
 
 const percentOf = (part, whole) => {
   if (!(whole > 0)) return 0;
@@ -26,34 +31,47 @@ const percentOf = (part, whole) => {
 };
 
 const sendingText = ({ state, size, done }) =>
-  `${STAGES[state] ?? 'sending'} ${percentOf(done, size)}%`;
+  t(STAGES[state] ?? 'chat.delivery.sendingPercent', {
+    count: percentOf(done, size),
+  });
 
 const fetchingText = ({ state, count = 0, stored = 0 }) => {
-  if (state === 'waiting') return 'waiting to download';
+  if (state === 'waiting') return t('chat.delivery.waitingDownload');
   if (state !== 'running') return '';
-  return `downloading ${percentOf(stored, count)}%`;
+  return t('chat.delivery.downloading', { count: percentOf(stored, count) });
 };
 
 const deliveryOf = (record, progress = null) => {
   const { status, code, waits = '' } = record;
-  if (status === 'failed') return REFUSALS[code] ?? 'not sent';
+  if (status === 'failed') {
+    return t(REFUSALS[code] ?? 'chat.delivery.notSent');
+  }
   if (code === 'chat/copy') {
-    const local = status === 'pending' ? 'sending' : 'sent';
-    const sent = record.delivered ? 'delivered directly' : local;
-    return `${sent} · copy failed`;
+    const local =
+      status === 'pending' ? 'chat.delivery.sending' : 'chat.delivery.sent';
+    const sent = record.delivered ? 'chat.delivery.direct' : local;
+    return t('chat.delivery.copyFailed', { status: t(sent) });
   }
   if (waits === 'chat/copy' || waits === 'chat/home') {
     const note =
       waits === 'chat/copy'
-        ? 'On your server. Waiting for the other server.'
-        : 'On the other server. Waiting for yours.';
-    return record.delivered ? `delivered directly · ${note}` : note;
+        ? t('chat.delivery.waitCopy')
+        : t('chat.delivery.waitHome');
+    return record.delivered
+      ? t('chat.delivery.directWait', {
+          status: t('chat.delivery.direct'),
+          note,
+        })
+      : note;
   }
-  if (record.delivered) return 'delivered directly';
-  if (status !== 'pending') return STATUS_LABELS[status] ?? '';
-  if (Object.hasOwn(WAITS, waits)) return WAITS[waits];
+  if (record.delivered) return t('chat.delivery.direct');
+  if (status !== 'pending') {
+    const key = STATUS_LABELS[status];
+    return key ? t(key) : '';
+  }
+  if (Object.hasOwn(WAITS, waits)) return t(WAITS[waits]);
   if (progress) return sendingText(progress);
-  return STATUS_LABELS.pending;
+  return t(STATUS_LABELS.pending);
 };
 
 class Transfers {

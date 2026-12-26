@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { stubProperty } = require('./fakes.js');
 
 const load = () => import('../application/static/ice.js');
 
@@ -132,6 +133,51 @@ test('freshUntil is ten minutes before the smallest expiry', async () => {
   const plain = [{ urls: ['stun:chat.example.com:3478'] }];
   const open = buildIce({ servers: plain, settings, now: 5_000 });
   assert.equal(open.freshUntil, Infinity);
+});
+
+test('a list read more than a minute ago is asked again', async (t) => {
+  const { DeviceActions } =
+    await import('../application/static/device-actions.js');
+  stubProperty(t, globalThis, 'location', { hostname: 'chat.example.com' });
+  const day = 24 * 60 * 60;
+  let asked = 0;
+  const servers = async () => {
+    asked++;
+    const username = `${day + asked}:peer`;
+    return [{ urls: ['turn:chat.example.com:3478'], username }];
+  };
+  const actions = new DeviceActions({ userId: '', api: { ice: { servers } } });
+  const first = await actions.iceConfiguration(0);
+  assert.equal(await actions.iceConfiguration(59_000), first);
+  const hour = 60 * 60 * 1000;
+  const later = await actions.iceConfiguration(23 * hour);
+  assert.equal(asked, 2);
+  assert.equal(later.iceServers[0].username, `${day + 2}:peer`);
+});
+
+test('a valid list is kept while the node does not answer', async (t) => {
+  const { DeviceActions } =
+    await import('../application/static/device-actions.js');
+  stubProperty(t, globalThis, 'location', { hostname: 'chat.example.com' });
+  const hour = 60 * 60 * 1000;
+  let answer = async () => [
+    { urls: ['turn:chat.example.com:3478'], username: '7200:peer' },
+  ];
+  const servers = () => answer();
+  const actions = new DeviceActions({ userId: '', api: { ice: { servers } } });
+  const first = await actions.iceConfiguration(0);
+  answer = async () => {
+    throw new Error('Request timeout');
+  };
+  assert.equal(await actions.iceConfiguration(90_000), first);
+  assert.equal(await actions.iceConfiguration(hour), first);
+  const refused = { message: 'Request timeout' };
+  await assert.rejects(actions.iceConfiguration(2 * hour), refused);
+  answer = async () => {
+    actions.forgetIce();
+    throw new Error('Request timeout');
+  };
+  await assert.rejects(actions.iceConfiguration(hour), refused);
 });
 
 test('empty username and credential are omitted', async () => {

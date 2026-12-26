@@ -9,8 +9,7 @@ const harness = require('./harness.js');
 const { launch, startCallServer, gesture, openPerson } = harness;
 const { CALL_FLAGS, CAPTURED, JOIN, tileFor } = harness;
 
-const waitFor = (browser, session, body) =>
-  harness.waitUntil(browser, session, body, { timeoutMs: 20000 });
+const waitFor = harness.waiter({ timeoutMs: 20000 });
 
 const openMenu = (endpoint) => `${tileFor(endpoint)}
   tile.querySelector('[data-action="tile-menu"]').click();`;
@@ -215,7 +214,8 @@ test(
       browser,
       left,
       `${tileFor(endpoint)}
-    const text = tile.querySelector('.tile-stats').textContent;
+    const stats = tile.querySelector('.tile-stats').textContent;
+    const text = stats.replace(/[\\u2068\\u2069]/g, '');
     return /RTT \\d+ ms/.test(text) && /video[/]/.test(text) &&
       /\\d+×\\d+/.test(text) && /\\d+ fps/.test(text) &&
       /\\d+ kbps/.test(text) &&

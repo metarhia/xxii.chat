@@ -33,10 +33,9 @@ const RATES = new Map([
 ]);
 
 const { fail } = lib.shared;
+const { isIntegerInRange } = metarhia.metautil;
 const unavailable = () => fail('guest/unavailable');
 const deny = (error = unavailable()) => error.toError(domain.guests.errors);
-const connected = (client) =>
-  client.protection?.endpoint?.state === 'established';
 
 const bounded = (events) => {
   if (!Array.isArray(events) || !events.length || events.length > 16) {
@@ -54,14 +53,11 @@ const bounded = (events) => {
 };
 
 const charge = (key, rate, code, count = 1, window = config.guests.window) => {
-  const { rates } = domain.guests;
-  const now = Date.now();
-  if (rates.size >= config.admission.sources) {
-    for (const [id, entry] of rates) {
-      if (now - entry.start >= config.guests.window) rates.delete(id);
-    }
-  }
-  lib.limiter.touch(rates, key, { now, window, rate, count, code });
+  const { sources: size } = config.admission;
+  const { window: keep } = config.guests;
+  const limits = { window, rate, count, code, size, keep };
+  const options = { ...limits, now: Date.now() };
+  lib.limiter.touch(domain.guests.rates, key, options);
 };
 
 ({
@@ -81,7 +77,7 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
       !state?.guest ||
       !state.issued ||
       state.ended ||
-      !connected(client) ||
+      !domain.auth.isEstablished(client) ||
       domain.guests.sessions.has(client)
     ) {
       throw unavailable();
@@ -119,7 +115,7 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
     return guests.receive(client, async (origin, signal) => {
       const { userId, after, events, conversation, token, request } =
         args ?? {};
-      if (!bounded(events) || !Number.isSafeInteger(after) || after < 0) {
+      if (!bounded(events) || !isIntegerInRange(after)) {
         throw unavailable();
       }
       const { ids } = talks.lib();
@@ -202,6 +198,7 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
       request: entry.digest,
       controller,
       signal: controller.signal,
+      timer: null,
       usedAt: Date.now(),
     };
     if (!guests.valid(client, session) || guests.full(userId, peer)) {
@@ -211,6 +208,7 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
     state.pending?.abort();
     domain.auth.table.drop(client);
     guests.sessions.set(client, session);
+    domain.auth.know(client);
     const expire = () => {
       const left = config.auth.idle - (Date.now() - session.usedAt);
       if (left <= 0) {
@@ -244,7 +242,10 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
 
   valid(client, session) {
     const { userId, deviceId, peer, conversation, request, usedAt } = session;
-    if (!connected(client) || Date.now() - usedAt >= config.auth.idle) {
+    if (
+      !domain.auth.isEstablished(client) ||
+      Date.now() - usedAt >= config.auth.idle
+    ) {
       return false;
     }
     const talks = domain.conversation;
@@ -307,6 +308,7 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
     const session = sessions.get(client);
     if (!session) return;
     sessions.delete(client);
+    client.finalizeSession();
     clearTimeout(session.timer);
     session.controller.abort();
     db.globalstorage.permissions.revokeClient(client);
@@ -350,9 +352,8 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
     const session = self.sessions.get(client);
     if (!session) {
       const state = domain.auth.states.get(client);
-      return !state?.ended && connected(client) && BEFORE.has(method)
-        ? null
-        : deny();
+      const isBefore = !state?.ended && domain.auth.isEstablished(client);
+      return isBefore && BEFORE.has(method) ? null : deny();
     }
     const { chat, userId, peer, sessionId } = session;
     if (!self.access(client, method, chat, sessionId)) return deny();

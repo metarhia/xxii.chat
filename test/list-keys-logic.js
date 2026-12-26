@@ -3,6 +3,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { codeOfTask: codeOf } = require('./fakes.js');
+
 const loadLists = () => import('../application/static/list-keys.js');
 const loadAccounts = () => import('../application/static/account-keys.js');
 const loadSuite = () => import('../application/static/suite.js');
@@ -11,15 +13,6 @@ const loadCanonical = () => import('../application/static/canonical.js');
 
 const SCOPE = 'group:chat:team';
 const OTHER_SCOPE = 'group:chat:other';
-
-const codeOf = async (task) => {
-  try {
-    await task();
-    return '';
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-};
 
 const setup = async () => {
   const lists = await loadLists();

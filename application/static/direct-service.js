@@ -1,5 +1,4 @@
-import { b64u, fail, isB64u, unb64u } from './canonical.js';
-import { sha256 } from './suite.js';
+import { fail, isB64u } from './canonical.js';
 import {
   createAccept,
   createPolicy,
@@ -19,16 +18,15 @@ import {
 import { createContactNodes } from './contact-nodes.js';
 import { isHome, isReachable, sameHome } from './node-home.js';
 import { isFullAt, replay } from './account-list.js';
-import { conversationIdOf, isUserId } from './ids.js';
-import { createScopeState, createWriter } from './protected-storage.js';
+import { conversationIdOf, isUserId, tokenHashOf } from './ids.js';
+import { createScopeState } from './protected-storage.js';
+import { rerunner } from './rerunner.js';
 import { queueLock } from './queue-lock.js';
-import { directScope } from './scopes.js';
+import { directScope, isDirectScope, pairOfScope } from './scopes.js';
 
 const MAX_INCOMING = 64;
-const DIRECT = 'direct:';
 const QUIET = new Set(['sync/offline', 'auth/required', 'direct/changed']);
 const codeOf = (error) => error?.code ?? error?.message ?? 'direct/error';
-const tokenHash = async (token) => b64u(await sha256(unb64u(token)));
 
 const metaOf = (record, sent = true) => ({
   text: record.text,
@@ -308,7 +306,7 @@ const createDirectService = (options) => {
   const requestOf = async (current, peer, peerHome, previous, token) => {
     const author = await signer(current);
     const options = { ...author, peer, peerHome };
-    if (token) options.hash = await tokenHash(token);
+    if (token) options.hash = await tokenHashOf(token);
     const made = await createRequest(options);
     const entry = entryOf(made, current.userId);
     if (previous) entry.previous = previous;
@@ -598,7 +596,7 @@ const createDirectService = (options) => {
       const args = {};
       if (entry.local) {
         args.local = entry.local;
-        if (token) args.hash = await tokenHash(token);
+        if (token) args.hash = await tokenHashOf(token);
       } else if (token) {
         args.token = token;
       }
@@ -998,7 +996,7 @@ const createDirectService = (options) => {
         publish();
       },
     });
-    current.save = createWriter(() => save(current));
+    current.save = rerunner(() => save(current));
     for (const item of saved?.items ?? []) {
       const asked = askedOf(item.request);
       const entry = entryOf(asked, userId);
@@ -1305,14 +1303,14 @@ const createDirectService = (options) => {
   };
 
   const knownOfChat = (chat) => {
-    if (!active || !chat.startsWith(DIRECT)) return null;
-    const entry = active.table.get(chat.slice(DIRECT.length));
+    if (!active || !isDirectScope(chat)) return null;
+    const entry = active.table.get(pairOfScope(chat));
     if (!entry || (entry.drop && !entry.previous)) return null;
     return currentPair(entry);
   };
 
   const isLocal = (chat, author) => {
-    if (!chat.startsWith(DIRECT) || author === active?.userId) return true;
+    if (!isDirectScope(chat) || author === active?.userId) return true;
     const entry = knownOfChat(chat);
     return entry !== null && entry.peer === author && !foreign(entry);
   };
@@ -1335,7 +1333,7 @@ const createDirectService = (options) => {
 
   const blockOfChat = (chat) => {
     const entry = knownOfChat(chat);
-    if (!chat.startsWith(DIRECT)) return '';
+    if (!isDirectScope(chat)) return '';
     if (!active) return 'keys/none';
     if (!active.served) return 'chat/blocked';
     if (entry?.state !== 'open' || entry.blocked) return 'chat/blocked';

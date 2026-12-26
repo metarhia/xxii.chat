@@ -91,7 +91,14 @@ message text.
 | `stream/*`                                                                                                                                                 | `forbidden`, `rate`, `refused` (address), `failed` (no answer)                                          | For `failed` retry                              |
 
 Transport level replies use HTTP style numbers: 400, 403, 404, 408 (time
-limit), 409, 500, 503 (queue full or shutting down).
+limit; over HTTP the status is 504 and the code in the body 408), 409, 413 (an
+HTTP body over its limit, too many transfers under one file grant, or a
+transfer that is too slow), 429 (too many calls at once), 500, 503 (queue full
+or shutting down).
+
+A WebSocket message over the limit of the node gets no reply. The connection
+closes and its calls fail with `ECONNRESET`. See
+[limits of a connection](server.md#limits-of-a-connection).
 
 ## Library errors
 
@@ -109,20 +116,20 @@ limit), 409, 500, 503 (queue full or shutting down).
 | `EUNTRUSTED`                          | Metacom, GlobalStorage | A key or signature is not accepted                            |
 | `EHANDSHAKE`, `EPROTECTION`           | Metacom                | The endpoint session failed; a call is not sealed as required |
 | `EUNENCRYPTED`                        | Metacom                | The policy refuses a connection without TLS                   |
-| `ETIMEOUT`, `ECANCELED`, `ECONNRESET` | Metacom                | Time limit; cancelled; connection lost                        |
+| `ETIMEOUT`, `ECANCELED`, `ECONNRESET` | Metacom                | Time limit; cancelled; connection lost or closed by the node  |
 
 ## Families inside the browser
 
 Codes that do not leave the worker and its tabs, by area:
 
-| Area                | Families                                                                                                        |
-| ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Formats and crypto  | `canonical`, `hex`, `id`, `key`, `aes`, `hkdf`, `hpke`, `shape` in most families                                |
-| Account and devices | `identity`, `account`, `account-key`, `admin`, `genesis`, `descriptor`, `transfer`, `leave`, `device`, `enroll` |
-| Recovery            | `recover`, `recovery`, `package`                                                                                |
-| Pairing             | `pairing`, `invite`, `forward`, `qr`                                                                            |
-| Encrypted data      | `scope`, `operation`, `entry`, `keys`, `gc`                                                                     |
-| Services            | `direct`, `personal`, `file`, `files`, `sync`, `peer`, `conversation`, `session`                                |
+| Area                | Families                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------- |
+| Formats and crypto  | `canonical`, `hex`, `id`, `key`, `aes`, `hkdf`, `hpke`, `shape` in most families                     |
+| Account and devices | `identity`, `account`, `account-key`, `admin`, `descriptor`, `transfer`, `leave`, `device`, `enroll` |
+| Recovery            | `recover`, `recovery`, `package`                                                                     |
+| Pairing             | `pairing`, `invite`, `forward`, `qr`                                                                 |
+| Encrypted data      | `scope`, `operation`, `entry`, `keys`, `gc`                                                          |
+| Services            | `direct`, `personal`, `file`, `files`, `sync`, `peer`, `conversation`, `session`                     |
 
 To list them from the code:
 
@@ -130,3 +137,13 @@ To list them from the code:
 grep -rhoE "(fail|coded|deny)\(\s*'[a-z-]+/[a-z0-9-]+'" \
   application/static/*.js application/domain/*.js | sort -u
 ```
+
+The worker passes these codes to its tabs as they are, see the
+[worker API](worker.md). The devices page has texts for the refusals of
+accounts, devices, transfers and recovery and shows any other code as it is.
+
+An error made with `textError` in a tab, or a refusal of the recording store
+and the studio store of the worker, has a catalogue key such as
+`recording.error.empty` as its code. `shownError` of `coded-error.js`
+shows the text of that key, see
+[texts](../../docs/development/texts.md).

@@ -4,6 +4,21 @@ Files: `application/api`. `?` marks an optional argument. Error codes are in
 [errors.md](errors.md), limits in the
 [configuration reference](../../docs/operations/configuration.md).
 
+## Limits of a connection
+
+The node uses the defaults of Metacom and Impress:
+
+| Limit                                                           | Value   | Beyond it                              |
+| --------------------------------------------------------------- | ------- | -------------------------------------- |
+| Text message, the JSON of one call                              | 4 MiB   | The connection closes                  |
+| Text message before sign-in to a served account or as a guest   | 256 KiB | The connection closes                  |
+| Binary message, one chunk of a stream                           | 16 MiB  | The connection closes                  |
+| Binary message before sign-in to a served account or as a guest | 1 MiB   | The connection closes                  |
+| Body of an HTTP request                                         | 4 MiB   | 413                                    |
+| Body of an HTTP request without a session of the application    | 256 KiB | 413                                    |
+| Calls at once of an account over all its devices, or an address | 64      | 429                                    |
+| Silence of a client                                             | 10 s    | A ping, without an answer it is closed |
+
 ## auth: sign-in
 
 | Method         | Arguments                                                   | Result                                                                                           |
@@ -377,7 +392,9 @@ file transfers and links also draw on this budget.
   id. Devices
   compare the encrypted times of all `edits` and `ends`, breaking ties by
   operation id. The single `end` position is a hint.
-- `append` takes 1 to 64 texts of at most 256 KiB each in order. A target
+- `append` takes 1 to 64 texts of at most 256 KiB each in order. Devices
+  end a batch at 512 KiB of JSON, with one text at least, so it stays far
+  below the limit of a message. A target
   can occur earlier in the batch. Identical texts under one id count
   once, even within a batch. The stored text or the first text stands.
   A different text gives `chats/conflict`. Erased ids stay spent: the
@@ -649,7 +666,8 @@ message; the header `blobs` name only the manifest.
 - `op` is the signed text of the entry. With it the node verifies the
   signer, the scope and `operation` and stages the ref under the author.
   A guest of a direct chat writes only with `op` of its own entries; a
-  local account may bring `op` of the contact's entry in a direct chat.
+  local account may bring `op` of the contact's entry in a direct chat,
+  also when another node serves the contact, and of no one else.
   An entry takes the digests in `blobs` and at most `parts` digests in
   all; a write beyond that gives `protected/invalid`. A guest may not
   read or copy, and every refusal it gets is `guest/unavailable` except
@@ -832,24 +850,25 @@ writes. `files/linked` grants reads by link.
 Use the granted reference with its size. Range methods complete without
 a result body. Each has a 180 s timeout and permits 16 concurrent calls
 per account or anonymous address. Each queue runs 256 calls and holds
-256 more for up to 15 s. After either transfer return the grant with
+256 more for up to 15 s. A transfer that waits 30 s for its peer and
+receives less than 64 KiB in them ends with 413. After either transfer return the grant with
 `blob/transfer` in `release` mode. See the
 [GlobalStorage reference](../../docs/libs/reference/globalstorage/README.md)
 for the binary and range formats.
 
 ## Other units
 
-| Method              | Arguments                                                | Result                                              |
-| ------------------- | -------------------------------------------------------- | --------------------------------------------------- |
-| `ice/servers`       | `{ host }`                                               | `RTCIceServer[]`; TURN only for an announced device |
-| `stream/whip`       | `{ call, endpoint, action: 'offer', url, token?, sdp }`  | `{ status, sdp, location, links }`; 30 per minute   |
-| `stream/whip`       | `{ call, endpoint, action: 'delete', location, token? }` | `{ status }`                                        |
-| `video/announce`    | `{ room, peer, host?, source?, token }`                  | `{ peers, iceServers? }` or `null`                  |
-| `video/announce`    | `{ room, peer, host?, source?, chat, operation }`        | the same                                            |
-| `video/signal`      | `{ room, from, to, message }`                            | `true` or `false`                                   |
-| `video/leave`       | `{ room, peer }`                                         | `true` or `false`                                   |
-| `nodeinfo/describe` | `{ endpoint, nonce? }`, signed in                        | `{ endpoint }` or a signed description              |
-| `system/introspect` | array of unit names with optional `.version`             | signatures by requested name, unknown units omitted |
+| Method              | Arguments                                                | Result                                                                  |
+| ------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `ice/servers`       | `{ host }`                                               | `RTCIceServer[]`; TURN only for an announced device of a served account |
+| `stream/whip`       | `{ call, endpoint, action: 'offer', url, token?, sdp }`  | `{ status, sdp, location, links }`; 30 per minute                       |
+| `stream/whip`       | `{ call, endpoint, action: 'delete', location, token? }` | `{ status }`                                                            |
+| `video/announce`    | `{ room, peer, host?, source?, token }`                  | `{ peers, iceServers? }` or `null`                                      |
+| `video/announce`    | `{ room, peer, host?, source?, chat, operation }`        | the same                                                                |
+| `video/signal`      | `{ room, from, to, message }`                            | `true` or `false`                                                       |
+| `video/leave`       | `{ room, peer }`                                         | `true` or `false`                                                       |
+| `nodeinfo/describe` | `{ endpoint, nonce? }`, signed in                        | `{ endpoint }` or a signed description                                  |
+| `system/introspect` | array of unit names with optional `.version`             | signatures by requested name, unknown units omitted                     |
 
 Without a nonce, `nodeinfo/describe` returns the normalized endpoint
 (`nodeinfo/unavailable` for an unusable address). A device sends a fresh
@@ -866,11 +885,17 @@ A video room is a file: `room` is its digest, and the viewers pass its
 chunks to each other. Whoever may read the file now joins: by the token of
 a link, or by an entry of an open chat or feed that holds it. The right is
 checked at joining and at every announce, which renews the place within
-45 s. Only the first reply includes `iceServers`. A withdrawn link or
-an erased entry ends the place at once with `video/peers` and no peers.
+45 s. Only the first reply includes `iceServers`. Their TURN credential names
+the device of a served account. For anyone else, a guest, the node derives the
+name from the address of the connection: one name for an IPv4 address or an
+IPv6 /64, which does not show the address. A withdrawn link or an erased entry
+ends the place at once with `video/peers` and no peers. When this leaves no
+guest from an address in any room, the credentials of that address end too.
+Leaving a room by itself ends no credential.
 A refused announce gives `null`.
 A peer id is a lowercase UUID. Each peer may send 120 signals per 10 s
-inside its group. A refused signal gives `false`.
+inside its group. `message` is a Metacom RTC frame within the bounds of
+`signal/send`, without `media`. A refused signal gives `false`.
 
 A room has as many groups of 12 places as its viewers need: a newcomer
 goes into the fullest group with a free place, else a new group opens, so a
@@ -898,7 +923,7 @@ a nonempty answer.
 | `/`                 | The shell page                                |
 | `/watch.html`       | The page for shared videos                    |
 | `/manifest.json`    | Version and PWA manifest; a good health check |
-| `/.release-v9.json` | Release id and SHA-256 of each shell file     |
+| `/release-v10.json` | Release id and SHA-256 of each shell file     |
 | `/api`              | RPC over HTTP POST and the WebSocket upgrade  |
 
 Inside the browser the worker also answers `/recordings/<id>/<file>`, protected

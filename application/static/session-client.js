@@ -12,6 +12,7 @@ import {
   sessionError,
 } from './session-rules.js';
 import { WORKER_CONTRACT } from './release-contract.js';
+import { t } from './locale.js';
 
 const REQUEST_MS = 120 * 1000;
 const QUICK_MS = 30 * 1000;
@@ -35,8 +36,21 @@ const cover = (doc) => {
   const shown = body.querySelector(':scope > .lock-screen');
   const screen = shown ?? doc.createElement('main');
   screen.className = 'lock-screen';
-  if (!shown) screen.textContent = 'Locked';
+  if (!shown) screen.textContent = t('lock.state');
   body.replaceChildren(screen);
+};
+
+const SESSION_TEXTS = {
+  ELOCKED: 'error.session.locked',
+  'session/worker': 'error.session.worker',
+  'session/expired': 'error.session.expired',
+  'session/unprotected': 'error.session.unprotected',
+  'session/unsupported': 'error.session.unsupported',
+};
+
+const sessionText = ({ code, message }) => {
+  const key = SESSION_TEXTS[code];
+  return key ? t(key) : message;
 };
 
 const isLocking = (doc = globalThis.document) =>
@@ -62,12 +76,12 @@ const request = (worker, op, fields = {}) =>
       fail(
         sessionError(
           'session/incompatible',
-          'Incompatible service worker.',
+          t('error.session.incompatible'),
           fields,
         ),
       );
     const busy = () =>
-      fail(sessionError('session/timeout', 'The service worker is busy'));
+      fail(sessionError('session/timeout', t('error.session.busy')));
     timer = setTimeout(() => incompatible({ silent: true }), ACCEPT_MS);
     port1.onmessage = ({ data }) => {
       if (data && Object.hasOwn(data, 'contract')) {
@@ -376,4 +390,4 @@ class SessionClient extends EventTarget {
 
 const createSessionClient = (options) => new SessionClient(options);
 
-export { createSessionClient, isLocking };
+export { createSessionClient, isLocking, sessionText };

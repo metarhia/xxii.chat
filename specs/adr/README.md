@@ -19,6 +19,7 @@ is edited together with the code.
 | [011](011-calls.md)             | Calls without a media server, recording in the browser    |
 | [012](012-interface.md)         | Custom elements, plain CSS, no border lines               |
 | [013](013-formats.md)           | No migrations before version 1.0.0                        |
+| [014](014-languages.md)         | Interface languages, catalogues, `Intl` formats           |
 
 Decisions about a single feature are on its page in [features](../features/README.md).
 
