@@ -828,6 +828,11 @@ async function compose(owned) {
         if (isOwn) return own.keyOf(chat, operation, blob);
         return lists?.fileKeyOf?.(chat, operation, blob) ?? null;
       },
+      isStored: async (chat, operation) => {
+        if (chat === own.state().scope) return true;
+        const seq = await chatWiring.lists?.peer.seqOf(chat, operation);
+        return typeof seq === 'number';
+      },
       nodeBlobs,
       peers: devices,
       broadcast: (name, data) => proxy.broadcast(name, data),

@@ -152,6 +152,45 @@ test('an unknown or unreadable file is not found or retried', async () => {
   assert.equal(later.headers.get('Retry-After'), '30');
 });
 
+test('a file whose manifest has not arrived yet is retried', async (t) => {
+  const { fileUrlOf } = await load();
+  const lib = await kit.load();
+  const node = createNode(lib);
+  const device = await createDevice(lib, { node });
+  t.after(device.close);
+  const file = await node.putFile(OPEN, bytesOf(5000));
+  const { blob, name, mime, size, operation } = file;
+  const path = fileUrlOf(blob, name, OPEN, mime, size, operation);
+  node.online = false;
+  const waiting = await serve(device.service, path);
+  assert.equal(waiting.status, 503);
+  assert.equal(waiting.headers.get('Retry-After'), '30');
+  node.online = true;
+  assert.equal((await serve(device.service, path)).status, 200);
+});
+
+test('a file the node lost is gone, one of a new entry is not', async (t) => {
+  const { fileUrlOf } = await load();
+  const lib = await kit.load();
+  const node = createNode(lib);
+  let isStored = true;
+  const options = { node, isStored: async () => isStored };
+  const device = await createDevice(lib, options);
+  t.after(device.close);
+  const operation = 'A'.repeat(22);
+  node.name(OPEN, operation, { blob: BLOB, key: '' });
+  const path = fileUrlOf(BLOB, 'f', OPEN, 'image/png', 5000, operation);
+  const statusOf = async () => (await serve(device.service, path)).status;
+  assert.equal(await statusOf(), 404);
+  isStored = false;
+  assert.equal(await statusOf(), 503);
+  isStored = true;
+  node.online = false;
+  assert.equal(await statusOf(), 503);
+  node.online = true;
+  assert.equal(await statusOf(), 404);
+});
+
 test('a sealed video is played across its chunks', async (t) => {
   const { fileUrlOf } = await load();
   const lib = await kit.load();

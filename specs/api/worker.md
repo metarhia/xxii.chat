@@ -382,9 +382,12 @@ linked device if needed.
 serves one. The node checks the entry `op` that lists the file. The size
 comes from that entry. Without a size the worker only streams the file.
 A ranged `HEAD` returns the same range headers as `GET` without reading
-chunks or starting a download. While a message waits, the worker seals
-and uploads its files. `state` gives `{ state: 'ready', settings, bytes,
-limit, active, sending }` or `{ state: 'no-access', settings }`. Downloads
+chunks or starting a download. A file that may still arrive is answered
+with 503 and `Retry-After`: the node is away, or does not have the entry
+yet. A file that the node no longer holds for an entry it has, and no
+linked device gives, is answered with 404, as any other refusal. While a
+message waits, the worker seals and uploads its files. `state` gives
+`{ state: 'ready', settings, bytes, limit, active, sending }` or `{ state: 'no-access', settings }`. Downloads
 appear in `active`, uploads in `sending`. Invalid references give
 `files/scope`, `files/blob` or `files/operation`.
 `protectedfiles/sending` counts file bytes, excluding encryption tags,

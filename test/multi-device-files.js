@@ -178,6 +178,9 @@ const visit = async (browser, url) => {
         const worker = navigator.serviceWorker.controller;
         const client = Metacom.create(location.origin.replace(/^http/, 'ws'),
           { worker });
+        await client.open();
+        await client.load('admission');
+        while (!client.api.admission) await pause();
         const admission = await client.api.admission.state();
         if (admission.state === 'accepted') throw new Error('Expected a guest');
         const response = await fetch(video.currentSrc);
@@ -188,6 +191,90 @@ const visit = async (browser, url) => {
     await disconnect(browser, sessionId);
   }
 };
+
+const offlineUntil = (isBack) => `
+let isBack = false;
+Object.defineProperty(navigator, 'onLine', {
+  configurable: true, get: () => isBack || ${isBack},
+});
+window.addEventListener('online', (event) => {
+  if (event.isTrusted) event.stopImmediatePropagation();
+});
+globalThis.connect = () => {
+  isBack = true;
+  window.dispatchEvent(new Event('online'));
+};
+globalThis.sockets = 0;
+globalThis.isRefused = false;
+globalThis.viewers = [];
+globalThis.WebSocket = class extends globalThis.WebSocket {
+  #peer = '';
+  constructor(...args) {
+    if (globalThis.isRefused) {
+      globalThis.onRefused?.();
+      throw new Error('refused');
+    }
+    super(...args);
+    globalThis.sockets++;
+    this.addEventListener('message', ({ data }) => {
+      if (typeof data !== 'string') return;
+      const peers = JSON.parse(data).result?.peers;
+      if (peers?.includes(this.#peer)) globalThis.viewers = peers;
+    });
+  }
+  send(data) {
+    if (typeof data === 'string') {
+      this.#peer = JSON.parse(data).args?.peer ?? this.#peer;
+    }
+    super.send(data);
+  }
+};`;
+
+const visitOffline = async (browser, url, isBack, steps) => {
+  const init = offlineUntil(isBack);
+  const { sessionId } = await harness.openAt(browser, url, init);
+  try {
+    return await browser.evaluate(
+      sessionId,
+      `(async () => {
+        const deadline = AbortSignal.timeout(20000);
+        const until = async (ready) => {
+          while (!ready()) {
+            deadline.throwIfAborted();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        };
+        await until(() => document.querySelector('#watch-player')?.readyState);
+        const status = document.querySelector('#watch-status');
+        ${steps}
+        await until(() => globalThis.viewers.length);
+        return globalThis.viewers.length;
+      })()`,
+    );
+  } finally {
+    await disconnect(browser, sessionId);
+  }
+};
+
+const JOIN_LATER = `
+  if (globalThis.sockets) throw new Error('Connected offline');
+  globalThis.isRefused = true;
+  globalThis.connect();
+  const isFailed = () => status.textContent.includes('Could not');
+  await until(isFailed);
+  globalThis.isRefused = false;
+  globalThis.connect();
+  await until(() => !isFailed());`;
+
+const JOIN_AGAIN = `
+  globalThis.isRefused = true;
+  globalThis.onRefused = () => {
+    globalThis.isRefused = false;
+    globalThis.connect();
+  };
+  globalThis.connect();`;
+
+const PLAYER_READY = `document.querySelector('#watch-player[src]') !== null`;
 
 const shareMenu = async (side, id) => {
   await side.run(clickAt('#recordings-btn'));
@@ -245,6 +332,22 @@ test(
         return result;`);
       assert.equal(copied, address);
       assert.equal(await visit(browser, address), digest);
+    });
+    await t.test('a page opened offline joins the viewers later', async () => {
+      const seen = await visitOffline(browser, address, false, JOIN_LATER);
+      assert.equal(seen, 1);
+    });
+    await t.test(
+      'a return of the network in a failed join counts',
+      async () => {
+        assert.equal(
+          await visitOffline(browser, address, false, JOIN_AGAIN),
+          1,
+        );
+      },
+    );
+    await t.test('a page that is online by then joins at once', async () => {
+      assert.equal(await visitOffline(browser, address, PLAYER_READY, ''), 1);
     });
     assert.deepEqual(await admin.run(show), { hash, url, linked: true });
     assert.deepEqual(await admin.run(show), { hash, url, linked: true });

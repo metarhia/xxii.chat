@@ -493,13 +493,46 @@ const showVideo = () => {
   paint();
 };
 
+const nextOnline = () =>
+  new Promise((resolve) => {
+    window.addEventListener('online', resolve, { once: true });
+  });
+
+const dropSignals = (workerClient) => {
+  stopProtection?.();
+  stopProtection = null;
+  if (signals !== workerClient) signals?.close();
+  signals = null;
+};
+
+const enterSwarm = async (client, served) => {
+  const failure = t('watch.swarm.failed');
+  let isServed = served;
+  let ready = navigator.onLine === false ? nextOnline() : null;
+  for (;;) {
+    await ready;
+    ready = nextOnline();
+    isServed ??= await isServedHere(client);
+    try {
+      await joinSwarm(isServed ? client : null);
+      if (notice === failure) notice = '';
+      return void paint();
+    } catch {
+      isServed = null;
+      dropSignals(client);
+      notice = failure;
+      paint();
+    }
+  }
+};
+
 const start = async () => {
   if (!page) throw textError('watch.link.incomplete');
   workerReady ??= worker();
   const client = await workerReady;
   await personalReady;
-  const online = navigator.onLine !== false;
-  const served = online ? await isServedHere(client) : false;
+  const isOffline = navigator.onLine === false;
+  const served = isOffline ? null : await isServedHere(client);
   viewer ??= await createViewer({
     page,
     budget: () => budgetOf(video),
@@ -509,11 +542,7 @@ const start = async () => {
     onProgress: paint,
   });
   showVideo();
-  if (!online) return;
-  joinSwarm(served ? client : null).catch(() => {
-    notice = t('watch.swarm.failed');
-    paint();
-  });
+  enterSwarm(client, served);
 };
 
 video.addEventListener('error', () => {

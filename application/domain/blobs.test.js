@@ -514,6 +514,7 @@
         serves: (who) => who.userId !== userId && serves(who),
       });
       const undo = patch(pair, { foreign: userId });
+      conversation.index(pair);
       try {
         const keys = await kit.keysFor(a, 'a', chat, [a, b]);
         const file = fresh();
@@ -559,6 +560,7 @@
         guests.end(guest);
         restore();
         undo();
+        conversation.index(pair);
         accounts.foreign.delete(userId);
       }
     };
@@ -593,6 +595,26 @@
           node.assert.ok(isRefused(await ask(owner, change)));
         }
         node.assert.strictEqual(await refsOf(chat, operation), 0);
+      }),
+    );
+
+    await t.test('A pair signs its files, also from another node', () =>
+      direct(async ({ userId, pair, args }) => {
+        const { foreign } = domain.accounts;
+        const stranger = await kit.user('stranger');
+        foreign.set(stranger.userId, { state: stranger.state() });
+        const local = pair.from === userId ? pair.to : pair.from;
+        const lease = { scope: args.chat, principal: { userId: local } };
+        const signer = await service.signerOf(lease, userId);
+        node.assert.strictEqual(signer.userId, userId);
+        const others = [stranger.userId, alice.userId];
+        try {
+          for (const id of others) {
+            node.assert.strictEqual(await service.signerOf(lease, id), null);
+          }
+        } finally {
+          foreign.delete(stranger.userId);
+        }
       }),
     );
 

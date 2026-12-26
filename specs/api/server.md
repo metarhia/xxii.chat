@@ -666,7 +666,8 @@ message; the header `blobs` name only the manifest.
 - `op` is the signed text of the entry. With it the node verifies the
   signer, the scope and `operation` and stages the ref under the author.
   A guest of a direct chat writes only with `op` of its own entries; a
-  local account may bring `op` of the contact's entry in a direct chat.
+  local account may bring `op` of the contact's entry in a direct chat,
+  also when another node serves the contact, and of no one else.
   An entry takes the digests in `blobs` and at most `parts` digests in
   all; a write beyond that gives `protected/invalid`. A guest may not
   read or copy, and every refusal it gets is `guest/unavailable` except
