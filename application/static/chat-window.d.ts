@@ -59,8 +59,6 @@ interface ChatWindowOptions {
   isFeed?: boolean;
 }
 
-declare const PAGE: 100;
-
 declare class ChatWindow {
   constructor(options: ChatWindowOptions);
   /** A window over the given items, for search results and file lists. */
@@ -126,5 +124,4 @@ export {
   dueOf,
   needsDelete,
   watchUrlOf,
-  PAGE,
 };

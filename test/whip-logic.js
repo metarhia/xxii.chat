@@ -26,6 +26,21 @@ test('destinations: a valid entry loads as written', async () => {
   assert.equal(loaded.enabled, false);
 });
 
+test('destinations: one is added, replaced and limited', async () => {
+  const lib = await load();
+  const added = lib.emptyDestination();
+  assert.equal(added.enabled, false);
+  assert.equal(added.bitrate, 6000000);
+  assert.notEqual(added.id, lib.emptyDestination().id);
+  const two = { ...valid, id: 'two' };
+  const list = lib.putDestination([valid], two);
+  assert.deepEqual(list, [valid, two]);
+  const renamed = { ...valid, name: 'Own' };
+  assert.deepEqual(lib.putDestination(list, renamed), [renamed, two]);
+  assert.equal(lib.canEnable(list, 'three'), false);
+  assert.equal(lib.canEnable(list, 'two'), true);
+});
+
 test('destinations: names are limited to 48 characters', async () => {
   const { destinationOf } = await load();
   const long = { ...valid, name: 'x'.repeat(48) };
@@ -42,7 +57,10 @@ test('destinations: https, or http only for loopback', async () => {
   assert.equal(isEndpointUrl('http://localhost:8889/live/whip'), true);
   assert.equal(isEndpointUrl('http://127.0.0.1:8889/whip'), true);
   assert.equal(isEndpointUrl('http://[::1]:8889/whip'), true);
-  assert.equal(isEndpointUrl('http://127.0.0.2/whip'), false);
+  assert.equal(isEndpointUrl('http://127.0.0.2/whip'), true);
+  assert.equal(isEndpointUrl('http://media.localhost/whip'), true);
+  assert.equal(isEndpointUrl('http://10.0.0.2/whip'), false);
+  assert.equal(isEndpointUrl('http://0.0.0.0/whip'), false);
   assert.equal(isEndpointUrl('http://localhost.example/whip'), false);
   assert.equal(isEndpointUrl('https://user:pass@a.example/whip'), false);
   assert.equal(isEndpointUrl('ftp://a.example/whip'), false);

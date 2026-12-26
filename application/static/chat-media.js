@@ -4,7 +4,7 @@ import { createIcon } from './icons.js';
 import { textError } from './coded-error.js';
 import { t } from './locale.js';
 import { openInline } from './collection-dialog.js';
-import { button, element, paintRange } from './view.js';
+import { button, element, paintRange, releaseMedia } from './view.js';
 import { timeText } from './recording-files.js';
 import { fileUrlOf } from './file-playback.js';
 import { isVideoFile } from './video-library.js';
@@ -373,9 +373,7 @@ const registerNotes = () => {
       const url = this.#url;
       this.#url = '';
       const player = this.#player;
-      player.pause();
-      player.removeAttribute('src');
-      player.load();
+      releaseMedia(player);
       this.#download.removeAttribute('href');
       URL.revokeObjectURL(url);
     }
@@ -814,9 +812,7 @@ const registerNotes = () => {
         const active = this.#active;
         this.#active = null;
         if (!active) return;
-        player.pause();
-        player.removeAttribute('src');
-        player.load();
+        releaseMedia(player);
         if (active.url) URL.revokeObjectURL(active.url);
         reset();
       };

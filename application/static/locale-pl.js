@@ -525,18 +525,10 @@ const texts = {
   'settings.network.credential.placeholder': 'poświadczenie',
   'settings.network.remove': 'Usuń',
   'settings.network.node.offline': '{endpoint} · Poza siecią',
-  'settings.network.node.paused':
-    '{endpoint} · Synchronizacja wstrzymana: {reason}',
   'settings.network.node.review':
     '{endpoint} · Proszę zweryfikować zastępczy klucz węzła dla {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Poza siecią · Synchronizacja wstrzymana: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Poza siecią · Proszę zweryfikować zastępczy klucz węzła dla {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Synchronizacja wstrzymana: {reason} · Proszę zweryfikować zastępczy klucz węzła dla {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Poza siecią · Synchronizacja wstrzymana: {reason} · Proszę zweryfikować zastępczy klucz węzła dla {replacement}',
   'settings.storage.counting': 'liczenie…',
   'settings.storage.unavailable': 'Nie udało się zmierzyć lokalnych plików',
   'settings.storage.keep.note':

@@ -1,5 +1,4 @@
-import { coded } from './canonical.js';
-import { checkRelay, createRelayUnit } from './relay-unit.js';
+import { callRelay, createRelayUnit } from './relay-unit.js';
 
 const createProtectedRelay = (connection) => {
   const handlers = { conversation: new Set() };
@@ -19,15 +18,8 @@ const createProtectedRelay = (connection) => {
     return api;
   });
 
-  const call = (name) => async (args) => {
-    const server = connection();
-    if (!server?.active) throw coded('sync/offline');
-    const api = await load(server);
-    checkRelay(connection, server);
-    const result = await api[name](args);
-    checkRelay(connection, server);
-    return result;
-  };
+  const call = (name) => (args) =>
+    callRelay(connection, load, (api) => api[name](args));
 
   const close = () => {
     for (const listeners of Object.values(handlers)) listeners.clear();

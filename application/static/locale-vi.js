@@ -507,17 +507,10 @@ const texts = {
   'settings.network.credential.placeholder': 'thông tin xác thực',
   'settings.network.remove': 'Gỡ',
   'settings.network.node.offline': '{endpoint} · Ngoại tuyến',
-  'settings.network.node.paused': '{endpoint} · Đồng bộ tạm dừng: {reason}',
   'settings.network.node.review':
     '{endpoint} · Xác minh khóa nút mạng thay thế cho {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Ngoại tuyến · Đồng bộ tạm dừng: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Ngoại tuyến · Xác minh khóa nút mạng thay thế cho {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Đồng bộ tạm dừng: {reason} · Xác minh khóa nút mạng thay thế cho {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Ngoại tuyến · Đồng bộ tạm dừng: {reason} · Xác minh khóa nút mạng thay thế cho {replacement}',
   'settings.storage.counting': 'đang đếm…',
   'settings.storage.unavailable': 'Không đo được tệp cục bộ',
   'settings.storage.keep.note': 'Yêu cầu trình duyệt không xóa dữ liệu này',

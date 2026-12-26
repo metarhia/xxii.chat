@@ -179,8 +179,6 @@ declare class ChatGroups {
   paint(host: HTMLElement, chat: string, contacts: GroupContact[]): void;
 }
 
-/** A chat, group or feed: `chat:<mode>:<id>`, not its comments. */
-declare function isListed(chat: string): boolean;
 /** Direct chats and closed groups. */
 declare function isClosed(scope: string): boolean;
 /** Who can read the chat, in words; `''` for an unknown scope. */
@@ -199,7 +197,6 @@ export {
   GroupsHost,
   GroupEntry,
   ChatGroups,
-  isListed,
   isClosed,
   modeText,
   timelineNote,

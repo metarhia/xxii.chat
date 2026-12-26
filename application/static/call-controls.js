@@ -6,7 +6,7 @@ import { helpOf } from './call-keys.js';
 import { CALL_LAYOUTS, STRIP_POSITIONS } from './call-layout.js';
 import { tone } from './call-preferences.js';
 import { readDevices } from './media.js';
-import { placeInline } from './view.js';
+import { element, emit, placeInline } from './view.js';
 import { preferences } from './preferences.js';
 import { timeText } from './recording-files.js';
 import { CAMERA_FIELDS, labelOf } from './record-panel.js';
@@ -70,26 +70,25 @@ const pipSupported = () => {
   return typeof api?.requestWindow === 'function';
 };
 
-const createElement = (tag, className, doc = document) => {
-  const element = doc.createElement(tag);
-  element.className = className;
-  return element;
+const elementIn = (doc, tag, className) => {
+  const node = doc.createElement(tag);
+  node.className = className;
+  return node;
 };
 
 const createControl = (action, icon, label, name, hint) => {
-  const button = createElement('button', 'call-control');
+  const button = element('button', 'call-control');
   button.type = 'button';
   button.dataset.action = action;
   button.setAttribute('aria-label', name);
   button.title = hint;
-  const text = createElement('span', 'call-label');
-  text.textContent = label;
+  const text = element('span', 'call-label', label);
   button.append(createIcon(icon), text);
   return button;
 };
 
 const createIconButton = (action, icon, name, hint, doc = document) => {
-  const button = createElement('button', 'call-icon', doc);
+  const button = elementIn(doc, 'button', 'call-icon');
   button.type = 'button';
   button.dataset.action = action;
   button.setAttribute('aria-label', name);
@@ -99,7 +98,7 @@ const createIconButton = (action, icon, name, hint, doc = document) => {
 };
 
 const createCaret = (action, name) => {
-  const button = createElement('button', 'call-caret');
+  const button = element('button', 'call-caret');
   button.type = 'button';
   button.dataset.action = action;
   button.title = name;
@@ -111,7 +110,7 @@ const createCaret = (action, name) => {
 };
 
 const createSplit = (kind, icon, label, name, hint, options) => {
-  const wrap = createElement('div', `call-split call-${kind}`);
+  const wrap = element('div', `call-split call-${kind}`);
   const main = createControl(kind, icon, label, name, hint);
   main.setAttribute('aria-pressed', 'true');
   wrap.append(main, createCaret(MENU_KEYS[kind], options));
@@ -119,7 +118,7 @@ const createSplit = (kind, icon, label, name, hint, options) => {
 };
 
 const createBadge = () => {
-  const badge = createElement('span', 'call-badge hidden');
+  const badge = element('span', 'call-badge hidden');
   badge.setAttribute('aria-hidden', 'true');
   return badge;
 };
@@ -132,7 +131,7 @@ const createToggle = (action, icon, label, name) => {
 };
 
 const createGroup = (name, ...controls) => {
-  const group = createElement('div', `call-group call-${name}`);
+  const group = element('div', `call-group call-${name}`);
   group.append(...controls);
   return group;
 };
@@ -220,11 +219,11 @@ const createLeave = () => {
 };
 
 const fillToolbar = (bar) => {
-  const sound = createElement('button', 'link-btn call-sound');
+  const label = t('call.controls.sound');
+  const sound = element('button', 'link-btn call-sound', label);
   sound.type = 'button';
   sound.dataset.action = 'enable-sound';
-  sound.textContent = t('call.controls.sound');
-  const footer = createElement('footer', 'call-controls');
+  const footer = element('footer', 'call-controls');
   footer.setAttribute('role', 'toolbar');
   footer.setAttribute('aria-label', t('call.controls.bar'));
   const mic = createSplit(
@@ -272,13 +271,12 @@ const fillToolbar = (bar) => {
 };
 
 const createSharing = () => {
-  const pill = createElement('span', 'call-sharing hidden');
-  const text = createElement('span', 'call-sharing-text');
-  text.textContent = t('call.controls.sharing.on');
-  const more = createElement('button', 'call-sharing-menu');
+  const pill = element('span', 'call-sharing hidden');
+  const label = t('call.controls.sharing.on');
+  const text = element('span', 'call-sharing-text', label);
+  const more = element('button', 'call-sharing-menu', '⋯');
   more.type = 'button';
   more.dataset.action = 'sharing-menu';
-  more.textContent = '⋯';
   more.title = t('call.controls.sharing');
   more.setAttribute('aria-label', t('call.controls.sharing'));
   more.setAttribute('aria-haspopup', 'menu');
@@ -289,7 +287,7 @@ const createSharing = () => {
 
 const createReactionButtons = (doc) =>
   REACTIONS.map((emoji) => {
-    const button = createElement('button', '', doc);
+    const button = elementIn(doc, 'button', '');
     button.type = 'button';
     button.title = emoji;
     button.dataset.action = 'react';
@@ -320,7 +318,7 @@ const deviceItems = (kind, devices, selected, noun) => {
 const indented = (action, label) => ({
   action,
   label,
-  glyph: createElement('span', 'menu-mark'),
+  glyph: element('span', 'menu-mark'),
 });
 
 const checkbox = (action, label, checked) => ({
@@ -415,7 +413,7 @@ const reactionItems = (stage) => [
 ];
 
 const createKeys = () => {
-  const keys = createElement('dl', 'call-keys');
+  const keys = element('dl', 'call-keys');
   for (const row of helpOf()) {
     const name = document.createElement('dt');
     const key = document.createElement('kbd');
@@ -607,46 +605,37 @@ const CHOICES = {
   none: () => undefined,
 };
 
+const choiceButton = (value, label, className = 'link-btn') => {
+  const button = element('button', className, label);
+  button.type = 'button';
+  button.value = value;
+  button.dataset.choice = value;
+  return button;
+};
+
 const createLeaveDialog = () => {
-  const dialog = createElement('dialog', 'call-leave-dialog');
+  const dialog = element('dialog', 'call-leave-dialog');
   dialog.setAttribute('aria-label', t('call.leave.title'));
-  const title = createElement('p', 'call-leave-title');
-  title.textContent = t('call.leave.title');
-  const actions = createElement('div', 'call-leave-actions');
-  const make = (value, label, className) => {
-    const button = createElement('button', `link-btn ${className}`);
-    button.type = 'button';
-    button.value = value;
-    button.textContent = label;
-    button.dataset.choice = value;
-    return button;
-  };
+  const title = element('p', 'call-leave-title', t('call.leave.title'));
+  const actions = element('div', 'call-leave-actions');
+  const shown = 'link-btn call-leave-';
   actions.append(
-    make('leave', t('call.leave.now'), 'call-leave-now'),
-    make('end', t('call.leave.end'), 'call-leave-end'),
-    make('cancel', t('call.leave.cancel'), 'call-leave-cancel'),
+    choiceButton('leave', t('call.leave.now'), `${shown}now`),
+    choiceButton('end', t('call.leave.end'), `${shown}end`),
+    choiceButton('cancel', t('call.leave.cancel'), `${shown}cancel`),
   );
   dialog.append(title, actions);
   return dialog;
 };
 
 const createKeysDialog = () => {
-  const dialog = createElement('dialog', 'call-keys-dialog');
+  const dialog = element('dialog', 'call-keys-dialog');
   dialog.setAttribute('aria-label', t('call.keys.title'));
-  const title = createElement('p', 'call-keys-title');
-  title.textContent = t('call.keys.title');
-  const actions = createElement('div', 'call-keys-actions');
-  const make = (value, label) => {
-    const button = createElement('button', 'link-btn');
-    button.type = 'button';
-    button.value = value;
-    button.textContent = label;
-    button.dataset.choice = value;
-    return button;
-  };
+  const title = element('p', 'call-keys-title', t('call.keys.title'));
+  const actions = element('div', 'call-keys-actions');
   actions.append(
-    make('all', t('call.keys.all')),
-    make('close', t('call.keys.close')),
+    choiceButton('all', t('call.keys.all')),
+    choiceButton('close', t('call.keys.close')),
   );
   dialog.append(title, createKeys(), actions);
   return dialog;
@@ -848,13 +837,7 @@ const createToolbar = () => {
           action: MENU_KEYS[target.dataset.action],
           trigger: target.nextElementSibling,
         };
-        this.dispatchEvent(
-          new globalThis.CustomEvent(TOOLBAR_MENU, {
-            detail,
-            bubbles: true,
-            composed: true,
-          }),
-        );
+        emit(this, TOOLBAR_MENU, detail);
         return;
       }
       const step = ARROWS[key];
@@ -947,17 +930,16 @@ class CallControls {
 
   constructor(stage) {
     this.#stage = stage;
-    const element = createElement('div', 'menu call-bar-menu hidden');
+    this.element = element('div', 'menu call-bar-menu hidden');
     const hooks = stage.hooks;
     const layers = {
       push: (name) => hooks.pushLayer?.(name),
       pop: (name) => hooks.popLayer?.(name),
     };
     const backdrop = document.getElementById('backdrop');
-    this.element = element;
-    this.#menu = new Menu(element, { backdrop, layers });
+    this.#menu = new Menu(this.element, { backdrop, layers });
     this.#active = this.#menu;
-    document.body.append(element);
+    document.body.append(this.element);
   }
 
   get menu() {
@@ -995,9 +977,9 @@ class CallControls {
   };
 
   attachPip(doc) {
-    const element = createElement('div', 'menu pip-menu hidden', doc);
-    doc.body.append(element);
-    this.#pip = new Menu(element, {});
+    const menu = elementIn(doc, 'div', 'menu pip-menu hidden');
+    doc.body.append(menu);
+    this.#pip = new Menu(menu, {});
   }
 
   detachPip() {

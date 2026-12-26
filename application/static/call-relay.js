@@ -12,6 +12,7 @@ import {
   relayVideoEncoding,
   MEDIA_SLOTS,
 } from './relay-logic.js';
+import { timeoutify } from './metautil.js';
 import { t } from './locale.js';
 
 const SOUND_MS = 2500;
@@ -39,23 +40,6 @@ const stopPlayback = (element) => {
   element.pause();
   element.srcObject = null;
   element.remove();
-};
-
-const playMic = async (audio) => {
-  let timer = null;
-  const expired = new Promise((resolve, reject) => {
-    const fail = () => {
-      const error = new Error(t('error.call.playback'));
-      error.code = 'error.call.playback';
-      reject(error);
-    };
-    timer = setTimeout(fail, SOUND_MS);
-  });
-  try {
-    await Promise.race([audio.play(), expired]);
-  } finally {
-    clearTimeout(timer);
-  }
 };
 
 class RelaySource {
@@ -102,7 +86,7 @@ class RelaySource {
     try {
       audio.srcObject = new MediaStream([track]);
       document.body.append(audio);
-      await playMic(audio);
+      await timeoutify(audio.play(), SOUND_MS);
       if (this.audio === audio) await this.target.setTrack('relayAudio', track);
     } catch {
       if (this.audio === audio) this.soundFailed(this);

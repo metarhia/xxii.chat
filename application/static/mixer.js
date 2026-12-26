@@ -3,6 +3,7 @@ import { idOf } from './members.js';
 import { tickOn } from './clock.js';
 import { disconnectNode } from './call-volume.js';
 import { isHashObject } from './metautil.js';
+import { releaseMedia } from './view.js';
 
 const CLOCK_FPS = 30;
 const SAMPLE_RATE = 48000;
@@ -108,9 +109,7 @@ const rampTo = (param, value, now, seconds) => {
 };
 
 const releaseMusic = (entry) => {
-  entry.media.pause();
-  entry.media.removeAttribute('src');
-  entry.media.load();
+  releaseMedia(entry.media);
   disconnectNode(entry.source);
   disconnectNode(entry.gain);
 };

@@ -6,6 +6,7 @@ import { MAX_SIZE } from './account-recovery.js';
 import { t } from './locale.js';
 import { element } from './view.js';
 import { preferencesFor } from './preferences.js';
+import { rerunner } from './rerunner.js';
 
 const POLL_MS = 10000;
 
@@ -83,8 +84,6 @@ const createDevicesController = (options) => {
   let labels = {};
   let retry = null;
   let preparingRecovery = false;
-  let running = null;
-  let again = false;
   let isStarted = false;
   const bound = new WeakSet();
   const storageFor = (userId) => storage ?? preferencesFor(userId);
@@ -111,17 +110,19 @@ const createDevicesController = (options) => {
   };
 
   const gather = async () => {
-    const found = await identity.identity();
-    const membership = await identity.membership();
-    const personal = await api.personal.state().catch(() => null);
-    const overview = await api.devices.overview().catch(() => ({}));
-    const upstream = await api.identity.upstream().catch(() => null);
-    const [reachable, files] = await Promise.all([
+    const answers = await Promise.all([
+      identity.identity(),
+      identity.membership(),
+      api.personal.state().catch(() => null),
+      api.devices.overview().catch(() => ({})),
+      api.identity.upstream().catch(() => null),
       peersOf(),
       api.protectedfiles?.state?.().catch(() => null),
     ]);
+    const [own, membership, personal, overview, upstream] = answers;
+    const [reachable, files] = answers.slice(5);
     return {
-      identity: found,
+      identity: own,
       membership,
       personal,
       overview,
@@ -152,30 +153,25 @@ const createDevicesController = (options) => {
 
   const run = async () => {
     const input = await gather();
-    if (await settleTransfer(input)) return run();
+    if (await settleTransfer(input)) {
+      await run();
+      return;
+    }
     observe(input);
     const next = buildDevicesModel(input);
     if (model?.userId !== next.userId) flow = null;
     model = next;
     paint();
     options.changed?.(model);
-    return model;
   };
 
-  const refresh = () => {
-    if (running !== null) {
-      again = true;
-      return running;
-    }
-    running = run()
-      .catch((error) => say(errorText(error), 'error'))
-      .finally(() => {
-        running = null;
-        if (!again) return;
-        again = false;
-        refresh();
-      });
-    return running;
+  const rerun = rerunner(() =>
+    run().catch((error) => say(errorText(error), 'error')),
+  );
+
+  const refresh = async () => {
+    await rerun();
+    return model;
   };
 
   const lose = (before, again) => {

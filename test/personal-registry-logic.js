@@ -9,8 +9,7 @@ const calls = import('../application/static/call-settings.js');
 
 const keys = import('../application/static/preference-keys.js');
 
-test('the registry classifies preference and transient keys', async () => {
-  const { classify } = await registry;
+test('preference keys belong to one group', async () => {
   const { preferenceKey } = await keys;
   const groups = [
     ['install', 'xxii:devices'],
@@ -26,27 +25,13 @@ test('the registry classifies preference and transient keys', async () => {
   ];
   for (const [group, key] of groups) {
     assert.equal(preferenceKey(key).group, group);
-    const kind = group === 'private' ? 'private' : 'replica';
-    const scope = group === 'private' ? 'secret' : 'device';
-    assert.equal(classify(kind, key).scope, scope);
-    assert.notEqual(classify(kind, key).category, 'unclassified');
   }
-  assert.equal(
-    classify('sessionStorage', 'xxii:chat:account').category,
-    'tab-state',
-  );
   assert.equal(preferenceKey('xxii:personal-imported'), null);
   assert.equal(preferenceKey('xxii:peer'), null);
-  assert.equal(classify('opfs', 'something').scope, 'device');
 });
 
-test('secrets, machine ids and identity never become portable', async () => {
-  const { classify, CATEGORIES } = await registry;
-  assert.equal(classify('private', 'xxii:ice').scope, 'secret');
-  assert.equal(classify('private', 'xxii:destinations').scope, 'secret');
-  assert.equal(classify('replica', 'xxii:devices').scope, 'device');
-  assert.equal(classify('opfs', 'identity').scope, 'never');
-  assert.equal(classify('handles', 'recording-folder'), null);
+test('secrets are never collections of the account', async () => {
+  const { CATEGORIES } = await registry;
   const synced = CATEGORIES.filter((one) => one.entity !== '');
   assert.ok(synced.every((one) => one.scope === 'portable'));
   const names = new Set(synced.map((one) => one.id));

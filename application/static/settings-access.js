@@ -1,6 +1,6 @@
 import { t } from './locale.js';
 import { fill } from './locale-view.js';
-import { dateOf, element, emit, optionOf } from './view.js';
+import { actionButton, dateOf, element, emit, optionOf } from './view.js';
 
 const NOTE_LIMIT = 500;
 
@@ -95,10 +95,8 @@ const decisionOf = (item) => {
   return [state, at].filter(Boolean).join(', ');
 };
 
-const actionButton = (action, label, userId) => {
-  const button = element('button', 'link-btn', label);
-  button.type = 'button';
-  button.dataset.action = action;
+const userButton = (action, label, userId) => {
+  const button = actionButton(action, label);
   button.dataset.user = userId;
   return button;
 };
@@ -131,7 +129,7 @@ const itemOf = (item) => {
   reason.setAttribute('aria-label', t('settings.access.reason.aria'));
   const buttons = element('div', 'access-actions');
   for (const [action, key] of actions) {
-    buttons.append(actionButton(action, t(key), item.userId));
+    buttons.append(userButton(action, t(key), item.userId));
   }
   node.append(reason, buttons);
   return node;

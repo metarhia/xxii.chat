@@ -5,6 +5,7 @@ import { rootOf, threadOf } from './replies.js';
 import { isImage } from './files.js';
 import { plainOf } from './markdown.js';
 import { markdownLinks } from './markdown.js';
+import { textError } from './coded-error.js';
 import { t } from './locale.js';
 import { formatSize, button, element } from './view.js';
 import { filteredCollection } from './collections-screen.js';
@@ -113,9 +114,7 @@ const saveRecord = async (chat, record, files) => {
     ? null
     : { chat, id, nick, text: descriptionOf(record, files) };
   if (!writeSaved(key, item)) {
-    const error = new Error(t('error.chat.saved'));
-    error.code = 'error.chat.saved';
-    throw error;
+    throw textError('error.chat.saved');
   }
   return !exists;
 };
@@ -297,9 +296,7 @@ class ChatCollections {
     const key = `${chat}/${root}`;
     const existed = await followed.find(key);
     if (!writeFollowed(key, existed ? null : Date.now())) {
-      const error = new Error(t('error.chat.followed'));
-      error.code = 'error.chat.followed';
-      throw error;
+      throw textError('error.chat.followed');
     }
     return !existed;
   }

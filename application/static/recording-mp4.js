@@ -1,5 +1,9 @@
 const BOX_HEADER = 8;
 const WIDE_SIZE = 8;
+const AAC_RATES = Object.freeze([
+  96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025,
+  8000, 7350,
+]);
 
 const fourcc = (bytes) =>
   String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
@@ -60,4 +64,4 @@ const afterDates = (read, box) => {
   return null;
 };
 
-export { boxAt, boxesOf, viewOf, fieldAt, afterDates };
+export { AAC_RATES, boxAt, boxesOf, viewOf, fieldAt, afterDates };

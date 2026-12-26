@@ -4,19 +4,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/account-build.js');
+const { codeOfTask: codeOf } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const DATA_KEYS = ['xxii-protected-state', 'xxii-protected-bodies'];
 const GROUP = 'chat:closed:keyChainGroupAbcdefghA';
-
-const codeOf = async (task) => {
-  try {
-    await task();
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
 
 const setup = async (t) => {
   const { open } = require('globalstorage');

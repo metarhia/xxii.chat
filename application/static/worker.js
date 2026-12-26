@@ -46,7 +46,6 @@ const releaseSeen = async () => {
     includeUncontrolled: true,
   });
   for (const client of windows) inflight.delete(client.id);
-  return windows;
 };
 
 const PAGES = new Map([

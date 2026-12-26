@@ -4,6 +4,8 @@ import {
   preferences,
 } from './preferences.js';
 import { t } from './locale.js';
+import { codedError } from './coded-error.js';
+import { releaseMedia } from './view.js';
 
 const recognitionOf = () =>
   globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
@@ -64,8 +66,7 @@ const setCloudSpeech = (allowed) => {
   }
 };
 
-const localOnly = () =>
-  Object.assign(new Error(t('error.speech.local')), { code: LOCAL_ONLY });
+const localOnly = () => codedError(LOCAL_ONLY, t('error.speech.local'));
 
 const canRecognizeLocally = async (language) => {
   const Recognition = recognitionOf();
@@ -215,9 +216,7 @@ const recognize = ({ language, url, track, signal, cloud = false }) => {
       signal.removeEventListener('abort', cancel);
       if (active) recognition.abort();
       if (player) {
-        player.pause();
-        player.removeAttribute('src');
-        player.load();
+        releaseMedia(player);
         stream?.getTracks().forEach((track) => track.stop());
       }
       if (error) {
@@ -277,7 +276,7 @@ const recognize = ({ language, url, track, signal, cloud = false }) => {
         noSpeech = true;
         return;
       }
-      finish(Object.assign(new Error(speechError(error)), { code: error }));
+      finish(codedError(error, speechError(error)));
     };
     recognition.onend = () => {
       if (settled) return;
@@ -336,9 +335,7 @@ const audioSample = (url, signal) =>
       settled = true;
       signal.removeEventListener('abort', finish);
       stop();
-      player.pause();
-      player.removeAttribute('src');
-      player.load();
+      releaseMedia(player);
       stream?.getTracks().forEach((track) => track.stop());
       resolve(signal.aborted ? null : sample);
     };

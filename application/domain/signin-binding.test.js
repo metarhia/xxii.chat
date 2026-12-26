@@ -4,16 +4,12 @@
 
   async run(t) {
     const ORIGIN = 'https://chat.example';
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const build = open('test/fixtures/multi-device/account-build.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const build = open('./test/fixtures/multi-device/account-build.js');
     const lib = await build.load();
-    const protocol = open('application/static/auth.js');
-    const session = open('test/fixtures/multi-device/session-client.js');
-    const upstream = open('application/static/upstream-auth.js');
+    const protocol = open('./application/static/auth.js');
+    const session = open('./test/fixtures/multi-device/session-client.js');
+    const upstream = open('./application/static/upstream-auth.js');
     const user = await build.createUser(lib, 'binding');
     const { userId } = user;
     const device = user.devices.a;

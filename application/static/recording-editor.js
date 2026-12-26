@@ -1,13 +1,13 @@
 import { askConfirm } from './confirm-dialog.js';
 import { createEditorView, cutRowOf, CLOSE } from './recording-editor-view.js';
 import { createIcon } from './icons.js';
+import { partitionPoint } from './metautil.js';
 import {
   initialEdit,
   timelineOf,
   partsOf,
   segmentsOf,
   remapEdit,
-  lowerBound,
 } from './recording-edit-logic.js';
 import {
   EditHistory,
@@ -29,8 +29,8 @@ import {
   encodingOf,
 } from './video-edit-options.js';
 import { findSilentCuts, levelsOf } from './video-edit-silence.js';
-import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
-import { beginActivity } from './activity.js';
+import { AUDIO_WINDOW_MS } from './recording-audio-cache.js';
+import { beginActivity, eachPercent } from './activity.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
 import { timeText } from './recording-files.js';
@@ -660,10 +660,8 @@ class RecordingEditor {
     const cuts = this.draft.cuts.slice();
     cuts[index] = cut;
     this.history.apply({ ...this.draft, cuts });
-    this.cutIndex = lowerBound(
-      this.draft.cuts,
-      (item) => item.end >= cut.start,
-    );
+    const isEarlier = (item) => item.end < cut.start;
+    this.cutIndex = partitionPoint(this.draft.cuts, isEarlier);
     const row = this.cutRows[index];
     if (row) row.cut = this.draft.cuts[this.cutIndex];
     this.paint();
@@ -1413,20 +1411,17 @@ class RecordingEditor {
             }),
           );
         }
-        let shown = -1;
+        const show = eachPercent((progress) => {
+          const detail = t('recording.editor.savingDetail');
+          task.update({ detail, progress });
+        });
         const progress = (ratio) =>
           ((index + Math.min(1, ratio)) / copies.length) * SAVE_SHARE;
         const id = await this.saveCopy(copy, signal, {
           progress: (ratio) => {
             const scaled = progress(ratio);
             nodes.progress.value = scaled;
-            const percent = Math.floor(scaled * 100);
-            if (percent === shown) return;
-            shown = percent;
-            task.update({
-              detail: t('recording.editor.savingDetail'),
-              progress: scaled,
-            });
+            show(scaled);
           },
           finalizing: () => {
             this.finalizing = true;

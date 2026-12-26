@@ -1,3 +1,4 @@
+import { jsonParse } from './metautil.js';
 import { t } from './locale.js';
 
 const PREFIX = 'xxii:conflicts:';
@@ -42,17 +43,9 @@ const ORIGINS = {
 
 const preferenceKey = (entity) => PREFIX + entity;
 
-const readJson = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-};
-
 const parsePreference = (text) => {
   if (typeof text !== 'string') return null;
-  const { strategy, resolver } = readJson(text) ?? {};
+  const { strategy, resolver } = jsonParse(text) ?? {};
   if (!STRATEGIES.includes(strategy)) return null;
   if (strategy === 'custom') {
     return typeof resolver === 'string' ? { strategy, resolver } : null;

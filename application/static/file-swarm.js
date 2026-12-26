@@ -1,3 +1,4 @@
+import { anySignal } from './metautil.js';
 import { coded, fail } from './canonical.js';
 import { blobIdOf } from './file-manifest.js';
 import { createShared } from './file-sources.js';
@@ -151,7 +152,7 @@ const createFileSwarm = (options) => {
     const limit = AbortSignal.timeout(Math.ceil(allowed));
     const left = Math.max(1, Math.ceil(time));
     const hurry = time < allowed ? AbortSignal.timeout(left) : null;
-    const asked = AbortSignal.any([signal, limit, hurry, stop].filter(Boolean));
+    const asked = anySignal(signal, limit, hurry, stop);
     try {
       const bytes = await link.peer.get(index, asked);
       link.silent = 0;

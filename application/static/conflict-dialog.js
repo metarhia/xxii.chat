@@ -77,14 +77,13 @@ const build = ({ conflict, offered, saved, refused }, note) => {
       detailsOf(t('chat.conflict.base'), valueText(conflict.base.value)),
     );
   }
+  const paths = conflict.paths.map(pathText).join(', ');
   if (conflict.merged !== null && conflict.merged !== undefined) {
     body.append(section(t('chat.conflict.merged'), valueText(conflict.merged)));
-    const paths = conflict.paths.map(pathText).join(', ');
     body.append(
       section(t('chat.conflict.paths'), paths || t('chat.conflict.nothing')),
     );
   } else if (conflict.paths.length > 0) {
-    const paths = conflict.paths.map(pathText).join(', ');
     body.append(section(t('chat.conflict.paths'), paths));
   }
   if (offered.length === 0) {

@@ -19,12 +19,17 @@ declare function isUserId(value: unknown): boolean;
 declare function isEventId(value: unknown): boolean;
 declare function randomId(): string;
 declare function deviceIdOf(signPublic: Uint8Array): Promise<string>;
-declare function userIdOf(genesisBody: unknown): Promise<string>;
-declare function eventIdOf(eventBody: unknown): Promise<string>;
 declare function conversationIdOf(userA: string, userB: string): string;
 declare function peersOf(conversationId: string): { low: string; high: string };
 declare function fingerprintRows(id: string): string[];
 
+declare const TOKEN_BYTES: number;
+/** The secret of a link or an invitation. */
+declare function newToken(): string;
+/** `b64u(sha256(token))`, the only form of the token the node keeps. */
+declare function tokenHashOf(token: string): Promise<string>;
+
+export { TOKEN_BYTES, newToken, tokenHashOf };
 export {
   IdKind,
   isHex64,
@@ -37,8 +42,6 @@ export {
   isEventId,
   randomId,
   deviceIdOf,
-  userIdOf,
-  eventIdOf,
   conversationIdOf,
   peersOf,
   fingerprintRows,

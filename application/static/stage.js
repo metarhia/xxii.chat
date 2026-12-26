@@ -160,25 +160,7 @@ const admissionOf = (preview, token) => {
   return { action, reason: '' };
 };
 
-const setCall = (root, mode) => {
-  if (!root) return;
-  if (typeof root.setCall === 'function') {
-    root.setCall(mode);
-    return;
-  }
-  if (mode) root.dataset.call = mode;
-  else root.removeAttribute('data-call');
-};
-
-const setSide = (root, name) => {
-  if (!root) return;
-  if (typeof root.setSide === 'function') {
-    root.setSide(name);
-    return;
-  }
-  if (name) root.dataset.side = name;
-  else root.removeAttribute('data-side');
-};
+const guestName = (nick) => userName(nick) || t('call.guest');
 
 const createCallSide = (hasStudio) => {
   const panes = [createPeople(), createRecordPanel()];
@@ -697,7 +679,7 @@ class CallStage {
     this.knocks?.remove();
     this.knocks = null;
     this.remote = new Map();
-    setCall(this.root, '');
+    this.root?.setCall('');
     this.hooks.closed();
     this.hooks.changed();
   }
@@ -715,7 +697,7 @@ class CallStage {
     this.surface = view;
     this.host.replaceChildren(view);
     if (mode === 'call') this.dockChat();
-    setCall(this.root, mode);
+    this.root?.setCall(mode);
     this.hooks.mounted?.(mode);
     this.closePip(false);
     this.mini?.remove();
@@ -733,11 +715,7 @@ class CallStage {
       this.paintPrompt();
       this.showNote(this.media?.note || '');
       this.renderTiles();
-      this.paintPeople();
-      this.paintRecording();
-      this.paintLive();
-      this.paintBackstage();
-      this.studio?.paint();
+      this.paintRoom();
       this.syncSide();
       this.hooks.focusChat(this.chat);
       this.hooks.changed();
@@ -772,7 +750,7 @@ class CallStage {
     this.undockChat();
     this.host.classList.add('hidden');
     this.host.replaceChildren();
-    setCall(this.root, 'mini');
+    this.root?.setCall('mini');
     this.mini = createMini();
     this.mini.addEventListener('click', (event) => this.onMiniClick(event));
     document.body.append(this.mini);
@@ -865,8 +843,7 @@ class CallStage {
 
   syncSide() {
     const shown = this.shownTab;
-    if (shown) setSide(this.root, shown);
-    else setSide(this.root, '');
+    this.root?.setSide(shown);
     this.recording?.paint();
     this.controls?.paint();
     if (shown !== 'chat') {
@@ -1310,16 +1287,20 @@ class CallStage {
       this.renderTiles();
       this.syncControls();
     }
-    this.paintPeople();
-    this.paintRecording();
-    this.paintLive();
-    this.paintBackstage();
-    this.studio?.paint();
+    this.paintRoom();
     this.paintKnocks();
     if (local && wasBackstage !== !local.stage) {
       const text = local.stage ? t('call.stage.on') : t('call.stage.off');
       this.hooks.notice?.(text, this.status.region);
     }
+  }
+
+  paintRoom() {
+    this.paintPeople();
+    this.paintRecording();
+    this.paintLive();
+    this.paintBackstage();
+    this.studio?.paint();
   }
 
   paintBackstage() {
@@ -1329,9 +1310,7 @@ class CallStage {
 
   paintRecording() {
     const recorders = this.people.filter((person) => person.recording);
-    const names = recorders.map(
-      (person) => userName(person.nick) || t('call.guest'),
-    );
+    const names = recorders.map(({ nick }) => guestName(nick));
     const text =
       names.length > 0
         ? t('call.recording.others', { names: names.join(', ') })
@@ -1359,7 +1338,7 @@ class CallStage {
   paintLive() {
     const names = this.people
       .filter((person) => person.live)
-      .map((person) => userName(person.nick) || t('call.guest'));
+      .map(({ nick }) => guestName(nick));
     this.surface?.setLive?.({
       text: names.length > 0 ? t('call.live.badge') : '',
       title:
@@ -1377,7 +1356,7 @@ class CallStage {
     const lines = [];
     for (const person of people) {
       const { endpoint, hand, recording, admin } = person;
-      const nick = userName(person.nick) || t('call.guest');
+      const nick = guestName(person.nick);
       const before = previous.get(endpoint);
       previous.delete(endpoint);
       const local = endpoint === this.session.endpoint;
@@ -1409,7 +1388,7 @@ class CallStage {
       if (person.endpoint === this.session.endpoint) continue;
       membership.push({ kind: 'leave', nick: person.nick });
       if (person.recording) {
-        const name = userName(person.nick) || t('call.guest');
+        const name = guestName(person.nick);
         lines.push(t('call.announce.record.stop', { name }));
       }
     }
@@ -1543,7 +1522,7 @@ class CallStage {
     this.paintPreview();
     this.paintStats();
     this.showNote(this.media.note);
-    if (this.mode !== 'call' && this.mode !== 'mini') return;
+    if (!this.inCall) return;
     this.renderTiles();
     this.pushTracks();
     this.updateServer().catch((error) => this.hooks.fail(error));
@@ -2046,7 +2025,7 @@ class CallStage {
   }
 
   renderTiles() {
-    if (this.mode !== 'call' && this.mode !== 'mini') return;
+    if (!this.inCall) return;
     if (this.mode === 'mini') {
       this.paintMini();
       this.updateViewHints();
@@ -2431,7 +2410,7 @@ class CallStage {
     if (endpoint === this.session?.endpoint) {
       return userName(this.hooks.nick()) || t('call.you');
     }
-    return userName(this.personOf(endpoint)?.nick) || t('call.guest');
+    return guestName(this.personOf(endpoint)?.nick);
   }
 
   relaySuffix(endpoint) {

@@ -1,4 +1,3 @@
-declare function canScan(): boolean;
 declare function scanPhoto(file: File): Promise<string | null>;
 declare function startScan(
   video: HTMLVideoElement,
@@ -6,4 +5,4 @@ declare function startScan(
   signal: AbortSignal,
 ): Promise<void>;
 
-export { canScan, scanPhoto, startScan };
+export { scanPhoto, startScan };

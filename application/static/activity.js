@@ -49,6 +49,16 @@ const beginActivity = ({
   return { update, finish };
 };
 
+const eachPercent = (report) => {
+  let shown = -1;
+  return (ratio) => {
+    const percent = Math.floor(ratio * 100);
+    if (percent === shown) return;
+    shown = percent;
+    report(ratio);
+  };
+};
+
 const cancelActivity = (id) => {
   const task = tasks.find((item) => item.id === id);
   if (!task?.canCancel) return;
@@ -61,4 +71,4 @@ const watchActivity = (listener) => {
   return () => listeners.delete(listener);
 };
 
-export { beginActivity, cancelActivity, watchActivity };
+export { beginActivity, eachPercent, cancelActivity, watchActivity };

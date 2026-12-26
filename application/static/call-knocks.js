@@ -1,7 +1,6 @@
 import { t } from './locale.js';
 import { userName } from './names.js';
-import { createButton } from './record-panel.js';
-import { emit } from './view.js';
+import { actionButton, emit } from './view.js';
 
 const TAG = 'xxii-call-knocks';
 
@@ -61,8 +60,8 @@ const register = () => {
       label.textContent = text;
       const actions = doc.createElement('div');
       actions.className = 'knock-actions';
-      const admit = createButton('admit', t('call.knock.admit'));
-      const deny = createButton('deny', t('call.knock.deny'));
+      const admit = actionButton('admit', t('call.knock.admit'));
+      const deny = actionButton('deny', t('call.knock.deny'));
       actions.append(admit, deny);
       toast.append(label, actions);
       return toast;

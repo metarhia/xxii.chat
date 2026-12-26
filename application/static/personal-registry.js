@@ -291,72 +291,9 @@ const CATEGORIES = [
   }),
 ];
 
-const storage = (kind, name, categoryId, scope, isPrefix = false) => ({
-  kind,
-  name,
-  category: categoryId,
-  scope,
-  isPrefix,
-});
-
-const STORAGE = [
-  storage('replica', 'xxii:since', 'device-state', 'device'),
-  storage('sessionStorage', 'xxii:chat:', 'tab-state', 'device', true),
-  storage('replica', 'xxii:drafts:', 'drafts', 'device', true),
-  storage('replica', 'xxii:mention-drafts:', 'drafts', 'device', true),
-  storage('replica', 'xxii:sidebar', 'device-state', 'device'),
-  storage('replica', 'xxii:language', 'device-state', 'device'),
-  storage(
-    'private',
-    'xxii:published-recordings:',
-    'published-recordings',
-    'secret',
-    true,
-  ),
-  storage('replica', 'xxii:settings', 'app-settings', 'device'),
-  storage('replica', 'xxii:call-settings', 'call-settings', 'device'),
-  storage('replica', 'xxii:devices', 'capture-devices', 'device'),
-  storage('replica', 'xxii:device', 'device-state', 'device'),
-  storage('private', 'xxii:ice', 'turn-servers', 'secret'),
-  storage('private', 'xxii:destinations', 'streaming-destinations', 'secret'),
-  storage('replica', 'xxii:call-volume:', 'contact-volume', 'device', true),
-  storage('replica', 'xxii:speech-language:', 'device-state', 'device', true),
-  storage('replica', 'xxii:conflicts:', 'device-state', 'device', true),
-  storage('replica', 'xxii:storage-persist', 'device-state', 'device'),
-  storage('replica', 'xxii:devices-seen', 'device-state', 'device'),
-  storage('private', 'xxii:contact-trust:', 'contact-trust', 'secret', true),
-  storage('sessionStorage', 'xxii:tab', 'tab-state', 'device'),
-  storage('sessionStorage', 'xxii:starting', 'tab-state', 'device'),
-  storage(
-    'sessionStorage',
-    'xxii:restart-attempt:',
-    'tab-state',
-    'device',
-    true,
-  ),
-  storage('opfs', 'identity', 'identity-keys', 'never'),
-  storage('opfs', 'files', 'file-cache', 'device'),
-  storage('opfs', 'recordings', 'recordings', 'device'),
-  storage('replica', 'local:studio:', 'studio-assets', 'device', true),
-  storage('opfs', 'pairing', 'pairing-journal', 'device'),
-];
-
 const byId = new Map(CATEGORIES.map((one) => [one.id, one]));
 
 const categoryOf = (id) => byId.get(id) ?? null;
-
-const classify = (kind, name) => {
-  for (const entry of STORAGE) {
-    if (entry.kind !== kind) continue;
-    const isSame = entry.isPrefix
-      ? name.startsWith(entry.name)
-      : entry.name === name;
-    if (isSame) return entry;
-  }
-  const isOwn = kind !== 'opfs' && name.startsWith('xxii:');
-  const unknown = isOwn || kind === 'opfs';
-  return unknown ? storage(kind, name, 'unclassified', 'device') : null;
-};
 
 const portableFields = (id) => {
   const fields = categoryOf(id)?.fields ?? {};
@@ -489,6 +426,6 @@ const blobsOf = (id, value) => {
   return [...blobs].sort();
 };
 
-export { MAX_TARGET, CATEGORIES, categoryOf, classify, portableFields };
+export { MAX_TARGET, CATEGORIES, categoryOf, portableFields };
 export { defaultsOf, isFileItem, isOutgoingFile, checkStored, checkValue };
 export { blobsOf, filesOf, isFileField, isPaged, newestOf };

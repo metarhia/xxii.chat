@@ -107,7 +107,17 @@ test('Only secure origins are accepted', async () => {
     codeOf(() => make({ origin: 'https://u:p@chat.example' })),
     'invite/origin',
   );
-  assert.ok(make({ origin: 'http://localhost:8000' }));
+  for (const host of ['localhost', '127.0.0.2', '[::1]', 'chat.localhost']) {
+    assert.ok(make({ origin: `http://${host}:8000` }), host);
+  }
+  for (const host of ['10.0.0.2', 'localhost.example', '[::2]']) {
+    const plain = { origin: `http://${host}:8000` };
+    assert.equal(
+      codeOf(() => make(plain)),
+      'invite/origin',
+      host,
+    );
+  }
   assert.ok(lib.invite.isOrigin('https://chat.example:8443'));
 });
 

@@ -1,9 +1,10 @@
 import { audioReader } from './recording-audio-reader.js';
 import { mp4AudioOf } from './recording-mp4-audio.js';
 import { webmAudioOf } from './recording-webm-audio.js';
+import { isWebm } from './recording-webm.js';
+import { AUDIO_WINDOW_MS } from './recording-audio-cache.js';
 import { recordingSource } from './recording-client.js';
 
-const WINDOW_MS = 50;
 const RESULT_BATCH = 1024;
 const MAX_PACKET_BYTES = 256 * 1024;
 const MAX_QUEUED = 4;
@@ -117,7 +118,7 @@ const waveformOf = (duration, edit, publish) => {
     const origin = Math.round((audio.timestamp * rate) / 1000000);
     const trim = Math.round((discard * rate) / 1000000);
     const frames = Math.max(0, numberOfFrames - Math.max(0, trim));
-    const step = (WINDOW_MS * rate) / 1000;
+    const step = (AUDIO_WINDOW_MS * rate) / 1000;
     const end = Math.min(
       origin + frames,
       Math.ceil(Math.min(duration / 1000, edit.end) * rate),
@@ -162,15 +163,8 @@ const analyze = async ({ file: blob, recording, duration }) => {
   const file = recording ? recordingSource(recording) : blob;
   const read = audioReader(file);
   const head = await read(0, Math.min(4, file.size));
-  const webm =
-    head[0] === 0x1a &&
-    head[1] === 0x45 &&
-    head[2] === 0xdf &&
-    head[3] === 0xa3;
-  const { config, samples, edit } = await (webm ? webmAudioOf : mp4AudioOf)(
-    file,
-    read,
-  );
+  const demux = isWebm(head) ? webmAudioOf : mp4AudioOf;
+  const { config, samples, edit } = await demux(file, read);
   const { supported } = await globalThis.AudioDecoder.isConfigSupported(config);
   if (!supported) {
     throw new Error('The browser cannot decode this audio track.');
@@ -185,11 +179,7 @@ const analyze = async ({ file: blob, recording, duration }) => {
   let queuedUs = 0;
   let failure = null;
   let last = -Infinity;
-  let rejectFlush = () => {};
-  const failed = new Promise((resolve, reject) => {
-    rejectFlush = reject;
-    void resolve;
-  });
+  const { promise: failed, reject: rejectFlush } = Promise.withResolvers();
   failed.catch(() => {});
   const stopped = (error) => {
     failure ??= error;

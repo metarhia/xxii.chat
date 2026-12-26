@@ -1,7 +1,8 @@
-import { generateUUID } from './metautil.js';
-import { MAX_ENABLED, DEFAULT_BITRATE } from './whip.js';
+import { limitText, emptyDestination, canEnable } from './whip.js';
+import { putDestination } from './whip.js';
 import { WhipStream, problemOf, destinationOf } from './whip.js';
 import { STORAGE_KEY, DESTINATIONS_EVENT } from './whip.js';
+import { queueLock } from './queue-lock.js';
 import { shownError } from './coded-error.js';
 import { t } from './locale.js';
 import {
@@ -23,7 +24,7 @@ class Streaming {
   #streams = new Map();
   #draft = null;
   #notice = '';
-  #queue = Promise.resolve();
+  #queue = queueLock();
   #starting = null;
   #isFlagged = false;
   #isHolding = false;
@@ -152,13 +153,11 @@ class Streaming {
     const { stream, id } = control.dataset;
     if (stream !== 'enabled') return;
     const found = this.destinations.find((item) => item.id === id);
-    const others = this.destinations.filter((item) => item.id !== id);
-    const count = others.filter((item) => item.enabled).length;
     this.#notice = '';
     if (!found || this.isActive) {
       this.#notice = t('stream.stopToChange');
-    } else if (control.checked && count >= MAX_ENABLED) {
-      this.#notice = t('stream.limit', { count: MAX_ENABLED });
+    } else if (control.checked && !canEnable(this.destinations, id)) {
+      this.#notice = limitText();
     } else {
       this.#save(this.destinations.map((item) => toggled(item, id, control)));
     }
@@ -172,9 +171,7 @@ class Streaming {
     if (this.isActive && streamAction !== 'cancel-destination') {
       this.#notice = t('stream.stopToChange');
     } else if (streamAction === 'add-destination') {
-      const bitrate = DEFAULT_BITRATE;
-      const empty = { name: '', url: '', token: '', bitrate };
-      this.#draft = { id: generateUUID(), enabled: false, ...empty };
+      this.#draft = emptyDestination();
     } else if (streamAction === 'edit-destination') {
       const found = this.destinations.find((item) => item.id === id);
       if (found) this.#draft = { ...found };
@@ -234,15 +231,9 @@ class Streaming {
     if (problem || !destination) {
       this.#notice = problem;
     } else {
-      const exists = this.destinations.some((item) => item.id === draft.id);
-      const list = exists
-        ? this.destinations.map((item) =>
-            item.id === draft.id ? destination : item,
-          )
-        : this.destinations.concat(destination);
       this.#notice = '';
       this.#draft = null;
-      this.#save(list);
+      this.#save(putDestination(this.destinations, destination));
     }
     stage.recording?.paint();
   }
@@ -273,10 +264,7 @@ class Streaming {
 
   #send(live) {
     const hooks = this.#stage.hooks;
-    const update = () => hooks.update({ live });
-    const sent = this.#queue.then(update);
-    this.#queue = sent.catch(() => undefined);
-    return sent;
+    return this.#queue(() => hooks.update({ live }));
   }
 }
 

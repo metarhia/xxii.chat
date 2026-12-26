@@ -2,41 +2,32 @@ import {
   fail,
   b64u,
   unb64u,
-  hex,
   isB64u,
   isHex,
   isPlainObject,
   hasExactKeys,
   isCount,
-  canonical,
-  canonicalText,
   parseCanonical,
-  prefix,
-  concat,
   utf8,
 } from './canonical.js';
-import { randomBytes, sha256, hashBody, hkdf } from './suite.js';
-import { aesSeal, aesOpen } from './suite.js';
+import { randomBytes, hashBody, aesSeal, aesOpen } from './suite.js';
 import { isDeviceId, isRandomId, isUserId, randomId } from './ids.js';
-import { signOperation, verifySignature } from './operation-auth.js';
+import { verifySignature } from './operation-auth.js';
 import { deviceOf, isFullAt } from './account-list.js';
 import { nameOf } from './account-keys.js';
 import { personalScope } from './scopes.js';
-import { isRecordRef } from './chat-entry.js';
+import { ENTRY_MAX_BYTES, BODY_MAX_BYTES, isParts } from './chat-entry.js';
+import { isRecordRef, signedOf, derive } from './chat-entry.js';
+import { finish, readCt } from './chat-entry.js';
 import { canonical as stateText, isDelta } from './globalstorage.js';
 import { assign, diff, materialize, merge } from './globalstorage.js';
 
 const VERSION = 1;
-const ENTRY_MAX_BYTES = 262144;
-const HEADER_MAX_BYTES = 8192;
-const BODY_MAX_BYTES = 196608;
 const LIVE_MAX_BYTES = 4194304;
 const SALT_BYTES = 16;
 const NAME_BYTES = 32;
 const HASH_BYTES = 32;
-const TAG_BYTES = 16;
 const MAX_BLOBS = 64;
-const MAX_PARTS = 65536;
 const MAX_RECORD = 128;
 const RECORD = /^[a-z][a-z0-9-]{0,31}:[\w.:/@=+~-]+$/;
 const MAX_NUMBER = 0xffffffff;
@@ -67,13 +58,6 @@ const isBlobs = (blobs) =>
   blobs.length <= MAX_BLOBS &&
   blobs.every(isDigest) &&
   blobs.every((blob, at) => at === 0 || blobs[at - 1] < blob);
-
-// Every digest stored under the operation: the blobs, their details and
-// chunks
-const isParts = ({ parts, blobs }) =>
-  isCount(parts, MAX_PARTS) &&
-  parts >= blobs.length &&
-  (parts === 0) === (blobs.length === 0);
 
 // The clear name of a record: `<collection>:<target>`
 const isRecordId = (id) =>
@@ -109,26 +93,6 @@ const headerOf = (record) => {
   const header = {};
   for (const name of HEADER) header[name] = record[name];
   return header;
-};
-
-const signedOf = async (header, bytes) => ({
-  ...header,
-  content: hex(await sha256(bytes)),
-});
-
-const derive = async (material, header) => {
-  const hash = await sha256(canonical(header, HEADER_MAX_BYTES));
-  const info = concat(prefix('op-key'), hash);
-  const salt = unb64u(header.salt, SALT_BYTES);
-  const okm = await hkdf(material, salt, info, 44);
-  return { hash, key: okm.slice(0, 32), nonce: okm.slice(32, 44) };
-};
-
-const finish = async (header, payload, bytes, signPrivate) => {
-  const sig = await signOperation(signPrivate, await signedOf(header, bytes));
-  const text = canonicalText({ ...header, ...payload, sig });
-  if (utf8(text).length > ENTRY_MAX_BYTES) fail('entry/size');
-  return { text, header, opId: header.opId };
 };
 
 const contentOf = (type, clear, state) => {
@@ -184,14 +148,6 @@ const createCheckpoint = async (options) => {
   });
   if (!isB64u(live, HASH_BYTES)) fail('entry/fields');
   return finish(header, { live }, unb64u(live, HASH_BYTES), signPrivate);
-};
-
-const readCt = (text) => {
-  if (!isB64u(text)) fail('entry/fields');
-  const ct = unb64u(text);
-  const isSized = ct.length >= TAG_BYTES;
-  if (!isSized || ct.length > BODY_MAX_BYTES + TAG_BYTES) fail('entry/size');
-  return ct;
 };
 
 const decode = (text) => {

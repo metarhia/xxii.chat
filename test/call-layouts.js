@@ -8,8 +8,7 @@ const harness = require('./harness.js');
 const { launch, startCallServer, gesture, openPerson } = harness;
 const { CALL_FLAGS, CAPTURED, JOIN, tileFor } = harness;
 
-const waitFor = (browser, session, body) =>
-  harness.waitUntil(browser, session, body, { timeoutMs: 20000 });
+const waitFor = harness.waiter({ timeoutMs: 20000 });
 
 const pressFullscreen = async (browser, session) => {
   await harness.run(browser, session, 'document.activeElement?.blur();');

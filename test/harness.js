@@ -194,8 +194,9 @@ class BrowserProtocol {
     });
   }
 
-  async evaluate(sessionId, expression) {
-    const params = { expression, awaitPromise: true, returnByValue: true };
+  async evaluate(sessionId, expression, options = {}) {
+    const settled = { awaitPromise: true, returnByValue: true };
+    const params = { expression, ...settled, ...options };
     const result = await this.request('Runtime.evaluate', params, sessionId);
     const { exceptionDetails } = result;
     if (exceptionDetails) {
@@ -421,23 +422,11 @@ const releaseClaim = () => {
   }
 };
 
-const portFree = (port) =>
-  new Promise((resolve) => {
-    const server = net.createServer();
-    let settled = false;
-    const finish = (free) => {
-      if (settled) return;
-      settled = true;
-      if (!server.listening) {
-        resolve(free);
-        return;
-      }
-      server.close(() => resolve(free));
-    };
-    server.once('error', () => finish(false));
-    const options = { port, host: '0.0.0.0', exclusive: true };
-    server.listen(options, () => finish(true));
-  });
+const portFree = async (port) => {
+  const held = await holdTcp(port);
+  if (held) await closeBound(held);
+  return held !== null;
+};
 
 const listenPattern = (port) => new RegExp(`Listen port ${port}([^0-9]|$)`);
 
@@ -870,6 +859,11 @@ const waitUntil = async (browser, session, body, options = {}) => {
 const wait = (browser, session, body, timeoutMs = 30000) =>
   waitUntil(browser, session, body, { timeoutMs });
 
+const waiter =
+  (options) =>
+  (browser, session, body, timeoutMs = options.timeoutMs) =>
+    waitUntil(browser, session, body, { ...options, timeoutMs });
+
 const waitFront = (browser, session, body, timeoutMs = 30000) =>
   waitUntil(browser, session, body, { timeoutMs, front: true, render: true });
 
@@ -1084,19 +1078,7 @@ const stopRecording = async (browser, session) => {
 
 const gesture = async (browser, session, body) => {
   await browser.request('Page.bringToFront', {}, session);
-  const params = {
-    expression: script(body),
-    userGesture: true,
-    awaitPromise: true,
-    returnByValue: true,
-  };
-  const result = await browser.request('Runtime.evaluate', params, session);
-  const details = result.exceptionDetails;
-  if (details) {
-    const description = details.exception?.description;
-    throw new Error(description ?? JSON.stringify(details));
-  }
-  return result.result.value;
+  return browser.evaluate(session, script(body), { userGesture: true });
 };
 
 const runAppOnce = (apiPort, icePort, dataPath, root, admins) =>
@@ -1455,6 +1437,7 @@ module.exports = {
   launch,
   run,
   wait,
+  waiter,
   nickScript,
   loadAs,
   untilLoaded,

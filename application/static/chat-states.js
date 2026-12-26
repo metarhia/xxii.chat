@@ -1,3 +1,5 @@
+import { isDirectScope } from './scopes.js';
+
 const STATE_FIELDS = [
   'target',
   'seq',
@@ -175,7 +177,7 @@ const applyEntry = (state, header, seq) => {
   const change = CHANGES[type];
   if (change === undefined) return { changed: false, positions: [] };
   if (
-    scope?.startsWith('direct:') &&
+    isDirectScope(scope ?? '') &&
     ['react', 'vote', 'pin', 'unpin', 'end'].includes(type)
   ) {
     return { changed: directChange(state, header, seq), positions: [] };

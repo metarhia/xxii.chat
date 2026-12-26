@@ -1,8 +1,7 @@
 import { t } from './locale.js';
 import { userName } from './names.js';
 import { createIcon } from './icons.js';
-import { createButton } from './record-panel.js';
-import { emit } from './view.js';
+import { actionButton, emit } from './view.js';
 
 const TAG = 'xxii-incoming-call';
 
@@ -49,8 +48,8 @@ const register = () => {
       note.className = 'incoming-note hidden';
       const actions = doc.createElement('div');
       actions.className = 'incoming-actions';
-      const audio = createButton('audio', t('call.incoming.audio'));
-      const video = createButton('video', t('call.incoming.video'));
+      const audio = actionButton('audio', t('call.incoming.audio'));
+      const video = actionButton('video', t('call.incoming.video'));
       audio.prepend(createIcon('phone', doc));
       video.prepend(createIcon('camera', doc));
       audio.setAttribute('aria-label', t('call.incoming.audio.aria'));
@@ -58,7 +57,7 @@ const register = () => {
       actions.append(
         audio,
         video,
-        createButton('decline', t('call.incoming.decline')),
+        actionButton('decline', t('call.incoming.decline')),
       );
       this.append(text, note, actions);
       this.#text = text;

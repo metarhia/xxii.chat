@@ -68,12 +68,11 @@
       const local = await open({ memory: true });
       const origin = `http://${host || '127.0.0.1'}:${port}`;
       const { Metacom } = metarhia.metacom;
-      const fixture = (file) => {
-        const path = node.path.join(process.cwd(), 'test/fixtures', file);
-        return node.module.createRequire(path)(path);
-      };
-      const { createKit } = fixture('multi-device/chats-kit.js');
-      const { connectAs } = fixture('multi-device/node-client.js');
+      const fixture = node.module.createRequire(
+        `${process.cwd()}/test/fixtures/`,
+      );
+      const { createKit } = fixture('./multi-device/chats-kit.js');
+      const { connectAs } = fixture('./multi-device/node-client.js');
       const isRefused = (value) => value instanceof DomainError;
       const kit = await createKit({ domain, network: '10.0.31', isRefused });
       const account = await kit.user('slots');

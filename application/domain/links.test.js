@@ -3,36 +3,19 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
-    const { patch } = open('test/fixtures/multi-device/session-client.js');
-    const { connectGuest } = open('test/fixtures/multi-device/node-client.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
+    const { patch } = open('./test/fixtures/multi-device/session-client.js');
+    const { connectGuest } = open(
+      './test/fixtures/multi-device/node-client.js',
+    );
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.33', isRefused });
+    const { ok, isCode } = kit;
     const service = domain.links;
     const { storage } = db.globalstorage;
 
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code} ${value?.cause}`);
-      return value;
-    };
-    const isCode = (value, code) => {
-      node.assert.ok(isRefused(value), `${code} expected`);
-      node.assert.strictEqual(value.code, code);
-    };
-
-    const store = async (bytes) => {
-      const size = bytes.length;
-      const draft = await storage.binary.open({ namespace: 'files', size });
-      await draft.write(bytes, 0);
-      const binary = await draft.seal();
-      await draft.close();
-      return binary;
-    };
+    const store = (bytes) => kit.store(storage, bytes);
     const tokenOf = () => node.crypto.randomBytes(32).toString('base64url');
     const hashOf = (token) =>
       node.crypto.hash('sha256', Buffer.from(token, 'base64url'), 'base64url');

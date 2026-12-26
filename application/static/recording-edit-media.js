@@ -1,5 +1,6 @@
 import { textError } from './coded-error.js';
 import { t } from './locale.js';
+import { releaseMedia } from './view.js';
 
 const MEDIA_TIMEOUT = 12000;
 
@@ -85,9 +86,7 @@ class PartPlayer {
 
   clear() {
     const video = this.video;
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
+    releaseMedia(video);
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = '';
     this.part = null;

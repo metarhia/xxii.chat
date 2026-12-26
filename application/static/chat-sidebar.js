@@ -370,10 +370,7 @@ class ChatSidebar extends globalThis.HTMLElement {
       button.removeAttribute('aria-current');
       return;
     }
-    for (const item of this.querySelectorAll('.sidebar-collection')) {
-      if (item === button) item.setAttribute('aria-current', 'page');
-      else item.removeAttribute('aria-current');
-    }
+    this.setCollection('recordings');
   }
 
   paintBrand(context = '') {

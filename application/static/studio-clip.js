@@ -1,8 +1,4 @@
-const release = (media) => {
-  media.pause();
-  media.removeAttribute('src');
-  media.load();
-};
+import { releaseMedia } from './view.js';
 
 class StudioClip {
   #url = '';
@@ -36,7 +32,7 @@ class StudioClip {
   stop() {
     const media = this.media;
     this.media = null;
-    if (media) release(media);
+    if (media) releaseMedia(media);
     this.#url = '';
   }
 
@@ -48,7 +44,7 @@ class StudioClip {
     media.muted = !attach;
     const route = attach?.(media);
     this.media = media;
-    if (previous) release(previous);
+    if (previous) releaseMedia(previous);
     media.addEventListener('ended', () => {
       if (this.media === media) this.#ended();
     });

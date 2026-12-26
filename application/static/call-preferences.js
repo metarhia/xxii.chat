@@ -1,9 +1,11 @@
+import { textError } from './coded-error.js';
 import { t } from './locale.js';
 import { SETTINGS_KEY, readSettings } from './call-settings.js';
 import { writeSettings, validateSettings } from './call-settings.js';
 import { DEFAULTS, backendOf } from './call-settings.js';
 import { readDevices, writeDevices } from './media.js';
 import { DevicePreview } from './device-preview.js';
+import { canCapture } from './view.js';
 import { preferences } from './preferences.js';
 
 const setters = { mic: 'setMic', camera: 'setCamera', speaker: 'setSpeaker' };
@@ -11,9 +13,7 @@ const setters = { mic: 'setMic', camera: 'setCamera', speaker: 'setSpeaker' };
 const tone = async (speaker) => {
   const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
   if (!Context) {
-    const error = new Error(t('error.call.speakerTest'));
-    error.code = 'error.call.speakerTest';
-    throw error;
+    throw textError('error.call.speakerTest');
   }
   const context = new Context();
   let output = null;
@@ -49,9 +49,6 @@ const needsAccess = (list) => {
   const inputs = list.filter((item) => item.kind !== 'audiooutput');
   return inputs.length > 0 && inputs.every((item) => !item.label);
 };
-
-const canCapture = () =>
-  typeof globalThis.navigator?.mediaDevices?.getUserMedia === 'function';
 
 const requestAccess = async () => {
   const devices = globalThis.navigator.mediaDevices;

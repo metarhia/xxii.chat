@@ -6,6 +6,7 @@ import {
 import { transcribe, transcriptResult, transcriptFailure } from './speech.js';
 import { compareText, t } from './locale.js';
 import { button, element, optionOf } from './view.js';
+import { textError } from './coded-error.js';
 
 const COMMON_LANGUAGES = [
   'ar-SA',
@@ -106,11 +107,7 @@ const stopTranscription = (root) => {
 const transcribeMedia = async (load, language, signal, cloud) => {
   const source = await load(signal);
   signal.throwIfAborted();
-  if (!source) {
-    const error = new Error(t('error.chat.media'));
-    error.code = 'error.chat.media';
-    throw error;
-  }
+  if (!source) throw textError('error.chat.media');
   return transcribe(source, { language, signal, cloud });
 };
 

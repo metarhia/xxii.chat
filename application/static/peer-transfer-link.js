@@ -1,4 +1,5 @@
-import { sendBytes, stopStream, waitForBinary } from './binary-io.js';
+import { untilAborted } from './metautil.js';
+import { sendBytes, stopStream } from './binary-io.js';
 import { fileLease, TRANSFER_MS } from './peer-file-link.js';
 import { CONTROL, UNIT } from './peer-transfer.js';
 
@@ -30,7 +31,7 @@ const relay = async (connection, unit, args, options, forward) => {
   try {
     const input = { ...args, streamId: source.id };
     const call = connection.call(unit, 'readRanges', input, options);
-    await waitForBinary(signal, Promise.all([call, copy()]));
+    await untilAborted(Promise.all([call, copy()]), signal);
   } finally {
     await stopStream(source);
   }

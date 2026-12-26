@@ -1,9 +1,9 @@
-import { createButton, createSceneFields } from './record-panel.js';
+import { createSceneFields } from './record-panel.js';
 import { SCENE_TYPES, TRANSITIONS, CORNERS, FONTS } from './studio-layout.js';
 import { CHIP_STYLES, OVERLAYS } from './studio-layout.js';
 import { groupOf } from './studio-storage.js';
 import { t } from './locale.js';
-import { optionOf, labeled, paintRange } from './view.js';
+import { actionButton, labeled, optionOf, paintRange } from './view.js';
 
 const TYPE_LABELS = {
   live: 'studio.type.live',
@@ -68,9 +68,7 @@ const assetSelect = (name, label, group) => {
 };
 
 const action = (name, label, id = '') => {
-  const button = createButton(name, t(label));
-  delete button.dataset.action;
-  button.dataset.studioAction = name;
+  const button = actionButton(name, t(label), 'studioAction');
   if (id) button.dataset.id = id;
   return button;
 };
@@ -192,9 +190,7 @@ const createLowerThird = (person) =>
 
 const createSceneRow = (scene) => {
   const row = document.createElement('li');
-  const choose = createButton('switch-scene', scene.name);
-  delete choose.dataset.action;
-  choose.dataset.studioAction = 'switch-scene';
+  const choose = actionButton('switch-scene', scene.name, 'studioAction');
   choose.dataset.id = scene.id;
   const edit = action('edit-scene', 'studio.edit', scene.id);
   edit.setAttribute('aria-label', t('studio.editScene', { name: scene.name }));

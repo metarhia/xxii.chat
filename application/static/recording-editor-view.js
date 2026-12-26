@@ -1,5 +1,5 @@
 import { fill } from './locale-view.js';
-import { showHosted } from './view.js';
+import { emit, showHosted } from './view.js';
 
 const TAG = 'xxii-recording-editor';
 const CLOSE = 'xxii-recording-editor-close';
@@ -679,11 +679,7 @@ const editorViewType = () => {
       this.remove();
     }
 
-    #requestClose = () => {
-      this.dispatchEvent(
-        new globalThis.CustomEvent(CLOSE, { bubbles: true, composed: true }),
-      );
-    };
+    #requestClose = () => void emit(this, CLOSE);
   }
 
   registry.define(TAG, RecordingEditorView);

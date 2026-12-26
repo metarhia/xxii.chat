@@ -2,6 +2,7 @@ import './recordings-library.js';
 import { createIcon, menuButton } from './icons.js';
 import { t } from './locale.js';
 import { fill } from './locale-view.js';
+import { emit } from './view.js';
 
 const OPEN = '.app[data-view="recordings"]';
 
@@ -118,9 +119,7 @@ class RecordingsScreen extends globalThis.HTMLElement {
     let type = 'xxii-recordings-close';
     if (currentTarget === this.#capture) type = 'xxii-recordings-capture';
     if (currentTarget === this.#menu) type = 'xxii-recordings-sidebar';
-    this.dispatchEvent(
-      new globalThis.CustomEvent(type, { bubbles: true, composed: true }),
-    );
+    emit(this, type);
   };
 }
 

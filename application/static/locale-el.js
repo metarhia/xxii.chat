@@ -536,18 +536,10 @@ const texts = {
   'settings.network.credential.placeholder': 'διαπιστευτήριο',
   'settings.network.remove': 'Αφαίρεση',
   'settings.network.node.offline': '{endpoint} · Εκτός σύνδεσης',
-  'settings.network.node.paused':
-    '{endpoint} · Ο συγχρονισμός είναι σε παύση: {reason}',
   'settings.network.node.review':
     '{endpoint} · Επαληθεύστε το κλειδί αντικατάστασης του κόμβου για {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Εκτός σύνδεσης · Ο συγχρονισμός είναι σε παύση: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Εκτός σύνδεσης · Επαληθεύστε το κλειδί αντικατάστασης του κόμβου για {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Ο συγχρονισμός είναι σε παύση: {reason} · Επαληθεύστε το κλειδί αντικατάστασης του κόμβου για {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Εκτός σύνδεσης · Ο συγχρονισμός είναι σε παύση: {reason} · Επαληθεύστε το κλειδί αντικατάστασης του κόμβου για {replacement}',
   'settings.storage.counting': 'καταμέτρηση…',
   'settings.storage.unavailable':
     'Δεν ήταν δυνατή η μέτρηση των τοπικών αρχείων',

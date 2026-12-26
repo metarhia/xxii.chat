@@ -17,8 +17,9 @@ const groupOf = (holder) =>
 // A guest learns only that the node is full, busy or done with the entry
 const SHOWN = ['blob/busy', 'blob/sent', 'chats/disk', 'chats/rate'];
 
-const fail = (code) => new DomainError(code);
-const isFailure = (value) => value instanceof DomainError;
+const { fail, isFailure } = lib.shared;
+const { isIntegerInRange } = metarhia.metautil;
+
 const isGuest = (client) => Boolean(domain.auth.states.get(client)?.guest);
 const guestAnswer = (answer) => {
   const isHidden = isFailure(answer) && !SHOWN.includes(answer.code);
@@ -88,7 +89,6 @@ const codedFailure = (code, message) =>
   },
 
   used: { count: 0, bytes: 0 },
-  tails: new Map(),
   held: new Map(),
   tokens: new Set(),
   waiting: new Map(),
@@ -112,15 +112,7 @@ const codedFailure = (code, message) =>
   // Uses of one digest lie in several chats: a new ref and the removal of
   // the bytes with the last one wait for each other
   byDigest(digest, task) {
-    const { tails } = domain.blobs;
-    const previous = tails.get(digest) ?? Promise.resolve();
-    const current = previous.then(task);
-    const tail = current.catch(() => {});
-    tails.set(digest, tail);
-    tail.then(() => {
-      if (tails.get(digest) === tail) tails.delete(digest);
-    });
-    return current;
+    return domain.chats.serial(`blob:${digest}`, task);
   },
 
   async refOf(scope, userId, operation, digest) {
@@ -145,11 +137,6 @@ const codedFailure = (code, message) =>
     const header = domain.chats.readStored(chat, entry).entry?.header;
     const isFiled = header?.blobs.length > 0;
     return isFiled ? { author: header.userId, seq: entry.seq } : null;
-  },
-
-  async authorOf(scope, operation) {
-    const source = await domain.blobs.sourceOf(scope, operation);
-    return source?.author ?? null;
   },
 
   async isSent(scope, operation) {
@@ -277,8 +264,7 @@ const codedFailure = (code, message) =>
   async writing(client, lease, args) {
     const { operation, id, reference, op } = args;
     const { hash, digest, size } = reference ?? {};
-    const isSize = Number.isSafeInteger(size) && size > 0;
-    if (hash !== 'sha256' || digest !== id || !isSize) {
+    if (hash !== 'sha256' || digest !== id || !isIntegerInRange(size, 1)) {
       return fail('protected/invalid');
     }
     if (size > config.blobs.bytes) return fail('protected/size');
@@ -689,8 +675,8 @@ const codedFailure = (code, message) =>
     const record = await products.read(id, { entity: ENTITY, scope });
     const data = record?.data;
     if (!data || data.staged === 0 || data.staged >= before) return;
-    const author = await service.authorOf(scope, data.operation);
-    if (author === data.userId && data.proven === true) {
+    const source = await service.sourceOf(scope, data.operation);
+    if (source?.author === data.userId && data.proven === true) {
       await products.set(ENTITY, scope, id, { ...data, staged: 0 }, LOCAL);
       return;
     }

@@ -18,6 +18,7 @@ import { hasFileWork, withFileWork } from './files.js';
 import { isVideoFile, importVideo } from './video-library.js';
 import { timeOf, dayKey, dayOf, formatSize } from './view.js';
 import { t } from './locale.js';
+import { codedError } from './coded-error.js';
 import { readSetting, writeSetting } from './view.js';
 import { readJson, writeJson } from './view.js';
 import {
@@ -57,13 +58,13 @@ import { Draft } from './chat-draft.js';
 import { LiveCalls } from './live-calls.js';
 import { CallBook } from './call-book.js';
 import { dismissMenu } from './overlays.js';
-import { ChatGroups, isListed, isClosed, modeText } from './chat-groups.js';
-import { isRostered } from './chat-entry.js';
+import { ChatGroups, isClosed, modeText } from './chat-groups.js';
+import { isListed, isRostered } from './chat-entry.js';
 import { timelineNote, isEarly } from './chat-groups.js';
 import { ChatWindow, scopeOf as listScope } from './chat-window.js';
 import { commentsOf, placeOf, watchUrlOf, needsDelete } from './chat-window.js';
 import { deliveryOf, Transfers } from './delivery.js';
-import { generateUUID } from './metautil.js';
+import { chunksOf, generateUUID } from './metautil.js';
 import { Mesh } from './mesh.js';
 import { createPairingController } from './pairing-controller.js';
 import { createDevicesController } from './devices-controller.js';
@@ -116,7 +117,7 @@ import {
 } from './domain-logical.js';
 import { volumeBackend } from './call-volume.js';
 import { createDomainSync } from './domain-sync.js';
-import { personalScope } from './scopes.js';
+import { isDirectScope, personalScope } from './scopes.js';
 import { ChatMedia } from './chat-media.js';
 import { ChatSpeech } from './chat-speech.js';
 import { DeviceActions } from './device-actions.js';
@@ -283,16 +284,12 @@ const revealVideo = (name) =>
       resolve();
     };
     const timer = setTimeout(finish, VIDEO_REVEAL_MS);
+    const done = () => {
+      clearTimeout(timer);
+      finish();
+    };
     const arm = (video) => {
-      if (video.readyState >= 2) {
-        clearTimeout(timer);
-        finish();
-        return;
-      }
-      const done = () => {
-        clearTimeout(timer);
-        finish();
-      };
+      if (video.readyState >= 2) return void done();
       video.addEventListener('loadeddata', done, { once: true });
       video.addEventListener('error', done, { once: true });
     };
@@ -337,16 +334,6 @@ const beginVideoTask = (file) => {
   };
 };
 
-const CALL_ERRORS = {
-  'call/forbidden': 'error.call.forbidden',
-};
-
-const fail = (code, key) => {
-  const error = new Error(t(key));
-  error.code = code;
-  return error;
-};
-
 const ERROR_KEYS = {
   'chat/pins': 'error.chat.pins',
   'chat/identity': 'error.chat.identity',
@@ -358,6 +345,8 @@ const ERROR_KEYS = {
   'call/start': 'error.call.notStarted',
   'call/forbidden': 'error.call.forbidden',
 };
+
+const fail = (code) => codedError(code, t(ERROR_KEYS[code]));
 
 const shownError = (error) => {
   const key = ERROR_KEYS[error?.code];
@@ -567,6 +556,7 @@ const MINUTE_MS = 60 * 1000;
 const UNDO_MS = 5000;
 const DELETE_DELAY_MS = UNDO_MS + 2000;
 const QUEUED = ['pending', 'failed'];
+const COVERS = ['collections', 'dashboard', 'settings'];
 const FLASH_MS = 1600;
 const MENU_INDENT_PX = 48;
 const BOTTOM_PX = 40;
@@ -2077,10 +2067,10 @@ class ChatApplication extends Application {
 
   peopleOf() {
     if (this.people) return this.people;
-    const contacts = this.collectContacts();
+    const given = this.givenNames();
+    const contacts = this.collectContacts(given);
     const isReachable = ({ status }) =>
       status !== 'offline' && status !== 'unknown';
-    const given = this.givenNames();
     this.people = {
       contacts,
       reachable: contacts.filter(isReachable).length,
@@ -2153,7 +2143,7 @@ class ChatApplication extends Application {
     return this.peopleOf().nicks;
   }
 
-  collectContacts() {
+  collectContacts(given) {
     const contacts = new Map();
     const contactOf = (peer) => {
       const contact = contacts.get(peer) ?? createContact(peer);
@@ -2175,21 +2165,18 @@ class ChatApplication extends Application {
     for (const item of this.directList.values()) {
       if (!OPEN.includes(item.state) || !isStrongId(item.peer)) continue;
       const contact = contactOf(item.peer);
-      const last = timeOfItem(this.summaryOf(item.conversation)?.last);
+      const last = this.lastTime(item.conversation);
       if (last > 0) contact.time = last;
     }
     for (const link of this.mesh.links.values()) {
       const user = this.userOfDevice(link.remote);
       if (link.connected && user !== '') contactOf(user).status = 'linked';
     }
-    if (this.canUsePersonal()) {
-      for (const { key, name } of this.personal.read('contacts')) {
-        if (!isStrongId(key)) continue;
-        const isKnown = contacts.has(key);
-        const contact = contactOf(key);
-        if (name) contact.nick = name;
-        if (!isKnown) contact.imported = true;
-      }
+    for (const [userId, name] of given) {
+      const isKnown = contacts.has(userId);
+      const contact = contactOf(userId);
+      if (name) contact.nick = name;
+      if (!isKnown) contact.imported = true;
     }
     contacts.delete(this.userId);
     for (const contact of contacts.values()) {
@@ -2430,8 +2417,7 @@ class ChatApplication extends Application {
       this.commentAsks.add(scope);
       chats.push(scope);
     }
-    for (let at = 0; at < chats.length; at += SUMMARY_PAGE) {
-      const part = chats.slice(at, at + SUMMARY_PAGE);
+    for (const part of chunksOf(chats, SUMMARY_PAGE)) {
       this.api.chat
         .summary({ chats: part })
         .then(({ items }) => this.noteSummaries(items, false))
@@ -3673,9 +3659,13 @@ class ChatApplication extends Application {
     }
   }
 
+  get isCalling() {
+    return Boolean(this.callOpening || this.callSession);
+  }
+
   renderRecordingsState() {
     const isOpen = this.recordingsView.isOpen;
-    const isBusy = Boolean(this.callOpening || this.callSession);
+    const isBusy = this.isCalling;
     const isRecording = this.isRecording();
     this.recordingsView.captureBusy = isBusy;
     this.sidebar.paintRecordings(isOpen, isRecording);
@@ -3867,7 +3857,7 @@ class ChatApplication extends Application {
 
   renderCaptureButtons() {
     const supported = typeof MediaRecorder === 'function';
-    const inCall = Boolean(this.callOpening || this.callSession);
+    const inCall = this.isCalling;
     const direct = isPair(this.chat);
     const title = inCall ? t('shell.capture.busy') : '';
     const captureChat = this.capture?.context().chat;
@@ -3882,19 +3872,11 @@ class ChatApplication extends Application {
 
   openCapture(chat) {
     const canRecord = typeof MediaRecorder === 'function';
-    const isBusy = Boolean(this.callOpening || this.callSession);
+    const isBusy = this.isCalling;
     const isShared = Boolean(chat && !isPair(chat));
     if (!canRecord || isBusy || isShared) return;
-    if (this.app.viewName === 'collections') {
-      this.closeCollections();
-      return void this.afterPop(() => this.openCapture(chat));
-    }
-    if (this.app.viewName === 'dashboard') {
-      this.closeDashboard();
-      return void this.afterPop(() => this.openCapture(chat));
-    }
-    if (this.settings.isOpen) {
-      this.closeSettings();
+    if (COVERS.includes(this.app.viewName)) {
+      this.closeViews('recordings');
       return void this.afterPop(() => this.openCapture(chat));
     }
     if (this.capture?.context().chat === chat) return void this.closePanel();
@@ -4257,8 +4239,7 @@ class ChatApplication extends Application {
 
   startQuotedReply(id) {
     const text = plainOf(this.recordOf(id)?.content ?? '');
-    const line = text.replace(/\s+/g, ' ').trim();
-    const prefix = line.slice(0, QUOTE_LENGTH).trim();
+    const prefix = squash(text).slice(0, QUOTE_LENGTH).trim();
     this.startReply(id, this.menuFragment || prefix);
   }
 
@@ -4656,7 +4637,7 @@ class ChatApplication extends Application {
     const { room } = this;
     const args = { chat: scope, text, limit: SEARCH_LIMIT };
     if (cursor) args.cursor = cursor;
-    const direct = scope.startsWith('direct:');
+    const direct = isDirectScope(scope);
     const search = this.searchTimer;
     let result;
     do {
@@ -4797,7 +4778,7 @@ class ChatApplication extends Application {
       await this.personalReady;
       if (!userId || userId !== this.userId) return;
       if (!this.canUsePersonal()) {
-        throw fail('chat/pins', 'error.chat.pins');
+        throw fail('chat/pins');
       }
       await this.personal.act('sidebar-pins', { type: 'pin', key, pinned });
     } catch (error) {
@@ -5227,7 +5208,7 @@ class ChatApplication extends Application {
   async sendDraft(outgoing, media) {
     const { content, targets } = outgoing;
     const owner = this.userId;
-    if (!owner) throw fail('chat/identity', 'error.chat.identity');
+    if (!owner) throw fail('chat/identity');
     const files = [];
     const openings = [];
     const closeOpenings = () => {
@@ -5253,7 +5234,7 @@ class ChatApplication extends Application {
         }
       }
       if (owner !== this.userId) {
-        throw fail('chat/account', 'error.chat.accountChanged');
+        throw fail('chat/account');
       }
       const body = outgoing.isPost
         ? this.postBodyOf(content, files, targets)
@@ -5351,7 +5332,7 @@ class ChatApplication extends Application {
     await this.saveVideo(id, record.chat, async () => {
       const blob = await loadFile(record);
       if (!blob) {
-        throw fail('chat/video', 'error.chat.videoPending');
+        throw fail('chat/video');
       }
       return new File([blob], record.name, { type: record.mime });
     });
@@ -5393,16 +5374,13 @@ class ChatApplication extends Application {
     if (!this.hasNick()) return null;
     const destinations = this.switchEntries()
       .filter(({ hidden, peer, locked }) => !hidden && !peer && !locked)
-      .map((entry) => ({
-        id: entry.peer ? pairOf(this.userId, entry.peer) : entry.id,
-        label: entry.label,
-      }));
+      .map(({ id, label }) => ({ id, label }));
     return { destinations, current: this.chat };
   }
 
   publishFile(chat, file) {
     if (!this.scopeOf(chat) || this.contactState(chat)) {
-      throw fail('chat/files', 'error.chat.noFiles');
+      throw fail('chat/files');
     }
     this.selectChat(chat);
     this.addFiles([file], chat);
@@ -5908,7 +5886,7 @@ class ChatApplication extends Application {
       const files = attachments.get(id) ?? [];
       try {
         if (files.length && isClosed(holder.scope)) {
-          throw fail('chat/forward', 'error.chat.forwardProtected');
+          throw fail('chat/forward');
         }
         const original = { id, ...record };
         await this.forwardOne(scope, holder.scope, original, files);
@@ -5953,7 +5931,7 @@ class ChatApplication extends Application {
     const copies = [];
     for (const file of files) {
       const blob = await loadFile(file);
-      if (!blob) throw fail('chat/missing', 'error.chat.fileMissing');
+      if (!blob) throw fail('chat/missing');
       const { name, mime } = file;
       const meta = { chat: scope, name, mime };
       const held = await holdFile(this.metacom, blob, meta);
@@ -6145,8 +6123,7 @@ class ChatApplication extends Application {
     return (
       isFree &&
       !hasFileWork() &&
-      !this.callOpening &&
-      !this.callSession &&
+      !this.isCalling &&
       !this.recordingsView.isOpen &&
       !this.recordings?.importing &&
       !this.recordings?.publishing.size &&
@@ -6179,10 +6156,7 @@ class ChatApplication extends Application {
       mounted: (mode) => {
         if (mode === 'mini') return;
         this.speech.close();
-        this.closeSettings();
-        this.closeRecordings();
-        this.closeCollections();
-        this.closeDashboard();
+        this.closeViews();
       },
       nick: () => this.username,
       hasNick: () => this.username !== '',
@@ -6403,7 +6377,7 @@ class ChatApplication extends Application {
       const id = state?.call;
       const token = typeof result?.token === 'string' ? result.token : '';
       if (typeof id !== 'string' || id === '') {
-        throw fail('call/start', 'error.call.notStarted');
+        throw fail('call/start');
       }
       return { id, token, state, created: true };
     } catch (error) {
@@ -6607,7 +6581,7 @@ class ChatApplication extends Application {
   }
 
   async openPresentedCall(link) {
-    if (this.callSession || this.callOpening) return;
+    if (this.isCalling) return;
     const left = await this.leaveCapture();
     if (!left) return;
     this.attachCallEvents();
@@ -6676,9 +6650,8 @@ class ChatApplication extends Application {
   }
 
   callFailed(error) {
-    const key = CALL_ERRORS[error?.code];
-    if (key) this.showNotification(t(key), 'warning');
-    else this.report(error);
+    if (error?.code !== 'call/forbidden') return void this.report(error);
+    this.showNotification(shownError(error), 'warning');
   }
 
   async startCall(chat, options = {}) {

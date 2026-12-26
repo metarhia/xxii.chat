@@ -1,15 +1,15 @@
+import { delay } from './metautil.js';
 import { coded } from './canonical.js';
-import { checkRelay, createRelayUnit } from './relay-unit.js';
+import { callRelay, checkRelay, createRelayUnit } from './relay-unit.js';
 import {
   binaryId,
   binaryNamespace,
   leasedBinarySources,
   readBytes,
-  writeBytes,
+  sealBytes,
 } from './binary-io.js';
 import { Permissions } from './globalstorage.js';
 import { MetacomError } from './metacom.js';
-import { pause } from './query-pages.js';
 
 const TRANSIT = 'local:file-transit';
 const MISSING = new Set(['protected/missing', 'blob/missing', 'files/unknown']);
@@ -55,7 +55,7 @@ const repeat = async (attempt, signal, onWait) => {
       if (signal?.aborted) throw error;
       if (isBusy(error)) {
         onWait?.();
-        await pause(Math.min(MAX_PAUSE_MS, PAUSE_MS * 2 ** waits++), signal);
+        await delay(Math.min(MAX_PAUSE_MS, PAUSE_MS * 2 ** waits++), signal);
         continue;
       }
       const isLong = Date.now() - started >= RENEW_MS;
@@ -74,14 +74,8 @@ const createNodeBlobs = (options) => {
   const acquire = leasedBinarySources(binary, report);
 
   const call = async (task, link = connection) => {
-    const server = link();
     try {
-      checkRelay(link, server);
-      const api = await unit(server);
-      checkRelay(link, server);
-      const answer = await task(api, server);
-      checkRelay(link, server);
-      return answer;
+      return await callRelay(link, unit, task);
     } catch (error) {
       const failed = normalize(error);
       if (isAway(error)) failed.away = true;
@@ -147,23 +141,12 @@ const createNodeBlobs = (options) => {
       }
     });
 
-  const transit = async (namespace, bytes, signal) => {
-    const draft = await binary.open({ namespace, size: bytes.length, signal });
-    try {
-      await writeBytes(draft, bytes, 0, { signal });
-      return await draft.seal({ signal });
-    } finally {
-      await draft.close();
-      await binary.discard({ namespace, id: draft.id }).catch(() => {});
-    }
-  };
-
   const putBytes = (chat, operation, id, bytes, options = {}) => {
     const { signal } = options;
     const open = async () => {
       const namespace = await binaryNamespace(TRANSIT);
       const leased = await acquire(namespace, id, () =>
-        transit(namespace, bytes, signal),
+        sealBytes(binary, namespace, bytes, { signal }),
       );
       if (!leased) throw coded('protected/record');
       return leased;

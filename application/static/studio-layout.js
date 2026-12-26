@@ -2,6 +2,7 @@ import { choose, flagOf, bounded, countOf } from './layout.js';
 import { REFERENCE_HEIGHT } from './layout.js';
 import { defaultsOf, PROGRAM_FIELDS } from './record-panel.js';
 import { isHashObject } from './metautil.js';
+import { isHex64 } from './ids.js';
 import { t } from './locale.js';
 import { trimmedOf } from './view.js';
 
@@ -34,8 +35,7 @@ const DEFAULT_BRAND = {
   chipStyle: 'block',
 };
 
-const assetOf = (value) =>
-  typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : '';
+const assetOf = (value) => (isHex64(value) ? value : '');
 
 const colorOf = (value, fallback) =>
   typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value) ? value : fallback;

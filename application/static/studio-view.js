@@ -1,5 +1,5 @@
 import { userName } from './names.js';
-import { createButton, paintSceneFields } from './record-panel.js';
+import { paintSceneFields } from './record-panel.js';
 import { createSideBar, createSideBody } from './call-side.js';
 import { createDestinationControls } from './stream-panel.js';
 import { createSceneControls, createSceneEditor } from './studio-panel.js';
@@ -10,7 +10,7 @@ import { createLowerThird, paintOptions, paintList } from './studio-panel.js';
 import { OVERLAYS } from './studio-layout.js';
 import { createSwitch } from './settings-rows.js';
 import { t } from './locale.js';
-import { labeled } from './view.js';
+import { actionButton, labeled } from './view.js';
 
 const TAG = 'xxii-studio-panel';
 const STAGES = [
@@ -53,7 +53,7 @@ const createRow = (person, isAdmin) => {
   row.append(name);
   if (isAdmin) {
     const { action, label } = stageMove(person);
-    const move = createButton(action, label);
+    const move = actionButton(action, label);
     move.setAttribute(
       'aria-label',
       t('studio.moveAria', { action: label, name: name.textContent }),
@@ -121,7 +121,7 @@ const register = () => {
     connectedCallback() {
       if (this.#enabled) return;
       const enabled = createField('enabled', 'studio.enable');
-      const live = createButton('go-live', t('studio.goLive'));
+      const live = actionButton('go-live', t('studio.goLive'));
       live.classList.add('stream-live');
       this.#live = live;
       const notice = statusLine('studio-note');

@@ -1,7 +1,7 @@
 import { LABELS, labelOf } from './conflict-strategies.js';
 import { t } from './locale.js';
 import { fill } from './locale-view.js';
-import { element, emit, optionOf } from './view.js';
+import { actionButton, element, emit, optionOf } from './view.js';
 
 const markup = `
 <h3 class="settings-group" data-t="settings.conflicts.group"></h3>
@@ -28,9 +28,7 @@ const createRow = ({ entity, saved }) => {
     select.append(optionOf(saved.strategy, labelOf(saved)));
   }
   select.value = saved.strategy;
-  const forget = element('button', 'link-btn', t('settings.conflicts.forget'));
-  forget.type = 'button';
-  forget.dataset.action = 'forget';
+  const forget = actionButton('forget', t('settings.conflicts.forget'));
   field.append(select, forget);
   row.append(text, field);
   return row;

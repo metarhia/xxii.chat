@@ -11,6 +11,16 @@ const dropTile = (tile) => {
   tile.remove();
 };
 
+const retained = (tiles, endpoints) => {
+  const kept = new Map();
+  for (const tile of tiles) {
+    const endpoint = tile.endpoint;
+    if (endpoints.has(endpoint)) kept.set(endpoint, tile);
+    else dropTile(tile);
+  }
+  return kept;
+};
+
 const registerGrid = () => {
   const registry = globalThis.customElements;
   if (!registry || registry.get(TAG)) return;
@@ -36,23 +46,11 @@ const registerGrid = () => {
     }
 
     retainCameras(endpoints) {
-      const kept = new Map();
-      for (const tile of camerasOf(this)) {
-        const endpoint = tile.endpoint;
-        if (endpoints.has(endpoint)) kept.set(endpoint, tile);
-        else dropTile(tile);
-      }
-      return kept;
+      return retained(camerasOf(this), endpoints);
     }
 
     retainScreens(endpoints) {
-      const kept = new Map();
-      for (const tile of this.querySelectorAll('.screen-tile')) {
-        const endpoint = tile.endpoint;
-        if (endpoints.has(endpoint)) kept.set(endpoint, tile);
-        else dropTile(tile);
-      }
-      return kept;
+      return retained(this.querySelectorAll('.screen-tile'), endpoints);
     }
 
     tile(endpoint, slot) {

@@ -3,26 +3,14 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.33', isRefused });
+    const { ok, isCode } = kit;
     const presence = domain.presence;
     const { products } = db.globalstorage;
     const LOCAL = { sync: 'local' };
-
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code}`);
-      return value;
-    };
-    const isCode = (value, code) => {
-      node.assert.ok(isRefused(value), `${code} expected`);
-      node.assert.strictEqual(value.code, code);
-    };
 
     const GENERATION = '00000000-0000-4000-8000-00000000000a';
     const rtc = (source, target) => ({
@@ -130,7 +118,7 @@
         next = page.next;
       }
       node.assert.deepStrictEqual(seen.sort(), peersOf(all));
-      await domain.chats.drop('chat-member', scope, eve.userId);
+      await db.globalstorage.products.drop('chat-member', scope, eve.userId);
       isCode(await presence.list(e.client, { scope }), 'presence/scope');
     });
 
@@ -173,7 +161,7 @@
       node.assert.deepStrictEqual(changed(a.client, counts[0]), [own, scope]);
       node.assert.deepStrictEqual(changed(x.client, counts[1]), [scope]);
       node.assert.deepStrictEqual(changed(e.client, counts[2]), []);
-      await domain.chats.drop('chat-member', scope, bob.userId);
+      await db.globalstorage.products.drop('chat-member', scope, bob.userId);
       const later = before(x.client);
       b.client.close();
       await presence.flush();
@@ -234,7 +222,7 @@
     );
 
     await t.test('A guest knocks without joining presence', async () => {
-      const { guestPair } = open('test/fixtures/two-nodes.js');
+      const { guestPair } = open('./test/fixtures/two-nodes.js');
       const pair = await guestPair(domain, '10.0.71');
       const { client, chat: scope, deviceId, locals, peer } = pair;
       const [one, two, third] = locals;

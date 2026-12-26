@@ -510,18 +510,10 @@ const texts = {
   'settings.network.credential.placeholder': 'kimlik bilgisi',
   'settings.network.remove': 'Kaldır',
   'settings.network.node.offline': '{endpoint} · Çevrimdışı',
-  'settings.network.node.paused':
-    '{endpoint} · Eşitleme duraklatıldı: {reason}',
   'settings.network.node.review':
     '{endpoint} · {replacement} için yeni düğüm anahtarını doğrulayın',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Çevrimdışı · Eşitleme duraklatıldı: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Çevrimdışı · {replacement} için yeni düğüm anahtarını doğrulayın',
-  'settings.network.node.paused.review':
-    '{endpoint} · Eşitleme duraklatıldı: {reason} · {replacement} için yeni düğüm anahtarını doğrulayın',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Çevrimdışı · Eşitleme duraklatıldı: {reason} · {replacement} için yeni düğüm anahtarını doğrulayın',
   'settings.storage.counting': 'sayılıyor…',
   'settings.storage.unavailable': 'Yerel dosyalar ölçülemedi',
   'settings.storage.keep.note': 'Tarayıcıdan bu verileri silmemesini ister',

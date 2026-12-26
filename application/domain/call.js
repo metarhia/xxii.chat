@@ -29,10 +29,7 @@ const ADMISSION = {
   approval: { admin: 'join', token: 'lobby', other: 'lobby' },
 };
 
-const fail = (code, cause) => {
-  if (typeof cause === 'string') return new DomainError(code, { cause });
-  return new DomainError(code);
-};
+const { fail, isFailure } = lib.shared;
 
 const clip = (value, limit) => {
   if (typeof value !== 'string') return '';
@@ -42,12 +39,6 @@ const clip = (value, limit) => {
 const tokenOf = () => node.crypto.randomBytes(16).toString('base64url');
 
 const CALLED = ['direct', 'chat'];
-const NO_RIGHTS = Object.freeze({
-  read: false,
-  write: false,
-  lead: false,
-  role: '',
-});
 
 // A call belongs to a chat by its scope: a direct chat or a chat
 const isChat = (scope) =>
@@ -108,9 +99,7 @@ const clientsOf = (user) =>
 // calls, `write` starts one and speaks, `lead` runs it
 const rightsIn = async (client, scope) => {
   const principal = domain.auth.principal(client);
-  const chat = domain.chats.chatOf(scope);
-  if (principal === null || chat === null) return NO_RIGHTS;
-  return domain.chats.rights(principal, chat);
+  return domain.chats.rights(principal, domain.chats.chatOf(scope));
 };
 
 const hasConversation = async (client, chat) => {
@@ -142,15 +131,11 @@ const admissionOf = (state, access) => {
   return rule.other;
 };
 
-const takeToken = (bucket, rate, burst, now) => {
-  const elapsed = (now - bucket.time) / 1000;
-  const refilled = bucket.tokens + elapsed * rate;
-  bucket.tokens = Math.min(burst, refilled);
-  bucket.time = now;
-  if (bucket.tokens < 1) return false;
-  bucket.tokens -= 1;
-  return true;
-};
+// Time of the process: a clock set back or forward changes no limit
+const elapsed = () => node.perf_hooks.performance.now();
+
+const limitOf = (rate, capacity) =>
+  new metarhia.metautil.TokenBucket({ rate, capacity, now: elapsed() });
 
 // Those with the rights of the chat's owner: the owner of a public chat,
 // owners and admins of a group among the given accounts
@@ -233,8 +218,8 @@ const memberOf = (state, client, peer, endpoint, nick, now) => ({
   live: false,
   title: '',
   limits: {
-    signal: { tokens: SIGNAL_BURST, time: now },
-    update: { tokens: UPDATE_BURST, time: now },
+    signal: limitOf(config.call.signalRate, SIGNAL_BURST),
+    update: limitOf(config.call.updateRate, UPDATE_BURST),
   },
 });
 
@@ -409,6 +394,7 @@ const createCall = (fields) => {
     joinBackstage: false,
     spotlight: '',
     host: fields.host,
+    guest: fields.guest ?? null,
     cohosts: new Set(),
     participants: new Map(),
     lobby: new Map(),
@@ -731,10 +717,10 @@ const start = async (client, args, peer, guest = null) => {
     started: Date.now(),
     host: peer,
     policy,
+    guest: guest && { client, sessionId: guest.sessionId },
   });
-  if (guest) state.guest = { client, sessionId: guest.sessionId };
   const joined = await enter(state, client, peer, args.endpoint, nick);
-  if (joined instanceof DomainError) return joined;
+  if (isFailure(joined)) return joined;
   if (guest && (!available(state) || !state.participants.size)) {
     return unavailable();
   }
@@ -954,20 +940,11 @@ const joinedOf = (client, id, endpoint) => {
 
 const participant = (client, method, args) => {
   const guest = guestOf(client, method, args);
-  if (guest instanceof DomainError) return { error: guest };
+  if (isFailure(guest)) return { error: guest };
   const endpoint = method === 'call/signal' ? args.from : args.endpoint;
   if (!guest) return joinedOf(client, args.call, endpoint);
   const state = domain.call.calls.get(args.call);
   return { state, item: state.participants.get(endpoint), guest };
-};
-
-const arm = () => {
-  if (domain.call.timer) return;
-  const timer = setInterval(() => {
-    domain.call.sweep();
-  }, SWEEP_MS);
-  if (typeof timer.unref === 'function') timer.unref();
-  domain.call.timer = timer;
 };
 
 // A removed member leaves the call of the group at once
@@ -1043,13 +1020,17 @@ const rightful = async (client, method, args) => {
   stopping: false,
 
   async start() {
-    arm();
+    if (domain.call.timer) return true;
+    domain.call.timer = setInterval(() => {
+      domain.call.sweep();
+    }, SWEEP_MS);
+    domain.call.timer.unref();
     return true;
   },
 
   async open(client, args) {
     const guest = guestOf(client, 'call/start', args);
-    if (guest instanceof DomainError) return guest;
+    if (isFailure(guest)) return guest;
     if (guest) return start(client, args, guest.userId, guest);
     const free = await vacate(client, args.endpoint, null);
     return free ? openCall(client, args) : fail('call/forbidden');
@@ -1077,7 +1058,7 @@ const rightful = async (client, method, args) => {
 
   async join(client, args) {
     const joined = guestOf(client, 'call/join', args);
-    if (joined instanceof DomainError) return joined;
+    if (isFailure(joined)) return joined;
     if (joined) {
       const state = domain.call.calls.get(args.call);
       return again(state, joined.userId, args.endpoint, new Set());
@@ -1138,7 +1119,7 @@ const rightful = async (client, method, args) => {
 
   async leave(client, args) {
     const guest = guestOf(client, 'call/leave', args);
-    if (guest instanceof DomainError) return guest;
+    if (isFailure(guest)) return guest;
     if (guest) return finishGuest(client, args.call, '');
     if (!owns(client, args.endpoint)) return fail('call/forbidden');
     await release(client, args.endpoint);
@@ -1160,10 +1141,7 @@ const rightful = async (client, method, args) => {
     const joined = await rightful(client, 'call/update', args);
     if (joined.error) return joined.error;
     const { state, item } = joined;
-    const rate = config.call.updateRate;
-    if (!takeToken(item.limits.update, rate, UPDATE_BURST, Date.now())) {
-      return fail('call/rate');
-    }
+    if (!item.limits.update.take(1, elapsed())) return fail('call/rate');
     if (blocked(state, item, args)) return fail('call/limit');
     const speaks = SPEAKING.some((flag) => args[flag] === true);
     if (speaks && state.listeners.has(item.peer)) {
@@ -1187,11 +1165,8 @@ const rightful = async (client, method, args) => {
     }
     if (!target) return fail('call/not-joined');
     if (!envelopeOk(from, to, args.message)) return fail('call/forbidden');
-    const rate = config.call.signalRate;
-    const limit = joined.item.limits.signal;
-    if (!takeToken(limit, rate, SIGNAL_BURST, Date.now())) {
-      return fail('call/rate');
-    }
+    const { limits } = joined.item;
+    if (!limits.signal.take(1, elapsed())) return fail('call/rate');
     if (state.guest && (target === joined.item || !available(state))) {
       return joined.guest ? unavailable() : fail('call/forbidden');
     }
@@ -1275,7 +1250,7 @@ const rightful = async (client, method, args) => {
 
   async end(client, args) {
     const guest = guestOf(client, 'call/end', args);
-    if (guest instanceof DomainError) return guest;
+    if (isFailure(guest)) return guest;
     if (guest) return finishGuest(client, args.call, guest.userId);
     const access = await accessOf(client, args.call);
     if (access.error) return access.error;
@@ -1355,8 +1330,8 @@ const rightful = async (client, method, args) => {
       touched = true;
       const sessions = domain.auth.sessions.get(peer) ?? [];
       const client = clients.get(peer) ?? [...sessions][0];
-      const rights = client ? await rightsIn(client, scope) : NO_RIGHTS;
-      if (!rights.read) expel(state, peer);
+      const rights = client ? await rightsIn(client, scope) : null;
+      if (!rights?.read) expel(state, peer);
       else if (rights.write) state.listeners.delete(peer);
       else silence(state, peer);
     }

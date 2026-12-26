@@ -483,18 +483,10 @@ const texts = {
   'settings.network.credential.placeholder': 'بيانات الاعتماد',
   'settings.network.remove': 'إزالة',
   'settings.network.node.offline': '{endpoint} · غير متصل',
-  'settings.network.node.paused':
-    '{endpoint} · المزامنة متوقفة مؤقتًا: {reason}',
   'settings.network.node.review':
     '{endpoint} · تحقق من مفتاح العقدة البديل لـ {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · غير متصل · المزامنة متوقفة مؤقتًا: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · غير متصل · تحقق من مفتاح العقدة البديل لـ {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · المزامنة متوقفة مؤقتًا: {reason} · تحقق من مفتاح العقدة البديل لـ {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · غير متصل · المزامنة متوقفة مؤقتًا: {reason} · تحقق من مفتاح العقدة البديل لـ {replacement}',
   'settings.storage.counting': 'جارٍ العد…',
   'settings.storage.unavailable': 'تعذّر قياس الملفات المحلية',
   'settings.storage.keep.note': 'يطلب من المتصفح عدم مسح هذه البيانات',

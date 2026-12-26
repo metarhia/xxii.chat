@@ -1,4 +1,5 @@
 import {
+  AUDIO_WINDOW_MS,
   MAX_AUDIO_CACHE_BYTES,
   audioCacheOf,
   readAudioCache,
@@ -6,7 +7,6 @@ import {
 } from './recording-audio-cache.js';
 import { recordingFile } from './recording-client.js';
 
-const AUDIO_WINDOW_MS = 50;
 const QUIET_LEVEL = 0.0126;
 const EDGE_MS = 125;
 const MAX_DECODE_MS = 2 * 60 * 60 * 1000;
@@ -225,7 +225,6 @@ const findSilentCuts = async (
 };
 
 export {
-  AUDIO_WINDOW_MS,
   audioLevels,
   emptyLevels,
   silenceCuts,

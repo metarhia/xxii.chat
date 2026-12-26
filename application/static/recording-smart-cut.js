@@ -5,15 +5,15 @@ import {
   selectTrack,
   movieScaleOf,
 } from './recording-remux-mp4.js';
-import { head, element, uint, join, cue } from './recording-remux-webm.js';
+import { head, element, join, layoutWebm } from './recording-remux-webm.js';
 import {
   demuxFile,
   blockReaderOf,
   mp4VideoConfig,
 } from './recording-edit-demux.js';
-import { encodeSize, durationBytesOf } from './recording-webm.js';
-import { avcOf, lowerBound } from './recording-edit-logic.js';
-import { delay } from './metautil.js';
+import { encodeSize, TRACKS } from './recording-webm.js';
+import { avcOf } from './recording-edit-logic.js';
+import { delay, partitionPoint } from './metautil.js';
 
 const MAX_QUEUE = 8;
 const WAIT_MS = 5;
@@ -64,10 +64,10 @@ const planCuts = (frames, ranges, threshold) => {
   order.sort((a, b) => ptsOf(a) - ptsOf(b));
   const sliver = threshold ?? sliverOf(order, ptsOf);
   const shownAt = (t) =>
-    order[Math.max(0, lowerBound(order, (i) => ptsOf(i) > t) - 1)];
-  const keyFrom = (t) => keys[lowerBound(keys, (i) => ptsOf(i) >= t)];
-  const keyUntil = (t) => keys[lowerBound(keys, (i) => ptsOf(i) > t) - 1];
-  const gopOf = (index) => keys[lowerBound(keys, (k) => k > index) - 1];
+    order[Math.max(0, partitionPoint(order, (i) => ptsOf(i) <= t) - 1)];
+  const keyFrom = (t) => keys[partitionPoint(keys, (i) => ptsOf(i) < t)];
+  const keyUntil = (t) => keys[partitionPoint(keys, (i) => ptsOf(i) <= t) - 1];
+  const gopOf = (index) => keys[partitionPoint(keys, (k) => k <= index) - 1];
   const stopAt = (t) => keyFrom(t) ?? frames.length;
   return ranges.map(({ start, end, last }) => {
     const first = shownAt(start + sliver);
@@ -446,7 +446,7 @@ const smartWebm = (source, plans, encoded, timeline) => {
       const high = range.end * 1000;
       const shift = (range.output - range.start) * 1000;
       const list = audio.samples;
-      const from = lowerBound(list, (s) => s.time >= low);
+      const from = partitionPoint(list, (s) => s.time < low);
       for (let i = from; i < list.length && list[i].time < high; i++) {
         const { time, at, size } = list[i];
         items.push({ q: time + shift, key: true, at, size, track: audio });
@@ -461,10 +461,10 @@ const smartWebm = (source, plans, encoded, timeline) => {
     const isKey = item.track === video && item.key;
     if (
       !cluster ||
-      (isKey && cluster.blocks.length) ||
+      (isKey && cluster.parts.length) ||
       ticks - cluster.ticks > MAX_CLUSTER_TICKS
     ) {
-      cluster = { ticks, blocks: [], size: 0, key: isKey };
+      cluster = { ticks, parts: [], size: 0, key: isKey };
       clusters.push(cluster);
     }
     const relative = new Uint8Array(2);
@@ -476,47 +476,14 @@ const smartWebm = (source, plans, encoded, timeline) => {
     );
     const length = item.data ? item.data.length : item.size;
     const header = join(head(0xa3, body.length + length), body);
-    cluster.blocks.push({ header, item });
+    const { at, size } = item;
+    cluster.parts.push(header, item.data ?? { start: at, end: at + size });
     cluster.size += header.length + length;
   }
-  const info = element(
-    0x1549a966,
-    join(
-      ...webm.info,
-      element(0x4489, durationBytesOf(timeline.duration, webm.scale)),
-    ),
-  );
-  const tracks = element(0x1654ae6b, webm.tracks);
-  const body = [];
-  const cues = [];
-  let length = 0;
-  for (const { ticks, blocks, size, key } of clusters) {
-    const clock = uint(0xe7, ticks);
-    const header = head(0x1f43b675, size + clock.length);
-    if (key) cues.push({ ticks, position: length });
-    body.push(header, clock);
-    for (const block of blocks) {
-      body.push(block.header);
-      const { item } = block;
-      body.push(item.data ?? { start: item.at, end: item.at + item.size });
-    }
-    length += header.length + clock.length + size;
-  }
-  const cueSize = cue(0, video.number, 0).length * cues.length;
-  const base =
-    info.length + tracks.length + head(0x1c53bb6b, cueSize).length + cueSize;
-  const cueParts = cues.map((c) =>
-    cue(c.ticks, video.number, base + c.position),
-  );
-  return [
-    webm.ebml,
-    Uint8Array.of(0x18, 0x53, 0x80, 0x67, 0xff),
-    info,
-    tracks,
-    head(0x1c53bb6b, cueSize),
-    ...cueParts,
-    ...body,
-  ];
+  const { ebml, info, scale } = webm;
+  const tracks = element(TRACKS, webm.tracks);
+  const movie = { ebml, info, tracks, scale, video: video.number };
+  return layoutWebm(movie, timeline, clusters);
 };
 
 const smartRemux = async (

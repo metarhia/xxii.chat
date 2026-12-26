@@ -56,24 +56,13 @@ const markup = `
 </form>
 `;
 
-const nodeLabel = ({ endpoint, status, reason, review }) => {
-  const offline = status === 'offline';
-  const paused = status === 'suspended';
-  const params = { endpoint, reason, replacement: review?.endpoint };
-  if (offline && paused && review) {
-    return t('settings.network.node.offline.paused.review', params);
-  }
-  if (offline && paused) {
-    return t('settings.network.node.offline.paused', params);
-  }
-  if (offline && review) {
+const nodeLabel = ({ endpoint, status, review }) => {
+  const isOffline = status === 'offline';
+  const params = { endpoint, replacement: review?.endpoint };
+  if (isOffline && review) {
     return t('settings.network.node.offline.review', params);
   }
-  if (paused && review) {
-    return t('settings.network.node.paused.review', params);
-  }
-  if (offline) return t('settings.network.node.offline', params);
-  if (paused) return t('settings.network.node.paused', params);
+  if (isOffline) return t('settings.network.node.offline', params);
   if (review) return t('settings.network.node.review', params);
   return endpoint;
 };
@@ -165,13 +154,13 @@ class SettingsNetwork extends globalThis.HTMLElement {
     this.#connection = null;
   }
 
-  set selectedNode({ endpoint, status, reason, review, stale }) {
+  set selectedNode({ endpoint, status, review, stale }) {
     const selected = this.querySelector('#selected-node');
     const staleNode = this.querySelector('#stale-node');
     const lines = staleLines(stale);
     staleNode.hidden = lines.length === 0;
     staleNode.textContent = lines.join('. ');
-    selected.textContent = nodeLabel({ endpoint, status, reason, review });
+    selected.textContent = nodeLabel({ endpoint, status, review });
     if (review) {
       const input = this.querySelector('#node-form input');
       if (!input.value) input.value = review.endpoint;

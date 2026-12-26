@@ -30,8 +30,7 @@ const PING = `setInterval(() => {
 }, 500);
 return true;`;
 
-const waitFor = (browser, session, body, timeoutMs = 15000) =>
-  harness.waitUntil(browser, session, body, { timeoutMs });
+const waitFor = harness.waiter({ timeoutMs: 15000 });
 
 const selectorOf = (endpoint) =>
   JSON.stringify(`#call-view [data-endpoint="${endpoint}"]`);

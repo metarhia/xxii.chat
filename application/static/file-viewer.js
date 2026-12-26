@@ -1,5 +1,6 @@
 import { coded, unb64u } from './canonical.js';
-import { KEY_BYTES, TAG_BYTES, chunkLength } from './file-manifest.js';
+import { KEY_BYTES, TAG_BYTES } from './file-manifest.js';
+import { chunkIdsOf, chunkLength } from './file-manifest.js';
 import { manifestProof, openManifest } from './file-manifest.js';
 import { openChunk } from './file-chunks.js';
 import { openDetails } from './file-details.js';
@@ -63,7 +64,7 @@ const createViewer = async (options) => {
   const details = page.details
     ? await openDetails({ fileKey, text: detailsText, id: page.details })
     : null;
-  const ids = manifest.chunks.map((entry) => entry.slice(0, 64));
+  const ids = chunkIdsOf(manifest);
   const closing = new AbortController();
   let saving = false;
   let saved = new Set();

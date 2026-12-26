@@ -63,16 +63,7 @@
       return found[found.length - 1];
     };
 
-    const patch = (values) => {
-      const previous = {};
-      for (const key in values) {
-        previous[key] = config.call[key];
-        config.call[key] = values[key];
-      }
-      return () => {
-        for (const key in previous) config.call[key] = previous[key];
-      };
-    };
+    const patch = (values) => session.patch(config.call, values);
 
     // Open chats by name, founded as records; an owner is a member record
     const LOCAL = { sync: 'local' };
@@ -98,13 +89,10 @@
         data,
         LOCAL,
       );
-      return () => domain.chats.drop('chat-member', scope, owner);
+      return () => db.globalstorage.products.drop('chat-member', scope, owner);
     };
 
-    const wait = (ms) =>
-      new Promise((resolve) => {
-        setTimeout(resolve, ms);
-      });
+    const wait = metarhia.metautil.delay;
 
     const begin = (client, chat, endpoint, extra = {}) =>
       domain.call.open(client, {
@@ -521,7 +509,7 @@
 
     await t.test('Signal and update rates', async () => {
       const clients = [];
-      const restore = patch({ signalRate: 0, updateRate: 0 });
+      const restore = patch({ signalRate: 1e-6, updateRate: 1e-6 });
       try {
         const ada = person(clients, 'r-ada');
         const bob = person(clients, 'r-bob');
@@ -579,6 +567,35 @@
         );
       } finally {
         restore();
+        await done(clients);
+      }
+    });
+
+    await t.test('A clock set back refuses no signal', async () => {
+      const clients = [];
+      const { now } = Date;
+      try {
+        const ada = person(clients, 'k-ada');
+        const bob = person(clients, 'k-bob');
+        const opened = await begin(ada, 'rates', 'k-ada:1', {
+          policy: 'open',
+        });
+        const call = opened.state.call;
+        await enter(bob, call, 'k-bob:1');
+        const message = { source: 'k-ada:1', target: 'k-bob:1' };
+        const signal = { call, from: 'k-ada:1', to: 'k-bob:1', message };
+        for (const step of [30000, 60 * 60 * 1000]) {
+          let last = true;
+          for (let i = 0; i < 2000 && last === true; i++) {
+            last = await domain.call.signal(ada, signal);
+          }
+          isCode(last, 'call/rate');
+          Date.now = () => now() - step;
+          await metarhia.metautil.delay(50);
+          node.assert.strictEqual(await domain.call.signal(ada, signal), true);
+        }
+      } finally {
+        Date.now = now;
         await done(clients);
       }
     });
@@ -1793,7 +1810,11 @@
         chats.memberOf = memberOf;
         const joined = await enter(clients.left, id, at('left'));
         node.assert.strictEqual(joined.status, 'joined');
-        await chats.drop('chat-member', scope, users.left.userId);
+        await db.globalstorage.products.drop(
+          'chat-member',
+          scope,
+          users.left.userId,
+        );
         const ping = { call: id, endpoint: at('left') };
         isCode(await domain.call.ping(clients.left, ping), 'call/not-joined');
         node.assert.strictEqual(state.participants.has(at('left')), false);

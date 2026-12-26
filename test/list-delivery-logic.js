@@ -7,6 +7,7 @@ const { randomBytes } = require('node:crypto');
 
 const build = require('./fixtures/multi-device/account-build.js');
 const { createChatNode } = require('./fixtures/chat-node.js');
+const { createUntil } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const DATA_KEYS = ['xxii-protected-state', 'xxii-protected-bodies'];
@@ -17,14 +18,7 @@ const ADD_PAGE = 250;
 const KEYS_PAGE = 256;
 const LARGE_WAIT_MS = 60000;
 
-const until = async (check, what, ms = WAIT_MS) => {
-  const started = Date.now();
-  for (;;) {
-    if (await check()) return;
-    if (Date.now() - started > ms) assert.fail(`waited for ${what}`);
-    await pause(10);
-  }
-};
+const until = createUntil({ waitMs: WAIT_MS, stepMs: 10 });
 
 const sizeOf = (value) => JSON.stringify(value ?? null).length;
 

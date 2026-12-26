@@ -1,7 +1,7 @@
+import { delay } from './metautil.js';
 import { openCollection } from './collection-dialog.js';
 import { linkMessage } from './file-links.js';
 import { createIcon } from './icons.js';
-import { pause } from './query-pages.js';
 import { button, element } from './view.js';
 import { t } from './locale.js';
 
@@ -71,7 +71,7 @@ const openShareLinks = (name, links) =>
 
     const make = async () => {
       let made = null;
-      let delay = 250;
+      let wait = 250;
       let message = '';
       while (active()) {
         const link = made ? await links.show(made.hash) : await links.make();
@@ -87,8 +87,8 @@ const openShareLinks = (name, links) =>
           : t('watch.share.uploading');
         if (message !== next) status.textContent = next;
         message = next;
-        await pause(delay);
-        delay = Math.min(delay * 2, 5000);
+        await delay(wait);
+        wait = Math.min(wait * 2, 5000);
       }
     };
 

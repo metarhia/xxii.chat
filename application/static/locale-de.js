@@ -539,18 +539,10 @@ const texts = {
   'settings.network.credential.placeholder': 'Zugangsdaten',
   'settings.network.remove': 'Entfernen',
   'settings.network.node.offline': '{endpoint} · Offline',
-  'settings.network.node.paused':
-    '{endpoint} · Synchronisierung pausiert: {reason}',
   'settings.network.node.review':
     '{endpoint} · Ersatzschlüssel des Knotens für {replacement} prüfen',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Offline · Synchronisierung pausiert: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Offline · Ersatzschlüssel des Knotens für {replacement} prüfen',
-  'settings.network.node.paused.review':
-    '{endpoint} · Synchronisierung pausiert: {reason} · Ersatzschlüssel des Knotens für {replacement} prüfen',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Offline · Synchronisierung pausiert: {reason} · Ersatzschlüssel des Knotens für {replacement} prüfen',
   'settings.storage.counting': 'wird gezählt…',
   'settings.storage.unavailable':
     'Lokale Dateien konnten nicht gemessen werden',

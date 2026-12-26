@@ -1,4 +1,4 @@
-import { element, emit } from './view.js';
+import { actionButton, element, emit } from './view.js';
 import { t } from './locale.js';
 
 const TEXTS = {
@@ -12,13 +12,6 @@ const BUTTONS = {
     ['notice.recovery.later', 'later'],
   ],
   removed: [['notice.recovery.details', 'setup']],
-};
-
-const button = (key, action) => {
-  const node = element('button', 'link-btn', t(key));
-  node.type = 'button';
-  node.dataset.action = action;
-  return node;
 };
 
 class RecoveryNotice extends globalThis.HTMLElement {
@@ -43,7 +36,8 @@ class RecoveryNotice extends globalThis.HTMLElement {
     this.#state = state;
     this.replaceChildren();
     if (state === '') return;
-    const buttons = BUTTONS[state].map((args) => button(...args));
+    const create = ([key, action]) => actionButton(action, t(key));
+    const buttons = BUTTONS[state].map(create);
     this.append(element('p', '', t(TEXTS[state])), ...buttons);
   }
 }

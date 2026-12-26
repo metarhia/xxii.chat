@@ -36,4 +36,4 @@ const viewOf = async (store) => {
   };
 };
 
-export { isRegistered, viewOf };
+export { byAdded, isRegistered, viewOf };

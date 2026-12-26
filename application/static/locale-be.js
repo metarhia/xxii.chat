@@ -512,18 +512,10 @@ const texts = {
   'settings.network.credential.placeholder': 'сакрэт',
   'settings.network.remove': 'Прыбраць',
   'settings.network.node.offline': '{endpoint} · Па-за сеткай',
-  'settings.network.node.paused':
-    '{endpoint} · Сінхранізацыя прыпыненая: {reason}',
   'settings.network.node.review':
     '{endpoint} · Праверце ключ замены вузла для {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Па-за сеткай · Сінхранізацыя прыпыненая: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Па-за сеткай · Праверце ключ замены вузла для {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Сінхранізацыя прыпыненая: {reason} · Праверце ключ замены вузла для {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Па-за сеткай · Сінхранізацыя прыпыненая: {reason} · Праверце ключ замены вузла для {replacement}',
   'settings.storage.counting': 'падлік…',
   'settings.storage.unavailable': 'Не ўдалося вымераць мясцовыя файлы',
   'settings.storage.keep.note': 'Просіць браўзер не сціраць гэтыя даныя',

@@ -1,4 +1,4 @@
-import { t } from './locale.js';
+import { textError } from './coded-error.js';
 import { delay } from './metautil.js';
 
 const TONE_HZ = 440;
@@ -24,11 +24,7 @@ const shapeBeat = (gain, now, peak) => {
 
 const testRing = async (peak) => {
   const Context = audioContext();
-  if (!Context) {
-    const error = new Error(t('error.call.sound'));
-    error.code = 'error.call.sound';
-    throw error;
-  }
+  if (!Context) throw textError('error.call.sound');
   if (peak <= 0) return;
   const context = new Context();
   try {

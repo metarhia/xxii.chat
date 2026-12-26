@@ -1,10 +1,9 @@
-import { Emitter } from './metautil.js';
+import { Emitter, delay } from './metautil.js';
 import { createMeta, POSTER_MS } from './recording-files.js';
 import { recordingApi, recordingConnection } from './recording-client.js';
 import { sendBlob } from './files.js';
 import { isTransition, ownerRequest } from './storage-owner.js';
 import { durationSlotOf } from './recording-webm.js';
-import { pause } from './query-pages.js';
 import { codedError } from './coded-error.js';
 
 const TRANSFER_BYTES = 16 * 1024 * 1024;
@@ -130,12 +129,7 @@ class RecordingWriter {
   }
 
   async #place(recording, target, part, duration, report) {
-    if (this.#stopped) {
-      throw codedError(
-        'recording.error.writerStopped',
-        'The recording writer is stopped',
-      );
-    }
+    this.#checkRunning();
     const signal = report?.signal ?? null;
     signal?.throwIfAborted();
     let data = part;
@@ -156,19 +150,14 @@ class RecordingWriter {
 
   async #store(recording, offset, data, signal) {
     for (let attempt = 0; ; attempt++) {
-      if (this.#stopped) {
-        throw codedError(
-          'recording.error.writerStopped',
-          'The recording writer is stopped',
-        );
-      }
+      this.#checkRunning();
       const input = { recording, offset, data, overwrite: attempt > 0 };
       try {
         return await ownerRequest('recording/write', input, { signal });
       } catch (error) {
         if (!isTransition(error) || attempt >= WRITE_RETRIES) throw error;
         this.#replaced = true;
-        if (attempt > 0) await pause(RETRY_MS * attempt, signal);
+        if (attempt > 0) await delay(RETRY_MS * attempt, signal);
       }
     }
   }
@@ -216,6 +205,14 @@ class RecordingWriter {
     this.#stopped = true;
   }
 
+  #checkRunning() {
+    if (!this.#stopped) return;
+    throw codedError(
+      'recording.error.writerStopped',
+      'The recording writer is stopped',
+    );
+  }
+
   #forget(recording) {
     this.#drafts.delete(recording);
   }
@@ -232,22 +229,12 @@ class RecordingWriter {
   }
 
   async #request(method, args) {
-    if (this.#stopped) {
-      throw codedError(
-        'recording.error.writerStopped',
-        'The recording writer is stopped',
-      );
-    }
+    this.#checkRunning();
     return recordingApi()[method](args);
   }
 
   async #stream(method, args, blob, report = null) {
-    if (this.#stopped) {
-      throw codedError(
-        'recording.error.writerStopped',
-        'The recording writer is stopped',
-      );
-    }
+    this.#checkRunning();
     const call = recordingApi()[method];
     const options = {
       quiet: true,

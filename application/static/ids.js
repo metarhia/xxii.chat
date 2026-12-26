@@ -1,11 +1,10 @@
-import { fail, concat, hex, isB64u, b64u } from './canonical.js';
-import { ALG_ED25519, hash, hashBody, randomBytes } from './suite.js';
+import { fail, concat, hex, isB64u, b64u, unb64u } from './canonical.js';
+import { ALG_ED25519, hash, randomBytes, sha256 } from './suite.js';
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const CONVERSATION = /^[0-9a-f]{64}_[0-9a-f]{64}$/;
 const RANDOM_BYTES = 16;
-const GENESIS_MAX_BYTES = 1024;
-const EVENT_MAX_BYTES = 4096;
+const TOKEN_BYTES = 32;
 
 const isHex64 = (value) => typeof value === 'string' && HEX64.test(value);
 
@@ -51,12 +50,6 @@ const deviceIdOf = async (signPublic) => {
   return hex(await hash('device-id', material));
 };
 
-const userIdOf = async (genesisBody) =>
-  hex(await hashBody('user-id', genesisBody, GENESIS_MAX_BYTES));
-
-const eventIdOf = async (eventBody) =>
-  hex(await hashBody('event-id', eventBody, EVENT_MAX_BYTES));
-
 const conversationIdOf = (userA, userB) => {
   checkId('user', userA);
   checkId('user', userB);
@@ -70,6 +63,11 @@ const peersOf = (conversationId) => {
   checkId('conversation', conversationId);
   return { low: conversationId.slice(0, 64), high: conversationId.slice(65) };
 };
+
+const newToken = () => b64u(randomBytes(TOKEN_BYTES));
+
+const tokenHashOf = async (token) =>
+  b64u(await sha256(unb64u(token, TOKEN_BYTES)));
 
 const fingerprintRows = (id) => {
   checkId('device', id);
@@ -85,6 +83,7 @@ const fingerprintRows = (id) => {
   return rows;
 };
 
+export { TOKEN_BYTES, newToken, tokenHashOf };
 export {
   isHex64,
   isConversationId,
@@ -96,8 +95,6 @@ export {
   isEventId,
   randomId,
   deviceIdOf,
-  userIdOf,
-  eventIdOf,
   conversationIdOf,
   peersOf,
   fingerprintRows,

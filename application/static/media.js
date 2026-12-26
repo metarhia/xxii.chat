@@ -132,9 +132,8 @@ const stopStream = (stream) => {
 const capture = async (kind, constraints) => {
   const devices = globalThis.navigator?.mediaDevices;
   if (typeof devices?.getUserMedia !== 'function') {
-    const error = new Error(t('error.call.noDevices'));
+    const error = textError('error.call.noDevices');
     error.name = 'NotFoundError';
-    error.code = 'error.call.noDevices';
     throw error;
   }
   try {

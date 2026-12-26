@@ -888,7 +888,8 @@ checked at joining and at every announce, which renews the place within
 an erased entry ends the place at once with `video/peers` and no peers.
 A refused announce gives `null`.
 A peer id is a lowercase UUID. Each peer may send 120 signals per 10 s
-inside its group. A refused signal gives `false`.
+inside its group. `message` is a Metacom RTC frame within the bounds of
+`signal/send`, without `media`. A refused signal gives `false`.
 
 A room has as many groups of 12 places as its viewers need: a newcomer
 goes into the fullest group with a free place, else a new group opens, so a

@@ -34,15 +34,11 @@ const ERRORS = new Map([
   ['pairing/merge-stage', 'error.pairing.mergeStage'],
   ['pairing/merge-size', 'error.pairing.mergeSize'],
   ['pairing/merge-permission', 'error.pairing.mergePermission'],
+  ['pairing/multi-device', 'error.pairing.multiDevice'],
+  ['pairing/admin-unreachable', 'error.pairing.adminUnreachable'],
 ]);
 
 const errorText = (code) => {
-  if (code === 'pairing/multi-device') {
-    return t('error.pairing.multiDevice');
-  }
-  if (code === 'pairing/admin-unreachable') {
-    return t('error.pairing.adminUnreachable');
-  }
   const key = ERRORS.get(code);
   if (key) return t(key);
   return t('error.pairing.failed', { code });

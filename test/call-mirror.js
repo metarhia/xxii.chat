@@ -35,8 +35,7 @@ const y4mOf = () => {
   return Buffer.concat([Buffer.from(header)].concat(frames));
 };
 
-const waitFor = (browser, session, body) =>
-  harness.waitUntil(browser, session, body, { timeoutMs: 20000, front: true });
+const waitFor = harness.waiter({ timeoutMs: 20000, front: true });
 
 const SAMPLE = `window.sampleHalves = (selector) => {
   const video = document.querySelector(selector);

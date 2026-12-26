@@ -1,12 +1,10 @@
-import { b64u, fail, isB64u, unb64u } from './canonical.js';
-import { isHex64, isRandomId } from './ids.js';
+import { fail, isB64u } from './canonical.js';
+import { TOKEN_BYTES, isHex64, isRandomId } from './ids.js';
 import { isChat } from './chat-entry.js';
 import { t } from './locale.js';
 
-const TOKEN_BYTES = 32;
 const KEY_BYTES = 32;
 const WATCH = '/watch.html';
-const MAX_PAGE = 256;
 const MAX_LINKS = 512;
 
 const checkLinkHash = (hash) => {
@@ -48,16 +46,6 @@ const linkMessage = (error) => {
 const isKey = (key) => key === '' || isB64u(key, KEY_BYTES);
 
 const isDetails = (details) => details === '' || isHex64(details);
-
-const newToken = () =>
-  b64u(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES)));
-
-const tokenHashOf = async (token) => {
-  if (!isB64u(token, TOKEN_BYTES)) fail('files/invalid');
-  const bytes = unb64u(token, TOKEN_BYTES);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return b64u(new Uint8Array(digest));
-};
 
 const linkUrlOf = ({ blob, token, key, details = '' }) => {
   const isLink =
@@ -107,27 +95,6 @@ const parseChatUrl = (search) => {
   return isEntry ? { chat, operation, blob, details } : null;
 };
 
-const createLinkClient = ({ files }) => ({
-  create: async ({ blob, operation, key, details = '' }) => {
-    const token = newToken();
-    const hash = await tokenHashOf(token);
-    const url = linkUrlOf({ blob, token, key, details });
-    const made = await files.link({ digest: blob, operation, hash });
-    return { url, hash: made.hash, created: made.created };
-  },
-  list: async ({ after = '', limit = 64 } = {}) => {
-    if (after !== '') checkLinkHash(after);
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) {
-      fail('files/invalid');
-    }
-    return files.links({ after, limit });
-  },
-  withdraw: async (hash) => {
-    checkLinkHash(hash);
-    return files.unlink({ hash });
-  },
-});
-
 export { MAX_LINKS, checkLinkHash, linkMessage };
-export { TOKEN_BYTES, newToken, tokenHashOf, linkUrlOf, chatUrlOf };
-export { parseLink, parseChatUrl, createLinkClient };
+export { linkUrlOf, chatUrlOf };
+export { parseLink, parseChatUrl };

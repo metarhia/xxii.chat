@@ -68,8 +68,10 @@ const writeJson = (storage, key, value) => {
   }
 };
 
+const isRtl = (node) => node.ownerDocument.documentElement.dir === 'rtl';
+
 const placeInline = (node, start) => {
-  const rtl = node.ownerDocument.documentElement.dir === 'rtl';
+  const rtl = isRtl(node);
   node.style.left = rtl ? 'auto' : `${Math.round(start)}px`;
   node.style.right = rtl ? `${Math.round(start)}px` : 'auto';
 };
@@ -85,6 +87,13 @@ const button = (label, run) => {
   const node = element('button', 'link-btn', label);
   node.type = 'button';
   node.onclick = run;
+  return node;
+};
+
+const actionButton = (action, label, key = 'action') => {
+  const node = element('button', 'link-btn', label);
+  node.type = 'button';
+  node.dataset[key] = action;
   return node;
 };
 
@@ -182,14 +191,24 @@ const isEditable = (element) => {
 
 const isReducedMotion = () => matchMedia(REDUCED_MOTION).matches;
 
+const canCapture = () =>
+  typeof globalThis.navigator?.mediaDevices?.getUserMedia === 'function';
+
+const releaseMedia = (media) => {
+  media.pause();
+  media.removeAttribute('src');
+  media.load();
+};
+
 export { pad, timeOf, dateOf, dayKey, dayOf, dayLabel };
 export { textOf, trimmedOf, isText };
 export { formatSize, fitSize, readSetting, writeSetting };
 export { readJson, writeJson };
-export { element, button, showHosted, cloneTemplate, optionOf, labeled };
-export { placeInline };
+export { element, button, actionButton, showHosted, cloneTemplate };
+export { optionOf, labeled };
+export { placeInline, isRtl };
 export { syncChildren, setBadge, fillText, paintRange };
-export { PHONE, isEditable, isReducedMotion };
+export { PHONE, isEditable, isReducedMotion, canCapture, releaseMedia };
 
 const emit = (host, type, detail, cancelable = false) => {
   const { CustomEvent } = host.ownerDocument.defaultView;

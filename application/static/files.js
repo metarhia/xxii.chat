@@ -1,4 +1,5 @@
-import { beginActivity } from './activity.js';
+import { anySignal } from './metautil.js';
+import { beginActivity, eachPercent } from './activity.js';
 import { textError } from './coded-error.js';
 import { t } from './locale.js';
 
@@ -36,16 +37,11 @@ const apiOf = () => {
 const trackedBlob = (blob, task, signal, onBytes) => {
   const total = blob.size;
   let sent = 0;
-  let shown = -1;
   let reader = null;
+  const show = eachPercent((progress) => task.update({ progress }));
   const report = () => {
     onBytes?.(sent);
-    if (!task) return;
-    const ratio = total > 0 ? Math.min(1, sent / total) : 0;
-    const percent = Math.floor(ratio * 100);
-    if (percent === shown) return;
-    shown = percent;
-    task.update({ progress: ratio });
+    if (task) show(total > 0 ? Math.min(1, sent / total) : 0);
   };
   const stop = () => reader?.cancel();
   signal?.addEventListener('abort', stop);
@@ -101,9 +97,7 @@ const sendBlob = (client, blob, call, options = {}) =>
         })
       : task;
     const given = options.signal ?? null;
-    const signal = given
-      ? AbortSignal.any([given, control.signal])
-      : control.signal;
+    const signal = anySignal(given, control.signal);
     const tracked = activity !== null || onBytes !== null || given !== null;
     const source = tracked
       ? trackedBlob(blob, activity, signal, onBytes)

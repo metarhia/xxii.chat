@@ -3,25 +3,13 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.30', isRefused });
+    const { ok, isCode } = kit;
     const { list } = kit.lib;
     const service = domain.accounts;
-
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code} ${value?.cause}`);
-      return value;
-    };
-    const isCode = (value, code) => {
-      node.assert.ok(isRefused(value), `${code} expected`);
-      node.assert.strictEqual(value.code, code);
-    };
 
     let count = 0;
     const fresh = () => kit.user(`account-${++count}`);

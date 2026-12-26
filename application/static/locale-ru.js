@@ -517,18 +517,10 @@ const texts = {
   'settings.network.credential.placeholder': 'учётные данные',
   'settings.network.remove': 'Удалить',
   'settings.network.node.offline': '{endpoint} · Не в сети',
-  'settings.network.node.paused':
-    '{endpoint} · Синхронизация приостановлена: {reason}',
   'settings.network.node.review':
     '{endpoint} · Проверьте заменяющий ключ узла для {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Не в сети · Синхронизация приостановлена: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Не в сети · Проверьте заменяющий ключ узла для {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Синхронизация приостановлена: {reason} · Проверьте заменяющий ключ узла для {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Не в сети · Синхронизация приостановлена: {reason} · Проверьте заменяющий ключ узла для {replacement}',
   'settings.storage.counting': 'подсчёт…',
   'settings.storage.unavailable': 'Не удалось измерить локальные файлы',
   'settings.storage.keep.note': 'Просит браузер не очищать эти данные',

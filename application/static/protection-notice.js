@@ -1,4 +1,5 @@
 import { fill } from './locale-view.js';
+import { emit } from './view.js';
 
 const markup = `<p class="protection-label"></p><p
   class="protection-warning"
@@ -69,8 +70,7 @@ class ProtectionNotice extends Element {
     const { name, code } = blocking;
     if (act === 'retry') this.#board?.retry(name);
     const detail = act === 'retry' ? name : { name, code };
-    const init = { bubbles: true, composed: true, detail };
-    this.dispatchEvent(new CustomEvent(`xxii-protection-${act}`, init));
+    emit(this, `xxii-protection-${act}`, detail);
   };
 
   paint(summary) {

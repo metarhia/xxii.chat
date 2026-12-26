@@ -186,15 +186,17 @@ const aesKey = (key, usage) => {
   return subtle().importKey('raw', key, 'AES-GCM', false, [usage]);
 };
 
+const gcmParams = (iv, additionalData) => ({
+  name: 'AES-GCM',
+  iv,
+  additionalData,
+  tagLength: 128,
+});
+
 const aesSeal = async (key, nonce, plaintext, aad = new Uint8Array(0)) => {
   const encrypting = await aesKey(key, 'encrypt');
   if (nonce.length !== 12) fail('aes/nonce-length');
-  const params = {
-    name: 'AES-GCM',
-    iv: nonce,
-    additionalData: aad,
-    tagLength: 128,
-  };
+  const params = gcmParams(nonce, aad);
   return new Uint8Array(await subtle().encrypt(params, encrypting, plaintext));
 };
 
@@ -202,12 +204,7 @@ const aesOpen = async (key, nonce, ciphertext, aad = new Uint8Array(0)) => {
   const decrypting = await aesKey(key, 'decrypt');
   if (nonce.length !== 12) fail('aes/nonce-length');
   try {
-    const params = {
-      name: 'AES-GCM',
-      iv: nonce,
-      additionalData: aad,
-      tagLength: 128,
-    };
+    const params = gcmParams(nonce, aad);
     return new Uint8Array(
       await subtle().decrypt(params, decrypting, ciphertext),
     );

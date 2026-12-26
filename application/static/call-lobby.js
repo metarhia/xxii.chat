@@ -1,6 +1,6 @@
-import { createButton } from './record-panel.js';
 import { createSideBar, createSideBody } from './call-side.js';
 import { t } from './locale.js';
+import { actionButton } from './view.js';
 
 const TAG = 'xxii-call-lobby';
 
@@ -27,7 +27,7 @@ const register = () => {
       text.textContent = t('call.lobby.wait');
       const body = createSideBody(text);
       const footer = createSideBar(
-        createButton('cancel', t('call.lobby.cancel')),
+        actionButton('cancel', t('call.lobby.cancel')),
       );
       this.append(body, footer);
       this.#ready = true;

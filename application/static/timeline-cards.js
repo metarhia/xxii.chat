@@ -1,5 +1,5 @@
-import { createButton } from './record-panel.js';
 import { t } from './locale.js';
+import { actionButton } from './view.js';
 
 const CALL = 'xxii-call-card';
 const RECORDING = 'xxii-recording-card';
@@ -22,12 +22,12 @@ const register = (tag, className) => {
       for (const node of [...this.children]) {
         if (node !== this.#label) node.remove();
       }
-      if (action) this.append(createButton(action.action, action.label));
+      if (action) this.append(actionButton(action.action, action.label));
       if (action?.action === 'join-call') {
-        this.append(createButton('join-video', t('chat.card.joinVideo')));
+        this.append(actionButton('join-video', t('chat.card.joinVideo')));
       }
       if (!watch) return;
-      const link = createButton('watch-recording', watch.label);
+      const link = actionButton('watch-recording', watch.label);
       link.dataset.ids = watch.ids;
       this.append(link);
     }

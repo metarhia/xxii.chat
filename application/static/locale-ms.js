@@ -513,17 +513,10 @@ const texts = {
   'settings.network.credential.placeholder': 'kelayakan',
   'settings.network.remove': 'Buang',
   'settings.network.node.offline': '{endpoint} · Luar talian',
-  'settings.network.node.paused': '{endpoint} · Penyegerakan dijeda: {reason}',
   'settings.network.node.review':
     '{endpoint} · Sahkan kunci nod ganti untuk {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Luar talian · Penyegerakan dijeda: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Luar talian · Sahkan kunci nod ganti untuk {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Penyegerakan dijeda: {reason} · Sahkan kunci nod ganti untuk {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Luar talian · Penyegerakan dijeda: {reason} · Sahkan kunci nod ganti untuk {replacement}',
   'settings.storage.counting': 'mengira…',
   'settings.storage.unavailable': 'Tidak dapat mengukur fail tempatan',
   'settings.storage.keep.note':

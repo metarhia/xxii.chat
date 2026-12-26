@@ -170,4 +170,4 @@ const nameOf = async (key, clear) => b64u(await hmac(key, utf8(clear)));
 
 export { MAX_DEVICES, makeKey, sealSeedFor, checkKey };
 export { openKey, openRecovery, openPrior, publicOfSeed, pairOfSeed };
-export { personalKey, nameKey, nameOf };
+export { personalKey, nameKey, nameOf, isPublicText, isSeal };

@@ -3,26 +3,14 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
-    const { patch } = open('test/fixtures/multi-device/session-client.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
+    const { patch } = open('./test/fixtures/multi-device/session-client.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.32', isRefused });
+    const { ok, isCode } = kit;
     const service = domain.personal;
     const { storage } = db.globalstorage;
-
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code} ${value?.cause}`);
-      return value;
-    };
-    const isCode = (value, code) => {
-      node.assert.ok(isRefused(value), `${code} expected`);
-      node.assert.strictEqual(value.code, code);
-    };
 
     let count = 0;
     const fresh = async () => {
@@ -246,7 +234,11 @@
       const { products } = db.globalstorage;
       const local = { sync: 'local' };
       await products.set('chat-meta', scope, scope, { applied: 0 }, local);
-      await domain.chats.drop('personal-name', scope, two.header.name);
+      await db.globalstorage.products.drop(
+        'personal-name',
+        scope,
+        two.header.name,
+      );
       const name = one.header.name;
       const data = { name, seq: 1 };
       await products.set('personal-name', scope, name, data, local);

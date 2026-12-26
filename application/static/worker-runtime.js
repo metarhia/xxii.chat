@@ -50,6 +50,7 @@ import { isProtectedFileUrl, serveProtectedFile } from './file-playback.js';
 import { isWatchFileUrl, serveWatchFile } from './file-watch.js';
 import { createPending, createShares } from './file-shares.js';
 import { directScope, personalScope } from './scopes.js';
+import { isDirectScope, pairOfScope } from './scopes.js';
 import { pairFor } from './pair.js';
 import { exportAccount, recoverAccount } from './account-recovery.js';
 import { reviewBackup } from './account-recovery.js';
@@ -63,7 +64,7 @@ import { createRetentionMarker } from './storage-retention.js';
 import { watchStale } from './stale-notice.js';
 import { createConflictService } from './conflict-service.js';
 import { createWorkerSession } from './worker-session.js';
-import { LOCK_KEY, sessionError } from './session-rules.js';
+import { LOCK_KEY, lockedError } from './session-rules.js';
 import { createAccountSync } from './account-sync.js';
 import { createAccountWriter } from './account-writer.js';
 
@@ -144,8 +145,6 @@ own?.addEventListener('statechange', () => {
   if (own.state === 'redundant') lifecycle.retire().catch(report);
 });
 lifecycle.start();
-
-const lockedError = () => sessionError('ELOCKED', 'Storage is locked');
 
 const runtimeOf = (storage, files) => {
   const marker = createRetentionMarker(storage);
@@ -683,28 +682,20 @@ async function compose(owned) {
       recordOf: () => nodeHistory.newest(),
       broadcast: (name, data) => {
         proxy.broadcast(name, data);
-        const isChanged =
-          name === 'personal/changed' || name === 'personal/state';
-        if (!isChanged) return;
+        const isState = name === 'personal/state';
+        if (!isState && name !== 'personal/changed') return;
+        const isReady = isState && data?.state === 'ready';
+        const has = (entity) => data?.entities?.includes(entity) ?? false;
         resumeMerge();
-        const needsBlocks = data?.entities?.includes('blocked-contacts');
-        const isAsked = ['accepted-groups', 'contacts'].some((entity) =>
-          data?.entities?.includes(entity),
-        );
-        if (name === 'personal/state' || isAsked) {
+        if (isState || has('accepted-groups') || has('contacts')) {
           chatWiring.lists?.requestsChanged().catch(report);
         }
-        if (name === 'personal/state' || needsBlocks) {
+        if (isState || has('blocked-contacts')) {
           direct.blocksChanged().catch(report);
         }
-        const isReady = name === 'personal/state' && data?.state === 'ready';
-        if (isReady || data?.entities?.includes(PAIRS)) {
-          direct.pairsChanged().catch(report);
-        }
-        if (data?.entities?.includes(FOLLOWED)) {
-          followedNow(service, data.ids).catch(report);
-        }
-        if (name === 'personal/state' && data?.state === 'ready') {
+        if (isReady || has(PAIRS)) direct.pairsChanged().catch(report);
+        if (has(FOLLOWED)) followedNow(service, data.ids).catch(report);
+        if (isReady) {
           chatWiring.lists?.blocksChanged().catch(report);
           chatWiring.lists?.followedChanged().catch(report);
         }
@@ -937,7 +928,7 @@ async function compose(owned) {
   };
 
   const blocksOf = (direct, own) => async (chat) => {
-    if (!chat.startsWith('direct:')) return '';
+    if (!isDirectScope(chat)) return '';
     if (own.state().state !== 'ready') return 'keys/none';
     return direct.blockOfChat(chat);
   };
@@ -959,7 +950,7 @@ async function compose(owned) {
       nodes: direct.nodes,
       place: (item, guest) => {
         if (!guest) return files.place(item, nodeBlobs);
-        return direct.nodes.upload(item.chat.slice(7), (connection) => {
+        return direct.nodes.upload(pairOfScope(item.chat), (connection) => {
           const target = createNodeBlobs({ storage, connection, report });
           return files.place(item, target);
         });
@@ -1067,7 +1058,7 @@ async function compose(owned) {
 
   const page = (args, context) => {
     const chat = args?.chat;
-    if (chat?.startsWith('direct:') && !direct.has(chat)) {
+    if (isDirectScope(chat ?? '') && !direct.has(chat)) {
       throw new Error('Not a chat of this account');
     }
     nodeHistory.opened(chat);

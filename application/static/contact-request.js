@@ -1,5 +1,5 @@
 import { t } from './locale.js';
-import { emit, element } from './view.js';
+import { actionButton, emit, element } from './view.js';
 
 const STATES = {
   incoming: 'chat.request.incoming',
@@ -53,10 +53,7 @@ class ContactRequest extends globalThis.HTMLElement {
     if (state) this.append(element('p', '', t(STATES[state])));
     if (detail) this.append(element('p', 'request-detail', detail));
     for (const action of ACTIONS[state] ?? []) {
-      const button = element('button', 'link-btn', t(`chat.request.${action}`));
-      button.type = 'button';
-      button.dataset.action = action;
-      this.append(button);
+      this.append(actionButton(action, t(`chat.request.${action}`)));
     }
   }
 }

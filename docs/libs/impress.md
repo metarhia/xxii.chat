@@ -24,7 +24,8 @@ of the globals and configs: [impress.d.ts](reference/impress/impress.d.ts),
 | Live reload                               | Changed files of `application` are loaded again                                                  |
 | Test runner                               | `**/*.test.js` with `MODE=test`                                                                  |
 
-Impress loads `application/schemas` into the sandbox. GlobalStorage takes
+Impress loads `application/schemas`, which holds the name of the database
+and custom types but no entities. GlobalStorage takes
 its entity definitions from `application/static/storage-schema.js`.
 XXII.chat authenticates devices through its own `auth` unit.
 

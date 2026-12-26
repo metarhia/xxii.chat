@@ -79,6 +79,7 @@ export function sessionError(
   message: string,
   fields?: object,
 ): SessionError;
+export function lockedError(): SessionError;
 export function lockedResponse(): Response;
 
 export type {

@@ -259,15 +259,10 @@ const withEditSource = async (entry, run) => {
     throw textError('recording.error.locksUnavailable');
   }
   return withRecording(entry.id, { mode: 'shared' }, async (lock) => {
-    if (!lock) {
-      throw codedError(
-        'recording.error.stillOpen',
-        'The recording is still open.',
-      );
-    }
-    if (
-      !isFinishedRecording(await recordingApi().meta({ recording: entry.id }))
-    ) {
+    const recording = entry.id;
+    const isReady =
+      lock && isFinishedRecording(await recordingApi().meta({ recording }));
+    if (!isReady) {
       throw codedError(
         'recording.error.stillOpen',
         'The recording is still open.',
@@ -588,14 +583,18 @@ class Recordings {
     }
   }
 
-  createRemoteRow(entry) {
-    const labels = labelsOf(entry);
-    const card = { entry, labels, exports: {}, canPlay: true };
+  addCard(card) {
     const row = this.view.createItem(modelOf(card));
     card.row = row;
     card.more = row.querySelector('.recording-more');
     this.cards.set(row, card);
     return row;
+  }
+
+  createRemoteRow(entry) {
+    const labels = labelsOf(entry);
+    const card = { entry, labels, exports: {}, canPlay: true };
+    return this.addCard(card);
   }
 
   createRow(entry) {
@@ -618,11 +617,7 @@ class Recordings {
     if (card.canPlay) {
       card.exports = this.fileExports(card);
     }
-    const row = this.view.createItem(modelOf(card));
-    card.row = row;
-    card.more = row.querySelector('.recording-more');
-    this.cards.set(row, card);
-    return row;
+    return this.addCard(card);
   }
 
   playCard({ entry }) {

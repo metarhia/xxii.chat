@@ -1,6 +1,6 @@
 import { t, dateOf } from './locale.js';
 import { fill } from './locale-view.js';
-import { element as create, emit } from './view.js';
+import { actionButton, element as create, emit } from './view.js';
 import { protectionBoard } from './protection-board.js';
 import { describeRetry } from './transport-protection.js';
 import { kindLabel } from './devices-view.js';
@@ -37,9 +37,7 @@ const unavailable = {
 };
 
 const button = (label, act, extra = {}) => {
-  const node = create('button', 'link-btn', label);
-  node.type = 'button';
-  node.dataset.act = act;
+  const node = actionButton(act, label, 'act');
   Object.assign(node.dataset, extra);
   return node;
 };

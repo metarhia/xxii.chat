@@ -212,7 +212,7 @@ const viewPlaylists = (lists = [], entries = []) => {
   );
 };
 
-const listOps = (action, state, ctx) => {
+const listOps = (action, ctx) => {
   const { type, id = listIdOf(action.name ?? '') } = action;
   if (type === 'create') {
     return putOps('video-playlists', id, { name: action.name, at: ctx.now });
@@ -385,7 +385,7 @@ const planOps = (id, action, state, ctx) => {
     return pinOps(id, key, state[id], action.pinned);
   }
   if (kind === 'pins') return movePinOps(id, key, state[id], action.index);
-  if (kind === 'playlist') return listOps(action, state, ctx);
+  if (kind === 'playlist') return listOps(action, ctx);
   if (kind === 'playlist-item') return entryOps(action, state);
   if (kind === 'progress' && type === 'progress') {
     return progressOps(action.item, ctx.now);

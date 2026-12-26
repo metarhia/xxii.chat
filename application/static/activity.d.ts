@@ -25,6 +25,11 @@ declare function beginActivity(task: {
   cancel?: (() => void) | null;
 }): ActivityHandle;
 
+/** Passes a ratio on only when its whole percent changed. */
+declare function eachPercent(
+  report: (ratio: number) => void,
+): (ratio: number) => void;
+
 declare function cancelActivity(id: string): void;
 
 declare function watchActivity(
@@ -36,6 +41,7 @@ export {
   ActivityPatch,
   ActivityTask,
   beginActivity,
+  eachPercent,
   cancelActivity,
   watchActivity,
 };

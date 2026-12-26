@@ -1,4 +1,5 @@
 import { PHONE, isReducedMotion, placeInline } from './view.js';
+import { isRtl } from './view.js';
 import { createIcon } from './icons.js';
 import { bare, t } from './locale.js';
 
@@ -573,8 +574,7 @@ class Menu {
     if (height > room) element.style.maxHeight = `${Math.round(shown)}px`;
     const near = side === 'top' ? rect.top - GAP - shown : rect.bottom + GAP;
     const top = clamp(near, MARGIN, view.innerHeight - shown - MARGIN);
-    const rtl = element.ownerDocument.documentElement.dir === 'rtl';
-    const start = rtl ? view.innerWidth - rect.right : rect.left;
+    const start = isRtl(element) ? view.innerWidth - rect.right : rect.left;
     const left = clamp(start, MARGIN, view.innerWidth - width - MARGIN);
     placeInline(element, left);
     element.style.top = `${Math.round(top)}px`;
@@ -586,8 +586,7 @@ class Menu {
     element.style.removeProperty('width');
     const width = element.offsetWidth;
     const height = element.offsetHeight;
-    const rtl = element.ownerDocument.documentElement.dir === 'rtl';
-    const start = rtl ? view.innerWidth - x : x;
+    const start = isRtl(element) ? view.innerWidth - x : x;
     const left = clamp(start, MARGIN, view.innerWidth - width - MARGIN);
     const fits = y + height + MARGIN <= view.innerHeight;
     const near = fits ? y : y - height;
@@ -601,8 +600,7 @@ class Menu {
     const view = this.#win;
     const rect = item.getBoundingClientRect();
     const width = Math.min(rect.width, view.innerWidth - MARGIN * 2);
-    const rtl = element.ownerDocument.documentElement.dir === 'rtl';
-    const start = rtl ? view.innerWidth - rect.right : rect.left;
+    const start = isRtl(element) ? view.innerWidth - rect.right : rect.left;
     const left = clamp(start, MARGIN, view.innerWidth - width - MARGIN);
     element.style.width = `${Math.round(width)}px`;
     placeInline(element, left);

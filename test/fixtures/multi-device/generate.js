@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const STATIC = '../../../application/static/';
-const created = 1700000000000;
 
 const write = (name, data) => {
   const file = path.join(__dirname, name);
@@ -100,8 +99,6 @@ const main = async () => {
   const a = await keysOf('device-a');
   const b = await keysOf('device-b');
   const recovery = await keysOf('recovery');
-  const nonce = (await seedOf('genesis-nonce')).slice(0, 16);
-  const nonceB = (await seedOf('genesis-nonce-b')).slice(0, 16);
 
   const bodyA = await records.describeDevice({
     signPublic: a.signPublic,
@@ -117,26 +114,6 @@ const main = async () => {
     kind: 'mobile',
   });
   const descriptorB = await records.signDescriptor(bodyB, b.signPrivate);
-
-  const genesis = await records.createGenesis({
-    device: bodyA,
-    signPrivate: a.signPrivate,
-    recovery: { sign: recovery.signPublic, enc: recovery.encPublic },
-    created,
-    nonce,
-  });
-  const plain = await records.createGenesis({
-    device: bodyB,
-    signPrivate: b.signPrivate,
-    created,
-    nonce: nonceB,
-  });
-
-  const alternative = JSON.stringify(
-    Object.fromEntries(Object.entries(genesis.record).reverse()),
-    null,
-    2,
-  );
 
   const testKey = (keys) => ({
     testOnly: true,
@@ -163,13 +140,6 @@ const main = async () => {
       deviceId: bodyB.deviceId,
       descriptor: canonicalText(descriptorB),
     },
-    genesis: { text: genesis.text, userId: genesis.userId },
-    genesisWithoutRecovery: { text: plain.text, userId: plain.userId },
-    genesisAlternativeEncoding: {
-      text: alternative,
-      userId: genesis.userId,
-      error: 'canonical/not-canonical',
-    },
   });
 
   const wrongAlgorithm = hex(
@@ -182,23 +152,11 @@ const main = async () => {
     return { ...body, sig: b64u(signature) };
   };
 
-  const G = genesis.record;
   const D = descriptorA;
   const text = canonicalText;
   const negatives = [];
   const add = (name, kind, input, error) =>
     negatives.push({ name, kind, input, error });
-
-  const sigBytes = canonical.unb64u(G.sig, 64);
-  const order = (1n << 252n) + 27742317777372353535851937790883648493n;
-  let s = 0n;
-  for (let i = 63; i >= 32; i--) s = (s << 8n) | BigInt(sigBytes[i]);
-  const malleated = sigBytes.slice();
-  let sum = s + order;
-  for (let i = 32; i < 64; i++) {
-    malleated[i] = Number(sum & 255n);
-    sum >>= 8n;
-  }
 
   const set = (record, name, value) => ({ ...record, [name]: value });
   const without = (record, name) => {
@@ -206,100 +164,7 @@ const main = async () => {
     delete copy[name];
     return copy;
   };
-  const inDevice = (name, value) =>
-    set(G, 'device', set(G.device, name, value));
-  const inRecovery = (name, value) =>
-    set(G, 'recovery', set(G.recovery, name, value));
-  const reversed = (record) =>
-    Object.fromEntries(Object.entries(record).reverse());
   const zeros = b64u(new Uint8Array(32));
-  const created0 = `"created":${created}`;
-
-  const g = (name, input, error) => add(name, 'genesis', input, error);
-  g(
-    'tampered signature',
-    text(set(G, 'sig', flip(G.sig))),
-    'genesis/signature',
-  );
-  g('malleated S', text(set(G, 'sig', b64u(malleated))), 'genesis/signature');
-  g('padded signature', text(set(G, 'sig', `${G.sig}==`)), 'genesis/signature');
-  g(
-    'signed by another key',
-    text(await resign(G, b, 'genesis', 1024)),
-    'genesis/signature',
-  );
-  g(
-    'signed with device purpose',
-    text(await resign(G, a, 'device', 1024)),
-    'genesis/signature',
-  );
-  g('wrong suite', text(set(G, 'suite', 'xxii-md-v2')), 'genesis/suite');
-  g('wrong suite case', text(set(G, 'suite', 'XXII-MD-V1')), 'genesis/suite');
-  g('version downgrade', text(set(G, 'v', 0)), 'genesis/version');
-  g('unknown version', text(set(G, 'v', 2)), 'genesis/version');
-  g(
-    'device version downgrade',
-    text(inDevice('v', 0)),
-    'genesis/device/version',
-  );
-  g(
-    'device id with wrong algorithm byte',
-    text(inDevice('deviceId', wrongAlgorithm)),
-    'genesis/device/device-id',
-  );
-  g('unknown field', text(set(G, 'extra', 1)), 'genesis/fields');
-  g('missing nonce', text(without(G, 'nonce')), 'genesis/fields');
-  g(
-    'recovery serial one',
-    text(inRecovery('serial', 1)),
-    'genesis/recovery-serial',
-  );
-  g('recovery extra field', text(inRecovery('extra', 1)), 'genesis/recovery');
-  g(
-    'small-order device enc',
-    text(inDevice('enc', zeros)),
-    'genesis/device/enc/small-order',
-  );
-  g(
-    'bidi control in name',
-    text(inDevice('name', 'La\u202eptop')),
-    'genesis/device/name',
-  );
-  g(
-    'unknown device kind',
-    text(inDevice('kind', 'toaster')),
-    'genesis/device/kind',
-  );
-  g(
-    'negative created',
-    text(G).replace(created0, '"created":-1'),
-    'canonical/number',
-  );
-  g('whitespace', JSON.stringify(G, null, 1), 'canonical/not-canonical');
-  g('reordered keys', JSON.stringify(reversed(G)), 'canonical/not-canonical');
-  g(
-    'escaped letter',
-    text(G).replace('Laptop', 'La\\u0070top'),
-    'canonical/not-canonical',
-  );
-  g(
-    'duplicate key',
-    text(G).replace('{"created"', '{"v":1,"created"'),
-    'canonical/not-canonical',
-  );
-  g(
-    'float created',
-    text(G).replace(created0, `${created0}.0`),
-    'canonical/not-canonical',
-  );
-  g('oversize', ' '.repeat(1100) + text(G), 'canonical/oversize');
-  g(
-    'oversize name',
-    text(inDevice('name', 'x'.repeat(2000))),
-    'canonical/oversize',
-  );
-  g('byte order mark', `\ufeff${text(G)}`, 'canonical/syntax');
-  g('not an object', '[]', 'genesis/shape');
 
   const d = (name, input, error) => add(name, 'descriptor', input, error);
   d(

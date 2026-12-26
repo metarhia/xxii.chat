@@ -1,5 +1,6 @@
+import { chunksOf } from './metautil.js';
 import { fail } from './canonical.js';
-import { deviceOf } from './account-list.js';
+import { deviceOf, isPresent } from './account-list.js';
 import { isBlockedValue } from './personal-merge.js';
 
 const MAX_FIELDS = 64;
@@ -11,11 +12,6 @@ const KINDS = new Map([
 ]);
 
 const isAdmin = (state, deviceId) => state.admin === deviceId;
-
-const isPresent = (state, deviceId) => {
-  const device = deviceOf(state, deviceId);
-  return device !== null && device.removed === 0;
-};
 
 const isRemoved = (state, deviceId) => {
   const device = deviceOf(state, deviceId);
@@ -51,7 +47,7 @@ const planItem = (state, item) => {
   for (const name of Object.keys(item.value).sort()) {
     const info = fieldKind(entity, name);
     if (info === null || item.value[name] === null) continue;
-    if (isPresent(state, info.device)) continue;
+    if (isPresent(deviceOf(state, info.device))) continue;
     const reason = verdictOf(state, item, work, name, info);
     if (reason !== null) {
       kept.push({ entity, target, field: name, reason });
@@ -76,11 +72,9 @@ const planRetire = (options) => {
   for (const item of sorted) {
     const plan = planItem(state, item);
     kept.push(...plan.kept);
-    for (let i = 0; i < plan.retire.length; i += MAX_FIELDS) {
+    for (const names of chunksOf(plan.retire, MAX_FIELDS)) {
       const fields = {};
-      for (const name of plan.retire.slice(i, i + MAX_FIELDS)) {
-        fields[name] = null;
-      }
+      for (const name of names) fields[name] = null;
       ops.push({ entity: item.entity, target: item.target, fields });
     }
   }

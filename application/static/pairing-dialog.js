@@ -1,7 +1,7 @@
 import { userName } from './names.js';
-import { element, emit } from './view.js';
+import { canCapture, element, emit } from './view.js';
 import { inspectText } from './pairing-link.js';
-import { canScan, scanPhoto, startScan } from './pairing-scan.js';
+import { scanPhoto, startScan } from './pairing-scan.js';
 import { errorText, countdown } from './pairing-text.js';
 import { SAS_DIGITS, buildWait, buildReview } from './pairing-review.js';
 import { buildDone, screenOf, keyOf } from './pairing-review.js';
@@ -92,7 +92,7 @@ class PairingPanel extends Element {
     this.#data('photo').addEventListener('change', this.#photoChanged);
     this.addEventListener('keydown', this.#keydown);
     const scan = this.#part('[data-act="scan"]');
-    scan.disabled = !canScan();
+    scan.disabled = !canCapture();
   }
 
   disconnectedCallback() {

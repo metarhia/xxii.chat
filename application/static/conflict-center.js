@@ -1,7 +1,9 @@
 import { createConflictDialog } from './conflict-dialog.js';
 import { formatPreference, preferenceKey } from './conflict-strategies.js';
+import { textError } from './coded-error.js';
 import { t } from './locale.js';
 import { preferences as defaults } from './preferences.js';
+import { rerunner } from './rerunner.js';
 
 const changedNote = () => t('chat.conflict.changed');
 
@@ -11,8 +13,7 @@ const createConflictCenter = (options) => {
   const later = new Set();
   let dialog = null;
   let shown = null;
-  let checking = null;
-  let again = false;
+  const check = rerunner(() => run().catch((error) => report?.(error)));
 
   const pending = async () => {
     let cursor = null;
@@ -99,18 +100,15 @@ const createConflictCenter = (options) => {
     }
   }
 
-  const run = async () => {
-    do {
-      again = false;
-      const item = await pending();
-      if (item === null) {
-        close();
-      } else if (shown?.id !== item.id || shown.key !== item.key) {
-        close();
-        await present(item.id);
-      }
-    } while (again);
-  };
+  async function run() {
+    const item = await pending();
+    if (item === null) {
+      close();
+    } else if (shown?.id !== item.id || shown.key !== item.key) {
+      close();
+      await present(item.id);
+    }
+  }
 
   const unresolved = async () => {
     let count = 0;
@@ -129,25 +127,13 @@ const createConflictCenter = (options) => {
     return unresolved();
   };
 
-  function check() {
-    again = true;
-    checking ??= run()
-      .catch((error) => report?.(error))
-      .finally(() => {
-        checking = null;
-      });
-    return checking;
-  }
-
   return { check, close, review };
 };
 
 const bindConflicts = (metacom, options = {}) => {
   const unit = metacom.api.conflicts;
   if (!unit?.list) {
-    const error = new Error(t('error.chat.conflicts'));
-    error.code = 'error.chat.conflicts';
-    throw error;
+    throw textError('error.chat.conflicts');
   }
   const { onRecovered, ...rest } = options;
   const report = (error) => console.warn('Conflicts:', error.message);

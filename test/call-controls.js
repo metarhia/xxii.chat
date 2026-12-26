@@ -21,12 +21,7 @@ const KEYS = {
 };
 const PHONE_SIZE = { width: 390, height: 844, deviceScaleFactor: 1 };
 
-const waitFor = (browser, session, body, timeoutMs = 20000) =>
-  harness.waitUntil(browser, session, body, {
-    timeoutMs,
-    front: true,
-    render: true,
-  });
+const waitFor = harness.waiter({ timeoutMs: 20000, front: true, render: true });
 
 const click = (selector) => `const node = document.querySelector(
   ${JSON.stringify(selector)});

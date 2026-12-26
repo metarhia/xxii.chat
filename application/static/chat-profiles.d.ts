@@ -1,10 +1,11 @@
-import type { ChatChanges } from './chat-changes.js';
+import type { ChatChanges, ChatChangesOptions } from './chat-changes.js';
 import type { ChatSession } from './chat-lists.js';
 import type { AuthorPicture, OwnProfile } from './chat-lists.js';
 import type { FileService } from './file-service.js';
 
 interface ChatProfilesOptions {
   session(): ChatSession;
+  parsedOf: ChatChangesOptions['parsedOf'];
   readState: ChatChanges['readState'];
   broadcast(event: 'chat/profiles', data: unknown): void;
   isOnline(): boolean;

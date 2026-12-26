@@ -499,7 +499,8 @@ test('chats, groups and feeds are listed as people see them', async () => {
 });
 
 test('every chat says who can read it', async () => {
-  const { modeText, isClosed, isListed } = await load();
+  const { modeText, isClosed } = await load();
+  const { isListed } = await import('../application/static/chat-entry.js');
   const pair = `${'a'.repeat(64)}_${'b'.repeat(64)}`;
   assert.match(modeText(OPEN), /^Everyone can read this chat/);
   assert.match(modeText(OPEN, 'leaders'), /^Everyone can read this feed/);

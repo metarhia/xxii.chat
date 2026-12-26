@@ -508,17 +508,10 @@ const texts = {
   'settings.network.credential.placeholder': '資格情報',
   'settings.network.remove': '削除',
   'settings.network.node.offline': '{endpoint} · オフライン',
-  'settings.network.node.paused': '{endpoint} · 同期を一時停止: {reason}',
   'settings.network.node.review':
     '{endpoint} · {replacement} の置き換えノード鍵を確認',
-  'settings.network.node.offline.paused':
-    '{endpoint} · オフライン · 同期を一時停止: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · オフライン · {replacement} の置き換えノード鍵を確認',
-  'settings.network.node.paused.review':
-    '{endpoint} · 同期を一時停止: {reason} · {replacement} の置き換えノード鍵を確認',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · オフライン · 同期を一時停止: {reason} · {replacement} の置き換えノード鍵を確認',
   'settings.storage.counting': '数えています…',
   'settings.storage.unavailable': 'ローカルファイルを計測できませんでした',
   'settings.storage.keep.note': 'このデータを消さないようブラウザに求めます',

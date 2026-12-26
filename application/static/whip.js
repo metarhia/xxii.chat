@@ -1,3 +1,4 @@
+import { generateUUID, isLoopback } from './metautil.js';
 import { readJson, writeJson } from './view.js';
 import { t } from './locale.js';
 import { preferences } from './preferences.js';
@@ -23,7 +24,6 @@ const RETRY_DELAYS = [2000, 5000, 10000];
 const MAX_ATTEMPTS = 5;
 const LOSS_LIMIT = 5;
 const FPS_LIMIT = 20;
-const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 const RETRY_STATUSES = [408, 429];
 const VIDEO_ORDER = ['video/h264', 'video/vp8'];
 const AUDIO_ORDER = ['audio/opus'];
@@ -66,7 +66,7 @@ const isEndpointUrl = (text) => {
   }
   if (url.username || url.password) return false;
   if (url.protocol === 'https:') return true;
-  return url.protocol === 'http:' && LOOPBACK.includes(url.hostname);
+  return url.protocol === 'http:' && isLoopback(url.hostname);
 };
 
 const bitrateOf = (value) => {
@@ -109,6 +109,27 @@ const destinationsOf = (raw) => {
     result.push(destination);
   }
   return result;
+};
+
+const emptyDestination = () => ({
+  id: generateUUID(),
+  enabled: false,
+  name: '',
+  url: '',
+  token: '',
+  bitrate: DEFAULT_BITRATE,
+});
+
+const canEnable = (destinations, id) => {
+  const others = destinations.filter((item) => item.id !== id);
+  return others.filter((item) => item.enabled).length < MAX_ENABLED;
+};
+
+const putDestination = (destinations, destination) => {
+  const { id } = destination;
+  const isKnown = destinations.some((item) => item.id === id);
+  if (!isKnown) return destinations.concat(destination);
+  return destinations.map((item) => (item.id === id ? destination : item));
 };
 
 const readDestinations = (storage = preferences) =>
@@ -665,10 +686,11 @@ class WhipStream {
 }
 
 export { STORAGE_KEY, DESTINATIONS_EVENT, NAME_LENGTH };
-export { DEFAULT_BITRATE, MAX_ENABLED, limitText };
+export { limitText };
 export { MIN_BITRATE, MAX_BITRATE };
 export { WhipError, WhipStream };
 export { isEndpointUrl, problemOf, destinationOf, destinationsOf };
+export { emptyDestination, canEnable, putDestination };
 export { readDestinations, writeDestinations };
 export { sameDestinations, saveDestinations };
 export { orderCodecs, iceServersOf, locationOf };

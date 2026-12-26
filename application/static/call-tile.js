@@ -1,8 +1,8 @@
 import { initialsOf } from './avatar.js';
 import { videoAspect } from './layout.js';
 import { t } from './locale.js';
-import { createButton } from './record-panel.js';
 import { REACTION_SHOW_MS } from './call-hands.js';
+import { actionButton } from './view.js';
 
 const TAG = 'xxii-call-tile';
 
@@ -93,7 +93,7 @@ const createHandBadge = (isLocal) => {
     badge.className = 'call-hand-badge hidden';
     return badge;
   }
-  const badge = createButton('hand', '');
+  const badge = actionButton('hand', '');
   badge.className = 'call-hand-badge hidden';
   badge.title = t('call.tile.lowerHand');
   badge.setAttribute('aria-label', t('call.tile.lowerHand'));
@@ -149,7 +149,7 @@ const registerTile = () => {
       this.#video = createVideo(document);
       this.#name = document.createElement('span');
       this.#name.className = 'call-name';
-      const menu = createButton('tile-menu', '⋯');
+      const menu = actionButton('tile-menu', '⋯');
       menu.setAttribute('aria-label', t('call.tile.menu'));
       menu.setAttribute('aria-haspopup', 'true');
       menu.setAttribute('aria-expanded', 'false');
@@ -161,7 +161,7 @@ const registerTile = () => {
       stats.className = 'tile-stats hidden';
       this.#bars = bars;
       this.#stats = stats;
-      this.#poor = createButton('audio-only', t('call.tile.poor'));
+      this.#poor = actionButton('audio-only', t('call.tile.poor'));
       this.#poor.classList.add('call-poor', 'hidden');
       this.#hand = createHandBadge(local);
       this.append(this.#video);

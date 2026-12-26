@@ -2,11 +2,16 @@ import { fail } from './canonical.js';
 import { checkId, isConversationId, isUserId } from './ids.js';
 
 const MAX_SCOPE_LENGTH = 136;
+const DIRECT = 'direct:';
 
 const personalScope = (userId) => `personal:${checkId('user', userId)}`;
 
 const directScope = (conversation) =>
-  `direct:${checkId('conversation', conversation)}`;
+  `${DIRECT}${checkId('conversation', conversation)}`;
+
+const isDirectScope = (scope) => scope.startsWith(DIRECT);
+
+const pairOfScope = (scope) => scope.slice(DIRECT.length);
 
 const parseScope = (text) => {
   const isText = typeof text === 'string' && text.length <= MAX_SCOPE_LENGTH;
@@ -32,4 +37,5 @@ const isScope = (text) => {
   }
 };
 
-export { personalScope, directScope, parseScope, isScope };
+export { personalScope, directScope, isDirectScope, pairOfScope };
+export { parseScope, isScope };

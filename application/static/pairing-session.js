@@ -10,7 +10,7 @@ import { generateAgreement, randomBytes, sign, verify } from './suite.js';
 import { randomId, isRandomId, isEventId, fingerprintRows } from './ids.js';
 import { readDescriptor } from './identity-records.js';
 import { replay, readEvent, eventIdOf, deviceOf } from './account-list.js';
-import { signPop, verifyPop } from './account-list.js';
+import { isPresent, signPop, verifyPop } from './account-list.js';
 import {
   DEFAULT_TTL_MS,
   isSecretMethod,
@@ -484,7 +484,7 @@ const checkAdmission = async (options) => {
   if (state.userId !== user) fail('pairing/user');
   const { deviceId } = descriptor;
   const own = deviceOf(state, deviceId);
-  if (own === null || own.removed !== 0) fail('pairing/not-admitted');
+  if (!isPresent(own)) fail('pairing/not-admitted');
   const added = await ownAdd(texts, deviceId);
   const { record, eventId } = added;
   if (record.device.kind !== kind) fail('pairing/terms');

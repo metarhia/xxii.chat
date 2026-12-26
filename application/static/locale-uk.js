@@ -516,18 +516,10 @@ const texts = {
   'settings.network.credential.placeholder': 'облікові дані',
   'settings.network.remove': 'Прибрати',
   'settings.network.node.offline': '{endpoint} · Офлайн',
-  'settings.network.node.paused':
-    '{endpoint} · Синхронізацію призупинено: {reason}',
   'settings.network.node.review':
     '{endpoint} · Перевірте новий ключ вузла для {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Офлайн · Синхронізацію призупинено: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Офлайн · Перевірте новий ключ вузла для {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Синхронізацію призупинено: {reason} · Перевірте новий ключ вузла для {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Офлайн · Синхронізацію призупинено: {reason} · Перевірте новий ключ вузла для {replacement}',
   'settings.storage.counting': 'підрахунок…',
   'settings.storage.unavailable': 'Не вдалося виміряти локальні файли',
   'settings.storage.keep.note': 'Просить браузер не очищати ці дані',

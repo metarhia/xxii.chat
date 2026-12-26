@@ -8,8 +8,7 @@ const harness = require('./harness.js');
 const { launch, startCallServer, CALL_FLAGS, JOIN, JOINED, openPerson } =
   harness;
 
-const waitFor = (browser, session, body) =>
-  harness.waitUntil(browser, session, body, { timeoutMs: 20000 });
+const waitFor = harness.waiter({ timeoutMs: 20000 });
 
 const encodingCheck = (endpoint, active) => {
   const remote = JSON.stringify(endpoint);

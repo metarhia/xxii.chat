@@ -7,8 +7,6 @@ export interface QueryPageOptions {
 
 export const BUSY_RETRIES: number;
 
-export function pause(ms: number, signal?: AbortSignal): Promise<void>;
-
 export function queryPage(
   storage: Storage,
   query: Query,

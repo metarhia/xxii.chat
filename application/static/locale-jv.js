@@ -508,17 +508,10 @@ const texts = {
   'settings.network.credential.placeholder': 'kredensial',
   'settings.network.remove': 'Busak',
   'settings.network.node.offline': '{endpoint} · Ora nyambung',
-  'settings.network.node.paused': '{endpoint} · Sinkronisasi dijeda: {reason}',
   'settings.network.node.review':
     '{endpoint} · Verifikasi kunci simpul pangganti kanggo {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Ora nyambung · Sinkronisasi dijeda: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Ora nyambung · Verifikasi kunci simpul pangganti kanggo {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Sinkronisasi dijeda: {reason} · Verifikasi kunci simpul pangganti kanggo {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Ora nyambung · Sinkronisasi dijeda: {reason} · Verifikasi kunci simpul pangganti kanggo {replacement}',
   'settings.storage.counting': 'ngitung…',
   'settings.storage.unavailable': 'Berkas lokal ora bisa diukur',
   'settings.storage.keep.note': 'Njaluk browser supaya ora mbusak data iki',

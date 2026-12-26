@@ -1,12 +1,11 @@
 import { createIconButton, paintDeviceToggles } from './call-controls.js';
 import { micHint, cameraHint } from './call-controls.js';
 import { t } from './locale.js';
-import { createButton } from './record-panel.js';
 import { createSideBar } from './call-side.js';
 import { createVideo, createAvatar, paintPerson } from './call-tile.js';
 import { showTrack } from './call-tile.js';
 import { fillDevice } from './settings-call-fields.js';
-import { emit, labeled } from './view.js';
+import { actionButton, emit, labeled } from './view.js';
 
 const TAG = 'xxii-prejoin';
 
@@ -177,10 +176,10 @@ const register = () => {
       );
       speaker.classList.add('speaker-field');
       side.append(heading, note, nick, camera, mic, speaker);
-      const join = createButton('join', t('call.prejoin.join'));
+      const join = actionButton('join', t('call.prejoin.join'));
       const footer = createSideBar(
         join,
-        createButton('cancel', t('call.prejoin.cancel')),
+        actionButton('cancel', t('call.prejoin.cancel')),
       );
       this.append(preview, side, footer);
       this.#heading = heading;

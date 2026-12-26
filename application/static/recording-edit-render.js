@@ -5,6 +5,7 @@ import { editOptionsOf, outputFrameOf } from './video-edit-options.js';
 import { drawVideoFrame, encodingOf } from './video-edit-options.js';
 
 const CHUNK_MS = 1000;
+const POSTER_SIDE = 480;
 const MAX_QUEUED_BYTES = 64 * 1024 * 1024;
 const AUDIO_FORMATS = [
   { mime: 'audio/webm;codecs=opus', extension: 'webm' },
@@ -40,6 +41,16 @@ const posterOf = (canvas) =>
       0.8,
     );
   });
+
+const videoPoster = async (video, width, height) => {
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, POSTER_SIDE / Math.max(width, height));
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const context = canvas.getContext('2d');
+  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return posterOf(canvas);
+};
 
 const recordSegment = async (segment, media, onTime, signal) => {
   const { player, context, track, gain, audio, recorder, edit } = media;
@@ -211,4 +222,4 @@ const renderEdit = async (options) => {
   }
 };
 
-export { editFormatOf, renderEdit, posterOf };
+export { editFormatOf, renderEdit, posterOf, videoPoster };

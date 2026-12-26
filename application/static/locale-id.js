@@ -518,17 +518,10 @@ const texts = {
   'settings.network.credential.placeholder': 'kredensial',
   'settings.network.remove': 'Hapus',
   'settings.network.node.offline': '{endpoint} · Luring',
-  'settings.network.node.paused': '{endpoint} · Sinkronisasi dijeda: {reason}',
   'settings.network.node.review':
     '{endpoint} · Verifikasi kunci simpul pengganti untuk {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Luring · Sinkronisasi dijeda: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Luring · Verifikasi kunci simpul pengganti untuk {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Sinkronisasi dijeda: {reason} · Verifikasi kunci simpul pengganti untuk {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Luring · Sinkronisasi dijeda: {reason} · Verifikasi kunci simpul pengganti untuk {replacement}',
   'settings.storage.counting': 'menghitung…',
   'settings.storage.unavailable': 'Berkas lokal tidak dapat diukur',
   'settings.storage.keep.note':

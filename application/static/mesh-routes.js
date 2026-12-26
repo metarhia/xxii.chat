@@ -1,5 +1,6 @@
 import { createContactNodes } from './contact-nodes.js';
 import { fail } from './canonical.js';
+import { pairOfScope } from './scopes.js';
 
 const METHODS = ['join', 'signal', 'update', 'ping', 'leave', 'end'];
 const unavailable = () => fail('guest/unavailable');
@@ -52,7 +53,7 @@ const createGuestRoutes = () => {
     const remote = ({ conversation }) => !!route(conversation);
     const signal = async (args, { client }) => {
       const { scope, to, data } = args;
-      const id = scope.slice(7);
+      const id = pairOfScope(scope);
       const current = route(id);
       if (!current || current.pending || scope !== `direct:${id}`) return false;
       let entry = links.get(id);

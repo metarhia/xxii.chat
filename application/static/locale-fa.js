@@ -496,17 +496,10 @@ const texts = {
   'settings.network.credential.placeholder': 'اعتبارنامه',
   'settings.network.remove': 'حذف',
   'settings.network.node.offline': '{endpoint} · آفلاین',
-  'settings.network.node.paused': '{endpoint} · همگام‌سازی متوقف: {reason}',
   'settings.network.node.review':
     '{endpoint} · کلید جایگزین گره را برای {replacement} تأیید کنید',
-  'settings.network.node.offline.paused':
-    '{endpoint} · آفلاین · همگام‌سازی متوقف: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · آفلاین · کلید جایگزین گره را برای {replacement} تأیید کنید',
-  'settings.network.node.paused.review':
-    '{endpoint} · همگام‌سازی متوقف: {reason} · کلید جایگزین گره را برای {replacement} تأیید کنید',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · آفلاین · همگام‌سازی متوقف: {reason} · کلید جایگزین گره را برای {replacement} تأیید کنید',
   'settings.storage.counting': 'در حال شمارش…',
   'settings.storage.unavailable': 'اندازه‌گیری پرونده‌های محلی ممکن نشد',
   'settings.storage.keep.note': 'از مرورگر می‌خواهد این داده‌ها را پاک نکند',

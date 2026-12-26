@@ -534,18 +534,10 @@ const texts = {
   'settings.network.credential.placeholder': 'wachtwoord',
   'settings.network.remove': 'Verwijderen',
   'settings.network.node.offline': '{endpoint} · Offline',
-  'settings.network.node.paused':
-    '{endpoint} · Synchronisatie gepauzeerd: {reason}',
   'settings.network.node.review':
     '{endpoint} · Controleer de vervangende knooppuntsleutel voor {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Offline · Synchronisatie gepauzeerd: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Offline · Controleer de vervangende knooppuntsleutel voor {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Synchronisatie gepauzeerd: {reason} · Controleer de vervangende knooppuntsleutel voor {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Offline · Synchronisatie gepauzeerd: {reason} · Controleer de vervangende knooppuntsleutel voor {replacement}',
   'settings.storage.counting': 'tellen…',
   'settings.storage.unavailable': 'Lokale bestanden konden niet worden gemeten',
   'settings.storage.keep.note':

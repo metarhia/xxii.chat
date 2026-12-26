@@ -1,7 +1,7 @@
-const validTime = (time) => Number.isSafeInteger(time) && time >= 0;
+import { isCount } from './canonical.js';
 
 const validRange = ({ start, end }, duration) =>
-  validTime(start) && validTime(end) && start < end && end <= duration;
+  isCount(start) && isCount(end) && start < end && end <= duration;
 
 const initialEdit = (duration) => ({ start: 0, end: duration, cuts: [] });
 
@@ -165,17 +165,6 @@ class EditHistory {
   }
 }
 
-const lowerBound = (list, test) => {
-  let low = 0;
-  let high = list.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (test(list[middle])) high = middle;
-    else low = middle + 1;
-  }
-  return low;
-};
-
 export { initialEdit, timelineOf, partsOf, segmentsOf };
 const AVC_LEVELS = [
   [3600, '1f'],
@@ -190,5 +179,5 @@ const avcOf = ({ width, height }) => {
   return `avc1.6400${level}`;
 };
 
-export { remapEdit, lowerBound, avcOf };
+export { remapEdit, avcOf };
 export { timeInputOf, timeFromInput, EditHistory };

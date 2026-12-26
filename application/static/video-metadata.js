@@ -2,12 +2,13 @@ import { timeFromInput, timeInputOf } from './recording-edit-logic.js';
 import { timeText } from './recording-files.js';
 import { openCollection } from './collection-dialog.js';
 import { button, element, isText, optionOf } from './view.js';
+import { isCount } from './canonical.js';
+import { isHex64 } from './ids.js';
 import { textError, shownError } from './coded-error.js';
 import { t } from './locale.js';
 
 const MAX_DETAILS = 64 * 1024;
 const MAX_POSTER = 24 * 1024;
-const CHECKSUM = /^[0-9a-f]{64}$/;
 const MAX_CHAPTERS = 100;
 const MAX_CUES = 10000;
 const MAX_TIME = 1000 * 60 * 60 * 48;
@@ -15,8 +16,7 @@ const MAX_TITLE = 160;
 const MAX_DESCRIPTION = 2000;
 const encoder = new TextEncoder();
 
-const isTime = (time) =>
-  Number.isSafeInteger(time) && time >= 0 && time <= MAX_TIME;
+const isTime = (time) => isCount(time, MAX_TIME);
 
 const cleanTracks = ({ chapters = [], cues = [] }) => {
   if (!Array.isArray(chapters) || !Array.isArray(cues)) return null;
@@ -61,8 +61,7 @@ const posterDescriptor = (value) => {
     !Number.isSafeInteger(size) ||
     size < 3 ||
     size > MAX_POSTER ||
-    typeof checksum !== 'string' ||
-    !CHECKSUM.test(checksum)
+    !isHex64(checksum)
   ) {
     return null;
   }

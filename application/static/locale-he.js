@@ -483,17 +483,10 @@ const texts = {
   'settings.network.credential.placeholder': 'סיסמה',
   'settings.network.remove': 'הסרה',
   'settings.network.node.offline': '{endpoint} · לא מקוון',
-  'settings.network.node.paused': '{endpoint} · הסנכרון הושהה: {reason}',
   'settings.network.node.review':
     '{endpoint} · אמתו את מפתח הצומת החלופי עבור {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · לא מקוון · הסנכרון הושהה: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · לא מקוון · אמתו את מפתח הצומת החלופי עבור {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · הסנכרון הושהה: {reason} · אמתו את מפתח הצומת החלופי עבור {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · לא מקוון · הסנכרון הושהה: {reason} · אמתו את מפתח הצומת החלופי עבור {replacement}',
   'settings.storage.counting': 'סופר…',
   'settings.storage.unavailable': 'לא ניתן למדוד קבצים מקומיים',
   'settings.storage.keep.note': 'מבקש מהדפדפן לא לנקות נתונים אלה',

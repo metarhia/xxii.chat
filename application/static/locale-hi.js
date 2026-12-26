@@ -490,17 +490,10 @@ const texts = {
   'settings.network.credential.placeholder': 'क्रेडेंशियल',
   'settings.network.remove': 'हटाएँ',
   'settings.network.node.offline': '{endpoint} · ऑफ़लाइन',
-  'settings.network.node.paused': '{endpoint} · सिंक्रनाइज़ेशन रुका: {reason}',
   'settings.network.node.review':
     '{endpoint} · {replacement} के लिए प्रतिस्थापन नोड कुंजी सत्यापित करें',
-  'settings.network.node.offline.paused':
-    '{endpoint} · ऑफ़लाइन · सिंक्रनाइज़ेशन रुका: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · ऑफ़लाइन · {replacement} के लिए प्रतिस्थापन नोड कुंजी सत्यापित करें',
-  'settings.network.node.paused.review':
-    '{endpoint} · सिंक्रनाइज़ेशन रुका: {reason} · {replacement} के लिए प्रतिस्थापन नोड कुंजी सत्यापित करें',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · ऑफ़लाइन · सिंक्रनाइज़ेशन रुका: {reason} · {replacement} के लिए प्रतिस्थापन नोड कुंजी सत्यापित करें',
   'settings.storage.counting': 'गिनती हो रही है…',
   'settings.storage.unavailable': 'स्थानीय फ़ाइलें मापी नहीं जा सकीं',
   'settings.storage.keep.note': 'ब्राउज़र से कहता है कि यह डेटा न मिटाए',

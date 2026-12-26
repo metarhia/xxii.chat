@@ -1,4 +1,4 @@
-import { t } from './locale.js';
+import { textError } from './coded-error.js';
 
 const SAVED = 'saved-messages';
 const FOLLOWED = 'followed-threads';
@@ -67,9 +67,7 @@ const isBlocked = (peer) =>
 const setBlocked = (peer, blocked) => {
   const action = { type: 'block', key: peer, blocked };
   if (!isActive() || !hub.write('blocked-contacts', action)) {
-    const error = new Error(t('error.collections.blocked'));
-    error.code = 'error.collections.blocked';
-    throw error;
+    throw textError('error.collections.blocked');
   }
 };
 

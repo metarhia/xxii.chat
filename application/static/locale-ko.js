@@ -494,17 +494,10 @@ const texts = {
   'settings.network.credential.placeholder': '자격 증명',
   'settings.network.remove': '삭제',
   'settings.network.node.offline': '{endpoint} · 오프라인',
-  'settings.network.node.paused': '{endpoint} · 동기화 일시 중지: {reason}',
   'settings.network.node.review':
     '{endpoint} · {replacement}의 교체 노드 키를 확인하세요',
-  'settings.network.node.offline.paused':
-    '{endpoint} · 오프라인 · 동기화 일시 중지: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · 오프라인 · {replacement}의 교체 노드 키를 확인하세요',
-  'settings.network.node.paused.review':
-    '{endpoint} · 동기화 일시 중지: {reason} · {replacement}의 교체 노드 키를 확인하세요',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · 오프라인 · 동기화 일시 중지: {reason} · {replacement}의 교체 노드 키를 확인하세요',
   'settings.storage.counting': '세는 중…',
   'settings.storage.unavailable': '로컬 파일을 측정하지 못했습니다',
   'settings.storage.keep.note':

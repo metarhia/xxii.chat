@@ -4,7 +4,7 @@ import { RecordingSession } from './recording-session.js';
 import { CallControls } from './call-controls.js';
 import { createCallScreen } from './call-view.js';
 import { t } from './locale.js';
-import { PHONE } from './view.js';
+import { PHONE, canCapture } from './view.js';
 import './capture-panel.js';
 
 const LAYOUTS = {
@@ -163,9 +163,7 @@ class SoloCapture extends RecordingSession {
     const panel = this.#panel;
     this.#syncOptions();
     this.paintPanel(panel, true);
-    const supported =
-      typeof globalThis.navigator?.mediaDevices?.getUserMedia === 'function';
-    const unsupported = !supported ? t('recording.capture.unavailable') : '';
+    const unsupported = canCapture() ? '' : t('recording.capture.unavailable');
     const noScreen = !media.canScreen ? t('recording.capture.noScreen') : '';
     panel.note = media.note || unsupported || noScreen || this.notice;
     this.controls?.paint();

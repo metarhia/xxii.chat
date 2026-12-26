@@ -1,5 +1,6 @@
 import { Emitter, jsonParse, isHashObject } from './metautil.js';
 import { RtcConnection, emitError } from './metacom.js';
+import { codedError } from './coded-error.js';
 import { t } from './locale.js';
 import { CODECS, LinkMediaPolicy, validateHint } from './media.js';
 import { RELAY_SLOTS } from './relay-logic.js';
@@ -574,9 +575,7 @@ class CallSession extends Emitter {
     if (result?.status !== 'joined') return result;
     const shown = await this.#shown();
     if (shown) return result;
-    const error = new Error(t('error.call.notFound'));
-    error.code = 'call/not-found';
-    throw error;
+    throw codedError('call/not-found', t('error.call.notFound'));
   }
 
   async #attemptResume(input) {

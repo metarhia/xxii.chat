@@ -5,7 +5,7 @@ import { cameraPictureOf, CAMERA_SIZES, CAMERA_SHAPES } from './layout.js';
 import { VERTICAL, HORIZONTAL } from './layout.js';
 import { OPTIONS } from './call-settings.js';
 import { t } from './locale.js';
-import { optionOf, labeled, paintRange } from './view.js';
+import { actionButton, labeled, optionOf, paintRange } from './view.js';
 import { createSideBar, createSideBody } from './call-side.js';
 import { createIcon } from './icons.js';
 
@@ -195,15 +195,6 @@ const valueOf = (control) => {
   return control.value;
 };
 
-const createButton = (action, label) => {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'link-btn';
-  button.dataset.action = action;
-  button.textContent = label;
-  return button;
-};
-
 const createSelect = (field) => {
   const select = document.createElement('select');
   select.dataset.record = field.name;
@@ -246,7 +237,7 @@ const createBackground = () => {
   box.append(
     labeled(input, t('recording.panel.background')),
     labeled(file, t('recording.panel.backgroundImage')),
-    createButton('record-background', t('recording.panel.backgroundDefault')),
+    actionButton('record-background', t('recording.panel.backgroundDefault')),
   );
   return box;
 };
@@ -276,8 +267,8 @@ const createProgramControls = () => {
   const actions = document.createElement('div');
   actions.className = 'record-actions';
   actions.append(
-    createButton('record', t('recording.panel.start')),
-    createButton('record-pause', t('recording.panel.pause')),
+    actionButton('record', t('recording.panel.start')),
+    actionButton('record-pause', t('recording.panel.pause')),
   );
   const note = document.createElement('p');
   note.className = 'call-note record-note hidden';
@@ -290,7 +281,7 @@ const appendPanel = (panel) => {
   fields.append(createBackground());
   const follows = document.createElement('p');
   follows.className = 'call-note record-follows hidden';
-  const capture = createButton('capture-local', t('recording.panel.addScreen'));
+  const capture = actionButton('capture-local', t('recording.panel.addScreen'));
   const [state, preview, actions, note] = createProgramControls();
   const body = createSideBody(state, preview, note, follows, capture, fields);
   body.append(createList('pinned', t('recording.panel.pinned')));
@@ -397,14 +388,14 @@ const paintRows = (box, rows, make) => {
   box.replaceChildren(legend, ...rows.map(make));
 };
 
+const labelOfPerson = (person) =>
+  person.label || userName(person.nick) || t('recording.guest');
+
 const createPinRow = (person) => {
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.dataset.pin = person.endpoint;
-  return labeled(
-    input,
-    person.label || userName(person.nick) || t('recording.guest'),
-  );
+  return labeled(input, labelOfPerson(person));
 };
 
 const createVolumeRow = (person) => {
@@ -415,10 +406,7 @@ const createVolumeRow = (person) => {
   input.step = `${VOLUME_STEP}`;
   input.dataset.volume = person.endpoint;
   input.addEventListener('input', () => paintRange(input));
-  return labeled(
-    input,
-    person.label || userName(person.nick) || t('recording.guest'),
-  );
+  return labeled(input, labelOfPerson(person));
 };
 
 const volumeOf = (options, endpoint) => {
@@ -567,4 +555,4 @@ export { CAMERA_FIELDS, PROGRAM_FIELDS, defaultsOf, labelOf, valueOf };
 export { createSceneFields, paintSceneFields, createRecordPanel };
 export { paintRecordControl };
 
-export { createButton, paintCaptureHeader };
+export { paintCaptureHeader };

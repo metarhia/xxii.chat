@@ -1,100 +1,19 @@
 const DEVICE = /^[0-9a-f]{64}$/;
 const ACCOUNT = /^account:([0-9a-f]{64})$/;
-const GENERATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const MEDIA_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const MESH_KINDS = ['knock', 'refuse'];
 const MAX_CODE = 32;
 const RATE_WINDOW = 10_000;
 const MAX_RATE = 256;
-const MAX_SDP_BYTES = 65_536;
-const MAX_ICE_BYTES = 2_048;
 const PAGE = 256;
 const MEMBER_PAGES = 4;
 const MAX_WATCHED = 256;
 const CHANGED_MS = 1000;
 
 const { fail } = lib.shared;
+const { isIntegerInRange } = metarhia.metautil;
 
 const matches = (value, pattern) =>
   typeof value === 'string' && pattern.test(value);
-
-const bounded = (value, limit) =>
-  typeof value === 'string' &&
-  value.length <= limit &&
-  Buffer.byteLength(value, 'utf8') <= limit;
-
-const provided = (value) => value !== null && value !== undefined;
-
-// A Metacom RTC frame from `source` to `target`, as the node relays it
-const rtcFrame = (message, source, to) => {
-  const { target, generation, protocol, version } = message ?? {};
-  if (
-    protocol !== 'metacom:rtc' ||
-    version !== 1 ||
-    message.source !== source ||
-    target !== to ||
-    !matches(target, DEVICE) ||
-    target === source ||
-    !matches(generation, GENERATION)
-  ) {
-    return null;
-  }
-  const { description, candidate, media } = message;
-  const frame = { protocol, version, source, target, generation };
-  if (description !== undefined) {
-    const { type, sdp } = description ?? {};
-    if (
-      candidate !== undefined ||
-      (type !== 'offer' && type !== 'answer') ||
-      !bounded(sdp, MAX_SDP_BYTES) ||
-      sdp.length === 0
-    ) {
-      return null;
-    }
-    frame.description = { type, sdp };
-    if (media !== undefined) {
-      if (type !== 'offer' || !media || typeof media !== 'object') return null;
-      const entries = Object.entries(media);
-      if (
-        Array.isArray(media) ||
-        entries.length === 0 ||
-        entries.length > 8 ||
-        !entries.every(
-          ([mid, slot]) => matches(mid, MEDIA_ID) && matches(slot, MEDIA_ID),
-        )
-      ) {
-        return null;
-      }
-      frame.media = Object.fromEntries(entries);
-    }
-    return frame;
-  }
-  if (media !== undefined) return null;
-  const {
-    candidate: line,
-    sdpMid,
-    sdpMLineIndex,
-    usernameFragment,
-  } = candidate ?? {};
-  if (
-    !bounded(line, MAX_ICE_BYTES) ||
-    (provided(sdpMid) && !bounded(sdpMid, 64)) ||
-    (provided(sdpMLineIndex) &&
-      (!Number.isSafeInteger(sdpMLineIndex) ||
-        sdpMLineIndex < 0 ||
-        sdpMLineIndex > 65_535)) ||
-    (provided(usernameFragment) && !bounded(usernameFragment, 256))
-  ) {
-    return null;
-  }
-  frame.candidate = {
-    candidate: line,
-    sdpMid,
-    sdpMLineIndex,
-    usernameFragment,
-  };
-  return frame;
-};
 
 // A knock, or a refusal with its code
 const meshFrame = (message) => {
@@ -112,8 +31,11 @@ const publicOf = ({ peer, userId, nick, status }) => ({
   status,
 });
 
-const frameOf = (data, source, to) =>
-  data?.protocol === 'xxii:mesh' ? meshFrame(data) : rtcFrame(data, source, to);
+const frameOf = (data, source, to) => {
+  if (data?.protocol === 'xxii:mesh') return meshFrame(data);
+  return matches(to, DEVICE) ? lib.signal.frameOf(data, source, to) : null;
+};
+
 const SHARED = ['direct', 'chat'];
 
 const unavailable = () => fail('guest/unavailable');
@@ -333,21 +255,18 @@ const forward = (route, sender, from, userId, data) => {
       const { low, high } = domain.chats.library().ids.peersOf(chat.id);
       return { users: [low, high], next: null };
     }
-    const { storage, productRecord } = db.globalstorage;
-    const where = { userId: { gt: after } };
-    const query = { entity: 'chat-member', scope, where, sort: 'userId' };
-    const { items } = await storage.query({ ...query, limit: PAGE });
-    const users = items.map((item) => productRecord(item).data.userId);
-    return { users, next: items.length < PAGE ? null : users.at(-1) };
+    const page = await domain.chats.membersPage(scope, after, PAGE);
+    const users = page.map(({ userId }) => userId);
+    return { users, next: users.length < PAGE ? null : users.at(-1) };
   },
 
   async list(client, args) {
     const presence = domain.presence;
     try {
       const { scope, after = '', limit = PAGE } = args ?? {};
-      const isLimit = Number.isSafeInteger(limit) && limit > 0;
+      const isLimit = isIntegerInRange(limit, 1, PAGE);
       const isAfter = after === '' || matches(after, DEVICE);
-      if (!isLimit || limit > PAGE || !isAfter || typeof scope !== 'string') {
+      if (!isLimit || !isAfter || typeof scope !== 'string') {
         return fail('presence/invalid');
       }
       const principal = domain.auth.principal(client);
@@ -444,36 +363,19 @@ const forward = (route, sender, from, userId, data) => {
     const found = [];
     const own = `account:${userId}`;
     if (watchers.has(own)) found.push(own);
-    const { storage, productRecord } = db.globalstorage;
-    const prefix = `${userId} `;
-    let after = prefix;
+    const start = userId.length + 1;
+    let after = '';
     for (;;) {
-      const where = { account: { gt: after, lt: `${userId}!` } };
-      const query = { entity: 'chat-member', where, sort: 'account' };
-      const { items } = await storage.query({ ...query, limit: PAGE });
-      for (const item of items) {
-        const { account } = productRecord(item).data;
-        const scope = account.slice(prefix.length);
-        if (watchers.has(scope)) found.push(scope);
-        after = account;
+      const places = await domain.chats.placesPage(userId, after, PAGE);
+      for (const { data } of places) {
+        after = data.account.slice(start);
+        if (watchers.has(after)) found.push(after);
       }
-      if (items.length < PAGE) return found;
+      if (places.length < PAGE) return found;
     }
   },
 
   // Signals
-
-  rate(client, now) {
-    const { rates } = domain.presence;
-    const current = rates.get(client);
-    if (!current || now - current.start >= RATE_WINDOW) {
-      rates.set(client, { start: now, used: 1 });
-      return true;
-    }
-    if (current.used >= MAX_RATE) return false;
-    current.used++;
-    return true;
-  },
 
   async signal(sender, args) {
     const presence = domain.presence;
@@ -503,7 +405,12 @@ const forward = (route, sender, from, userId, data) => {
       if (!isScope || !matches(to, DEVICE) || frame === null) {
         return fail('signal/invalid');
       }
-      if (!presence.rate(sender, Date.now())) return fail('signal/rate');
+      lib.limiter.touch(presence.rates, sender, {
+        now: Date.now(),
+        window: RATE_WINDOW,
+        rate: MAX_RATE,
+        code: 'signal/rate',
+      });
       const route = routes.get(sender)?.get(scope + to);
       if (route) return forward(route, sender, source, principal.userId, frame);
       // The sender's scope first; a target outside it reads as offline

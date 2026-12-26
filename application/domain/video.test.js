@@ -3,23 +3,17 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
-    const { patch } = open('test/fixtures/multi-device/session-client.js');
-    const { connectGuest } = open('test/fixtures/multi-device/node-client.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
+    const { patch } = open('./test/fixtures/multi-device/session-client.js');
+    const { connectGuest } = open(
+      './test/fixtures/multi-device/node-client.js',
+    );
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.34', isRefused });
+    const { ok } = kit;
     const service = domain.video;
     const { storage } = db.globalstorage;
-
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code} ${value?.cause}`);
-      return value;
-    };
 
     let sources = 0;
     const createClient = (source = `10.0.35.${++sources}`) => {
@@ -50,14 +44,7 @@
           data.peers.length === 0,
       );
 
-    const store = async (bytes) => {
-      const size = bytes.length;
-      const draft = await storage.binary.open({ namespace: 'files', size });
-      await draft.write(bytes, 0);
-      const binary = await draft.seal();
-      await draft.close();
-      return binary;
-    };
+    const store = (bytes) => kit.store(storage, bytes);
     const fileOf = async () => {
       const bytes = node.crypto.randomBytes(64);
       const digest = node.crypto.hash('sha256', bytes);
@@ -114,6 +101,21 @@
       node.assert.strictEqual(service.signal(ada, hijack), true);
       const relayed = bob.events.filter((e) => e.name === 'video/signal');
       node.assert.strictEqual(relayed.length, 1);
+      const { description, ...envelope } = offer(ADA, BOB);
+      const passes = (fields) => {
+        const message = { ...envelope, ...fields };
+        return service.signal(ada, { ...hijack, message });
+      };
+      const line = { candidate: 'candidate:1' };
+      node.assert.strictEqual(passes({ candidate: line }), true);
+      const { message } = bob.events.at(-1).data;
+      node.assert.strictEqual(message.candidate.candidate, line.candidate);
+      const wide = { ...description, sdp: '\u0439'.repeat(32_769) };
+      const far = { ...line, sdpMid: '0', sdpMLineIndex: 65_536 };
+      const media = { 0: 'camera' };
+      node.assert.strictEqual(passes({ description: wide }), false);
+      node.assert.strictEqual(passes({ candidate: far }), false);
+      node.assert.strictEqual(passes({ description, media }), false);
       const forged = { ...hijack, message: offer(BOB, ADA) };
       node.assert.strictEqual(service.signal(ada, forged), false);
       const text = JSON.stringify([...ada.events, ...bob.events]);

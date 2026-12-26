@@ -1,8 +1,11 @@
-import { coded, hex, isCount, isPlainObject, utf8 } from './canonical.js';
+import { remember } from './metautil.js';
+import { coded, codeOf, hex, isCount } from './canonical.js';
+import { isPlainObject, utf8 } from './canonical.js';
 import { isChat, readEntry } from './chat-entry.js';
+import { queueLock } from './queue-lock.js';
+import { rerunner } from './rerunner.js';
 import { createRelayUnit } from './relay-unit.js';
 import { storageProducts } from './storage-products.js';
-import { productId } from './storage-schema.js';
 
 const UNIT = 'periods';
 const NODE = 'period-node';
@@ -59,8 +62,6 @@ const TIMERS = {
   set: (task, delay) => setTimeout(task, delay),
   clear: (id) => clearTimeout(id),
 };
-
-const codeOf = (error) => (typeof error?.code === 'string' ? error.code : '');
 
 const isSeq = (value) => isCount(value) && value > 0;
 
@@ -148,63 +149,21 @@ const findingView = (data) => ({
 
 const newestFirst = (a, b) => b.at - a.at;
 
-const serial = () => {
-  let tail = Promise.resolve();
-  return (task) => {
-    const result = tail.then(task);
-    tail = result.catch(() => {});
-    return result;
-  };
-};
-
-const createRunner = (report) => {
-  const runner = {
-    task: async () => {},
-    running: null,
-    again: false,
-    closed: false,
-    run: null,
-    soon: null,
-  };
-  const loop = async () => {
-    do {
-      runner.again = false;
-      await runner.task().catch((error) => {
-        if (codeOf(error) === '') report(error);
-      });
-    } while (runner.again && !runner.closed);
-  };
-  runner.run = () => {
-    if (runner.running === null) {
-      runner.running = loop().finally(() => {
-        runner.running = null;
-      });
-    } else {
-      runner.again = true;
-    }
-    return runner.running;
-  };
-  runner.soon = () => {
-    if (!runner.closed) runner.run().catch(report);
-  };
-  return runner;
-};
-
 const createNodeHistory = (options) => {
   const { storage, connection, library, broadcast, recover } = options;
   const { localAuthor = () => true } = options;
   const { report = () => {}, now = Date.now, timers = TIMERS } = options;
   const { finding = () => {}, signKey = async () => null } = options;
   const products = storageProducts(storage);
-  const lock = serial();
+  const lock = queueLock();
   const configured = new WeakSet();
   const failures = new Map();
   const checking = new Set();
   const recent = new Map();
   const told = new Set();
-  const runner = createRunner(report);
   let retry = null;
   let isClosed = false;
+  const refresh = rerunner(attempt, () => !isClosed);
 
   const isReady = () =>
     !isClosed && LIBRARY.every((name) => typeof library?.[name] === 'function');
@@ -220,7 +179,7 @@ const createNodeHistory = (options) => {
   const configure = (api) => {
     if (!configured.has(api)) {
       configured.add(api);
-      api.on('closed', runner.soon);
+      api.on('closed', refresh);
       api.on('clock', (clock) => broadcast('nodehistory/clock', clock));
     }
     return api;
@@ -264,8 +223,7 @@ const createNodeHistory = (options) => {
   const prune = async (address) => {
     const own = (await findingsOf()).filter((item) => item.node === address);
     for (const item of own.slice(MAX_FINDINGS)) {
-      const id = productId(FINDING, SCOPE, item.id);
-      await storage.delete(id, { entity: FINDING, scope: SCOPE });
+      await products.delete(FINDING, SCOPE, item.id);
     }
   };
 
@@ -389,7 +347,7 @@ const createNodeHistory = (options) => {
     if (retry !== null || isClosed) return;
     retry = timers.set(() => {
       retry = null;
-      runner.soon();
+      refresh();
     }, RETRY_MS);
   };
 
@@ -533,18 +491,21 @@ const createNodeHistory = (options) => {
     await resume(link, node);
   };
 
-  runner.task = () =>
-    refreshOnce().catch((error) => {
+  async function attempt() {
+    try {
+      await refreshOnce();
+    } catch (error) {
       later();
-      throw error;
-    });
+      if (codeOf(error) === '') report(error);
+    }
+  }
 
   const connected = async () => {
     const link = linkOf();
     if (link === null || !isReady()) return;
     const api = await apiOf(link);
     await api.subscribe();
-    await runner.run();
+    await refresh();
   };
 
   const trust = async (args) => {
@@ -572,7 +533,7 @@ const createNodeHistory = (options) => {
       : null;
     const kept = { trusted, record: result.record, recovery };
     const at = await restart(address, name, kept, true);
-    if (recovery) await runner.run();
+    if (recovery) await refresh();
     return { node: address, trustedAt: at, record: result.record?.seq ?? 0 };
   };
 
@@ -619,7 +580,7 @@ const createNodeHistory = (options) => {
 
   const refreshed = async (address) => {
     const asked = now();
-    await runner.run();
+    await refresh();
     const { node } = await nodeOf(address);
     return node.checked >= asked;
   };
@@ -693,7 +654,7 @@ const createNodeHistory = (options) => {
     const { publicKey } = key.check;
     const signer = await publicKey(kept, true);
     if (reference.seq > kept.seq || signer === false) {
-      await runner.run();
+      await refresh();
       const current = (await nodeOf(address)).node;
       if (current.chain !== node.chain) return;
       if (current.record.seq <= kept.seq) return;
@@ -726,9 +687,7 @@ const createNodeHistory = (options) => {
     });
 
   const skip = (name, until) => {
-    recent.delete(name);
-    recent.set(name, until);
-    if (recent.size > MAX_OPENED) recent.delete(recent.keys().next().value);
+    remember(recent, name, until, MAX_OPENED);
   };
 
   const checkOpened = async (link, chat, name) => {
@@ -914,7 +873,6 @@ const createNodeHistory = (options) => {
 
   const close = () => {
     isClosed = true;
-    runner.closed = true;
     if (retry !== null) timers.clear(retry);
     retry = null;
     failures.clear();
@@ -936,7 +894,7 @@ const createNodeHistory = (options) => {
     run: () => nodeCall('check'),
   };
 
-  return { api, connected, refresh: runner.run, opened, close, newest };
+  return { api, connected, refresh, opened, close, newest };
 };
 
 export { createNodeHistory };

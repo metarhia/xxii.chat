@@ -12,9 +12,8 @@ const MODULES = [
   ['record', 'conversation-record.js'],
 ];
 
-const { fail } = lib.shared;
-
-const isFailure = (value) => value instanceof DomainError;
+const { fail, isFailure } = lib.shared;
+const { isIntegerInRange } = metarhia.metautil;
 
 const invalid = () => fail('conversation/invalid');
 const unavailable = () => fail('guest/unavailable');
@@ -360,9 +359,8 @@ const LOCAL = { sync: 'local' };
   },
 
   async discard(hash, signal) {
-    const { storage, productId } = db.globalstorage;
-    const key = productId(INVITE, INVITES, hash);
-    await storage.evict(key, { entity: INVITE, scope: INVITES, signal });
+    const { products } = db.globalstorage;
+    await products.drop(INVITE, INVITES, hash, { signal });
     domain.conversation.invitations.delete(hash);
   },
 
@@ -433,29 +431,6 @@ const LOCAL = { sync: 'local' };
 
   involves(conversation, userId) {
     return domain.conversation.byUser.get(userId)?.has(conversation) ?? false;
-  },
-
-  shares(userId, other) {
-    const { byUser } = domain.conversation;
-    for (const conversation of byUser.get(userId) ?? []) {
-      const entry = domain.conversation.current(conversation);
-      if (entry.blocked || entry.removed) continue;
-      if (entry.from === other || (entry.to === other && entry.accept)) {
-        return true;
-      }
-    }
-    return false;
-  },
-
-  peersOf(userId) {
-    const { byUser } = domain.conversation;
-    const found = new Set();
-    for (const conversation of byUser.get(userId) ?? []) {
-      const entry = domain.conversation.current(conversation);
-      if (entry.blocked || entry.removed) continue;
-      found.add(entry.from === userId ? entry.to : entry.from);
-    }
-    return found;
   },
 
   here(home) {
@@ -872,7 +847,7 @@ const LOCAL = { sync: 'local' };
       }
       const { userId } = found.principal;
       const { after = 0 } = args ?? {};
-      if (!Number.isSafeInteger(after) || after < 0) {
+      if (!isIntegerInRange(after)) {
         return fail('protected/invalid');
       }
       const mine = self.byUser.get(userId) ?? [];

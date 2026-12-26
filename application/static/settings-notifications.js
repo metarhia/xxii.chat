@@ -5,7 +5,7 @@ import { createCaption, createSwitch, createRange } from './settings-rows.js';
 import { createSaved } from './settings-rows.js';
 import { testRing } from './ringtone.js';
 import { element as create, button as createButton } from './view.js';
-import { paintRange } from './view.js';
+import { emit, paintRange } from './view.js';
 
 const KEY = 'notify';
 const FAILED_MS = 3000;
@@ -182,13 +182,7 @@ class NotificationsPage extends globalThis.HTMLElement {
   };
 
   #emit(name, value) {
-    this.dispatchEvent(
-      new globalThis.CustomEvent('xxii-notifications-change', {
-        detail: { name, value },
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    emit(this, 'xxii-notifications-change', { name, value });
   }
 
   #request = () => {

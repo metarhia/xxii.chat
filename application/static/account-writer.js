@@ -1,5 +1,5 @@
 import { coded } from './canonical.js';
-import { deviceOf, signPop } from './account-list.js';
+import { deviceOf, isPresent, signPop } from './account-list.js';
 import { createAdd, createRemove } from './account-list.js';
 import { createAdmin, createRecovery } from './account-list.js';
 import { createSeeds } from './account-seeds.js';
@@ -12,8 +12,6 @@ const pairOf = (keys) => ({
   privateKey: keys.encPrivate,
   publicKey: keys.encPublic,
 });
-
-const isPresent = (device) => device !== null && device.removed === 0;
 
 const createAccountWriter = (options) => {
   const { identity, append, onChanged = async () => {} } = options;

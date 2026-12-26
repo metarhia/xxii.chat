@@ -3,25 +3,14 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
-    const { patch } = open('test/fixtures/multi-device/session-client.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
+    const { patch } = open('./test/fixtures/multi-device/session-client.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.7', isRefused });
+    const { ok, isCode } = kit;
     const { write, seal, message, keysFor, randomId } = kit;
 
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code}`);
-      return value;
-    };
-    const isCode = (value, code) => {
-      node.assert.ok(isRefused(value), `${code} expected`);
-      node.assert.strictEqual(value.code, code);
-    };
     const append = (client, chat, ops) =>
       domain.chats.append(client, { chat, ops });
     const outcomes = async (client, chat, ops) => {
@@ -912,6 +901,32 @@
       });
       codes(await outcomes(client, scope, [gone]), ['entry/target']);
       await kept(scope);
+    });
+
+    await t.test('Records saved together end before a failure', async () => {
+      const { products } = db.globalstorage;
+      const { set } = products;
+      let ended = 0;
+      const restore = patch(products, {
+        async set(...args) {
+          if (args[2] === 'broken') throw new Error('No space');
+          await node.timers.promises.setTimeout(50);
+          ended++;
+          return set(...args);
+        },
+      });
+      const scope = `chat:open:${randomId()}`;
+      const names = ['first', 'broken', 'last'];
+      const records = names.map((id) => [id, { seq: 1 }]);
+      try {
+        await node.assert.rejects(
+          domain.chats.setAll('chat-commit', scope, records),
+          { message: 'No space' },
+        );
+        node.assert.strictEqual(ended, 2);
+      } finally {
+        restore();
+      }
     });
 
     await t.test(

@@ -122,14 +122,14 @@ closes and its calls fail with `ECONNRESET`. See
 
 Codes that do not leave the worker and its tabs, by area:
 
-| Area                | Families                                                                                                        |
-| ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Formats and crypto  | `canonical`, `hex`, `id`, `key`, `aes`, `hkdf`, `hpke`, `shape` in most families                                |
-| Account and devices | `identity`, `account`, `account-key`, `admin`, `genesis`, `descriptor`, `transfer`, `leave`, `device`, `enroll` |
-| Recovery            | `recover`, `recovery`, `package`                                                                                |
-| Pairing             | `pairing`, `invite`, `forward`, `qr`                                                                            |
-| Encrypted data      | `scope`, `operation`, `entry`, `keys`, `gc`                                                                     |
-| Services            | `direct`, `personal`, `file`, `files`, `sync`, `peer`, `conversation`, `session`                                |
+| Area                | Families                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------- |
+| Formats and crypto  | `canonical`, `hex`, `id`, `key`, `aes`, `hkdf`, `hpke`, `shape` in most families                     |
+| Account and devices | `identity`, `account`, `account-key`, `admin`, `descriptor`, `transfer`, `leave`, `device`, `enroll` |
+| Recovery            | `recover`, `recovery`, `package`                                                                     |
+| Pairing             | `pairing`, `invite`, `forward`, `qr`                                                                 |
+| Encrypted data      | `scope`, `operation`, `entry`, `keys`, `gc`                                                          |
+| Services            | `direct`, `personal`, `file`, `files`, `sync`, `peer`, `conversation`, `session`                     |
 
 To list them from the code:
 

@@ -4,9 +4,9 @@ import { MAX_MENTION_TARGETS, readMentionTargets } from './chat.js';
 import { openCollection } from './collection-dialog.js';
 import { invitationQr, readInvitationImage } from './invitation-qr.js';
 import { qrSvg } from './qr.js';
-import { canScan, scanPhoto, startScan } from './pairing-scan.js';
+import { scanPhoto, startScan } from './pairing-scan.js';
 import { currentLanguage, t } from './locale.js';
-import { button, element } from './view.js';
+import { button, canCapture, element, optionOf } from './view.js';
 
 const PEER = /^[a-z0-9-]{1,64}$/i;
 const MENTION = /^\/\?mention=([a-z0-9-]{1,64})$/i;
@@ -229,7 +229,7 @@ const shareContact = ({ api, expected, copy, open }) => {
       field,
       button(t('chat.contacts.openLink'), () => take(field.value.trim())),
     );
-    if (canScan()) {
+    if (canCapture()) {
       const scan = button(t('chat.contacts.scan'), () => {
         const video = element('video', 'pairing-qr');
         video.muted = true;
@@ -262,16 +262,8 @@ const chooseMention = (contacts, insert) => {
     select.setAttribute('aria-label', t('chat.contacts.contact'));
     for (const { peer, nick } of contacts) {
       if (!isContactPeer(peer)) continue;
-      const option = element(
-        'option',
-        '',
-        t('chat.contacts.mentionOption', {
-          name: userName(nick),
-          id: peer.slice(0, 8),
-        }),
-      );
-      option.value = peer;
-      select.append(option);
+      const named = { name: userName(nick), id: peer.slice(0, 8) };
+      select.append(optionOf(peer, t('chat.contacts.mentionOption', named)));
     }
     const add = button(t('chat.contacts.insert'), () => {
       const contact = contacts.find(({ peer }) => peer === select.value);

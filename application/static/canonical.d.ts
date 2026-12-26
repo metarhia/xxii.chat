@@ -2,6 +2,8 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 declare function coded(code: string): Error & { code: string };
 declare function fail(code: string): never;
+/** The text code of an error, empty for any other error. */
+declare function codeOf(error: unknown): string;
 declare function utf8(text: string): Uint8Array;
 declare function concat(...parts: Uint8Array[]): Uint8Array;
 declare function b64u(bytes: Uint8Array): string;
@@ -36,6 +38,7 @@ export {
   Json,
   coded,
   fail,
+  codeOf,
   utf8,
   concat,
   b64u,

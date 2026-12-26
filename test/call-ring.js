@@ -39,8 +39,7 @@ const openTab = async (browser, browserContextId, nick, source = '') => {
   return { browserContextId, targetId, sessionId };
 };
 
-const waitFor = (browser, session, body, timeoutMs = 15000) =>
-  harness.waitUntil(browser, session, body, { timeoutMs });
+const waitFor = harness.waiter({ timeoutMs: 15000 });
 
 const grantNotes = async (browser, browserContextId) => {
   const permission = { name: 'notifications' };

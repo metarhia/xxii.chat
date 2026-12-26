@@ -1,3 +1,4 @@
+import { remember } from './metautil.js';
 import {
   CHANGED,
   STRATEGIES,
@@ -42,12 +43,6 @@ const createConflictService = (options) => {
   const savedOf = async (entity) => {
     const text = await preferences.read(preferenceKey(entity));
     return parsePreference(text);
-  };
-
-  const remember = (map, id, value) => {
-    map.delete(id);
-    map.set(id, value);
-    if (map.size > MAX_TRIED) map.delete(map.keys().next().value);
   };
 
   const describe = async ({ id } = {}) => {
@@ -107,10 +102,10 @@ const createConflictService = (options) => {
     const offered = offeredStrategies(conflict, contextOf(conflict.entity));
     const plan = planFor(saved, conflict, offered);
     if (plan === null || tried.get(id) === key) return false;
-    remember(tried, id, key);
+    remember(tried, id, key, MAX_TRIED);
     const outcome = await apply(conflict, plan);
     if (!outcome.error) return true;
-    remember(refused, id, outcome.error);
+    remember(refused, id, outcome.error, MAX_TRIED);
     return false;
   };
 

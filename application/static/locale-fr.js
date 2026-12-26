@@ -538,18 +538,10 @@ const texts = {
   'settings.network.credential.placeholder': 'mot de passe',
   'settings.network.remove': 'Retirer',
   'settings.network.node.offline': '{endpoint} · Hors ligne',
-  'settings.network.node.paused':
-    '{endpoint} · Synchronisation en pause : {reason}',
   'settings.network.node.review':
     '{endpoint} · Vérifier la clé de remplacement du nœud pour {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Hors ligne · Synchronisation en pause : {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Hors ligne · Vérifier la clé de remplacement du nœud pour {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Synchronisation en pause : {reason} · Vérifier la clé de remplacement du nœud pour {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Hors ligne · Synchronisation en pause : {reason} · Vérifier la clé de remplacement du nœud pour {replacement}',
   'settings.storage.counting': 'comptage…',
   'settings.storage.unavailable': 'Impossible de mesurer les fichiers locaux',
   'settings.storage.keep.note':

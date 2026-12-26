@@ -7,7 +7,7 @@ import {
 import { serveMedia } from './globalstorage.js';
 import { sha256Hex } from './hash.js';
 import { isDeviceId, isHex64, isUserId } from './ids.js';
-import { isHashObject } from './metautil.js';
+import { anySignal, isHashObject } from './metautil.js';
 import {
   findProductRecord,
   productId,
@@ -247,9 +247,7 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
     client.on('close', closed);
     try {
       const lease = await boundLease(input.owner);
-      const signal = lease.signal
-        ? AbortSignal.any([abort.signal, lease.signal])
-        : abort.signal;
+      const signal = anySignal(abort.signal, lease.signal);
       signal.throwIfAborted();
       const slot = uploads.indexOf(null);
       if (slot === -1) throw new Error('Studio uploads are busy');

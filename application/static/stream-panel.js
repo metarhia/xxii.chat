@@ -1,7 +1,6 @@
-import { createButton } from './record-panel.js';
 import { NAME_LENGTH, MIN_BITRATE, MAX_BITRATE } from './whip.js';
 import { t } from './locale.js';
-import { labeled } from './view.js';
+import { actionButton, labeled } from './view.js';
 
 const MBPS = 1000000;
 
@@ -14,9 +13,7 @@ const createField = (name, label, type, attributes = {}) => {
 };
 
 const createAction = (name, label, id = '') => {
-  const button = createButton(name, t(label));
-  delete button.dataset.action;
-  button.dataset.streamAction = name;
+  const button = actionButton(name, t(label), 'streamAction');
   if (id) button.dataset.id = id;
   return button;
 };

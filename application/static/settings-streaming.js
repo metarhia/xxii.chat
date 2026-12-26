@@ -1,6 +1,5 @@
-import { generateUUID } from './metautil.js';
 import { STORAGE_KEY, DESTINATIONS_EVENT, limitText } from './whip.js';
-import { MAX_ENABLED, DEFAULT_BITRATE } from './whip.js';
+import { emptyDestination, canEnable, putDestination } from './whip.js';
 import { problemOf, destinationOf } from './whip.js';
 import {
   readDestinations,
@@ -11,7 +10,7 @@ import { createDestinationRow, createEditor } from './stream-panel.js';
 import { fillEditor, readEditor } from './stream-panel.js';
 import { t } from './locale.js';
 import { fill } from './locale-view.js';
-import { element as create } from './view.js';
+import { actionButton, element as create } from './view.js';
 import { PREFERENCES_RESET } from './preferences.js';
 
 const template = document.createElement('template');
@@ -21,12 +20,8 @@ template.innerHTML = `
   <div id="settings-streaming" class="settings-streaming"></div>
 `;
 
-const createButton = (action, text) => {
-  const button = create('button', 'link-btn', text);
-  button.type = 'button';
-  button.dataset.streamAction = action;
-  return button;
-};
+const createButton = (action, text) =>
+  actionButton(action, text, 'streamAction');
 
 const lower = (root) => {
   for (const button of root.querySelectorAll('button')) {
@@ -100,7 +95,7 @@ class StreamingPage extends globalThis.HTMLElement {
     }
     this.#notice = '';
     if (action === 'save-destination') this.#saveDraft();
-    else if (action === 'add-destination') this.#addDraft();
+    else if (action === 'add-destination') this.#draft = emptyDestination();
     else if (action === 'edit-destination') this.#editDraft(id);
     else if (action === 'cancel-destination') this.#draft = null;
     else if (action === 'delete-destination') this.#remove(id);
@@ -110,10 +105,9 @@ class StreamingPage extends globalThis.HTMLElement {
   #change = ({ target: control }) => {
     if (control.dataset.stream !== 'enabled') return;
     const { id } = control.dataset;
-    const others = this.#destinations.filter((item) => item.id !== id);
-    const count = others.filter((item) => item.enabled).length;
+    const isAllowed = !control.checked || canEnable(this.#destinations, id);
     this.#notice = '';
-    if (control.checked && count >= MAX_ENABLED) this.#notice = limitText();
+    if (!isAllowed) this.#notice = limitText();
     else this.#save(this.#toggled(id, control.checked));
     this.#paint();
   };
@@ -185,11 +179,6 @@ class StreamingPage extends globalThis.HTMLElement {
     return this.#destinations.map(flip);
   }
 
-  #addDraft() {
-    const empty = { name: '', url: '', token: '', bitrate: DEFAULT_BITRATE };
-    this.#draft = { id: generateUUID(), enabled: false, ...empty };
-  }
-
   #editDraft(id) {
     const found = this.#destinations.find((item) => item.id === id);
     if (found) this.#draft = { ...found };
@@ -211,11 +200,7 @@ class StreamingPage extends globalThis.HTMLElement {
       this.#notice = problem;
       return;
     }
-    const exists = this.#destinations.some((item) => item.id === draft.id);
-    const replace = (item) => (item.id === draft.id ? saved : item);
-    const list = exists
-      ? this.#destinations.map(replace)
-      : this.#destinations.concat(saved);
+    const list = putDestination(this.#destinations, saved);
     if (this.#save(list)) this.#draft = null;
   }
 

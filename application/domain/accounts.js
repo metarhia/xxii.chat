@@ -14,16 +14,18 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const USER = /^[0-9a-f]{64}$/;
 const FREE = ['remove', 'recover'];
 const RECOVERS = 8;
+const RATE_KEYS = 4096;
 const CHALLENGE_MS = 60000;
 const CHALLENGE = /^[\w-]{22}$/;
 const SIG = /^[\w-]{86}$/;
 const ORIGIN_MAX = 2048;
 
-const { fail } = lib.shared;
+const { fail, isFailure, sourceOf } = lib.shared;
+const { isIntegerInRange, remember } = metarhia.metautil;
+
+const unavailable = () => fail('guest/unavailable');
 
 const isUserId = (value) => typeof value === 'string' && USER.test(value);
-
-const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
 
 const scopeOf = (userId) => `account:${userId}`;
 
@@ -89,7 +91,7 @@ const paceOf = (pace, actions, period) => {
     const code = error?.code;
     const isKnown = typeof code === 'string' && code in domain.accounts.errors;
     if (!isKnown) return lib.shared.recover(error, 'account/invalid');
-    return error instanceof DomainError ? error : fail(code);
+    return isFailure(error) ? error : fail(code);
   },
 
   // A ledger: no entry of an account list is ever erased
@@ -108,8 +110,8 @@ const paceOf = (pace, actions, period) => {
     const known = self.records.get(userId);
     if (known !== undefined) return known;
     const { products } = db.globalstorage;
-    const found = await products.read(userId, { entity: ENTITY, scope: SCOPE });
-    const record = await self.catchUp(userId, found?.data ?? null);
+    const found = await products.data(ENTITY, SCOPE, userId);
+    const record = await self.catchUp(userId, found);
     if (record !== null) self.keep(record);
     return record;
   },
@@ -140,10 +142,7 @@ const paceOf = (pace, actions, period) => {
 
   keep(record) {
     const { records } = domain.accounts;
-    records.delete(record.userId);
-    records.set(record.userId, record);
-    if (records.size <= config.auth.users) return;
-    records.delete(records.keys().next().value);
+    remember(records, record.userId, record, config.auth.users);
   },
 
   async save(record) {
@@ -202,22 +201,19 @@ const paceOf = (pace, actions, period) => {
     const texts = events.map((entry) => entry.text);
     const periods = events.map((entry) => entry.period);
     const state = await domain.accounts.library().replay(texts, periods);
-    const { views } = list;
-    views.set(seq, state);
-    if (views.size > VIEWS) views.delete(views.keys().next().value);
-    return state;
+    return remember(list.views, seq, state, VIEWS);
   },
 
   // Events of a foreign list from `from` to `to`, kept in pages of 16
   async foreignEvents(userId, from, to) {
     const { products } = db.globalstorage;
-    const options = { entity: ENTITY, scope: FOREIGN_EVENTS };
     const events = [];
     const first = Math.floor((from - 1) / FOREIGN_PAGE);
     const last = Math.floor((to - 1) / FOREIGN_PAGE);
     for (let index = first; index <= last; index++) {
-      const page = await products.read(`${userId}:${index}`, options);
-      for (const event of page?.data?.events ?? []) {
+      const id = `${userId}:${index}`;
+      const page = await products.data(ENTITY, FOREIGN_EVENTS, id);
+      for (const event of page?.events ?? []) {
         if (event.seq >= from && event.seq <= to) events.push(event);
       }
     }
@@ -227,7 +223,6 @@ const paceOf = (pace, actions, period) => {
   // Only the pages the new events go to are written
   async storeForeign(userId, events, signal) {
     const { products } = db.globalstorage;
-    const options = { entity: ENTITY, scope: FOREIGN_EVENTS };
     const pages = new Map();
     for (const event of events) {
       const index = Math.floor((event.seq - 1) / FOREIGN_PAGE);
@@ -238,8 +233,10 @@ const paceOf = (pace, actions, period) => {
     for (const [index, added] of pages) {
       const id = `${userId}:${index}`;
       const isFirst = added[0].seq % FOREIGN_PAGE === 1;
-      const page = isFirst ? null : await products.read(id, options);
-      const kept = (page?.data?.events ?? []).filter(
+      const page = isFirst
+        ? null
+        : await products.data(ENTITY, FOREIGN_EVENTS, id);
+      const kept = (page?.events ?? []).filter(
         (event) => event.seq < added[0].seq,
       );
       const data = { events: kept.concat(added) };
@@ -267,14 +264,11 @@ const paceOf = (pace, actions, period) => {
   async dropForeign(userId) {
     const self = domain.accounts;
     const length = self.foreign.get(userId)?.length ?? 0;
-    const { storage, productId } = db.globalstorage;
-    const key = productId(ENTITY, FOREIGN, userId);
-    await storage.evict(key, { entity: ENTITY, scope: FOREIGN });
+    const { products } = db.globalstorage;
+    await products.drop(ENTITY, FOREIGN, userId);
     self.foreign.delete(userId);
-    const options = { entity: ENTITY, scope: FOREIGN_EVENTS };
     for (let index = 0; index * FOREIGN_PAGE < length; index++) {
-      const page = productId(ENTITY, FOREIGN_EVENTS, `${userId}:${index}`);
-      await storage.evict(page, options);
+      await products.drop(ENTITY, FOREIGN_EVENTS, `${userId}:${index}`);
     }
   },
 
@@ -318,7 +312,6 @@ const paceOf = (pace, actions, period) => {
   async extend(userId, after, texts, hash, lease) {
     const self = domain.accounts;
     const talks = domain.conversation;
-    const unavailable = () => fail('guest/unavailable');
     const found = self.foreign.get(userId) ?? null;
     const invitation = hash === null ? null : talks.invitations.get(hash);
     const renewed =
@@ -405,7 +398,6 @@ const paceOf = (pace, actions, period) => {
   // list holds now signed it; anything else is refused and changes nothing
   async forked(userId, known, text, start, prev, lease) {
     const self = domain.accounts;
-    const unavailable = () => fail('guest/unavailable');
     if (start === 0) throw unavailable();
     const [before] = prev ? [] : await self.foreignEvents(userId, start, start);
     const hash = prev ?? before?.hash;
@@ -539,21 +531,18 @@ const paceOf = (pace, actions, period) => {
   // a key stored before the marker goes stale in the chat's queue
   async walking(marker) {
     const self = domain.accounts;
-    const { storage, products, productRecord } = db.globalstorage;
+    const { products } = db.globalstorage;
     const { userId } = marker;
     for (;;) {
-      const low = `${userId} ${marker.after}`;
-      const where = { account: { gt: low, lt: `${userId}!` } };
-      const query = { entity: 'chat-member', where, sort: 'account' };
-      const { items } = await storage.query({ ...query, limit: WALK_PAGE });
-      for (const item of items) {
-        const { scope } = productRecord(item);
+      const { after } = marker;
+      const places = await domain.chats.placesPage(userId, after, WALK_PAGE);
+      for (const { scope } of places) {
         await domain.chats.serial(scope, () =>
           domain.chats.staleBefore(scope, marker.at),
         );
         marker.after = scope;
       }
-      if (items.length < WALK_PAGE) break;
+      if (places.length < WALK_PAGE) break;
       if (self.markers.get(userId) !== marker) return;
       await products.set(MARKER, SCOPE, userId, marker, LOCAL);
     }
@@ -564,9 +553,7 @@ const paceOf = (pace, actions, period) => {
     const { markers } = domain.accounts;
     if (markers.get(marker.userId) !== marker) return;
     markers.delete(marker.userId);
-    const { storage, productId } = db.globalstorage;
-    const recordId = productId(MARKER, SCOPE, marker.userId);
-    await storage.evict(recordId, { entity: MARKER, scope: SCOPE });
+    await db.globalstorage.products.drop(MARKER, SCOPE, marker.userId);
   },
 
   async paced(record, texts, period) {
@@ -630,11 +617,12 @@ const paceOf = (pace, actions, period) => {
 
   limit(client, count) {
     try {
-      lib.limiter.touch(domain.accounts.limits, `${client.source ?? ''}`, {
+      lib.limiter.touch(domain.accounts.limits, sourceOf(client), {
         now: Date.now(),
         window: config.chats.window,
         rate: config.accounts.rate,
         count,
+        size: RATE_KEYS,
         code: 'account/rate',
       });
       return null;
@@ -678,11 +666,9 @@ const paceOf = (pace, actions, period) => {
     const self = domain.accounts;
     try {
       const { userId, after = 0, limit = MAX_READ, scope } = args ?? {};
-      const isLimit = Number.isSafeInteger(limit) && limit > 0;
-      const isArgs = isUserId(userId) && isPosition(after);
-      if (!isArgs || !isLimit || limit > MAX_READ) {
-        return fail('account/invalid');
-      }
+      const isLimit = isIntegerInRange(limit, 1, MAX_READ);
+      const isArgs = isUserId(userId) && isIntegerInRange(after);
+      if (!isArgs || !isLimit) return fail('account/invalid');
       const principal = domain.auth.principal(client);
       if (principal === null) return fail('auth/required');
       await domain.conversation.load();
@@ -757,16 +743,14 @@ const paceOf = (pace, actions, period) => {
     try {
       const { userId, challenge, sig } = args ?? {};
       const { after = 0, limit = MAX_READ } = args ?? {};
-      const isLimit = Number.isSafeInteger(limit) && limit > 0;
+      const isLimit = isIntegerInRange(limit, 1, MAX_READ);
       const isProof =
         typeof challenge === 'string' &&
         CHALLENGE.test(challenge) &&
         typeof sig === 'string' &&
         SIG.test(sig);
-      const isArgs = isUserId(userId) && isPosition(after) && isProof;
-      if (!isArgs || !isLimit || limit > MAX_READ) {
-        return fail('account/invalid');
-      }
+      const isArgs = isUserId(userId) && isIntegerInRange(after) && isProof;
+      if (!isArgs || !isLimit) return fail('account/invalid');
       const limited = self.limit(client, 1);
       if (limited) return limited;
       const held = self.challenges.get(client);

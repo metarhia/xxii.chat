@@ -491,17 +491,10 @@ const texts = {
   'settings.network.credential.placeholder': 'ক্রেডেনশিয়াল',
   'settings.network.remove': 'সরান',
   'settings.network.node.offline': '{endpoint} · অফলাইন',
-  'settings.network.node.paused': '{endpoint} · সিঙ্ক থেমেছে: {reason}',
   'settings.network.node.review':
     '{endpoint} · {replacement}-এর বদলি নোড চাবি যাচাই করুন',
-  'settings.network.node.offline.paused':
-    '{endpoint} · অফলাইন · সিঙ্ক থেমেছে: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · অফলাইন · {replacement}-এর বদলি নোড চাবি যাচাই করুন',
-  'settings.network.node.paused.review':
-    '{endpoint} · সিঙ্ক থেমেছে: {reason} · {replacement}-এর বদলি নোড চাবি যাচাই করুন',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · অফলাইন · সিঙ্ক থেমেছে: {reason} · {replacement}-এর বদলি নোড চাবি যাচাই করুন',
   'settings.storage.counting': 'গণনা হচ্ছে…',
   'settings.storage.unavailable': 'স্থানীয় ফাইল মাপা যায়নি',
   'settings.storage.keep.note': 'ব্রাউজারকে এই ডেটা না মুছতে বলে',

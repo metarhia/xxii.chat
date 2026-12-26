@@ -245,7 +245,8 @@ test('four posters at once, skipping removed rows and bad keys', async (t) => {
     const { renderWatchLibrary } = await import('/watch-library.js');
     const { createDetails, sealDetails } = await import('/file-details.js');
     const { newFileKey, fileKeyText } = await import('/file-manifest.js');
-    const { linkUrlOf, newToken } = await import('/file-links.js');
+    const { linkUrlOf } = await import('/file-links.js');
+    const { newToken } = await import('/ids.js');
     const { b64u } = await import('/canonical.js');
     const canvas = document.createElement('canvas');
     const jpeg = await new Promise((done) => canvas.toBlob(done, 'image/jpeg'));

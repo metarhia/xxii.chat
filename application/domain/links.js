@@ -7,9 +7,8 @@ const MAX_LINKS = 512;
 const PAGE = 256;
 const GUESTS = 'guests';
 
-const { fail } = lib.shared;
+const { fail, isFailure } = lib.shared;
 
-const isFailure = (value) => value instanceof DomainError;
 const isHash = (value) => typeof value === 'string' && HASH.test(value);
 const isDigest = (value) => typeof value === 'string' && DIGEST.test(value);
 const isOperation = (value) =>
@@ -50,10 +49,8 @@ const viewOf = ({ hash, digest, operation, created }) => ({
     return node.crypto.hash('sha256', bytes, 'base64url');
   },
 
-  async recordOf(hash) {
-    const { products } = db.globalstorage;
-    const record = await products.read(hash, { entity: ENTITY, scope: SCOPE });
-    return record?.data ?? null;
+  recordOf(hash) {
+    return db.globalstorage.products.data(ENTITY, SCOPE, hash);
   },
 
   // The entry of the owner's personal list that names the digest
@@ -183,7 +180,7 @@ const viewOf = ({ hash, digest, operation, created }) => ({
   },
 
   async drop(hash) {
-    await domain.chats.drop(ENTITY, SCOPE, hash);
+    await db.globalstorage.products.drop(ENTITY, SCOPE, hash);
     domain.video.unlinked(hash);
   },
 

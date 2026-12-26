@@ -1,5 +1,8 @@
 'use strict';
 
+const assert = require('node:assert/strict');
+const { setTimeout: pause } = require('node:timers/promises');
+
 const flush = () =>
   new Promise((resolve) => {
     setImmediate(resolve);
@@ -13,6 +16,8 @@ const codeOf = async (promise) => {
   }
   return '';
 };
+
+const codeOfTask = (task) => codeOf(Promise.try(task));
 
 const codeOfSync = (task) => {
   try {
@@ -30,6 +35,18 @@ const stubProperty = (t, owner, name, value) => {
     if (saved) Object.defineProperty(owner, name, saved);
     else Reflect.deleteProperty(owner, name);
   });
+};
+
+const createUntil = ({ waitMs, stepMs }) => {
+  const until = async (check, what, ms = waitMs) => {
+    const started = Date.now();
+    for (;;) {
+      if (await check()) return;
+      if (Date.now() - started > ms) assert.fail(`waited for ${what}`);
+      await pause(stepMs);
+    }
+  };
+  return until;
 };
 
 const createStorage = (entries = {}) => {
@@ -72,8 +89,10 @@ const createLocks = () => {
 module.exports = {
   flush,
   codeOf,
+  codeOfTask,
   codeOfSync,
   stubProperty,
+  createUntil,
   createStorage,
   createLocks,
 };

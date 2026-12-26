@@ -5,6 +5,7 @@ const OPEN = /^chat:open:[\w-]{22}$/;
 const PAGE = 64;
 
 const { fail } = lib.shared;
+const { isIntegerInRange } = metarhia.metautil;
 
 const isOpen = (value) => typeof value === 'string' && OPEN.test(value);
 const isAfter = (value) => value === '' || isOpen(value);
@@ -21,8 +22,7 @@ const isAfter = (value) => value === '' || isOpen(value);
   async catalogue(client, args) {
     try {
       const { after = '', limit = PAGE } = args ?? {};
-      const isLimit = Number.isSafeInteger(limit) && limit > 0;
-      if (!isAfter(after) || !isLimit || limit > PAGE) {
+      if (!isAfter(after) || !isIntegerInRange(limit, 1, PAGE)) {
         return fail('chats/invalid');
       }
       const { storage, productRecord } = db.globalstorage;
@@ -57,11 +57,11 @@ const isAfter = (value) => value === '' || isOpen(value);
       }
       const group = await domain.chats.groupOf(chat);
       if (group?.founding === undefined) return fail('chats/unknown');
+      const { products } = db.globalstorage;
       if (!shown) {
-        await domain.chats.drop(ENTITY, SCOPE, chat);
+        await products.drop(ENTITY, SCOPE, chat);
         return true;
       }
-      const { products } = db.globalstorage;
       const data = { chat, at: Date.now() };
       await products.set(ENTITY, SCOPE, chat, data, LOCAL);
       return true;

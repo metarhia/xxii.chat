@@ -1,3 +1,4 @@
+import { anySignal } from './metautil.js';
 import {
   EDIT_PREFIX,
   TYPES,
@@ -8,7 +9,7 @@ import {
 import { RecordingWriter, TRANSFER_BYTES } from './recorder.js';
 import { beginActivity } from './activity.js';
 import { PartPlayer, readPart } from './recording-edit-media.js';
-import { posterOf } from './recording-edit-render.js';
+import { videoPoster } from './recording-edit-render.js';
 import { prepareWaveform } from './video-edit-silence.js';
 import { textError } from './coded-error.js';
 import { t } from './locale.js';
@@ -47,13 +48,8 @@ const videoProperties = async (source, signal, makePoster = false) => {
   try {
     const part = await readPart(player, { index: 0 }, signal, !makePoster);
     if (!makePoster) return part;
-    const canvas = document.createElement('canvas');
-    const scale = Math.min(1, 480 / Math.max(part.width, part.height));
-    canvas.width = Math.max(1, Math.round(part.width * scale));
-    canvas.height = Math.max(1, Math.round(part.height * scale));
-    const context = canvas.getContext('2d');
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    return { ...part, poster: await posterOf(canvas) };
+    const { width, height } = part;
+    return { ...part, poster: await videoPoster(video, width, height) };
   } finally {
     player.clear();
   }
@@ -73,9 +69,7 @@ const importVideo = async (file, signal, options = {}) => {
     progress: 0,
     cancel: () => control.abort(),
   });
-  const active = signal
-    ? AbortSignal.any([signal, control.signal])
-    : control.signal;
+  const active = anySignal(signal, control.signal);
   const finish = () => task.finish();
   let shown = -1;
   const report = (ratio) => {

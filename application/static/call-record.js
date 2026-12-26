@@ -1,3 +1,4 @@
+import { textError } from './coded-error.js';
 import { t } from './locale.js';
 import { membersOf } from './members.js';
 import { RecordingSession } from './recording-session.js';
@@ -134,9 +135,7 @@ class CallRecording extends RecordingSession {
     const stage = this.#stage;
     const session = stage.session;
     if (!session || session.phase !== 'joined') {
-      const error = new Error(t('error.call.recordJoin'));
-      error.code = 'error.call.recordJoin';
-      throw error;
+      throw textError('error.call.recordJoin');
     }
     const { chat, call } = session;
     const chatName = stage.hooks.titleOf(chat);

@@ -2,7 +2,7 @@ import { OPTIONS } from './app-settings.js';
 import { t } from './locale.js';
 import { fill } from './locale-view.js';
 import { createRow, createSegments, createSelect } from './settings-rows.js';
-import { element as create } from './view.js';
+import { element as create, emit } from './view.js';
 
 const SIZE_LABELS = { s: 'S', m: 'M', l: 'L', xl: 'XL' };
 const KEY = 'appearance';
@@ -95,13 +95,7 @@ class AppearancePage extends globalThis.HTMLElement {
     if (!target.matches(SELECTOR)) return;
     if (target.type === 'radio' && !target.checked) return;
     const detail = { name: target.dataset[KEY], value: target.value };
-    this.dispatchEvent(
-      new globalThis.CustomEvent('xxii-appearance-change', {
-        detail,
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    emit(this, 'xxii-appearance-change', detail);
   };
 
   #paint() {

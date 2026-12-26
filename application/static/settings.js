@@ -16,6 +16,7 @@ import './settings-shortcuts.js';
 import './settings-nav.js';
 import './settings-screen.js';
 import { Appearance } from './appearance.js';
+import { codedError } from './coded-error.js';
 import { t } from './locale.js';
 import { preferenceEntries, preferences } from './preferences.js';
 import {
@@ -213,7 +214,8 @@ class SettingsView {
     if (this.section === 'storage') this.storage.paint();
     if (this.section === 'security') this.paintSecurity();
     if (this.section === 'conflicts') this.paintConflicts();
-    if (this.section === 'profile' && !this.devices.hidden) {
+    const isProfile = this.isOpen && this.section === 'profile';
+    if (isProfile && !this.devices.hidden) {
       this.hooks.linked?.show(this.devices, this.profile);
     }
   }
@@ -243,9 +245,7 @@ class SettingsView {
   async secure({ action, current, password }) {
     const session = this.hooks.session();
     if (!session) {
-      const error = new Error(t('error.session.worker'));
-      error.code = 'session/worker';
-      throw error;
+      throw codedError('session/worker', t('error.session.worker'));
     }
     if (action === 'lock') return void session.lock('request');
     const run = {

@@ -3,7 +3,7 @@ import { createAccountCache } from './account-cache.js';
 import { accountStates } from './account-states.js';
 import { createSeeds } from './account-seeds.js';
 import { pairOfSeed } from './account-keys.js';
-import { deviceOf } from './account-list.js';
+import { deviceOf, isPresent } from './account-list.js';
 import { isUserId } from './ids.js';
 import { createRelayUnit } from './relay-unit.js';
 
@@ -145,7 +145,7 @@ const createListAccounts = (options) => {
       ? await useAccount(ownStateOf)
       : await knownState(cache, userId);
     const device = state === null ? null : deviceOf(state, deviceId);
-    if (device === null || device.removed !== 0) return null;
+    if (!isPresent(device)) return null;
     return { userId, kind: device.kind };
   };
 

@@ -1,4 +1,5 @@
-import { chatOf, isChat, isRostered, shownAs, ROLES } from './chat-entry.js';
+import { chatOf, isChat, isListed, isRostered } from './chat-entry.js';
+import { shownAs, ROLES } from './chat-entry.js';
 import { NAME_LENGTH, MESSAGE_LENGTH } from './chat-entry.js';
 import { membersRule } from './chat-states.js';
 import { isUserId } from './ids.js';
@@ -350,8 +351,6 @@ const askGroup = ({ title, action, about = null, kind = 'group' }) => {
   name.focus();
   return promise;
 };
-
-const isListed = (chat) => isChat(chat) && chatOf(chat).kind === 'chat';
 
 class ChatGroups {
   #view = null;
@@ -1149,4 +1148,4 @@ class ChatGroups {
   }
 }
 
-export { ChatGroups, isListed, isClosed, modeText, timelineNote, isEarly };
+export { ChatGroups, isClosed, modeText, timelineNote, isEarly };

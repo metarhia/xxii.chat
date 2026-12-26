@@ -465,17 +465,10 @@ const texts = {
   'settings.network.credential.placeholder': '凭据',
   'settings.network.remove': '移除',
   'settings.network.node.offline': '{endpoint} · 离线',
-  'settings.network.node.paused': '{endpoint} · 同步已暂停：{reason}',
   'settings.network.node.review':
     '{endpoint} · 请核验 {replacement} 的替换节点密钥',
-  'settings.network.node.offline.paused':
-    '{endpoint} · 离线 · 同步已暂停：{reason}',
   'settings.network.node.offline.review':
     '{endpoint} · 离线 · 请核验 {replacement} 的替换节点密钥',
-  'settings.network.node.paused.review':
-    '{endpoint} · 同步已暂停：{reason} · 请核验 {replacement} 的替换节点密钥',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · 离线 · 同步已暂停：{reason} · 请核验 {replacement} 的替换节点密钥',
   'settings.storage.counting': '正在统计…',
   'settings.storage.unavailable': '无法测量本地文件',
   'settings.storage.keep.note': '请求浏览器不要清除这些数据',

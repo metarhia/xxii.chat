@@ -506,18 +506,10 @@ const texts = {
   'settings.network.credential.placeholder': 'přihlašovací údaj',
   'settings.network.remove': 'Odebrat',
   'settings.network.node.offline': '{endpoint} · Offline',
-  'settings.network.node.paused':
-    '{endpoint} · Synchronizace pozastavena: {reason}',
   'settings.network.node.review':
     '{endpoint} · Ověřte náhradní klíč uzlu pro {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Offline · Synchronizace pozastavena: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Offline · Ověřte náhradní klíč uzlu pro {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Synchronizace pozastavena: {reason} · Ověřte náhradní klíč uzlu pro {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Offline · Synchronizace pozastavena: {reason} · Ověřte náhradní klíč uzlu pro {replacement}',
   'settings.storage.counting': 'počítá se…',
   'settings.storage.unavailable': 'Místní soubory se nepodařilo změřit',
   'settings.storage.keep.note': 'Požádá prohlížeč, aby tato data nemazal',

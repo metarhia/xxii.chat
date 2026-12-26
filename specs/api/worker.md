@@ -531,7 +531,7 @@ self-removal (`admin/self`).
 
 ### Connections and history
 
-`uplink/state` gives `{ endpoint, status, review, stale, pinned, reason? }`.
+`uplink/state` gives `{ endpoint, status, review, stale, pinned }`.
 `switch({ endpoint, approved: true, fingerprint? })` changes the selected
 node and returns `{ endpoint, status }`. `retry` returns a boolean.
 

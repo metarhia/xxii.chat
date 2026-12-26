@@ -67,11 +67,10 @@ const originalOf = (tab, title) =>
 `);
 
 const waveformCached = (id) => `
-  const { audioCacheOf, readAudioCache } =
+  const { AUDIO_WINDOW_MS, audioCacheOf, readAudioCache } =
     await import('/recording-audio-cache.js');
   const { recordingApi } = await import('/recording-client.js');
-  const { AUDIO_WINDOW_MS, emptyLevels } =
-    await import('/video-edit-silence.js');
+  const { emptyLevels } = await import('/video-edit-silence.js');
   const entry = await recordingApi().meta({ recording: ${q(id)} });
   const { duration } = entry;
   const part = { entry, localIndex: 0, duration };

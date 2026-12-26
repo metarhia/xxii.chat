@@ -16,7 +16,9 @@ Full text: [reference/metautil/README.md](reference/metautil/README.md), types:
 | `jsonParse`    | Parse or `null`, without a throw                       |
 
 The bundle is `application/static/metautil.js`, generated. On the server the
-whole library is `metarhia.metautil`.
+whole library is `metarhia.metautil`. `domain/call.js` limits signals and
+updates with its `TokenBucket`. It passes the monotonic time of the process,
+so a change of the system clock does not affect the limits.
 
 Look here before writing a helper: random ids, durations (`'10s'`), sizes,
 semaphore, pool, errors with codes, async queues and iterators, network and

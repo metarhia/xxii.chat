@@ -535,18 +535,10 @@ const texts = {
   'settings.network.credential.placeholder': 'credenziale',
   'settings.network.remove': 'Rimuovere',
   'settings.network.node.offline': '{endpoint} · Offline',
-  'settings.network.node.paused':
-    '{endpoint} · Sincronizzazione in pausa: {reason}',
   'settings.network.node.review':
     '{endpoint} · Verificare la chiave di sostituzione del nodo per {replacement}',
-  'settings.network.node.offline.paused':
-    '{endpoint} · Offline · Sincronizzazione in pausa: {reason}',
   'settings.network.node.offline.review':
     '{endpoint} · Offline · Verificare la chiave di sostituzione del nodo per {replacement}',
-  'settings.network.node.paused.review':
-    '{endpoint} · Sincronizzazione in pausa: {reason} · Verificare la chiave di sostituzione del nodo per {replacement}',
-  'settings.network.node.offline.paused.review':
-    '{endpoint} · Offline · Sincronizzazione in pausa: {reason} · Verificare la chiave di sostituzione del nodo per {replacement}',
   'settings.storage.counting': 'conteggio…',
   'settings.storage.unavailable': 'Impossibile misurare i file locali',
   'settings.storage.keep.note':

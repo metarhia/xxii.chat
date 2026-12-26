@@ -1,5 +1,5 @@
 import { UPLOAD_BLOCK, assetFields, groupOf } from './studio-assets.js';
-import { beginActivity } from './activity.js';
+import { beginActivity, eachPercent } from './activity.js';
 import { sendBlob } from './files.js';
 import { t } from './locale.js';
 
@@ -73,19 +73,6 @@ const updateStudio = async (owner, change, options) => {
   }
 };
 
-const reportChunk = (task, progress, total, offset, count) => {
-  const ratio = total > 0 ? (offset + count) / total : 1;
-  const scaled = Math.min(UPLOAD_SHARE, ratio * UPLOAD_SHARE);
-  const percent = Math.floor(scaled * 100);
-  if (percent === progress.shown) return;
-  progress.shown = percent;
-  task.update({ progress: scaled });
-};
-
-const chunkProgress = (task, progress, total, offset) => (count) => {
-  reportChunk(task, progress, total, offset, count);
-};
-
 const addAsset = async (owner, file) => {
   const api = studioApi();
   const fields = assetFields({
@@ -102,12 +89,15 @@ const addAsset = async (owner, file) => {
     progress: 0,
     cancel: () => control.abort(),
   });
-  const progress = { shown: -1 };
+  const report = eachPercent((progress) => task.update({ progress }));
   try {
     for (let offset = 0; offset < file.size; offset += UPLOAD_BLOCK) {
       control.signal.throwIfAborted();
       const chunk = file.slice(offset, offset + UPLOAD_BLOCK);
-      const onBytes = chunkProgress(task, progress, file.size, offset);
+      const onBytes = (count) => {
+        const ratio = (offset + count) / file.size;
+        report(Math.min(UPLOAD_SHARE, ratio * UPLOAD_SHARE));
+      };
       await sendBlob(
         metacom,
         chunk,

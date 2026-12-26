@@ -1,6 +1,6 @@
 import { timeInputOf } from './recording-edit-logic.js';
 import { t } from './locale.js';
-import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
+import { AUDIO_WINDOW_MS } from './recording-audio-cache.js';
 
 const MAX_ZOOM = 128;
 const MIN_TICK_WIDTH = 72;

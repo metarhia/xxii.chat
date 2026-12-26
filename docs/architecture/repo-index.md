@@ -70,10 +70,11 @@ when a module has one.
 | `domain/presence.js`                          | Who is online in a shared scope; delivery of signals                                |
 | `domain/stream.js`                            | WHIP relay with address checks                                                      |
 | `domain/video.js`                             | Rooms of a file: who may read it now joins, by link or open chat                    |
-| `domain/*.test.js`, `lib/limiter.test.js`     | Backend tests beside the code                                                       |
-| `lib/limiter.js`                              | Rate limits                                                                         |
-| `lib/shared.js`                               | Load a browser module on the server; coded refusals                                 |
-| `schemas/`                                    | Impress schemas. Storage uses `static/storage-schema.js`                            |
+| `domain/*.test.js`, `lib/*.test.js`           | Backend tests beside the code                                                       |
+| `lib/limiter.js`                              | Rate limits; drops passed windows from a full table                                 |
+| `lib/shared.js`                               | Load a browser module on the server; coded refusals; emit without a throw           |
+| `lib/signal.js`                               | Shape and bounds of a relayed RTC frame: presence, video rooms                      |
+| `schemas/`                                    | Name and types of the database for Impress. Entities: `static/storage-schema.js`    |
 | `cert/default/`                               | Script for a self-signed certificate                                                |
 | `bus/`, `doc/`, `resources/`, `test/`, `tmp/` | Empty folders that Impress expects                                                  |
 
@@ -148,7 +149,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `storage-owner.js`     | Choose the owning context and attach the tab's storage worker                          |     |
 | `storage-io-worker.js` | Dedicated worker that writes OPFS files for the owner                                  |     |
 | `storage-commands.js`  | Owner commands for recordings and binary writes                                        |     |
-| `storage-products.js`  | Create, read, change and list typed records                                            | S   |
+| `storage-products.js`  | Create, read, change, delete, evict and list typed records                             | S   |
 | `storage-schema.js`    | Entity schemas of browser and node, record ids and references                          | S   |
 | `storage-retention.js` | Sweep of records past their time                                                       | S   |
 | `storage-usage.js`     | Used space by area, in words                                                           |     |
@@ -160,6 +161,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `site-data.js`         | Remove all local data and tell the other tabs                                          |     |
 | `entity-map.js`        | Map of records with an index by entity                                                 |     |
 | `queue-lock.js`        | In-process queue with a limit                                                          |     |
+| `rerunner.js`          | One run at a time and one more if asked meanwhile, also after a failure                |     |
 | `hash.js`              | SHA-256 of blobs and text                                                              | S   |
 
 ### Conflicts
@@ -280,9 +282,9 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `canonical.js`               | Canonical JSON, encodings, error helpers                             | S   |
 | `suite.js`                   | Cryptographic suite: hash, Ed25519, X25519, AES-GCM, HKDF            | S   |
 | `hpke.js`                    | HPKE base mode, RFC 9180                                             | S   |
-| `ids.js`                     | Identifier formats and derivation                                    | S   |
+| `ids.js`                     | Identifier formats and derivation, link tokens and their hashes      | S   |
 | `scopes.js`                  | Names of personal and direct scopes                                  | S   |
-| `identity-records.js`        | Descriptor and genesis records                                       | S   |
+| `identity-records.js`        | Signed descriptors of devices and their neutral names                | S   |
 | `identity-storage.js`        | Key storage of the identity                                          |     |
 | `identity.js`                | Unit `identity`                                                      |     |
 | `identity-client.js`         | Identity in a tab                                                    |     |
@@ -556,7 +558,7 @@ Names ending in `-logic.js` run in Node.js without a browser, most others in
 Chrome. The suite of each file is in `test/run.js`.
 
 - **Runner and helpers**: `fakes`, `harness`, `recording-edit-fixture`, `run`.
-- **Start, storage, lock**: `components`, `contract-rpc`, `lock-browser`, `preview-cache`, `query-pages-logic`, `session-client-logic`, `site-data-logic`, `site-data`, `startup`, `storage-domain-logic`, `storage-owner-logic`, `storage-retention-logic`, `storage-schema-logic`, `storage-unsupported-logic`, `storage-usage-logic`, `worker-return`, `worker-session-logic`.
+- **Start, storage, lock**: `components`, `contract-rpc`, `lock-browser`, `preview-cache`, `query-pages-logic`, `rerunner-logic`, `session-client-logic`, `site-data-logic`, `site-data`, `startup`, `storage-domain-logic`, `storage-owner-logic`, `storage-retention-logic`, `storage-schema-logic`, `storage-unsupported-logic`, `storage-usage-logic`, `worker-return`, `worker-session-logic`.
 - **Account, devices, pairing**: `account-cache-logic`, `account-keys-logic`, `account-list-logic`, `account-persistence`, `account-store-logic`, `account-writer-logic`, `auth-logic`, `canonical-logic`, `contact-identity-logic`, `device-keys-logic`, `device-settings-logic`, `devices-view-logic`, `enrollment-merge-logic`, `hpke-logic`, `identity-browser`, `identity-logic`, `identity-reset-logic`, `identity-service-logic`, `identity-storage-logic`, `link-notes-logic`, `linked-devices`, `pair-logic`, `pairing-browser`, `pairing-invitation-logic`, `pairing-link-logic`, `pairing-logic`, `pairing-relay-logic`, `pairing-security`, `pairing-service-logic`, `pairing-text-logic`, `qr-logic`, `recovery-logic`, `recovery-transport`.
 - **Lists and history**: `chat-delivery-logic`, `chat-entry-logic`, `chat-lists-logic`, `chat-outbox-logic`, `chat-peers-logic`, `chat-scope-logic`, `chat-states-logic`, `list-accounts-logic`, `list-delivery-logic`, `list-delivery-node`, `list-entry-logic`, `node-history-logic`, `node-history-node`, `period-clock`, `personal-sync-node`.
 - **Admission and two nodes**: `admission-browser`, `contact-invitation-logic`, `contact-nodes-logic`, `two-node-files`, `two-nodes-browser`.

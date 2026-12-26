@@ -3,17 +3,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const build = require('./fixtures/multi-device/account-build.js');
+const { codeOfTask: codeOf } = require('./fakes.js');
 
 const STATIC = '../application/static/';
-
-const codeOf = async (task) => {
-  try {
-    await task();
-    return '';
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-};
 
 const nodeOf = async (lib, texts, periods) => {
   const events = texts.map((text, i) => ({
