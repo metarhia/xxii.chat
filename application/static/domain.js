@@ -5479,7 +5479,7 @@ class ChatApplication extends Application {
     if (state !== 'none' && !canAsk) return;
     const expected = { userId: this.userId, deviceId: this.deviceId };
     const nick = this.nickMap().get(peer) ?? shortId(peer);
-    openCollection(t('account.request.title'), (body, close) => {
+    const ask = (body, close) => {
       const alias = element('input');
       alias.setAttribute('aria-label', t('account.request.nick'));
       alias.placeholder = t('account.request.nick');
@@ -5500,7 +5500,8 @@ class ChatApplication extends Application {
           close();
         }),
       );
-    });
+    };
+    this.afterPop(() => openCollection(t('account.request.title'), ask));
   }
 
   contactState(chat) {

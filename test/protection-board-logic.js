@@ -528,6 +528,17 @@ test('a node is a trusted server once its pin is announced', async () => {
   );
 });
 
+test('an entry released while its pin changes stays released', async () => {
+  const { createProtectionBoard } = await load();
+  const board = createProtectionBoard();
+  const print = `sha-256:${'a'.repeat(64)}`;
+  const protection = established('wss://example.com', print);
+  const handle = board.track('node', { protection, kind: 'node' });
+  board.on('update', () => handle.release());
+  board.pin('node', print);
+  assert.equal(board.state('node'), null);
+});
+
 test('a pin announced before the connection waits for it', async () => {
   const { createProtectionBoard } = await load();
   const board = createProtectionBoard();

@@ -23,6 +23,19 @@ const PHONE_SIZE = { width: 390, height: 844, deviceScaleFactor: 1 };
 
 const waitFor = harness.waiter({ timeoutMs: 20000, front: true, render: true });
 
+// A reaction stays for 3 seconds, a look at the tile can come later
+const countReactions = (endpoint) => `const tile = document.querySelector(
+    '#call-view .call-tile:not(.screen-tile)[data-endpoint=' +
+    ${JSON.stringify(JSON.stringify(endpoint))} + ']');
+  window.__reactions = 0;
+  const isReaction = (node) => node.classList?.contains('call-reaction');
+  new MutationObserver((changes) => {
+    for (const { addedNodes } of changes) {
+      window.__reactions += [...addedNodes].filter(isReaction).length;
+    }
+  }).observe(tile, { childList: true, subtree: true });
+  return true;`;
+
 const click = (selector) => `const node = document.querySelector(
   ${JSON.stringify(selector)});
   if (!node) throw new Error('Missing ${selector}');
@@ -350,23 +363,16 @@ test(
           tops.filter((value) => value === top).length);`,
       );
       assert.deepEqual(lines, [3, 3]);
+      await run(left, countReactions(host.endpoint));
+      await run(right, countReactions(host.endpoint));
       await run(left, click(`${MENU} [data-action=react]`));
       await waitFor(
         browser,
         left,
-        `const tile = document.querySelector(
-          '.call-tile.local:not(.screen-tile)');
-          return tile.querySelectorAll('.call-reaction').length === 1 &&
-            document.querySelector('${MENU}').classList.contains('hidden');`,
+        `return window.__reactions === 1 &&
+          document.querySelector('${MENU}').classList.contains('hidden');`,
       );
-      await waitFor(
-        browser,
-        right,
-        `const endpoint = ${JSON.stringify(host.endpoint)};
-        const tile = document.querySelector('#call-view .call-tile' +
-          '[data-endpoint=' + JSON.stringify(endpoint) + ']');
-        return tile?.querySelectorAll('.call-reaction').length === 1;`,
-      );
+      await waitFor(browser, right, 'return window.__reactions === 1;');
       await delay(1500);
       await run(left, click(`${BAR} [data-action=reactions]`));
       await run(left, click(`${MENU} [data-action=hand]`));

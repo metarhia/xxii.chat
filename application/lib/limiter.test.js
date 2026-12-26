@@ -56,10 +56,23 @@
 
     await t.test('drops passed windows behind a later one', async () => {
       const states = new Map();
+      const full = { size: 2, keep: 200 };
+      lib.limiter.touch(states, 'a', options(0, full));
+      lib.limiter.touch(states, 'b', options(150, full));
+      lib.limiter.touch(states, 'a', options(160, full));
+      lib.limiter.touch(states, 'c', options(350, full));
+      node.assert.deepStrictEqual([...states.keys()], ['a', 'c']);
+    });
+
+    await t.test('starts a new window when the clock steps back', async () => {
+      const states = new Map();
       const full = { size: 2 };
-      lib.limiter.touch(states, 'a', options(1000, full));
-      lib.limiter.touch(states, 'b', options(0, full));
-      lib.limiter.touch(states, 'c', options(100, full));
+      lib.limiter.touch(states, 'a', options(1000, { count: 3, ...full }));
+      const state = lib.limiter.touch(states, 'a', options(0, full));
+      node.assert.strictEqual(state.count, 1);
+      node.assert.strictEqual(state.start, 0);
+      lib.limiter.touch(states, 'b', options(1000, full));
+      lib.limiter.touch(states, 'c', options(50, full));
       node.assert.deepStrictEqual([...states.keys()], ['a', 'c']);
     });
   },

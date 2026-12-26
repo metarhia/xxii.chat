@@ -123,6 +123,29 @@ test('labels replace names and presence is not sync', async () => {
   assert.equal(model.sync.text, 'Personal data is up to date');
 });
 
+test('a device that the mesh reaches is shown as connected', async () => {
+  const { createDevicesController } = await controller();
+  const input = inputOf('a');
+  const peers = [{ deviceId: idOf('b') }];
+  const api = {
+    link: { state: async () => ({ peers }) },
+    personal: { state: async () => input.personal },
+    devices: { overview: async () => ({ labels: {}, leaves: [] }) },
+    identity: { upstream: async () => null },
+  };
+  const identity = {
+    identity: async () => input.identity,
+    membership: async () => input.membership,
+  };
+  const options = { api, identity, storage: storageOf(), notify: () => {} };
+  const model = await createDevicesController(options).refresh();
+  const linked = model.devices.filter((row) => row.isLinked);
+  assert.deepEqual(
+    linked.map((row) => row.deviceId),
+    [idOf('b')],
+  );
+});
+
 test('the page explains a refusal of the worker in words', async (t) => {
   const { createDevicesController } = await controller();
   const { recordingHost } =

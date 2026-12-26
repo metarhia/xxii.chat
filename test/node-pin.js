@@ -28,11 +28,11 @@ const openTab = async (browser, browserContextId, source = '') => {
   return sessionId;
 };
 
-const LOSE_CHAT_QUERIES = `
+const LOSE_CHAT_DATA = `
   const post = MessagePort.prototype.postMessage;
   MessagePort.prototype.postMessage = function (data, ...rest) {
-    const isQuery = typeof data === 'string' && data.includes('chat/query');
-    return isQuery ? undefined : post.call(this, data, ...rest);
+    const isLost = typeof data === 'string' && data.includes('chat/summary');
+    return isLost ? undefined : post.call(this, data, ...rest);
   };
 `;
 
@@ -180,11 +180,7 @@ test(
     await t.test(
       'Review fills the node form while the chat data is still loading',
       async () => {
-        const fresh = await openTab(
-          browser,
-          browserContextId,
-          LOSE_CHAT_QUERIES,
-        );
+        const fresh = await openTab(browser, browserContextId, LOSE_CHAT_DATA);
         const open = (body) => run(browser, fresh, body);
         const until = (body) => wait(browser, fresh, body, 20000);
         const button = 'xxii-protection [data-act="review"]';

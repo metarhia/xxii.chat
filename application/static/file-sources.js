@@ -1,4 +1,4 @@
-import { fail } from './canonical.js';
+import { coded } from './canonical.js';
 import { blobIdOf } from './file-manifest.js';
 
 const PEER_WAIT_MS = 5000;
@@ -81,7 +81,7 @@ const createSources = ({ node, peers = () => [] }) => {
 
   const failed = (error) => {
     if (error && error.away !== true) throw error;
-    return fail('file/unavailable');
+    throw Object.assign(coded('file/unavailable'), { away: error !== null });
   };
 
   const patiently = async (route, id, signal, data) => {
@@ -89,7 +89,12 @@ const createSources = ({ node, peers = () => [] }) => {
     const early = await fromPeers(route, id, signal, patience);
     if (early) return early;
     const found = await fromNode(route, id, { signal, onWait: data.onWait });
-    return found.bytes ?? failed(found.error);
+    if (found.bytes) return found.bytes;
+    if (!data.hurry.signal.aborted) return failed(found.error);
+    // The hurry took it from a viewer that may have been giving it
+    const again = AbortSignal.timeout(PEER_WAIT_MS);
+    const late = await fromPeers(route, id, signal, again);
+    return late ?? failed(found.error);
   };
 
   const urgently = async (route, id, signal, data) => {

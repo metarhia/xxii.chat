@@ -542,10 +542,8 @@ const resultOf = (item) => {
     const self = domain.chats;
     const valid = items.filter((item) => item.parsed);
     const groups = Map.groupBy(valid, (item) => item.parsed.header.opId);
-    const ids = [...groups.keys()];
-    const entries = await Promise.all(ids.map((id) => log.find(id)));
-    for (const [i, found] of entries.entries()) {
-      const group = groups.get(ids[i]);
+    for (const [id, group] of groups) {
+      const found = await log.find(id);
       const first = group[0];
       const author = found ? await self.erasedBy(chat, found) : '';
       for (const item of group) {
@@ -1847,7 +1845,7 @@ const resultOf = (item) => {
       const isCommits = Array.isArray(commits) && commits.every(isCommit);
       if (!isCommits) return fail('chats/invalid');
       if (commits.length > config.chats.targets) return fail('chats/size');
-      const isOps = args.ops !== undefined || commits.length === 0;
+      const isOps = args?.ops !== undefined || commits.length === 0;
       const opIds = isOps ? self.ids(ops) : [];
       if (isFailure(opIds)) return opIds;
       const open = await self.opening(client, args, 'read');
@@ -2018,10 +2016,11 @@ const resultOf = (item) => {
       if (limited) return limited;
       const groups = await self.groupsOf(principal, after);
       const page = [...groups.keys()];
-      const heads = page.map((scope) =>
-        self.headItem(scope, principal, groups.get(scope)),
-      );
-      const items = (await Promise.all(heads)).filter(Boolean);
+      const items = [];
+      for (const scope of page) {
+        const item = await self.headItem(scope, principal, groups.get(scope));
+        if (item) items.push(item);
+      }
       for (const item of items) {
         if (item.role !== null) self.join(client, principal, item.chat);
       }

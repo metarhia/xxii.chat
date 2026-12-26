@@ -1,5 +1,5 @@
 import { anySignal, chunksOf } from './metautil.js';
-import { fail, hasExactKeys, isB64u, utf8 } from './canonical.js';
+import { coded, fail, hasExactKeys, isB64u, utf8 } from './canonical.js';
 import {
   draftKey,
   binaryNamespace,
@@ -143,6 +143,7 @@ const outcomeOf = (error, signal, report) => {
 
 const createFileService = (options) => {
   const { storage, account, keyOf, nodeBlobs = null } = options;
+  const { isStored = async () => false } = options;
   const { peers = () => [], broadcast = () => {} } = options;
   const { report = () => {}, now = Date.now } = options;
   const { binary } = storage;
@@ -730,7 +731,9 @@ const createFileService = (options) => {
   };
 
   const nodeOf = (route, id, options) => {
-    if (!nodeBlobs?.available()) return null;
+    if (!nodeBlobs?.available()) {
+      throw Object.assign(coded('sync/offline'), { away: true });
+    }
     const { chat, operation } = route;
     const { signal, onWait } = options;
     const asked = { operation, limit: MAX_BLOB, signal, onWait };
@@ -1240,6 +1243,12 @@ const createFileService = (options) => {
     return { name, mime, length: manifest.length };
   };
 
+  // The node takes an entry with all its files: what it lacks then is gone
+  const isGone = async ({ chat, operation }, error) => {
+    if (error?.code !== 'file/unavailable' || error.away) return false;
+    return isStored(chat, operation).catch(() => false);
+  };
+
   const serveCached = async (lease, key, record, request, options) => {
     enter(key);
     touch(lease, record).catch(report);
@@ -1484,6 +1493,7 @@ const createFileService = (options) => {
     want,
     fetch: fetchFile,
     describe,
+    isGone,
     serveLocal,
     range,
   };

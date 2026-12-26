@@ -5,6 +5,8 @@ import { resetSettings, resetPersonal } from './settings-reset.js';
 import { clearSiteData, announceCleared } from './site-data.js';
 import { partText, partsText } from './site-data.js';
 
+const ICE_KEEP_MS = 60 * 1000;
+
 class DeviceActions {
   isChecking = false;
   #notified = '';
@@ -202,11 +204,19 @@ class DeviceActions {
     const cache = this.#ice;
     if (cache && now < cache.freshUntil) return cache.value;
     const host = location.hostname;
-    const servers = await this.app.api.ice.servers({ host });
+    let servers;
+    try {
+      servers = await this.app.api.ice.servers({ host });
+    } catch (error) {
+      const isKept = cache && cache === this.#ice;
+      if (isKept && now < cache.validUntil) return cache.value;
+      throw error;
+    }
     const built = buildIce({ servers, settings: this.#iceSettings() });
     const { iceServers, iceTransportPolicy, freshUntil } = built;
     const value = { iceServers, iceTransportPolicy };
-    this.#ice = { freshUntil, value };
+    const until = Math.min(freshUntil, now + ICE_KEEP_MS);
+    this.#ice = { freshUntil: until, validUntil: freshUntil, value };
     return value;
   }
 }

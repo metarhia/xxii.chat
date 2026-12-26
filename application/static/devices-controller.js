@@ -125,9 +125,8 @@ const createDevicesController = (options) => {
       identity: own,
       membership,
       personal,
-      overview,
+      overview: { ...overview, reachable },
       upstream,
-      reachable,
       files,
     };
   };

@@ -84,17 +84,11 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       app.capture.media.screenTrack?.readyState === 'live' &&
       app.capture.media.cameraTrack?.readyState === 'live';`);
       await wait(picture(['screen', 'camera']));
-      assert.equal(
-        await run(`
-      const tiles = app.capture.compositor.tiles;
-      const screen = tiles[0];
-      const camera = tiles[1];
-      return camera.x > screen.x && camera.y > screen.y &&
-        camera.x + camera.width < screen.x + screen.width &&
-        camera.y + camera.height < screen.y + screen.height;
-    `),
-        true,
-      );
+      // The camera moves from the full picture into the corner
+      await wait(`const [screen, camera] = app.capture.compositor.tiles;
+        return camera.x > screen.x && camera.y > screen.y &&
+          camera.x + camera.width < screen.x + screen.width &&
+          camera.y + camera.height < screen.y + screen.height;`);
       await click(CAMERA);
       await wait(picture(['screen']));
       await click(CAMERA);

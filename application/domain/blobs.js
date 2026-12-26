@@ -303,7 +303,7 @@ const codedFailure = (code, message) =>
 
   // The entry that names the file: its scope, operation and signature by
   // a present full device. A guest brings its own entries, a local person
-  // also those of the contact of its direct chat
+  // also those of the contact of its direct chat, whose node may be another
   async signed(lease, { op, chat, operation }) {
     const { readEntry, verifyListEntry } = domain.chats.library().entry;
     try {
@@ -323,8 +323,11 @@ const codedFailure = (code, message) =>
     if (guest) return userId === guest.userId ? guest.record : null;
     const chat = domain.chats.chatOf(scope);
     const isOwn = userId === principal.userId;
-    const isContact =
-      chat.kind === 'direct' && domain.conversation.involves(chat.id, userId);
+    const { conversation } = domain;
+    const isPeer =
+      conversation.involves(chat.id, userId) ||
+      conversation.table.get(chat.id)?.foreign === userId;
+    const isContact = chat.kind === 'direct' && isPeer;
     if (!isOwn && !isContact) return null;
     return domain.chats.account(chat, userId);
   },

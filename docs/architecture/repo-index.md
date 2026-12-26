@@ -580,6 +580,7 @@ Chrome. The suite of each file is in `test/run.js`.
 | `test/fixtures/two-nodes.js`                           | Build a guest pair and serve test nodes over HTTPS          |
 | `test/fixtures/node-clock.js`, `node-clock-preload.js` | Advance the test node's clock                               |
 | `test/fixtures/chat-node.js`, `personal-node.js`       | Exercise chat and personal lists against a node             |
+| `test/fixtures/notices.js`                             | Notifications that Chrome displayed for a tab               |
 | `test/fixtures/chat-tab.js`                            | Page scripts that send and find messages through the worker |
 | `test/fixtures/chat-found.js`                          | Found a chat, group or feed in a tab and open it            |
 

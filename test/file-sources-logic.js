@@ -115,6 +115,24 @@ test('a busy, limited or empty node still lets viewers give', async () => {
   await assert.rejects(away(ROUTE, ID, {}), { code: 'file/unavailable' });
 });
 
+test('a hurried request returns to a viewer without the node', async () => {
+  const { createSources } = await load();
+  let asked = 0;
+  const peer = {
+    get: async (route, id, signal) => {
+      if (++asked > 1) return BYTES;
+      return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason));
+      });
+    },
+  };
+  const get = createSources({ node: async () => null, peers: () => [peer] });
+  const patient = get(ROUTE, ID, {});
+  const urgent = get(ROUTE, ID, { wait: 0 });
+  assert.deepEqual(await Promise.all([patient, urgent]), [BYTES, BYTES]);
+  assert.equal(asked, 2);
+});
+
 test('bytes of another digest are refused and named', async () => {
   const { createSources } = await load();
   const refused = [];

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
+const { watchNotices } = require('./fixtures/notices.js');
 const { JOIN } = require('./fixtures/media-call.js');
 
 const { CALL_FLAGS, ORIGIN, launch, front, waitFront } = harness;
@@ -223,10 +224,13 @@ test(
     const again = await grantNotes(browser, contextId);
     const permission = await readPermission(browser, backTab.sessionId);
     const noteTry = `${grant}; ${again}; permission=${permission}`;
+    const notices = await watchNotices(browser, backTab.sessionId);
     await run(caller.sessionId, START);
     await waitFront(browser, frontTab.sessionId, toastOf());
     await waitFront(browser, frontTab.sessionId, TONE);
     if (permission === 'granted') {
+      const tag = await run(backTab.sessionId, 'return app.ring.tag;');
+      await notices.until((notice) => notice.tag === tag);
       await waitFor(browser, backTab.sessionId, NOTE, 8000);
       await waitFor(browser, frontTab.sessionId, QUIET);
     } else {

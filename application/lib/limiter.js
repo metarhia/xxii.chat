@@ -1,6 +1,11 @@
+const isPassed = (state, now, span) => {
+  const age = now - state.start;
+  return age >= span || age < 0;
+};
+
 const prune = (states, now, keep) => {
   for (const [key, state] of states) {
-    if (now - state.start >= keep) states.delete(key);
+    if (isPassed(state, now, keep)) states.delete(key);
   }
 };
 
@@ -10,7 +15,7 @@ const prune = (states, now, keep) => {
     const { size = 0, keep = window } = options;
     if (size > 0 && states.size >= size) prune(states, now, keep);
     let state = states.get(key);
-    if (state === undefined || now - state.start >= window) {
+    if (state === undefined || isPassed(state, now, window)) {
       state = { start: now, count: 0 };
       states.set(key, state);
     }

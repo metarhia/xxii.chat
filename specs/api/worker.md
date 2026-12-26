@@ -258,9 +258,17 @@ waiting for a key at sign-in.
 
 The device keeps its own roster of a group, derived from verified
 `members` entries in the order of `prior` (`membersRule`); a newcomer
-walks them back from the newest. An open chat also has a roster, but
-readers need no membership. The first `members` entry must be the
-founding whose hash is the chat id, or the roster stops with `entry/founding`.
+walks them back from the newest. The node can tell the role, or store the
+founding, before the device has verified the roster. Only the founding
+goes with `prior` 0: every other `members` item and the key of a closed
+group wait for the verified roster, on the founder's device too, and
+`waits` is `sync/offline` while it cannot be read. After the account was
+removed they fail with `chats/forbidden`. Leaving a request that is not
+accepted takes `prior` from the node's head and reads no roster. An open
+chat also has a roster, but readers need no membership. The first
+`members` entry must be the founding whose hash is the chat id, and each
+later one names an earlier position in `prior`, or the roster stops with
+`entry/founding`; without a verified roster the items fail with it.
 The roster of a closed group or the two accounts of a direct chat and
 their account lists decide who gets a key (`list-key-chain.js`). In a
 closed group the device seals with the newest key for the current
@@ -381,9 +389,12 @@ linked device if needed.
 serves one. The node checks the entry `op` that lists the file. The size
 comes from that entry. Without a size the worker only streams the file.
 A ranged `HEAD` returns the same range headers as `GET` without reading
-chunks or starting a download. While a message waits, the worker seals
-and uploads its files. `state` gives `{ state: 'ready', settings, bytes,
-limit, active, sending }` or `{ state: 'no-access', settings }`. Downloads
+chunks or starting a download. A file that may still arrive is answered
+with 503 and `Retry-After`: the node is away, or does not have the entry
+yet. A file that the node no longer holds for an entry it has, and no
+linked device gives, is answered with 404, as any other refusal. While a
+message waits, the worker seals and uploads its files. `state` gives
+`{ state: 'ready', settings, bytes, limit, active, sending }` or `{ state: 'no-access', settings }`. Downloads
 appear in `active`, uploads in `sending`. Invalid references give
 `files/scope`, `files/blob` or `files/operation`.
 `protectedfiles/sending` counts file bytes, excluding encryption tags,

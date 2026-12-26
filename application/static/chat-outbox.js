@@ -160,6 +160,9 @@ const createChatOutbox = (options) => {
   const waits = new Map();
 
   const holds = new Map();
+  const placing = new Set();
+  const unplaced = [];
+  let placers = 0;
 
   const uploads = new Map();
 
@@ -512,7 +515,8 @@ const createChatOutbox = (options) => {
 
   const isHeld = (item, now) => {
     const isWaiting = (holds.get(item.opId)?.at ?? 0) > now;
-    return isLater(item.notBefore, now) || isWaiting;
+    const isPlacing = placing.has(item.opId);
+    return isLater(item.notBefore, now) || isWaiting || isPlacing;
   };
 
   const list = (chat) => {
@@ -1040,6 +1044,36 @@ const createChatOutbox = (options) => {
     await drop(item);
   };
 
+  const placeOne = async (item) => {
+    const { opId } = item;
+    try {
+      if (isKept(item)) await options.place(item);
+    } catch {
+      const delay = holds.get(opId)?.delay ?? RETRY_MS;
+      if (isKept(item)) holds.set(opId, { delay, at: Date.now() + delay });
+    }
+    placing.delete(opId);
+    placers--;
+    placeNext();
+    kick();
+  };
+
+  function placeNext() {
+    if (closed) return;
+    while (placers < UPLOADS && unplaced.length > 0) {
+      placers++;
+      placeOne(unplaced.shift());
+    }
+  }
+
+  // The entry makes no attempt until its files are placed
+  const placeFiles = (item) => {
+    if (!options.place || placing.has(item.opId)) return;
+    placing.add(item.opId);
+    unplaced.push(item);
+    placeNext();
+  };
+
   const settle = async (batch, reply) => {
     const seqs = [];
     let isWaiting = false;
@@ -1060,12 +1094,7 @@ const createChatOutbox = (options) => {
         const missing = code === 'entry/key' && (item.received || isWaiting);
         if (missing || code === 'entry/target' || code === 'entry/blobs') {
           hold(item);
-          if (code === 'entry/blobs' && item.received) {
-            options
-              .place?.(item)
-              .then(kick)
-              .catch(() => {});
-          }
+          if (code === 'entry/blobs' && item.received) placeFiles(item);
           continue;
         }
       }
@@ -1224,7 +1253,9 @@ const createChatOutbox = (options) => {
       if (time > now && time < at) at = time;
     };
     for (const wait of waits.values()) note(wait.at);
-    for (const wait of holds.values()) note(wait.at);
+    for (const [opId, wait] of holds) {
+      if (!placing.has(opId)) note(wait.at);
+    }
     for (const item of allItems()) {
       const isWaiting = item.state === 'pending';
       if (isWaiting && isLater(item.notBefore, now)) note(item.notBefore);
@@ -1435,6 +1466,8 @@ const createChatOutbox = (options) => {
     generations.clear();
     waits.clear();
     holds.clear();
+    placing.clear();
+    unplaced.length = 0;
     uploads.clear();
   };
 

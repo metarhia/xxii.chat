@@ -6,6 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const harness = require('./harness.js');
 const { chatScript } = require('./fixtures/chat-tab.js');
+const { watchNotices } = require('./fixtures/notices.js');
 
 const {
   ORIGIN,
@@ -424,10 +425,7 @@ test(
     const run = (body) => harness.run(browser, session, body);
     const ring = `app.ring.show({ call: 'c1', chat: app.chat, nick: 'kim',
     tab: 'tab' }); return true;`;
-    const notes = () =>
-      run(`const registration = await navigator.serviceWorker.ready;
-      const notes = await registration.getNotifications();
-      return notes.map((note) => note.title);`);
+    const notices = await watchNotices(browser, session);
     const other = await peer.open();
     await front(browser, other);
     assert.equal(await run('return document.hidden;'), true);
@@ -438,19 +436,11 @@ test(
       await run(`return Boolean(document.querySelector('#incoming-call'));`),
       true,
     );
-    assert.deepEqual(await notes(), []);
+    assert.deepEqual(notices.shown, []);
     await run('app.ring.stop(); return true;');
     await run(preferences({ notifyCalls: true }));
     await run(ring);
-    await harness.wait(
-      browser,
-      session,
-      `const registration = await navigator.serviceWorker.ready;
-    const notes = await registration.getNotifications();
-    const plain = (text) => text.replace(/[\\u2068\\u2069]/g, '');
-    return notes.some((note) => plain(note.title) === '@kim is calling');`,
-      10000,
-    );
+    await notices.until(({ title }) => title === '@kim is calling');
   },
 );
 
@@ -500,6 +490,7 @@ test(
     return true;`,
     );
 
+    const notices = await watchNotices(browser, annTab);
     const awayTab = await ann.away();
     const hide = async () => {
       await browser.request('Page.bringToFront', {}, awayTab);
@@ -529,16 +520,6 @@ test(
     const arrived = (text) =>
       chatScript(`return chatEntries('message', '${pair}')
         .some((record) => record.content === ${JSON.stringify(text)});`);
-    const waitNote = (session, title, count = 1) =>
-      waitIn(
-        session,
-        `const registration = await navigator.serviceWorker.ready;
-      const notes = await registration.getNotifications();
-      const plain = (text) => text.replace(/[\\u2068\\u2069]/g, '');
-      return notes.filter((note) => plain(note.title) ===
-        ${JSON.stringify(title)}).length === ${count};`,
-      );
-
     await hide();
 
     let directRoute;
@@ -547,12 +528,7 @@ test(
       async () => {
         const id = await send('hello from bob');
         assert.ok(id);
-        await waitIn(
-          annTab,
-          `const registration = await navigator.serviceWorker.ready;
-          const notes = await registration.getNotifications();
-          return notes.some((note) => note.tag === 'message:${id}');`,
-        );
+        await notices.until(({ tag }) => tag === `message:${id}`);
         await delay(1500);
         const notes = await notesIn(annTab);
         assert.equal(notes.length, 1);
@@ -579,16 +555,10 @@ test(
         'return !app.settings.appearance.settings.notifyText;',
       );
       await send('a secret');
-      await waitIn(
-        annTab,
-        `const registration = await navigator.serviceWorker.ready;
-      const notes = await registration.getNotifications();
-      return notes.some((note) => note.body === 'New message');`,
-      );
-      const notes = await notesIn(annTab);
-      assert.equal(notes.length, 2);
+      await notices.until(({ body }) => body === 'New message');
+      assert.equal(notices.shown.length, 2);
       assert.equal(
-        notes.some((note) => note.body.includes('secret')),
+        notices.shown.some(({ body }) => body.includes('secret')),
         false,
       );
     });
@@ -661,7 +631,7 @@ test(
         chatScript(`const replyTo = ${JSON.stringify(question)};
         return chatSend(app.chat, 'answer for ann', { replyTo });`),
       );
-      await waitNote(annTab, '@bob replied in !Chat');
+      await notices.until(({ title }) => title === '@bob replied in !Chat');
       await delay(1500);
       const notes = (await notesIn(annTab)).filter(
         ({ tag }) => !previous.has(tag),
@@ -684,13 +654,10 @@ test(
         return targets.get('@ann') === ${JSON.stringify(annPeer)};`,
       );
       const id = await send(text);
-      const title = '@bob mentioned you in !Chat';
-      await waitNote(annTab, title);
-      const notice = (await notesIn(annTab)).find(
-        (note) => note.title.replace(/[\u2068\u2069]/g, '') === title,
-      );
+      const expected = '@bob mentioned you in !Chat';
+      const notice = await notices.until(({ title }) => title === expected);
       assert.equal(notice.body, text);
-      assert.equal(notice.data.message, id);
+      assert.equal(notice.tag, `message:${id}`);
     });
 
     await t.test(

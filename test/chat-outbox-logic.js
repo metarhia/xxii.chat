@@ -902,6 +902,75 @@ test('a repeated contact text stands and goes home once', async (t) => {
   assert.deepEqual(sentOps(node), [opId]);
 });
 
+test('files of a contact are placed once at a time', async (t) => {
+  const { alice, node, outboxOf } = await setup(t);
+  const userId = 'e'.repeat(64);
+  const chat = `direct:${[alice.userId, userId].sort().join('_')}`;
+  const placed = [];
+  const place = (item) => {
+    const done = Promise.withResolvers();
+    placed.push({ opId: item.opId, ...done });
+    return done.promise;
+  };
+  const outbox = outboxOf({ remote: () => 'other', place });
+  t.after(outbox.close);
+  const opId = opIdOf(++counter);
+  const text = JSON.stringify({ type: 'message', opId });
+  const item = { chat, userId, type: 'message', opId, text };
+  const missing = () => 'entry/blobs';
+  node.answers.push(missing, missing);
+  await outbox.keep('a'.repeat(64), [item], 'direct');
+  await until(() => placed.length === 1, 'placed');
+  await pause(1200);
+  outbox.kick();
+  await pause(50);
+  assert.equal(node.calls.length, 1);
+  placed[0].reject(new Error('interrupted'));
+  await until(() => placed.length === 2, 'placed anew after a failure');
+  placed[1].resolve();
+  await until(() => node.calls.length === 3, 'sent with its files');
+  assert.deepEqual(sentOps(node), [opId, opId, opId]);
+  assert.equal(placed.length, 2);
+});
+
+test('few entries of a contact are placed side by side', async (t) => {
+  const { alice, node, outboxOf } = await setup(t);
+  const userId = 'e'.repeat(64);
+  const chat = `direct:${[alice.userId, userId].sort().join('_')}`;
+  const placed = [];
+  const place = ({ opId }) => {
+    const done = Promise.withResolvers();
+    placed.push({ opId, ...done });
+    return done.promise;
+  };
+  const outbox = outboxOf({ remote: () => 'other', place });
+  t.after(outbox.close);
+  const items = [];
+  for (let i = 0; i < 5; i++) {
+    const opId = opIdOf(++counter);
+    const text = JSON.stringify({ type: 'message', opId });
+    items.push({ chat, userId, type: 'message', opId, text });
+  }
+  const refused = new Set();
+  const once = ({ opId }) => {
+    if (refused.has(opId)) return '';
+    refused.add(opId);
+    return 'entry/blobs';
+  };
+  node.answers.push(...Array.from({ length: 20 }, () => once));
+  await outbox.keep('a'.repeat(64), items, 'direct');
+  await until(() => refused.size === 5, 'all refused');
+  assert.equal(placed.length, 2);
+  await pause(1200);
+  assert.equal(sentOps(node).length, 5);
+  for (let i = 0; i < 5; i++) {
+    placed[i].resolve();
+    await until(() => sentOps(node).length === 6 + i, 'sent at once');
+    assert.equal(sentOps(node).at(-1), placed[i].opId);
+    assert.equal(placed.length, Math.min(5, 3 + i));
+  }
+});
+
 test('a restored direct chat replays one page at a time', async (t) => {
   const { alice, node, outboxOf, storage } = await setup(t);
   const chat = `direct:${[alice.userId, 'e'.repeat(64)].sort().join('_')}`;

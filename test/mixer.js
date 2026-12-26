@@ -11,6 +11,7 @@ const SETTLE_SECONDS = 1.2;
 const PRESENT = -60;
 const ABSENT = -90;
 const DUCK_DB = -18.06;
+const CLEAN_MS = 20000;
 
 const SETUP = `
   const { Mixer } = await import('/mixer.js');
@@ -65,17 +66,26 @@ const SETUP = `
   const stream = new MediaStream([window.mixer.track]);
   probe.createMediaStreamSource(stream).connect(analyser);
   await Promise.all([source.resume(), probe.resume()]);
+  const width = probe.sampleRate / analyser.fftSize;
+  const peakAt = (data, frequency) => {
+    const bin = Math.round(frequency / width);
+    const peak = Math.max(...Array.from(data.slice(bin - 3, bin + 4)));
+    return Number.isFinite(peak) ? peak : -1000;
+  };
+  const played = Object.values(window.FREQUENCIES);
+  const guards = played
+    .slice(1)
+    .map((frequency, i) => (frequency + played[i]) / 2);
+  // An interrupted tone sounds on every frequency, also between the tones
   window.levels = () => {
     const data = new Float32Array(analyser.frequencyBinCount);
     analyser.getFloatFrequencyData(data);
-    const width = probe.sampleRate / analyser.fftSize;
-    const result = {};
-    for (const name of Object.keys(window.FREQUENCIES)) {
-      const bin = Math.round(window.FREQUENCIES[name] / width);
-      const peak = Math.max(...Array.from(data.slice(bin - 3, bin + 4)));
-      result[name] = Number.isFinite(peak) ? peak : -1000;
-    }
-    return result;
+    const noise = Math.max(...guards.map((guard) => peakAt(data, guard)));
+    if (noise >= ${ABSENT}) return null;
+    const names = Object.entries(window.FREQUENCIES);
+    return Object.fromEntries(
+      names.map(([name, frequency]) => [name, peakAt(data, frequency)]),
+    );
   };
   window.gains = () => Object.fromEntries(window.mixer.gains);
   return true;`;
@@ -99,7 +109,14 @@ test(
         session,
         `return window.mixer.context.currentTime >= ${start + SETTLE_SECONDS};`,
       );
-      return run('return { levels: window.levels(), gains: window.gains() };');
+      return run(`const end = performance.now() + ${CLEAN_MS};
+        let levels = window.levels();
+        while (!levels && performance.now() < end) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          levels = window.levels();
+        }
+        if (!levels) throw new Error('The tones are interrupted all the time');
+        return { levels, gains: window.gains() };`);
     };
     const all = await measure('');
     assert.ok(all.levels.ada > PRESENT, `ada ${all.levels.ada}`);

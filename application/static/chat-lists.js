@@ -541,8 +541,45 @@ const createChatLists = (options) => {
       report,
     });
 
+  const verifiedRoster = async (chat) => {
+    const { roster: verified, problem } = await readGroup(chat);
+    if (verified === 0 && problem !== '') fail(problem);
+    return verified;
+  };
+
+  // The founding may be on the node while its read back failed: then the
+  // device has no number of the newest roster and asks for the entries
+  const readRoster = async (current, chat, newest) => {
+    if (newest > 0) {
+      await noteRoster(current, chat, newest);
+    } else {
+      const asked = fetchFound(current, chat, 'roster', { chat });
+      const reply = await quietly(asked);
+      if (reply !== false) await learnGroup(current, chat, reply.entries);
+    }
+    await catchUpRoster(current, chat);
+  };
+
+  // The node tells the role, or stores the founding, before the device has
+  // verified the roster. A change or a key made without the roster is
+  // refused for good, so it waits for the walk
+  const rosterOf = async (current, chat) => {
+    const known = await verifiedRoster(chat);
+    if (known > 0) return known;
+    const { roster: newest, removed } = await readHead(current, chat);
+    if (removed) fail('chats/forbidden');
+    if (!isOnline()) fail('sync/offline');
+    await readRoster(current, chat, newest);
+    const verified = await verifiedRoster(chat);
+    if (verified === 0) fail('sync/offline');
+    return verified;
+  };
+
   const listKeysOf = (current, chat) => ({
-    sealing: (change) => current.chain.sealing(chat, change),
+    sealing: async (change) => {
+      if (isRostered(chat)) await rosterOf(current, chat);
+      return current.chain.sealing(chat, change);
+    },
     refused: (commit) => current.chain.refused(chat, commit),
     material: (commit) => current.chain.material(chat, commit),
   });
@@ -1213,13 +1250,14 @@ const createChatLists = (options) => {
     return { userId: current.userId, deviceId: current.deviceId };
   };
 
-  const priorOf = async (current, chat, { add, remove }) => {
+  const priorOf = async (current, chat, { add, remove, founding }) => {
+    if (founding !== undefined) return 0;
     const alone = add.length === 0 && remove.length === 1;
     const leaving = alone && remove[0] === current.userId;
     if (leaving && requests.isHeld(current, chat)) {
       return (await readHead(current, chat)).roster;
     }
-    return (await readGroup(chat)).roster;
+    return rosterOf(current, chat);
   };
 
   // After `entry/key` or `entry/prior`: the newest entries and roster
