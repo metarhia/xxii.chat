@@ -14,7 +14,14 @@ between both directions.
 | -------------------- | -------- | ------------------------------------ |
 | `XXII_PORT` 8000     | TCP      | web and signaling, or proxy upstream |
 | `XXII_ICE_PORT` 3478 | UDP, TCP | calls between networks               |
-| 49160 to 49359       | UDP      | TURN is on                           |
+| 49160 to 51159       | UDP      | TURN is on                           |
+
+The relay range has 2,000 ports, one for each allocation: 8 devices in a full
+call and 14 in a full video group take at most 22 x 40 = 880, and with TURN over
+TLS each of the two listeners has 1,000. The 40 is a limit on each listener. A
+served device has 40 of its own. Video viewers without a served account share 40
+for each IPv4 address or IPv6 /64, so several of them behind one address can run
+out of relays while the range still has free ports.
 
 ## Install
 
@@ -73,7 +80,7 @@ localhost or a loopback address.
   STUN/TURN listener also stays on loopback. List the proxy addresses in
   `XXII_TRUSTED_PROXIES` and forward `X-Forwarded-For`.
 
-The HTTP proxy handles signaling. Route UDP and TCP 3478 and UDP 49160–49359
+The HTTP proxy handles signaling. Route UDP and TCP 3478 and UDP 49160–51159
 to the ICE interface separately. Behind NAT, bind to the local IP and set
 `XXII_TURN_PUBLIC_ADDRESS` to the public IP that forwards the relay ports.
 The hostname sent to browsers must resolve to the STUN/TURN service.
@@ -90,6 +97,14 @@ its value on the server. A device of a served account that has
 announced its presence should receive TURN URLs from `ice/servers`.
 STUN alone allows direct connections. TURN provides a relay when the
 networks block them.
+
+An error with the code `EPROVIDER` or `ETIMEOUT` in the log means that TURN
+did not take the list of revoked credentials. The node sends it again every
+minute until it succeeds.
+
+An account taken from `XXII_NODE_ADMINS` that never asked for access keeps
+its TURN credentials until they expire, up to 24 hours. Set a new
+`XXII_TURN_SECRET` and restart to end them at once, with those of everybody.
 
 After a restart, test a new call between devices on different networks.
 Temporarily select **Settings → Network → Force relay** on both devices.

@@ -58,6 +58,7 @@ const rightOf = async (client, room, { token, chat, operation }) => {
   groups: new Map(),
   open: new Map(),
   guests: new Map(),
+  names: new Map(),
   count: 0,
   swept: 0,
   members: new WeakMap(),
@@ -133,6 +134,14 @@ const rightOf = async (client, room, { token, chat, operation }) => {
     else guests.delete(room);
   },
 
+  // Present guests by TURN name, in all rooms
+  countName(name, step) {
+    const { names } = domain.video;
+    const count = (names.get(name) ?? 0) + step;
+    if (count > 0) names.set(name, count);
+    else names.delete(name);
+  },
+
   leave(client, { room, peer }) {
     const self = domain.video;
     const peers = self.rooms.get(room);
@@ -143,7 +152,10 @@ const rightOf = async (client, room, { token, chat, operation }) => {
     group.delete(peer);
     peers.delete(peer);
     self.members.get(client)?.delete(peer);
-    if (member.guest) self.countGuest(room, member.source, -1);
+    if (member.guest) {
+      self.countGuest(room, member.source, -1);
+      self.countName(member.name, -1);
+    }
     self.fit(room, group);
     if (group.size > 0) {
       self.publish(room, group);
@@ -159,30 +171,42 @@ const rightOf = async (client, room, { token, chat, operation }) => {
     return true;
   },
 
-  // A right ended: the member leaves at once and learns it
-  expel(room, peer) {
-    const client = domain.video.rooms.get(room)?.get(peer)?.client;
-    if (!client) return;
-    domain.video.leave(client, { room, peer });
-    client.emit('video/peers', { room, peers: [] });
+  // A right ended: the members leave at once and learn it. The TURN name of
+  // an address ends with its last guest in any room
+  expel(members) {
+    const self = domain.video;
+    const ended = new Set();
+    for (const { room, peer } of members) {
+      const member = self.rooms.get(room)?.get(peer);
+      if (!member) continue;
+      const { client, guest, name } = member;
+      self.leave(client, { room, peer });
+      client.emit('video/peers', { room, peers: [] });
+      if (guest) ended.add(name);
+    }
+    if (ended.size === 0) return;
+    self.sweep();
+    domain.ice.revoke([...ended].filter((name) => !self.names.has(name)));
   },
 
   unlinked(hash) {
     const self = domain.video;
     self.epoch++;
     const held = self.links.get(hash);
-    for (const { room, peer } of held?.values() ?? []) self.expel(room, peer);
+    if (held) self.expel([...held.values()]);
   },
 
   ended(scope, operation) {
     const self = domain.video;
     self.epoch++;
+    const members = [];
     for (const [room, group] of self.rooms) {
       for (const [peer, { right }] of group) {
         const isEnded = right.scope === scope && right.operation === operation;
-        if (isEnded) self.expel(room, peer);
+        if (isEnded) members.push({ room, peer });
       }
     }
+    self.expel(members);
   },
 
   drop(client) {
@@ -234,7 +258,7 @@ const rightOf = async (client, room, { token, chat, operation }) => {
     const existing = peers.get(peer);
     if (existing && existing.client !== client) return null;
     if (existing && right === null) {
-      self.leave(client, { room, peer });
+      self.expel([{ room, peer }]);
       return null;
     }
     if (right === null) return null;
@@ -268,6 +292,7 @@ const rightOf = async (client, room, { token, chat, operation }) => {
       client,
       group,
       guest,
+      name: guest ? domain.ice.guestOf(address) : '',
       source: address,
       right: null,
       last: now,
@@ -278,11 +303,16 @@ const rightOf = async (client, room, { token, chat, operation }) => {
     group.set(peer, member);
     peers.set(peer, member);
     self.fit(room, group);
-    if (guest) self.countGuest(room, address, 1);
+    if (guest) {
+      self.countGuest(room, address, 1);
+      self.countName(member.name, 1);
+    }
     self.publish(room, group);
+    const name = guest ? member.name : await domain.ice.deviceOf(client);
+    if (peers.get(peer) !== member) return null;
     return {
       peers: [...group.keys()],
-      iceServers: domain.ice.servers(peer, host),
+      iceServers: domain.ice.servers(name, host),
     };
   },
 

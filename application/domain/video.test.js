@@ -128,6 +128,184 @@
       for (const one of [ada, bob, mallory]) one.close();
     });
 
+    await t.test('TURN names a device, or the address of guests', async () => {
+      const restore = patch(config.metaice, { secret: 'turn-secret' });
+      try {
+        const { user, client, room, token } = await linked();
+        const host = 'chat.example.com';
+        const nameOf = async (viewer, peer) => {
+          const args = { room, peer, token, host };
+          const { iceServers } = ok(await service.announce(viewer, args));
+          return iceServers[1].username.split(':')[1];
+        };
+        const { deviceId } = user.devices.a;
+        const [ada, bob] = [1, 2].map(() => createClient('10.0.37.1'));
+        const far = createClient('10.0.37.2');
+        const [left, right] = [1, 2].map((n) => createClient(`2001:db8::${n}`));
+        const guests = [ada, bob, far, left, right];
+        const names = [];
+        for (const [i, guest] of guests.entries()) {
+          names.push(await nameOf(guest, peerOf(110 + i)));
+        }
+        const [first, second, other, ...network] = names;
+        node.assert.match(first, /^guest-[\w-]{43}$/);
+        node.assert.strictEqual(second, first);
+        node.assert.notStrictEqual(other, first);
+        node.assert.strictEqual(network[0], network[1]);
+        node.assert.strictEqual(new Set(names).size, 3);
+        for (const guest of guests) guest.close();
+        const again = createClient('10.0.37.1');
+        node.assert.strictEqual(await nameOf(again, peerOf(120)), first);
+        node.assert.strictEqual(await nameOf(client, peerOf(12)), deviceId);
+        node.assert.strictEqual(await nameOf(client, peerOf(13)), deviceId);
+        const late = await kit.login(user, 'a');
+        const { recordOf } = domain.accounts;
+        const heal = patch(domain.accounts, {
+          async recordOf(userId) {
+            const record = await recordOf(userId);
+            const devices = record.devices.map((device) => ({
+              ...device,
+              removed: 1,
+            }));
+            return { ...record, devices };
+          },
+        });
+        const args = { room, peer: peerOf(14), token, host };
+        const refused = await service.announce(late, args).finally(heal);
+        node.assert.strictEqual(refused, null);
+        node.assert.strictEqual(service.rooms.get(room).has(args.peer), false);
+        again.close();
+      } finally {
+        restore();
+      }
+    });
+
+    const revocations = (name, run) =>
+      t.test(name, async () => {
+        const calls = [];
+        const restore = patch(config.metaice, { secret: 'turn-secret' });
+        const recover = patch(application, {
+          callProviders: async ({ args }) => {
+            calls.push(Array.from(args, ({ peer }) => peer).sort());
+          },
+        });
+        const until = async (length) => {
+          for (let i = 0; i < 500 && calls.length < length; i++) {
+            await metarhia.metautil.delay(10);
+          }
+          node.assert.strictEqual(calls.length, length);
+        };
+        try {
+          await run({ calls, until, revoked: domain.ice.revoked });
+        } finally {
+          domain.ice.end();
+          for (const peer of domain.ice.revoked.keys()) {
+            const { products } = db.globalstorage;
+            await products.drop('turn-revocation', 'local:ice', peer);
+          }
+          domain.ice.revoked.clear();
+          recover();
+          restore();
+        }
+      });
+    const join = async (viewer, { room, token }, n) => {
+      const args = { room, peer: peerOf(n), token, host: 'chat.example' };
+      const { iceServers } = ok(await service.announce(viewer, args));
+      const [expiry, name] = iceServers[1].username.split(':');
+      const second = Number(expiry) - config.metaice.credentialTtl;
+      return { second, name };
+    };
+    const secondOf = (time) => Math.floor(time / 1000);
+
+    await revocations(
+      'TURN of an address ends with its last guest',
+      async ({ calls, until, revoked }) => {
+        const { guestOf } = domain.ice;
+        const one = await linked();
+        const two = await linked();
+        const three = await linked();
+        const shared = '10.0.38.1';
+        const alone = '10.0.38.2';
+        const [ada, bob, eve] = [1, 2, 3].map(() => createClient(shared));
+        const carol = createClient(alone);
+        const early = createClient('10.0.38.3');
+        await join(ada, one, 15);
+        await join(carol, one, 16);
+        await join(one.client, one, 17);
+        await join(early, one, 18);
+        service.leave(early, { room: one.room, peer: peerOf(18) });
+        await join(bob, two, 19);
+        node.assert.deepStrictEqual(Array.from(service.names), [
+          [guestOf(shared), 2],
+          [guestOf(alone), 1],
+        ]);
+        const hash = hashOf(one.token);
+        ok(await domain.links.unlink(one.client, { hash }));
+        await until(1);
+        node.assert.deepStrictEqual(calls[0], [guestOf(alone)]);
+        const { deviceId } = one.user.devices.a;
+        node.assert.strictEqual(revoked.has(deviceId), false);
+        const name = guestOf(shared);
+        service.unlinked(hashOf(two.token));
+        const next = await join(eve, three, 20);
+        await until(2);
+        node.assert.deepStrictEqual(calls[1], [guestOf(alone), name].sort());
+        node.assert.strictEqual(next.name, name);
+        node.assert.ok(next.second > secondOf(revoked.get(name)));
+        node.assert.strictEqual(service.names.get(name), 1);
+        for (const viewer of [ada, bob, eve, carol, early]) viewer.close();
+        node.assert.strictEqual(service.names.has(name), false);
+      },
+    );
+
+    await revocations(
+      'A renewal that finds the right ended ends the name too',
+      async ({ calls, until, revoked }) => {
+        const file = await linked();
+        const { room, token } = file;
+        const [ada, bob] = [1, 2].map(() => createClient('10.0.38.4'));
+        const { name } = await join(ada, file, 21);
+        await join(bob, file, 22);
+        const renew = (viewer, n) =>
+          service.announce(viewer, { room, peer: peerOf(n), token });
+        const heal = patch(domain.links, { found: async () => null });
+        try {
+          node.assert.strictEqual(await renew(ada, 21), null);
+          node.assert.ok(emptied(ada, room));
+          node.assert.strictEqual(revoked.has(name), false);
+          node.assert.strictEqual(await renew(bob, 22), null);
+          node.assert.strictEqual(revoked.has(name), true);
+        } finally {
+          heal();
+        }
+        await until(1);
+        node.assert.deepStrictEqual(calls, [[name]]);
+        for (const viewer of [ada, bob]) viewer.close();
+      },
+    );
+
+    await revocations(
+      'A guest that stopped renewing does not hold the name',
+      async ({ calls, until, revoked }) => {
+        const one = await linked();
+        const two = await linked();
+        const [ada, bob] = [1, 2].map(() => createClient('10.0.38.5'));
+        const { name } = await join(ada, one, 23);
+        await join(bob, two, 24);
+        const silent = service.rooms.get(two.room).get(peerOf(24));
+        silent.last -= 46000;
+        service.swept = 0;
+        service.unlinked(hashOf(one.token));
+        node.assert.strictEqual(revoked.has(name), true);
+        node.assert.strictEqual(service.rooms.has(two.room), false);
+        const next = await join(bob, two, 24);
+        node.assert.ok(next.second > secondOf(revoked.get(name)));
+        await until(1);
+        node.assert.deepStrictEqual(calls, [[name]]);
+        for (const viewer of [ada, bob]) viewer.close();
+      },
+    );
+
     await t.test(
       'A popular file opens as many groups as it needs',
       async () => {

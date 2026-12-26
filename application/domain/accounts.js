@@ -25,6 +25,20 @@ const { isIntegerInRange, remember } = metarhia.metautil;
 
 const unavailable = () => fail('guest/unavailable');
 
+// Devices that lose their place between two states of a list, and with it
+// their right to TURN
+const endedIn = (before, after) => {
+  if (before === null) return [];
+  const present = new Set();
+  for (const { deviceId, removed } of before.devices) {
+    if (removed === 0) present.add(deviceId);
+  }
+  const ended = after.devices
+    .filter(({ deviceId, removed }) => removed !== 0 && present.has(deviceId))
+    .map(({ deviceId }) => deviceId);
+  return domain.ice.endedOf(after.userId, ended);
+};
+
 const isUserId = (value) => typeof value === 'string' && USER.test(value);
 
 const scopeOf = (userId) => `account:${userId}`;
@@ -478,6 +492,7 @@ const paceOf = (pace, actions, period) => {
     if (checked.state.userId !== userId) throw fail('account/user');
     const { number } = checked.state;
     const isRaise = record !== null && number !== record.number;
+    await domain.ice.remember(endedIn(record, checked.state));
     const marker = isRaise ? await self.mark(userId, number) : null;
     const items = texts.map((text, i) => ({
       operation: checked.ids[i],
@@ -847,5 +862,6 @@ const paceOf = (pace, actions, period) => {
       domain.auth.revalidate(after);
     }
     domain.periods.adminChanged(after);
+    domain.ice.revoke(endedIn(before, after));
   },
 });

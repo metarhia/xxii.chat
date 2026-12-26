@@ -26,8 +26,28 @@ A call controls who gets media. It does not change who can read the chat.
 
 ## TURN
 
-- A user name expires after 24 hours and names one device. A device has at most
-  10 allocations, each with a limit of 5 Mbit/s.
+- A user name expires after 24 hours and names one device, also when the device
+  watches a video. For guests, who watch without a served account, it names
+  their address: one name for an IPv4 address or an IPv6 /64, and one for all
+  whose address is unknown. The name is `guest-` and an HMAC of the address or
+  network with the TURN secret, so it does not show the address and is never a
+  device id.
+- Each name has at most 40 allocations on each listener, each with a limit of
+  5 Mbit/s. Guests behind one address share them.
+- When a device is removed from its account, or an administrator withdraws the
+  account, the node revokes the credentials of the device, or of all devices
+  of the account. TURN refuses them and closes their allocations.
+- The node stores each revocation until the last credential it refuses expires,
+  so a restart does not bring one back. A device whose account is accepted
+  again gets a new credential.
+- A device keeps its credential when it leaves one account while it is signed
+  in as another account that the node serves.
+- When a file link is withdrawn or an entry of an open chat is erased, the node
+  ends the places of the guests who are watching through it. When this leaves
+  no guest from an address in any room, the node revokes the credentials of the
+  address. They stay valid while another guest from it is watching. Leaving a
+  room by itself revokes nothing. A guest who joins after a revocation gets a
+  new credential.
 - Private, loopback, link-local and multicast addresses are refused as peers, so
   TURN is not a way into the operator's network.
 

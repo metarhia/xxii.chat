@@ -858,17 +858,17 @@ for the binary and range formats.
 
 ## Other units
 
-| Method              | Arguments                                                | Result                                              |
-| ------------------- | -------------------------------------------------------- | --------------------------------------------------- |
-| `ice/servers`       | `{ host }`                                               | `RTCIceServer[]`; TURN only for an announced device |
-| `stream/whip`       | `{ call, endpoint, action: 'offer', url, token?, sdp }`  | `{ status, sdp, location, links }`; 30 per minute   |
-| `stream/whip`       | `{ call, endpoint, action: 'delete', location, token? }` | `{ status }`                                        |
-| `video/announce`    | `{ room, peer, host?, source?, token }`                  | `{ peers, iceServers? }` or `null`                  |
-| `video/announce`    | `{ room, peer, host?, source?, chat, operation }`        | the same                                            |
-| `video/signal`      | `{ room, from, to, message }`                            | `true` or `false`                                   |
-| `video/leave`       | `{ room, peer }`                                         | `true` or `false`                                   |
-| `nodeinfo/describe` | `{ endpoint, nonce? }`, signed in                        | `{ endpoint }` or a signed description              |
-| `system/introspect` | array of unit names with optional `.version`             | signatures by requested name, unknown units omitted |
+| Method              | Arguments                                                | Result                                                                  |
+| ------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `ice/servers`       | `{ host }`                                               | `RTCIceServer[]`; TURN only for an announced device of a served account |
+| `stream/whip`       | `{ call, endpoint, action: 'offer', url, token?, sdp }`  | `{ status, sdp, location, links }`; 30 per minute                       |
+| `stream/whip`       | `{ call, endpoint, action: 'delete', location, token? }` | `{ status }`                                                            |
+| `video/announce`    | `{ room, peer, host?, source?, token }`                  | `{ peers, iceServers? }` or `null`                                      |
+| `video/announce`    | `{ room, peer, host?, source?, chat, operation }`        | the same                                                                |
+| `video/signal`      | `{ room, from, to, message }`                            | `true` or `false`                                                       |
+| `video/leave`       | `{ room, peer }`                                         | `true` or `false`                                                       |
+| `nodeinfo/describe` | `{ endpoint, nonce? }`, signed in                        | `{ endpoint }` or a signed description                                  |
+| `system/introspect` | array of unit names with optional `.version`             | signatures by requested name, unknown units omitted                     |
 
 Without a nonce, `nodeinfo/describe` returns the normalized endpoint
 (`nodeinfo/unavailable` for an unusable address). A device sends a fresh
@@ -885,8 +885,13 @@ A video room is a file: `room` is its digest, and the viewers pass its
 chunks to each other. Whoever may read the file now joins: by the token of
 a link, or by an entry of an open chat or feed that holds it. The right is
 checked at joining and at every announce, which renews the place within
-45 s. Only the first reply includes `iceServers`. A withdrawn link or
-an erased entry ends the place at once with `video/peers` and no peers.
+45 s. Only the first reply includes `iceServers`. Their TURN credential names
+the device of a served account. For anyone else, a guest, the node derives the
+name from the address of the connection: one name for an IPv4 address or an
+IPv6 /64, which does not show the address. A withdrawn link or an erased entry
+ends the place at once with `video/peers` and no peers. When this leaves no
+guest from an address in any room, the credentials of that address end too.
+Leaving a room by itself ends no credential.
 A refused announce gives `null`.
 A peer id is a lowercase UUID. Each peer may send 120 signals per 10 s
 inside its group. `message` is a Metacom RTC frame within the bounds of

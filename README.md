@@ -757,7 +757,7 @@ config is a `.js` or `.json` options file. `SIGINT` and `SIGTERM` exit 0.
 A failed listen exits 1.
 
 Open the ICE port for UDP and TCP and the relay range for UDP. The default
-relay range is `49160-49359`. Open the TLS port only when TLS is configured.
+relay range is `49160-51159`. Open the TLS port only when TLS is configured.
 
 Settings > Network still holds public STUN, user servers, and force relay.
 
@@ -919,6 +919,9 @@ along with the account's standing on the node.
 - `npm run test:app`: application tests in impress test mode
 - `npm run test:calls`: headless Chrome with fake camera, microphone, and
   screen capture for call scenarios
+- `node --test test/turn-revocation.js`: a removed device loses its TURN relay,
+  and stays without it after a restart; guests of one address share a relay name
+  until the link of the last one is withdrawn
 - `node --test test/ice.js`: STUN and TURN URL checks. Calls network
   settings keep public STUN off by default, store user servers, and can
   force relay

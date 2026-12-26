@@ -13,7 +13,13 @@
 
 The name in the URLs is `host` from the configuration, otherwise the name in the
 address bar. A TURN user name is `<expiry>:<device>`, and the password is an
-HMAC of it, so the TURN thread needs no state of the application.
+HMAC of it. A viewer of a video without a served account has a
+[name of its address](security.md#turn) in place of the device.
+
+The TURN threads check a credential without the application, except for
+[revoked ones](security.md#turn): the node sends them the whole list at start
+and after every change. If a thread does not take the list, the node logs the
+error and sends the list again after a minute.
 
 The tab keeps the ICE list for a minute and discards it when the server
 connection changes, so a call starts with a new TURN credential.
