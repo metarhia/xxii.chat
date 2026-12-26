@@ -1,16 +1,16 @@
 import { fail, b64u, unb64u, isB64u, isHex, hex } from './canonical.js';
 import { canonicalText, isUserText, isPlainObject } from './canonical.js';
 import { hasExactKeys } from './canonical.js';
-import { hashBody, isAgreementPublic, sign, verify } from './suite.js';
+import { hashBody, sign, verify } from './suite.js';
 import { toRecord, bodyOf } from './identity-records.js';
 import { deviceIdOf } from './ids.js';
 import { makeKey, checkKey, sealSeedFor } from './account-keys.js';
+import { isPublicText, isSeal } from './account-keys.js';
 
 const VERSION = 2;
 const DESCRIPTOR_VERSION = 1;
 const EVENT_MAX_BYTES = 8192;
 const POP_MAX_BYTES = 1024;
-const SEALED_BYTES = 48;
 const MAX_DEVICES = 32;
 const NAME_MAX_BYTES = 64;
 const NAME_MAX_POINTS = 32;
@@ -29,14 +29,6 @@ const FIELDS = new Map([
   ['recover', [...LINK, 'device', 'pop', 'keep', 'recovery', 'key']],
 ]);
 
-const isPublic = (text) => isB64u(text, 32) && isAgreementPublic(unb64u(text));
-
-const isSeal = (pair) =>
-  Array.isArray(pair) &&
-  pair.length === 2 &&
-  isB64u(pair[0], 32) &&
-  isB64u(pair[1], SEALED_BYTES);
-
 const isIdList = (list) =>
   Array.isArray(list) &&
   list.length < MAX_DEVICES &&
@@ -53,7 +45,7 @@ const checkDevice = async (device) => {
     device.v === DESCRIPTOR_VERSION &&
     KINDS.includes(device.kind) &&
     isB64u(device.sign, 32) &&
-    isPublic(device.enc) &&
+    isPublicText(device.enc) &&
     isUserText(device.name, NAME_MAX_BYTES, NAME_MAX_POINTS);
   if (!isShape) fail('account/shape');
   const expected = await deviceIdOf(unb64u(device.sign));
@@ -64,7 +56,7 @@ const checkRecovery = (recovery) => {
   const isShape =
     hasExactKeys(recovery, ['sign', 'enc']) &&
     isB64u(recovery.sign, 32) &&
-    isPublic(recovery.enc);
+    isPublicText(recovery.enc);
   if (!isShape) fail('account/shape');
 };
 
@@ -448,6 +440,6 @@ const createRecover = async (options) => {
 export { VERSION, EVENT_MAX_BYTES, MAX_DEVICES };
 export { readEvent, eventIdOf, startState, applyEvent, replay };
 export { verifyIssuer };
-export { deviceOf, isFullAt, fullDevices, verifyPop };
+export { deviceOf, isPresent, isFullAt, fullDevices, verifyPop };
 export { signPop, createGenesis, createAdd, createRemove, createAdmin };
 export { createRecovery, createRecover };

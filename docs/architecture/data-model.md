@@ -1,8 +1,7 @@
 # Data model
 
 Source of truth: `application/static/storage-schema.js`, used by both the
-browser and the node. `application/schemas/*.js` describes some entities in
-Metaschema syntax, but storage does not read it.
+browser and the node.
 
 ## Identity of a record
 

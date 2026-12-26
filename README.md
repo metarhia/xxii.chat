@@ -560,7 +560,8 @@ recording mix.
 Studio can also send the program live over WHIP (RFC 9725) to a media server
 such as MediaMTX or a service with a WHIP ingest. In the Studio panel, add
 **Destinations** with a name, the WHIP address (`https:`, or `http:` for
-`localhost`), a token, and a bitrate of 1 to 20 Mbps, and enable up to two.
+`localhost` and other loopback addresses), a token, and a bitrate of 1 to 20
+Mbps, and enable up to two.
 They are saved in this browser (`xxii:destinations`), and the token is never
 sent to the call. **Go live** works with Studio on or off and uses the same
 program as recording, so both can run together. Each destination shows

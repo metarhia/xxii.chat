@@ -31,8 +31,14 @@ interface AccountTexts {
   state(): AccountState;
 }
 
+interface AddedDevice {
+  deviceId: string;
+  added: number;
+}
+
+declare function byAdded(a: AddedDevice, b: AddedDevice): number;
 declare function isRegistered(store: AccountTexts): Promise<boolean>;
 declare function viewOf(store: AccountTexts): Promise<AccountView>;
 
 export { AccountDevice, AccountView, AccountSummary, AccountTexts };
-export { isRegistered, viewOf };
+export { byAdded, isRegistered, viewOf };

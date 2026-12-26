@@ -1,28 +1,28 @@
-const PUBLIC_CODES = new Set([
-  'protocol/unsupported',
-  'auth/required',
-  'auth/denied',
-  'auth/origin',
-  'auth/size',
-  'auth/busy',
-  'auth/limit',
-  'auth/too-many',
-  'auth/session',
-  'auth/challenge',
-  'auth/expired',
-  'auth/audience',
-  'auth/binding',
-  'auth/role',
-  'auth/version',
-  'auth/user',
-  'auth/device',
-  'auth/descriptor',
-  'auth/signature',
-  'auth/revoked',
-  'auth/unknown-user',
-  'auth/response-shape',
-  'auth/invalid',
-]);
+const ERRORS = {
+  'protocol/unsupported': 'Protocol is not supported',
+  'auth/required': 'Authentication is required',
+  'auth/denied': 'Permission denied',
+  'auth/origin': 'Origin is not accepted',
+  'auth/size': 'Response is too large',
+  'auth/busy': 'Authentication is busy',
+  'auth/limit': 'Too many authentication attempts',
+  'auth/too-many': 'Too many outstanding challenges',
+  'auth/session': 'A protected session is required to sign in',
+  'auth/challenge': 'Unknown or used challenge',
+  'auth/expired': 'Challenge expired',
+  'auth/audience': 'Wrong audience',
+  'auth/binding': 'Response is bound to another session',
+  'auth/role': 'Wrong role',
+  'auth/version': 'Unsupported version',
+  'auth/user': 'User does not match',
+  'auth/device': 'Device does not match',
+  'auth/descriptor': 'Device descriptor does not match the account',
+  'auth/signature': 'Invalid signature',
+  'auth/revoked': 'Device is revoked',
+  'auth/unknown-user': 'Account is unknown',
+  'auth/response-shape': 'Invalid response',
+  'auth/invalid': 'Invalid authentication data',
+};
 
 const MODULES = [
   ['auth', 'auth.js'],
@@ -31,17 +31,15 @@ const MODULES = [
   ['home', 'node-home.js'],
 ];
 
-const { fail } = lib.shared;
+const { fail, isFailure, sourceOf } = lib.shared;
 
 const publicError = (error) => {
-  if (error instanceof DomainError) return error;
+  if (isFailure(error)) return error;
   const code = error?.code;
-  if (PUBLIC_CODES.has(code)) return fail(code, error.reason);
+  if (Object.hasOwn(ERRORS, code)) return fail(code, error.reason);
   const reason = typeof code === 'string' ? code : 'unknown';
   return fail('auth/invalid', reason);
 };
-
-const sourceOf = (client) => `${client?.source ?? ''}`;
 
 const clientOf = (target) => target?.client ?? target;
 
@@ -52,6 +50,14 @@ const isLive = (client, state) =>
   domain.auth.states.get(client) === state && isEstablished(client);
 
 const unavailable = () => fail('guest/unavailable');
+
+const vacate = (client) => {
+  domain.presence.leave(client);
+  domain.call?.drop?.(client)?.catch(() => {});
+  domain.video.drop(client);
+  domain.pairing.revoke(client);
+  domain.accounts.release(client);
+};
 
 const RELEASES = [
   ['presence', 'release'],
@@ -65,6 +71,8 @@ const RELEASES = [
 ];
 
 ({
+  errors: { ...ERRORS, 'guest/unavailable': 'Guest access is unavailable' },
+
   lib: null,
   table: null,
   states: new WeakMap(),
@@ -129,8 +137,19 @@ const RELEASES = [
     const { states } = domain.auth;
     let state = states.get(client);
     if (state !== undefined) return state;
-    state = { failures: 0, issued: 0, principal: null, usedAt: 0 };
-    state.founding = null;
+    state = {
+      failures: 0,
+      issued: 0,
+      principal: null,
+      usedAt: 0,
+      founding: null,
+      guest: '',
+      ordinary: false,
+      ended: false,
+      pending: null,
+      permissions: null,
+      permissionTimer: null,
+    };
     states.set(client, state);
     domain.auth.watch(client);
     return state;
@@ -343,8 +362,8 @@ const RELEASES = [
       events.length <= config.accounts.events;
     if (!isList) return null;
     const state = await domain.accounts.check(events);
-    const isState = !(state instanceof DomainError);
-    return isState && state.userId === userId ? state : null;
+    const isOwn = !isFailure(state) && state.userId === userId;
+    return isOwn ? state : null;
   },
 
   // The session of an account without a list keeps the founding events
@@ -389,11 +408,7 @@ const RELEASES = [
         previous.userId !== principal.userId ||
         previous.deviceId !== principal.deviceId
       ) {
-        domain.presence.leave(client);
-        domain.call.drop(client).catch(() => {});
-        domain.video.drop(client);
-        domain.pairing.revoke(client);
-        domain.accounts.release(client);
+        vacate(client);
       }
     }
     const administrator = domain.admission.administers(principal);
@@ -441,6 +456,8 @@ const RELEASES = [
     if (domain.auth.principal(client) === null) return;
     domain.auth.states.get(client).usedAt = Date.now();
   },
+
+  isEstablished,
 
   isSignedIn(client, principal) {
     const state = domain.auth.states.get(client);
@@ -507,7 +524,7 @@ const RELEASES = [
   // serves, `read` takes a storage device and a withdrawn account too
   async require(target, right = 'write') {
     const found = await domain.auth.current(target);
-    if (found instanceof DomainError) return found;
+    if (isFailure(found)) return found;
     const { principal, device } = found;
     if (!domain.admission.permits(principal, right)) {
       return fail('admission/required');
@@ -548,11 +565,7 @@ const RELEASES = [
     const state = domain.auth.states.get(client);
     if (!state || state.principal === null) return;
     domain.auth.detach(client, state);
-    domain.presence.leave(client);
-    domain.call?.drop?.(client)?.catch(() => {});
-    domain.video.drop(client);
-    domain.pairing.revoke(client);
-    domain.accounts.release(client);
+    vacate(client);
     try {
       client.emit('auth/closed', { reason });
     } catch {

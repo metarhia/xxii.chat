@@ -13,7 +13,7 @@ xxii.chat/
 │   ├── lib/                      small helpers for the server
 │   ├── db/globalstorage/         open and close the server storage
 │   ├── config/                   settings, `<name>.<MODE>.js` overrides
-│   ├── schemas/                  entity descriptions loaded by Impress
+│   ├── schemas/                  database name and custom types for Impress
 │   ├── cert/<name>/              TLS certificates, not in Git
 │   ├── data/                     server data, not in Git
 │   └── static/                   everything the browser loads

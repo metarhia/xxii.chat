@@ -677,5 +677,5 @@ class ChatWindow {
   }
 }
 
-export { ChatWindow, scopeOf, commentsOf, placeOf, dueOf, watchUrlOf, PAGE };
+export { ChatWindow, scopeOf, commentsOf, placeOf, dueOf, watchUrlOf };
 export { needsDelete };

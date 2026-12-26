@@ -1,12 +1,11 @@
+import { chunksOf } from './metautil.js';
 import { fail } from './canonical.js';
-import { chatOf, checkFounding, isChat } from './chat-entry.js';
-import { isRostered } from './chat-entry.js';
-import { readStored } from './chat-entry.js';
+import { chatOf, checkFounding } from './chat-entry.js';
+import { isListed, isRostered } from './chat-entry.js';
 import { randomId } from './ids.js';
 import { membersRule } from './chat-states.js';
 import { queryPage } from './query-pages.js';
 import { productRecord } from './storage-schema.js';
-import { chunksOf } from './chat-pages.js';
 
 const MEMBER = 'chat-member';
 const GROUP = 'chat-group';
@@ -16,9 +15,6 @@ const LEADERS = ['owner', 'admin'];
 const REPAIR_MS = 30000;
 
 const bySeq = (a, b) => a.seq - b.seq;
-
-// Open chats keep a roster of their owners and admins only
-const hasRoster = (chat) => isChat(chat) && chatOf(chat).kind === 'chat';
 
 const isClosedGroup = (chat) => {
   const { kind, mode } = chatOf(chat);
@@ -31,8 +27,8 @@ const createChatRoster = (options) => {
   const { storage, products, lockOf, once, session, changed } = options;
   const { call, isOnline, quietly, readHead, changeHead, storedAt } = options;
   const { dropRecord, dropScope, epochOf } = options;
-  const { checkEntry, openBody, verifiedAt, fetchFound, tell } = options;
-  const { files, notedMembers = () => {} } = options;
+  const { parsedOf, checkEntry, openBody, verifiedAt } = options;
+  const { fetchFound, tell, files, notedMembers = () => {} } = options;
 
   const memberScope = (chat) => `local:${MEMBER}:${chat}`;
 
@@ -109,15 +105,15 @@ const createChatRoster = (options) => {
     return { items, next };
   };
 
-  const rolesOf = async (chat, author, body) => {
+  const membersNamed = async (chat, author, body) => {
     const named = [author, ...body.remove];
     for (const item of body.add) named.push(item.userId);
-    const roles = new Map();
+    const found = new Map();
     for (const userId of named) {
       const member = await readMember(chat, userId);
-      if (member !== null) roles.set(userId, member.role);
+      if (member !== null) found.set(userId, member);
     }
-    return roles;
+    return found;
   };
 
   // The first `members` entry founds the chat: its id is the founding's
@@ -135,13 +131,15 @@ const createChatRoster = (options) => {
       return { ...group, problem: 'entry/founding' };
     }
     const writers = founding?.writers ?? group.writers;
-    const roles = await rolesOf(chat, author, body);
+    const named = await membersNamed(chat, author, body);
+    const roles = new Map();
+    for (const [userId, member] of named) roles.set(userId, member.role);
     const check = membersRule({ roles, owners: group.owners }, author, body);
     if (check.code !== '') return { ...group, problem: check.code };
     const scope = memberScope(chat);
     let { leaders, members } = group;
     for (const { userId, role } of body.add) {
-      const known = await readMember(chat, userId);
+      const known = named.get(userId) ?? null;
       const since = known?.since ?? seq;
       const by = known?.by ?? author;
       const data = { userId, account: userId, chat, role, at: seq, since, by };
@@ -186,7 +184,7 @@ const createChatRoster = (options) => {
     let hint = 0;
     for (const entry of entries) {
       if (entry.erased) continue;
-      const { header } = readStored(entry).entry;
+      const { header } = parsedOf(entry);
       if (header.type !== 'members') continue;
       const parsed = await checkEntry(current, chat, entry).catch(() => null);
       if (parsed !== null) found.push({ parsed, seq: entry.seq });
@@ -369,7 +367,7 @@ const createChatRoster = (options) => {
     let newest = null;
     for (const entry of entries) {
       if (entry.erased) continue;
-      const { header } = readStored(entry).entry;
+      const { header } = parsedOf(entry);
       const isAbout = header.type === 'about';
       if (isAbout && entry.seq > (newest?.seq ?? 0)) newest = entry;
     }
@@ -396,7 +394,7 @@ const createChatRoster = (options) => {
   };
 
   const learnGroup = async (current, chat, entries) => {
-    if (!hasRoster(chat)) return;
+    if (!isListed(chat)) return;
     const { found, hint } = await membersIn(current, chat, entries);
     const isAdded = found.some(({ parsed }) => isAdding(current, chat, parsed));
     if (found.length > 0) {
@@ -433,7 +431,7 @@ const createChatRoster = (options) => {
   };
 
   const groupSummary = async (current, head, isRequest = false) => {
-    if (!hasRoster(head.chat)) return noGroup;
+    if (!isListed(head.chat)) return noGroup;
     const own = await readMember(head.chat, current.userId);
     const kept = own?.role ?? head.role;
     const role = head.removed ? null : kept;
@@ -507,4 +505,4 @@ const createChatRoster = (options) => {
   };
 };
 
-export { createChatRoster, hasRoster, isClosedGroup, MEMBER_PAGE };
+export { createChatRoster, isClosedGroup, MEMBER_PAGE };

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { setTimeout: pause } = require('node:timers/promises');
 
 const build = require('./fixtures/multi-device/account-build.js');
+const { createUntil } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const CLOSED = 'chat:closed:abcdefghijklmnopqrstuA';
@@ -18,15 +19,7 @@ const BURST = 20;
 const CONFLICT = 'chats/conflict';
 const ACCOUNTS = 1000;
 
-const until = async (check, what) => {
-  const started = Date.now();
-  for (;;) {
-    const isDone = await check();
-    if (isDone) return;
-    if (Date.now() - started > WAIT_MS) assert.fail(`waited for ${what}`);
-    await pause(5);
-  }
-};
+const until = createUntil({ waitMs: WAIT_MS, stepMs: 5 });
 
 const nodeOf = () => {
   const node = { calls: [], answers: [], online: true, seq: 0 };

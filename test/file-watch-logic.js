@@ -9,7 +9,7 @@ const OPEN = `chat:open:${'A'.repeat(22)}`;
 const OPERATION = `${'E'.repeat(21)}A`;
 
 const load = async () => {
-  const [watch, viewer, manifest, chunks, details, links, canonical] =
+  const [watch, viewer, manifest, chunks, details, links, canonical, ids] =
     await Promise.all([
       import('../application/static/file-watch.js'),
       import('../application/static/file-viewer.js'),
@@ -18,8 +18,9 @@ const load = async () => {
       import('../application/static/file-details.js'),
       import('../application/static/file-links.js'),
       import('../application/static/canonical.js'),
+      import('../application/static/ids.js'),
     ]);
-  return { watch, viewer, manifest, chunks, details, links, canonical };
+  return { watch, viewer, manifest, chunks, details, links, canonical, ids };
 };
 
 const fileOf = async (lib, length, fileKey = null, poster = '') => {
@@ -100,7 +101,7 @@ test('a link page plays a sealed file by ranges through its tab', async () => {
   const lib = await load();
   const fileKey = lib.manifest.newFileKey();
   const file = await fileOf(lib, 2_500_000, fileKey);
-  const token = lib.links.newToken();
+  const token = lib.ids.newToken();
   const key = lib.manifest.fileKeyText(fileKey);
   const node = nodeOf(lib, file, [token]);
   const link = { blob: file.blob, token, key, details: file.details };
@@ -149,7 +150,7 @@ test('a final range beyond 4 GiB and at the file limit', async (t) => {
       [head.id, lib.canonical.utf8(head.text)],
       [last.id, last.bytes],
     ]);
-    const token = lib.links.newToken();
+    const token = lib.ids.newToken();
     const key = lib.manifest.fileKeyText(fileKey);
     const page = { blob: head.id, token, key, details: '' };
     const node = nodeOf(lib, { blobs }, [token]);
@@ -211,7 +212,7 @@ test('a withdrawn link or another page gives nothing', async () => {
   const lib = await load();
   const fileKey = lib.manifest.newFileKey();
   const file = await fileOf(lib, 1000, fileKey);
-  const token = lib.links.newToken();
+  const token = lib.ids.newToken();
   const key = lib.manifest.fileKeyText(fileKey);
   const node = nodeOf(lib, file, []);
   const link = { blob: file.blob, token, key, details: '' };
@@ -234,7 +235,7 @@ test('a withdrawn link or another page gives nothing', async () => {
 test('a busy node is told at once, so viewers can be asked', async () => {
   const lib = await load();
   const file = await fileOf(lib, 1000);
-  const token = lib.links.newToken();
+  const token = lib.ids.newToken();
   const node = nodeOf(lib, file, [token]);
   const page = lib.links.linkUrlOf({ blob: file.blob, token, key: '' });
   const tab = watchOf(lib, page, node);
@@ -267,7 +268,7 @@ test('library rows read only the details by token or chat', async (t) => {
   const poster = Uint8Array.of(7, 8, 9);
   const file = await fileOf(lib, 100, fileKey, lib.canonical.b64u(poster));
   const { blob, details } = file;
-  const token = lib.links.newToken();
+  const token = lib.ids.newToken();
   const key = lib.manifest.fileKeyText(fileKey);
   const page = { blob, details, token, key };
   const node = nodeOf(lib, file, [token]);
@@ -324,7 +325,7 @@ test('a saved poster belongs to its file and account', async (t) => {
 
 test('library and player enforce the same details limit', async (t) => {
   const lib = await load();
-  const token = lib.links.newToken();
+  const token = lib.ids.newToken();
   const link = { blob: 'ab'.repeat(32), details: 'cd'.repeat(32), token };
   const limits = [];
   const nodeBlobs = {
@@ -350,7 +351,7 @@ test('the worker refuses malformed details requests', async (t) => {
   const lib = await load();
   const file = await fileOf(lib, 100);
   const { blob, details } = file;
-  const token = lib.links.newToken();
+  const token = lib.ids.newToken();
   const node = nodeOf(lib, file, [token]);
   const { api } = await guest(t, { nodeBlobs: node });
   const link = { blob, details, token };
@@ -379,7 +380,7 @@ test('a guest resumes a sealed copy and plays offline', async (t) => {
   const encoded = lib.canonical.b64u(poster);
   const file = await fileOf(lib, 1_200_000, fileKey, encoded);
   const { blob, details, blobs, ids, plaintext } = file;
-  const token = lib.links.newToken();
+  const token = lib.ids.newToken();
   const key = lib.manifest.fileKeyText(fileKey);
   const page = { blob, details, token, key };
   const href = lib.links.linkUrlOf(page);
@@ -425,7 +426,7 @@ test('a guest resumes a sealed copy and plays offline', async (t) => {
   const text = await service.api.details({ blob, details, token });
   assert.deepEqual(lib.canonical.utf8(text), blobs.get(details));
   assert.deepEqual(await lib.viewer.posterOf(page, service.api), poster);
-  const wrong = { ...page, key: lib.links.newToken() };
+  const wrong = { ...page, key: lib.ids.newToken() };
   await assert.rejects(lib.viewer.posterOf(wrong, service.api), {
     code: 'file/details',
   });
@@ -485,7 +486,7 @@ test('the worker refuses a forged manifest and wrong chunks', async (t) => {
   const file = await fileOf(lib, 128, fileKey);
   const { blob, blobs, ids } = file;
   const key = lib.manifest.fileKeyText(fileKey);
-  const token = lib.links.newToken();
+  const token = lib.ids.newToken();
   const page = { blob, token, key, details: '' };
   const service = await guest(t);
   const href = lib.links.linkUrlOf(page);

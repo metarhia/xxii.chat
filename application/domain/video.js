@@ -14,10 +14,8 @@ const RETRIES = 3;
 
 const isRoom = (value) => typeof value === 'string' && ROOM.test(value);
 const isPeer = (value) => typeof value === 'string' && PEER.test(value);
-const isSmallString = (value, limit) =>
-  typeof value === 'string' && value.length <= limit;
 
-const isFailure = (value) => value instanceof DomainError;
+const { isFailure } = lib.shared;
 
 const isServed = (client) => {
   const principal = domain.auth.states.get(client)?.principal ?? null;
@@ -53,36 +51,6 @@ const rightOf = async (client, room, { token, chat, operation }) => {
   const { scope } = lease;
   const binary = await domain.blobs.readable(scope, room, operation);
   return binary ? { link: null, scope, operation } : null;
-};
-
-const validSignal = (from, to, data) => {
-  if (
-    data?.protocol !== 'metacom:rtc' ||
-    data.version !== 1 ||
-    data.source !== from ||
-    data.target !== to ||
-    !isPeer(data.generation)
-  ) {
-    return false;
-  }
-  const { description, candidate } = data;
-  if (description) {
-    return (
-      candidate === undefined &&
-      ['offer', 'answer'].includes(description.type) &&
-      typeof description.sdp === 'string' &&
-      description.sdp.length <= 65536
-    );
-  }
-  return (
-    isSmallString(candidate?.candidate, 2048) &&
-    (candidate.sdpMid === null || isSmallString(candidate.sdpMid, 64)) &&
-    (candidate.sdpMLineIndex === null ||
-      Number.isSafeInteger(candidate.sdpMLineIndex)) &&
-    (candidate.usernameFragment === null ||
-      candidate.usernameFragment === undefined ||
-      isSmallString(candidate.usernameFragment, 256))
-  );
 };
 
 ({
@@ -323,38 +291,18 @@ const validSignal = (from, to, data) => {
     const peers = domain.video.rooms.get(room);
     const source = peers?.get(from);
     const target = peers?.get(to);
-    if (
-      source?.client !== client ||
-      target?.group !== source.group ||
-      from === to ||
-      !validSignal(from, to, message)
-    ) {
+    if (source?.client !== client || target?.group !== source.group) {
       return false;
     }
+    const data = lib.signal.frameOf(message, from, to);
+    // The links of a room carry data only
+    if (data === null || data.media) return false;
     const now = Date.now();
     if (now - source.window >= SIGNAL_WINDOW) {
       source.window = now;
       source.signals = 0;
     }
     if (++source.signals > MAX_SIGNALS) return false;
-    const { protocol, version, generation, description, candidate } = message;
-    const data = { protocol, version, source: from, target: to, generation };
-    if (description) {
-      data.description = { type: description.type, sdp: description.sdp };
-    } else {
-      const {
-        candidate: line,
-        sdpMid,
-        sdpMLineIndex,
-        usernameFragment,
-      } = candidate;
-      data.candidate = {
-        candidate: line,
-        sdpMid,
-        sdpMLineIndex,
-        usernameFragment,
-      };
-    }
     target.client.emit('video/signal', { room, message: data });
     return true;
   },

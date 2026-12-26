@@ -1,12 +1,13 @@
+import { codeOf } from './canonical.js';
 import { chatOf, isShown } from './chat-entry.js';
 import { TARGETS } from './chat-entry.js';
-import { readStored } from './chat-entry.js';
 import { applyEntry, blankState, changeAllowed } from './chat-states.js';
 import { settleDirect } from './direct-changes.js';
 import { isErasing } from './chat-states.js';
 import { positionsOf } from './chat-states.js';
 import { queryPage } from './query-pages.js';
 import { productRecord } from './storage-schema.js';
+import { isDirectScope } from './scopes.js';
 
 const STATE = 'chat-state';
 const SWEEP_PAGE = 128;
@@ -16,8 +17,6 @@ const HOUR_MS = 60 * 60 * 1000;
 const SWEEP_MS = 5 * 60 * 1000;
 const SWEEP_ROUNDS = 16;
 const OPENED = ['edit', 'end', 'pin', 'unpin'];
-
-const codeOf = (error) => (typeof error?.code === 'string' ? error.code : '');
 
 const unknownTarget = () => ({
   seq: 0,
@@ -63,7 +62,7 @@ const settleChanges = (info, state, changes) => {
 // content when it is due
 const createChatChanges = (options) => {
   const { storage, products, report, lockOf, copyOf } = options;
-  const { dropRecord, dropScope, checkEntry, leadsAt } = options;
+  const { dropRecord, dropScope, parsedOf, checkEntry, leadsAt } = options;
 
   const stateScope = (chat) => `local:${STATE}:${chat}`;
 
@@ -103,7 +102,7 @@ const createChatChanges = (options) => {
     if (found === null || found.erased) {
       return blankState(target, unknownTarget());
     }
-    const { type, userId } = readStored(found).entry.header;
+    const { type, userId } = parsedOf(found).header;
     const { seq, period } = found;
     return blankState(target, { seq, type, userId, period, blobs: [] });
   };
@@ -159,7 +158,7 @@ const createChatChanges = (options) => {
           const base = bases.get(target) ?? null;
           if (await settleOne(chat, target, list, base)) targets.push(target);
         } catch (error) {
-          if (chat.startsWith('direct:')) throw error;
+          if (isDirectScope(chat)) throw error;
           if (!codeOf(error).startsWith('entry/')) report(error);
         }
       }
@@ -178,7 +177,7 @@ const createChatChanges = (options) => {
     if (parsed === null) return null;
     const { type, userId, target } = parsed.header;
     const { seq, period } = entry;
-    if (chat.startsWith('direct:')) {
+    if (isDirectScope(chat)) {
       const { scope, seen, opId } = parsed.header;
       const item = { scope, target, opId, seen, type, userId, seq, period };
       await current.order.change(chat, item);
@@ -209,8 +208,8 @@ const createChatChanges = (options) => {
   });
 
   const noteChange = async (current, chat, entry, found) => {
-    const { header } = readStored(entry).entry;
-    const direct = chat.startsWith('direct:');
+    const { header } = parsedOf(entry);
+    const direct = isDirectScope(chat);
     if (isShown(header.type) || (direct && header.type === 'profile')) {
       if (direct) await checkEntry(current, chat, entry);
       found.bases.set(header.opId, baseOf(entry, header));
@@ -313,7 +312,7 @@ const createChatChanges = (options) => {
       const found = state.seq > 0 ? null : await copy.find(target);
       const foundSeq = found?.seq ?? 0;
       const seq = state.seq > 0 ? state.seq : foundSeq;
-      if (chat.startsWith('direct:')) {
+      if (isDirectScope(chat)) {
         if (seq > 0) await eraseAt(copy, seq);
         await current.order.drop(chat, target);
         const erase = (at) => eraseAt(copy, at);

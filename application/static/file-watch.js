@@ -1,3 +1,4 @@
+import { anySignal } from './metautil.js';
 import { coded, fail, isCount, utf8 } from './canonical.js';
 import { MAX_CHUNK, TAG_BYTES, blobIdOf } from './file-manifest.js';
 import { entryOf, storedManifest } from './file-manifest.js';
@@ -53,9 +54,7 @@ const readWatchBlob = async (page, id, node, cache, requested) => {
   let bytes = await cache?.read(id);
   if (!bytes && node) {
     const busy = new AbortController();
-    const signal = requested
-      ? AbortSignal.any([requested, busy.signal])
-      : busy.signal;
+    const signal = anySignal(requested, busy.signal);
     const onWait = () => busy.abort(coded('blob/busy'));
     bytes = await readNode(page, id, node, { limit, signal, onWait });
   }

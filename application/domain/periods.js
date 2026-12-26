@@ -16,19 +16,10 @@ const REFUSALS = new Map([
   ['EINVALID', 'periods/admin'],
 ]);
 
-const fail = (code) => new DomainError(code);
-const isFailure = (value) => value instanceof DomainError;
-const isSeq = (value) => Number.isSafeInteger(value) && value > 0;
-const isTime = (value) => Number.isSafeInteger(value) && value >= 0;
+const { fail, isFailure, emit } = lib.shared;
+const { isIntegerInRange } = metarhia.metautil;
 
-const emit = (client, name, data) => {
-  try {
-    client.emit(name, data);
-  } catch {
-    return false;
-  }
-  return true;
-};
+const isSeq = (value) => isIntegerInRange(value, 1);
 
 const BLANK_PROBLEM = {
   period: -1,
@@ -77,17 +68,11 @@ const blankRun = (started) => ({
   },
 
   limit(userId) {
-    const { rates } = domain.periods;
     const { rate, window } = config.periods;
-    const now = Date.now();
-    if (rates.size > RATE_KEYS) {
-      for (const [key, entry] of rates) {
-        if (now - entry.start >= window) rates.delete(key);
-      }
-    }
-    const options = { now, window, rate, count: 1, code: 'periods/rate' };
+    const limits = { window, rate, size: RATE_KEYS + 1, code: 'periods/rate' };
+    const options = { ...limits, now: Date.now() };
     try {
-      lib.limiter.touch(rates, userId, options);
+      lib.limiter.touch(domain.periods.rates, userId, options);
     } catch (error) {
       return error;
     }
@@ -249,8 +234,8 @@ const blankRun = (started) => ({
 
   async stoppedBy() {
     const { products } = db.globalstorage;
-    const options = { entity: CHECK, scope: SCOPE };
-    return (await products.read(STOPPED, options))?.data.record ?? null;
+    const data = await products.data(CHECK, SCOPE, STOPPED);
+    return data?.record ?? null;
   },
 
   async keepStopped(record) {
@@ -286,7 +271,7 @@ const blankRun = (started) => ({
   async confirm(client, args) {
     try {
       const { time } = args ?? {};
-      if (!isTime(time)) return fail('periods/invalid');
+      if (!isIntegerInRange(time)) return fail('periods/invalid');
       const open = domain.periods.administering(client);
       if (isFailure(open)) return open;
       const at = Date.now();
@@ -437,8 +422,7 @@ const blankRun = (started) => ({
 
   async checkOf() {
     const { products } = db.globalstorage;
-    const options = { entity: CHECK, scope: SCOPE };
-    const data = (await products.read(SCOPE, options))?.data;
+    const data = await products.data(CHECK, SCOPE, SCOPE);
     return data ?? { cursor: null, current: null, last: null };
   },
 
@@ -523,8 +507,7 @@ const blankRun = (started) => ({
 
   async damageOf() {
     const { products } = db.globalstorage;
-    const options = { entity: CHECK, scope: SCOPE };
-    const data = (await products.read(DAMAGE, options))?.data;
+    const data = await products.data(CHECK, SCOPE, DAMAGE);
     return data?.items ?? [];
   },
 

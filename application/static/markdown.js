@@ -1,3 +1,5 @@
+import { partitionPoint } from './metautil.js';
+
 const MAX_DEPTH = 10;
 const MAX_INLINE_DEPTH = 24;
 const MAX_LABEL = 999;
@@ -126,14 +128,8 @@ const collectRuns = (source) => {
 };
 
 const findRun = (list = [], from) => {
-  let low = 0;
-  let high = list.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (list[middle] < from) low = middle + 1;
-    else high = middle;
-  }
-  return low < list.length ? list[low] : -1;
+  const at = partitionPoint(list, (index) => index < from);
+  return at < list.length ? list[at] : -1;
 };
 
 const spanText = (content) => {

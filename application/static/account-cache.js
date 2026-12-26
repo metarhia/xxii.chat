@@ -1,3 +1,4 @@
+import { chunksOf } from './metautil.js';
 import { fail } from './canonical.js';
 import { startState, applyEvent, eventIdOf } from './account-list.js';
 
@@ -135,8 +136,7 @@ const createAccountCache = (options) => {
     await loadMissing(userIds);
     const states = new Map();
     const errors = [];
-    for (let i = 0; i < userIds.length; i += BATCH) {
-      const batch = userIds.slice(i, i + BATCH);
+    for (const batch of chunksOf(userIds, BATCH)) {
       const results = await Promise.allSettled(batch.map(stateFor));
       batch.forEach((userId, j) => {
         const result = results[j];

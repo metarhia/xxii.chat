@@ -1,6 +1,8 @@
+import { trimOldest } from './metautil.js';
 import { fail } from './canonical.js';
-import { chatOf, readStored } from './chat-entry.js';
+import { chatOf } from './chat-entry.js';
 import { isUserId, randomId } from './ids.js';
+import { isDirectScope } from './scopes.js';
 
 const MAX_AUTHORS = 64;
 const MAX_CHATS = 256;
@@ -17,18 +19,16 @@ const checkAuthors = (authors) => {
 // head, and learned from entries as they come. The own one is written
 // right after an own message when the list lacks it or holds another one
 const createChatProfiles = (options) => {
-  const { session, broadcast, isOnline, quietly } = options;
+  const { session, parsedOf, broadcast, isOnline, quietly } = options;
   const { fetchFound, verifiedAt, openBody, files } = options;
   const { readState, ownProfile = async () => null } = options;
 
   const cacheOf = (current, chat) => {
     const found = current.profiles.get(chat);
     if (found !== undefined) return found;
-    if (current.profiles.size >= MAX_CHATS) {
-      current.profiles.delete(current.profiles.keys().next().value);
-    }
     const made = { items: new Map(), asked: new Set() };
     current.profiles.set(chat, made);
+    trimOldest(current.profiles, MAX_CHATS);
     return made;
   };
 
@@ -48,7 +48,7 @@ const createChatProfiles = (options) => {
     if (body === null) return null;
     const { opId, seen } = header;
     const item = { userId, picture: body.picture, op: opId, seq };
-    if (!chat.startsWith('direct:')) return item;
+    if (!isDirectScope(chat)) return item;
     const best = await current.order.profile(chat, userId, { opId, seen, seq });
     if (opId !== best.opId) return null;
     const state = await readState(chat, opId);
@@ -93,7 +93,7 @@ const createChatProfiles = (options) => {
     if (current.storageOnly) return { items: [] };
     const cache = cacheOf(current, chat);
     const { items } = cache;
-    if (chat.startsWith('direct:')) {
+    if (isDirectScope(chat)) {
       for (const userId of authors) {
         if (items.has(userId)) continue;
         const known = await current.order.profile(chat, userId);
@@ -112,10 +112,10 @@ const createChatProfiles = (options) => {
     const changed = new Map();
     for (const entry of entries) {
       if (entry.erased) continue;
-      const { userId, target, type } = readStored(entry).entry.header;
+      const { userId, target, type } = parsedOf(entry).header;
       let { seq } = entry;
       if (type !== 'profile') {
-        if (!chat.startsWith('direct:')) continue;
+        if (!isDirectScope(chat)) continue;
         if (type !== 'delete' && type !== 'restore') continue;
         const known = await current.order.profile(chat, userId);
         if (known?.opId !== target) continue;

@@ -1,15 +1,14 @@
-import { fail } from './canonical.js';
+import { codeOf, fail } from './canonical.js';
 import { isShown } from './chat-entry.js';
-import { openEntry, readEntry, readStored } from './chat-entry.js';
+import { openEntry, readEntry } from './chat-entry.js';
 import { verifyListEntry } from './chat-entry.js';
 import { MAX_TARGETS } from './chat-pages.js';
 import { boundedTime } from './chat-states.js';
+import { isDirectScope, pairOfScope } from './scopes.js';
 
 const BEFORE_JOINING = 'chat/before-joining';
 const HINT_PAGES = 8;
 const REREAD = ['entry/unknown-sender', 'entry/denied'];
-
-const codeOf = (error) => (typeof error?.code === 'string' ? error.code : '');
 
 // Order, dates and the sidebar show the signed time bounded by the period
 const shownBody = (body, period) => {
@@ -62,15 +61,15 @@ const mentionsMe = (body, userId) =>
 // period, keys asked from the node, entries opened
 const createChatVerify = (options) => {
   const { report, once, isOnline, quietly } = options;
-  const { copyOf, isDelivered } = options;
+  const { copyOf, isDelivered, parsedOf } = options;
   const { joinedAt, fetchFound, tell, call, accountOf } = options;
 
   const checked = new WeakMap();
 
   const verifyList = async (current, parsed, period) => {
     const { userId, scope } = parsed.header;
-    if (scope.startsWith('direct:')) {
-      const members = scope.slice(7).split('_');
+    if (isDirectScope(scope)) {
+      const members = pairOfScope(scope).split('_');
       if (!members.includes(userId) || !members.includes(current.userId)) {
         fail('entry/denied');
       }
@@ -88,7 +87,7 @@ const createChatVerify = (options) => {
   const isFresh = (entry, head) => {
     if (entry.erased) return false;
     if (entry.seq > Math.min(head.read.seq, head.stored)) return true;
-    return readStored(entry).entry.header.type === 'keys';
+    return parsedOf(entry).header.type === 'keys';
   };
 
   const isReplyToMe = async (current, chat, body) => {
@@ -97,7 +96,7 @@ const createChatVerify = (options) => {
     const found = await copyOf(chat).find(parent);
     if (found === null) return null;
     if (found.erased) return false;
-    const { header } = readStored(found).entry;
+    const { header } = parsedOf(found);
     return header.userId === current.userId;
   };
 
@@ -204,7 +203,7 @@ const createChatVerify = (options) => {
       if (confirmed.has(item.opId) || item.type === 'keys') continue;
       if (item.body !== null || item.replay) {
         const own = ownItemOf(item);
-        if (chat.startsWith('direct:')) {
+        if (isDirectScope(chat)) {
           own.seen = item.text
             ? readEntry(item.text).header.seen
             : Number.MAX_SAFE_INTEGER;
@@ -229,7 +228,7 @@ const createChatVerify = (options) => {
     let gained = 0;
     for (const entry of entries) {
       if (entry.erased) continue;
-      const parsed = readStored(entry).entry;
+      const parsed = parsedOf(entry);
       if (parsed.header.type !== 'keys') continue;
       const verified = checkEntry(current, chat, entry);
       const sender = await verified.catch(() => null);
@@ -243,7 +242,7 @@ const createChatVerify = (options) => {
     if (commits.length === 0) return 0;
     const args = { chat, commits: commits.slice(0, MAX_TARGETS) };
     const reply = await fetchFound(current, chat, 'find', args);
-    if (chat.startsWith('direct:')) return reply.entries.length;
+    if (isDirectScope(chat)) return reply.entries.length;
     return keysIn(current, chat, reply.entries);
   };
 
@@ -268,7 +267,7 @@ const createChatVerify = (options) => {
     if (key === null) return;
     const args = { chat, after: key.seq - 1, limit: 1 };
     const reply = await fetchFound(current, chat, 'read', args);
-    if (chat.startsWith('direct:')) return;
+    if (isDirectScope(chat)) return;
     const found = reply.entries.filter((entry) => entry.seq === key.seq);
     await keysIn(current, chat, found);
   };
@@ -279,7 +278,7 @@ const createChatVerify = (options) => {
   async function checkEntry(current, chat, entry) {
     const known = checked.get(entry);
     if (known?.current === current && known.chat === chat) return known.parsed;
-    const parsed = readStored(entry).entry;
+    const parsed = parsedOf(entry);
     if (parsed.header.scope !== chat) fail('entry/chat');
     await verifyList(current, parsed, entry.period);
     checked.set(entry, { current, chat, parsed });
@@ -309,7 +308,7 @@ const createChatVerify = (options) => {
   };
 
   const noteEntry = async (current, chat, entry, counted) => {
-    const { type } = readStored(entry).entry.header;
+    const { type } = parsedOf(entry).header;
     if (type !== 'keys' && !isShown(type)) return;
     const parsed = await checkEntry(current, chat, entry);
     const { header } = parsed;
@@ -322,7 +321,7 @@ const createChatVerify = (options) => {
     const operation = header.opId;
     const filed = named.map((file) => ({ ...file, operation }));
     counted.files = counted.files.concat(filed);
-    if (chat.startsWith('direct:')) {
+    if (isDirectScope(chat)) {
       const { seq, period } = entry;
       const item = { opId: operation, body, seq, period };
       const other = header.userId !== current.userId;
@@ -346,7 +345,7 @@ const createChatVerify = (options) => {
     const read = head.read.seq;
     const counted = { mentions: [], replies: [], last: 0, files: [], read };
     if (current.storageOnly) return counted;
-    const direct = chat.startsWith('direct:');
+    const direct = isDirectScope(chat);
     if (direct) await keysIn(current, chat, entries);
     for (const entry of entries) {
       try {
@@ -355,7 +354,7 @@ const createChatVerify = (options) => {
             await current.order.drop(chat, entry.operation);
             continue;
           }
-          if (readStored(entry).entry.header.type === 'keys') continue;
+          if (parsedOf(entry).header.type === 'keys') continue;
         } else if (!isFresh(entry, head)) {
           continue;
         }
@@ -390,7 +389,7 @@ const createChatVerify = (options) => {
     const task = async () => {
       const found = await fetchKeys(current, chat, wanted);
       for (const commit of wanted) askedKeys.add(commit);
-      if (found > 0 || chat.startsWith('direct:')) reopen(current, chat);
+      if (found > 0 || isDirectScope(chat)) reopen(current, chat);
     };
     quietly(once(current, key, task));
   };

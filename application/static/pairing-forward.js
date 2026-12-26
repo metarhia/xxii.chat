@@ -13,7 +13,7 @@ import {
 import { sha256, sign, verify } from './suite.js';
 import { sealBase, openBase } from './hpke.js';
 import { isRandomId } from './ids.js';
-import { deviceOf } from './account-list.js';
+import { deviceOf, isPresent } from './account-list.js';
 import { VERSION, MESSAGE_MAX } from './pairing.js';
 import { INVITE_VERSION, checkInvitation } from './pairing-invitation.js';
 import { createAdminSession, receive } from './pairing-session.js';
@@ -106,8 +106,8 @@ const openRequest = async (options) => {
   } = options;
   const record = readRequest(text);
   const member = deviceOf(state, record.via);
-  const isMember = member !== null && member.removed === 0;
-  if (!isMember || record.via === descriptor.deviceId) fail('forward/via');
+  const isOwn = record.via === descriptor.deviceId;
+  if (!isPresent(member) || isOwn) fail('forward/via');
   const aad = new Uint8Array(0);
   const plain = await openBase(
     unb64u(record.enc, 32),

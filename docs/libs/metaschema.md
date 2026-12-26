@@ -14,8 +14,8 @@ arguments itself, because a refusal needs a code and a limit.
 
 Records are **not** described with Metaschema: GlobalStorage has its own
 schema format, used in `application/static/storage-schema.js`. The folder
-`application/schemas` holds Metaschema
-descriptions of entities that nothing reads.
+`application/schemas` holds only the name of the database and the custom
+types that Impress loads.
 
 ## Syntax in one look
 

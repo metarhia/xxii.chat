@@ -82,6 +82,9 @@ const entryOf = (manifest, index) => {
   return { id: entry.slice(0, 64), plain: entry.slice(64) };
 };
 
+const chunkIdsOf = (manifest) =>
+  manifest.chunks.map((entry) => entry.slice(0, 64));
+
 const createManifest = ({ length, chunks }) =>
   validateManifest({
     v: VERSION,
@@ -223,7 +226,8 @@ const rangeOf = (manifest, start, end) => {
 export { VERSION, DEFAULT_CHUNK, MAX_CHUNK, MAX_CHUNKS, MAX_LENGTH };
 export { TAG_BYTES, KEY_BYTES, EMPTY };
 export { blobIdOf, plainHashOf, chunkSizeOf, chunkLength, validateManifest };
-export { entryOf, createManifest, deriveKey, rangeOf, isSealedScope };
+export { entryOf, chunkIdsOf, createManifest, deriveKey, rangeOf };
+export { isSealedScope };
 export { newFileKey, checkFileKey, readFileKey, fileKeyText };
 export { sealBlob, openBlob, readBlob, sealManifest, openManifest };
 export { manifestProof, storedManifest };

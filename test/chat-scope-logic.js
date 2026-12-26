@@ -4,20 +4,12 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/account-build.js');
+const { codeOfTask: codeOf } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const ALICE = 'a'.repeat(64);
 const BOB = 'b'.repeat(64);
 const OP = 'AAAAAAAAAAAAAAAAAAAAAA';
-
-const codeOf = async (task) => {
-  try {
-    await task();
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
 
 const load = async () => ({
   entry: await import(`${STATIC}chat-entry.js`),

@@ -3,29 +3,17 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
     const { createClient, patch } = open(
-      'test/fixtures/multi-device/session-client.js',
+      './test/fixtures/multi-device/session-client.js',
     );
-    const record = open('application/static/conversation-record.js');
+    const record = open('./application/static/conversation-record.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.3', isRefused });
+    const { ok, isCode } = kit;
     const { lib, login, signer } = kit;
     const talks = domain.conversation;
-
-    const isCode = (error, code) => {
-      node.assert.ok(isRefused(error), `${code} expected`);
-      node.assert.strictEqual(error.code, code);
-    };
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code}`);
-      return value;
-    };
 
     // Accounts of their own for each case: a pair names one conversation
     let cases = 0;

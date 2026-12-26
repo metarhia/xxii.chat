@@ -7,6 +7,7 @@ const build = require('./fixtures/multi-device/account-build.js');
 const kit = require('./fixtures/files-kit.js');
 const { createPersonalNode } = require('./fixtures/personal-node.js');
 const { productStorage } = require('./fixtures/storage.js');
+const { createUntil } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const WAIT_MS = 5000;
@@ -18,14 +19,7 @@ const pause = (ms) =>
     setTimeout(resolve, ms);
   });
 
-const until = async (check, what) => {
-  const started = Date.now();
-  for (;;) {
-    if (await check()) return;
-    if (Date.now() - started > WAIT_MS) assert.fail(`waited for ${what}`);
-    await pause(5);
-  }
-};
+const until = createUntil({ waitMs: WAIT_MS, stepMs: 5 });
 
 // The blob calls of one device go over its own connection
 const blobsOf = (blobs, client) => {
@@ -377,4 +371,41 @@ test('a renamed recording keeps its file without its bytes', async (t) => {
   assert.deepEqual(await bytesAt(b, second, 'file'), Buffer.from(bytes));
   assert.deepEqual(ctx.node.refused, []);
   assert.deepEqual(a.reports, []);
+});
+
+test('a change told during a failed sync is read at once', async (t) => {
+  const ctx = await setup(t);
+  const other = await ctx.deviceOf('b');
+  let hold = null;
+  const wrap = (api) => ({
+    ...api,
+    call: async (method, args) => {
+      if (hold === null || method !== 'chats/read') {
+        return api.call(method, args);
+      }
+      const { asked, answer } = hold;
+      hold = null;
+      asked.resolve();
+      return answer.promise;
+    },
+  });
+  const device = await ctx.deviceOf('a', { wrap });
+  const change = (nick) =>
+    other.sync.api.mutate({
+      entity: 'profile',
+      target: PROFILE,
+      fields: { nick },
+    });
+  await change('First');
+  await until(() => isSettled(other, PROFILE));
+  const asked = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  hold = { asked, answer };
+  const first = device.sync.reconnected();
+  await asked.promise;
+  const second = device.sync.reconnected();
+  await pause(20);
+  answer.reject(kit.coded('chats/denied'));
+  await Promise.all([first, second]);
+  assert.equal((await valueOf(device, 'profile', PROFILE))?.nick, 'First');
 });

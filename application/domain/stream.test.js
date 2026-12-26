@@ -224,12 +224,20 @@
         isCode(off, 'stream/refused');
         const remote = await offerOf(who, 'http://example.org/whip');
         isCode(remote, 'stream/refused');
+        const inner = await offerOf(who, 'http://10.0.0.2/whip');
+        isCode(inner, 'stream/refused');
         const odd = await offerOf(who, 'ftp://127.0.0.1/whip');
         isCode(odd, 'stream/refused');
         node.assert.strictEqual(endpoint.seen.length, 0);
         const on = await offerOf(who, endpoint.base);
         node.assert.strictEqual(on.status, 201);
         node.assert.strictEqual(endpoint.seen.length, 1);
+        const other = await offerOf(who, 'http://127.0.0.2:9/whip');
+        isCode(other, 'stream/failed');
+        const closed = await offerOf(who, 'http://127.0.0.2:9/whip', {
+          options: { ...OPEN, allowPrivate: false },
+        });
+        isCode(closed, 'stream/refused');
       } finally {
         await endpoint.close();
         await done(clients);

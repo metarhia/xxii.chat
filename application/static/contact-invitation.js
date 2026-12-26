@@ -1,8 +1,7 @@
 import { b64u, canonical, fail, hasExactKeys, isB64u } from './canonical.js';
 import { parseCanonical, unb64u } from './canonical.js';
-import { isUserId } from './ids.js';
+import { TOKEN_BYTES, isUserId, newToken, tokenHashOf } from './ids.js';
 import { isHome } from './node-home.js';
-import { randomBytes, sha256 } from './suite.js';
 
 const WEEK = 7 * 86400000;
 const LIMIT = 2048;
@@ -11,8 +10,8 @@ const FIELDS = ['v', 'userId', 'home', 'token', 'expires'];
 const INVALID = 'conversation/invalid';
 
 const createToken = async () => {
-  const bytes = randomBytes(32);
-  return { token: b64u(bytes), hash: b64u(await sha256(bytes)) };
+  const token = newToken();
+  return { token, hash: await tokenHashOf(token) };
 };
 
 const invitationLink = (data, now = Date.now()) => {
@@ -20,7 +19,7 @@ const invitationLink = (data, now = Date.now()) => {
   const { v, userId, home, token, expires } = data;
   if (v !== 3 || !isUserId(userId) || !isHome(home)) fail(INVALID);
   if (!home.endpoint.startsWith('https://')) fail(INVALID);
-  if (token?.length !== 43 || !isB64u(token, 32)) fail(INVALID);
+  if (token?.length !== 43 || !isB64u(token, TOKEN_BYTES)) fail(INVALID);
   if (
     !Number.isSafeInteger(expires) ||
     expires <= now ||

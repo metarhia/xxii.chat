@@ -1,6 +1,8 @@
-import { b64u, coded, fail, isHex, unb64u } from './canonical.js';
-import { readEntry, readStored, verifyListEntry } from './chat-entry.js';
-import { chatOf, checkBody, isChat, isRostered } from './chat-entry.js';
+import { b64u, coded, codeOf, fail, isHex, unb64u } from './canonical.js';
+import { createEntryReader, readEntry } from './chat-entry.js';
+import { verifyListEntry } from './chat-entry.js';
+import { chatOf, checkBody, isChat } from './chat-entry.js';
+import { isListed, isRostered } from './chat-entry.js';
 import { MODES, WRITERS, chatIdOf } from './chat-entry.js';
 import { KINDS, isTargetOf } from './chat-entry.js';
 import { MAX_FILES, filesOf } from './chat-entry.js';
@@ -11,11 +13,11 @@ import { randomBytes } from './suite.js';
 import { queueLock } from './queue-lock.js';
 import { checkRelay, createRelayUnit } from './relay-unit.js';
 import { queryPage } from './query-pages.js';
-import { productId, productRecord } from './storage-schema.js';
+import { productRecord } from './storage-schema.js';
 import { storageProducts } from './storage-products.js';
 import { createChatChanges, SWEEP_MS } from './chat-changes.js';
 import { createChatRoster, isClosedGroup } from './chat-roster.js';
-import { hasRoster, MEMBER_PAGE } from './chat-roster.js';
+import { MEMBER_PAGE } from './chat-roster.js';
 import { createKeyChain } from './list-key-chain.js';
 import { createChatVerify } from './chat-verify.js';
 import { createChatHeads, emptyHead, headView } from './chat-heads.js';
@@ -26,6 +28,7 @@ import { createChatOrder } from './chat-order.js';
 import { createChatProfiles } from './chat-profiles.js';
 import { createChatRequests } from './chat-requests.js';
 import { createChatFollowing } from './chat-following.js';
+import { isDirectScope } from './scopes.js';
 
 const LOG = 'chat-entry';
 const HEAD = 'chat-head';
@@ -51,8 +54,13 @@ const FOLLOW_MS = 1000;
 const MAX_FOLLOW_MS = 60 * 1000;
 const MAX_RETRIES = 256;
 const TEMPORARY = ['', 'ETIMEOUT', 'chats/rate'];
-
-const codeOf = (error) => (typeof error?.code === 'string' ? error.code : '');
+const UNRECOVERED = [
+  'chats/forbidden',
+  'chats/unknown',
+  'chat/request',
+  'chat/founding',
+  'chat/unfounded',
+];
 
 const createChatLists = (options) => {
   const { storage, broadcast, client, account, signer } = options;
@@ -68,6 +76,7 @@ const createChatLists = (options) => {
   const { nodeName = async () => '' } = options;
 
   const products = storageProducts(storage);
+  const parsedOf = createEntryReader();
 
   let active = null;
   // The storage of the node, from the description it signed: copies of
@@ -111,8 +120,7 @@ const createChatLists = (options) => {
 
   const headScope = (current) => `local:${HEAD}:${current.userId}`;
 
-  const dropRecord = (entity, scope, id) =>
-    storage.delete(productId(entity, scope, id), { entity, scope });
+  const dropRecord = products.delete;
 
   const readHead = async (current, chat) => {
     const row = await products.read(chat, {
@@ -151,7 +159,7 @@ const createChatLists = (options) => {
     const founding = foundingOf(current, method, args);
     if (founding !== '') throw coded(founding);
     const api = await current.unit(server);
-    if (method === 'append' && args.chat.startsWith('direct:')) {
+    if (method === 'append' && isDirectScope(args.chat)) {
       const held = await blockOf(args.chat);
       if (held) fail(held);
     }
@@ -246,6 +254,7 @@ const createChatLists = (options) => {
     copyOf,
     dropRecord,
     dropScope,
+    parsedOf,
     checkEntry,
     openBody,
     leadsAt,
@@ -282,6 +291,7 @@ const createChatLists = (options) => {
     dropRecord,
     dropScope,
     epochOf,
+    parsedOf,
     checkEntry,
     openBody,
     verifiedAt,
@@ -309,7 +319,7 @@ const createChatLists = (options) => {
 
   const isDelivered = async (current, item) => {
     if (item.deviceId !== current.deviceId) return false;
-    if (!item.chat.startsWith('direct:')) return false;
+    if (!isDirectScope(item.chat)) return false;
     const scope = receipts(current, item.chat);
     const row = await products.read(item.opId, { entity: OUTBOX, scope });
     return row !== null;
@@ -317,6 +327,7 @@ const createChatLists = (options) => {
 
   const verify = createChatVerify({
     isDelivered,
+    parsedOf,
     report,
     once,
     isOnline,
@@ -395,6 +406,7 @@ const createChatLists = (options) => {
 
   const profiles = createChatProfiles({
     session,
+    parsedOf,
     readState,
     broadcast,
     isOnline,
@@ -651,7 +663,7 @@ const createChatLists = (options) => {
     chatOf(chat);
     if (!isRandomId(opId)) fail('chat/invalid');
     const cancelled = await current.outbox.cancel(chat, opId);
-    if (cancelled && chat.startsWith('direct:')) {
+    if (cancelled && isDirectScope(chat)) {
       await dropRecord(OUTBOX, receipts(current, chat), opId);
     }
     return cancelled;
@@ -670,7 +682,7 @@ const createChatLists = (options) => {
   const forgetChat = async (current, chat, replacing = false) => {
     if (!replacing) await current.outbox.forget(chat);
     profiles.forget(current, chat);
-    if (chat.startsWith('direct:')) {
+    if (isDirectScope(chat)) {
       if (replacing) await current.delivery?.reset(chat);
       else await current.delivery?.forget(chat);
       await current.history.forget(chat);
@@ -695,8 +707,7 @@ const createChatLists = (options) => {
         await products.set(HEAD, scope, chat, emptyHead(chat));
         return;
       }
-      const id = productId(HEAD, scope, chat);
-      await storage.delete(id, { entity: HEAD, scope });
+      await products.delete(HEAD, scope, chat);
     });
   };
 
@@ -806,7 +817,7 @@ const createChatLists = (options) => {
   const learnAndFollow = async (current, item) => {
     const { chat } = item;
     const { head, isChanged, state } = await learnHead(current, item);
-    if (chat.startsWith('direct:')) {
+    if (isDirectScope(chat)) {
       await current.history.add(chat, head.seq, head.problem);
       if (!head.problem) current.delivery?.kick(chat);
       if (!current.storageOnly && isWatched(current, chat)) {
@@ -954,7 +965,7 @@ const createChatLists = (options) => {
     let state = null;
     const parse = async (entry) => {
       try {
-        const parsed = readStored(entry).entry;
+        const parsed = parsedOf(entry);
         if (parsed.header.userId !== current.userId) return null;
         if (!remote(chat) && parsed.header.deviceId !== deviceId) return null;
         state ??= (await signer()).state;
@@ -1029,14 +1040,7 @@ const createChatLists = (options) => {
         try {
           await recoverChat(current, row.data, progress, save, check);
         } catch (error) {
-          const skip = [
-            'chats/forbidden',
-            'chats/unknown',
-            'chat/request',
-            'chat/founding',
-            'chat/unfounded',
-          ];
-          if (!skip.includes(codeOf(error))) throw error;
+          if (!UNRECOVERED.includes(codeOf(error))) throw error;
         }
       }
       cursor = page.cursor;
@@ -1170,7 +1174,7 @@ const createChatLists = (options) => {
   // A receipt counts only for an own entry under its id
   const authorOf = (entry) => {
     try {
-      return readStored(entry).entry?.header.userId ?? '';
+      return parsedOf(entry)?.header.userId ?? '';
     } catch {
       return '';
     }
@@ -1226,7 +1230,7 @@ const createChatLists = (options) => {
       return;
     }
     await refreshNewest(current, chat, PAGE);
-    if (hasRoster(chat)) await quietly(catchUpRoster(current, chat));
+    if (isListed(chat)) await quietly(catchUpRoster(current, chat));
   };
 
   const place = async (current, chat, parsed, guest) => {
@@ -1257,7 +1261,7 @@ const createChatLists = (options) => {
         return seq ? storedAt(chat, seq) : null;
       },
       verify: async (chat, entry) => {
-        const parsed = readStored(entry).entry;
+        const parsed = parsedOf(entry);
         if (parsed.header.userId !== current.userId) return null;
         return checkEntry(current, chat, entry);
       },

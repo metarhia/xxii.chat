@@ -4,18 +4,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const build = require('./fixtures/multi-device/account-build.js');
+const { codeOfTask: codeOf } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const PAGE = 256;
-
-const codeOf = async (task) => {
-  try {
-    await task();
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-  return '';
-};
 
 const coded = (code) => Object.assign(new Error(code), { code });
 

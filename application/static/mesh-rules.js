@@ -1,6 +1,6 @@
 import { isUserId, peersOf } from './ids.js';
 import { chatOf, isRostered } from './chat-entry.js';
-import { personalScope } from './scopes.js';
+import { isDirectScope, personalScope } from './scopes.js';
 
 const SYNC_TEXT_MAX = 524288;
 const LIMITS = { own: 6, accounts: 8, devices: 2, group: 4, demand: 4 };
@@ -184,7 +184,7 @@ const refusalOf = (input) => {
   if (!admits(scope, local, userId, member)) return 'mesh/scope';
   const reason = reasonOf(scope, kept);
   if (reason !== 'account' && !accepted.has(scope)) return 'mesh/scope';
-  if (scope.startsWith('direct:') && counts.devices >= LIMITS.devices) {
+  if (isDirectScope(scope) && counts.devices >= LIMITS.devices) {
     return 'mesh/limit';
   }
   return counts[reason] >= CAPS[reason] ? 'mesh/limit' : '';

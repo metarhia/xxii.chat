@@ -64,6 +64,7 @@ interface ChatRosterOptions {
   dropScope: ChatChangesOptions['dropScope'];
   /** Raised by `forget`: a walk that began before it writes nothing. */
   epochOf(current: ChatSession, chat: string): number;
+  parsedOf: ChatChangesOptions['parsedOf'];
   checkEntry: ChatChangesOptions['checkEntry'];
   /** Opens a sealed body; `null` while its key is missing. */
   openBody(
@@ -149,9 +150,6 @@ declare const MEMBER_PAGE: number;
 
 declare function isClosedGroup(chat: string): boolean;
 
-/** Every `chat:` scope; open chats keep only their owners and admins. */
-declare function hasRoster(chat: string): boolean;
-
 /**
  * The roster of each group as this device verified it from the `members`
  * entries, the spans of its leaders and the group's `about`.
@@ -165,6 +163,5 @@ export {
   ChatRoster,
   MEMBER_PAGE,
   isClosedGroup,
-  hasRoster,
   createChatRoster,
 };

@@ -1,9 +1,11 @@
+import { chunksOf } from './metautil.js';
 import { BATCH_BYTES, entryDigest } from './chat-entry.js';
 import { readEntry, wireBytes } from './chat-entry.js';
-import { productId, productRecord } from './storage-schema.js';
+import { productRecord } from './storage-schema.js';
 import { storageProducts } from './storage-products.js';
 import { queryPage } from './query-pages.js';
 import { queueLock } from './queue-lock.js';
+import { isDirectScope, pairOfScope } from './scopes.js';
 
 const ENTITY = 'chat-outbox';
 const LIMIT = 64;
@@ -51,7 +53,7 @@ const createChatDelivery = (options) => {
   let closed = false;
 
   const scopeOf = (chat) => {
-    if (!chat.startsWith('direct:')) return '';
+    if (!isDirectScope(chat)) return '';
     const other = remote(chat);
     if (!other) return '';
     const side = chat.endsWith(userId) ? 1 : 0;
@@ -102,16 +104,13 @@ const createChatDelivery = (options) => {
 
   const drop = async (job, scope, id) => {
     await check(job);
-    return storage.delete(productId(ENTITY, scope, id), {
-      entity: ENTITY,
-      scope,
-    });
+    return products.delete(ENTITY, scope, id);
   };
 
   const call = async (job, method, args) => {
     await check(job);
     const { chat } = job;
-    const reply = await nodes.call(chat.slice(7), `chats/${method}`, {
+    const reply = await nodes.call(pairOfScope(chat), `chats/${method}`, {
       chat,
       ...args,
     });
@@ -245,9 +244,7 @@ const createChatDelivery = (options) => {
       available.add(commit);
       missing.set(key.header.opId, key);
     }
-    const extra = [...missing.values()];
-    for (let i = 0; i < extra.length; i += LIMIT) {
-      const items = extra.slice(i, i + LIMIT);
+    for (const items of chunksOf([...missing.values()], LIMIT)) {
       const known = await have(job, items);
       for (const item of items) {
         const { opId } = item.header;

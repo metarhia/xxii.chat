@@ -1,4 +1,4 @@
-import type { ParsedEntry } from './chat-entry.js';
+import type { EntryReader, ParsedEntry } from './chat-entry.js';
 import type { Counted, LocalHead } from './chat-heads.js';
 import type { ChatItem, ChatSession } from './chat-lists.js';
 import type { WireEntry } from './chat-lists.js';
@@ -12,6 +12,7 @@ interface ChatVerifyOptions {
   isOnline(): boolean;
   quietly<T>(task: Promise<T>): Promise<T | false>;
   copyOf(chat: string): unknown;
+  parsedOf: EntryReader;
   isDelivered(current: ChatSession, item: ChatItem): Promise<boolean>;
   joinedAt: ChatRoster['joinedAt'];
   fetchFound: ChatRosterOptions['fetchFound'];

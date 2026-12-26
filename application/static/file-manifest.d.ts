@@ -38,6 +38,7 @@ declare function chunkSizeOf(length: number): number;
 declare function chunkLength(manifest: FileManifest, index: number): number;
 declare function validateManifest(manifest: unknown): FileManifest;
 declare function entryOf(manifest: FileManifest, index: number): ChunkEntry;
+declare function chunkIdsOf(manifest: FileManifest): string[];
 declare function createManifest(options: {
   length: number;
   chunks: ChunkEntry[];
@@ -127,6 +128,7 @@ export {
   chunkLength,
   validateManifest,
   entryOf,
+  chunkIdsOf,
   createManifest,
   deriveKey,
   newFileKey,

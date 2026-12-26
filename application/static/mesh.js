@@ -1,5 +1,6 @@
 import { Metacom, MetacomPeer } from './metacom.js';
-import { Emitter } from './metautil.js';
+import { Emitter, remember } from './metautil.js';
+import { coded } from './canonical.js';
 import { protectionBoard } from './protection-board.js';
 import { MAX_NOTES, readNote } from './mesh-notes.js';
 import { createMirror } from './mesh-mirror.js';
@@ -12,6 +13,7 @@ import { deviceCheck, handshakeIdentity } from './device-credential.js';
 import { bindWorker } from './personal-mesh.js';
 import { createPeerFileLink } from './peer-file-link.js';
 import { CONTROL, createPeerTransferLink } from './peer-transfer-link.js';
+import { isDirectScope } from './scopes.js';
 
 const LOCK = 'xxii:mesh';
 const RTC = 'metacom:rtc';
@@ -66,8 +68,6 @@ const once = (times, key) => {
   times.set(key, now);
   return true;
 };
-
-const coded = (code) => Object.assign(new Error(code), { code });
 
 class PeerLink extends Emitter {
   #mesh = null;
@@ -310,7 +310,6 @@ class Mesh extends Emitter {
   #retries = new Map();
   #notices = new Map();
   #mirror = null;
-  #blocked = new Map();
   #lists = new Map();
   #members = new Map();
   #asking = new Map();
@@ -722,7 +721,7 @@ class Mesh extends Emitter {
       const entry = listed?.find((device) => device.peer === link.remote);
       const isGone = listed !== undefined && (!entry || !isOnline(entry));
       if (!isGone || link.connected) continue;
-      if (this.#isAccepted(link.scope) && link.scope.startsWith('direct:')) {
+      if (this.#isAccepted(link.scope) && isDirectScope(link.scope)) {
         continue;
       }
       this.#drop(link);
@@ -737,11 +736,7 @@ class Mesh extends Emitter {
 
   #knock(scope, retry = false) {
     const direct = this.#app.api?.direct;
-    if (
-      !direct?.signal ||
-      !scope.startsWith('direct:') ||
-      !this.#isAccepted(scope)
-    ) {
+    if (!direct?.signal || !isDirectScope(scope) || !this.#isAccepted(scope)) {
       return;
     }
     const to = meshScope(scope)?.users.find((id) => id !== this.local.userId);
@@ -838,11 +833,8 @@ class Mesh extends Emitter {
       ? this.timing.retry
       : nextRetry(previous?.delay ?? 0, this.timing);
     const until = Date.now() + delay;
-    this.#refusals.delete(remote);
-    this.#refusals.set(remote, { scope, code, until, delay });
-    if (this.#refusals.size > HOLD_LIMIT) {
-      this.#refusals.delete(this.#refusals.keys().next().value);
-    }
+    const refusal = { scope, code, until, delay };
+    remember(this.#refusals, remote, refusal, HOLD_LIMIT);
     this.emit('links');
   }
 
@@ -860,8 +852,7 @@ class Mesh extends Emitter {
     for (const link of [...this.#links.values()]) {
       const isPlanned =
         this.#plan.has(link.remote) ||
-        (link.scope.startsWith('direct:') &&
-          this.#followed().includes(link.scope));
+        (isDirectScope(link.scope) && this.#followed().includes(link.scope));
       if (isPlanned || now - link.used < this.timing.idle) continue;
       this.#drop(link);
       isChanged = true;
@@ -902,16 +893,21 @@ class Mesh extends Emitter {
     this.local = { userId: found.userId, deviceId: found.deviceId };
   }
 
-  #failed(remote, link, code) {
+  #failed(remote, link, reported) {
     if (this.#links.get(remote) !== link) return;
-    const { role, scope, reason, protection } = link;
+    const { role, scope, reason } = link;
+    const code = reported || 'EHANDSHAKE';
+    const known = link.protection;
+    const endpoint = { ...known?.endpoint, state: 'failed', code };
+    const protection = { ...known, endpoint };
     this.#drop(link);
     const previous = this.cooldowns.get(remote)?.delay ?? 0;
     const delay = nextRetry(previous, this.timing);
     const until = Date.now() + delay;
     this.cooldowns.set(remote, { until, delay });
-    const failure = { code: code || 'EHANDSHAKE', role, scope, reason, until };
-    this.#notify(remote, failure, protection);
+    const failure = { code, role, scope, reason, until, protection };
+    this.failures.set(remote, failure);
+    this.#showFailure(remote);
     clearTimeout(this.#retries.get(remote));
     const retry = () => {
       this.#retries.delete(remote);
@@ -919,14 +915,6 @@ class Mesh extends Emitter {
     };
     this.#retries.set(remote, setTimeout(retry, delay));
     this.emit('links');
-  }
-
-  #notify(remote, failure, base) {
-    this.failures.set(remote, failure);
-    const { code } = failure;
-    const endpoint = { ...base?.endpoint, state: 'failed', code };
-    this.#blocked.set(remote, { ...base, endpoint });
-    this.#showFailure(remote);
   }
 
   #show(remote, prefix, facts) {
@@ -959,7 +947,7 @@ class Mesh extends Emitter {
         found.set(remote, { device, state: 'connecting' });
         continue;
       }
-      const protection = this.#blocked.get(remote);
+      const protection = this.failures.get(remote)?.protection;
       const until = this.#untilOf(remote);
       found.set(remote, { device, state: 'failed', protection, until });
     }
@@ -969,8 +957,8 @@ class Mesh extends Emitter {
 
   #showFailure(remote) {
     const failure = this.failures.get(remote);
-    const protection = this.#blocked.get(remote);
-    if (!failure || !protection) return;
+    if (!failure) return;
+    const { protection } = failure;
     const until = this.#untilOf(remote);
     const retry = () => this.#again(remote);
     this.#show(remote, 'failed:', { protection, kind: 'mesh', until, retry });
@@ -989,7 +977,6 @@ class Mesh extends Emitter {
 
   #forget(remote) {
     this.failures.delete(remote);
-    this.#blocked.delete(remote);
     this.#notices.get(remote)?.handle.release();
     this.#notices.delete(remote);
   }
@@ -1025,7 +1012,7 @@ class Mesh extends Emitter {
     clearTimeout(this.#retries.get(remote));
     this.#retries.delete(remote);
     const { scope, reason, role } = failure;
-    if (scope.startsWith('direct:') && !this.#plan.has(remote)) {
+    if (isDirectScope(scope) && !this.#plan.has(remote)) {
       this.#knock(scope, true);
     } else {
       await this.#connect(remote, { scope, reason, role });
@@ -1220,7 +1207,7 @@ class Mesh extends Emitter {
     }
     const reason = this.#reasonOf(scope);
     if (this.deviceId < from) {
-      if (guest || !scope.startsWith('direct:') || !once(this.#answers, from)) {
+      if (guest || !isDirectScope(scope) || !once(this.#answers, from)) {
         return false;
       }
       this.#signal(scope, from, data).catch(() => {});

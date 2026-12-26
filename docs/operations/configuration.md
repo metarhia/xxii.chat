@@ -99,7 +99,8 @@ See [two-node chats](../../specs/features/chat/two-nodes.md).
 
 For a loopback WHIP test over HTTP, set both `XXII_STREAM_ALLOW_HTTP`
 and `XXII_STREAM_ALLOW_PRIVATE` to `true`. The first enables the scheme.
-The second permits the loopback address.
+The second permits the loopback address. Loopback is `localhost`, names
+under `.localhost`, `127.0.0.0/8` and `[::1]`.
 
 With `XXII_ICE_BIND_HOST` unset or empty, the STUN/TURN listener follows
 `XXII_BIND_HOST` and UDP relay sockets use the wildcard address. The optional

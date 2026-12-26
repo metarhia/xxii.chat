@@ -2,7 +2,7 @@ import { b64u, canonicalText, fail, parseCanonical } from './canonical.js';
 import { unb64u } from './canonical.js';
 import { sign, verify } from './suite.js';
 import { isDeviceId, isUserId } from './ids.js';
-import { deviceOf } from './account-list.js';
+import { deviceOf, isPresent } from './account-list.js';
 
 const VERSION = 2;
 const PURPOSE = 'leave-request';
@@ -39,7 +39,7 @@ const readLeave = async (options) => {
   if (!isShape) fail('leave/shape');
   if (value.userId !== state.userId) fail('leave/user');
   const device = deviceOf(state, value.deviceId);
-  if (device === null || device.removed !== 0) fail('leave/device');
+  if (!isPresent(device)) fail('leave/device');
   const key = unb64u(device.sign);
   const signature = signatureOf(sig);
   const isValid = await verify(key, PURPOSE, body, signature, MAX_TEXT);

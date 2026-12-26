@@ -1,4 +1,5 @@
 import { fail, b64u, unb64u, hex, unhex, utf8, concat } from './canonical.js';
+import { isLoopback } from './metautil.js';
 import { randomBytes } from './suite.js';
 import {
   isEventId,
@@ -22,7 +23,6 @@ const METHODS = ['qr', 'link', 'code', 'fingerprint'];
 const SECRET_METHODS = ['qr', 'link'];
 const PRESETS = ['interactive', 'storage', 'relay'];
 const HISTORIES = ['full', 'none'];
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const isSecretMethod = (method) => SECRET_METHODS.includes(method);
 
@@ -37,7 +37,7 @@ const isOrigin = (text) => {
   }
   if (url.origin !== text || url.username || url.password) return false;
   if (url.protocol === 'https:') return true;
-  return url.protocol === 'http:' && LOOPBACK.has(url.hostname);
+  return url.protocol === 'http:' && isLoopback(url.hostname);
 };
 
 const checkOrigin = (text) => {

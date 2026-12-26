@@ -16,7 +16,7 @@ import { isDeviceId, isHex64 } from './ids.js';
 import { isRandomId, isUserId, randomId } from './ids.js';
 import { conversationIdOf } from './ids.js';
 import { isReplica } from './node-home.js';
-import { deviceOf } from './account-list.js';
+import { deviceOf, isPresent } from './account-list.js';
 
 const VERSION = 2;
 const AUTH_CHANNEL = 'xxii/v1/auth-channel';
@@ -249,8 +249,7 @@ const verifySignature = async (descriptor, record) => {
 
 const checkMember = (state, record, descriptor) => {
   const device = deviceOf(state, record.deviceId);
-  const isPresent = device !== null && device.removed === 0;
-  if (!isPresent) fail('auth/revoked');
+  if (!isPresent(device)) fail('auth/revoked');
   if (device.sign !== descriptor.body.sign) fail('auth/descriptor');
   return device;
 };

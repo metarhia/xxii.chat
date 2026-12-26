@@ -4,32 +4,17 @@
 
   async run(t) {
     const ORIGIN = 'https://chat.example';
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const build = open('test/fixtures/multi-device/account-build.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const build = open('./test/fixtures/multi-device/account-build.js');
     const lib = await build.load();
-    const protocol = open('application/static/auth.js');
-    const session = open('test/fixtures/multi-device/session-client.js');
+    const protocol = open('./application/static/auth.js');
+    const session = open('./test/fixtures/multi-device/session-client.js');
     const w = await build.createUser(lib, 'auth-w');
     const b = await w.add('b');
     const c = await w.add('c', 'storage');
     const a = w.devices.a;
 
-    const createClient = (source = '10.0.0.1') => {
-      const seen = [];
-      const listeners = [];
-      const on = (name, listener) => listeners.push(listener);
-      const emit = (name, data) => seen.push({ name, data });
-      const close = () => {
-        for (const listener of listeners) listener();
-      };
-      const bound = session.createSession();
-      const client = { events: seen, source, on, emit, close };
-      return { ...client, ...session.SESSION, ...bound };
-    };
+    const createClient = (source = '10.0.0.1') => session.createClient(source);
 
     const ok = (value) => {
       node.assert.ok(!(value instanceof DomainError), `${value?.code}`);
@@ -40,25 +25,8 @@
       node.assert.strictEqual(error.code, code);
     };
 
-    const patch = (values) => {
-      const previous = {};
-      for (const key in values) {
-        const target = config.auth;
-        previous[key] = target[key];
-        target[key] = values[key];
-      }
-      return () => {
-        for (const key in previous) {
-          const target = config.auth;
-          target[key] = previous[key];
-        }
-      };
-    };
-
-    const wait = (ms) =>
-      new Promise((resolve) => {
-        setTimeout(resolve, ms);
-      });
+    const patch = (values) => session.patch(config.auth, values);
+    const wait = metarhia.metautil.delay;
 
     const challenge = (client, extra = {}) =>
       domain.auth.challenge(client, {
@@ -177,6 +145,11 @@
         await domain.auth.authenticate(client, { response: 'nope' }),
         'auth/invalid',
       );
+      const textOf = (code) =>
+        new DomainError(code).toError(domain.auth.errors).message;
+      node.assert.strictEqual(textOf('auth/denied'), 'Permission denied');
+      const about = 'Authentication is required';
+      node.assert.strictEqual(textOf('auth/required'), about);
       isCode(
         await domain.auth.authenticate(client, { response: 7 }),
         'auth/size',

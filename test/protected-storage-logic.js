@@ -36,43 +36,6 @@ test('state files are versioned and corruption fails closed', async () => {
   );
 });
 
-test('the writer coalesces requests and reports failures', async () => {
-  const { createWriter } = await load();
-  let runs = 0;
-  let fail = false;
-  const gate = { release: null };
-  const write = createWriter(async () => {
-    runs++;
-    if (fail) throw new Error('disk');
-    await new Promise((resolve) => {
-      gate.release = resolve;
-    });
-  });
-  const first = write();
-  await Promise.resolve();
-  const second = write();
-  const third = write();
-  assert.equal(second, first);
-  assert.equal(third, first);
-  gate.release();
-  await new Promise((resolve) => {
-    setImmediate(resolve);
-  });
-  gate.release();
-  await first;
-  assert.equal(runs, 2);
-  fail = true;
-  assert.equal(await codeOf(write()), 'disk');
-  assert.ok(runs >= 3);
-  fail = false;
-  const last = write();
-  await new Promise((resolve) => {
-    setImmediate(resolve);
-  });
-  gate.release();
-  await last;
-});
-
 test('state files of one area stay apart from another', async () => {
   const { createScopeState } = await load();
   const storage = await openProductStorage();

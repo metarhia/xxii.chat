@@ -2,10 +2,10 @@ import { b64u, fail } from './canonical.js';
 import { sign } from './suite.js';
 import { isUserId, randomId } from './ids.js';
 import { readEvent, replay, deviceOf, signPop } from './account-list.js';
-import { createRecover } from './account-list.js';
+import { createRecover, isPresent } from './account-list.js';
 import { follow } from './account-cache.js';
 import { openRecovery } from './account-keys.js';
-import { isRegistered } from './account-view.js';
+import { byAdded, isRegistered } from './account-view.js';
 import { deriveKeys, payloadOf } from './recovery-keys.js';
 import { importPackage } from './recovery.js';
 
@@ -15,15 +15,8 @@ const GENESIS_USER = '';
 const READ_PURPOSE = 'account-read';
 const READ_MAX_BYTES = 1024;
 
-const isPresent = (device) => device !== null && device.removed === 0;
-
 const isPeriod = (period, before = 1) =>
   Number.isSafeInteger(period) && period >= before;
-
-const byAdded = (a, b) => {
-  if (a.added !== b.added) return a.added - b.added;
-  return a.deviceId < b.deviceId ? -1 : 1;
-};
 
 const exportAccount = (identity) =>
   identity.useAccount(async (store) => {

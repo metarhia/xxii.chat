@@ -1,3 +1,4 @@
+import { chunksOf } from './metautil.js';
 import { fail } from './canonical.js';
 import { categoryOf, checkValue } from './personal-registry.js';
 import { isPaged, newestOf } from './personal-registry.js';
@@ -34,14 +35,6 @@ const checkOps = (ops) => {
 };
 
 const entityOf = (id) => id.slice(0, id.indexOf(':'));
-
-const chunksOf = (list, size) => {
-  const chunks = [];
-  for (let i = 0; i < list.length; i += size) {
-    chunks.push(list.slice(i, i + size));
-  }
-  return chunks;
-};
 
 const isWithin = (entity, entry, id, value) =>
   entry.done || newestOf(entity, id, value) <= entry.edge;

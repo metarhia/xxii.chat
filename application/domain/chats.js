@@ -30,12 +30,21 @@ const MODULES = [
   ['keys', 'list-keys.js'],
 ];
 
-const { fail } = lib.shared;
+const { fail, isFailure, emit } = lib.shared;
+const { chunksOf, isIntegerInRange } = metarhia.metautil;
 
-const isFailure = (value) => value instanceof DomainError;
-const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
-const isSeq = (value) => Number.isSafeInteger(value) && value > 0;
-const isLimit = (value) => isSeq(value) && value <= config.chats.page;
+const noop = () => {};
+
+// The first failure, after every save has ended
+const allSaved = async (saves) => {
+  const results = await Promise.allSettled(saves);
+  const failed = results.find(({ status }) => status === 'rejected');
+  if (failed) throw failed.reason;
+};
+
+const isPosition = (value) => isIntegerInRange(value);
+const isSeq = (value) => isIntegerInRange(value, 1);
+const isLimit = (value) => isIntegerInRange(value, 1, config.chats.page);
 const isListed = (chat) => chat.scope.startsWith('chat:');
 const hasRoster = (chat) => chat.kind === 'chat';
 const parentOf = (chat) => `chat:${chat.mode}:${chat.id}`;
@@ -96,15 +105,6 @@ const resultOf = (item) => {
   if (code !== '') return { status: 'refused', seq: 0, code };
   const status = item.same ? 'duplicate' : source.status || 'stored';
   return { status, seq: source.seq, code: '' };
-};
-
-const emit = (client, name, data) => {
-  try {
-    client.emit(name, data);
-  } catch {
-    return false;
-  }
-  return true;
 };
 
 ({
@@ -290,16 +290,33 @@ const emit = (client, name, data) => {
     return role !== '' && role !== 'reader';
   },
 
-  async memberOf(scope, userId) {
-    const { products } = db.globalstorage;
-    const options = { entity: 'chat-member', scope };
-    return (await products.read(userId, options))?.data ?? null;
+  memberOf(scope, userId) {
+    return db.globalstorage.products.data('chat-member', scope, userId);
   },
 
-  async groupOf(scope) {
-    const { products } = db.globalstorage;
-    const options = { entity: 'chat-group', scope };
-    return (await products.read(scope, options))?.data ?? null;
+  groupOf(scope) {
+    return db.globalstorage.products.data('chat-group', scope, scope);
+  },
+
+  async membersPage(scope, after, limit) {
+    const { storage, productRecord } = db.globalstorage;
+    const where = { userId: { gt: after } };
+    const query = { entity: 'chat-member', scope, where, sort: 'userId' };
+    const { items } = await storage.query({ ...query, limit });
+    return items.map((item) => productRecord(item).data);
+  },
+
+  async placesPage(userId, after, limit) {
+    const { storage, productRecord } = db.globalstorage;
+    const where = { account: { gt: `${userId} ${after}`, lt: `${userId}!` } };
+    const query = { entity: 'chat-member', where, sort: 'account', limit };
+    const { items } = await storage.query(query);
+    return items.map((item) => productRecord(item));
+  },
+
+  async entryAt(log, seq) {
+    const { entries } = await log.read({ after: seq - 1, limit: 1 });
+    return entries[0] ?? null;
   },
 
   // A chat anyone the node serves may read
@@ -312,7 +329,7 @@ const emit = (client, name, data) => {
     const principal = domain.auth.principal(client);
     if (principal === null) return false;
     const isListening = domain.chats.listens(client, principal, chat);
-    return isListening && domain.chats.reads(principal);
+    return isListening && domain.admission.permits(principal, 'read');
   },
 
   // A chat only for the session that joined it here, a direct chat for
@@ -330,17 +347,11 @@ const emit = (client, name, data) => {
   },
 
   limit(userId, count) {
-    const { rates } = domain.chats;
     const { rate, window } = config.chats;
-    const now = Date.now();
-    if (rates.size > RATE_KEYS) {
-      for (const [key, entry] of rates) {
-        if (now - entry.start >= window) rates.delete(key);
-      }
-    }
-    const options = { now, window, rate, count, code: 'chats/rate' };
+    const limits = { window, rate, size: RATE_KEYS + 1, code: 'chats/rate' };
+    const options = { ...limits, now: Date.now(), count };
     try {
-      lib.limiter.touch(rates, userId, options);
+      lib.limiter.touch(domain.chats.rates, userId, options);
     } catch (error) {
       return error;
     }
@@ -490,8 +501,8 @@ const emit = (client, name, data) => {
       ? domain.personal
       : domain.chats.library().entry;
     return ops.map((text) => {
-      const item = { text, parsed: null };
-      Object.assign(item, { code: '', status: '', seq: 0, same: null });
+      const blank = { code: '', status: '', seq: 0, same: null };
+      const item = { text, parsed: null, ...blank };
       try {
         item.parsed = readEntry(text);
       } catch (error) {
@@ -517,9 +528,9 @@ const emit = (client, name, data) => {
   async erasedBy(chat, found) {
     if (!erased(found)) return '';
     const { products } = db.globalstorage;
-    const options = { entity: 'chat-state', scope: chat.scope };
-    const state = await products.read(found.operation, options);
-    return state?.data.userId ?? '';
+    const { operation } = found;
+    const state = await products.data('chat-state', chat.scope, operation);
+    return state?.userId ?? '';
   },
 
   async isDeleted(log, target) {
@@ -531,10 +542,8 @@ const emit = (client, name, data) => {
     const self = domain.chats;
     const valid = items.filter((item) => item.parsed);
     const groups = Map.groupBy(valid, (item) => item.parsed.header.opId);
-    const ids = [...groups.keys()];
-    const entries = await Promise.all(ids.map((id) => log.find(id)));
-    for (const [i, found] of entries.entries()) {
-      const group = groups.get(ids[i]);
+    for (const [id, group] of groups) {
+      const found = await log.find(id);
       const first = group[0];
       const author = found ? await self.erasedBy(chat, found) : '';
       for (const item of group) {
@@ -607,8 +616,7 @@ const emit = (client, name, data) => {
     const isFirstComment = chat.kind === 'comments' && head.seq === 0;
     const hasPost = isFirstComment ? await self.hasPost(chat) : true;
     if (!hasPost) return fail('chats/unknown');
-    const ctx = self.context(chat, log);
-    Object.assign(ctx, { check, signal });
+    const ctx = self.context(chat, log, check, signal);
     if (ctx.peers.length) {
       ctx.accounts = await self.pair(ctx);
       check();
@@ -745,10 +753,8 @@ const emit = (client, name, data) => {
     const header = card?.header;
     const isCard = header?.type === 'call' && header.userId === userId;
     if (!isCard) return false;
-    const { products } = db.globalstorage;
-    const options = { entity: 'chat-state', scope };
-    const state = (await products.read(id, options))?.data;
-    return state === undefined || (state.deleted === 0 && state.end === 0);
+    const state = await db.globalstorage.products.data('chat-state', scope, id);
+    return state === null || (state.deleted === 0 && state.end === 0);
   },
 
   async hasPost(chat) {
@@ -1013,19 +1019,16 @@ const emit = (client, name, data) => {
   // Accounts that get envelopes: the member records, with the changes of
   // this call
   async keyMembers(ctx) {
-    const { storage, productRecord } = db.globalstorage;
+    const self = domain.chats;
     const { scope } = ctx.chat;
-    const most = domain.chats.library().keys.MAX_ACCOUNTS + 1;
+    const most = self.library().keys.MAX_ACCOUNTS + 1;
     const found = new Set();
     let after = '';
     while (found.size < most) {
-      const where = { userId: { gt: after } };
-      const limit = MEMBERS_PAGE;
-      const query = { entity: 'chat-member', scope, where, sort: 'userId' };
-      const { items } = await storage.query({ ...query, limit });
-      for (const item of items) found.add(productRecord(item).data.userId);
-      if (items.length < limit) break;
-      after = productRecord(items.at(-1)).data.userId;
+      const page = await self.membersPage(scope, after, MEMBERS_PAGE);
+      for (const { userId } of page) found.add(userId);
+      if (page.length < MEMBERS_PAGE) break;
+      after = page.at(-1).userId;
     }
     for (const [userId, slot] of ctx.members) {
       if (slot.data === null) found.delete(userId);
@@ -1036,10 +1039,11 @@ const emit = (client, name, data) => {
 
   async commitOf(ctx, commit) {
     if (ctx.commits.has(commit)) return ctx.commits.get(commit);
-    const options = { entity: 'chat-commit', scope: ctx.chat.scope };
-    const record = await db.globalstorage.products.read(commit, options);
-    ctx.check?.();
-    return record?.data ?? null;
+    const { scope } = ctx.chat;
+    const { products } = db.globalstorage;
+    const data = await products.data('chat-commit', scope, commit);
+    ctx.check();
+    return data;
   },
 
   async freshKey(ctx, commit) {
@@ -1067,12 +1071,17 @@ const emit = (client, name, data) => {
 
   // Effects: idempotent, replayed from `applied` after a crash
 
-  context(chat, log) {
+  context(chat, log, check = noop, signal = null) {
     const isDirect = chat.kind === 'direct';
     const peers = isDirect ? domain.chats.library().ids.peersOf(chat.id) : {};
     return {
       chat,
       log,
+      check,
+      signal,
+      accounts: null,
+      numbers: '',
+      marked: false,
       peers: isDirect ? [peers.low, peers.high] : [],
       foreign: isDirect && domain.conversation.table.get(chat.id)?.foreign,
       states: new Map(),
@@ -1104,7 +1113,7 @@ const emit = (client, name, data) => {
   async targetOf(ctx, opId) {
     if (ctx.targets.has(opId)) return ctx.targets.get(opId);
     const entry = await ctx.log.find(opId);
-    ctx.check?.();
+    ctx.check();
     const info =
       entry && (erased(entry) ? { erased: true } : domain.chats.infoOf(entry));
     ctx.targets.set(opId, info);
@@ -1115,13 +1124,8 @@ const emit = (client, name, data) => {
     let slot = ctx.states.get(target);
     if (slot === undefined) {
       const { products } = db.globalstorage;
-      const scope = ctx.chat.scope;
-      const record = await products.read(target, {
-        entity: 'chat-state',
-        scope,
-      });
-      ctx.check?.();
-      const data = record?.data ?? null;
+      const data = await products.data('chat-state', ctx.chat.scope, target);
+      ctx.check();
       slot = { data, changed: false, deletion: false };
       ctx.states.set(target, slot);
     }
@@ -1135,16 +1139,14 @@ const emit = (client, name, data) => {
   async keyFor(ctx) {
     if (ctx.key === null) {
       const data = await domain.chats.keyOf(ctx.chat.scope);
-      ctx.check?.();
+      ctx.check();
       ctx.key = { data, changed: false };
     }
     return ctx.key;
   },
 
-  async keyOf(scope) {
-    const { products } = db.globalstorage;
-    const record = await products.read(scope, { entity: 'chat-key', scope });
-    return record?.data ?? null;
+  keyOf(scope) {
+    return db.globalstorage.products.data('chat-key', scope, scope);
   },
 
   async memberFor(ctx, userId) {
@@ -1161,17 +1163,15 @@ const emit = (client, name, data) => {
     let slot = ctx.authors.get(userId);
     if (slot === undefined) {
       const data = await domain.chats.authorOf(ctx.chat.scope, userId);
-      ctx.check?.();
+      ctx.check();
       slot = { data, changed: false };
       ctx.authors.set(userId, slot);
     }
     return slot;
   },
 
-  async authorOf(scope, userId) {
-    const { products } = db.globalstorage;
-    const options = { entity: AUTHOR, scope };
-    return (await products.read(userId, options))?.data ?? null;
+  authorOf(scope, userId) {
+    return db.globalstorage.products.data(AUTHOR, scope, userId);
   },
 
   async groupFor(ctx) {
@@ -1192,17 +1192,17 @@ const emit = (client, name, data) => {
     const { type, target, opId, userId, blobs } = header;
     ctx.targets.set(opId, { seq, period, type, userId, blobs });
     await self.authorEffect(ctx, userId);
-    ctx.check?.();
+    ctx.check();
     if (type === 'profile') {
       await self.profileEffect(ctx, header, seq);
-      ctx.check?.();
+      ctx.check();
     }
     if (
       deleted ||
       (ctx.foreign && self.library().entry.fitsTarget('delete', type))
     ) {
       await self.waiting(ctx, opId, deleted);
-      ctx.check?.();
+      ctx.check();
     }
     if (blobs.length > 0) {
       ctx.filed.push({ operation: opId, blobs, seq, userId });
@@ -1317,7 +1317,7 @@ const emit = (client, name, data) => {
     for (const item of ctx.commits.values()) consider(item);
     let page = await storage.query(query);
     for (;;) {
-      ctx.check?.();
+      ctx.check();
       for (const row of page.items) {
         const { data } = productRecord(row);
         if (!ctx.commits.has(data.commit)) consider(data);
@@ -1441,7 +1441,7 @@ const emit = (client, name, data) => {
       for (const seq of seqs) {
         if (kind === 'erase') await log.erase(seq, { mark });
         else await log.restore(seq);
-        check?.();
+        check();
       }
     }
     const files = [];
@@ -1450,68 +1450,69 @@ const emit = (client, name, data) => {
     }
     if (files.length > 0) {
       await self.filesOf(scope).append(files);
-      check?.();
+      check();
     }
+    const states = [];
     for (const [target, slot] of ctx.states) {
       if (!slot.changed) continue;
-      await self.saveState(ctx, target, slot);
-      check?.();
+      await self.dateState(ctx, slot.data);
+      states.push([target, slot]);
+    }
+    for (const part of chunksOf(states, SIDE_BY_SIDE)) {
+      const saves = part.map(([target, slot]) =>
+        self.saveState(ctx, target, slot),
+      );
+      await allSaved(saves);
+      check();
     }
     await self.setAll('chat-commit', scope, ctx.commits, check);
-    check?.();
+    check();
     if (ctx.key?.changed) {
       await products.set('chat-key', scope, scope, ctx.key.data, LOCAL);
-      check?.();
+      check();
     }
     const members = new Map();
     for (const [userId, slot] of ctx.members) {
       if (!slot.changed) continue;
-      if (slot.data === null) await self.drop('chat-member', scope, userId);
+      if (slot.data === null) await products.drop('chat-member', scope, userId);
       else members.set(userId, slot.data);
     }
     await self.setAll('chat-member', scope, members, check);
-    check?.();
+    check();
     const authors = new Map();
     for (const [userId, slot] of ctx.authors) {
       if (slot.changed) authors.set(userId, slot.data);
     }
     await self.setAll(AUTHOR, scope, authors, check);
-    check?.();
+    check();
     if (ctx.group?.changed) {
       await products.set('chat-group', scope, scope, ctx.group.data, LOCAL);
     }
     await domain.personal.commit(ctx);
-    check?.();
+    check();
     await products.set('chat-meta', scope, scope, { applied }, LOCAL);
   },
 
   // Records of one entity side by side, 64 at once: GlobalStorage commits
   // each, and the commits overlap
-  async setAll(entity, scope, entries, check) {
+  async setAll(entity, scope, entries, check = noop) {
     const { products } = db.globalstorage;
-    const all = [...entries];
-    for (let i = 0; i < all.length; i += SIDE_BY_SIDE) {
-      const part = all.slice(i, i + SIDE_BY_SIDE);
+    for (const part of chunksOf([...entries], SIDE_BY_SIDE)) {
       const sets = part.map(([id, data]) =>
         products.set(entity, scope, id, data, LOCAL),
       );
-      await Promise.all(sets);
-      check?.();
+      await allSaved(sets);
+      check();
     }
   },
 
-  async saveState(ctx, target, slot) {
+  // Period, due time and pin of a state; one at a time: it may read entries
+  async dateState(ctx, state) {
     const self = domain.chats;
-    const state = slot.data;
-    const scope = ctx.chat.scope;
-    const { products } = db.globalstorage;
-    if (state.waiting) {
-      await products.set('chat-state', scope, target, state, LOCAL);
-      return;
-    }
+    if (state.waiting) return;
     let period = state.period ?? 0;
     if (period === 0) period = await self.periodAt(ctx, state.seq);
-    ctx.check?.();
+    ctx.check();
     state.period = period;
     if (state.deleted !== 0 && state.due === 0) {
       let until;
@@ -1522,14 +1523,20 @@ const emit = (client, name, data) => {
         until = await ctx.log.restoreUntil(state.seq);
       }
       state.due = (until ?? Date.now()) + config.chats.grace;
-      ctx.check?.();
+      ctx.check();
     }
     state.pin = state.pinned && state.deleted === 0 ? state.pinAt : 0;
+  },
+
+  async saveState(ctx, target, slot) {
+    const state = slot.data;
+    const scope = ctx.chat.scope;
+    const { products } = db.globalstorage;
     await products.set('chat-state', scope, target, state, LOCAL);
-    ctx.check?.();
-    if (!slot.deletion) return;
+    if (state.waiting || !slot.deletion) return;
+    ctx.check();
     if (!state.deleted || (!state.blobs.length && state.deleted > state.seq)) {
-      await self.drop('erase-due', scope, target);
+      await products.drop('erase-due', scope, target);
       return;
     }
     const data = { chat: scope, target, due: state.due };
@@ -1538,30 +1545,23 @@ const emit = (client, name, data) => {
 
   async periodAt(ctx, seq) {
     if (ctx.periods.has(seq)) return ctx.periods.get(seq);
-    const page = await ctx.log.read({ after: seq - 1, limit: 1 });
-    return page.entries[0]?.period ?? 0;
+    const entry = await domain.chats.entryAt(ctx.log, seq);
+    return entry?.period ?? 0;
   },
 
-  async drop(entity, scope, id) {
-    const { storage, productId } = db.globalstorage;
-    const recordId = productId(entity, scope, id);
-    return storage.evict(recordId, { entity, scope });
-  },
-
-  async metaOf(chat) {
+  async metaOf({ scope }) {
     const { products } = db.globalstorage;
-    const options = { entity: 'chat-meta', scope: chat.scope };
-    const record = await products.read(chat.scope, options);
-    return record?.data.applied ?? 0;
+    const meta = await products.data('chat-meta', scope, scope);
+    return meta?.applied ?? 0;
   },
 
   // In the chat's queue: effects of entries after `applied`
-  async settle(chat, log, check) {
+  async settle(chat, log, check = noop) {
     const self = domain.chats;
     const applied = await self.metaOf(chat);
-    check?.();
+    check();
     const head = await log.head();
-    check?.();
+    check();
     if (applied < head.seq) {
       await self.replay(chat, log, applied, head.seq, check);
     }
@@ -1575,23 +1575,22 @@ const emit = (client, name, data) => {
     await self.serial(chat.scope, () => self.settle(chat, log));
   },
 
-  async replay(chat, log, applied, last, check) {
+  async replay(chat, log, applied, last, check = noop) {
     const self = domain.chats;
     let after = applied;
     while (after < last) {
       const limit = Math.min(REPLAY_PAGE, last - after);
       const page = await log.read({ after, limit });
-      check?.();
+      check();
       if (page.entries.length === 0) return;
-      const ctx = self.context(chat, log);
-      ctx.check = check;
+      const ctx = self.context(chat, log, check);
       for (const entry of page.entries) {
         ctx.periods.set(entry.seq, entry.period);
         if (entry.content?.deleted) {
           const { operation, seq, period, content } = entry;
-          const page = await log.read({ after: content.deleted - 1, limit: 1 });
-          check?.();
-          const { userId } = self.infoOf(page.entries[0]);
+          const deletion = await self.entryAt(log, content.deleted);
+          check();
+          const { userId } = self.infoOf(deletion);
           const { type, seen, deleted } = content;
           const header = {
             opId: operation,
@@ -1602,17 +1601,17 @@ const emit = (client, name, data) => {
             blobs: [],
           };
           await self.effects(ctx, { header }, seq, period, deleted);
-          check?.();
+          check();
           continue;
         }
         const parsed = self.readStored(chat, entry).entry;
         if (parsed === null) continue;
         await self.effects(ctx, parsed, entry.seq, entry.period);
-        check?.();
+        check();
       }
       after = page.entries.at(-1).seq;
       await self.commit(ctx, after);
-      check?.();
+      check();
     }
   },
 
@@ -1636,8 +1635,7 @@ const emit = (client, name, data) => {
     }
     const link = found.get(to);
     if (!content || whole(link)) return bytes;
-    const { entries } = await log.read({ after: to - 1, limit: 1 });
-    const entry = entries[0];
+    const entry = await domain.chats.entryAt(log, to);
     if (entry?.hash !== link.hash) throw new Error('Damaged chat entry');
     found.set(to, entry);
     return bytes + bytesOf(entry) - bytesOf(link);
@@ -1663,20 +1661,26 @@ const emit = (client, name, data) => {
     return { head: page.head, view };
   },
 
+  async reading(client, args, task) {
+    try {
+      const open = await domain.chats.opening(client, args, 'read');
+      return isFailure(open) ? open : await task(open);
+    } catch (error) {
+      return lib.shared.recover(error, 'chats/invalid');
+    }
+  },
+
   async read(client, args) {
     const self = domain.chats;
-    try {
-      const { before, after, limit = PAGE, known = 0 } = args ?? {};
-      const isRange =
-        (before === undefined || isSeq(before)) &&
-        (after === undefined || isPosition(after)) &&
-        (before === undefined || after === undefined);
-      if (!isRange || !isLimit(limit) || !isPosition(known)) {
-        return fail('chats/invalid');
-      }
-      const open = await self.opening(client, args, 'read');
-      if (isFailure(open)) return open;
-      const { chat, log } = open;
+    const { before, after, limit = PAGE, known = 0 } = args ?? {};
+    const isRange =
+      (before === undefined || isSeq(before)) &&
+      (after === undefined || isPosition(after)) &&
+      (before === undefined || after === undefined);
+    if (!isRange || !isLimit(limit) || !isPosition(known)) {
+      return fail('chats/invalid');
+    }
+    return self.reading(client, args, async ({ chat, log }) => {
       await self.ensure(chat, log);
       const page = await log.read({ before, after, limit });
       const { head } = page;
@@ -1685,13 +1689,19 @@ const emit = (client, name, data) => {
       const view = self.viewOf(chat, head, shown);
       const forward = after !== undefined;
       let entries = trimmed(page.entries, forward, budget);
+      let allStates = null;
+      let allComments = null;
       for (;;) {
         const found = new Map(entries.map((entry) => [entry.seq, entry]));
+        const kept = new Set(found.keys());
+        const isKept = ({ seq }) => kept.has(seq);
         for (const to of [entries.at(-1)?.seq ?? 0, known]) {
           if (to < head.seq) await self.pathTo(log, head, to, found, false);
         }
-        const states = await self.statesOf(chat, entries);
-        const comments = await self.commentsOf(chat, entries);
+        allStates ??= await self.statesOf(chat, entries);
+        allComments ??= await self.commentsOf(chat, entries);
+        const states = allStates.filter(isKept).map(({ state }) => state);
+        const comments = allComments.filter(isKept).map(({ view }) => view);
         const reply = {
           head: view,
           states: states.map(self.publicState),
@@ -1710,9 +1720,7 @@ const emit = (client, name, data) => {
         const keep = Math.max(1, count);
         entries = forward ? entries.slice(0, keep) : entries.slice(-keep);
       }
-    } catch (error) {
-      return lib.shared.recover(error, 'chats/invalid');
-    }
+    });
   },
 
   // Heads of the comment lists of the posts of a page that have comments
@@ -1728,7 +1736,7 @@ const emit = (client, name, data) => {
       if (comments === null) continue;
       const log = self.logOf(comments.scope);
       const { head, view } = await self.newest(comments, log);
-      if (head.seq > 0) heads.push(view);
+      if (head.seq > 0) heads.push({ seq: entry.seq, view });
     }
     return heads;
   },
@@ -1737,8 +1745,8 @@ const emit = (client, name, data) => {
     if (seq === 0) return 0;
     const known = entries.find((entry) => entry.seq === seq);
     if (known) return known.content?.shown ?? 0;
-    const page = await log.read({ after: seq - 1, limit: 1 });
-    return page.entries[0]?.content?.shown ?? 0;
+    const entry = await domain.chats.entryAt(log, seq);
+    return entry?.content?.shown ?? 0;
   },
 
   async statesOf(chat, entries) {
@@ -1750,14 +1758,12 @@ const emit = (client, name, data) => {
       const info = entry.erased ? null : self.infoOf(entry);
       return info === null || isShown(info.type);
     };
-    const reads = entries.filter(isState).map((entry) => {
-      const options = { entity: 'chat-state', scope: chat.scope };
-      return products.read(entry.operation, options);
-    });
-    const records = await Promise.all(reads);
-    return records
-      .filter((record) => record?.data.seq)
-      .map((record) => record.data);
+    const readState = async ({ seq, operation }) => {
+      const state = await products.data('chat-state', chat.scope, operation);
+      return { seq, state };
+    };
+    const states = await Promise.all(entries.filter(isState).map(readState));
+    return states.filter(({ state }) => state?.seq);
   },
 
   // The entries states name outside the answer, with their skip paths
@@ -1800,18 +1806,15 @@ const emit = (client, name, data) => {
   // `profiles`, with the paths to them; `left` did not fit
   async authors(client, args) {
     const self = domain.chats;
-    try {
-      const { users } = args ?? {};
-      const { isUserId } = self.library().ids;
-      const isUsers = Array.isArray(users) && users.length > 0;
-      if (!isUsers || !users.every(isUserId)) return fail('chats/invalid');
-      if (users.length > config.chats.targets) return fail('chats/size');
-      const chat = self.chatOf(args.chat);
-      const isAsked = chat === null || AUTHORED.includes(chat.kind);
-      if (!isAsked) return fail('chats/invalid');
-      const open = await self.opening(client, args, 'read');
-      if (isFailure(open)) return open;
-      const { log } = open;
+    const { users } = args ?? {};
+    const { isUserId } = self.library().ids;
+    const isUsers = Array.isArray(users) && users.length > 0;
+    if (!isUsers || !users.every(isUserId)) return fail('chats/invalid');
+    if (users.length > config.chats.targets) return fail('chats/size');
+    const chat = self.chatOf(args.chat);
+    const isAsked = chat === null || AUTHORED.includes(chat.kind);
+    if (!isAsked) return fail('chats/invalid');
+    return self.reading(client, args, async ({ log }) => {
       await self.ensure(chat, log);
       const ids = [...new Set(users)];
       const reads = ids.map((id) => self.authorOf(chat.scope, id));
@@ -1831,9 +1834,7 @@ const emit = (client, name, data) => {
         else profiles.push({ userId, seq: row.seq });
       }
       return { entries: sortedOf(found), profiles, left, head: view };
-    } catch (error) {
-      return lib.shared.recover(error, 'chats/invalid');
-    }
+    });
   },
 
   // Entries by opId, and `keys` entries by the commit a sealed entry names
@@ -1844,7 +1845,7 @@ const emit = (client, name, data) => {
       const isCommits = Array.isArray(commits) && commits.every(isCommit);
       if (!isCommits) return fail('chats/invalid');
       if (commits.length > config.chats.targets) return fail('chats/size');
-      const isOps = args.ops !== undefined || commits.length === 0;
+      const isOps = args?.ops !== undefined || commits.length === 0;
       const opIds = isOps ? self.ids(ops) : [];
       if (isFailure(opIds)) return opIds;
       const open = await self.opening(client, args, 'read');
@@ -1857,10 +1858,9 @@ const emit = (client, name, data) => {
       }
       if (commits.length > 0) await self.ensure(chat, log);
       const { products } = db.globalstorage;
-      const options = { entity: 'chat-commit', scope: chat.scope };
       for (const commit of new Set(commits)) {
-        const record = await products.read(commit, options);
-        if (record !== null) seqs.push(record.data.seq);
+        const data = await products.data('chat-commit', chat.scope, commit);
+        if (data !== null) seqs.push(data.seq);
       }
       const { head, view } = await self.newest(chat, log);
       const budget =
@@ -1874,19 +1874,15 @@ const emit = (client, name, data) => {
 
   async state(client, args) {
     const self = domain.chats;
-    try {
-      const targets = self.ids(args?.targets);
-      if (isFailure(targets)) return targets;
-      const open = await self.opening(client, args, 'read');
-      if (isFailure(open)) return open;
-      const { chat, log } = open;
+    const targets = self.ids(args?.targets);
+    if (isFailure(targets)) return targets;
+    return self.reading(client, args, async ({ chat, log }) => {
       await self.ensure(chat, log);
       const { products } = db.globalstorage;
-      const options = { entity: 'chat-state', scope: chat.scope };
       const states = [];
       for (const target of new Set(targets)) {
-        const record = await products.read(target, options);
-        if (record?.data.seq) states.push(record.data);
+        const state = await products.data('chat-state', chat.scope, target);
+        if (state?.seq) states.push(state);
       }
       const { head, view } = await self.newest(chat, log);
       const page = {
@@ -1898,29 +1894,22 @@ const emit = (client, name, data) => {
       if (budget < 0) return fail('chats/size');
       page.extra = await self.extraOf(log, head, states, new Map(), budget);
       return page;
-    } catch (error) {
-      return lib.shared.recover(error, 'chats/invalid');
-    }
+    });
   },
 
   async keys(client, args) {
     const self = domain.chats;
-    try {
-      const { after = '', limit = KEYS_PAGE } = args ?? {};
-      const isAfter = typeof after === 'string' && after.length <= 64;
-      const isLimit = isSeq(limit) && limit <= KEYS_PAGE;
-      if (!isAfter || !isLimit) return fail('chats/invalid');
-      const open = await self.opening(client, args, 'read');
-      if (isFailure(open)) return open;
-      const { chat, log } = open;
+    const { after = '', limit = KEYS_PAGE } = args ?? {};
+    const isAfter = typeof after === 'string' && after.length <= 64;
+    const isLimit = isIntegerInRange(limit, 1, KEYS_PAGE);
+    if (!isAfter || !isLimit) return fail('chats/invalid');
+    return self.reading(client, args, async ({ chat, log, principal }) => {
       await self.ensure(chat, log);
       if (chat.kind === 'direct') {
         const ctx = self.context(chat, log);
         const stored = await self.keyOf(chat.scope);
         const records = await self.pair(ctx);
-        if (
-          domain.auth.principal(client)?.sessionId !== open.principal.sessionId
-        ) {
+        if (domain.auth.principal(client)?.sessionId !== principal.sessionId) {
           return fail('auth/required');
         }
         if (!domain.conversation.active(chat.id) || records.includes(null)) {
@@ -1938,37 +1927,25 @@ const emit = (client, name, data) => {
         const next = all.length > limit ? members.at(-1)[0] : '';
         return { key, members, next };
       }
-      const { storage, productRecord } = db.globalstorage;
-      const where = { userId: { gt: after } };
-      const query = { entity: 'chat-member', scope: chat.scope, where };
-      const page = { ...query, sort: 'userId', limit: limit + 1 };
-      const { items } = await storage.query(page);
-      const ids = items.slice(0, limit).map((item) => {
-        const { userId } = productRecord(item).data;
-        return userId;
-      });
+      const page = await self.membersPage(chat.scope, after, limit + 1);
+      const ids = page.slice(0, limit).map(({ userId }) => userId);
       const records = await Promise.all(
         ids.map((userId) => domain.accounts.recordOf(userId)),
       );
       const members = records.filter(Boolean).map(memberKey);
-      const next = items.length > limit ? ids.at(-1) : '';
+      const next = page.length > limit ? ids.at(-1) : '';
       const stored = await self.keyOf(chat.scope);
       const key = stored === null ? null : publicKey(stored);
       return { key, members, next };
-    } catch (error) {
-      return lib.shared.recover(error, 'chats/invalid');
-    }
+    });
   },
 
   // Pinned messages by the position of their pin, oldest first
   async pins(client, args) {
     const self = domain.chats;
-    try {
-      const { after = 0 } = args ?? {};
-      if (!isPosition(after)) return fail('chats/invalid');
-      const open = await self.opening(client, args, 'read');
-      if (isFailure(open)) return open;
-      const { chat, log } = open;
+    const { after = 0 } = args ?? {};
+    if (!isPosition(after)) return fail('chats/invalid');
+    return self.reading(client, args, async ({ chat, log }) => {
       await self.ensure(chat, log);
       const { storage, productRecord } = db.globalstorage;
       const limit = config.chats.targets;
@@ -1998,20 +1975,15 @@ const emit = (client, name, data) => {
       const entries = sortedOf(found);
       const listed = states.map(self.publicState);
       return { states: listed, entries, next, head: view };
-    } catch (error) {
-      return lib.shared.recover(error, 'chats/invalid');
-    }
+    });
   },
 
   async files(client, args) {
     const self = domain.chats;
-    try {
-      const { before, limit = PAGE } = args ?? {};
-      const isBefore = before === undefined || isSeq(before);
-      if (!isBefore || !isLimit(limit)) return fail('chats/invalid');
-      const open = await self.opening(client, args, 'read');
-      if (isFailure(open)) return open;
-      const { chat, log } = open;
+    const { before, limit = PAGE } = args ?? {};
+    const isBefore = before === undefined || isSeq(before);
+    if (!isBefore || !isLimit(limit)) return fail('chats/invalid');
+    return self.reading(client, args, async ({ chat, log }) => {
       const listed = await self.filesOf(chat.scope).read({ before, limit });
       const { head, view } = await self.newest(chat, log);
       const empty = { head: view, entries: [], next: head.seq };
@@ -2027,9 +1999,7 @@ const emit = (client, name, data) => {
         next = item.seq > 1 ? item.seq : 0;
       }
       return { entries: sortedOf(found), next, head: view };
-    } catch (error) {
-      return lib.shared.recover(error, 'chats/invalid');
-    }
+    });
   },
 
   async heads(client, args) {
@@ -2046,10 +2016,11 @@ const emit = (client, name, data) => {
       if (limited) return limited;
       const groups = await self.groupsOf(principal, after);
       const page = [...groups.keys()];
-      const heads = page.map((scope) =>
-        self.headItem(scope, principal, groups.get(scope)),
-      );
-      const items = (await Promise.all(heads)).filter(Boolean);
+      const items = [];
+      for (const scope of page) {
+        const item = await self.headItem(scope, principal, groups.get(scope));
+        if (item) items.push(item);
+      }
       for (const item of items) {
         if (item.role !== null) self.join(client, principal, item.chat);
       }
@@ -2061,27 +2032,15 @@ const emit = (client, name, data) => {
     }
   },
 
-  // Every present device reads; the node lets the account do so
-  reads(principal) {
-    return domain.admission.permits(principal, 'read');
-  },
-
   // The account's direct chats and groups after a scope, by the index of
   // member records by account
   async groupsOf(principal, after) {
-    if (!domain.chats.reads(principal)) return new Map();
-    const { storage, productRecord } = db.globalstorage;
-    const prefix = `${principal.userId} `;
-    const bounds = { gt: `${prefix}${after}`, lt: `${principal.userId}!` };
-    const limit = config.chats.heads;
-    const where = { account: bounds };
-    const query = { entity: 'chat-member', where, sort: 'account', limit };
-    const { items } = await storage.query(query);
-    const entryOf = (item) => {
-      const { data } = productRecord(item);
-      return [data.account.slice(prefix.length), data];
-    };
-    return new Map(items.map(entryOf));
+    if (!domain.admission.permits(principal, 'read')) return new Map();
+    const { userId } = principal;
+    const { heads } = config.chats;
+    const places = await domain.chats.placesPage(userId, after, heads);
+    const start = userId.length + 1;
+    return new Map(places.map(({ data }) => [data.account.slice(start), data]));
   },
 
   // `listed` is the member record that `heads` found in the index by
@@ -2138,31 +2097,24 @@ const emit = (client, name, data) => {
   // Members of a group by account id
   async members(client, args) {
     const self = domain.chats;
-    try {
-      const { after = '' } = args ?? {};
-      const isAfter = typeof after === 'string' && after.length <= 64;
-      if (!isAfter) return fail('chats/invalid');
-      const open = await self.opening(client, args, 'read');
-      if (isFailure(open)) return open;
-      const { chat, log } = open;
+    const { after = '' } = args ?? {};
+    const isAfter = typeof after === 'string' && after.length <= 64;
+    if (!isAfter) return fail('chats/invalid');
+    return self.reading(client, args, async ({ chat, log }) => {
       if (!hasRoster(chat)) return fail('chats/invalid');
       await self.ensure(chat, log);
-      const { storage, productRecord } = db.globalstorage;
-      const where = { userId: { gt: after } };
-      const limit = MEMBERS_PAGE;
-      const scope = chat.scope;
-      const query = { entity: 'chat-member', scope, where, sort: 'userId' };
-      const { items } = await storage.query({ ...query, limit });
-      const members = items.map((item) => {
-        const { userId, role, at, since } = productRecord(item).data;
-        return { userId, role, at, since };
-      });
-      const next = items.length === limit ? members.at(-1).userId : null;
+      const page = await self.membersPage(chat.scope, after, MEMBERS_PAGE);
+      const members = page.map(({ userId, role, at, since }) => ({
+        userId,
+        role,
+        at,
+        since,
+      }));
+      const isMore = page.length === MEMBERS_PAGE;
+      const next = isMore ? members.at(-1).userId : null;
       const { view } = await self.newest(chat, log);
       return { items: members, next, head: view };
-    } catch (error) {
-      return lib.shared.recover(error, 'chats/invalid');
-    }
+    });
   },
 
   // `members` entries along `prior`, newest first from the newest below
@@ -2170,13 +2122,10 @@ const emit = (client, name, data) => {
   // when none is left
   async roster(client, args) {
     const self = domain.chats;
-    try {
-      const { before, after = 0 } = args ?? {};
-      const isBefore = before === undefined || isSeq(before);
-      if (!isBefore || !isPosition(after)) return fail('chats/invalid');
-      const open = await self.opening(client, args, 'read');
-      if (isFailure(open)) return open;
-      const { chat, log } = open;
+    const { before, after = 0 } = args ?? {};
+    const isBefore = before === undefined || isSeq(before);
+    if (!isBefore || !isPosition(after)) return fail('chats/invalid');
+    return self.reading(client, args, async ({ chat, log }) => {
       if (!hasRoster(chat)) return fail('chats/invalid');
       await self.ensure(chat, log);
       const { head, view } = await self.newest(chat, log);
@@ -2204,9 +2153,7 @@ const emit = (client, name, data) => {
       const entries = sortedOf(paths.found);
       const page = { entries, head: view, states: [], extra: [] };
       return { ...page, comments: [], next };
-    } catch (error) {
-      return lib.shared.recover(error, 'chats/invalid');
-    }
+    });
   },
 
   async rosterSeqs(log, from, after) {
@@ -2214,8 +2161,7 @@ const emit = (client, name, data) => {
     const seqs = [];
     let seq = from;
     while (seq > after && seqs.length < ROSTER_PAGE) {
-      const page = await log.read({ after: seq - 1, limit: 1 });
-      const entry = page.entries[0];
+      const entry = await domain.chats.entryAt(log, seq);
       const parsed = entry?.seq === seq ? readStored(entry).entry : null;
       if (parsed?.header.type !== 'members') return fail('chats/invalid');
       seqs.push(seq);
@@ -2226,9 +2172,8 @@ const emit = (client, name, data) => {
 
   async readOf(scope, userId) {
     const { products } = db.globalstorage;
-    const options = { entity: 'chat-read', scope };
-    const record = await products.read(userId, options);
-    return { seq: record?.data.seq ?? 0, shown: record?.data.shown ?? 0 };
+    const data = await products.data('chat-read', scope, userId);
+    return { seq: data?.seq ?? 0, shown: data?.shown ?? 0 };
   },
 
   have(client, args) {
@@ -2502,15 +2447,13 @@ const emit = (client, name, data) => {
     const { products } = db.globalstorage;
     const chat = self.chatOf(scope);
     if (chat !== null) await self.settle(chat, self.logOf(scope));
-    const options = { entity: 'chat-state', scope };
-    const state = (await products.read(target, options))?.data;
+    const state = await products.data('chat-state', scope, target);
     if (!state || state.deleted === 0) {
-      await self.drop('erase-due', scope, target);
+      await products.drop('erase-due', scope, target);
       return false;
     }
     const log = self.logOf(scope);
-    const page = await log.read({ after: state.seq - 1, limit: 1 });
-    const entry = page.entries[0];
+    const entry = await self.entryAt(log, state.seq);
     if (entry && !erased(entry)) {
       const data = { chat: scope, target, due: now + HOUR_MS };
       await products.set('erase-due', scope, target, data, LOCAL);
@@ -2518,7 +2461,7 @@ const emit = (client, name, data) => {
     }
     domain.video.ended(scope, target);
     const isLeft = await domain.blobs.dropPage(scope, target);
-    if (!isLeft) await self.drop('erase-due', scope, target);
+    if (!isLeft) await products.drop('erase-due', scope, target);
     return isLeft;
   },
 });

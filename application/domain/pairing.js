@@ -5,9 +5,8 @@ const CODE = /^\d{8}$/;
 const CODE_RANGE = 100000000;
 const CODE_TRIES = 16;
 
-const { fail } = lib.shared;
-
-const sourceOf = (client) => `${client?.source ?? ''}`;
+const { fail, sourceOf } = lib.shared;
+const { isIntegerInRange } = metarhia.metautil;
 
 const isId = (value) => typeof value === 'string' && ID.test(value);
 
@@ -56,11 +55,6 @@ const roleOf = (session, client) => {
     for (const session of [...domain.pairing.sessions.values()]) {
       if (session.expires <= now) domain.pairing.close(session, 'expired');
     }
-    const { sources } = domain.pairing;
-    if (sources.size < config.pairing.sources) return;
-    for (const [source, entry] of sources) {
-      if (now - entry.start >= config.pairing.window) sources.delete(source);
-    }
   },
 
   close(session, reason, initiator = null) {
@@ -104,6 +98,7 @@ const roleOf = (session, client) => {
       now: domain.pairing.now(),
       window: config.pairing.window,
       rate: config.pairing.perSource,
+      size: config.pairing.sources,
       code: 'pairing/limit',
     });
   },
@@ -144,14 +139,13 @@ const roleOf = (session, client) => {
         withCode = false,
       } = args ?? {};
       const { minTtl, maxTtl } = config.pairing;
-      const isTtl = Number.isSafeInteger(ttl) && ttl >= minTtl;
       if (!isId(id) || !METHODS.includes(method)) {
         return fail('pairing/invalid');
       }
       if (typeof withCode !== 'boolean' || (withCode && method !== 'link')) {
         return fail('pairing/invalid');
       }
-      if (!isTtl || ttl > maxTtl) return fail('pairing/ttl');
+      if (!isIntegerInRange(ttl, minTtl, maxTtl)) return fail('pairing/ttl');
       domain.pairing.sweep();
       const { sessions } = domain.pairing;
       const state = domain.pairing.stateOf(client);
@@ -168,7 +162,7 @@ const roleOf = (session, client) => {
       if (sessions.has(id)) return fail('pairing/exists');
       const isCode = withCode || CODE_METHODS.includes(method);
       const code = isCode ? domain.pairing.codeFor() : null;
-      const now = domain.pairing.now();
+      const expires = domain.pairing.now() + ttl;
       const owner = { userId: principal.userId, deviceId: principal.deviceId };
       const session = {
         id,
@@ -178,8 +172,7 @@ const roleOf = (session, client) => {
         withCode,
         creator: client,
         joiner: null,
-        created: now,
-        expires: now + ttl,
+        expires,
         attempts: 0,
         sent: { creator: 0, joiner: 0 },
         bytes: 0,

@@ -9,7 +9,7 @@ const { open } = require('globalstorage');
 
 const build = require('./fixtures/multi-device/account-build.js');
 const { createChatNode } = require('./fixtures/chat-node.js');
-const { flush, stubProperty } = require('./fakes.js');
+const { createUntil, flush, stubProperty } = require('./fakes.js');
 
 const STATIC = '../application/static/';
 const WAIT_MS = 5000;
@@ -32,15 +32,7 @@ const FILES = {
 
 const coded = (code) => Object.assign(new Error(code), { code });
 
-const until = async (check, what, ms = WAIT_MS) => {
-  const started = Date.now();
-  for (;;) {
-    const isDone = await check();
-    if (isDone) return;
-    if (Date.now() - started > ms) assert.fail(`waited for ${what}`);
-    await pause(10);
-  }
-};
+const until = createUntil({ waitMs: WAIT_MS, stepMs: 10 });
 
 const fakeUser = (n) =>
   crypto.createHash('sha256').update(`member-${n}`).digest('hex');

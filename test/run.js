@@ -137,6 +137,7 @@ const UNIT = [
   'conflict-center-logic.js',
   'stale-announcer-logic.js',
   'query-pages-logic.js',
+  'rerunner-logic.js',
   'recording-edit-logic.js',
   'recording-export-logic.js',
   'recording-hints.js',

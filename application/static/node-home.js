@@ -1,5 +1,6 @@
 import { hasExactKeys } from './canonical.js';
 import { isHex64 } from './ids.js';
+import { isLoopback } from './metautil.js';
 
 const INNER_SUFFIXES = ['.localhost', '.local', '.internal'];
 const INNER_V4 = [
@@ -81,12 +82,8 @@ const originOf = (endpoint) => {
     throw new TypeError('Invalid node endpoint');
   }
   const url = new URL(endpoint);
-  const local =
-    url.hostname === 'localhost' ||
-    url.hostname === '127.0.0.1' ||
-    url.hostname === '[::1]';
-  const secure =
-    url.protocol === 'https:' || (local && url.protocol === 'http:');
+  const isLocal = url.protocol === 'http:' && isLoopback(url.hostname);
+  const secure = url.protocol === 'https:' || isLocal;
   if (
     !secure ||
     url.username ||
