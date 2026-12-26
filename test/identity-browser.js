@@ -53,6 +53,12 @@ const openTab = async (t, browser, browserContextId, url) => {
   return sessionId;
 };
 
+const signIn = async (browser, tab) => {
+  await wait(browser, tab, READY, 60000);
+  await harness.acceptPerson(browser, tab);
+  await wait(browser, tab, READY, 60000);
+};
+
 const fixturesWith = (sealed) => ({
   ids,
   primitives,
@@ -394,8 +400,7 @@ test('the worker authenticates to the selected node', async (t) => {
   const probe = await openTab(t, browser, context, `${ORIGIN}/icon.svg`);
   await browser.evaluate(probe, REGISTER);
   const tab = await openTab(t, browser, context, `${ORIGIN}/`);
-  await wait(browser, tab, READY, 60000);
-  await harness.acceptPerson(browser, tab);
+  await signIn(browser, tab);
   await harness.openChat(browser, tab, await harness.general());
   const { state, identity, hidden, endpoint } = await run(
     browser,
@@ -440,7 +445,7 @@ test('the managing device verifies a replacement node key', async (t) => {
   const browser = await launch(t, []);
   const context = await newContext(t, browser);
   const tab = await openTab(t, browser, context, `${ORIGIN}/`);
-  await wait(browser, tab, READY, 60000);
+  await signIn(browser, tab);
   const before = await run(browser, tab, 'return app.api.identity.upstream();');
   assert.match(before.node.fingerprint, /^[0-9a-f]{64}$/);
   await harness.stopServer(server);

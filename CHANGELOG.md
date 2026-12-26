@@ -105,6 +105,13 @@ To be released as 0.2.0. Changes since 0.1.74.
   position. **Keep a copy** works offline after the download finishes,
   even for guests. A partial download can be resumed or removed.
 
+### Languages
+
+- Choose the interface language in Settings, Appearance. There are 26
+  languages, and **System** follows the browser. Arabic, Hebrew and
+  Persian are laid out right to left. Dates, numbers and sizes follow
+  the language.
+
 ### Nodes and storage
 
 - `XXII_NODE_ACCESS` defaults to `private`. On a public node signed-in

@@ -1,5 +1,7 @@
-import { PHONE, isReducedMotion } from './view.js';
+import { PHONE, isReducedMotion, placeInline } from './view.js';
+import { inlineStep, isRtl } from './view.js';
 import { createIcon } from './icons.js';
+import { bare, t } from './locale.js';
 
 const MARGIN = 8;
 const GAP = 4;
@@ -151,7 +153,7 @@ const gridTarget = (nodes, node, columns, step) => {
 
 const labelOf = (node) => {
   const label = node.querySelector('.menu-label');
-  return label ? label.textContent.trim().toLowerCase() : '';
+  return label ? bare(label.textContent).trim().toLowerCase() : '';
 };
 
 const sideOf = (placement, height, above, below) => {
@@ -519,7 +521,7 @@ class Menu {
   #createReactions({ reactions, mine }) {
     const row = createNode(this.#doc, 'div', 'menu-reactions');
     row.setAttribute('role', 'group');
-    row.setAttribute('aria-label', 'Reactions');
+    row.setAttribute('aria-label', t('shell.menu.reactions'));
     const buttons = reactions();
     const columns = Math.min(6, columnsOf(buttons.length));
     row.style.setProperty('--columns', `${columns}`);
@@ -572,8 +574,9 @@ class Menu {
     if (height > room) element.style.maxHeight = `${Math.round(shown)}px`;
     const near = side === 'top' ? rect.top - GAP - shown : rect.bottom + GAP;
     const top = clamp(near, MARGIN, view.innerHeight - shown - MARGIN);
-    const left = clamp(rect.left, MARGIN, view.innerWidth - width - MARGIN);
-    element.style.left = `${Math.round(left)}px`;
+    const start = isRtl(element) ? view.innerWidth - rect.right : rect.left;
+    const left = clamp(start, MARGIN, view.innerWidth - width - MARGIN);
+    placeInline(element, left);
     element.style.top = `${Math.round(top)}px`;
   }
 
@@ -583,11 +586,12 @@ class Menu {
     element.style.removeProperty('width');
     const width = element.offsetWidth;
     const height = element.offsetHeight;
-    const left = clamp(x, MARGIN, view.innerWidth - width - MARGIN);
+    const start = isRtl(element) ? view.innerWidth - x : x;
+    const left = clamp(start, MARGIN, view.innerWidth - width - MARGIN);
     const fits = y + height + MARGIN <= view.innerHeight;
     const near = fits ? y : y - height;
     const top = clamp(near, MARGIN, view.innerHeight - height - MARGIN);
-    element.style.left = `${Math.round(left)}px`;
+    placeInline(element, left);
     element.style.top = `${Math.round(top)}px`;
   }
 
@@ -596,9 +600,10 @@ class Menu {
     const view = this.#win;
     const rect = item.getBoundingClientRect();
     const width = Math.min(rect.width, view.innerWidth - MARGIN * 2);
-    const left = clamp(rect.left, MARGIN, view.innerWidth - width - MARGIN);
+    const start = isRtl(element) ? view.innerWidth - rect.right : rect.left;
+    const left = clamp(start, MARGIN, view.innerWidth - width - MARGIN);
     element.style.width = `${Math.round(width)}px`;
-    element.style.left = `${Math.round(left)}px`;
+    placeInline(element, left);
     const style = view.getComputedStyle(element);
     const min = MARGIN + parseFloat(style.scrollPaddingTop);
     const bottom = MARGIN + parseFloat(style.scrollPaddingBottom);
@@ -686,7 +691,7 @@ class Menu {
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const step = KEY_STEPS[key];
-    const rowStep = rowOf(target) ? ROW_STEPS[key] : 0;
+    const rowStep = rowOf(target) ? inlineStep(target, ROW_STEPS[key]) : 0;
     if (step && this.#moveInGrid(target, step)) {
       return void event.preventDefault();
     }

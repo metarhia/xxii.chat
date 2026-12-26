@@ -1,3 +1,5 @@
+import { t } from './locale.js';
+
 const SHORTCUTS = [
   {
     letter: 'd',
@@ -5,7 +7,7 @@ const SHORTCUTS = [
     alt: false,
     action: 'mic',
     keys: 'Ctrl D',
-    label: 'mute and unmute',
+    label: 'call.keys.mute',
   },
   {
     letter: 'e',
@@ -13,7 +15,7 @@ const SHORTCUTS = [
     alt: false,
     action: 'camera',
     keys: 'Ctrl E',
-    label: 'camera on and off',
+    label: 'call.keys.camera',
   },
   {
     letter: 'h',
@@ -21,7 +23,7 @@ const SHORTCUTS = [
     alt: true,
     action: 'hand',
     keys: 'Ctrl Alt H',
-    label: 'raise and lower hand',
+    label: 'call.keys.hand',
   },
   {
     letter: 's',
@@ -29,7 +31,7 @@ const SHORTCUTS = [
     alt: true,
     action: 'share',
     keys: 'Ctrl Alt S',
-    label: 'share screen and stop',
+    label: 'call.keys.share',
   },
   {
     letter: 'r',
@@ -37,7 +39,7 @@ const SHORTCUTS = [
     alt: true,
     action: 'record',
     keys: 'Ctrl Alt R',
-    label: 'start and stop recording, stop asks first',
+    label: 'call.keys.record',
   },
   {
     letter: 'l',
@@ -45,7 +47,7 @@ const SHORTCUTS = [
     alt: true,
     action: 'layout',
     keys: 'Ctrl Alt L',
-    label: 'next layout',
+    label: 'call.keys.layout',
   },
   {
     letter: 'f',
@@ -53,7 +55,7 @@ const SHORTCUTS = [
     alt: false,
     action: 'fullscreen',
     keys: 'F',
-    label: 'full screen stage, outside text fields',
+    label: 'call.keys.fullscreen',
   },
   {
     letter: '/',
@@ -61,12 +63,12 @@ const SHORTCUTS = [
     alt: false,
     action: 'shortcuts',
     keys: 'Ctrl /',
-    label: 'this list',
+    label: 'call.keys.list',
   },
 ];
 
-const HOLD = { keys: 'hold Space', label: 'push to talk while muted' };
-const LEAVE_NOTE = { keys: 'Esc', label: 'close menus, never leaves' };
+const HOLD = { keys: 'call.keys.hold', label: 'call.keys.talk' };
+const LEAVE_NOTE = { keys: 'Esc', label: 'call.keys.escape' };
 
 const letterOf = (event) => {
   const code = event.code ?? '';
@@ -109,8 +111,14 @@ const stepTalk = (state, kind, micOn) => {
 };
 
 const helpOf = () => {
-  const rows = SHORTCUTS.map(({ keys, label }) => ({ keys, label }));
-  return rows.concat([HOLD, LEAVE_NOTE]);
+  const rows = SHORTCUTS.map(({ keys, label }) => ({
+    keys,
+    label: t(label),
+  }));
+  return rows.concat([
+    { keys: t(HOLD.keys), label: t(HOLD.label) },
+    { keys: LEAVE_NOTE.keys, label: t(LEAVE_NOTE.label) },
+  ]);
 };
 
 export { shortcutOf, isTalkKey, createTalk, stepTalk, helpOf };

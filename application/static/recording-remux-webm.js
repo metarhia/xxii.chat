@@ -15,9 +15,13 @@ import {
   SEGMENT_CHILDREN,
   durationBytesOf,
 } from './recording-webm.js';
+import { textError } from './coded-error.js';
+
+const CUES = 0x1c53bb6b;
+const OPEN_SEGMENT = Uint8Array.of(0x18, 0x53, 0x80, 0x67, 0xff);
 
 const check = (ok) => {
-  if (!ok) throw new Error('This WebM layout cannot be cut losslessly.');
+  if (!ok) throw textError('recording.error.webmLayout');
 };
 const numberBytes = (n, length) => {
   const bytes = new Uint8Array(length);
@@ -50,6 +54,27 @@ const cue = (time, track, position) =>
       element(0xb7, join(uint(0xf7, track), uint(0xf1, position))),
     ),
   );
+
+const layoutWebm = (movie, timeline, clusters) => {
+  const { ebml, info, tracks, scale, video } = movie;
+  const duration = element(0x4489, durationBytesOf(timeline.duration, scale));
+  const meta = element(INFO, join(...info, duration));
+  const body = [];
+  const cues = [];
+  let length = 0;
+  for (const { ticks, key, size, parts } of clusters) {
+    const clock = uint(TIMECODE, ticks);
+    const header = head(CLUSTER, size + clock.length);
+    if (key) cues.push({ ticks, position: length });
+    body.push(header, clock, ...parts);
+    length += header.length + clock.length + size;
+  }
+  const cueSize = cue(0, video, 0).length * cues.length;
+  const cueHead = head(CUES, cueSize);
+  const base = meta.length + tracks.length + cueHead.length + cueSize;
+  const cueParts = cues.map((c) => cue(c.ticks, video, base + c.position));
+  return [ebml, OPEN_SEGMENT, meta, tracks, cueHead, ...cueParts, ...body];
+};
 
 const webmIndex = async (file, read, signal) => {
   const at = async (pos) => {
@@ -160,13 +185,7 @@ const webmIndex = async (file, read, signal) => {
   check(clusters[0]?.key && tracks && info);
   const keys = clusters.filter((c) => c.key).map((c) => c.time);
   const build = (timeline, sourceDuration) => {
-    const meta = element(
-      INFO,
-      join(...info, element(0x4489, durationBytesOf(timeline.duration, scale))),
-    );
-    const body = [];
-    const cues = [];
-    let length = 0;
+    const kept = [];
     let index = 0;
     for (const range of timeline.kept) {
       while (index < clusters.length && clusters[index].time < range.start) {
@@ -176,33 +195,17 @@ const webmIndex = async (file, read, signal) => {
         index < clusters.length &&
         (clusters[index].time < range.end || range.end === sourceDuration)
       ) {
-        const cluster = clusters[index++];
-        const ticks =
-          cluster.ticks +
-          Math.round(((range.output - range.start) * 1e6) / scale);
+        const { ticks: at, key, size, spans } = clusters[index++];
+        const shift = Math.round(((range.output - range.start) * 1e6) / scale);
+        const ticks = at + shift;
         check(ticks >= 0);
-        const clock = uint(TIMECODE, ticks);
-        const header = head(CLUSTER, cluster.size + clock.length);
-        if (cluster.key) cues.push({ ticks, position: length });
-        body.push(header, clock, ...cluster.spans);
-        length += header.length + clock.length + cluster.size;
+        kept.push({ ticks, key, size, parts: spans });
       }
     }
-    const cueSize = cue(0, video, 0).length * cues.length;
-    const base =
-      meta.length + tracks.length + head(0x1c53bb6b, cueSize).length + cueSize;
-    const cueParts = cues.map((c) => cue(c.ticks, video, base + c.position));
-    return [
-      ebml,
-      Uint8Array.of(0x18, 0x53, 0x80, 0x67, 0xff),
-      meta,
-      tracks,
-      head(0x1c53bb6b, cueSize),
-      ...cueParts,
-      ...body,
-    ];
+    const movie = { ebml, info, tracks, scale, video };
+    return layoutWebm(movie, timeline, kept);
   };
   return { keys, build };
 };
 
-export { webmIndex, head, element, uint, join, cue };
+export { webmIndex, layoutWebm, head, element, join };

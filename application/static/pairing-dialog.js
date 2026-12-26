@@ -1,60 +1,66 @@
 import { userName } from './names.js';
-import { element, emit } from './view.js';
+import { canCapture, element, emit } from './view.js';
 import { inspectText } from './pairing-link.js';
-import { canScan, scanPhoto, startScan } from './pairing-scan.js';
+import { scanPhoto, startScan } from './pairing-scan.js';
 import { errorText, countdown } from './pairing-text.js';
 import { SAS_DIGITS, buildWait, buildReview } from './pairing-review.js';
 import { buildDone, screenOf, keyOf } from './pairing-review.js';
 import { isDeviceId } from './ids.js';
-
-const WRONG_ORIGIN =
-  'Open this invitation at the XXII address where it was created.';
+import { t } from './locale.js';
+import { fill, sentence } from './locale-view.js';
 
 const markup = `
   <section class="pairing" aria-labelledby="profile-link-title">
     <header>
       <h4 id="profile-link-title" data-p="title"></h4>
       <button class="link-btn" type="button" data-act="close"
-        aria-label="Close linking">×</button>
+        data-t-aria="pairing.close">×</button>
     </header>
     <p data-p="message" role="status" hidden></p>
     <p data-p="merge-status" role="status" hidden></p>
     <section data-screen="invite" hidden>
-      <button class="link-btn" type="button" data-act="invite">
-        Create invitation
+      <button class="link-btn" type="button" data-act="invite"
+        data-t="pairing.invite.create">
       </button>
     </section>
     <section data-screen="choose" hidden>
       <div data-p="offer"></div>
       <label>
-        Invitation link or code
+        <span data-t="pairing.invite.field"></span>
         <input type="text" data-p="text" spellcheck="false"
-          autocomplete="off" aria-describedby="profile-link-note" />
+          autocomplete="off" aria-describedby="profile-link-note"
+          translate="no" />
       </label>
       <p id="profile-link-note" data-p="where" class="hint"></p>
       <video data-p="video" playsinline muted hidden></video>
       <div class="watch-actions pairing-input-actions">
-        <button class="link-btn" type="button" data-act="scan">
-          Use camera
+        <button class="link-btn" type="button" data-act="scan"
+          data-t="pairing.scan.use">
         </button>
-        <button class="link-btn" type="button" data-act="photo">
-          Import photo
+        <button class="link-btn" type="button" data-act="photo"
+          data-t="pairing.scan.photo">
         </button>
         <input type="file" data-p="photo" accept="image/*" hidden />
-        <button class="link-btn" type="button" data-act="join" disabled>
-          Link
+        <button class="link-btn" type="button" data-act="join" disabled
+          data-t="pairing.join">
         </button>
       </div>
     </section>
     <section data-screen="flow" hidden></section>
     <section class="pairing-nearby" data-p="nearby" hidden>
-      <h5>Nearby devices</h5>
+      <h5 data-t="pairing.nearby"></h5>
       <div class="watch-actions" data-p="peers"></div>
     </section>
   </section>
 `;
 
 const Element = globalThis.HTMLElement ?? class {};
+
+const ascii = (text) => {
+  const node = element('span', '', text);
+  node.setAttribute('translate', 'no');
+  return node;
+};
 
 const verification = (input) => {
   const value = input.value.replace(/\s/g, '').toLowerCase();
@@ -78,6 +84,7 @@ class PairingPanel extends Element {
   connectedCallback() {
     if (!this.#mounted) {
       this.innerHTML = markup;
+      fill(this);
       this.#mounted = true;
     }
     this.addEventListener('click', this.#click);
@@ -85,7 +92,7 @@ class PairingPanel extends Element {
     this.#data('photo').addEventListener('change', this.#photoChanged);
     this.addEventListener('keydown', this.#keydown);
     const scan = this.#part('[data-act="scan"]');
-    scan.disabled = !canScan();
+    scan.disabled = !canCapture();
   }
 
   disconnectedCallback() {
@@ -118,7 +125,7 @@ class PairingPanel extends Element {
     this.#mode = mode;
     this.#key = '';
     this.#data('title').textContent =
-      mode === 'join' ? 'Use an invitation' : 'Link a device';
+      mode === 'join' ? t('pairing.title.join') : t('pairing.title.link');
     this.#data('text').value = text;
     this.message = '';
     this.#paintWhere();
@@ -161,9 +168,7 @@ class PairingPanel extends Element {
   set mergeStatus(status) {
     const note = this.#data('merge-status');
     note.hidden = status.state !== 'pending' || this.#view?.flow !== null;
-    note.textContent = note.hidden
-      ? ''
-      : 'The approved merge is waiting for personal sync.';
+    note.textContent = note.hidden ? '' : t('pairing.merge.waiting');
   }
 
   #show(screen) {
@@ -198,12 +203,13 @@ class PairingPanel extends Element {
     if (!visible) return;
     const nodes = [];
     for (const peer of peers) {
-      const name = userName(peer.name) || 'Device';
-      const label = `${name} · ${peer.deviceId.slice(0, 8)}…`;
-      const node = element('button', 'link-btn', label);
+      const name = userName(peer.name) || t('pairing.peer.fallback');
+      const id = ascii(`${peer.deviceId.slice(0, 8)}…`);
+      const node = element('button', 'link-btn');
       node.type = 'button';
       node.dataset.act = 'invite-mesh';
       node.dataset.device = peer.deviceId;
+      node.append(sentence('pairing.peer.line', { name, id }));
       nodes.push(node);
     }
     box.replaceChildren(...nodes);
@@ -216,13 +222,15 @@ class PairingPanel extends Element {
       box.replaceChildren();
       return;
     }
-    const text = `Invitation from ${offer.from.slice(0, 8)}…`;
-    const accept = element('button', 'link-btn', 'Accept');
+    const id = ascii(`${offer.from.slice(0, 8)}…`);
+    const line = element('p');
+    line.append(sentence('pairing.offer.from', { id }));
+    const accept = element('button', 'link-btn', t('pairing.offer.accept'));
     accept.type = 'button';
     accept.dataset.act = 'accept';
     const row = element('div', 'watch-actions');
     row.append(accept);
-    box.replaceChildren(element('p', '', text), row);
+    box.replaceChildren(line, row);
   }
 
   #paintFlow(flow) {
@@ -248,7 +256,11 @@ class PairingPanel extends Element {
 
   #tick() {
     const node = this.#data('countdown');
-    if (node) node.textContent = `Expires in ${countdown(this.#expires)}`;
+    if (node) {
+      node.textContent = t('pairing.expires', {
+        time: countdown(this.#expires),
+      });
+    }
   }
 
   #paintWhere() {
@@ -257,18 +269,21 @@ class PairingPanel extends Element {
     const found = inspectText(value, origin);
     const where = this.#data('where');
     const join = this.#part('[data-act="join"]');
-    let note = '';
     let isBlocked = found.kind === 'empty';
+    where.replaceChildren();
     if (found.kind === 'invite') {
-      note = `Invitation for ${found.origin}`;
       isBlocked = !found.isHere;
-      if (isBlocked) note = WRONG_ORIGIN;
+      if (isBlocked) {
+        where.textContent = t('pairing.invite.wrongOrigin');
+      } else {
+        const node = ascii(found.origin);
+        where.append(sentence('pairing.invite.for', { origin: node }));
+      }
     } else if (found.kind === 'invalid') {
-      note = errorText(found.code);
+      where.textContent = errorText(found.code);
       isBlocked = true;
     }
-    where.textContent = note;
-    where.hidden = note === '';
+    where.hidden = where.textContent === '' && where.childNodes.length === 0;
     join.disabled = isBlocked;
   }
 
@@ -296,14 +311,14 @@ class PairingPanel extends Element {
     this.#scan = scan;
     const video = this.#data('video');
     video.hidden = false;
-    this.#part('[data-act="scan"]').textContent = 'Stop camera';
+    this.#part('[data-act="scan"]').textContent = t('pairing.scan.stop');
     this.message = '';
     try {
       await startScan(video, this.#fillText, scan.signal);
     } catch {
       if (scan.signal.aborted) return;
       this.#stopScan();
-      this.message = 'Camera unavailable. Import a photo or paste the link.';
+      this.message = t('pairing.scan.unavailable');
     }
   }
 
@@ -321,18 +336,18 @@ class PairingPanel extends Element {
     this.#stopScan();
     const scan = new AbortController();
     this.#scan = scan;
-    this.message = 'Reading invitation…';
+    this.message = t('pairing.scan.reading');
     try {
       const text = await scanPhoto(file);
       if (scan.signal.aborted) return;
       if (text) this.#fillText(text);
-      else this.message = 'No invitation QR code found in the photo.';
+      else this.message = t('pairing.scan.noQr');
     } catch (error) {
       if (scan.signal.aborted) return;
       this.message =
         error.message === 'photo/too-large'
-          ? 'Choose a photo under 20 MB.'
-          : 'Could not read the photo.';
+          ? t('error.pairing.photoLarge')
+          : t('error.pairing.photoRead');
     } finally {
       if (this.#scan === scan) this.#stopScan();
     }
@@ -344,7 +359,7 @@ class PairingPanel extends Element {
     const video = this.#data('video');
     if (video) video.hidden = true;
     const button = this.#part('[data-act="scan"]');
-    if (button) button.textContent = 'Use camera';
+    if (button) button.textContent = t('pairing.scan.use');
   }
 
   #click = ({ target }) => {

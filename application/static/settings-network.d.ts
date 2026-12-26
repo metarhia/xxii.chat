@@ -14,7 +14,6 @@ interface SettingsNetwork extends HTMLElement {
   set selectedNode(value: {
     endpoint: string;
     status: string;
-    reason?: string;
     review?: { endpoint: string; previous: string; fingerprint: string } | null;
     stale?: {
       reason: 'absence' | 'horizon';

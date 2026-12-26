@@ -14,11 +14,11 @@ import {
   scaleOf,
   readElement,
   readSize,
+  isWebm,
 } from './recording-webm.js';
 
 const BLOCK = 8 * 1024 * 1024;
 const MAX_METADATA = 8 * 1024 * 1024;
-const EBML_MAGIC = [0x1a, 0x45, 0xdf, 0xa3];
 
 class DemuxError extends Error {}
 
@@ -356,10 +356,9 @@ const webmDemux = async (file, read, signal) => {
 
 const demuxFile = async (file, signal) => {
   const read = readerOf(file, signal);
-  const magic = await read(0, Math.min(4, file.size));
-  const webm = EBML_MAGIC.every((byte, i) => magic[i] === byte);
+  const head = await read(0, Math.min(4, file.size));
   try {
-    return await (webm ? webmDemux : mp4Demux)(file, read, signal);
+    return await (isWebm(head) ? webmDemux : mp4Demux)(file, read, signal);
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof DemuxError) throw error;

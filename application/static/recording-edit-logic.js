@@ -1,7 +1,7 @@
-const validTime = (time) => Number.isSafeInteger(time) && time >= 0;
+import { isCount } from './canonical.js';
 
 const validRange = ({ start, end }, duration) =>
-  validTime(start) && validTime(end) && start < end && end <= duration;
+  isCount(start) && isCount(end) && start < end && end <= duration;
 
 const initialEdit = (duration) => ({ start: 0, end: duration, cuts: [] });
 
@@ -23,10 +23,12 @@ const normalizeEdit = (draft) => {
 };
 
 const timelineOf = (duration, draft) => {
-  if (!validRange(draft, duration)) return { error: 'Check the trim times.' };
+  if (!validRange(draft, duration)) {
+    return { error: 'recording.editor.trimTimes' };
+  }
   const { start, end, cuts } = draft;
   if (cuts.some((cut) => !validRange(cut, duration))) {
-    return { error: 'A cut must start before it ends, within the recording.' };
+    return { error: 'recording.editor.cutOrder' };
   }
   const kept = [];
   let cursor = start;
@@ -42,7 +44,7 @@ const timelineOf = (duration, draft) => {
     cursor = cut.end;
   }
   if (cursor < end) keep(end);
-  if (!output) return { error: 'Keep at least one part of the recording.' };
+  if (!output) return { error: 'recording.editor.keepPart' };
   return { kept, duration: output, changed: output !== duration };
 };
 
@@ -163,17 +165,6 @@ class EditHistory {
   }
 }
 
-const lowerBound = (list, test) => {
-  let low = 0;
-  let high = list.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (test(list[middle])) high = middle;
-    else low = middle + 1;
-  }
-  return low;
-};
-
 export { initialEdit, timelineOf, partsOf, segmentsOf };
 const AVC_LEVELS = [
   [3600, '1f'],
@@ -188,5 +179,5 @@ const avcOf = ({ width, height }) => {
   return `avc1.6400${level}`;
 };
 
-export { remapEdit, lowerBound, avcOf };
+export { remapEdit, avcOf };
 export { timeInputOf, timeFromInput, EditHistory };

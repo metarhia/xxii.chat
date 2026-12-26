@@ -354,7 +354,8 @@ const pushToken = (tokens, type, text) => {
   if (!isSpace) tokens.last = { type: type === 'text' ? 'value' : type, text };
 };
 
-const sticky = (pattern) => new RegExp(pattern.source, 'y');
+const sticky = (pattern) =>
+  new RegExp(pattern.source, pattern.multiline ? 'my' : 'y');
 
 const stringRule = (name, prefix) => {
   const pattern = QUOTED[name];

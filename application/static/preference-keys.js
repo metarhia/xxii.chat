@@ -7,6 +7,7 @@ const INSTALL = new Map([
   ['xxii:device', 64],
   ['xxii:lock', 64],
   ['xxii:cloud-speech', 8],
+  ['xxii:language', 16],
 ]);
 const ACCOUNT = new Map([
   ['xxii:settings', 4 * KB],

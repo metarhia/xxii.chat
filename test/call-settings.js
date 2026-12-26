@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const preferences = import('../application/static/call-settings.js');
+const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
 
 test('invalid settings use the defaults', async () => {
   const { validateSettings, DEFAULTS } = await preferences;
@@ -43,9 +44,9 @@ test('membership toast merges and expires after a gap', async () => {
   let toast = addToast(createToast(), { kind: 'join', nick: 'alex' }, 10);
   toast = addToast(toast, { kind: 'join', nick: 'kim' }, 3009);
   toast = addToast(toast, { kind: 'leave', nick: 'sam' }, 3010);
-  assert.equal(toastText(toast), '@alex and @kim joined · @sam left');
+  assert.equal(plain(toastText(toast)), '@alex and @kim joined · @sam left');
   toast = addToast(toast, { kind: 'leave', nick: 'kim' }, 6010);
-  assert.equal(toastText(toast), '@kim left');
+  assert.equal(plain(toastText(toast)), '@kim left');
   assert.equal(showsToast(8), true);
   assert.equal(showsToast(9), false);
 });

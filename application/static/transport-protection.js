@@ -1,3 +1,5 @@
+import { formatTag, t } from './locale.js';
+
 const DEVELOPMENT = Object.freeze({ origins: Object.freeze([]) });
 
 const LEVELS = [
@@ -11,48 +13,38 @@ const LEVELS = [
 ];
 const LOCAL_LINKS = ['service-worker', 'rtc-bridge', 'port'];
 const ENCRYPTIONS = ['tls', 'dtls'];
-const SEALED = 'All traffic is sealed in the endpoint session.';
-const TRUSTED_DETAIL =
-  'The server key matches the pinned key. Ordinary traffic is encrypted ' +
-  'by TLS only, and the server can read it.';
-const TLS_DETAIL =
-  'Encrypted in transit by TLS; the server can read ordinary traffic.';
-const LOCAL_SERVER = 'Unencrypted local development server.';
-const READABLE = 'Anyone on the network can read and change what is sent.';
-const UNKNOWN_WARNING =
-  'The path of this connection is unknown and may be unencrypted.';
 const HOST = /^[^\s/?#@\\]+$/;
 
 const BLOCKED_DETAIL = {
   EUNTRUSTED: {
-    node: 'The server key was not accepted.',
-    peer: 'The peer key was not accepted.',
+    node: 'protection.blocked.nodeKey',
+    peer: 'protection.blocked.peerKey',
   },
   EPROTECTION: {
-    node: 'The server does not support protected sessions.',
-    peer: 'The peer does not support protected sessions.',
+    node: 'protection.blocked.nodeSupport',
+    peer: 'protection.blocked.peerSupport',
   },
-  EHANDSHAKE: { any: 'The secure handshake failed.' },
-  ERECORD: { any: 'A protected message could not be opened.' },
-  EUNENCRYPTED: { any: 'The connection is not encrypted.' },
+  EHANDSHAKE: { any: 'protection.blocked.handshake' },
+  ERECORD: { any: 'protection.blocked.record' },
+  EUNENCRYPTED: { any: 'protection.blocked.unencrypted' },
 };
 
 const PEER_LABELS = {
   verified: {
-    direct: 'Direct, end-to-end encrypted',
-    relay: 'Through a relay that sees only encrypted data',
-    other: 'End-to-end encrypted, route unknown',
+    direct: 'protection.peer.verified.direct',
+    relay: 'protection.peer.verified.relay',
+    other: 'protection.peer.verified.other',
   },
   unverified: {
-    direct: 'Direct connection, peer not verified',
-    relay: 'Through a relay, peer not verified',
-    other: 'Peer connection, peer not verified',
+    direct: 'protection.peer.unverified.direct',
+    relay: 'protection.peer.unverified.relay',
+    other: 'protection.peer.unverified.other',
   },
 };
 
 const PEER_DETAIL = {
-  verified: 'The peer key was verified.',
-  unverified: 'Encrypted in transit, but the peer is not verified.',
+  verified: 'protection.peer.verified.detail',
+  unverified: 'protection.peer.unverified.detail',
 };
 
 const create = (fields) => {
@@ -135,9 +127,9 @@ const isPinned = (endpoint, pinned) =>
 
 const describeBlocked = (kind, code, canRetry) => {
   const table = BLOCKED_DETAIL[code] ?? BLOCKED_DETAIL.EHANDSHAKE;
-  const detail = table[kind === 'node' ? 'node' : 'peer'] ?? table.any;
+  const detail = t(table[kind === 'node' ? 'node' : 'peer'] ?? table.any);
   const review = kind === 'node' && code === 'EUNTRUSTED';
-  const label = `Connection blocked (${code})`;
+  const label = t('protection.blocked', { code });
   const flags = { blocking: true, retry: canRetry, review, code };
   return create({ kind, level: 'blocked', label, detail, ...flags });
 };
@@ -149,9 +141,9 @@ const describePeer = (kind, hop, endpoint) => {
   const group = trust ? 'verified' : 'unverified';
   const route =
     hop.route === 'direct' || hop.route === 'relay' ? hop.route : '';
-  const label = PEER_LABELS[group][route || 'other'];
+  const label = t(PEER_LABELS[group][route || 'other']);
   const level = trust ? 'protected' : 'basic';
-  return create({ kind, level, label, detail: PEER_DETAIL[group] });
+  return create({ kind, level, label, detail: t(PEER_DETAIL[group]) });
 };
 
 const nameOf = (hops) => {
@@ -162,18 +154,21 @@ const nameOf = (hops) => {
 const serverLabel = (kind, name, isPlain) => {
   if (kind === 'node') {
     return name
-      ? `Server ${name}, identity not verified`
-      : 'Server, identity not verified';
+      ? t('protection.server.named', { name })
+      : t('protection.server');
   }
-  const subject = `Connection to ${name || 'the server'}`;
-  return isPlain ? subject : `${subject}, encrypted in transit only`;
+  const subject = name
+    ? t('protection.connection.named', { name })
+    : t('protection.connection');
+  return isPlain ? subject : t('protection.connection.tls', { subject });
 };
 
 const warningText = (hops, name) => {
   const isUnknown = hops.some(({ link }) => link === 'unknown');
-  if (isUnknown) return UNKNOWN_WARNING;
-  const subject = name || 'the server';
-  return `Unencrypted connection to ${subject}. ${READABLE}`;
+  if (isUnknown) return t('protection.unknown');
+  const readable = t('protection.readable');
+  if (!name) return t('protection.unencrypted.server', { readable });
+  return t('protection.unencrypted', { name, readable });
 };
 
 const describeServer = (kind, facts, development, pinned) => {
@@ -181,7 +176,7 @@ const describeServer = (kind, facts, development, pinned) => {
   const isTrusted = kind === 'node' && isPinned(endpoint, pinned);
   const network = hops.filter((hop) => !isLocalHop(hop));
   if (network.length === 0) {
-    return create({ kind, level: 'local', label: 'On this device' });
+    return create({ kind, level: 'local', label: t('protection.local') });
   }
   const name = nameOf(network);
   const plain = network.filter((hop) => !isEncrypted(hop));
@@ -189,17 +184,25 @@ const describeServer = (kind, facts, development, pinned) => {
   const flags = { kind, label };
   const isSealed = isSealedAll(endpoint) && (kind !== 'node' || isTrusted);
   if (plain.length === 0 && isTrusted) {
-    const trusted = name ? `Trusted server ${name}` : 'Trusted server';
-    const detail = TRUSTED_DETAIL;
+    const trusted = name
+      ? t('protection.trusted.named', { name })
+      : t('protection.trusted');
+    const detail = t('protection.trustedDetail');
     return create({ ...flags, label: trusted, level: 'basic', detail });
   }
   if (plain.length === 0 || isSealed) {
-    const detail = isSealed ? SEALED : TLS_DETAIL;
+    const detail = isSealed
+      ? t('protection.sealed')
+      : t('protection.tlsDetail');
     return create({ ...flags, level: 'basic', detail });
   }
   const origins = originsOf(development);
   if (plain.every((hop) => isExempt(hop, origins))) {
-    return create({ ...flags, level: 'development', detail: LOCAL_SERVER });
+    return create({
+      ...flags,
+      level: 'development',
+      detail: t('protection.localServer'),
+    });
   }
   const warning = warningText(plain, name);
   return create({ ...flags, level: 'warning', warning });
@@ -212,7 +215,7 @@ const describeTransport = (protection, options = {}) => {
   const code = blockedCode(facts.endpoint, kind);
   const isRefusedNode = kind === 'node' && code !== '';
   if (!connected && !isRefusedNode) {
-    return create({ kind, level: 'idle', label: 'Not connected' });
+    return create({ kind, level: 'idle', label: t('protection.notConnected') });
   }
   if (code) return describeBlocked(kind, code, canRetry);
   const network = facts.hops.filter((hop) => !isLocalHop(hop));
@@ -226,24 +229,29 @@ const describeTransport = (protection, options = {}) => {
 
 const describeApplication = (isEncrypted) => {
   if (isEncrypted !== true) return null;
-  const label = 'End-to-end encrypted; the server stores ciphertext';
+  const label = t('protection.application');
   return create({ kind: 'application', level: 'protected', label });
 };
 
 const describeConnecting = (kind = 'mesh') =>
-  create({ kind, level: 'idle', label: 'Connecting…' });
+  create({ kind, level: 'idle', label: t('protection.connecting') });
 
 const describeRetry = (until, now = Date.now()) => {
   if (!Number.isFinite(until) || until <= 0) return '';
-  if (until <= now) return 'Retrying now.';
-  const options = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
-  const time = new Date(until).toLocaleTimeString([], options);
-  return `Automatic retry at ${time}.`;
+  if (until <= now) return t('protection.retry.now');
+  const time = new Intl.DateTimeFormat(formatTag(), {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(until);
+  return t('protection.retry.at', { time });
 };
 
 const describeRelayedMedia = (name) => {
-  const who = typeof name === 'string' && name ? name : 'a participant';
-  return `via ${who}, who can see and hear it`;
+  if (typeof name === 'string' && name) {
+    return t('protection.relay.named', { name });
+  }
+  return t('protection.relay');
 };
 
 const severityOf = (description) => LEVELS.indexOf(description.level);

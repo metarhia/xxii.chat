@@ -1,6 +1,7 @@
 import { userName } from './names.js';
 import { parseMarkdown, hasMarkdown, plainInline } from './markdown.js';
 import { highlight } from './syntax.js';
+import { t } from './locale.js';
 import { fillText } from './view.js';
 
 const MAX_HIGHLIGHT = 20000;
@@ -85,10 +86,10 @@ const fillCode = (code, text, lang) => {
 };
 
 const flashCopied = (button) => {
-  button.textContent = 'copied';
+  button.textContent = t('chat.markdown.copied');
   clearTimeout(button.timer);
   button.timer = setTimeout(() => {
-    button.textContent = 'copy';
+    button.textContent = t('chat.markdown.copy');
   }, COPIED_MS);
 };
 
@@ -110,8 +111,8 @@ const createCodeHead = (text, lang) => {
   }
   const button = createNode('button', 'code-copy');
   button.type = 'button';
-  button.textContent = 'copy';
-  button.title = 'Copy code';
+  button.textContent = t('chat.markdown.copy');
+  button.title = t('chat.markdown.copy.hint');
   button.onclick = () => copyCode(button, text);
   head.append(button);
   return head;

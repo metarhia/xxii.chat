@@ -1,6 +1,5 @@
-import { generateUUID } from './metautil.js';
-import { STORAGE_KEY, DESTINATIONS_EVENT, LIMIT_TEXT } from './whip.js';
-import { MAX_ENABLED, DEFAULT_BITRATE } from './whip.js';
+import { STORAGE_KEY, DESTINATIONS_EVENT, limitText } from './whip.js';
+import { emptyDestination, canEnable, putDestination } from './whip.js';
 import { problemOf, destinationOf } from './whip.js';
 import {
   readDestinations,
@@ -9,27 +8,20 @@ import {
 } from './whip.js';
 import { createDestinationRow, createEditor } from './stream-panel.js';
 import { fillEditor, readEditor } from './stream-panel.js';
-import { element as create } from './view.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
+import { actionButton, element as create } from './view.js';
 import { PREFERENCES_RESET } from './preferences.js';
-
-const EMPTY_TEXT = 'No destinations yet';
 
 const template = document.createElement('template');
 template.innerHTML = `
-  <h3 class="settings-group">DESTINATIONS</h3>
-  <p class="settings-note">
-    WHIP endpoints for going live from a call. Studio chooses which of them to
-    use.
-  </p>
+  <h3 class="settings-group" data-t="settings.streaming.group"></h3>
+  <p class="settings-note" data-t="settings.streaming.note"></p>
   <div id="settings-streaming" class="settings-streaming"></div>
 `;
 
-const createButton = (action, text) => {
-  const button = create('button', 'link-btn', text);
-  button.type = 'button';
-  button.dataset.streamAction = action;
-  return button;
-};
+const createButton = (action, text) =>
+  actionButton(action, text, 'streamAction');
 
 const lower = (root) => {
   for (const button of root.querySelectorAll('button')) {
@@ -75,16 +67,20 @@ class StreamingPage extends globalThis.HTMLElement {
 
   #mount() {
     this.append(template.content.cloneNode(true));
+    fill(this);
     const box = this.querySelector('#settings-streaming');
     this.#list = create('ul', 'call-roster');
-    this.#empty = create('p', 'settings-note', EMPTY_TEXT);
-    this.#add = createButton('add-destination', 'add destination');
+    this.#empty = create('p', 'settings-note', t('settings.streaming.empty'));
+    this.#add = createButton('add-destination', t('settings.streaming.add'));
     this.#editor = createEditor();
     this.#note = create('p', 'settings-note');
     this.#note.setAttribute('role', 'status');
     lower(this.#editor);
     this.#token = this.#editor.querySelector('[data-stream="token"]');
-    this.#reveal = createButton('toggle-token', 'show token');
+    this.#reveal = createButton(
+      'toggle-token',
+      t('settings.streaming.token.show'),
+    );
     this.#token.closest('label').after(this.#reveal);
     box.append(this.#list, this.#empty, this.#add, this.#editor, this.#note);
   }
@@ -99,7 +95,7 @@ class StreamingPage extends globalThis.HTMLElement {
     }
     this.#notice = '';
     if (action === 'save-destination') this.#saveDraft();
-    else if (action === 'add-destination') this.#addDraft();
+    else if (action === 'add-destination') this.#draft = emptyDestination();
     else if (action === 'edit-destination') this.#editDraft(id);
     else if (action === 'cancel-destination') this.#draft = null;
     else if (action === 'delete-destination') this.#remove(id);
@@ -109,10 +105,9 @@ class StreamingPage extends globalThis.HTMLElement {
   #change = ({ target: control }) => {
     if (control.dataset.stream !== 'enabled') return;
     const { id } = control.dataset;
-    const others = this.#destinations.filter((item) => item.id !== id);
-    const count = others.filter((item) => item.enabled).length;
+    const isAllowed = !control.checked || canEnable(this.#destinations, id);
     this.#notice = '';
-    if (control.checked && count >= MAX_ENABLED) this.#notice = LIMIT_TEXT;
+    if (!isAllowed) this.#notice = limitText();
     else this.#save(this.#toggled(id, control.checked));
     this.#paint();
   };
@@ -174,17 +169,14 @@ class StreamingPage extends globalThis.HTMLElement {
 
   #showToken(isShown) {
     this.#token.type = isShown ? 'text' : 'password';
-    this.#reveal.textContent = isShown ? 'hide token' : 'show token';
+    this.#reveal.textContent = isShown
+      ? t('settings.streaming.token.hide')
+      : t('settings.streaming.token.show');
   }
 
   #toggled(id, enabled) {
     const flip = (item) => (item.id === id ? { ...item, enabled } : item);
     return this.#destinations.map(flip);
-  }
-
-  #addDraft() {
-    const empty = { name: '', url: '', token: '', bitrate: DEFAULT_BITRATE };
-    this.#draft = { id: generateUUID(), enabled: false, ...empty };
   }
 
   #editDraft(id) {
@@ -208,11 +200,7 @@ class StreamingPage extends globalThis.HTMLElement {
       this.#notice = problem;
       return;
     }
-    const exists = this.#destinations.some((item) => item.id === draft.id);
-    const replace = (item) => (item.id === draft.id ? saved : item);
-    const list = exists
-      ? this.#destinations.map(replace)
-      : this.#destinations.concat(saved);
+    const list = putDestination(this.#destinations, saved);
     if (this.#save(list)) this.#draft = null;
   }
 
@@ -221,7 +209,7 @@ class StreamingPage extends globalThis.HTMLElement {
     this.#destinations = list;
     if (saveDestinations(previous, list)) return true;
     this.#destinations = previous;
-    this.#notice = 'Could not save destinations in this browser';
+    this.#notice = t('settings.streaming.saveFailed');
     return false;
   }
 }

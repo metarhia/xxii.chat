@@ -370,7 +370,8 @@ test(
       const page = await startupPage(t, browser, '');
       const failure = await failureOf(browser, page);
       const installed = 'The service worker could not be installed.';
-      assert.match(failure, new RegExp(`could not start: Error: ${installed}`));
+      const prefix = 'could not start: Error \\[error.shell.workerInstall\\]: ';
+      assert.match(failure, new RegExp(`${prefix}${installed}`));
       assert.match(failure, /Service Worker: Release check: HTTP 500/);
     });
   },

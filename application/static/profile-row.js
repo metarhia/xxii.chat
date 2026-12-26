@@ -3,46 +3,50 @@ import { emit } from './view.js';
 import { colorOf, initialsOf } from './avatar.js';
 import { showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
-import { plural } from './view.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 
-const NO_NICK = 'set your nick';
 const STATUS_OF = { server: 'online', p2p: 'away', offline: 'offline' };
-const WORDS = { server: 'online', p2p: 'peers only', offline: 'offline' };
 
 const template = document.createElement('template');
 template.innerHTML = `
   <button id="profile-main" class="profile-main" type="button"
-    data-profile-action="profile" title="offline">
+    data-profile-action="profile" data-t-title="sidebar.profile.offline">
     <span id="profile-avatar" class="profile-avatar" aria-hidden="true">?</span>
     <span class="profile-text">
-      <span id="profile-nick" class="profile-nick muted">set your nick</span>
+      <span id="profile-nick" class="profile-nick muted"
+        data-t="sidebar.profile.nick"></span>
       <span class="profile-status">
         <span id="profile-dot" class="dot" data-status="offline"
-          role="img" aria-label="offline">⏺</span>
-        <span id="profile-state">offline</span>
+          role="img" data-t-aria="sidebar.profile.offline">⏺</span>
+        <span id="profile-state" data-t="sidebar.profile.offline"></span>
       </span>
     </span>
   </button>
   <button id="settings-btn" class="icon-btn" type="button"
-    data-profile-action="settings" title="Settings" aria-label="Settings">
+    data-profile-action="settings" data-t-title="sidebar.profile.settings"
+    data-t-aria="sidebar.profile.settings">
     <span id="settings-dot" class="update-dot" hidden>•</span>
   </button>
   <button id="profile-version" class="link-btn profile-version" type="button"
-    data-profile-action="version" hidden></button>
+    data-profile-action="version" translate="no" hidden></button>
 `;
 
 const statusOf = (link) => STATUS_OF[link] ?? 'offline';
 
 const statusWord = ({ link, isLeader }) => {
-  const word = WORDS[link] ?? WORDS.offline;
-  if (word === WORDS.offline || isLeader) return word;
-  return 'via leader tab';
+  if (link !== 'server' && link !== 'p2p') {
+    return t('sidebar.profile.offline');
+  }
+  if (!isLeader) return t('sidebar.profile.viaLeader');
+  if (link === 'p2p') return t('sidebar.profile.away');
+  return t('sidebar.profile.online');
 };
 
 const lineOf = ({ link, isLeader, peers }) => {
   const status = statusWord({ link, isLeader });
-  if (status === WORDS.offline) return status;
-  return `${status} · ${plural(peers, 'peer', 'peers')}`;
+  if (link !== 'server' && link !== 'p2p') return status;
+  return t('sidebar.profile.line', { status, count: peers });
 };
 
 const paintAvatar = (avatar, photo, nick, personId) => {
@@ -72,6 +76,7 @@ class ProfileRow extends globalThis.HTMLElement {
 
   #mount() {
     this.append(template.content.cloneNode(true));
+    fill(this);
     this.#main = this.querySelector('#profile-main');
     this.#avatar = this.querySelector('#profile-avatar');
     this.#nick = this.querySelector('#profile-nick');
@@ -100,7 +105,7 @@ class ProfileRow extends globalThis.HTMLElement {
   }) {
     const name = nick.trim();
     paintAvatar(this.#avatar, photo, name, personId);
-    this.#nick.textContent = userName(name) || NO_NICK;
+    this.#nick.textContent = userName(name) || t('sidebar.profile.nick');
     this.#nick.classList.toggle('muted', name === '');
     this.#dot.dataset.status = statusOf(link);
     this.#main.title = text;
@@ -129,15 +134,17 @@ class ProfileRow extends globalThis.HTMLElement {
 
   paintVersion({ version, next }) {
     this.#update.hidden = !next;
-    const gearLabel = next ? 'Settings, update ready' : 'Settings';
+    const gearLabel = next
+      ? t('sidebar.profile.settingsUpdate')
+      : t('sidebar.profile.settings');
     this.#gear.setAttribute('aria-label', gearLabel);
     const control = this.#version;
     control.hidden = !version;
     control.textContent = next ? `v${next} ↑` : `v${version}`;
     control.classList.toggle('ready', Boolean(next));
     const label = next
-      ? `Restart to update to version ${next}`
-      : `Version ${version}. Check for updates`;
+      ? t('sidebar.profile.restart', { version: next })
+      : t('sidebar.profile.version', { version });
     control.title = label;
     control.setAttribute('aria-label', label);
   }

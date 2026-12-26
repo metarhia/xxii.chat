@@ -11,6 +11,7 @@ const { foundChat, openSizedAs } = require('./fixtures/chat-found.js');
 const { MEDIA_FLAGS, launch, startCallServer } = harness;
 
 const DESKTOP = { width: 1280, height: 800, mobile: false };
+const plain = (value) => `${value}`.replace(/[\u2068\u2069]/g, '');
 
 const KEYS = {
   Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
@@ -323,7 +324,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       ada,
       `app.render();
       return app.unreadOf('${designId}') === 2 &&
-        document.title.startsWith('(2)') &&
+        document.title.replace(/[\u2068\u2069]/g, '').startsWith('(2)') &&
         ${chatRow(designId)}.querySelector('.badge').textContent === '2';`,
     );
     await openRowMenu(ada, chatRow(designId));
@@ -331,7 +332,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     assert.deepEqual(items, ['Pin', 'Hide chat']);
     await choose(ada, 'leave');
     await wait(ada, `app.render(); return ${chatRow(designId)} === null;`);
-    assert.equal(await toast(ada), 'Hidden !design');
+    assert.equal(plain(await toast(ada)), 'Hidden !design');
     assert.deepEqual((await hiddenOf(ada)).chats, [designId]);
     const head = `(app.summaryOf('${designId}')?.head.seq ?? 0)`;
     const before = await run(ada, `return ${head};`);
@@ -397,7 +398,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       `app.hideTarget({ kind: 'chat', id: '${designId}' });
       return true;`,
     );
-    assert.equal(await toast(ada), 'Hidden !design');
+    assert.equal(plain(await toast(ada)), 'Hidden !design');
     await wait(
       ada,
       `return document.querySelector('#undo-toast').matches('.hidden');`,
@@ -411,7 +412,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
     assert.deepEqual(await labels(ada), ['Pin', 'Hide feed']);
     await choose(ada, 'leave');
     await wait(ada, `app.render(); return ${feedRow(newsId)} === null;`);
-    assert.equal(await toast(ada), 'Hidden #news');
+    assert.equal(plain(await toast(ada)), 'Hidden #news');
     assert.deepEqual((await hiddenOf(ada)).feeds, [newsId]);
     await click(ada, '#undo-btn');
     await wait(ada, `app.render(); return ${feedRow(newsId)} !== null;`);
@@ -855,7 +856,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       return app.hidden.has('feeds', '${newsId}') &&
         ${feedRow(newsId)} === null;`,
     );
-    assert.equal(await toast(ada), 'Hidden #news');
+    assert.equal(plain(await toast(ada)), 'Hidden #news');
     await click(ada, '#undo-btn');
     await wait(
       tab,
@@ -939,7 +940,7 @@ test('sidebar actions', { timeout: 290000 }, async (t) => {
       ada,
       `return document.querySelector('#output').textContent;`,
     );
-    assert.match(log, /Removed @/);
+    assert.match(plain(log), /Removed @/);
     const kept = await run(
       ada,
       `const chat = '${pair}';

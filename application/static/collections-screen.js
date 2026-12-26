@@ -1,8 +1,8 @@
 import { menuButton } from './icons.js';
+import { bare, t } from './locale.js';
 import { findButton, findField, ScreenFind } from './screen-find.js';
 import { button, element, emit } from './view.js';
 
-const FIND_LABEL = 'Find in collection';
 const FIND_KEEP = [
   '#collections-find',
   '#collections-find-bar',
@@ -30,9 +30,10 @@ class CollectionsScreen extends globalThis.HTMLElement {
       this.#title = element('h2', 'settings-title');
       this.#title.id = 'collections-title';
       this.#title.tabIndex = -1;
-      const search = findButton(doc, FIND_LABEL, 'collections-find');
+      const findLabel = t('chat.collections.find');
+      const search = findButton(doc, findLabel, 'collections-find');
       search.classList.add('hidden');
-      const field = findField(doc, FIND_LABEL);
+      const field = findField(doc, findLabel);
       field.bar.id = 'collections-find-bar';
       this.#find = new ScreenFind(
         doc,
@@ -108,7 +109,7 @@ globalThis.customElements.define('xxii-collections-screen', CollectionsScreen);
 const filteredCollection = (body, groups, empty, hasGrid = false) => {
   const screen = body.closest('xxii-collections-screen');
   const select = element('select');
-  select.setAttribute('aria-label', 'Category');
+  select.setAttribute('aria-label', t('chat.collections.category'));
   for (const name of Object.keys(groups)) {
     select.append(element('option', '', name));
   }
@@ -120,20 +121,21 @@ const filteredCollection = (body, groups, empty, hasGrid = false) => {
   const render = () => {
     const rows = groups[select.value]();
     const matches = rows.filter(({ text }) =>
-      text.toLowerCase().includes(query),
+      bare(text).toLowerCase().includes(query),
     );
     list.replaceChildren(...matches.map(({ row }) => row));
     status.hidden = matches.length > 0;
-    status.textContent = query && rows.length ? 'No matching items.' : empty;
+    status.textContent =
+      query && rows.length ? t('chat.collections.noMatch') : empty;
   };
   const tools = element('div', 'collection-toolbar');
   if (!select.hidden) tools.append(select);
   if (hasGrid) {
     const views = element('div', 'collections-layout');
     views.setAttribute('role', 'group');
-    views.setAttribute('aria-label', 'Collection layout');
-    const grid = button('Grid');
-    const rows = button('List');
+    views.setAttribute('aria-label', t('chat.collections.layout'));
+    const grid = button(t('chat.collections.grid'));
+    const rows = button(t('chat.collections.list'));
     const choose = (layout) => {
       list.dataset.layout = layout;
       grid.setAttribute('aria-pressed', String(layout === 'grid'));

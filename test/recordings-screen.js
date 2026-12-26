@@ -303,15 +303,15 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
       );
       const byId = Object.fromEntries(cards.map((card) => [card.id, card]));
       assert.equal(byId.first.title, 'Team sync');
-      assert.equal(byId.first.meta, `!Chat · Nov 20 ${YEAR} · ${sizeLabel}`);
+      assert.equal(byId.first.meta, `!Chat · Nov 20, ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.first.duration, '12:34');
       assert.equal(byId.second.title, 'Interview with a long recording title');
-      assert.equal(byId.second.meta, `@sam · Nov 19 ${YEAR} · ${sizeLabel}`);
+      assert.equal(byId.second.meta, `@sam · Nov 19, ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.second.duration, '1:02:05');
       assert.equal(byId.third.title, '!design');
-      assert.equal(byId.third.meta, `Nov 18 ${YEAR} · ${sizeLabel}`);
+      assert.equal(byId.third.meta, `Nov 18, ${YEAR} · ${sizeLabel}`);
       assert.equal(byId.fourth.title, '!design');
-      assert.equal(byId.fourth.meta, `Nov 17 ${YEAR} · ${sizeLabel}`);
+      assert.equal(byId.fourth.meta, `Nov 17, ${YEAR} · ${sizeLabel}`);
       const largeSize = await run(
         first,
         `const { sizeText } = await import('/recording-files.js');
@@ -816,12 +816,13 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     await openLibrary();
     assert.deepEqual(await selectGroup(), ['first', 'second']);
     await run(first, 'await app.recordings.refresh();');
-    assert.equal(
-      await run(
-        first,
-        `return document.querySelector(
+    const summary = await run(
+      first,
+      `return document.querySelector(
         '.recordings-selection-summary').textContent;`,
-      ),
+    );
+    assert.equal(
+      summary.replace(/[\u2068\u2069]/g, ''),
       `2 selected · ${Math.round((size * 2) / 1024)} KB`,
     );
     await click(first, '.settings-header [data-selection="attach"]');
@@ -844,7 +845,8 @@ test('recordings screen', { timeout: 240000 }, async (t) => {
     await wait(
       first,
       `return document.querySelector('.confirm-title')
-      ?.textContent.includes('2 selected recordings');`,
+      ?.textContent.replace(/[\\u2068\\u2069]/g, '')
+      .includes('2 selected recordings');`,
     );
     await click(first, '.confirm-cancel');
     await wait(first, 'return !app.recordings.isChanging;');

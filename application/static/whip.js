@@ -1,4 +1,6 @@
+import { generateUUID, isLoopback } from './metautil.js';
 import { readJson, writeJson } from './view.js';
+import { formatDecimal, t } from './locale.js';
 import { preferences } from './preferences.js';
 
 const STORAGE_KEY = 'xxii:destinations';
@@ -8,7 +10,7 @@ const MIN_BITRATE = 1000000;
 const MAX_BITRATE = 20000000;
 const DEFAULT_BITRATE = 6000000;
 const MAX_ENABLED = 2;
-const LIMIT_TEXT = `At most ${MAX_ENABLED} destinations can go live at once`;
+const limitText = () => t('stream.limit', { count: MAX_ENABLED });
 const MAX_FRAMERATE = 30;
 const GATHER_START_MS = 30000;
 const GATHER_MS = 4000;
@@ -22,26 +24,33 @@ const RETRY_DELAYS = [2000, 5000, 10000];
 const MAX_ATTEMPTS = 5;
 const LOSS_LIMIT = 5;
 const FPS_LIMIT = 20;
-const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 const RETRY_STATUSES = [408, 429];
 const VIDEO_ORDER = ['video/h264', 'video/vp8'];
 const AUDIO_ORDER = ['audio/opus'];
 
 const STATUS_TEXT = {
-  400: 'Bad Request',
-  401: 'Unauthorized',
-  403: 'Forbidden',
-  404: 'Not Found',
-  405: 'Method Not Allowed',
-  409: 'Conflict',
-  415: 'Unsupported Media Type',
+  400: 'stream.status.400',
+  401: 'stream.status.401',
+  403: 'stream.status.403',
+  404: 'stream.status.404',
+  405: 'stream.status.405',
+  409: 'stream.status.409',
+  415: 'stream.status.415',
 };
 
+const RELAY_ERRORS = {
+  'stream/refused': 'stream.error.refused',
+  'stream/forbidden': 'stream.status.403',
+  'stream/rate': 'stream.error.rate',
+  'stream/failed': 'stream.error.unreachable',
+};
+const RELAY_FINAL = ['stream/refused', 'stream/forbidden'];
+
 const PROBLEMS = {
-  name: `Enter a name of up to ${NAME_LENGTH} characters`,
-  url: 'Enter an https:// address, http:// only for localhost',
-  token: 'The token must be text',
-  bitrate: 'Bitrate must be from 1 to 20 Mbps',
+  name: () => t('stream.problem.name', { count: NAME_LENGTH }),
+  url: () => t('stream.problem.url'),
+  token: () => t('stream.problem.token'),
+  bitrate: () => t('stream.problem.bitrate'),
 };
 
 class WhipError extends Error {
@@ -65,7 +74,7 @@ const isEndpointUrl = (text) => {
   }
   if (url.username || url.password) return false;
   if (url.protocol === 'https:') return true;
-  return url.protocol === 'http:' && LOOPBACK.includes(url.hostname);
+  return url.protocol === 'http:' && isLoopback(url.hostname);
 };
 
 const bitrateOf = (value) => {
@@ -76,12 +85,12 @@ const bitrateOf = (value) => {
 };
 
 const problemOf = (raw) => {
-  if (!raw || typeof raw !== 'object') return PROBLEMS.name;
+  if (!raw || typeof raw !== 'object') return PROBLEMS.name();
   const name = isText(raw.name) ? raw.name.trim() : '';
-  if (!name || name.length > NAME_LENGTH) return PROBLEMS.name;
-  if (!isEndpointUrl(raw.url)) return PROBLEMS.url;
-  if (raw.token !== undefined && !isText(raw.token)) return PROBLEMS.token;
-  if (!bitrateOf(raw.bitrate)) return PROBLEMS.bitrate;
+  if (!name || name.length > NAME_LENGTH) return PROBLEMS.name();
+  if (!isEndpointUrl(raw.url)) return PROBLEMS.url();
+  if (raw.token !== undefined && !isText(raw.token)) return PROBLEMS.token();
+  if (!bitrateOf(raw.bitrate)) return PROBLEMS.bitrate();
   return '';
 };
 
@@ -108,6 +117,27 @@ const destinationsOf = (raw) => {
     result.push(destination);
   }
   return result;
+};
+
+const emptyDestination = () => ({
+  id: generateUUID(),
+  enabled: false,
+  name: '',
+  url: '',
+  token: '',
+  bitrate: DEFAULT_BITRATE,
+});
+
+const canEnable = (destinations, id) => {
+  const others = destinations.filter((item) => item.id !== id);
+  return others.filter((item) => item.enabled).length < MAX_ENABLED;
+};
+
+const putDestination = (destinations, destination) => {
+  const { id } = destination;
+  const isKnown = destinations.some((item) => item.id === id);
+  if (!isKnown) return destinations.concat(destination);
+  return destinations.map((item) => (item.id === id ? destination : item));
 };
 
 const readDestinations = (storage = preferences) =>
@@ -209,11 +239,13 @@ const verdictOf = (error) => {
   if (error?.isFinal) return { retry: false, reason: error.message };
   const status = error?.status ?? 0;
   if (!status) {
-    const reason = error?.message || 'connection failed';
+    const reason = error?.message || t('stream.connectionFailed');
     return { retry: true, reason };
   }
-  const text = error.statusText || STATUS_TEXT[status] || 'Rejected';
-  const reason = `${text} (${status})`;
+  const key = STATUS_TEXT[status];
+  const known = key ? t(key) : error.statusText;
+  const text = known || t('stream.status.rejected');
+  const reason = t('stream.status.reason', { text, status: `${status}` });
   return { retry: isRetryStatus(status), reason };
 };
 
@@ -224,10 +256,13 @@ const retryOf = (failures) => {
 };
 
 const retryText = (failures, delay) =>
-  `retrying in ${delay / 1000} s (attempt ${failures} of ${MAX_ATTEMPTS})`;
+  t('stream.retrying', {
+    seconds: delay / 1000,
+    attempt: failures,
+    max: MAX_ATTEMPTS,
+  });
 
-const giveUpText = (name) =>
-  `Stream to ${name} stopped after ${MAX_ATTEMPTS} failed attempts`;
+const giveUpText = (name) => t('stream.giveUp', { name, count: MAX_ATTEMPTS });
 
 const sampleOf = (entries, at) => {
   const sample = { at, bytes: 0, fps: null, reason: 'none', loss: 0, rtt: 0 };
@@ -254,13 +289,18 @@ const healthOf = (before, after, age) => {
   const warnings = [];
   const { reason, loss, fps } = after;
   if (reason === 'bandwidth' || reason === 'cpu') {
-    warnings.push(`limited by ${reason}`);
+    warnings.push(t(`stream.limited.${reason}`));
   }
-  if (loss > LOSS_LIMIT) warnings.push(`${Math.round(loss)}% loss`);
+  if (loss > LOSS_LIMIT) {
+    warnings.push(t('stream.loss', { percent: Math.round(loss) }));
+  }
   if (age > WARM_MS && fps !== null && fps < FPS_LIMIT) {
-    warnings.push(`${Math.round(fps)} fps`);
+    warnings.push(t('stream.fps', { fps: Math.round(fps) }));
   }
-  const live = ['LIVE', `${mbps.toFixed(1)} Mbps`];
+  const live = [
+    t('stream.live'),
+    t('stream.mbps', { rate: formatDecimal(mbps, 1) }),
+  ];
   const text = live.concat(warnings).join(' · ');
   return { mbps, warnings, text };
 };
@@ -295,7 +335,7 @@ const gathered = (connection, signal) =>
       return;
     }
     timer = setTimeout(() => {
-      finish(new WhipError('ICE gathering did not start'));
+      finish(new WhipError(t('stream.error.ice')));
     }, GATHER_START_MS);
     signal.addEventListener('abort', cancel, { once: true });
     connection.addEventListener('icegatheringstatechange', advance);
@@ -327,20 +367,15 @@ const preferCodecs = (transceiver, kind) => {
 
 const directErrorOf = (error) => {
   const isTimeout = error?.name === 'TimeoutError';
-  const text = isTimeout ? 'no answer' : 'could not reach the endpoint';
+  const text = isTimeout
+    ? t('stream.error.noAnswer')
+    : t('stream.error.unreachable');
   return new WhipError(text);
 };
 
 const relayErrorOf = (error) => {
-  const code = error?.code;
-  const message = error?.message || 'relay failed';
-  if (code === 'stream/refused' || code === 'stream/forbidden') {
-    return new WhipError(message, 0, '', true);
-  }
-  if (code === 'stream/failed') {
-    return new WhipError('could not reach the endpoint');
-  }
-  return new WhipError(message);
+  const text = t(RELAY_ERRORS[error?.code] ?? 'stream.error.relay');
+  return new WhipError(text, 0, '', RELAY_FINAL.includes(error?.code));
 };
 
 const within = (promise, ms) => {
@@ -477,7 +512,7 @@ class WhipStream {
 
   async #attempt() {
     const run = ++this.#run;
-    this.#set('connecting', 'connecting');
+    this.#set('connecting', t('stream.connecting'));
     try {
       const configuration = await this.#ice();
       if (!this.#isCurrent(run)) return;
@@ -503,7 +538,7 @@ class WhipStream {
       if (connection.connectionState !== 'connected') {
         this.#connectTimer = setTimeout(() => {
           if (this.#isCurrent(run)) {
-            this.#fail(run, new WhipError('connection timed out'));
+            this.#fail(run, new WhipError(t('stream.error.timeout')));
           }
         }, CONNECT_MS);
       }
@@ -532,13 +567,17 @@ class WhipStream {
       : await this.#directOffer(offer);
     if (reply.status !== 201) {
       const { status, statusText } = reply;
-      throw new WhipError(`HTTP ${status}`, status, statusText);
+      throw new WhipError(
+        t('stream.error.http', { status: `${status}` }),
+        status,
+        statusText,
+      );
     }
     const { url, token } = this.#destination;
     this.#location = locationOf(reply.location, reply.url);
     this.#sessionToken = sameOrigin(reply.url, url) ? token : '';
     this.#links = iceServersOf(reply.links);
-    if (!reply.sdp.trim()) throw new WhipError('empty answer');
+    if (!reply.sdp.trim()) throw new WhipError(t('stream.error.empty'));
     return reply.sdp;
   }
 
@@ -585,10 +624,10 @@ class WhipStream {
     clearTimeout(this.#lostTimer);
     this.#lostTimer = 0;
     if (state === 'failed') {
-      this.#fail(run, new WhipError('connection failed'));
+      this.#fail(run, new WhipError(t('stream.error.failed')));
     } else if (state === 'disconnected') {
       this.#lostTimer = setTimeout(() => {
-        const error = new WhipError('connection lost');
+        const error = new WhipError(t('stream.error.lost'));
         if (this.#isCurrent(run)) this.#fail(run, error);
       }, LOST_MS);
     }
@@ -602,7 +641,7 @@ class WhipStream {
     if (this.#healthTimer) return;
     this.#failures = 0;
     this.#connectedAt = performance.now();
-    this.#set('live', 'LIVE');
+    this.#set('live', t('stream.live'));
     this.#poll(run);
     this.#healthTimer = setInterval(() => this.#poll(run), HEALTH_MS);
   }
@@ -630,14 +669,14 @@ class WhipStream {
     const verdict = verdictOf(error);
     const gone = this.#drop();
     if (!verdict.retry) {
-      this.#set('failed', `failed: ${verdict.reason}`);
+      this.#set('failed', t('stream.failed', { reason: verdict.reason }));
       await gone;
       return;
     }
     const failures = ++this.#failures;
     const step = retryOf(failures);
     if (step.stop) {
-      this.#set('failed', `failed: ${verdict.reason}`);
+      this.#set('failed', t('stream.failed', { reason: verdict.reason }));
       this.#onNotice?.(giveUpText(this.name));
       await gone;
       return;
@@ -652,10 +691,11 @@ class WhipStream {
 }
 
 export { STORAGE_KEY, DESTINATIONS_EVENT, NAME_LENGTH };
-export { DEFAULT_BITRATE, MAX_ENABLED, LIMIT_TEXT };
+export { limitText };
 export { MIN_BITRATE, MAX_BITRATE };
 export { WhipError, WhipStream };
 export { isEndpointUrl, problemOf, destinationOf, destinationsOf };
+export { emptyDestination, canEnable, putDestination };
 export { readDestinations, writeDestinations };
 export { sameDestinations, saveDestinations };
 export { orderCodecs, iceServersOf, locationOf };

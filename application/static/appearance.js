@@ -2,7 +2,9 @@ import { SETTINGS_KEY, read, write, validate } from './app-settings.js';
 import { DEFAULTS, backendOf } from './app-settings.js';
 import { rememberSpeechLanguage } from './speech.js';
 import { preferences } from './preferences.js';
+import { chosenLanguage, currentLanguage } from './locale.js';
 
+const LANGUAGE_KEY = 'xxii:language';
 const LIGHT_QUERY = '(prefers-color-scheme: light)';
 const COLORS = { dark: '#090a0c', light: '#eef1f4' };
 
@@ -59,9 +61,31 @@ class Appearance {
   mirror(view) {
     if (!this.isShared) return;
     const next = validate(view);
-    if (JSON.stringify(this.settings) === JSON.stringify(next)) return;
-    this.settings = next;
-    this.apply();
+    if (JSON.stringify(this.settings) !== JSON.stringify(next)) {
+      this.settings = next;
+      this.apply();
+    }
+    if (this.hub.mode() !== 'replica') return;
+    this.storage.setItem?.(LANGUAGE_KEY, next.language);
+  }
+
+  get storedLanguage() {
+    return this.storage.getItem(LANGUAGE_KEY) ?? this.settings.language;
+  }
+
+  get isLanguageShown() {
+    const tags = this.win.navigator.languages;
+    return chosenLanguage(this.storedLanguage, tags) === currentLanguage();
+  }
+
+  async saveLanguage() {
+    const { language } = this.settings;
+    if (this.isShared) await this.hub.refresh('app-settings');
+    if (this.settings.language !== language) return false;
+    await this.storage.setItem(LANGUAGE_KEY, language);
+    if (this.settings.language !== language) return false;
+    if (this.storage.getItem(LANGUAGE_KEY) === language) return true;
+    throw new Error('The language is not saved');
   }
 
   resetIdentity() {

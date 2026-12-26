@@ -1,15 +1,14 @@
+import { fill } from './locale-view.js';
 import { emit, setBadge } from './view.js';
 
 const olderMarkup = `
-<button id="load-more-btn" class="link-btn load-more hidden">
-  load older messages
-</button>
+<button id="load-more-btn" class="link-btn load-more hidden"
+  data-t="chat.scroll.older"></button>
 `;
 
 const newerMarkup = `
-<button id="load-newer-btn" class="link-btn load-more hidden">
-  load newer messages
-</button>
+<button id="load-newer-btn" class="link-btn load-more hidden"
+  data-t="chat.scroll.newer"></button>
 `;
 
 const jumpMarkup = `
@@ -17,8 +16,8 @@ const jumpMarkup = `
     id="jump-btn"
     class="jump hidden"
     type="button"
-    title="Jump to latest"
-    aria-label="Jump to latest"
+    data-t-title="chat.scroll.latest"
+    data-t-aria="chat.scroll.latest"
   >
     <svg viewBox="0 0 16 16" aria-hidden="true">
       <path d="M8 3v10M3 8l5 5 5-5" />
@@ -32,9 +31,9 @@ const backMarkup = `
   id="back-pill"
   class="jump back hidden"
   type="button"
-  title="Back to the reply"
+  data-t-title="chat.scroll.back"
+  data-t="chat.scroll.backLabel"
 >
-  ↓ back
 </button>
 `;
 
@@ -75,6 +74,7 @@ class ChatScroll extends globalThis.HTMLElement {
     messages.insertAdjacentHTML('beforeend', newerMarkup);
     this.querySelector('.timeline').insertAdjacentHTML('beforeend', jumpMarkup);
     this.insertAdjacentHTML('beforeend', backMarkup);
+    fill(this);
     this.#older = this.querySelector('#load-more-btn');
     this.#newer = this.querySelector('#load-newer-btn');
     this.#jump = this.querySelector('#jump-btn');

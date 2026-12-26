@@ -224,7 +224,10 @@ const messages = async (alice, bob) => {
   await alice.fill(INPUT, 'Fruit?\n\n- [ ] Pear\n- [ ] Plum');
   await alice.click('#send-btn');
   await bob.click('.vote-choice');
-  await alice.wait(`find('.vote-tally')?.textContent === '1 vote'`);
+  await alice.wait(
+    `find('.vote-tally')?.textContent.replace(/[\\u2068\\u2069]/g, '') ===
+      '1 vote'`,
+  );
   const remove = async () => {
     await alice.tool('Good morning', 'delete');
     await alice.click(CONFIRM);
@@ -360,7 +363,10 @@ const history = async (a, b, alice, bob, second) => {
   for (const text of ['Hello Alice', 'flowers', 'berries', 'letter']) {
     await second.wait(row(text));
   }
-  await second.wait(`find('.vote-tally')?.textContent === '1 vote'`);
+  await second.wait(
+    `find('.vote-tally')?.textContent.replace(/[\\u2068\\u2069]/g, '') ===
+      '1 vote'`,
+  );
   await second.wait(`find('.reaction')`);
   assert.equal(await second.run(`return !!${row('Good morning')};`), false);
   await second.off();

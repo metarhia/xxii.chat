@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import { userName } from './names.js';
 import { readJson, writeJson } from './view.js';
 import { flagOf } from './layout.js';
@@ -82,9 +83,11 @@ const backendOf = (storage) => ({
 
 const listText = (names) => {
   if (names.length === 1) return names[0];
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  const rest = names.length - 1;
-  return `${names[0]} and ${rest} others`;
+  if (names.length === 2) {
+    return t('call.names.two', { first: names[0], second: names[1] });
+  }
+  const count = names.length - 1;
+  return t('call.names.more', { first: names[0], count });
 };
 
 const createToast = () => ({ joined: [], left: [], at: -Infinity });
@@ -92,7 +95,7 @@ const createToast = () => ({ joined: [], left: [], at: -Infinity });
 const addToast = (toast, event, now) => {
   const fresh = now - toast.at >= TOAST_MERGE_MS;
   const base = fresh ? createToast() : toast;
-  const name = userName(event.nick) || 'guest';
+  const name = userName(event.nick) || t('call.guest');
   const joined = base.joined.slice();
   const left = base.left.slice();
   if (event.kind === 'join') joined.push(name);
@@ -102,8 +105,12 @@ const addToast = (toast, event, now) => {
 
 const toastText = (toast) => {
   const parts = [];
-  if (toast.joined.length > 0) parts.push(`${listText(toast.joined)} joined`);
-  if (toast.left.length > 0) parts.push(`${listText(toast.left)} left`);
+  if (toast.joined.length > 0) {
+    parts.push(t('call.toast.joined', { names: listText(toast.joined) }));
+  }
+  if (toast.left.length > 0) {
+    parts.push(t('call.toast.left', { names: listText(toast.left) }));
+  }
   return parts.join(' · ');
 };
 

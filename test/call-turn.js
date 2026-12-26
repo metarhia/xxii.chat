@@ -102,8 +102,7 @@ const openPerson = async (t, browser, origin = ORIGIN) => {
   return person;
 };
 
-const waitFor = (browser, session, body, timeoutMs = 15000) =>
-  harness.waitUntil(browser, session, body, { timeoutMs });
+const waitFor = harness.waiter({ timeoutMs: 15000 });
 
 const iceScript = (port, secure) => {
   const scheme = secure ? 'turns:' : 'turn:';

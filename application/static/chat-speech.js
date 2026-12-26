@@ -3,6 +3,7 @@ import { isDeleted } from './chat.js';
 import { captureNote } from './chat-media.js';
 import { askConfirm } from './confirm-dialog.js';
 import { createIcon } from './icons.js';
+import { t } from './locale.js';
 import { plainOf } from './markdown.js';
 import { canSpeak, canTranscribe, canRecognizeTrack } from './speech.js';
 import { defaultLanguage, recognize, speak, speechMessage } from './speech.js';
@@ -19,14 +20,13 @@ const canUseCloud = (scope) => isOpenChat(scope) || cloudSpeech() === 'on';
 
 const askCloud = async () => {
   const allowed = await askConfirm({
-    title: 'Use the speech service of the browser?',
+    title: t('chat.speech.cloudTitle'),
     lines: [
-      'This device cannot turn speech into text or read text aloud by itself.',
-      'In closed and direct chats the browser would send the audio or the ' +
-        'text to the company that makes the browser.',
-      'The choice stays on this device. Change it in Settings, Media.',
+      t('chat.speech.cloudLocal'),
+      t('chat.speech.cloudSend'),
+      t('chat.speech.cloudStay'),
     ],
-    action: 'Allow',
+    action: t('chat.speech.cloudAllow'),
   });
   setCloudSpeech(allowed);
   return allowed;
@@ -94,8 +94,10 @@ class ChatSpeech {
     if (button.getAttribute('aria-pressed') === pressed) return;
     button.setAttribute('aria-pressed', pressed);
     button.replaceChildren(createIcon(active ? 'stop' : 'speaker'));
-    const label = active ? 'Stop reading' : 'Read aloud';
-    button.title = id ? `${label} (L)` : label;
+    const label = active ? t('chat.speech.stopReading') : t('chat.speech.read');
+    if (!id) button.title = label;
+    else if (active) button.title = t('chat.speech.stopReadingKey');
+    else button.title = t('chat.speech.readKey');
   }
 
   #finishReading(reading) {
@@ -171,7 +173,7 @@ class ChatSpeech {
 
   #prepare() {
     if (this.app.composerView.mediaHost.firstElementChild) {
-      this.app.showNotification('Finish or cancel the recording first');
+      this.app.showNotification(t('chat.speech.finishRecording'));
       return false;
     }
     this.cancel();
@@ -215,7 +217,7 @@ class ChatSpeech {
     const { app } = this;
     if (this.#dictation) {
       this.#dictation.stop();
-      app.composerView.dictationStatus = 'Finishing dictation…';
+      app.composerView.dictationStatus = t('chat.speech.finishing');
       return;
     }
     if (app.contactState(app.chat)) return;
@@ -233,7 +235,7 @@ class ChatSpeech {
     const { result, stop } = recognize({ language, signal, cloud });
     const session = { controller, stop };
     this.#dictation = session;
-    this.#paintDictation('Listening…');
+    this.#paintDictation(t('chat.speech.listening'));
     let failure = null;
     try {
       const text = await result;
@@ -241,9 +243,7 @@ class ChatSpeech {
       if (text) {
         this.#insertDictation(text);
       } else {
-        app.showNotification(
-          'The recognizer could not turn your dictation into text',
-        );
+        app.showNotification(t('chat.speech.dictationFailed'));
       }
     } catch (error) {
       if (!signal.aborted) failure = error;
@@ -265,10 +265,7 @@ class ChatSpeech {
     const suffix = /\S/.test(value[end] ?? '') ? ' ' : '';
     const replacement = `${prefix}${text}${suffix}`;
     if (value.length - (end - start) + replacement.length > input.maxLength) {
-      this.app.showNotification(
-        'The dictation cannot fit in this draft',
-        'warning',
-      );
+      this.app.showNotification(t('chat.speech.dictationFit'), 'warning');
       return;
     }
     input.setRangeText(replacement, start, end, 'end');
@@ -289,7 +286,7 @@ class ChatSpeech {
         status: '',
         retryLanguage: false,
       };
-      if (transcription) note.status = 'Transcribing…';
+      if (transcription) note.status = t('chat.speech.working');
       this.notes.set(file, note);
       app.addFiles([file], chat);
       if (transcription) this.#finishTranscript(file, note, transcription);
@@ -380,7 +377,7 @@ class ChatSpeech {
     const { signal } = controller;
     note.controller = controller;
     note.retryLanguage = false;
-    note.status = 'Transcribing…';
+    note.status = t('chat.speech.working');
     this.app.settings.appearance.set('dictationLanguage', language);
     this.app.composerView.paintPendingVoice(file, note);
     const transcription = withSpeech(this.app.chat, (cloud) =>
@@ -400,10 +397,7 @@ class ChatSpeech {
       const separator = value && !value.endsWith('\n') ? '\n' : '';
       const text = separator + note.transcript;
       if (start + text.length > input.maxLength) {
-        this.app.showNotification(
-          'The transcript cannot fit in this draft',
-          'warning',
-        );
+        this.app.showNotification(t('chat.speech.transcriptFit'), 'warning');
         return;
       }
       input.setRangeText(text, start, start, 'end');

@@ -7,8 +7,7 @@ const harness = require('./harness.js');
 
 const { launch, startCallServer, CALL_FLAGS, JOIN, openPerson } = harness;
 
-const waitFor = (browser, session, body) =>
-  harness.waitUntil(browser, session, body, { timeoutMs: 20000, front: true });
+const waitFor = harness.waiter({ timeoutMs: 20000, front: true });
 
 const gesture = async (browser, session, action, root = '#call-view') => {
   await browser.request('Page.bringToFront', {}, session);

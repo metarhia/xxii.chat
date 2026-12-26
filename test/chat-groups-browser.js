@@ -262,7 +262,7 @@ test('the sidebar lists groups with initials, requests and more', async (t) => {
       picture: first.querySelector('.icon img') !== null,
       time: first.querySelector('.time').textContent,
       badge: items()[1].querySelector('.badge').textContent,
-      more: more.textContent,
+      more: more.textContent.replace(/[\u2068\u2069]/g, ''),
     };
     more.click();
     result.expanded = items().length;
@@ -338,7 +338,10 @@ test('the members panel shows what the own role allows', async (t) => {
       rows: rows.length,
       ownRemove: rows[0].querySelector('button') !== null,
       annRoles: labels(annRow.querySelector('select')),
-      annRemove: annRow.querySelector('button')?.getAttribute('aria-label'),
+      annRemove: annRow
+        .querySelector('button')
+        ?.getAttribute('aria-label')
+        .replace(/[\u2068\u2069]/g, ''),
       more: !more.hidden,
     };
     more.click();
@@ -603,7 +606,12 @@ test('a closed group shows its place limit only near it', async (t) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       const places = host.querySelector('[role=status].group-role');
       const form = host.querySelector('.group-add');
-      shown.push([places.hidden ? '' : places.textContent, form.hidden]);
+      shown.push([
+        places.hidden
+          ? ''
+          : places.textContent.replace(/[\u2068\u2069]/g, ''),
+        form.hidden,
+      ]);
     }
     return shown;
   `);

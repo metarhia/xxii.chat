@@ -1,4 +1,6 @@
 import { tickOn } from './clock.js';
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
 
 const FPS = 30;
 const START_MS = 5000;
@@ -59,10 +61,10 @@ const startProcessor = async (track) => {
     } else {
       const received = messageOf(worker, 'track');
       worker.postMessage({ type: 'start', readable }, [readable]);
-      const data = await withTimeout(received, 'Mirror worker has no track');
+      const data = await withTimeout(received, t('error.call.mirrorTrack'));
       output = data.track;
     }
-    await withTimeout(ready, 'Mirror worker produced no frame');
+    await withTimeout(ready, t('error.call.mirrorFrame'));
     const stop = () => {
       worker.postMessage({ type: 'stop' });
       worker.terminate();
@@ -81,9 +83,11 @@ const waitFrame = (video) =>
       return;
     }
     video.addEventListener('loadeddata', () => resolve(), { once: true });
-    video.addEventListener('error', () => reject(new Error('Video error')), {
-      once: true,
-    });
+    video.addEventListener(
+      'error',
+      () => reject(new Error(t('error.call.mirrorVideo'))),
+      { once: true },
+    );
   });
 
 const startCanvas = async (track, clock) => {
@@ -110,7 +114,7 @@ const startCanvas = async (track, clock) => {
   };
   try {
     await video.play();
-    await withTimeout(waitFrame(video), 'Camera produced no frame');
+    await withTimeout(waitFrame(video), t('error.call.mirrorCamera'));
   } catch (error) {
     stopVideo();
     throw error;
@@ -128,7 +132,9 @@ const startCanvas = async (track, clock) => {
 const createMirror = async (track, options = {}) => {
   const requested = options.path || 'auto';
   const path = pathOf(capabilitiesOf(), requested);
-  if (!path) throw new Error('Mirror path is not available');
+  if (!path) {
+    throw textError('error.call.mirrorPath');
+  }
   const pipeline = path === 'processor' ? startProcessor : startCanvas;
   const started = await pipeline(track, options.clock);
   const { output, stop: stopPipeline } = started;

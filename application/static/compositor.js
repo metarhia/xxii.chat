@@ -7,6 +7,7 @@ import { tickOn } from './clock.js';
 import { brandFont, chipStyleOf, countdownText } from './studio-layout.js';
 import { logoRect, overlayRect, tickerOffset } from './studio-layout.js';
 import { commentLines, clipSource } from './studio-layout.js';
+import { t } from './locale.js';
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 const FONT = '"Fira Code", ui-monospace, "SFMono-Regular", Menlo, monospace';
@@ -70,7 +71,7 @@ const screenSource = (member, label) => ({
   id: idOf(member.endpoint, 'screen'),
   endpoint: member.endpoint,
   kind: 'screen',
-  nick: `${label} · screen`,
+  nick: t('recording.program.screenName', { name: label }),
   hasVideo: true,
   level: 0,
   spokeAt: 0,
@@ -261,7 +262,7 @@ const paintOptedOut = (context, tile) => {
   context.textBaseline = 'middle';
   const x = tile.x + tile.width / 2;
   const y = tile.y + tile.height / 2;
-  context.fillText('opted out', x, y, tile.width);
+  context.fillText(t('recording.program.optedOut'), x, y, tile.width);
 };
 
 const paintChip = (context, tile, scale, frame = null, nameOnly = false) => {
@@ -515,6 +516,7 @@ class Compositor {
     this.#options = options ?? (() => ({}));
     this.#shared = clock;
     this.#context = canvas.getContext('2d');
+    this.#context.direction = 'ltr';
     this.#query = globalThis.matchMedia?.(REDUCED_MOTION) ?? null;
     const stream = canvas.captureStream(0);
     this.track = stream.getVideoTracks()[0];
@@ -658,6 +660,7 @@ class Compositor {
     canvas.width = this.width;
     canvas.height = this.height;
     this.#fadeContext = canvas.getContext('2d');
+    this.#fadeContext.direction = 'ltr';
     return this.#fadeContext;
   }
 

@@ -1,11 +1,11 @@
 import { createIconButton, paintDeviceToggles } from './call-controls.js';
-import { MIC_HINT, CAMERA_HINT } from './call-controls.js';
-import { createButton } from './record-panel.js';
+import { micHint, cameraHint } from './call-controls.js';
+import { t } from './locale.js';
 import { createSideBar } from './call-side.js';
 import { createVideo, createAvatar, paintPerson } from './call-tile.js';
 import { showTrack } from './call-tile.js';
 import { fillDevice } from './settings-call-fields.js';
-import { emit, labeled } from './view.js';
+import { actionButton, emit, labeled } from './view.js';
 
 const TAG = 'xxii-prejoin';
 
@@ -90,9 +90,12 @@ const register = () => {
 
     fillDevices(media) {
       if (!this.#camera) return;
-      fillDevice(this.#camera, media.cameras, media.cameraId, 'camera');
-      fillDevice(this.#mic, media.mics, media.micId, 'microphone');
-      fillDevice(this.#speaker, media.speakers, media.speakerId, 'speaker');
+      const names = ['camera', 'mic', 'speaker'].map((name) =>
+        t(`call.prejoin.${name}`),
+      );
+      fillDevice(this.#camera, media.cameras, media.cameraId, names[0]);
+      fillDevice(this.#mic, media.mics, media.micId, names[1]);
+      fillDevice(this.#speaker, media.speakers, media.speakerId, names[2]);
       this.#speakerField.classList.toggle('hidden', !media.canSink);
     }
 
@@ -118,7 +121,7 @@ const register = () => {
       preview.className = 'preview';
       const label = doc.createElement('span');
       label.className = 'preview-label';
-      label.textContent = 'Preview only · You haven’t joined yet';
+      label.textContent = t('call.prejoin.preview');
       const level = doc.createElement('div');
       level.className = 'level';
       const bar = doc.createElement('div');
@@ -126,12 +129,17 @@ const register = () => {
       level.append(bar);
       const actions = doc.createElement('div');
       actions.className = 'prejoin-actions';
-      const micButton = createIconButton('mic', 'mic', 'Microphone', MIC_HINT);
+      const micButton = createIconButton(
+        'mic',
+        'mic',
+        t('call.controls.mic'),
+        micHint(),
+      );
       const cameraButton = createIconButton(
         'camera',
         'camera',
-        'Camera',
-        CAMERA_HINT,
+        t('call.controls.camera'),
+        cameraHint(),
       );
       micButton.setAttribute('aria-pressed', 'true');
       cameraButton.setAttribute('aria-pressed', 'true');
@@ -149,20 +157,33 @@ const register = () => {
       nick.className = 'call-field nick-field';
       nick.classList.toggle('hidden', hasNick);
       const caption = doc.createElement('span');
-      caption.textContent = 'nick';
+      caption.textContent = t('call.prejoin.nick');
       const input = doc.createElement('input');
       input.id = 'prejoin-nick';
       input.type = 'text';
       input.maxLength = 32;
-      input.placeholder = 'your name';
+      input.placeholder = t('call.prejoin.nick.placeholder');
       nick.append(caption, input);
-      const camera = field(doc, 'prejoin-camera', 'camera', 'camera');
-      const mic = field(doc, 'prejoin-mic', 'mic', 'mic');
-      const speaker = field(doc, 'prejoin-speaker', 'speaker', 'speaker');
+      const camera = field(
+        doc,
+        'prejoin-camera',
+        t('call.prejoin.camera'),
+        'camera',
+      );
+      const mic = field(doc, 'prejoin-mic', t('call.prejoin.mic'), 'mic');
+      const speaker = field(
+        doc,
+        'prejoin-speaker',
+        t('call.prejoin.speaker'),
+        'speaker',
+      );
       speaker.classList.add('speaker-field');
       side.append(heading, note, nick, camera, mic, speaker);
-      const join = createButton('join', 'join');
-      const footer = createSideBar(join, createButton('cancel', 'cancel'));
+      const join = actionButton('join', t('call.prejoin.join'));
+      const footer = createSideBar(
+        join,
+        actionButton('cancel', t('call.prejoin.cancel')),
+      );
       this.append(preview, side, footer);
       this.#heading = heading;
       this.#note = note;

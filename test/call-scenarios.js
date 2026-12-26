@@ -20,6 +20,8 @@ const {
 } = harness;
 
 const EXTRA = '--disable-features=WebRtcHideLocalIpsWithMdns';
+const CALL_TIMEOUT_MS = 10000;
+const LEAVE_MS = CALL_TIMEOUT_MS / 2;
 const FLAGS = MEDIA_FLAGS.concat([EXTRA]);
 const PING = `setInterval(() => {
   const session = app.callSession;
@@ -30,8 +32,7 @@ const PING = `setInterval(() => {
 }, 500);
 return true;`;
 
-const waitFor = (browser, session, body, timeoutMs = 15000) =>
-  harness.waitUntil(browser, session, body, { timeoutMs });
+const waitFor = harness.waiter({ timeoutMs: 15000 });
 
 const selectorOf = (endpoint) =>
   JSON.stringify(`#call-view [data-endpoint="${endpoint}"]`);
@@ -100,7 +101,7 @@ const click = (action) => {
 
 const CARD = `app.render();
   const text = app.messageList ? app.messageList.textContent : '';
-  if (text.includes('2 in call')) return true;
+  if (text.replace(/[\\u2068\\u2069]/g, '').includes('2 in call')) return true;
   throw new Error(text.slice(0, 120));`;
 
 const RESTORED = `if (!app.connected) throw new Error('down');
@@ -248,7 +249,7 @@ test('mobile audio request and admission take one tap each', async (t) => {
 
 test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
   const general = JSON.stringify(await harness.general());
-  const environment = { XXII_CALL_TIMEOUT_MS: '2000' };
+  const environment = { XXII_CALL_TIMEOUT_MS: `${CALL_TIMEOUT_MS}` };
   const { browser, run, left, right } = await boot(t, environment);
   const opened = await run(
     left.sessionId,
@@ -286,7 +287,7 @@ test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
       return true;`,
   );
   await browser.request('Page.reload', {}, right.sessionId);
-  await waitFor(browser, left.sessionId, GONE, 1000);
+  await waitFor(browser, left.sessionId, GONE, LEAVE_MS);
   await waitFor(
     browser,
     right.sessionId,
@@ -304,7 +305,7 @@ test('pagehide leaves on reload', { timeout: 120000 }, async (t) => {
       return app.metacom.active && app.callSession === null;`,
   );
   assert.equal(active, true);
-  await waitFor(browser, left.sessionId, GONE, 1000);
+  await waitFor(browser, left.sessionId, GONE, LEAVE_MS);
 });
 
 test('video survives a server restart', { timeout: 180000 }, async (t) => {

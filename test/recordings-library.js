@@ -114,7 +114,7 @@ test(
       };
     `);
     assert.equal(listed.title, '!Chat');
-    assert.match(listed.meta, /^today \d\d:\d\d · [\d.]+ \w+$/);
+    assert.match(listed.meta, /^today \d\d:\d\d [AP]M · [\d.]+ \w+$/);
     assert.match(listed.duration, /^\d\d:\d\d$/);
     assert.equal(listed.poster, `/recordings/${listed.id}/poster.jpg`);
     assert.equal(listed.storageHidden, true);
@@ -137,7 +137,8 @@ test(
       return {
         source: new URL(video.currentSrc).pathname,
         time: video.currentTime,
-        clock: seek.getAttribute('aria-valuetext'),
+        clock: seek.getAttribute('aria-valuetext')
+          .replace(/[\\u2068\\u2069]/g, ''),
       };
     `);
     const program = `/recordings/${listed.id}/program.`;
@@ -176,7 +177,7 @@ test(
     assert.match(
       await run(`return document.querySelector('.recording-meta')
         .textContent.trim();`),
-      /^!Chat · today \d\d:\d\d · [\d.]+ \w+$/,
+      /^!Chat · today \d\d:\d\d [AP]M · [\d.]+ \w+$/,
     );
     await run(`
       const video = document.querySelector('.recordings-player');

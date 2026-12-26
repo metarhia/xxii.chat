@@ -1,80 +1,80 @@
 import { IDLE_CHOICES, MIN_PASSWORD, LOCK_DEFAULTS } from './session-rules.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { emit, optionOf } from './view.js';
 
 const IDLE_LABELS = new Map([
-  [0, 'Never'],
-  [60000, '1 minute'],
-  [300000, '5 minutes'],
-  [900000, '15 minutes'],
-  [1800000, '30 minutes'],
-  [3600000, '1 hour'],
-  [14400000, '4 hours'],
+  [0, 'settings.security.idle.never'],
+  [60000, 'settings.security.idle.1m'],
+  [300000, 'settings.security.idle.5m'],
+  [900000, 'settings.security.idle.15m'],
+  [1800000, 'settings.security.idle.30m'],
+  [3600000, 'settings.security.idle.1h'],
+  [14400000, 'settings.security.idle.4h'],
 ]);
 
 const STATEMENTS = [
-  'The password encrypts the private keys of this device and the data ' +
-    'encrypted with them.',
-  'This device stores messages from open chats and ordinary groups, ' +
-    'contacts, saved messages, settings and other personal records, drafts ' +
-    'and local recordings without encryption.',
-  'Detection of sleep depends on the browser; it is not enforced by the ' +
-    'operating system.',
-  'The password cannot be recovered. Without it, the only way back is to ' +
-    'delete the data on this device and sign in again with account ' +
-    'recovery or another linked device.',
+  'settings.security.statement.1',
+  'settings.security.statement.2',
+  'settings.security.statement.3',
+  'settings.security.statement.4',
 ];
 
-const field = (name, label, autocomplete) => `
-  <input name="${name}" type="password" aria-label="${label}"
-    placeholder="${label}" autocomplete="${autocomplete}"
+const field = (name, key, autocomplete) => `
+  <input name="${name}" type="password" data-t-aria="${key}"
+    data-t-placeholder="${key}" autocomplete="${autocomplete}"
     minlength="${MIN_PASSWORD}" required />`;
 
 const markup = `
-<h3 class="settings-group">PASSWORD PROTECTION</h3>
+<h3 class="settings-group" data-t="settings.security.group"></h3>
 <div class="row">
   <span class="row-text">
-    <span class="row-label">Password protection</span>
+    <span class="row-label" data-t="settings.security.label"></span>
     <span class="row-note" id="security-state"></span>
   </span>
-  <button id="security-lock" class="link-btn" type="button">Lock now</button>
+  <button id="security-lock" class="link-btn" type="button"
+    data-t="settings.security.lock"></button>
 </div>
 <form id="security-enable" class="security-form">
-  ${field('password', 'New password', 'new-password')}
-  ${field('repeat', 'Repeat the password', 'new-password')}
-  <button class="link-btn" type="submit">Turn on</button>
+  ${field('password', 'settings.security.password.new', 'new-password')}
+  ${field('repeat', 'settings.security.password.repeat', 'new-password')}
+  <button class="link-btn" type="submit"
+    data-t="settings.security.enable"></button>
 </form>
 <form id="security-change" class="security-form">
-  ${field('current', 'Current password', 'current-password')}
-  ${field('password', 'New password', 'new-password')}
-  ${field('repeat', 'Repeat the new password', 'new-password')}
-  <button class="link-btn" type="submit">Change password</button>
+  ${field('current', 'settings.security.password.current', 'current-password')}
+  ${field('password', 'settings.security.password.new', 'new-password')}
+  ${field('repeat', 'settings.security.password.repeatNew', 'new-password')}
+  <button class="link-btn" type="submit"
+    data-t="settings.security.change"></button>
 </form>
 <form id="security-disable" class="security-form">
-  ${field('current', 'Current password', 'current-password')}
-  <button class="link-btn" type="submit">Turn off</button>
+  ${field('current', 'settings.security.password.current', 'current-password')}
+  <button class="link-btn" type="submit"
+    data-t="settings.security.disable"></button>
 </form>
 <p class="row-note security-error" id="security-error" role="alert"></p>
-<h3 class="settings-group">AUTOMATIC LOCK</h3>
+<h3 class="settings-group" data-t="settings.security.lock.group"></h3>
 <label class="row">
   <span class="row-text">
-    <span class="row-label">Lock after inactivity</span>
+    <span class="row-label" data-t="settings.security.idle"></span>
   </span>
-  <select id="security-idle" aria-label="Lock after inactivity"></select>
+  <select id="security-idle" data-t-aria="settings.security.idle"></select>
 </label>
 <label class="row">
   <span class="row-text">
-    <span class="row-label">Lock when the device sleeps</span>
+    <span class="row-label" data-t="settings.security.sleep"></span>
   </span>
   <input id="security-sleep" type="checkbox" role="switch" />
 </label>
-<h3 class="settings-group">WHAT THE PASSWORD PROTECTS</h3>
+<h3 class="settings-group" data-t="settings.security.protects.group"></h3>
 <ul class="security-statements"></ul>
 `;
 
 const STATE_TEXT = {
-  unprotected: 'Off: private keys are stored without a password',
-  unlocked: 'On: unlocked on this device',
-  locked: 'On: locked',
+  unprotected: 'settings.security.state.off',
+  unlocked: 'settings.security.state.unlocked',
+  locked: 'settings.security.state.locked',
 };
 
 class SecurityPage extends globalThis.HTMLElement {
@@ -124,16 +124,17 @@ class SecurityPage extends globalThis.HTMLElement {
   #mount() {
     this.#mounted = true;
     this.innerHTML = markup;
+    fill(this);
     const doc = this.ownerDocument;
     const select = this.querySelector('#security-idle');
     for (const value of IDLE_CHOICES) {
-      select.append(optionOf(value, IDLE_LABELS.get(value)));
+      select.append(optionOf(value, t(IDLE_LABELS.get(value))));
     }
     const list = this.querySelector('.security-statements');
-    for (const text of STATEMENTS) {
+    for (const key of STATEMENTS) {
       const item = doc.createElement('li');
       item.className = 'row-note';
-      item.textContent = text;
+      item.textContent = t(key);
       list.append(item);
     }
   }
@@ -142,7 +143,10 @@ class SecurityPage extends globalThis.HTMLElement {
     if (!this.#mounted) return;
     const state = this.#state;
     const isOn = state !== 'unprotected';
-    this.querySelector('#security-state').textContent = STATE_TEXT[state] ?? '';
+    const stateKey = STATE_TEXT[state];
+    this.querySelector('#security-state').textContent = stateKey
+      ? t(stateKey)
+      : '';
     this.querySelector('#security-lock').hidden = !isOn;
     this.querySelector('#security-enable').hidden = isOn;
     this.querySelector('#security-change').hidden = !isOn;
@@ -161,7 +165,7 @@ class SecurityPage extends globalThis.HTMLElement {
     const values = Object.fromEntries(new FormData(form));
     const { password = '', repeat = '' } = values;
     if (form.id !== 'security-disable' && password !== repeat) {
-      this.error = 'The passwords do not match';
+      this.error = t('settings.security.mismatch');
       return;
     }
     this.error = '';

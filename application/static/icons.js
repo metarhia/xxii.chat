@@ -1,3 +1,5 @@
+import { t } from './locale.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const MIC = [
@@ -271,8 +273,8 @@ const menuButton = (doc = document) => {
   const button = doc.createElement('button');
   button.type = 'button';
   button.className = 'icon-btn menu-btn';
-  button.title = 'Chats';
-  button.setAttribute('aria-label', 'Chats');
+  button.title = t('shell.menu.chats');
+  button.setAttribute('aria-label', t('shell.menu.chats'));
   button.append(createIcon('menu', doc));
   return button;
 };

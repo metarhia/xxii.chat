@@ -1,3 +1,5 @@
+import { textError, workerError } from './coded-error.js';
+
 const WORKER = new URL('./recording-remux-worker.js', import.meta.url);
 
 const openRemux = async (file, options, signal) => {
@@ -14,12 +16,14 @@ const openRemux = async (file, options, signal) => {
     signal.removeEventListener('abort', abort);
   };
   signal.addEventListener('abort', abort, { once: true });
-  worker.onerror = (event) => reply.reject(new Error(event.message));
-  worker.onmessageerror = () =>
-    reply.reject(new Error('Could not read the remux result.'));
+  worker.onerror = worker.onmessageerror = () =>
+    reply.reject(textError('recording.error.remuxResult'));
   worker.onmessage = ({ data }) => {
-    if (data.error) reply.reject(new Error(data.error));
-    else reply.resolve(data);
+    if (data.error) {
+      reply.reject(workerError(data, 'recording.error.remuxResult'));
+    } else {
+      reply.resolve(data);
+    }
   };
   try {
     const source =

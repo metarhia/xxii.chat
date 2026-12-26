@@ -240,7 +240,8 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       await waitMessage(ada, source);
       const choices = `[...${rowOf(id)}.querySelectorAll('.vote-choice')]`;
       const tallies = `[...${rowOf(id)}.querySelectorAll('.vote-tally')]`;
-      const read = `return ${tallies}.map((count) => count.textContent);`;
+      const read = `return ${tallies}.map((count) =>
+        count.textContent.replace(/[\\u2068\\u2069]/g, ''));`;
       const select = (session, index) =>
         run(session, `${choices}[${index}].click();`);
       assert.deepEqual(await run(bob, read), ['0 votes', '0 votes']);
@@ -250,8 +251,10 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       await select(bob, 1);
       await wait(
         ada,
-        `return ${tallies}[0].textContent === '2 votes' &&
-      ${tallies}[1].textContent === '1 vote';`,
+        `return ${tallies}[0].textContent.replace(/[\\u2068\\u2069]/g, '')
+        === '2 votes' &&
+      ${tallies}[1].textContent.replace(/[\\u2068\\u2069]/g, '')
+        === '1 vote';`,
       );
       assert.deepEqual(
         await run(ada, `return ${choices}.map(({ checked }) => checked);`),
@@ -273,12 +276,17 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
         await run(
           bob,
           `return ${rowOf(id)}.querySelector(
-        '.previous-votes li').textContent;`,
+        '.previous-votes li').textContent
+          .replace(/[\\u2068\\u2069]/g, '');`,
         ),
         /Apple · 2 votes/,
       );
       await select(bob, 0);
-      await wait(ada, `return ${tallies}[0].textContent === '0 votes';`);
+      await wait(
+        ada,
+        `return ${tallies}[0].textContent.replace(/[\\u2068\\u2069]/g, '')
+          === '0 votes';`,
+      );
       const stripped = 'The vote is over.';
       await run(
         ada,
@@ -295,7 +303,8 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
         await run(
           bob,
           `return ${rowOf(id)}.querySelector(
-        '.previous-votes li').textContent;`,
+        '.previous-votes li').textContent
+          .replace(/[\\u2068\\u2069]/g, '');`,
         ),
         /Apple · 2 votes/,
       );
@@ -646,7 +655,8 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
         list: text.querySelector('ul li')?.textContent,
         headings: [...text.querySelectorAll('[data-heading]')]
           .map((node) => [node.tagName, node.textContent]),
-        outline: links.map((link) => link.textContent),
+        outline: links.map((link) =>
+          link.textContent.replace(/[\u2068\u2069]/g, '')),
         skipped: text.querySelector('h4')?.hasAttribute('data-heading'),
       };`,
     );
@@ -683,7 +693,7 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
       ada,
       `
       return document.querySelector('.post-article .vote-tally')
-        ?.textContent === '1 vote';
+        ?.textContent.replace(/[\\u2068\\u2069]/g, '') === '1 vote';
     `,
     );
     await run(
@@ -708,7 +718,8 @@ test('Markdown in Chrome', { timeout: 180000 }, async (t) => {
         ada,
         `
         return [...document.querySelectorAll('.post-article .vote-tally')]
-          .map(({ textContent }) => textContent);
+          .map(({ textContent }) =>
+            textContent.replace(/[\\u2068\\u2069]/g, ''));
       `,
       ),
       ['0 votes', '1 vote'],

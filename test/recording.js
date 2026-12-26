@@ -131,19 +131,25 @@ const clustersScript = (id, extension) => `
   }
   return times;`;
 
+// The place of the sound in the file: a machine that is too slow leaves a
+// gap between packets, and a decoded buffer has no gaps
 const audioScript = (id, extension) => `
   const url = ${JSON.stringify(`/recordings/${id}/program.${extension}`)};
   const reply = await fetch(url);
   if (!reply.ok) throw new Error('Recording is unavailable');
-  const bytes = await reply.arrayBuffer();
+  const file = await reply.blob();
+  const { demuxFile } = await import('/recording-edit-demux.js');
+  const { signal } = new AbortController();
+  const { samples } = (await demuxFile(file, signal)).audio;
+  const duration = (samples.at(-1).time - samples[0].time) / 1000000;
   const context = new AudioContext();
-  const buffer = await context.decodeAudioData(bytes);
+  const buffer = await context.decodeAudioData(await file.arrayBuffer());
   const data = buffer.getChannelData(0);
   let peak = 0;
   for (const value of data) peak = Math.max(peak, Math.abs(value));
   await context.close();
   const channels = buffer.numberOfChannels;
-  return { duration: buffer.duration, peak, channels };`;
+  return { duration, decoded: buffer.duration, peak, channels };`;
 
 const CHOSEN = `
   const { FORMATS } = await import('/recorder.js');
@@ -227,11 +233,13 @@ test(
       `return app.callStage.recording.recorder?.state === 'recording';`,
     );
     const noticed = `const note = document.querySelector('.call-recording');
+      const text = note.textContent.replace(/[\\u2068\\u2069]/g, '');
       return !note.classList.contains('hidden') &&
-        note.textContent === '● @alex recording';`;
+        text === '● @alex recording';`;
     const own = `const note = document.querySelector('.call-recording');
+      const text = note.textContent.replace(/[\\u2068\\u2069]/g, '');
       return !note.classList.contains('hidden') &&
-        /^● \\d\\d:\\d\\d · [\\d.]+ (B|KB|MB)$/.test(note.textContent);`;
+        /^● \\d\\d:\\d\\d · [\\d.]+ (B|KB|MB)$/.test(text);`;
     await waitFor(browser, left, own);
     await waitFor(browser, right, noticed);
     const announced = await harness.run(
@@ -239,7 +247,12 @@ test(
       right,
       `return document.getElementById('call-announcements').textContent;`,
     );
-    assert.ok(announced.includes('alex started recording'), announced);
+    assert.ok(
+      announced
+        .replace(/[\u2068\u2069]/g, '')
+        .includes('alex started recording'),
+      announced,
+    );
 
     await delay(RECORD_MS);
     const control = await run(
@@ -254,9 +267,10 @@ test(
       };`,
     );
     assert.equal(control.text, 'stop');
-    assert.match(control.indicator, /^● \d\d:\d\d · [\d.]+ (B|KB|MB)$/);
+    const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
+    assert.match(plain(control.indicator), /^● \d\d:\d\d · [\d.]+ (B|KB|MB)$/);
     assert.equal(control.pressed, 'true');
-    assert.match(control.state, /^recording · \d\d:\d\d · /);
+    assert.match(plain(control.state), /^recording · \d\d:\d\d · /);
     assert.ok(control.active >= RECORD_MS, `active ${control.active}`);
     await stopRecording(browser, left);
     await harness.wait(
@@ -316,8 +330,8 @@ test(
 
     const sound = await run(audioScript(stored.meta.id, stored.meta.extension));
     t.diagnostic(
-      `audio: ${sound.duration} s, ${sound.channels} channels, ` +
-        `peak ${sound.peak}`,
+      `audio: ${sound.duration} s, decoded ${sound.decoded} s, ` +
+        `${sound.channels} channels, peak ${sound.peak}`,
     );
     assert.ok(isWhole(sound), `audio ${sound.duration} s`);
     assert.ok(sound.peak > 0.02, `peak ${sound.peak}`);
@@ -363,7 +377,9 @@ test(
       left,
       `return Array.from(document.querySelectorAll('.recording-card'))
         .some((card) =>
-          /^● @alex recorded \\d+ min▶ watch$/.test(card.textContent));`,
+          /^● @alex recorded \\d+ min▶ watch$/.test(
+            card.textContent.replace(/[\\u2068\\u2069]/g, ''),
+          ));`,
     );
     await waitFor(browser, right, stopped);
     assert.deepEqual(browser.errors, []);

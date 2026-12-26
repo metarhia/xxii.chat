@@ -2,49 +2,18 @@ import { estimate, usageSize, usageTotal } from './storage-usage.js';
 import { sizeText } from './recording-files.js';
 import { usageEntry } from './dashboard.js';
 import { askConfirm } from './confirm-dialog.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { createRow, createSwitch } from './settings-rows.js';
-import { plural, element as create, button as createButton } from './view.js';
+import { element as create, button as createButton } from './view.js';
 
-const COUNTING = 'counting…';
-const UNAVAILABLE = 'Could not measure local files';
-const KEEP_NOTE = 'Asks the browser not to clear this data';
-const KEPT_NOTE = `The browser keeps this site's data`;
-const DECLINED_NOTE =
-  'The browser declined; it keeps data of installed or often used sites';
-const UNSUPPORTED_NOTE = 'Not supported in this browser';
-const BUSY_TITLE = 'Allowed only while not recording';
-const NO_RECORDINGS = 'No recordings in this browser';
 const BUSY_KINDS = ['delete', 'wipe'];
-
-const RESET_TEXT =
-  'Device-local hardware and network preferences go back to their defaults. ' +
-  'Shared preferences remain available across linked devices.';
-const RESET_KEPT_TEXT =
-  'Your nick, Person ID, drafts, read marks, sidebar pins, and streaming ' +
-  'destinations stay.';
-const SYNCED_TEXT =
-  'Theme, text size, notifications, call settings and participant volumes ' +
-  'go back to their defaults on every linked device that receives them. ' +
-  'Devices that do not receive settings keep theirs.';
-const IDENTITY_TEXT =
-  'This device gets new signing and encryption keys and a new account of ' +
-  'its own. The old device id is never used again. Messages, files, ' +
-  'recordings and settings stay on this device.';
-const IDENTITY_OTHERS_TEXT =
-  'If this device was linked to others, they keep everything they have ' +
-  'and still list the old device until the managing device revokes it. ' +
-  'Nothing is deleted or wiped there.';
-const WIPE_OTHERS_TEXT =
-  'Data that exists only here is lost. Linked devices keep their data and ' +
-  'still list this device until the managing device revokes it.';
-const WIPE_OFFLINE_TEXT =
-  'You are offline: the app cannot load again until you reconnect.';
 
 const template = document.createElement('template');
 template.innerHTML = `
-  <h3 class="settings-group">USAGE</h3>
+  <h3 class="settings-group" data-t="settings.storage.usage.group"></h3>
   <div class="settings-rows" data-group="usage"></div>
-  <h3 class="settings-group">DANGER ZONE</h3>
+  <h3 class="settings-group" data-t="settings.storage.danger.group"></h3>
   <div class="settings-rows danger-zone" data-group="danger"></div>
 `;
 
@@ -66,37 +35,55 @@ const createUsage = () => {
   return { box, bar, text, available, sizes };
 };
 
-const recordingsText = (count) => plural(count, 'recording', 'recordings');
-
-const wipeText = (host) =>
-  `Everything this browser keeps for ${host} is deleted: messages, files, ` +
-  'recordings, account keys, settings, cookies and files the app does not ' +
-  'know. XXII Chat then starts as a new install.';
+const wipeText = (host) => t('settings.storage.wipe.line', { host });
 
 const dialogOf = (kind, { count, bytes, isOffline, host }) => {
   if (kind === 'delete') {
-    const line =
-      `${recordingsText(count)} (${sizeText(bytes)}) ` +
-      'will be deleted from this browser. Exported copies are kept.';
-    return { title: 'Delete recordings?', lines: [line], action: 'delete' };
+    const line = t('settings.storage.delete.line', {
+      count,
+      size: sizeText(bytes),
+    });
+    return {
+      title: t('settings.storage.delete.title'),
+      lines: [line],
+      action: t('settings.storage.delete.action'),
+    };
   }
   if (kind === 'synced') {
-    const lines = [SYNCED_TEXT, RESET_KEPT_TEXT];
-    return { title: 'Reset settings on all devices?', lines, action: 'reset' };
+    const lines = [
+      t('settings.storage.synced.note'),
+      t('settings.storage.reset.kept'),
+    ];
+    return {
+      title: t('settings.storage.synced.title'),
+      lines,
+      action: t('settings.storage.reset.action'),
+    };
   }
   if (kind === 'wipe') {
-    const lines = [wipeText(host), WIPE_OTHERS_TEXT];
-    if (isOffline) lines.push(WIPE_OFFLINE_TEXT);
-    return { title: 'Clear all data?', lines, action: 'clear all' };
+    const lines = [wipeText(host), t('settings.storage.wipe.others')];
+    if (isOffline) lines.push(t('settings.storage.wipe.offline'));
+    return {
+      title: t('settings.storage.wipe.title'),
+      lines,
+      action: t('settings.storage.wipe.action'),
+    };
   }
   if (kind === 'identity') {
-    const lines = [IDENTITY_TEXT, IDENTITY_OTHERS_TEXT];
-    return { title: 'Reset device identity?', lines, action: 'reset' };
+    const lines = [
+      t('settings.storage.identity.note'),
+      t('settings.storage.identity.others'),
+    ];
+    return {
+      title: t('settings.storage.identity.title'),
+      lines,
+      action: t('settings.storage.reset.action'),
+    };
   }
   return {
-    title: 'Reset settings?',
-    lines: [RESET_TEXT, RESET_KEPT_TEXT],
-    action: 'reset',
+    title: t('settings.storage.reset.title'),
+    lines: [t('settings.storage.reset.note'), t('settings.storage.reset.kept')],
+    action: t('settings.storage.reset.action'),
   };
 };
 
@@ -159,64 +146,67 @@ class StoragePage extends globalThis.HTMLElement {
   }
 
   showHistory({ complete, total, problem }) {
-    const count = `${complete} of ${total} direct chats complete`;
     const note = this.historyRow.querySelector('.row-note');
     this.retryHistory.hidden = problem !== 'space';
+    const params = { count: complete, total };
     if (problem === 'space') {
-      note.textContent = `${count}. Free some space to continue.`;
+      note.textContent = t('settings.storage.history.space', params);
     } else if (problem === 'rewritten') {
-      note.textContent = `${count}. The node changed a chat’s history.`;
+      note.textContent = t('settings.storage.history.rewritten', params);
     } else {
-      note.textContent = count;
+      note.textContent = t('settings.storage.history.count', params);
     }
   }
 
   #mount() {
     this.append(template.content.cloneNode(true));
+    fill(this);
     this.usage = createUsage();
-    this.retryHistory = createButton('Retry');
+    this.retryHistory = createButton(t('settings.storage.history.retry'));
     this.retryHistory.hidden = true;
-    this.historyRow = createRow('Chat history', COUNTING, this.retryHistory);
+    this.historyRow = createRow(
+      t('settings.storage.history'),
+      t('settings.storage.counting'),
+      this.retryHistory,
+    );
     this.historyRow.querySelector('.row-note').setAttribute('role', 'status');
     this.keep = createSwitch('keep');
     this.keepRow = createRow(
-      'Keep data when the device is low on space',
-      KEEP_NOTE,
+      t('settings.storage.keep'),
+      t('settings.storage.keep.note'),
       this.keep,
     );
     this.buttons = {
-      delete: createButton('delete'),
-      reset: createButton('reset'),
-      synced: createButton('reset'),
-      identity: createButton('reset'),
-      wipe: createButton('clear all'),
+      delete: createButton(t('settings.storage.delete.button')),
+      reset: createButton(t('settings.storage.reset.button')),
+      synced: createButton(t('settings.storage.synced.button')),
+      identity: createButton(t('settings.storage.identity.button')),
+      wipe: createButton(t('settings.storage.wipe.button')),
     };
     this.rows = {
       delete: createRow(
-        'Delete recordings in this browser',
-        COUNTING,
+        t('settings.storage.delete'),
+        t('settings.storage.counting'),
         this.buttons.delete,
       ),
       reset: createRow(
-        'Reset settings',
-        'Only the preferences on this device go back to defaults; other ' +
-          'devices keep theirs',
+        t('settings.storage.reset'),
+        t('settings.storage.reset.row.note'),
         this.buttons.reset,
       ),
       synced: createRow(
-        'Reset settings on all devices',
-        'Preferences on every linked device go back to defaults',
+        t('settings.storage.synced'),
+        t('settings.storage.synced.row.note'),
         this.buttons.synced,
       ),
       identity: createRow(
-        'Reset device identity',
-        'Device leaves with new keys; others keep data and must revoke its ' +
-          'old identity',
+        t('settings.storage.identity'),
+        t('settings.storage.identity.row.note'),
         this.buttons.identity,
       ),
       wipe: createRow(
-        'Clear all data on this device',
-        'Deletes everything this site keeps in this browser',
+        t('settings.storage.wipe'),
+        t('settings.storage.wipe.row.note'),
         this.buttons.wipe,
       ),
     };
@@ -285,7 +275,9 @@ class StoragePage extends globalThis.HTMLElement {
     const { usage, quota } = reported;
     const { available } = this.usage;
     const remaining = Math.max(0, quota - usage);
-    available.textContent = `${sizeText(remaining)} available (estimate)`;
+    available.textContent = t('settings.storage.available', {
+      size: sizeText(remaining),
+    });
     available.hidden = false;
   }
 
@@ -376,9 +368,15 @@ class StoragePage extends globalThis.HTMLElement {
       span.style.width = `${((rows[index].bytes ?? 0) / measured) * 100}%`;
     }
     bar.hidden = measured === 0;
-    if (this.#measuringFiles) text.textContent = 'Measuring local files…';
-    else if (this.#details === null) text.textContent = UNAVAILABLE;
-    else text.textContent = `Local files · ${usageSize(total)}`;
+    if (this.#measuringFiles) {
+      text.textContent = t('settings.storage.measuring');
+    } else if (this.#details === null) {
+      text.textContent = t('settings.storage.unavailable');
+    } else {
+      text.textContent = t('settings.storage.local', {
+        size: usageSize(total),
+      });
+    }
     bar.setAttribute('aria-label', text.textContent);
   }
 
@@ -388,9 +386,15 @@ class StoragePage extends globalThis.HTMLElement {
     const note = this.keepRow.querySelector('.row-note');
     this.keep.checked = this.isPersisted;
     this.keep.disabled = !canPersist || this.isPersisted;
-    if (!canPersist) note.textContent = UNSUPPORTED_NOTE;
-    else if (this.isPersisted) note.textContent = KEPT_NOTE;
-    else note.textContent = this.isDeclined ? DECLINED_NOTE : KEEP_NOTE;
+    if (!canPersist) {
+      note.textContent = t('settings.storage.keep.unsupported');
+    } else if (this.isPersisted) {
+      note.textContent = t('settings.storage.keep.kept');
+    } else {
+      note.textContent = this.isDeclined
+        ? t('settings.storage.keep.declined')
+        : t('settings.storage.keep.note');
+    }
   }
 
   paintDanger() {
@@ -398,19 +402,26 @@ class StoragePage extends globalThis.HTMLElement {
     const note = this.rows.delete.querySelector('.row-note');
     const button = this.buttons.delete;
     const bytes = this.sizes?.recordings ?? 0;
-    if (this.isCounting && this.sizes === null) note.textContent = COUNTING;
-    else if (this.count === 0) note.textContent = NO_RECORDINGS;
-    else note.textContent = `${recordingsText(this.count)}, ${sizeText(bytes)}`;
+    if (this.isCounting && this.sizes === null) {
+      note.textContent = t('settings.storage.counting');
+    } else if (this.count === 0) {
+      note.textContent = t('settings.storage.recordings.none');
+    } else {
+      note.textContent = t('settings.storage.recordings.note', {
+        count: this.count,
+        size: sizeText(bytes),
+      });
+    }
     const isDeleting = this.#pending === 'delete';
     button.disabled = isDeleting || isRecording || this.count === 0;
-    button.title = isRecording ? BUSY_TITLE : '';
+    button.title = isRecording ? t('settings.storage.busy') : '';
     this.buttons.reset.disabled = this.#pending === 'reset';
     this.rows.synced.hidden = typeof this.#hooks.synced !== 'function';
     this.buttons.synced.disabled = this.#pending === 'synced';
     this.rows.identity.hidden = typeof this.#hooks.identity !== 'function';
     this.buttons.identity.disabled = this.#pending === 'identity';
     this.buttons.wipe.disabled = this.#pending === 'wipe' || isRecording;
-    this.buttons.wipe.title = isRecording ? BUSY_TITLE : '';
+    this.buttons.wipe.title = isRecording ? t('settings.storage.busy') : '';
   }
 
   paint() {

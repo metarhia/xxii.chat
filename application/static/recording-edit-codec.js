@@ -1,4 +1,5 @@
-import { avcOf, lowerBound, segmentsOf } from './recording-edit-logic.js';
+import { partitionPoint } from './metautil.js';
+import { avcOf, segmentsOf } from './recording-edit-logic.js';
 import { editOptionsOf, outputFrameOf } from './video-edit-options.js';
 import { drawVideoFrame, encodingOf } from './video-edit-options.js';
 import { posterOf } from './recording-edit-render.js';
@@ -9,6 +10,7 @@ import {
 } from './recording-edit-demux.js';
 import { createMuxer } from './recording-edit-mux.js';
 import { TRANSFER_BYTES } from './recorder.js';
+import { textError } from './coded-error.js';
 
 const KEY_FRAME_US = 2000000;
 const AUDIO_PRE_ROLL_US = 100000;
@@ -97,21 +99,19 @@ const framerateOf = (samples) => {
 const videoSpanOf = (samples, startUs, endUs) => {
   let first = Math.min(
     samples.length - 1,
-    lowerBound(samples, (s) => s.dts >= startUs),
+    partitionPoint(samples, (s) => s.dts < startUs),
   );
   while (first > 0 && !(samples[first].key && samples[first].time <= startUs)) {
     first--;
   }
-  const last = lowerBound(samples, (s) => s.dts >= endUs);
+  const last = partitionPoint(samples, (s) => s.dts < endUs);
   return [first, Math.max(last, first + 1)];
 };
 
 const audioSpanOf = (samples, startUs, endUs) => {
-  const first = lowerBound(
-    samples,
-    (s) => s.time >= startUs - AUDIO_PRE_ROLL_US,
-  );
-  const last = lowerBound(samples, (s) => s.time >= endUs);
+  const from = startUs - AUDIO_PRE_ROLL_US;
+  const first = partitionPoint(samples, (s) => s.time < from);
+  const last = partitionPoint(samples, (s) => s.time < endUs);
   return [Math.max(0, first - 1), Math.min(samples.length, last + 1)];
 };
 
@@ -318,7 +318,7 @@ const planOf = async (options) => {
   if (audioOnly && !hasAudio) return null;
   const frame = outputFrameOf(segments[0].part, edit);
   const encoding = encodingOf(frame, timeline.duration, edit, hasAudio);
-  if (encoding.error) throw new Error(encoding.error);
+  if (encoding.error) throw textError(encoding.error);
   const inputs = await openInputs(segments, source, signal);
   const used = segments.map(({ part }) => inputs.get(part.index));
   const { VideoDecoder, AudioDecoder } = globalThis;

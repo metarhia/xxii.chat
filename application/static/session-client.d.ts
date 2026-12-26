@@ -42,5 +42,8 @@ export function createSessionClient(
 
 export function isLocking(doc?: Document): boolean;
 
+/** The text of a refused session call. */
+export function sessionText(error: Error & { code?: string }): string;
+
 export { SessionClient };
 export type { ClientState, SessionStatus };

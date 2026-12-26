@@ -97,7 +97,8 @@ const WAITING = `const node = document.getElementById('lobby');
 
 const TOAST = `app.render();
   const toast = document.querySelector('#knock-toasts .knock');
-  const text = toast ? toast.textContent : '';
+  const shown = toast ? toast.textContent : '';
+  const text = shown.replace(/[\\u2068\\u2069]/g, '');
   const all = document.querySelector('[data-action="admit-all"]');
   const lobby = document.querySelector('.call-lobby');
   const listed = lobby ? lobby.textContent : '';

@@ -50,8 +50,10 @@ Each `about` names in `target` the one it replaces: the summary's `prior`,
 read when the dialog or the header editor opens. When another leader
 saved meanwhile, the node refuses with `entry/prior`. The tab then names
 who and shows both texts: "@eve changed the group details at the same time:
-"Team: Plans". Yours were not saved: "Team: Mine"". The refused entry
-stays failed until the next save, which names the newer one.
+"Team: Plans". Yours were not saved: "Team: Mine"". When the newer one comes
+from another own device it says "You changed the group details on another
+device at the same time" and "The changes from this device were not saved".
+The refused entry stays failed until the next save, which names the newer one.
 
 ## Following and the catalogue
 
@@ -124,7 +126,11 @@ details can replace a change made while the dialog was open.
 
 - `members` and `about` entries are short notes in the timeline, such as
   "@anna added @boris" or "You created the group". They are not messages
-  and do not count as unread.
+  and do not count as unread. Each change is a whole sentence with three
+  forms: about other people, by the reader ("You added @boris") and about
+  the reader ("@anna added you"). An entry with several changes joins
+  their sentences with " · ". The reader is never listed among the names:
+  "@anna added you · @anna added @boris".
 - In a closed group the entries from before joining have the code
   `chat/before-joining`. Each run of them is one note: "Messages from before
   you joined are not available".

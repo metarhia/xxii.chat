@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import { targetOf } from './personal-merge.js';
 import { captureLocalPreferences, preferenceEntries } from './preferences.js';
 
@@ -70,7 +71,7 @@ class ParticipantVolume {
       const saved = this.storage?.getItem(`${VOLUME_KEY}${peer}`);
       if (saved !== null && saved !== undefined) value = volumeValue(saved);
     } catch {
-      this.notice('Participant volume cannot be saved in this browser.');
+      this.notice(t('call.volume.save'));
     }
     this.values.set(peer, value);
     return value;
@@ -82,13 +83,13 @@ class ParticipantVolume {
     if (this.isShared) {
       const action = { type: 'set', key: peer, value };
       if (!this.hub.write('contact-volume', action)) {
-        this.notice('Participant volume cannot be saved in this browser.');
+        this.notice(t('call.volume.save'));
       }
     } else {
       try {
         this.storage?.setItem(`${VOLUME_KEY}${peer}`, `${value}`);
       } catch {
-        this.notice('Participant volume cannot be saved in this browser.');
+        this.notice(t('call.volume.save'));
       }
     }
     for (const entry of this.entries.values()) {
@@ -176,7 +177,7 @@ class ParticipantVolume {
       disconnectNode(gain);
       entry.audio.volume = Math.min(1, this.get(entry.peer) / 100);
       this.opening = null;
-      this.notice('Volume boost is unavailable; playback is limited to 100%.');
+      this.notice(t('call.volume.boost'));
     }
   }
 
@@ -190,14 +191,14 @@ class ParticipantVolume {
     if (!context) return;
     if (typeof context.setSinkId !== 'function') {
       if (this.sink) {
-        this.notice('Boosted audio uses the default speaker in this browser.');
+        this.notice(t('call.volume.speaker'));
       }
       return;
     }
     try {
       await context.setSinkId(this.sink);
     } catch {
-      this.notice('The browser could not change the boosted audio speaker.');
+      this.notice(t('call.volume.speaker.failed'));
     }
   }
 
@@ -205,7 +206,7 @@ class ParticipantVolume {
     const resume = this.context?.resume;
     if (typeof resume === 'function') {
       resume.call(this.context).catch(() => {
-        this.notice('Click to enable boosted sound.');
+        this.notice(t('call.volume.click'));
       });
     }
     for (const entry of this.entries.values()) this.apply(entry);

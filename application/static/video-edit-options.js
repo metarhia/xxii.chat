@@ -36,10 +36,10 @@ const optionsError = (options) => {
     cropLeft + cropRight >= 98 ||
     cropTop + cropBottom >= 98
   ) {
-    return 'Keep at least 2% of the picture in both directions.';
+    return 'recording.editor.cropKeep';
   }
   if (!Number.isFinite(target) || target < 0) {
-    return 'Enter a positive size limit or leave it blank.';
+    return 'recording.editor.sizePositive';
   }
   return '';
 };
@@ -140,7 +140,7 @@ const encodingOf = (frame, duration, options, audio) => {
   const videoRate = video ? Math.min(preferred, budget - audioRate) : 0;
   const error =
     (video && videoRate < 64000) || audioRate > budget
-      ? 'The size limit is too low for this duration.'
+      ? 'recording.editor.sizeLow'
       : '';
   const bytes = Math.ceil(((videoRate + audioRate) * duration) / 8000 / 0.93);
   return { videoRate, audioRate, maxBytes, bytes, error };

@@ -22,6 +22,7 @@ const files = fs
 
 const UNIT = [
   'activity-logic.js',
+  'locale-logic.js',
   'release-logic.js',
   'pairing-relay-logic.js',
   'app-settings-logic.js',
@@ -219,6 +220,7 @@ const BROWSER = [
   'notifications-settings.js',
   'search.js',
   'settings.js',
+  'languages.js',
   'site-data.js',
   'protection-notice.js',
   'sidebar-actions.js',

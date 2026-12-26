@@ -128,7 +128,8 @@ test(
         assert.equal(await first.run('return window.inventory;'), 'ECONNRESET');
         await second.wait(
           `return document.querySelector('#probe-devices')
-          .textContent.includes('Connection blocked (EUNTRUSTED)');`,
+          .textContent.replace(/[\\u2068\\u2069]/g, '')
+          .includes('Connection blocked (EUNTRUSTED)');`,
         );
         const row = await second.run(rowOf(first));
         assert.match(row.text, /The peer key was not accepted\./);

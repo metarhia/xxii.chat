@@ -1,4 +1,5 @@
 import { emit } from './view.js';
+import { fill } from './locale-view.js';
 
 const markup = `
 <div
@@ -10,7 +11,8 @@ const markup = `
 <div id="undo-toast" class="notification undo-toast hidden" role="status">
   <span id="undo-text"></span>
   <span aria-hidden="true">·</span>
-  <button id="undo-btn" class="link-btn" type="button">undo</button>
+  <button id="undo-btn" class="link-btn" type="button"
+    data-t="shell.toast.undo"></button>
 </div>
 <div
   id="pinned-toast"
@@ -18,7 +20,8 @@ const markup = `
   role="status"
 >
   <span id="pinned-text"></span>
-  <button id="pinned-btn" class="link-btn" type="button">dismiss</button>
+  <button id="pinned-btn" class="link-btn" type="button"
+    data-t="shell.toast.dismiss"></button>
 </div>
 `;
 
@@ -31,6 +34,7 @@ class Toast extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#notice) {
       this.innerHTML = markup;
+      fill(this);
       this.#notice = this.querySelector('#notification');
       this.#undo = this.querySelector('#undo-toast');
       this.#pinned = this.querySelector('#pinned-toast');

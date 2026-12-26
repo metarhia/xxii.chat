@@ -40,19 +40,10 @@ interface Category {
   newest?: (value: unknown) => unknown;
 }
 
-interface StorageEntry {
-  kind: string;
-  name: string;
-  category: string;
-  scope: Scope;
-  isPrefix: boolean;
-}
-
 declare const MAX_TARGET: number;
 declare const CATEGORIES: Category[];
 
 declare function categoryOf(id: string): Category | null;
-declare function classify(kind: string, name: string): StorageEntry | null;
 declare function portableFields(id: string): string[];
 declare function defaultsOf(id: string): Record<string, unknown>;
 declare function isFileItem(value: unknown): value is FileItem;
@@ -80,11 +71,9 @@ export {
   FileItem,
   ResetRule,
   Category,
-  StorageEntry,
   MAX_TARGET,
   CATEGORIES,
   categoryOf,
-  classify,
   portableFields,
   defaultsOf,
   isFileItem,

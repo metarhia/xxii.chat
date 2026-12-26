@@ -3,6 +3,7 @@ import { sha256Hex } from './hash.js';
 
 const CACHE = 'xxii-recording-waveforms-v1';
 const LIMIT = 32;
+const AUDIO_WINDOW_MS = 50;
 const MAX_AUDIO_CACHE_BYTES = 5 * 1024 * 1024;
 const encoder = new TextEncoder();
 
@@ -45,4 +46,5 @@ const writeAudioCache = async ({ cache, url }, values, signal) => {
   }
 };
 
-export { audioCacheOf, readAudioCache, writeAudioCache, MAX_AUDIO_CACHE_BYTES };
+export { AUDIO_WINDOW_MS, MAX_AUDIO_CACHE_BYTES };
+export { audioCacheOf, readAudioCache, writeAudioCache };

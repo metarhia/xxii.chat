@@ -1,48 +1,49 @@
-import { dateOf, element, emit, optionOf } from './view.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
+import { actionButton, dateOf, element, emit, optionOf } from './view.js';
 
 const NOTE_LIMIT = 500;
 
 const STATE_TEXT = {
-  unknown: 'This node has not accepted your account yet',
-  requested: 'Your request waits for an administrator of this node',
-  refused: 'An administrator of this node refused your request',
-  withdrawn: 'This node no longer serves your account',
-  accepted: 'This node serves your account',
+  unknown: 'settings.access.state.unknown',
+  requested: 'settings.access.state.requested',
+  refused: 'settings.access.state.refused',
+  withdrawn: 'settings.access.state.withdrawn',
+  accepted: 'settings.access.state.accepted',
 };
 
 const ACCESS_TEXT = {
-  public:
-    'Public node: before acceptance you can read its open chats and feeds',
-  private: 'Private node: nothing is available before acceptance',
+  public: 'settings.access.mode.public',
+  private: 'settings.access.mode.private',
 };
 
 const ITEM_STATES = {
-  requested: 'Requested',
-  accepted: 'Accepted',
-  refused: 'Refused',
-  withdrawn: 'Withdrawn',
+  requested: 'settings.access.item.requested',
+  accepted: 'settings.access.item.accepted',
+  refused: 'settings.access.item.refused',
+  withdrawn: 'settings.access.item.withdrawn',
 };
 
 const FILTERS = [
-  ['', 'All accounts'],
-  ['requested', 'Requests'],
-  ['accepted', 'Accepted'],
-  ['refused', 'Refused'],
-  ['withdrawn', 'Withdrawn'],
+  ['', 'settings.access.filter.all'],
+  ['requested', 'settings.access.filter.requested'],
+  ['accepted', 'settings.access.filter.accepted'],
+  ['refused', 'settings.access.filter.refused'],
+  ['withdrawn', 'settings.access.filter.withdrawn'],
 ];
 
 const ACTIONS = {
   requested: [
-    ['accept', 'Accept'],
-    ['refuse', 'Refuse'],
+    ['accept', 'settings.access.accept'],
+    ['refuse', 'settings.access.refuse'],
   ],
-  refused: [['accept', 'Accept']],
-  withdrawn: [['accept', 'Accept again']],
-  accepted: [['withdraw', 'Withdraw']],
+  refused: [['accept', 'settings.access.accept']],
+  withdrawn: [['accept', 'settings.access.accept.again']],
+  accepted: [['withdraw', 'settings.access.withdraw']],
 };
 
 const markup = `
-<h3 class="settings-group">THIS NODE</h3>
+<h3 class="settings-group" data-t="settings.access.group"></h3>
 <div class="access-panel">
   <span class="row-label" id="access-state"></span>
   <span class="row-note" id="access-mode"></span>
@@ -51,49 +52,51 @@ const markup = `
   <span class="row-note" id="access-note" hidden></span>
   <form id="access-request" class="access-form" hidden>
     <textarea name="note" rows="3" maxlength="${NOTE_LIMIT}"
-      aria-label="Note for the administrator"
-      placeholder="Who you are, for the administrator (optional)"></textarea>
-    <button class="link-btn" type="submit">Ask for access</button>
+      data-t-aria="settings.access.note.aria"
+      data-t-placeholder="settings.access.note.placeholder"></textarea>
+    <button class="link-btn" type="submit"
+      data-t="settings.access.ask"></button>
   </form>
   <p class="row-note access-error" id="access-error" role="alert"></p>
 </div>
 <div class="row">
   <span class="row-text">
-    <span class="row-label">Person ID</span>
-    <span class="row-note">The operator names administrators by this ID</span>
+    <span class="row-label" data-t="settings.access.person"></span>
+    <span class="row-note" data-t="settings.access.person.note"></span>
   </span>
   <span class="row-field">
-    <code id="access-person" class="id-preview"></code>
+    <code id="access-person" class="id-preview" translate="no"></code>
     <button id="access-copy" class="link-btn" type="button"
-      aria-label="Copy full Person ID" disabled>
-      Copy
+      data-t="settings.access.person.copy"
+      data-t-aria="settings.access.person.copy.aria" disabled>
     </button>
   </span>
 </div>
 <section id="access-admin" hidden>
   <header class="access-header">
-    <h3 class="settings-group">ACCOUNTS</h3>
-    <select id="access-filter" aria-label="Show accounts"></select>
+    <h3 class="settings-group" data-t="settings.access.accounts.group"></h3>
+    <select id="access-filter"
+      data-t-aria="settings.access.filter.aria"></select>
   </header>
-  <p class="row-note settings-note" id="access-empty" hidden>
-    No accounts in this list
+  <p class="row-note settings-note" id="access-empty" hidden
+    data-t="settings.access.empty">
   </p>
   <ul class="access-list" id="access-list"></ul>
-  <button id="access-more" class="link-btn" type="button" hidden>
-    Show more
+  <button id="access-more" class="link-btn" type="button" hidden
+    data-t="settings.access.more">
   </button>
 </section>
 `;
 
 const decisionOf = (item) => {
+  const state = t(ITEM_STATES[item.state] ?? '') || item.state;
   const at = item.at ? dateOf(item.at) : '';
-  return [ITEM_STATES[item.state] ?? item.state, at].filter(Boolean).join(', ');
+  if (state && at) return t('settings.access.decision', { state, time: at });
+  return [state, at].filter(Boolean).join(', ');
 };
 
-const actionButton = (action, label, userId) => {
-  const button = element('button', 'link-btn', label);
-  button.type = 'button';
-  button.dataset.action = action;
+const userButton = (action, label, userId) => {
+  const button = actionButton(action, label);
   button.dataset.user = userId;
   return button;
 };
@@ -102,24 +105,31 @@ const itemOf = (item) => {
   const node = element('li', 'access-item');
   const head = element('div', 'access-item-head');
   const id = element('span', 'row-label', item.userId);
+  id.setAttribute('translate', 'no');
   head.append(element('span', 'row-note', decisionOf(item)), id);
   node.append(head);
   if (item.note) {
     node.append(element('p', 'access-quote', item.note));
   }
   if (item.reason) {
-    node.append(element('p', 'row-note', `Reason: ${item.reason}`));
+    node.append(
+      element(
+        'p',
+        'row-note',
+        t('settings.access.reason', { reason: item.reason }),
+      ),
+    );
   }
   const actions = ACTIONS[item.state] ?? [];
   if (actions.length === 0) return node;
   const reason = element('input', 'access-reason');
   reason.type = 'text';
   reason.maxLength = NOTE_LIMIT;
-  reason.placeholder = 'Reason for the person (optional)';
-  reason.setAttribute('aria-label', 'Reason for the person');
+  reason.placeholder = t('settings.access.reason.placeholder');
+  reason.setAttribute('aria-label', t('settings.access.reason.aria'));
   const buttons = element('div', 'access-actions');
-  for (const [action, label] of actions) {
-    buttons.append(actionButton(action, label, item.userId));
+  for (const [action, key] of actions) {
+    buttons.append(userButton(action, t(key), item.userId));
   }
   node.append(reason, buttons);
   return node;
@@ -180,9 +190,10 @@ class AccessPage extends globalThis.HTMLElement {
   #mount() {
     this.#mounted = true;
     this.innerHTML = markup;
+    fill(this);
     const select = this.querySelector('#access-filter');
-    for (const [value, label] of FILTERS) {
-      select.append(optionOf(value, label));
+    for (const [value, key] of FILTERS) {
+      select.append(optionOf(value, t(key)));
     }
   }
 
@@ -197,21 +208,27 @@ class AccessPage extends globalThis.HTMLElement {
     const view = this.#view;
     const state = view?.state ?? '';
     const isAdministrator = view?.administrator === true;
-    const access =
-      STATE_TEXT[state] ?? 'Sign in to this node to see your access';
-    const label = isAdministrator ? 'You administer this node' : access;
+    const access = STATE_TEXT[state]
+      ? t(STATE_TEXT[state])
+      : t('settings.access.signin');
+    const label = isAdministrator ? t('settings.access.admin') : access;
     this.querySelector('#access-state').textContent = label;
-    this.#show('#access-mode', ACCESS_TEXT[view?.access] ?? '');
+    this.#show(
+      '#access-mode',
+      ACCESS_TEXT[view?.access] ? t(ACCESS_TEXT[view.access]) : '',
+    );
     const until = view?.until ? dateOf(view.until) : '';
-    const keep = until
-      ? `Until ${until} you can download your data. ` +
-        'Writing, calls and the relay are closed.'
-      : '';
+    const keep = until ? t('settings.access.until', { until }) : '';
     this.#show('#access-until', keep);
-    const reason = view?.reason ? `Reason: ${view.reason}` : '';
+    const reason = view?.reason
+      ? t('settings.access.reason', { reason: view.reason })
+      : '';
     this.#show('#access-reason', isAdministrator ? '' : reason);
     const isWaiting = state === 'requested' && view?.note;
-    this.#show('#access-note', isWaiting ? `Your note: ${view.note}` : '');
+    this.#show(
+      '#access-note',
+      isWaiting ? t('settings.access.note', { note: view.note }) : '',
+    );
     this.querySelector('#access-request').hidden = state !== 'unknown';
     this.querySelector('#access-admin').hidden = !isAdministrator;
     this.#paintAccount();

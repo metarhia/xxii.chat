@@ -5,6 +5,7 @@ import { fileUrlOf } from './file-playback.js';
 import { isProfileJpeg } from './profile-jpeg.js';
 import { isFileItem } from './personal-registry.js';
 import { PreviewCache } from './preview-cache.js';
+import { textError } from './coded-error.js';
 import { personalScope } from './scopes.js';
 
 const NO_FACE = { url: '', checksum: '' };
@@ -94,16 +95,16 @@ class OwnProfile {
     const { app } = this;
     const expected = { userId: app.userId, deviceId: app.deviceId };
     if (!expected.userId || !expected.deviceId) {
-      throw new Error('Device identity is unavailable');
+      throw textError('error.chat.device');
     }
     const check = () => {
       signal?.throwIfAborted();
       const { userId, deviceId } = app;
       if (userId !== expected.userId || deviceId !== expected.deviceId) {
-        throw new Error('The account has changed');
+        throw textError('error.chat.account');
       }
       if (!this.canSet()) {
-        throw new Error('Personal storage is unavailable');
+        throw textError('error.chat.personal');
       }
     };
     await app.personalReady;
@@ -124,7 +125,9 @@ class OwnProfile {
     const { avatar: stored, operation } = app.personal.read('profile');
     const isHeld = Boolean(photo) && stored?.local === avatar.local;
     const isStored = photo ? isFileItem(stored) || isHeld : stored === '';
-    if (!isStored) throw new Error('Could not confirm your profile photo');
+    if (!isStored) {
+      throw textError('error.chat.photo');
+    }
     if (!isHeld) this.apply(stored, operation, true);
   }
 
