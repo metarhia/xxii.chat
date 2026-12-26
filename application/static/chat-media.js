@@ -2,7 +2,7 @@ import { MAX_FILE_SIZE } from './chat.js';
 import { durationBytesOf, durationSlotOf } from './recording-webm.js';
 import { createIcon } from './icons.js';
 import { textError } from './coded-error.js';
-import { t } from './locale.js';
+import { formatDecimal, t } from './locale.js';
 import { openInline } from './collection-dialog.js';
 import { button, element, paintRange, releaseMedia } from './view.js';
 import { timeText } from './recording-files.js';
@@ -27,7 +27,9 @@ const MEGABYTE = 1024 * 1024;
 
 const videoSizeText = (bytes) => {
   const size = bytes / MEGABYTE;
-  return size > 0 && size < 0.01 ? '<0.01mb' : `${Number(size.toFixed(2))}mb`;
+  const isTiny = size > 0 && size < 0.01;
+  const shown = isTiny ? `<${formatDecimal(0.01, 2)}` : Number(size.toFixed(2));
+  return t('chat.media.megabytes', { size: shown });
 };
 
 const mediaUrl = (blob, mime) =>

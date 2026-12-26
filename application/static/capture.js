@@ -105,7 +105,8 @@ class SoloCapture extends RecordingSession {
     this.controls = new CallControls(this);
     const bar = this.controls.create();
     bar.setMode('capture');
-    panel.mount(createCallScreen(context.chatName, null, bar, 'capture'));
+    const name = context.chat ? context.chatName : t('recording.capture.name');
+    panel.mount(createCallScreen(name, null, bar, 'capture'));
     panel.bind({ click: (event) => this.#click(event) });
     const ready = media.start();
     this.#live = true;

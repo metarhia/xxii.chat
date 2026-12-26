@@ -1,5 +1,5 @@
 import { ORIGINS, REASONS, labelOf, pathText } from './conflict-strategies.js';
-import { t } from './locale.js';
+import { formatList, t } from './locale.js';
 import { element, emit, optionOf, showHosted } from './view.js';
 
 const TAG = 'xxii-conflict';
@@ -77,7 +77,7 @@ const build = ({ conflict, offered, saved, refused }, note) => {
       detailsOf(t('chat.conflict.base'), valueText(conflict.base.value)),
     );
   }
-  const paths = conflict.paths.map(pathText).join(', ');
+  const paths = formatList(conflict.paths.map(pathText));
   if (conflict.merged !== null && conflict.merged !== undefined) {
     body.append(section(t('chat.conflict.merged'), valueText(conflict.merged)));
     body.append(

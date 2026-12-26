@@ -17,8 +17,8 @@ import { imageSize } from './files.js';
 import { hasFileWork, withFileWork } from './files.js';
 import { isVideoFile, importVideo } from './video-library.js';
 import { timeOf, dayKey, dayOf, formatSize } from './view.js';
-import { t } from './locale.js';
-import { codedError } from './coded-error.js';
+import { formatList, t } from './locale.js';
+import { codedError, shownError as codedText } from './coded-error.js';
 import { readSetting, writeSetting } from './view.js';
 import { readJson, writeJson } from './view.js';
 import {
@@ -29,6 +29,7 @@ import {
   refreshLocalPreferences,
 } from './preferences.js';
 import { isEditable, isReducedMotion } from './view.js';
+import { inlineStep, isRtl } from './view.js';
 import { parseMarkdown, plainOf } from './markdown.js';
 import './chat-composer.js';
 import { choicesOf, votesOf } from './voting.js';
@@ -136,7 +137,7 @@ import { openCollection } from './collection-dialog.js';
 import { renderCatalogue } from './chat-catalogue.js';
 import { button, element } from './view.js';
 import { atTime, renderWatchLibrary } from './watch-library.js';
-import { timeText, typeOf } from './recording-files.js';
+import { timeText, typeOf, SOLO_NAME } from './recording-files.js';
 
 const CLOSING_REASONS = ['escape', 'tab', 'select'];
 const MENU_GLYPHS = {
@@ -350,8 +351,7 @@ const fail = (code) => codedError(code, t(ERROR_KEYS[code]));
 
 const shownError = (error) => {
   const key = ERROR_KEYS[error?.code];
-  if (key) return t(key);
-  return error?.message ?? '';
+  return key ? t(key) : codedText(error);
 };
 
 const beginCall = (app, options) => {
@@ -723,7 +723,7 @@ const quoteOf = (id, view, nameOf, fragment = '') => {
   }
   if (!parent) return { id, nick: '', text: t('chat.quote.earlier') };
   const files = view.attachments.get(id) ?? [];
-  const names = files.map((file) => file.name).join(', ');
+  const names = formatList(files.map((file) => file.name));
   const line = (parent.title ?? plainOf(parent.content)).split('\n')[0];
   const text = line || (names ? t('chat.quote.files', { names }) : '');
   return { id, nick: nameOf(parent), text };
@@ -734,7 +734,10 @@ const articleInfo = (view) =>
 
 const pointBelow = (item) => {
   const rect = item.getBoundingClientRect();
-  return { x: rect.left + MENU_INDENT_PX, y: rect.bottom };
+  const x = isRtl(item)
+    ? rect.right - MENU_INDENT_PX
+    : rect.left + MENU_INDENT_PX;
+  return { x, y: rect.bottom };
 };
 
 const isGrouped = (previous, message, isSameThread) => {
@@ -776,7 +779,8 @@ const callLabel = (record, live) => {
     const missed = isMissed(record);
     if (missed) return t('call.card.missed', { nick });
     const minutes = minutesOf(record);
-    const names = (record.names || '').split(', ').map(userName).join(', ');
+    const people = (record.names || '').split(', ').map(userName);
+    const names = formatList(people);
     return t('call.card.ended', { nick, minutes, names });
   }
   const time = timeOf(record.timestamp);
@@ -916,6 +920,7 @@ class ChatApplication extends Application {
     this.marking = new Map();
     this.commentAsks = new Set();
     this.recordingCards = new Map();
+    this.languageHolds = new Set();
     this.cardLocals = {};
     this.cardOwner = null;
     this.chatsBound = false;
@@ -2386,15 +2391,9 @@ class ChatApplication extends Application {
     const votes = isGone ? null : view.votes.get(id);
     const isContinued = false;
     const isThreadContinued = false;
-    const { deletedBy = '' } = message;
-    const isModerated = isGone && deletedBy && deletedBy !== message.author;
-    const isOpen = isListed(this.chat) && !isRostered(this.chat);
-    const deleter = isOpen
-      ? t('chat.deleted.moderator')
-      : this.personName(deletedBy);
     return {
       ...this.deliveryDetails(message),
-      deleter: isModerated ? deleter : '',
+      deletion: isGone ? this.deletionOf(message) : '',
       deletable: this.canDelete(message),
       isArticle,
       threadRoot,
@@ -2406,6 +2405,14 @@ class ChatApplication extends Application {
       isContinued,
       isThreadContinued,
     };
+  }
+
+  deletionOf({ author, deletedBy = '' }) {
+    if (!deletedBy || deletedBy === author) return '';
+    const isOpen = isListed(this.chat) && !isRostered(this.chat);
+    if (isOpen) return t('chat.timeline.deletedBy.moderator');
+    if (deletedBy === this.userId) return t('chat.timeline.deletedBy.you');
+    return t('chat.timeline.deletedBy', { name: this.personName(deletedBy) });
   }
 
   askComments(opened) {
@@ -2461,6 +2468,7 @@ class ChatApplication extends Application {
     let isMarked = false;
     let wasEarly = false;
     const nameOf = (userId) => this.personName(userId);
+    const reader = { me: this.userId, nameOf };
     for (let i = 0; i < visible.length; i++) {
       const message = visible[i];
       const early = isEarly(message);
@@ -2474,7 +2482,7 @@ class ChatApplication extends Application {
         parts.push({ key, section, nodes });
         previous = null;
       }
-      const note = timelineNote(message, nameOf);
+      const note = timelineNote(message, reader);
       if (note) {
         const view = { label: note };
         const create = () => this.messageList.label('member-note', note);
@@ -2825,12 +2833,9 @@ class ChatApplication extends Application {
     for (const reaction of Object.keys(REACTIONS)) {
       const authors = byReaction.get(reaction);
       if (!authors?.size) continue;
-      const names = Array.from(authors, (id) =>
-        id === this.userId
-          ? t('chat.you')
-          : userName(nicks.get(id) ?? shortId(id)),
-      );
       const mine = authors.has(this.userId);
+      const others = Array.from(authors).filter((id) => id !== this.userId);
+      const names = others.map((id) => userName(nicks.get(id) ?? shortId(id)));
       const count = authors.size;
       summary.push({ reaction, count, mine, names: names.toSorted() });
     }
@@ -3231,8 +3236,8 @@ class ChatApplication extends Application {
       history: (retry) => this.readHistory(retry),
       storageDetails: (signal) => this.measureStorage(signal),
       isRecording: () => this.isRecording(),
-      holdsLanguage: () =>
-        Boolean(this.callOpening || this.callSession || this.isRecording()),
+      holdsLanguage: () => this.holdsLanguage(),
+      report: (error) => this.report(error),
       isOffline: () => !navigator.onLine || !this.connected,
       periods: (isShown) => this.nodeHistory.toggle(isShown),
     };
@@ -3663,6 +3668,21 @@ class ChatApplication extends Application {
     return Boolean(this.callOpening || this.callSession);
   }
 
+  holdsLanguage() {
+    const isBusy = this.isCalling;
+    return isBusy || this.isRecording() || this.languageHolds.size > 0;
+  }
+
+  holdLanguage(pending) {
+    if (!pending) return;
+    const release = () => {
+      this.languageHolds.delete(pending);
+      this.settings?.releaseLanguage();
+    };
+    this.languageHolds.add(pending);
+    pending.finally(release);
+  }
+
   renderRecordingsState() {
     const isOpen = this.recordingsView.isOpen;
     const isBusy = this.isCalling;
@@ -3889,7 +3909,7 @@ class ChatApplication extends Application {
     if (this.capture) this.stopCaptureNow();
     const context = {
       chat,
-      chatName: chat ? this.chatName(chat) : 'capture',
+      chatName: chat ? this.chatName(chat) : SOLO_NAME,
       call: '',
     };
     const hooks = {
@@ -3934,8 +3954,13 @@ class ChatApplication extends Application {
     const capture = this.capture;
     if (!capture) return;
     this.capture = null;
+    const ending = Promise.withResolvers();
+    this.holdLanguage(ending.promise);
     this.renderRecordingsState();
-    capture.dispose().catch((error) => this.report(error));
+    capture
+      .dispose()
+      .catch((error) => this.report(error))
+      .finally(ending.resolve);
   }
 
   askLeaveCapture(next = () => {}) {
@@ -4379,7 +4404,7 @@ class ChatApplication extends Application {
       return void this.handleSettingsKey(event);
     }
     if (this.lightbox.isOpen) {
-      const step = LIGHTBOX_KEYS[event.key];
+      const step = inlineStep(event.target, LIGHTBOX_KEYS[event.key]);
       if (step) this.lightbox.step(step);
       return;
     }
@@ -6171,8 +6196,7 @@ class ChatApplication extends Application {
       stream: (args) => this.api.stream.whip(args),
       recordStart: (record) => this.recordRecordingStart(record),
       recordStop: (record) => this.recordRecordingStop(record),
-      confirm: (title, action = 'ok') =>
-        askConfirm({ title, lines: [], action }),
+      confirm: (title, action) => askConfirm({ title, lines: [], action }),
       focusChat: (id) => this.focusCallChat(id),
       unread: (chat) => this.unreadOf(chat),
       changed: () => this.scheduleRender(),
@@ -6189,8 +6213,9 @@ class ChatApplication extends Application {
       copyLink: (call) => this.copyCallLink(call),
       handoff: () => this.handoffCall(),
       ready: () => this.linkReady ?? Promise.resolve(),
-      closed: () => {
+      closed: (ending) => {
         this.callSession = null;
+        this.holdLanguage(ending);
         this.renderRecordingsState();
         this.settings.releaseLanguage();
       },
@@ -6393,13 +6418,17 @@ class ChatApplication extends Application {
     if (this.callLeaving) await this.callLeaving;
     const session = this.callStage?.session;
     if (!session) return;
-    this.callStage.detach();
-    const leaving = session.leave().catch((error) => this.report(error));
-    this.callLeaving = leaving;
+    const closing = Promise.withResolvers();
+    this.holdLanguage(closing.promise);
+    let leaving = null;
     try {
+      this.callStage.detach();
+      leaving = session.leave().catch((error) => this.report(error));
+      this.callLeaving = leaving;
       await leaving;
     } finally {
       if (this.callLeaving === leaving) this.callLeaving = null;
+      closing.resolve();
     }
   }
 
@@ -6762,6 +6791,7 @@ class ChatApplication extends Application {
       return opId;
     });
     this.recordingCards.set(id, card);
+    this.holdLanguage(card);
     if (typeof stopped === 'number') this.endRecordingCard(id, chat, stopped);
     this.refreshRecordings();
   }
@@ -6779,9 +6809,10 @@ class ChatApplication extends Application {
     const card = this.recordingCards.get(id) ?? Promise.resolve(stored);
     this.recordingCards.delete(id);
     const body = { at: Math.round(stopped) };
-    card
+    const ended = card
       .then((opId) => opId && this.sendCard(chat, 'end', body, opId))
       .catch((error) => this.report(error));
+    this.holdLanguage(ended);
   }
 
   recordRecordingStop({ id, chat, stopped }) {

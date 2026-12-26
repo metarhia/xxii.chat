@@ -1,4 +1,4 @@
-import { t } from './locale.js';
+import { formatDecimal, shortDateOf, t } from './locale.js';
 import { pad, timeOf } from './view.js';
 
 const POSTER_FILE = 'poster.jpg';
@@ -75,10 +75,10 @@ const dateText = (started, now = Date.now()) => {
   const days = Math.round((dayStartOf(today) - dayStartOf(date)) / DAY_MS);
   if (days === 0) return `${t('recording.date.today')} ${clock}`;
   if (days === 1) return `${t('recording.date.yesterday')} ${clock}`;
-  const day = `${t(`recording.month.${date.getMonth()}`)} ${date.getDate()}`;
-  const year = date.getFullYear();
-  return year === today.getFullYear() ? day : `${day} ${year}`;
+  return shortDateOf(started, date.getFullYear() !== today.getFullYear());
 };
+
+const SOLO_NAME = 'capture';
 
 const titleOf = (chatName, started) => `${chatName} ${stampOf(started, ':')}`;
 
@@ -103,7 +103,7 @@ const sizeText = (bytes) => {
     unit++;
   }
   const digits = unit < 2 ? 0 : 1;
-  return `${value.toFixed(digits)} ${t(SIZE_UNITS[unit])}`;
+  return `${formatDecimal(value, digits)} ${t(SIZE_UNITS[unit])}`;
 };
 
 const encodeAttr = (char) =>
@@ -242,6 +242,7 @@ export {
   dateText,
   fileNameOf,
   titleOf,
+  SOLO_NAME,
   programFileOf,
   dispositionOf,
 };

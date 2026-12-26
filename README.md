@@ -591,8 +591,9 @@ stay in their browsers and have no link, and a deleted recording loses its
 link.
 A card shows the chat name as its title until you rename the recording, and
 then the chat moves to the line below. That line reads the chat (only when
-renamed), the date (`today 14:05`, `yesterday 14:05`, `Nov 20`, or `Nov 20
-2025`), and the size. The duration sits on the poster at the bottom right, and a recording
+renamed), the date (`today 02:05 PM`, `yesterday 02:05 PM`, `Nov 20`, or
+`Nov 20, 2025` in English; it follows the interface language), and the
+size. The duration sits on the poster at the bottom right, and a recording
 that is open or ended unexpectedly shows a badge at the top left. Click the
 poster, press `Enter` on it, or use the play button to play. Icon buttons play,
 edit, download, and delete. The `⋯` button, a right click, or a long press on

@@ -6,7 +6,7 @@ import { isImage } from './files.js';
 import { plainOf } from './markdown.js';
 import { markdownLinks } from './markdown.js';
 import { textError } from './coded-error.js';
-import { t } from './locale.js';
+import { formatList, t } from './locale.js';
 import { formatSize, button, element } from './view.js';
 import { filteredCollection } from './collections-screen.js';
 import { bindSendKey } from './chat-composer.js';
@@ -51,7 +51,7 @@ const descriptionOf = (record, files = []) =>
   plainOf(record.content || '')
     .trim()
     .slice(0, 240) ||
-  files.map(({ name }) => name).join(', ') ||
+  formatList(files.map(({ name }) => name)) ||
   t('chat.saved.message');
 
 const mediaOf = ({ mime }) => isImage(mime) || /^(video|audio)\//.test(mime);

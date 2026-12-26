@@ -3,6 +3,7 @@ import { PartPlayer, playUntil } from './recording-edit-media.js';
 import { segmentsOf } from './recording-edit-logic.js';
 import { editOptionsOf, outputFrameOf } from './video-edit-options.js';
 import { drawVideoFrame, encodingOf } from './video-edit-options.js';
+import { textError } from './coded-error.js';
 
 const CHUNK_MS = 1000;
 const POSTER_SIDE = 480;
@@ -34,7 +35,7 @@ const posterOf = (canvas) =>
         if (blob) {
           resolve(blob);
         } else {
-          reject(new Error('Could not create a poster for the edited copy.'));
+          reject(textError('recording.error.poster'));
         }
       },
       'image/jpeg',
@@ -114,7 +115,7 @@ const renderEdit = async (options) => {
   const hasAudio =
     edit.output !== 'mute' && segments.some(({ part }) => part.audio);
   const encoding = encodingOf(frame, timeline.duration, edit, hasAudio);
-  if (encoding.error) throw new Error(encoding.error);
+  if (encoding.error) throw textError(encoding.error);
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext('2d');
@@ -122,7 +123,7 @@ const renderEdit = async (options) => {
     !audioOnly &&
     (!context || !canvas.captureStream || !video.requestVideoFrameCallback)
   ) {
-    throw new Error('This browser cannot render an edited recording.');
+    throw textError('recording.error.cannotRender');
   }
   const stream = audioOnly ? new MediaStream() : canvas.captureStream(0);
   const [track] = stream.getVideoTracks();
@@ -142,9 +143,7 @@ const renderEdit = async (options) => {
       const length = chunk.size;
       written += length;
       if (encoding.maxBytes && written > encoding.maxBytes) {
-        throw new Error(
-          'The encoder exceeded the size limit. Reduce quality or resolution.',
-        );
+        throw textError('recording.error.editTooLarge');
       }
       await write(chunk, duration);
       pending -= length;
@@ -153,7 +152,7 @@ const renderEdit = async (options) => {
   );
   const visible = () => {
     if (document.hidden) {
-      abort.abort(new Error('Keep this tab visible while saving. Try again.'));
+      abort.abort(textError('recording.error.tabHidden'));
     }
   };
   document.addEventListener('visibilitychange', visible, { signal: active });
@@ -161,7 +160,7 @@ const renderEdit = async (options) => {
     visible();
     active.throwIfAborted();
     if (!audioOnly && !track?.requestFrame) {
-      throw new Error('This browser cannot capture edited video frames.');
+      throw textError('recording.error.cannotCapture');
     }
     if (hasAudio) {
       audio = new globalThis.AudioContext();
@@ -180,15 +179,13 @@ const renderEdit = async (options) => {
     if (hasAudio) encoderOptions.audioBitsPerSecond = encoding.audioRate;
     recorder = new globalThis.MediaRecorder(stream, encoderOptions);
     recorder.addEventListener('error', (event) => {
-      abort.abort(event.error ?? new Error('The video encoder failed.'));
+      abort.abort(event.error ?? textError('recording.error.encoderFailed'));
     });
     recorder.addEventListener('dataavailable', ({ data }) => {
       if (active.aborted || !data.size) return;
       pending += data.size;
       if (pending > MAX_QUEUED_BYTES) {
-        abort.abort(
-          new Error('Browser storage could not keep up with the video.'),
-        );
+        abort.abort(textError('recording.error.storageSlow'));
         return;
       }
       queue.push(data, Math.round(time));

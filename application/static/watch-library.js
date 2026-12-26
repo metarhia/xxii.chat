@@ -142,7 +142,7 @@ const addToPlaylist = (hub, item, saved) => {
         }
         await toggleVideo(hub, label, item);
         close();
-        saved(label);
+        saved(listLabel(label));
       } catch (error) {
         status.textContent = shownError(error);
       } finally {
@@ -326,7 +326,7 @@ const renderWatchLibrary = (hub, body, mode, files) => {
       const allowed = await askConfirm({
         title: t('watch.library.deleteConfirm', { name: current }),
         lines: [],
-        action: 'delete',
+        action: t('watch.library.deleteAction'),
       });
       if (!allowed) return;
       await safely(async () => {

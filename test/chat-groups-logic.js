@@ -381,10 +381,17 @@ test('an about names the one it replaces, a refusal shows both', async () => {
   groups.changed({ chat: ORDINARY, pending: [refused] });
   await tick();
   assert.equal(room.outbox.length, 1);
-  assert.deepEqual(room.notes.map(plain), [
+  const own = { ...theirs, author: 'me' };
+  app.loadedWindow = () => ({ get: (id) => (id === 'op7' ? own : null) });
+  groups.changed({ chat: ORDINARY, pending: [{ ...refused, opId: 'next' }] });
+  await tick();
+  const theirText =
     '@eve changed the group details at the same time: "Team: Plans". ' +
-      'Yours were not saved: "Team: Mine"',
-  ]);
+    'Yours were not saved: "Team: Mine"';
+  const ownText =
+    'You changed the group details on another device at the same time: ' +
+    '"Team: Plans". The changes from this device were not saved: "Team: Mine"';
+  assert.deepEqual(room.notes.map(plain), [theirText, ownText]);
 });
 
 test('rights follow the own role and the mode', async () => {
@@ -422,12 +429,13 @@ test('rights follow the own role and the mode', async () => {
 
 test('notes of the timeline name the changes', async () => {
   const { timelineNote, isEarly } = await load();
-  const nameOf = (userId) => (userId === 'me' ? 'you' : `@${userId}`);
+  const nameOf = (userId) => `@${userId}`;
+  const reader = { me: 'me', nameOf };
   const members = (author, add, remove = [], status = 'confirmed') =>
     plain(
       timelineNote(
         { kind: 'note', type: 'members', author, add, remove, status },
-        nameOf,
+        reader,
       ),
     );
   const as = (role) => (userId) => ({ userId, role });
@@ -439,7 +447,8 @@ test('notes of the timeline name the changes', async () => {
       as('admin')('dan'),
       as('owner')('eve'),
     ]),
-    '@ann made @eve owner, made @dan admin, added @bob, added @carl as reader',
+    '@ann made @eve owner · @ann made @dan admin · @ann added @bob · ' +
+      '@ann added @carl as reader',
   );
   const five = ['a', 'b', 'c', 'd', 'e'].map(as('member'));
   assert.equal(members('ann', five), '@ann added @a, @b, @c and 2 more');
@@ -457,7 +466,7 @@ test('notes of the timeline name the changes', async () => {
     plain(
       timelineNote(
         { kind: 'note', type: 'about', author: 'ann', name },
-        nameOf,
+        reader,
       ),
     );
   assert.equal(about('Team'), '@ann named the group “Team”');
@@ -465,10 +474,68 @@ test('notes of the timeline name the changes', async () => {
   const early = { code: 'chat/before-joining', kind: undefined };
   assert.equal(isEarly(early), true);
   assert.equal(
-    plain(timelineNote(early, nameOf)),
+    plain(timelineNote(early, reader)),
     'Messages from before you joined are not available',
   );
-  assert.equal(timelineNote({ code: '', author: 'ann' }, nameOf), '');
+  assert.equal(timelineNote({ code: '', author: 'ann' }, reader), '');
+});
+
+test('notes have own sentences for the reader', async (t) => {
+  const { timelineNote } = await load();
+  const locale = await import('../application/static/locale.js');
+  t.after(() => locale.setLanguage('en'));
+  const english = (await import('../application/static/locale-en.js')).default;
+  const reader = { me: 'me', nameOf: (userId) => `@${userId}` };
+  const note = (fields) =>
+    plain(timelineNote({ kind: 'note', type: 'members', ...fields }, reader));
+  const by = (author, add, remove = []) => note({ author, add, remove });
+  const named = (author, name) => note({ type: 'about', author, name });
+  const as = (role, userId) => [{ userId, role }];
+  const actor = [
+    [by('me', as('owner', 'me')), 'You created the group'],
+    [by('me', as('admin', 'me')), 'You became admin'],
+    [by('me', as('member', 'me')), 'You became member'],
+    [by('me', as('reader', 'me')), 'You became reader'],
+    [by('me', as('owner', 'bob')), 'You made @bob owner'],
+    [by('me', as('admin', 'bob')), 'You made @bob admin'],
+    [by('me', as('member', 'bob')), 'You added @bob'],
+    [by('me', as('reader', 'bob')), 'You added @bob as reader'],
+    [by('me', [], ['bob']), 'You removed @bob'],
+    [by('me', [], ['me']), 'You left the group'],
+    [named('me', 'Team'), 'You named the group “Team”'],
+    [named('me', ''), 'You changed the group details'],
+  ];
+  const object = [
+    [by('ann', as('owner', 'me')), '@ann made you owner'],
+    [by('ann', as('admin', 'me')), '@ann made you admin'],
+    [by('ann', as('member', 'me')), '@ann added you'],
+    [by('ann', as('reader', 'me')), '@ann added you as reader'],
+    [by('ann', [], ['me']), '@ann removed you'],
+  ];
+  const both = [...as('member', 'me'), ...as('member', 'bob')];
+  const shown = [
+    ...actor,
+    ...object,
+    [by('ann', both), '@ann added you · @ann added @bob'],
+    [by('ann', as('admin', 'ann')), '@ann became admin'],
+  ];
+  for (const [text, expected] of shown) assert.equal(text, expected);
+  const forms = Object.fromEntries(
+    Object.keys(english)
+      .filter((key) => /\.(byYou|toYou)$/.test(key))
+      .map((key) => [key, `<${key}>`]),
+  );
+  locale.setCatalogue('ru', forms);
+  locale.setLanguage('ru');
+  assert.equal(
+    by('me', as('member', 'bob')),
+    '<chat.groups.added.member.byYou>',
+  );
+  assert.equal(
+    by('ann', as('member', 'me')),
+    '<chat.groups.added.member.toYou>',
+  );
+  assert.equal(by('ann', [], ['me']), '<chat.groups.note.removed.toYou>');
 });
 
 test('chats, groups and feeds are listed as people see them', async () => {

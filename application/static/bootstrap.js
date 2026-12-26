@@ -156,13 +156,9 @@ const show =
   (() => {
     const status = document.querySelector('[role="status"]');
     const retry = document.querySelector('button');
-    status.textContent = 'Could not start XXII Chat.';
-    import('./locale.js').then(
-      ({ t }) => {
-        status.textContent = t('error.shell.start');
-      },
-      () => {},
-    );
+    const { failed = 'Could not start XXII Chat.' } =
+      status.parentElement.dataset;
+    status.textContent = failed;
     retry.hidden = false;
     retry.onclick = () => {
       sessionStorage.removeItem(BOOT_KEY);

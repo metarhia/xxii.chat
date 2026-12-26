@@ -24,6 +24,15 @@ const SECTIONS = [
   'about',
 ];
 
+const PASSWORD = 'correct horse battery';
+const LOCKED = `return document.querySelector('.lock-screen') !== null;`;
+const UNLOCK = `
+  const screen = document.querySelector('.lock-screen');
+  screen.querySelector('.lock-password').value = '${PASSWORD}';
+  screen.querySelector('.lock-unlock').click();
+  return true;
+`;
+
 const SCREEN = `
   const root = document.documentElement;
   const walker = document.createTreeWalker(document.body, 4);
@@ -43,7 +52,7 @@ const SCREEN = `
   return { keys, arabic: arabic > 0, overflow: overflow > 1 };
 `;
 
-test('Arabic layout and a language switch', { timeout: 180000 }, async (t) => {
+test('Arabic layout and a language switch', { timeout: 240000 }, async (t) => {
   await startCallServer(t);
   const browser = await launch(t);
   const { sessionId } = await harness.openAs(t, browser, '');
@@ -108,6 +117,21 @@ test('Arabic layout and a language switch', { timeout: 180000 }, async (t) => {
     ),
     /[\u0600-\u06ff]/,
   );
+  await run(`await app.session.enable('${PASSWORD}'); return true;`);
+  await run(`app.session.lock(); return true;`);
+  await harness.untilLoaded(browser, sessionId);
+  await wait(LOCKED, 60000);
+  assert.deepEqual(
+    await run(
+      `const { lang, dir } = document.documentElement;
+      const { textContent } = document.querySelector('.lock-screen');
+      return [lang, dir, /[\u0600-\u06ff]/.test(textContent)];`,
+    ),
+    ['ar', 'rtl', true],
+  );
+  await run(UNLOCK);
+  await wait(READY, 60000);
+  await run(`await app.session.disable('${PASSWORD}'); return true;`);
   await run(`app.openSettings('appearance'); return true;`);
   await wait(
     `return document.querySelector('[data-appearance=language]') !== null;`,

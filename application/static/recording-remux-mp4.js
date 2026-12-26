@@ -1,9 +1,10 @@
 import { concat } from './canonical.js';
 import { fileBoxAt } from './recording-mp4-fragments.js';
 import { boxesOf, viewOf } from './recording-mp4.js';
+import { textError } from './coded-error.js';
 
 const invalid = () => {
-  throw new Error('This MP4 layout cannot be cut losslessly.');
+  throw textError('recording.error.mp4Layout');
 };
 const check = (ok) => {
   if (!ok) invalid();

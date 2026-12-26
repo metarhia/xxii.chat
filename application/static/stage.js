@@ -1,4 +1,4 @@
-import { t } from './locale.js';
+import { formatList, formatNumber, t } from './locale.js';
 import { userName } from './names.js';
 import { ParticipantVolume } from './call-volume.js';
 import { TileMenu } from './call-tile-menu.js';
@@ -56,6 +56,12 @@ const ADMISSION = {
   open: { token: 'join', other: 'join' },
   link: { token: 'join', other: 'lobby' },
   approval: { token: 'lobby', other: 'lobby' },
+};
+const JOIN_ERRORS = {
+  'call/not-found': 'error.call.notFound',
+  'call/full': 'call.full',
+  'call/locked': 'call.locked',
+  'call/already-joined': 'error.call.joined',
 };
 const RING_MS = 1600;
 const RING_PATTERN = [280, 120, 280, 920];
@@ -138,6 +144,8 @@ const HOST_ACTIONS = {
   'accept-unmute': (stage) => stage.acceptUnmute(),
 };
 
+const linkText = (state) => t(`call.link.${state}`);
+
 const REMOTE_REQUEST = {
   mute: (nick) => t('call.request.mute', { name: nick }),
   stopCamera: (nick) => t('call.request.camera', { name: nick }),
@@ -178,7 +186,9 @@ const isChatText = (element, isText) =>
   Boolean(element?.closest?.('#chat-view')) && isText(element);
 
 const copyStyles = (target) => {
-  const { dataset } = document.documentElement;
+  const { dataset, lang, dir } = document.documentElement;
+  target.documentElement.lang = lang;
+  target.documentElement.dir = dir;
   for (const name of ['theme', 'text', 'density']) {
     if (dataset[name]) target.documentElement.dataset[name] = dataset[name];
   }
@@ -612,7 +622,7 @@ class CallStage {
     const session = this.session;
     this.streaming?.dispose();
     this.streaming = null;
-    this.recording?.dispose();
+    const ending = this.recording?.dispose();
     this.recording = null;
     this.studio?.dispose();
     this.studio = null;
@@ -680,7 +690,7 @@ class CallStage {
     this.knocks = null;
     this.remote = new Map();
     this.root?.setCall('');
-    this.hooks.closed();
+    this.hooks.closed(ending);
     this.hooks.changed();
   }
 
@@ -863,12 +873,12 @@ class CallStage {
     const isLive = this.streaming?.isActive === true;
     return {
       chat: {
-        badge: unseen > 0 ? `${unseen}` : '',
+        badge: unseen > 0 ? formatNumber(unseen) : '',
         note: t('call.tab.unread', { count: unseen }),
         alert: true,
       },
       people: {
-        badge: `${this.people.length}`,
+        badge: formatNumber(this.people.length),
         note,
         alert: waiting > 0,
       },
@@ -1104,7 +1114,7 @@ class CallStage {
     } catch (error) {
       if (this.session !== session) return;
       this.joining = false;
-      this.showNote(error.message || t('error.call.join'));
+      this.showNote(t(JOIN_ERRORS[error?.code] ?? 'error.call.join'));
       this.syncControls();
     }
   }
@@ -1137,7 +1147,8 @@ class CallStage {
     const isRecording = this.recording?.isActive === true;
     const isLive = this.streaming?.isActive === true;
     if (!isRecording && !isLive) return true;
-    return this.acceptConfirm(leaveText(isRecording, isLive), 'leave');
+    const action = t('call.leave.now');
+    return this.acceptConfirm(leaveText(isRecording, isLive), action);
   }
 
   async confirmHandoff() {
@@ -1156,7 +1167,7 @@ class CallStage {
     if (recording.isActive) {
       const allowed = await this.acceptConfirm(
         t('call.leave.stopRecording'),
-        'stop',
+        t('call.leave.stopRecording.action'),
       );
       if (!allowed) return null;
     }
@@ -1313,7 +1324,7 @@ class CallStage {
     const names = recorders.map(({ nick }) => guestName(nick));
     const text =
       names.length > 0
-        ? t('call.recording.others', { names: names.join(', ') })
+        ? t('call.recording.others', { names: formatList(names) })
         : '';
     if (this.recording?.isActive !== true) {
       this.surface?.setOthersRecording?.(text);
@@ -1343,7 +1354,7 @@ class CallStage {
       text: names.length > 0 ? t('call.live.badge') : '',
       title:
         names.length > 0
-          ? t('call.live.title', { names: names.join(', ') })
+          ? t('call.live.title', { names: formatList(names) })
           : '',
     });
   }
@@ -1922,8 +1933,11 @@ class CallStage {
   }
 
   onRemoved(data) {
-    const nick = this.nickOf(data?.by);
-    this.hooks.notice?.(t('call.removed', { name: nick }), this.status.region);
+    const by = data?.by;
+    const text = by
+      ? t('call.removed', { name: this.nickOf(by) })
+      : t('call.removed.someone');
+    this.hooks.notice?.(text, this.status.region);
   }
 
   async forceMute() {
@@ -2197,7 +2211,7 @@ class CallStage {
     const line =
       state === 'connected'
         ? `${t(micKey, { name })}${tags}`
-        : t('call.tile.line.wait', { state, name });
+        : t('call.tile.line.wait', { state: linkText(state), name });
     const track = this.videoTrack(endpoint);
     const order = this.hands.get(endpoint);
     tile.paintCamera({ track, name, color, line, local, poor, order });
@@ -2232,11 +2246,12 @@ class CallStage {
   statsOf(local, sample, endpoint) {
     if (!local) {
       if (sample) return statsText(sample);
-      const state = this.session.linkState(endpoint);
+      const state = linkText(this.session.linkState(endpoint));
       const ice = this.session.iceState(endpoint);
       return ice ? `${state}\n${ice}` : state;
     }
-    const state = this.media?.mirrorState || t('call.stats.mirror.off');
+    const mirrored = this.media?.mirrorState || 'off';
+    const state = t(`call.stats.mirror.${mirrored}`);
     const mirror = t('call.stats.mirror', { state });
     const pair = this.session?.forwarding;
     if (!pair) return mirror;

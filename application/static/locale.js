@@ -47,6 +47,8 @@ const DATE_OPTIONS = {
 };
 const DAY_OPTIONS = { month: '2-digit', day: '2-digit' };
 const LABEL_OPTIONS = { weekday: 'long', month: 'long', day: 'numeric' };
+const SHORT_OPTIONS = { month: 'short', day: 'numeric' };
+const YEAR_OPTIONS = { ...SHORT_OPTIONS, year: 'numeric' };
 
 let language = 'en';
 const catalogues = { en: english };
@@ -61,8 +63,8 @@ const localeOf = (tag) => {
 };
 
 const chineseOf = (locale) => {
-  if (locale.script === 'Hant' || HANT_REGIONS.has(locale.region)) return '';
   if (locale.script === 'Hans') return 'zh-Hans';
+  if (locale.script === 'Hant' || HANT_REGIONS.has(locale.region)) return '';
   return locale.maximize().script === 'Hans' ? 'zh-Hans' : '';
 };
 
@@ -78,9 +80,11 @@ const matchLanguage = (tag) => {
 
 const bestLanguage = (tags) => {
   const list = Array.isArray(tags) ? tags : [];
+  let isTraditional = false;
   for (const tag of list) {
     const found = matchLanguage(tag);
-    if (found) return found;
+    if (found && !(isTraditional && tag === 'zh')) return found;
+    if (!found && localeOf(tag)?.language === 'zh') isTraditional = true;
   }
   return 'en';
 };
@@ -182,35 +186,35 @@ const loadLanguage = async (tag) => {
 
 const currentLanguage = () => language;
 
-const timeOf = (timestamp) =>
-  formatter('time', (tag) => new Intl.DateTimeFormat(tag, TIME_OPTIONS)).format(
-    timestamp,
-  );
+const formatTime = (kind, options, timestamp) => {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return '';
+  const create = (tag) => new Intl.DateTimeFormat(tag, options);
+  return formatter(kind, create).format(date);
+};
 
-const dateOf = (timestamp) =>
-  formatter('date', (tag) => new Intl.DateTimeFormat(tag, DATE_OPTIONS)).format(
-    timestamp,
-  );
+const timeOf = (timestamp) => formatTime('time', TIME_OPTIONS, timestamp);
+
+const dateOf = (timestamp) => formatTime('date', DATE_OPTIONS, timestamp);
+
+const shortDateOf = (timestamp, withYear = false) =>
+  withYear
+    ? formatTime('year', YEAR_OPTIONS, timestamp)
+    : formatTime('short', SHORT_OPTIONS, timestamp);
 
 const dayKey = (timestamp) => new Date(timestamp).toDateString();
 
 const dayOf = (timestamp) => {
   if (!timestamp) return '';
   if (dayKey(timestamp) === dayKey(Date.now())) return timeOf(timestamp);
-  return formatter(
-    'day',
-    (tag) => new Intl.DateTimeFormat(tag, DAY_OPTIONS),
-  ).format(timestamp);
+  return formatTime('day', DAY_OPTIONS, timestamp);
 };
 
 const dayLabel = (timestamp) => {
   const key = dayKey(timestamp);
   if (key === dayKey(Date.now())) return t('time.today');
   if (key === dayKey(Date.now() - DAY_MS)) return t('time.yesterday');
-  return formatter(
-    'label',
-    (tag) => new Intl.DateTimeFormat(tag, LABEL_OPTIONS),
-  ).format(timestamp);
+  return formatTime('label', LABEL_OPTIONS, timestamp);
 };
 
 const formatSize = (bytes) => {
@@ -235,22 +239,27 @@ const formatSize = (bytes) => {
   return `(${text})`;
 };
 
+const formatDecimal = (value, digits) =>
+  formatter(
+    `decimal:${digits}`,
+    (tag) =>
+      new Intl.NumberFormat(tag, {
+        useGrouping: false,
+        maximumFractionDigits: digits,
+        minimumFractionDigits: digits,
+      }),
+  ).format(value);
+
 const compareText = (left, right) =>
   formatter('collator', (tag) => new Intl.Collator(tag)).compare(left, right);
 
-const formatList = (items) =>
-  formatter('list', (tag) => new Intl.ListFormat(tag)).format(items);
-
-const formatDuration = (value, unit) =>
-  formatter(
-    `duration:${unit}`,
-    (tag) => new Intl.RelativeTimeFormat(tag, { numeric: 'auto' }),
-  ).format(value, unit);
+const formatList = (items) => items.join(t('list.separator'));
 
 export { LANGUAGES, FORMAT_FALLBACK, PLACEHOLDER };
 export { matchLanguage, bestLanguage, chosenLanguage, directionOf };
+export { formatTag };
 export { t, raw, plain, bare, isolate, fill, pluralForm };
 export { setCatalogue, setLanguage, loadLanguage, currentLanguage };
-export { timeOf, dateOf, dayKey, dayOf, dayLabel };
-export { formatSize, formatNumber };
-export { compareText, formatList, formatDuration };
+export { timeOf, dateOf, dayKey, dayOf, dayLabel, shortDateOf };
+export { formatSize, formatNumber, formatDecimal };
+export { compareText, formatList };

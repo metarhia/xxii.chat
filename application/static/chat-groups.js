@@ -10,7 +10,7 @@ import { holdFile } from './file-client.js';
 import { fileUrlOf } from './file-playback.js';
 import { askConfirm } from './confirm-dialog.js';
 import { isBlocked } from './collections-store.js';
-import { t } from './locale.js';
+import { formatList, t } from './locale.js';
 import { button, dateOf, dayOf, element, labeled, optionOf } from './view.js';
 import { readJson, showHosted, writeJson } from './view.js';
 
@@ -99,13 +99,6 @@ const REFUSALS = {
   'chats/unknown': 'chat.groups.refuse.unknown',
 };
 
-const ADDED = {
-  member: (names) => t('chat.groups.added.member', { names }),
-  reader: (names) => t('chat.groups.added.reader', { names }),
-  admin: (names) => t('chat.groups.added.admin', { names }),
-  owner: (names) => t('chat.groups.added.owner', { names }),
-};
-
 const STATUS_NOTES = {
   pending: 'chat.groups.status.pending',
   failed: 'chat.groups.status.failed',
@@ -160,7 +153,7 @@ const namesOf = (ids, nameOf) => {
   const rest = ids.length - names.length;
   if (rest > 0) {
     return t('chat.groups.names.more', {
-      names: names.join(', '),
+      names: formatList(names),
       count: rest,
     });
   }
@@ -169,65 +162,67 @@ const namesOf = (ids, nameOf) => {
     return t('chat.groups.names.two', { first: names[0], second: names[1] });
   }
   return t('chat.groups.names.many', {
-    names: names.slice(0, -1).join(', '),
+    names: formatList(names.slice(0, -1)),
     last: names.at(-1),
   });
 };
 
-const membersNote = ({ author, add, remove }, nameOf) => {
+const noteBy = (key, author, { nameOf, me }, params) => {
+  if (author === me) return t(`${key}.byYou`, params);
+  return t(key, { who: nameOf(author), ...params });
+};
+
+const noteTo = (key, author, ids, reader) => {
+  const { nameOf, me } = reader;
+  const others = ids.filter((userId) => userId !== me);
+  const parts = [];
+  if (others.length < ids.length) {
+    parts.push(t(`${key}.toYou`, { who: nameOf(author) }));
+  }
+  if (others.length > 0) {
+    const names = namesOf(others, nameOf);
+    parts.push(noteBy(key, author, reader, { names }));
+  }
+  return parts;
+};
+
+const membersNote = ({ author, add, remove }, reader) => {
   const parts = [];
   const own = add.find((item) => item.userId === author);
   if (own) {
     const isFounder = own.role === 'owner';
-    parts.push(
-      isFounder
-        ? t('chat.groups.note.created')
-        : t(`chat.groups.note.became.${own.role}`),
-    );
+    const change = isFounder ? 'created' : `became.${own.role}`;
+    parts.push(noteBy(`chat.groups.note.${change}`, author, reader));
   }
   for (const role of ROLES) {
     const isAdded = (item) => item.role === role && item.userId !== author;
     const ids = add.filter(isAdded).map((item) => item.userId);
-    if (ids.length > 0) parts.push(ADDED[role](namesOf(ids, nameOf)));
+    parts.push(...noteTo(`chat.groups.added.${role}`, author, ids, reader));
   }
   const removed = remove.filter((userId) => userId !== author);
-  if (removed.length > 0) {
-    parts.push(
-      t('chat.groups.note.removed', { names: namesOf(removed, nameOf) }),
-    );
-  }
+  parts.push(...noteTo('chat.groups.note.removed', author, removed, reader));
   if (removed.length < remove.length) {
-    parts.push(t('chat.groups.note.left'));
+    parts.push(noteBy('chat.groups.note.left', author, reader));
   }
-  return t('chat.groups.note.line', {
-    who: nameOf(author),
-    parts: parts.join(', '),
-  });
+  return parts.join(' · ');
 };
 
-const aboutNote = ({ author, name }, nameOf) => {
-  const who = nameOf(author);
-  if (!name) return t('chat.groups.note.details', { who });
-  return t('chat.groups.note.named', { who, name });
+const aboutNote = ({ author, name }, reader) => {
+  if (!name) return noteBy('chat.groups.note.details', author, reader);
+  return noteBy('chat.groups.note.named', author, reader, { name });
 };
 
 const isEarly = (record) => record.code === BEFORE_JOINING;
 
-const capital = (text) => {
-  const start = text.startsWith('\u2068') ? 1 : 0;
-  const head = text.charAt(start).toUpperCase();
-  return `${text.slice(0, start)}${head}${text.slice(start + 1)}`;
-};
-
-const timelineNote = (record, nameOf) => {
+const timelineNote = (record, reader) => {
   if (isEarly(record)) return t(EARLY);
   if (record.kind !== 'note') return '';
   const isMembers = record.type === 'members';
   const text = isMembers
-    ? membersNote(record, nameOf)
-    : aboutNote(record, nameOf);
+    ? membersNote(record, reader)
+    : aboutNote(record, reader);
   const status = STATUS_NOTES[record.status];
-  return `${capital(text)}${status ? t(status) : ''}`;
+  return `${text}${status ? t(status) : ''}`;
 };
 
 const choiceOf = (name, [value, label, text], chosen) => {
@@ -552,7 +547,8 @@ class ChatGroups {
       const image = this.pictureOf(chat);
       const icon = ICONS[kind];
       const shown = { ...row, icon, image };
-      const quiet = { unread: 0, mentions: 0, replies: 0, time: 'request' };
+      const request = t('shell.contact.request');
+      const quiet = { unread: 0, mentions: 0, replies: 0, time: request };
       lists[kind].push(this.isRequest(chat) ? { ...shown, ...quiet } : shown);
     }
     const byLast = (a, b) => app.lastTime(b.chat) - app.lastTime(a.chat);
@@ -865,14 +861,11 @@ class ChatGroups {
   #conflictOf(chat, own) {
     const theirs = this.summaryOf(chat)?.about ?? null;
     const author = this.app.loadedWindow(chat)?.get(theirs?.op)?.author;
-    const who = author
-      ? capital(this.app.personName(author))
-      : t('chat.groups.leader');
-    return t(`chat.groups.conflict.${this.shownOf(chat)}`, {
-      who,
-      theirs: detailsOf(theirs),
-      own: detailsOf(own),
-    });
+    const key = `chat.groups.conflict.${this.shownOf(chat)}`;
+    const details = { theirs: detailsOf(theirs), own: detailsOf(own) };
+    if (author === this.app.userId) return t(`${key}.byYou`, details);
+    const who = author ? this.app.personName(author) : t('chat.groups.leader');
+    return t(key, { who, ...details });
   }
 
   reset() {
@@ -1097,7 +1090,11 @@ class ChatGroups {
     const roles = ROLES.filter(isChangeable);
     if (roles.length > 1) {
       const select = element('select');
-      select.setAttribute('aria-label', t('chat.groups.roleOf', { name }));
+      const label =
+        member.userId === me
+          ? t('chat.groups.roleOf.you')
+          : t('chat.groups.roleOf', { name });
+      select.setAttribute('aria-label', label);
       select.append(
         ...roles.map((role) => optionOf(role, t(ROLE_LABELS[role]))),
       );

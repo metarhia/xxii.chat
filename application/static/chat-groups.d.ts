@@ -186,7 +186,7 @@ declare function modeText(scope: string, writers?: ChatWriters): string;
 /** A note's text, the note for entries from before joining, or `''`. */
 declare function timelineNote(
   record: WindowRecord & { kind?: string },
-  nameOf: (userId: string) => string,
+  reader: { me: string; nameOf: (userId: string) => string },
 ): string;
 declare function isEarly(record: WindowRecord): boolean;
 

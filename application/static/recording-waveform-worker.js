@@ -4,6 +4,7 @@ import { webmAudioOf } from './recording-webm-audio.js';
 import { isWebm } from './recording-webm.js';
 import { AUDIO_WINDOW_MS } from './recording-audio-cache.js';
 import { recordingSource } from './recording-client.js';
+import { textError } from './coded-error.js';
 
 const RESULT_BATCH = 1024;
 const MAX_PACKET_BYTES = 256 * 1024;
@@ -167,7 +168,7 @@ const analyze = async ({ file: blob, recording, duration }) => {
   const { config, samples, edit } = await demux(file, read);
   const { supported } = await globalThis.AudioDecoder.isConfigSupported(config);
   if (!supported) {
-    throw new Error('The browser cannot decode this audio track.');
+    throw textError('recording.error.audioDecode');
   }
   const publish = (start, values, done) => {
     self.postMessage({ start, values, done }, [values.buffer]);
@@ -295,7 +296,9 @@ const analyze = async ({ file: blob, recording, duration }) => {
 
 if (typeof globalThis.AudioDecoder === 'function') {
   self.onmessage = ({ data }) => {
-    analyze(data).catch((error) => self.postMessage({ error: error.message }));
+    analyze(data).catch(({ message, code }) => {
+      self.postMessage({ error: message, code });
+    });
   };
 }
 

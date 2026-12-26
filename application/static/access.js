@@ -12,6 +12,15 @@ const DONE = {
   withdraw: 'access.done.withdraw',
 };
 
+const ERRORS = {
+  'admission/administrator': 'error.access.administrator',
+  'admission/busy': 'error.access.busy',
+  'admission/forbidden': 'error.access.forbidden',
+  'admission/rate': 'error.access.rate',
+  'admission/state': 'error.access.state',
+  'auth/required': 'settings.access.signin',
+};
+
 class AccessView {
   #api = null;
   #view = null;
@@ -76,7 +85,7 @@ class AccessView {
     try {
       await task();
     } catch (error) {
-      this.#page.error = error.message;
+      this.#page.error = t(ERRORS[error?.code] ?? 'error.app.request');
     } finally {
       this.#page.busy = false;
     }

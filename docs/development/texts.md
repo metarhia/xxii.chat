@@ -21,16 +21,22 @@ Screen texts live in catalogues, not in the modules. English is
    name call `plain(key, params)`, which leaves them out. For an error
    the user will see, throw `textError(key, params)` from
    `coded-error.js` and show it with `shownError(error)`: the key is the
-   code of the error.
-5. If the sentence contains an element, keep the sentence in one key
+   code of the error. A refusal of the node has a code such as
+   `admission/rate` and an English message: choose a key by the code, as
+   `access.js` does, and never show the message. Put several names or
+   notes in a row with `formatList`.
+5. Never put `you` into a sentence as a value. A sentence about the
+   reader has its own key: `.byYou` when the reader acts, `.toYou` when
+   somebody acts on the reader, see `chat.groups.added.member`.
+6. If the sentence contains an element, keep the sentence in one key
    and build it with `sentence` from `locale-view.js`. Never pass a
    translated text through `innerHTML`.
-6. Pairing codes, Person IDs, hashes, versions and shortcuts stay in
+7. Pairing codes, Person IDs, hashes, versions and shortcuts stay in
    ASCII with `translate="no"`.
-7. Add the translation under the same key to every `locale-<tag>.js`.
+8. Add the translation under the same key to every `locale-<tag>.js`.
    The catalogue test fails on a missing key, a wrong placeholder or a
    wrong set of plural forms.
-8. Run `npm test` and `node --test test/locale-logic.js`.
+9. Run `npm test` and `node --test test/locale-logic.js`.
 
 The Service Worker cannot call `import()`, so it does not load the
 catalogues. A text the worker builds itself, such as a notification of

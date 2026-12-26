@@ -4,7 +4,7 @@ import {
   preferences,
 } from './preferences.js';
 import { t } from './locale.js';
-import { codedError } from './coded-error.js';
+import { codedError, textError } from './coded-error.js';
 import { releaseMedia } from './view.js';
 
 const recognitionOf = () =>
@@ -199,7 +199,7 @@ const recognize = ({ language, url, track, signal, cloud = false }) => {
     player?.pause();
     if (!active) return void finish();
     clearTimeout(timer);
-    timer = setTimeout(() => finish('Speech recognition timed out'), 15000);
+    timer = setTimeout(() => finish(t('error.speech.timeout')), 15000);
     try {
       recognition.stop();
     } catch (error) {
@@ -312,7 +312,7 @@ const recognize = ({ language, url, track, signal, cloud = false }) => {
         finish(error);
       }
     };
-    timer = setTimeout(() => finish('The media took too long to load'), 30000);
+    timer = setTimeout(() => finish(t('error.speech.slow')), 30000);
     player.src = url;
   });
   return { result, stop };
@@ -551,7 +551,7 @@ const speak = async (text, language, signal, cloud = false) => {
   const voice = voiceOf(local, tag) ?? voiceOf(usable, tag) ?? fallback;
   if (!cloud && !voice) throw localOnly();
   if (preferred && voices.length && !voice) {
-    throw new Error(`No browser voice is available for ${preferred}`);
+    throw textError('error.speech.voice', { language: preferred });
   }
   const lang = voice?.lang || preferred || defaultLanguage();
   const parts = speechParts(text, lang);
@@ -574,7 +574,7 @@ const speak = async (text, language, signal, cloud = false) => {
       if (voice) utterance.voice = voice;
       utterance.onend = next;
       utterance.onerror = ({ error }) =>
-        done(new Error(`Could not read the text aloud (${error})`));
+        done(textError('error.speech.aloud', { reason: error }));
       try {
         audio.speak(utterance);
       } catch (error) {

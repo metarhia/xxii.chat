@@ -5,6 +5,7 @@ import { errorText, statusText, countdown } from './pairing-text.js';
 import { impactLines } from './pairing-text.js';
 import { t } from './locale.js';
 import { sentence } from './locale-view.js';
+import { kindLabel } from './devices-view.js';
 
 const SAS_DIGITS = 8;
 const KINDS = [
@@ -46,8 +47,9 @@ const labelled = (title, child) => {
 
 const svgOf = (text) => {
   const template = document.createElement('template');
-  template.innerHTML = qrSvg(encodeQr(text), { label: t('pairing.qr.aria') });
+  template.innerHTML = qrSvg(encodeQr(text));
   const svg = template.content.firstElementChild;
+  svg.setAttribute('aria-label', t('pairing.qr.aria'));
   svg.setAttribute('class', 'pairing-qr');
   return svg;
 };
@@ -100,9 +102,8 @@ const deviceBox = (title, device) => {
   const id = element('div', 'pairing-share-row');
   id.append(ascii(element('code', 'id-preview', prefix)), copy);
   const line = element('p');
-  line.append(
-    sentence('pairing.device.line', { name: device.name, kind: device.kind }),
-  );
+  const kind = kindLabel(device.kind);
+  line.append(sentence('pairing.device.line', { name: device.name, kind }));
   box.append(
     element('h5', '', title),
     line,

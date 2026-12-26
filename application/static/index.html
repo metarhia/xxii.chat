@@ -29,6 +29,7 @@
       .progress {
         height: 3px;
         overflow: hidden;
+        direction: ltr;
       }
 
       .progress::before {
@@ -56,7 +57,7 @@
     <script type="module" src="/startup.js"></script>
   </head>
   <body>
-    <main data-startup>
+    <main data-startup data-failed="Could not start XXII Chat.">
       <p role="status">Starting XXII Chat…</p>
       <div class="progress" role="progressbar" aria-label="Startup"></div>
       <button type="button" hidden>Try again</button>
@@ -69,7 +70,7 @@
         const script = document.querySelector('script[src="/bootstrap.js"]');
         const deadline = AbortSignal.timeout(35000);
         const failed = () => {
-          status.textContent = 'Could not start XXII Chat.';
+          status.textContent = status.parentElement.dataset.failed;
           progress.hidden = true;
           retry.hidden = false;
         };

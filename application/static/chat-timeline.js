@@ -1,5 +1,5 @@
 import { userName } from './names.js';
-import { t } from './locale.js';
+import { formatList, formatNumber, t } from './locale.js';
 import { fill } from './locale-view.js';
 import {
   dateOf,
@@ -56,7 +56,7 @@ messageTemplate.innerHTML = `
         <span class="author"></span>
       </div>
       <div class="line">
-        <div class="content"></div><span class="note"></span>
+        <div class="content" dir="auto"></div><span class="note"></span>
       </div>
       <div class="outbox hidden">
         <button type="button" data-action="resend"
@@ -194,7 +194,7 @@ postTemplate.innerHTML = `
     <span class="nick"></span><span class="bullet">•</span
     ><span class="date"></span>
   </div>
-  <p class="excerpt"></p>
+  <p class="excerpt" dir="auto"></p>
   <div class="attachments"></div>
   <div class="post-footer">
     <button class="replies" data-action="article">
@@ -228,7 +228,7 @@ articleTemplate.innerHTML = `
     ><span class="date"></span>
   </div>
   <nav class="outline hidden" data-t-aria="chat.timeline.outline"></nav>
-  <div class="post-text"></div>
+  <div class="post-text" dir="auto"></div>
   <div class="attachments"></div>
   <div class="reactions"></div>
   <button
@@ -371,12 +371,8 @@ const nameMentions = (root, nameOf) => {
   }
 };
 
-const noteOf = (message, delivery = '', deleter = '') => {
-  if (isDeleted(message)) {
-    return deleter
-      ? t('chat.timeline.deletedBy', { name: deleter })
-      : t('chat.timeline.deleted');
-  }
+const noteOf = (message, delivery = '', deletion = '') => {
+  if (isDeleted(message)) return deletion || t('chat.timeline.deleted');
   if (message.unreadable) return t('chat.timeline.unreadable');
   const edited =
     typeof message.edited === 'number' ? t('chat.timeline.edited') : '';
@@ -412,7 +408,7 @@ const fillPostHeader = (element, post, name, details) => {
   element.classList.add('deleted');
   element.querySelector('.more').remove();
   title.className = 'note';
-  title.textContent = noteOf(post, '', details.deleter);
+  title.textContent = noteOf(post, '', details.deletion);
   if (!details.restorable) return;
   const outbox = cloneTemplate(messageTemplate, '.outbox');
   fillOutbox(outbox, post, details);
@@ -445,8 +441,9 @@ const fillTime = (element, message) => {
   const sent = dateOf(message.timestamp);
   const { edited } = message;
   const isEdited = typeof edited === 'number' && !isDeleted(message);
-  time.title = isEdited
-    ? t('chat.timeline.editedAt', { sent, edited: dateOf(edited) })
+  const changed = isEdited ? dateOf(edited) : '';
+  time.title = changed
+    ? t('chat.timeline.editedAt', { sent, edited: changed })
     : sent;
 };
 
@@ -483,6 +480,13 @@ const toolIcon = (action) => {
   return icon?.cloneNode(true);
 };
 
+const reactedText = (mine, people, emoji) => {
+  const names = formatList(people);
+  if (!mine) return t('chat.timeline.reacted', { names, emoji });
+  if (!names) return t('chat.timeline.reacted.byYou', { emoji });
+  return t('chat.timeline.reacted.withYou', { names, emoji });
+};
+
 const createReaction = ({ reaction, count, mine, names }) => {
   const button = cloneTemplate(reactionButtonTemplate, '.reaction');
   const emoji = REACTIONS[reaction];
@@ -490,12 +494,9 @@ const createReaction = ({ reaction, count, mine, names }) => {
   button.dataset.count = count;
   button.classList.toggle('mine', mine);
   button.setAttribute('aria-pressed', `${mine}`);
-  button.title = t('chat.timeline.reacted', {
-    names: names.join(', '),
-    emoji,
-  });
+  button.title = reactedText(mine, names, emoji);
   button.querySelector('.emoji').textContent = emoji;
-  button.querySelector('.count').textContent = count;
+  button.querySelector('.count').textContent = formatNumber(count);
   return button;
 };
 
@@ -775,7 +776,7 @@ class ChatTimeline extends globalThis.HTMLElement {
     element.querySelector('.note').textContent = noteOf(
       message,
       details.delivery,
-      details.deleter,
+      details.deletion,
     );
     fillOutbox(element.querySelector('.outbox'), message, details);
     const origin = originOf(message, name);
@@ -788,7 +789,7 @@ class ChatTimeline extends globalThis.HTMLElement {
     const { replyCount } = details;
     const replies = element.querySelector('.replies');
     replies.classList.toggle('hidden', replyCount === 0);
-    replies.querySelector('.count').textContent = replyCount;
+    replies.querySelector('.count').textContent = formatNumber(replyCount);
     replies.setAttribute(
       'aria-label',
       t('chat.timeline.replies', { count: replyCount }),

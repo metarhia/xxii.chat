@@ -4,6 +4,7 @@ import { sizeText, timeText } from './recording-files.js';
 import { t } from './locale.js';
 import { fill } from './locale-view.js';
 import { button, element, emit, paintRange } from './view.js';
+import { inlineStep } from './view.js';
 
 const ACTIONS = {
   'recording-play': 'play',
@@ -562,8 +563,9 @@ class RecordingsLibrary extends Element {
     const columns = getComputedStyle(this.#list).gridTemplateColumns.split(
       ' ',
     ).length;
-    if (key === 'ArrowRight') return rows[index + 1] ?? row;
-    if (key === 'ArrowLeft') return rows[index - 1] ?? row;
+    const step = inlineStep(this.#list, 1);
+    if (key === 'ArrowRight') return rows[index + step] ?? row;
+    if (key === 'ArrowLeft') return rows[index - step] ?? row;
     if (key === 'ArrowUp') return rows[index - columns] ?? row;
     const next = index + columns;
     const lastRow = Math.floor((rows.length - 1) / columns);

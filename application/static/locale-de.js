@@ -1,6 +1,7 @@
 const texts = {
   'time.today': 'Heute',
   'time.yesterday': 'Gestern',
+  'list.separator': ', ',
   'settings.appearance.theme.group': 'Design',
   'settings.appearance.messages.group': 'Nachrichten',
   'settings.appearance.theme': 'Design',
@@ -28,6 +29,10 @@ const texts = {
   'error.session.wait': 'Zu viele Versuche, warten Sie einen Moment',
   'error.session.password': 'Verwenden Sie mindestens 8 Zeichen',
   'error.session.worker': 'Der Service Worker ist nicht bereit',
+  'error.session.locked': 'Der Speicher ist gesperrt',
+  'error.session.expired': 'Die Sitzung ist beendet',
+  'error.session.unprotected': 'Der Speicher ist nicht geschützt',
+  'error.session.unsupported': 'Kein Browserspeicher verfügbar',
   'error.periods.unverifiable':
     'die Einträge des Knotens lassen sich nicht prüfen',
   'error.periods.disabled':
@@ -721,7 +726,7 @@ const texts = {
   'settings.device.log.clearing':
     'Alle Daten auf diesem Gerät werden gelöscht...',
   'settings.device.log.cleared': 'Alle Daten auf diesem Gerät gelöscht',
-  'settings.device.log.clearPart': '{part} konnte nicht gelöscht werden:',
+  'settings.device.log.clearPart': 'Löschen fehlgeschlagen ({part}):',
   'settings.device.log.recordings':
     'Aufnahmen gelöscht: {removed}, fehlgeschlagen: {failed}',
   'settings.device.log.recordingsFailed':
@@ -732,6 +737,7 @@ const texts = {
   'settings.device.log.settings': 'Einstellungen zurückgesetzt',
   'error.call.notFound': 'Anruf nicht gefunden',
   'error.call.join': 'Beitritt nicht möglich',
+  'error.call.joined': 'Dieses Konto ist auf einem anderen Gerät beigetreten',
   'error.call.recordJoin': 'Treten Sie dem Anruf bei, um ihn aufzunehmen',
   'error.call.sound': 'Ton ist in diesem Browser nicht verfügbar',
   'error.call.speakerTest':
@@ -739,7 +745,6 @@ const texts = {
   'error.call.noDevices': 'Dieser Browser hat keine Kamera und kein Mikrofon',
   'error.call.screenVideo':
     'Es wurde kein laufendes Bildschirmvideo zurückgegeben.',
-  'error.call.playback': 'Audiowiedergabe hat das Zeitlimit überschritten',
   'error.call.mirrorTrack': 'Spiegel-Worker hat keine Spur',
   'error.call.mirrorFrame': 'Spiegel-Worker hat kein Bild erzeugt',
   'error.call.mirrorVideo': 'Videofehler',
@@ -774,6 +779,9 @@ const texts = {
   'call.tile.line.on': '{name} · Mikrofon an',
   'call.tile.line.off': '{name} · Mikrofon aus',
   'call.tile.line.wait': '{state}… · {name}',
+  'call.link.connected': 'verbunden',
+  'call.link.connecting': 'verbindet',
+  'call.link.reconnecting': 'verbindet erneut',
   'call.tile.paused': ' · Kamera pausiert',
   'call.tile.backstage': ' · Backstage',
   'call.tile.screen': '{name} · Bildschirm',
@@ -950,8 +958,8 @@ const texts = {
   'call.record.paused': '● Aufnahme pausiert {time}',
   'call.people.menu': 'Personen · {count}',
   'call.people.menu.waiting': {
-    one: 'Personen · {count} · {waiting} wartet',
-    other: 'Personen · {count} · {waiting} warten',
+    one: 'Personen · {people} · {count} wartet',
+    other: 'Personen · {people} · {count} warten',
   },
   'call.chat.menu': 'Chat · {count} ungelesen',
   'call.layout': 'Layout',
@@ -997,6 +1005,7 @@ const texts = {
   'call.leave.both':
     'Sie nehmen auf und sind live. Beides stoppen und verlassen?',
   'call.leave.stopRecording': 'Aufnahme stoppen?',
+  'call.leave.stopRecording.action': 'stoppen',
   'call.locked': 'Anruf ist gesperrt',
   'call.full': 'Anruf ist voll',
   'call.denied': 'Der Admin hat Sie nicht hereingelassen',
@@ -1026,6 +1035,7 @@ const texts = {
   'call.request.screen': '{name} hat Ihren Bildschirm gestoppt',
   'call.request.unmute': '{name} bittet Sie, die Stummschaltung aufzuheben',
   'call.removed': 'entfernt von {name}',
+  'call.removed.someone': 'Sie wurden entfernt',
   'call.tab.waiting': {
     one: '{count} wartet',
     other: '{count} warten',
@@ -1053,6 +1063,9 @@ const texts = {
   'call.ice.line': 'ICE {state}',
   'call.stats.mirror': 'Spiegel: {state}',
   'call.stats.mirror.off': 'aus',
+  'call.stats.mirror.failed': 'fehlgeschlagen',
+  'call.stats.mirror.processor': 'processor',
+  'call.stats.mirror.canvas': 'canvas',
   'call.stats.relay': 'Relay für {from} und {to}',
   'call.codec.unavailable':
     'Codec-Einstellungen sind in diesem Browser nicht verfügbar.',
@@ -1131,6 +1144,7 @@ const texts = {
   'recording.guest': 'Gast',
   'recording.capture.unavailable':
     'Kamera- und Mikrofonerfassung sind nicht verfügbar.',
+  'recording.capture.name': 'Aufnahme',
   'recording.capture.noScreen': 'Bildschirmerfassung ist nicht verfügbar.',
   'recording.panel.label': 'Aufnahme',
   'recording.panel.quality': 'Qualität',
@@ -1209,18 +1223,6 @@ const texts = {
   },
   'recording.date.today': 'heute',
   'recording.date.yesterday': 'gestern',
-  'recording.month.0': 'Jan',
-  'recording.month.1': 'Feb',
-  'recording.month.2': 'Mär',
-  'recording.month.3': 'Apr',
-  'recording.month.4': 'Mai',
-  'recording.month.5': 'Jun',
-  'recording.month.6': 'Jul',
-  'recording.month.7': 'Aug',
-  'recording.month.8': 'Sep',
-  'recording.month.9': 'Okt',
-  'recording.month.10': 'Nov',
-  'recording.month.11': 'Dez',
   'recording.size.b': 'B',
   'recording.size.kb': 'KB',
   'recording.size.mb': 'MB',
@@ -1296,6 +1298,7 @@ const texts = {
     other: '{count} ausgewählte Aufnahmen aus dem Browserspeicher löschen?',
   },
   'recording.delete.title.one': '„{name}“ aus dem Browserspeicher löschen?',
+  'recording.delete.action': 'löschen',
   'recording.delete.failedMany': {
     one: '{failed} von {count} Aufnahme konnte nicht gelöscht werden.',
     other: '{failed} von {count} Aufnahmen konnten nicht gelöscht werden.',
@@ -1394,6 +1397,33 @@ const texts = {
   'recording.error.noVideo': 'Der Encoder hat kein Video erzeugt',
   'recording.error.editBusy':
     'Die bearbeitete Kopie ist in einem anderen Tab geöffnet',
+  'recording.error.mixing': 'Audiomischung ist nicht verfügbar',
+  'recording.error.poster':
+    'Für die bearbeitete Kopie konnte kein Vorschaubild erstellt werden.',
+  'recording.error.cannotRender':
+    'Dieser Browser kann keine bearbeitete Aufnahme rendern.',
+  'recording.error.tabHidden':
+    'Lassen Sie diesen Tab während des Speicherns sichtbar. Versuchen Sie es erneut.',
+  'recording.error.cannotCapture':
+    'Dieser Browser kann keine bearbeiteten Videobilder erfassen.',
+  'recording.error.encoderFailed': 'Der Video-Encoder ist ausgefallen.',
+  'recording.error.editTooLarge':
+    'Der Encoder hat das Größenlimit überschritten. Verringern Sie Qualität oder Auflösung.',
+  'recording.error.storageSlow':
+    'Der Browserspeicher war zu langsam für das Video.',
+  'recording.error.remuxResult':
+    'Das Remux-Ergebnis konnte nicht gelesen werden.',
+  'recording.error.noGop':
+    'Es bleibt keine vollständige GOP übrig. Erweitern Sie den Bereich oder wählen Sie den Modus „Bildgenau“.',
+  'recording.error.mp4Layout':
+    'Diese MP4-Struktur lässt sich nicht verlustfrei schneiden.',
+  'recording.error.webmLayout':
+    'Diese WebM-Struktur lässt sich nicht verlustfrei schneiden.',
+  'recording.error.audioDecode':
+    'Der Browser kann diese Audiospur nicht dekodieren.',
+  'recording.error.waveform': 'Die Wellenform konnte nicht gelesen werden.',
+  'recording.error.analysis':
+    'Audioanalyse ist für dieses Video nicht verfügbar.',
   'recording.editor.label': 'Aufnahme bearbeiten',
   'recording.editor.chapters': 'Kapitel',
   'recording.editor.publish': 'Speichern und veröffentlichen…',
@@ -1642,6 +1672,15 @@ const texts = {
   'studio.bannerEmpty': 'Geben Sie einen Bannertext ein',
   'studio.sceneEmpty': 'Geben Sie einen Szenennamen ein',
   'studio.error.sceneDeleted': 'Diese Szene wurde gelöscht',
+  'studio.error.storage': 'Studio-Speicher ist nicht verfügbar',
+  'studio.error.account': 'Studio-Konto geändert',
+  'studio.error.changed': 'Studio-Einstellungen geändert',
+  'studio.error.limit': 'Studio-Einstellungen überschreiten das Speicherlimit',
+  'studio.error.busy':
+    'Der Studio-Speicher ist beschäftigt. Versuchen Sie es später erneut.',
+  'studio.error.video': 'Video nicht unterstützt oder nicht lesbar',
+  'studio.error.clipAudio': 'Clip-Ton des Programms ist nicht verfügbar',
+  'studio.error.music': 'Musik des Programms ist nicht verfügbar',
   'stream.destinations': 'Ziele',
   'stream.save': 'Ziel speichern',
   'stream.cancel': 'Abbrechen',
@@ -1687,7 +1726,8 @@ const texts = {
     'erneuter Versuch in {seconds} s (Versuch {attempt} von {max})',
   'stream.giveUp':
     'Stream zu {name} nach {count} fehlgeschlagenen Versuchen gestoppt',
-  'stream.limited': 'begrenzt durch {reason}',
+  'stream.limited.bandwidth': 'begrenzt durch Bandbreite',
+  'stream.limited.cpu': 'begrenzt durch CPU',
   'stream.loss': '{percent} % Verlust',
   'stream.fps': '{fps} fps',
   'stream.live': 'LIVE',
@@ -1703,6 +1743,8 @@ const texts = {
   'stream.error.noAnswer': 'keine Antwort',
   'stream.error.unreachable': 'Endpunkt nicht erreichbar',
   'stream.error.relay': 'Relay fehlgeschlagen',
+  'stream.error.refused': 'die Adresse ist nicht erlaubt',
+  'stream.error.rate': 'zu viele Anfragen',
   'watch.title': 'Geteiltes Video',
   'watch.opening': 'Video wird geöffnet…',
   'watch.keep': 'Kopie behalten',
@@ -1711,8 +1753,8 @@ const texts = {
   'watch.retry': 'Wiedergabe erneut versuchen',
   'watch.copyTime': 'Link zur aktuellen Zeit kopieren',
   'watch.replyTime': 'Zur aktuellen Zeit antworten',
-  'watch.later': 'Watch Later',
-  'watch.later.remove': 'Aus Watch Later entfernen',
+  'watch.later': 'Später ansehen',
+  'watch.later.remove': 'Aus „Später ansehen“ entfernen',
   'watch.playlist.add': 'Zur Wiedergabeliste hinzufügen',
   'watch.transcript.show': 'Transkript zeigen',
   'watch.lists': 'Wiedergabelisten',
@@ -1720,6 +1762,7 @@ const texts = {
   'watch.shareNote':
     'Dieser Tab teilt geprüfte Teile dieses Videos, solange er offen ist.',
   'watch.documentTitle': '{name} · xxii.chat',
+  'watch.pageTitle': 'Ansehen · xxii.chat',
   'watch.traffic.in': '↓ {peers} von Zuschauern, {node} vom Knoten',
   'watch.traffic.out': '↑ {served}',
   'watch.copy.progress': {
@@ -1756,6 +1799,7 @@ const texts = {
   'watch.library.videos': 'Videos',
   'watch.library.delete': 'Wiedergabeliste löschen',
   'watch.library.deleteConfirm': 'Die Wiedergabeliste „{name}“ löschen?',
+  'watch.library.deleteAction': 'löschen',
   'watch.library.create': 'Erstellen',
   'watch.import.video': 'Video',
   'watch.import.preparing': 'Wird vorbereitet',
@@ -2088,10 +2132,18 @@ const texts = {
   'chat.groups.addContact': 'Einen Kontakt hinzufügen',
   'chat.groups.addFailed': 'Diese Person konnte nicht hinzugefügt werden',
   'chat.groups.addPerson': 'oder eine Person nach ID',
-  'chat.groups.added.admin': 'hat {names} zum Admin gemacht',
-  'chat.groups.added.member': 'hat {names} hinzugefügt',
-  'chat.groups.added.owner': 'hat {names} zum Eigentümer gemacht',
-  'chat.groups.added.reader': 'hat {names} als Leser hinzugefügt',
+  'chat.groups.added.admin': '{who} hat {names} zum Admin gemacht',
+  'chat.groups.added.admin.byYou': 'Sie haben {names} zum Admin gemacht',
+  'chat.groups.added.admin.toYou': '{who} hat Sie zum Admin gemacht',
+  'chat.groups.added.member': '{who} hat {names} hinzugefügt',
+  'chat.groups.added.member.byYou': 'Sie haben {names} hinzugefügt',
+  'chat.groups.added.member.toYou': '{who} hat Sie hinzugefügt',
+  'chat.groups.added.owner': '{who} hat {names} zum Eigentümer gemacht',
+  'chat.groups.added.owner.byYou': 'Sie haben {names} zum Eigentümer gemacht',
+  'chat.groups.added.owner.toYou': '{who} hat Sie zum Eigentümer gemacht',
+  'chat.groups.added.reader': '{who} hat {names} als Leser hinzugefügt',
+  'chat.groups.added.reader.byYou': 'Sie haben {names} als Leser hinzugefügt',
+  'chat.groups.added.reader.toYou': '{who} hat Sie als Leser hinzugefügt',
   'chat.groups.addedBy': 'Hinzugefügt von {name}',
   'chat.groups.addedByOn': 'Hinzugefügt von {name} am {date}',
   'chat.groups.already': 'Diese Person ist bereits in der Gruppe',
@@ -2100,10 +2152,16 @@ const texts = {
   'chat.groups.closed': 'Geschlossene Gruppe',
   'chat.groups.conflict.chat':
     '{who} hat die Angaben des Chats zur gleichen Zeit geändert: „{theirs}“. Ihre wurden nicht gespeichert: „{own}“',
+  'chat.groups.conflict.chat.byYou':
+    'Sie haben die Angaben des Chats zur gleichen Zeit auf einem anderen Gerät geändert: „{theirs}“. Die Änderungen von diesem Gerät wurden nicht gespeichert: „{own}“',
   'chat.groups.conflict.feed':
     '{who} hat die Angaben des Feeds zur gleichen Zeit geändert: „{theirs}“. Ihre wurden nicht gespeichert: „{own}“',
+  'chat.groups.conflict.feed.byYou':
+    'Sie haben die Angaben des Feeds zur gleichen Zeit auf einem anderen Gerät geändert: „{theirs}“. Die Änderungen von diesem Gerät wurden nicht gespeichert: „{own}“',
   'chat.groups.conflict.group':
     '{who} hat die Angaben der Gruppe zur gleichen Zeit geändert: „{theirs}“. Ihre wurden nicht gespeichert: „{own}“',
+  'chat.groups.conflict.group.byYou':
+    'Sie haben die Angaben der Gruppe zur gleichen Zeit auf einem anderen Gerät geändert: „{theirs}“. Die Änderungen von diesem Gerät wurden nicht gespeichert: „{own}“',
   'chat.groups.create': 'Erstellen',
   'chat.groups.createFailed.chat': 'Der Chat konnte nicht erstellt werden',
   'chat.groups.createFailed.feed': 'Der Feed konnte nicht erstellt werden',
@@ -2188,15 +2246,23 @@ const texts = {
   'chat.groups.new.chat': 'Neuer Chat',
   'chat.groups.new.feed': 'Neuer Feed',
   'chat.groups.new.group': 'Neue Gruppe',
-  'chat.groups.note.became.admin': 'wurde Admin',
-  'chat.groups.note.became.member': 'wurde Mitglied',
-  'chat.groups.note.became.reader': 'wurde Leser',
-  'chat.groups.note.created': 'hat die Gruppe erstellt',
+  'chat.groups.note.became.admin': '{who} wurde Admin',
+  'chat.groups.note.became.admin.byYou': 'Sie wurden Admin',
+  'chat.groups.note.became.member': '{who} wurde Mitglied',
+  'chat.groups.note.became.member.byYou': 'Sie wurden Mitglied',
+  'chat.groups.note.became.reader': '{who} wurde Leser',
+  'chat.groups.note.became.reader.byYou': 'Sie wurden Leser',
+  'chat.groups.note.created': '{who} hat die Gruppe erstellt',
+  'chat.groups.note.created.byYou': 'Sie haben die Gruppe erstellt',
   'chat.groups.note.details': '{who} hat die Angaben der Gruppe geändert',
-  'chat.groups.note.left': 'hat die Gruppe verlassen',
-  'chat.groups.note.line': '{who} {parts}',
+  'chat.groups.note.details.byYou': 'Sie haben die Angaben der Gruppe geändert',
+  'chat.groups.note.left': '{who} hat die Gruppe verlassen',
+  'chat.groups.note.left.byYou': 'Sie haben die Gruppe verlassen',
   'chat.groups.note.named': '{who} hat die Gruppe „{name}“ genannt',
-  'chat.groups.note.removed': 'hat {names} entfernt',
+  'chat.groups.note.named.byYou': 'Sie haben die Gruppe „{name}“ genannt',
+  'chat.groups.note.removed': '{who} hat {names} entfernt',
+  'chat.groups.note.removed.byYou': 'Sie haben {names} entfernt',
+  'chat.groups.note.removed.toYou': '{who} hat Sie entfernt',
   'chat.groups.openNote':
     'Ein Chat für alle ist für den Server lesbar: Jede Person könnte ohnehin eintreten und ihn lesen.',
   'chat.groups.own.admin':
@@ -2246,6 +2312,7 @@ const texts = {
   'chat.groups.role.reader': 'Leser',
   'chat.groups.roleFailed': 'Die Rolle konnte nicht geändert werden',
   'chat.groups.roleOf': 'Rolle von {name}',
+  'chat.groups.roleOf.you': 'Ihre Rolle',
   'chat.groups.save': 'Speichern',
   'chat.groups.status.failed': ' · abgelehnt',
   'chat.groups.status.pending': ' · wird gesendet',
@@ -2282,6 +2349,7 @@ const texts = {
   'chat.media.exitFull': 'Vollbild verlassen',
   'chat.media.loadingVideo': 'Video wird geladen…',
   'chat.media.loadingVoice': 'Sprachnachricht wird geladen…',
+  'chat.media.megabytes': '{size} MB',
   'chat.media.mute': 'Stummschalten',
   'chat.media.pause': 'Pause',
   'chat.media.pauseVideo': 'Videonachricht pausieren',
@@ -2441,6 +2509,8 @@ const texts = {
   'chat.timeline.delete': 'Löschen',
   'chat.timeline.deleted': 'Nachricht gelöscht',
   'chat.timeline.deletedBy': 'Nachricht gelöscht von {name}',
+  'chat.timeline.deletedBy.moderator': 'Nachricht gelöscht von einem Moderator',
+  'chat.timeline.deletedBy.you': 'Sie haben die Nachricht gelöscht',
   'chat.timeline.edit': 'Bearbeiten (E)',
   'chat.timeline.edit.aria': 'Bearbeiten',
   'chat.timeline.editMessage': 'Nachricht bearbeiten',
@@ -2456,6 +2526,8 @@ const texts = {
   'chat.timeline.outline': 'Gliederung',
   'chat.timeline.postActions': 'Aktionen',
   'chat.timeline.reacted': 'Mit {emoji} reagiert: {names}',
+  'chat.timeline.reacted.byYou': 'Sie haben mit {emoji} reagiert',
+  'chat.timeline.reacted.withYou': 'Mit {emoji} reagiert: {names} und Sie',
   'chat.timeline.read': 'Vorlesen (L)',
   'chat.timeline.read.aria': 'Vorlesen',
   'chat.timeline.replies': {
@@ -2842,6 +2914,11 @@ const texts = {
   'shell.switcher.chatName': 'Chatname',
   'shell.switcher.empty': 'Nichts gefunden',
   'shell.switcher.hidden': 'ausgeblendet',
+  'shell.switcher.kind.chat': 'Chat',
+  'shell.switcher.kind.command': 'Befehl',
+  'shell.switcher.kind.contact': 'Kontakt',
+  'shell.switcher.kind.feed': 'Feed',
+  'shell.switcher.kind.group': 'Gruppe',
   'shell.switcher.new': {
     one: '{count} neu',
     other: '{count} neu',
@@ -2854,6 +2931,7 @@ const texts = {
   'sidebar.actions': 'Aktionen',
   'sidebar.activity.cancel': 'Abbrechen',
   'sidebar.activity.cancelNamed': '{title} abbrechen',
+  'sidebar.activity.percent': '{percent} %',
   'sidebar.brand': 'xxii.chat',
   'sidebar.brand.leave': '{name} verlassen',
   'sidebar.browse.chat': 'Chats entdecken',
@@ -2979,7 +3057,6 @@ const texts = {
     one: '{count} Nachricht gelöscht',
     other: '{count} Nachrichten gelöscht',
   },
-  'chat.deleted.moderator': 'ein Moderator',
   'chat.delivery.read': 'gelesen',
   'chat.delivery.readCopyFailed': 'gelesen · Kopie fehlgeschlagen',
   'chat.empty.loading': 'Nachrichten werden geladen…',
@@ -3119,7 +3196,7 @@ const texts = {
   'shell.command.capture': 'Neue Aufnahme',
   'shell.command.continueWatching': 'Weiterschauen',
   'shell.command.followed': 'Threads, denen Sie folgen',
-  'shell.command.later': 'Watch Later',
+  'shell.command.later': 'Später ansehen',
   'shell.command.playlists': 'Wiedergabelisten',
   'shell.command.recordings': 'Aufnahmen',
   'shell.command.saved': 'Gespeicherte Nachrichten',
@@ -3183,6 +3260,15 @@ const texts = {
   'access.done.accept': 'Das Konto ist angenommen',
   'access.done.refuse': 'Die Anfrage ist abgelehnt',
   'access.done.withdraw': 'Der Dienst für das Konto ist zurückgezogen',
+  'error.access.administrator':
+    'Einem Administrator des Knotens kann der Dienst nicht entzogen werden',
+  'error.access.busy':
+    'Zu viele Anfragen warten auf eine Entscheidung. Versuchen Sie es später erneut.',
+  'error.access.forbidden': 'Das darf nur ein Administrator des Knotens',
+  'error.access.rate':
+    'Zu viele Anfragen von Ihrer Adresse. Versuchen Sie es später erneut.',
+  'error.access.state':
+    'Diese Entscheidung passt nicht mehr zum Zustand des Kontos',
   'error.avatar.type':
     'Wählen Sie ein JPEG, PNG, WebP, GIF oder AVIF bis 10 MB.',
   'error.avatar.open': 'Dieses Bild konnte nicht geöffnet werden.',
@@ -3218,6 +3304,17 @@ const texts = {
   'error.speech.network': 'Der Browser-Sprachdienst war nicht erreichbar',
   'error.speech.aborted': 'Die Spracherkennung wurde unterbrochen',
   'error.speech.failed': 'Spracherkennung fehlgeschlagen',
+  'error.speech.timeout': 'Zeitüberschreitung der Spracherkennung',
+  'error.speech.slow': 'Das Medium brauchte zu lange zum Laden',
+  'error.speech.voice': 'Für {language} ist keine Browserstimme verfügbar',
+  'error.speech.aloud': 'Der Text konnte nicht vorgelesen werden ({reason})',
+  'storage.part.serviceWorkers': 'Service Worker',
+  'storage.part.buckets': 'Storage-Buckets',
+  'storage.part.caches': 'Caches',
+  'storage.part.databases': 'Datenbanken',
+  'storage.part.files': 'Dateien',
+  'storage.part.local': 'lokaler Speicher',
+  'storage.part.cookies': 'Cookies',
   'storage.group.blobs': 'Gespeicherte Dateien und Medien',
   'storage.group.pending': 'Temporäre Dateien',
   'storage.group.replica': 'Lokale Nachrichten und Einträge',
@@ -3271,6 +3368,8 @@ const texts = {
   'protection.trusted.named': 'Vertrauenswürdiger Server {name}',
   'protection.trusted': 'Vertrauenswürdiger Server',
   'protection.unencrypted': 'Unverschlüsselte Verbindung zu {name}. {readable}',
+  'protection.unencrypted.server':
+    'Unverschlüsselte Verbindung zum Server. {readable}',
   'protection.notConnected': 'Nicht verbunden',
   'protection.application':
     'Ende-zu-Ende verschlüsselt; der Server speichert Geheimtext',

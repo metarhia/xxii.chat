@@ -3,6 +3,7 @@ import { t } from './locale.js';
 import { captureLocalPreferences, preferencesFor } from './preferences.js';
 import { resetSettings, resetPersonal } from './settings-reset.js';
 import { clearSiteData, announceCleared } from './site-data.js';
+import { partText, partsText } from './site-data.js';
 
 class DeviceActions {
   isChecking = false;
@@ -82,11 +83,11 @@ class DeviceActions {
     }
     for (const { part, error } of failed) {
       app.logger.log(
-        t('settings.device.log.clearPart', { part }),
+        t('settings.device.log.clearPart', { part: partText(part) }),
         error.message,
       );
     }
-    const parts = failed.map(({ part }) => part).join(', ');
+    const parts = partsText(failed);
     const text = t('settings.device.clear.failed', { parts });
     app.showNotification(text, 'error');
   }

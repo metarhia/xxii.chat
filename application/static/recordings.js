@@ -1,6 +1,6 @@
 import { POSTER_FILE, TYPES, typeOf } from './recording-files.js';
 import { programFileOf, recordingUrlOf } from './recording-files.js';
-import { dateText, isDated, titleOf } from './recording-files.js';
+import { dateText, isDated, titleOf, SOLO_NAME } from './recording-files.js';
 import { timeText, sizeText } from './recording-files.js';
 import { isExternalRecording, isFinishedRecording } from './recording-files.js';
 import { recordingLockOf } from './recording-files.js';
@@ -91,10 +91,13 @@ const labelsOf = (meta, now = Date.now()) => {
   const { duration, size, started } = meta;
   const state = trimmedOf(meta.state);
   const hasDate = isDated(started);
-  const chat =
-    trimmedOf(meta.chatName) || trimmedOf(meta.chat) || t('recording.noChat');
+  const place = trimmedOf(meta.chatName) || trimmedOf(meta.chat);
+  const isSolo = place === SOLO_NAME && trimmedOf(meta.chat) === '';
+  const chat = isSolo
+    ? t('recording.capture.name')
+    : place || t('recording.noChat');
   const saved = trimmedOf(meta.title);
-  const isDefault = hasDate && saved === titleOf(chat, started);
+  const isDefault = hasDate && saved === titleOf(place || chat, started);
   const isRenamed = saved !== '' && !isDefault;
   const date = hasDate ? dateText(started, now) : t('recording.unknownDate');
   const sizeLabel = Number.isFinite(size)
@@ -858,8 +861,8 @@ class Recordings {
           t('recording.properties.dimensions'),
           media.width
             ? t('recording.properties.frame', {
-                width: media.width,
-                height: media.height,
+                width: `${media.width}`,
+                height: `${media.height}`,
               })
             : t('recording.properties.audioOnly'),
         ],
@@ -1116,7 +1119,7 @@ class Recordings {
       const allowed = await askConfirm({
         title: t(`recording.delete.title.${form}`, subject),
         lines: links > 0 ? [linkLineOf(links)] : [],
-        action: 'delete',
+        action: t('recording.delete.action'),
       });
       if (!allowed) return;
       if (links > 0) await withdrawLinks(entries);

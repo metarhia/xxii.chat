@@ -1,5 +1,6 @@
 import { askConfirm } from './confirm-dialog.js';
-import { clearSiteData, announceCleared } from './site-data.js';
+import { clearSiteData, announceCleared, partsText } from './site-data.js';
+import { sessionText } from './session-client.js';
 import { t } from './locale.js';
 import { fill } from './locale-view.js';
 
@@ -40,7 +41,7 @@ const messageOf = (error) => {
   }
   if (error.code === 'session/timeout') return t('error.lock.busy');
   if (error instanceof RangeError) return t('error.lock.wrong');
-  return error.message;
+  return sessionText(error);
 };
 
 const forgetDevice = async (doc) => {
@@ -48,8 +49,7 @@ const forgetDevice = async (doc) => {
   if (!confirmed) return '';
   const failed = await clearSiteData();
   if (failed.length > 0) {
-    const parts = failed.map(({ part }) => part).join(', ');
-    return t('lock.forgot.failed', { parts });
+    return t('lock.forgot.failed', { parts: partsText(failed) });
   }
   announceCleared();
   doc.defaultView.location.replace('/');

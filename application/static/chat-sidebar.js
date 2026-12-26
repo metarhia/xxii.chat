@@ -3,7 +3,7 @@ import { colorOf, initialsOf, showPhoto } from './avatar.js';
 import { createIcon } from './icons.js';
 import { protectionBoard } from './protection-board.js';
 import { sidebarButton } from './sidebar-row.js';
-import { t } from './locale.js';
+import { formatNumber, plain, t } from './locale.js';
 import { fill } from './locale-view.js';
 import {
   cloneTemplate,
@@ -177,12 +177,13 @@ const paintActivityProgress = (row, { detail, progress }) => {
     ? Math.round(Math.min(1, Math.max(0, progress)) * 100)
     : null;
   const label = row.querySelector('.activity-detail');
-  const value = percent === null ? '' : `${percent}%`;
+  const value =
+    percent === null ? '' : plain('sidebar.activity.percent', { percent });
   const text = [detail, value].filter(Boolean).join(' · ');
   if (label.textContent !== text) label.textContent = text;
   const track = row.querySelector('.activity-track');
   const fillBar = track.querySelector('.activity-fill');
-  fillBar.style.width = value;
+  fillBar.style.width = percent === null ? '' : `${percent}%`;
   if (percent === null) {
     track.removeAttribute('aria-valuenow');
     return;
@@ -280,14 +281,14 @@ const item = (view, existing) => {
   setBadge(badge, view.unread);
   const isMentioned = view.mentions > 0 && view.unread > 0;
   badge.classList.toggle('mentioned', isMentioned);
-  if (isMentioned) badge.textContent = `@${view.unread}`;
+  if (isMentioned) badge.textContent = `@${formatNumber(view.unread)}`;
   const mine = node.querySelector('.mine');
   mine.dataset.chat = view.chat;
-  mine.textContent = `↩ ${view.replies}`;
+  mine.textContent = `↩ ${formatNumber(view.replies)}`;
   mine.classList.toggle('hidden', view.replies === 0);
   const call = node.querySelector('.call-mark');
   call.classList.toggle('hidden', view.call === null);
-  call.textContent = view.call === null ? '' : `📞 ${view.call}`;
+  call.textContent = view.call === null ? '' : `📞 ${formatNumber(view.call)}`;
   return node;
 };
 

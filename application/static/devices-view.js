@@ -1,5 +1,5 @@
 import { fingerprintRows, isEventId } from './ids.js';
-import { plain, t } from './locale.js';
+import { formatList, plain, t } from './locale.js';
 
 const KIND_TEXT = new Map([
   ['full', 'account.kind.full'],
@@ -105,7 +105,7 @@ const needsRecovery = (model, reminder, now) => {
 const lostText = (changes) =>
   changes.length === 0
     ? t('account.lost.none')
-    : t('account.lost.changes', { changes: changes.join(', ') });
+    : t('account.lost.changes', { changes: formatList(changes) });
 
 const labelOf = (device, labels) => {
   const label = labels?.[device.deviceId];

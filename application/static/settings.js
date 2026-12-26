@@ -25,6 +25,7 @@ import {
   parsePreference,
 } from './conflict-strategies.js';
 import { LOCK_KEY, lockSettingsOf, lockText } from './session-rules.js';
+import { sessionText } from './session-client.js';
 
 const DEFAULT_SECTION = 'profile';
 const SECURITY_DONE = {
@@ -37,7 +38,7 @@ const securityError = (error) => {
   if (error.code === 'session/wrong') return t('error.session.wrong');
   if (error.code === 'session/wait') return t('error.session.wait');
   if (error instanceof RangeError) return t('error.session.password');
-  return error.message;
+  return sessionText(error);
 };
 
 const protectionOutcome = async (session) => {
@@ -84,17 +85,19 @@ class SettingsView {
     };
     this.appearance.watch(paintSettings);
     paintSettings(this.appearance.settings);
+    const report = (error) => {
+      paintSettings(this.appearance.settings);
+      this.hooks.report?.(error);
+    };
     const save = ({ detail }) => {
-      this.appearance.set(detail.name, detail.value);
-      if (detail.name === 'language') {
-        this.applyLanguage().catch((error) => this.hooks.report?.(error));
-      }
+      const isSaved = this.appearance.set(detail.name, detail.value);
+      if (detail.name !== 'language') return;
+      if (isSaved) this.applyLanguage().catch(report);
+      else report(new Error('The language is not saved'));
     };
     this.pendingLanguage = false;
     window.addEventListener('languagechange', () => {
-      if (this.appearance.settings.language === 'system') {
-        this.applyLanguage().catch((error) => this.hooks.report?.(error));
-      }
+      if (this.appearance.storedLanguage === 'system') this.showLanguage();
     });
     root.addEventListener('xxii-appearance-change', save);
     root.addEventListener('xxii-notifications-change', save);
@@ -117,7 +120,7 @@ class SettingsView {
     });
     security.addEventListener('xxii-security-action', ({ detail }) => {
       this.secure(detail).catch((error) => {
-        security.error = error.message;
+        security.error = securityError(error);
       });
     });
     security.addEventListener('xxii-security-policy', ({ detail }) => {
@@ -271,10 +274,13 @@ class SettingsView {
   }
 
   async applyLanguage() {
-    const value = this.appearance.settings.language;
-    await preferences.setItem('xxii:language', value);
+    if (await this.appearance.saveLanguage()) this.showLanguage();
+  }
+
+  showLanguage() {
+    this.pendingLanguage = !this.appearance.isLanguageShown;
+    if (!this.pendingLanguage) return;
     if (this.hooks.holdsLanguage?.() === true) {
-      this.pendingLanguage = true;
       this.hooks.notify(t('settings.appearance.language.reload'));
       return;
     }
@@ -284,7 +290,8 @@ class SettingsView {
   releaseLanguage() {
     if (!this.pendingLanguage) return;
     if (this.hooks.holdsLanguage?.() === true) return;
-    location.reload();
+    this.pendingLanguage = !this.appearance.isLanguageShown;
+    if (this.pendingLanguage) location.reload();
   }
 
   sync(key) {

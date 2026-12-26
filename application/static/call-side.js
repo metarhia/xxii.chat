@@ -1,6 +1,6 @@
 import { createIcon } from './icons.js';
-import { t } from './locale.js';
-import { element } from './view.js';
+import { formatList, t } from './locale.js';
+import { element, inlineStep } from './view.js';
 
 const TABS = ['chat', 'people', 'record', 'studio'];
 
@@ -85,7 +85,7 @@ const nextTab = (side, event) => {
   const tab = event.target.closest('.call-tab');
   const step = TAB_STEPS[event.key];
   if (!tab || !step) return null;
-  return stepTab(side, tab, step);
+  return stepTab(side, tab, inlineStep(tab, step));
 };
 
 const paintBadge = (tab, text, isAlert = false) => {
@@ -98,7 +98,7 @@ const paintBadge = (tab, text, isAlert = false) => {
 const nameOf = (name, state) => {
   const parts = [labelOf(name)];
   if (state.badge !== '') parts.push(state.note || state.badge);
-  return parts.join(', ');
+  return formatList(parts);
 };
 
 const paintTab = (tab, shown, state) => {

@@ -34,7 +34,7 @@ import { beginActivity, eachPercent } from './activity.js';
 import { isVideoFile } from './video-library.js';
 import { pickExportFile, mediaNameOf } from './recording-export.js';
 import { timeText } from './recording-files.js';
-import { paintRange, syncChildren } from './view.js';
+import { inlineStep, paintRange, syncChildren } from './view.js';
 import { RecordingTimeline } from './recording-timeline.js';
 import { editChapters, remapTracks, detailsOf } from './video-metadata.js';
 import { textError, shownError } from './coded-error.js';
@@ -358,9 +358,10 @@ class RecordingEditor {
       const tabs = this.tabs;
       const index = tabs.indexOf(event.target);
       if (index === -1) return;
+      const step = inlineStep(list, 1);
       const destinations = {
-        ArrowLeft: (index - 1 + tabs.length) % tabs.length,
-        ArrowRight: (index + 1) % tabs.length,
+        ArrowLeft: (index - step + tabs.length) % tabs.length,
+        ArrowRight: (index + step + tabs.length) % tabs.length,
         Home: 0,
         End: tabs.length - 1,
       };
@@ -913,9 +914,8 @@ class RecordingEditor {
       const [vertical, horizontal] = move;
       const index = this.cutRows.indexOf(row);
       const column = Array.from(row.element.children).indexOf(event.target);
-      this.cutRows[index + vertical]?.element.children[
-        column + horizontal
-      ]?.focus();
+      const aside = inlineStep(row.element, horizontal);
+      this.cutRows[index + vertical]?.element.children[column + aside]?.focus();
     };
     for (const edge of EDGES) {
       const input = row[edge];

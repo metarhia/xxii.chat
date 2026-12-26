@@ -40,6 +40,19 @@ const cover = (doc) => {
   body.replaceChildren(screen);
 };
 
+const SESSION_TEXTS = {
+  ELOCKED: 'error.session.locked',
+  'session/worker': 'error.session.worker',
+  'session/expired': 'error.session.expired',
+  'session/unprotected': 'error.session.unprotected',
+  'session/unsupported': 'error.session.unsupported',
+};
+
+const sessionText = ({ code, message }) => {
+  const key = SESSION_TEXTS[code];
+  return key ? t(key) : message;
+};
+
 const isLocking = (doc = globalThis.document) =>
   doc?.body?.dataset.locked !== undefined;
 
@@ -377,4 +390,4 @@ class SessionClient extends EventTarget {
 
 const createSessionClient = (options) => new SessionClient(options);
 
-export { createSessionClient, isLocking };
+export { createSessionClient, isLocking, sessionText };

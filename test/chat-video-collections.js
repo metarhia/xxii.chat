@@ -442,7 +442,7 @@ test('regular and circular chat videos can play in full screen', async (t) => {
         reset };
     `);
     if (tag === 'xxii-video-attachment') {
-      assert.match(readout.size, /^<?\d+(?:\.\d+)?mb$/);
+      assert.match(readout.size, /^\u2068<?\d+(?:\.\d+)?\u2069mb$/);
       assert.ok(readout.corner && readout.hidden && readout.revealed);
       assert.ok(readout.sought && readout.reset);
     } else {

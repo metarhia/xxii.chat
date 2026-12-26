@@ -1,6 +1,6 @@
 import { createIcon, menuButton } from './icons.js';
 import { findButton, findField, ScreenFind } from './screen-find.js';
-import { t } from './locale.js';
+import { formatNumber, t } from './locale.js';
 import { fill } from './locale-view.js';
 import { emit } from './view.js';
 
@@ -197,7 +197,7 @@ class ChatHeader extends globalThis.HTMLElement {
     parts['chat-info'].classList.toggle('editable', editable);
     const mine = parts['mine-btn'];
     mine.dataset.chat = chat;
-    mine.textContent = `↩ ${replies}`;
+    mine.textContent = `↩ ${formatNumber(replies)}`;
     mine.classList.toggle('hidden', replies === 0);
     const button = parts['call-btn'];
     const live = call.count !== null;

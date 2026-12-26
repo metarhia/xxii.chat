@@ -205,7 +205,8 @@ class SettingsMedia extends globalThis.HTMLElement {
           : t('settings.media.devices.unavailable');
         fillAccess(select, note);
       } else {
-        fillDevice(select, available, saved[name], name);
+        const noun = t(`settings.media.${name}`);
+        fillDevice(select, available, saved[name], noun);
       }
     }
     for (const button of this.querySelectorAll('.allow-devices')) {

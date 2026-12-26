@@ -1,4 +1,4 @@
-import { currentLanguage, t } from './locale.js';
+import { formatTag, t } from './locale.js';
 
 const DEVELOPMENT = Object.freeze({ origins: Object.freeze([]) });
 
@@ -166,10 +166,9 @@ const serverLabel = (kind, name, isPlain) => {
 const warningText = (hops, name) => {
   const isUnknown = hops.some(({ link }) => link === 'unknown');
   if (isUnknown) return t('protection.unknown');
-  return t('protection.unencrypted', {
-    name: name || 'the server',
-    readable: t('protection.readable'),
-  });
+  const readable = t('protection.readable');
+  if (!name) return t('protection.unencrypted.server', { readable });
+  return t('protection.unencrypted', { name, readable });
 };
 
 const describeServer = (kind, facts, development, pinned) => {
@@ -240,7 +239,7 @@ const describeConnecting = (kind = 'mesh') =>
 const describeRetry = (until, now = Date.now()) => {
   if (!Number.isFinite(until) || until <= 0) return '';
   if (until <= now) return t('protection.retry.now');
-  const time = new Intl.DateTimeFormat(currentLanguage(), {
+  const time = new Intl.DateTimeFormat(formatTag(), {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',

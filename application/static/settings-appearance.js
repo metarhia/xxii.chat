@@ -5,6 +5,7 @@ import { createRow, createSegments, createSelect } from './settings-rows.js';
 import { element as create, emit } from './view.js';
 
 const SIZE_LABELS = { s: 'S', m: 'M', l: 'L', xl: 'XL' };
+const OWN_NAMES = { be: 'беларуская', jv: 'Jawa' };
 const KEY = 'appearance';
 const SELECTOR = '[data-appearance]';
 
@@ -44,6 +45,7 @@ const createChoice = (name) =>
 
 const languageName = (tag) => {
   if (tag === 'system') return t('settings.appearance.language.system');
+  if (OWN_NAMES[tag]) return OWN_NAMES[tag];
   const names = new Intl.DisplayNames([tag], { type: 'language' });
   return names.of(tag) ?? tag;
 };

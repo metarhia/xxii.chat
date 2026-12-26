@@ -1,6 +1,7 @@
 const texts = {
   'time.today': 'Σήμερα',
   'time.yesterday': 'Χθες',
+  'list.separator': ', ',
   'settings.appearance.theme.group': 'Θέμα',
   'settings.appearance.messages.group': 'Μηνύματα',
   'settings.appearance.theme': 'Θέμα',
@@ -29,6 +30,10 @@ const texts = {
   'error.session.wait': 'Πάρα πολλές προσπάθειες, περιμένετε λίγο',
   'error.session.password': 'Χρησιμοποιήστε τουλάχιστον 8 χαρακτήρες',
   'error.session.worker': 'Το Service Worker δεν είναι έτοιμο',
+  'error.session.locked': 'Η αποθήκευση είναι κλειδωμένη',
+  'error.session.expired': 'Η σύνοδος έληξε',
+  'error.session.unprotected': 'Η αποθήκευση δεν προστατεύεται',
+  'error.session.unsupported': 'Δεν υπάρχει διαθέσιμη αποθήκευση',
   'error.periods.unverifiable': 'οι εγγραφές του κόμβου δεν επαληθεύονται',
   'error.periods.disabled':
     'αυτή η εφαρμογή ή ο κόμβος δεν ελέγχει υπογεγραμμένες περιόδους',
@@ -733,6 +738,7 @@ const texts = {
   'settings.device.log.settings': 'Οι ρυθμίσεις επαναφέρθηκαν',
   'error.call.notFound': 'Η κλήση δεν βρέθηκε',
   'error.call.join': 'Δεν ήταν δυνατή η συμμετοχή',
+  'error.call.joined': 'Αυτός ο λογαριασμός μπήκε από άλλη συσκευή',
   'error.call.recordJoin': 'Συμμετάσχετε στην κλήση για να την καταγράψετε',
   'error.call.sound':
     'Ο ήχος δεν είναι διαθέσιμος σε αυτό το πρόγραμμα περιήγησης',
@@ -741,7 +747,6 @@ const texts = {
   'error.call.noDevices':
     'Αυτό το πρόγραμμα περιήγησης δεν έχει κάμερα ή μικρόφωνο',
   'error.call.screenVideo': 'Δεν επιστράφηκε ζωντανό βίντεο οθόνης.',
-  'error.call.playback': 'Η αναπαραγωγή ήχου έληξε χρονικά',
   'error.call.mirrorTrack': 'Ο εργάτης κατοπτρισμού δεν έχει κομμάτι',
   'error.call.mirrorFrame': 'Ο εργάτης κατοπτρισμού δεν παρήγαγε καρέ',
   'error.call.mirrorVideo': 'Σφάλμα βίντεο',
@@ -776,6 +781,9 @@ const texts = {
   'call.tile.line.on': '{name} · μικρόφωνο ανοιχτό',
   'call.tile.line.off': '{name} · μικρόφωνο κλειστό',
   'call.tile.line.wait': '{state}… · {name}',
+  'call.link.connected': 'συνδέθηκε',
+  'call.link.connecting': 'σύνδεση',
+  'call.link.reconnecting': 'επανασύνδεση',
   'call.tile.paused': ' · κάμερα σε παύση',
   'call.tile.backstage': ' · παρασκήνια',
   'call.tile.screen': '{name} · οθόνη',
@@ -954,8 +962,8 @@ const texts = {
   'call.record.paused': '● Εγγραφή σε παύση {time}',
   'call.people.menu': 'Άτομα · {count}',
   'call.people.menu.waiting': {
-    one: 'Άτομα · {count} · {waiting} σε αναμονή',
-    other: 'Άτομα · {count} · {waiting} σε αναμονή',
+    one: 'Άτομα · {people} · {count} σε αναμονή',
+    other: 'Άτομα · {people} · {count} σε αναμονή',
   },
   'call.chat.menu': 'Συνομιλία · {count} μη αναγνωσμένα',
   'call.layout': 'Διάταξη',
@@ -1002,6 +1010,7 @@ const texts = {
   'call.leave.both':
     'Καταγράφετε και είστε σε ζωντανή μετάδοση. Να διακοπούν και τα δύο και να αποχωρήσετε;',
   'call.leave.stopRecording': 'Διακοπή της εγγραφής;',
+  'call.leave.stopRecording.action': 'διακοπή',
   'call.locked': 'Η κλήση είναι κλειδωμένη',
   'call.full': 'Η κλήση είναι πλήρης',
   'call.denied': 'Ο διαχειριστής δεν σας άφησε να μπείτε',
@@ -1031,6 +1040,7 @@ const texts = {
   'call.request.screen': 'Ο χρήστης {name} σταμάτησε την οθόνη σας',
   'call.request.unmute': 'Ο χρήστης {name} σας ζητά να άρετε τη σίγαση',
   'call.removed': 'αφαίρεση από τον χρήστη {name}',
+  'call.removed.someone': 'αφαιρεθήκατε από την κλήση',
   'call.tab.waiting': {
     one: '{count} σε αναμονή',
     other: '{count} σε αναμονή',
@@ -1058,6 +1068,9 @@ const texts = {
   'call.ice.line': 'ICE {state}',
   'call.stats.mirror': 'κατοπτρισμός: {state}',
   'call.stats.mirror.off': 'ανενεργός',
+  'call.stats.mirror.failed': 'απέτυχε',
+  'call.stats.mirror.processor': 'processor',
+  'call.stats.mirror.canvas': 'canvas',
   'call.stats.relay': 'αναμετάδοση για {from} και {to}',
   'call.codec.unavailable':
     'Οι προτιμήσεις κωδικοποιητή δεν είναι διαθέσιμες σε αυτό το πρόγραμμα περιήγησης.',
@@ -1136,6 +1149,7 @@ const texts = {
   'recording.guest': 'επισκέπτης',
   'recording.capture.unavailable':
     'Η καταγραφή κάμερας και μικροφώνου δεν είναι διαθέσιμη.',
+  'recording.capture.name': 'καταγραφή',
   'recording.capture.noScreen': 'Η καταγραφή οθόνης δεν είναι διαθέσιμη.',
   'recording.panel.label': 'Εγγραφή',
   'recording.panel.quality': 'Ποιότητα',
@@ -1214,18 +1228,6 @@ const texts = {
   },
   'recording.date.today': 'σήμερα',
   'recording.date.yesterday': 'χθες',
-  'recording.month.0': 'Ιαν',
-  'recording.month.1': 'Φεβ',
-  'recording.month.2': 'Μαρ',
-  'recording.month.3': 'Απρ',
-  'recording.month.4': 'Μαΐ',
-  'recording.month.5': 'Ιουν',
-  'recording.month.6': 'Ιουλ',
-  'recording.month.7': 'Αυγ',
-  'recording.month.8': 'Σεπ',
-  'recording.month.9': 'Οκτ',
-  'recording.month.10': 'Νοε',
-  'recording.month.11': 'Δεκ',
   'recording.size.b': 'B',
   'recording.size.kb': 'KB',
   'recording.size.mb': 'MB',
@@ -1305,6 +1307,7 @@ const texts = {
   },
   'recording.delete.title.one':
     'Διαγραφή της εγγραφής «{name}» από την αποθήκευση του προγράμματος περιήγησης;',
+  'recording.delete.action': 'διαγραφή',
   'recording.delete.failedMany': {
     one: 'Δεν ήταν δυνατή η διαγραφή {failed} από {count} εγγραφή.',
     other: 'Δεν ήταν δυνατή η διαγραφή {failed} από {count} εγγραφές.',
@@ -1412,6 +1415,33 @@ const texts = {
   'recording.error.noVideo': 'Ο κωδικοποιητής δεν παρήγαγε βίντεο',
   'recording.error.editBusy':
     'Το επεξεργασμένο αντίγραφο είναι ανοιχτό σε άλλη καρτέλα',
+  'recording.error.mixing': 'Η μίξη ήχου δεν είναι διαθέσιμη',
+  'recording.error.poster':
+    'Δεν ήταν δυνατή η δημιουργία αφίσας για το επεξεργασμένο αντίγραφο.',
+  'recording.error.cannotRender':
+    'Αυτό το πρόγραμμα περιήγησης δεν μπορεί να αποδώσει επεξεργασμένη εγγραφή.',
+  'recording.error.tabHidden':
+    'Κρατήστε αυτή την καρτέλα ορατή κατά την αποθήκευση. Δοκιμάστε ξανά.',
+  'recording.error.cannotCapture':
+    'Αυτό το πρόγραμμα περιήγησης δεν μπορεί να καταγράψει επεξεργασμένα καρέ βίντεο.',
+  'recording.error.encoderFailed': 'Ο κωδικοποιητής βίντεο απέτυχε.',
+  'recording.error.editTooLarge':
+    'Ο κωδικοποιητής υπερέβη το όριο μεγέθους. Μειώστε την ποιότητα ή την ανάλυση.',
+  'recording.error.storageSlow':
+    'Η αποθήκευση του προγράμματος περιήγησης δεν πρόλαβε τον ρυθμό του βίντεο.',
+  'recording.error.remuxResult':
+    'Δεν ήταν δυνατή η ανάγνωση του αποτελέσματος της επαναπολύπλεξης.',
+  'recording.error.noGop':
+    'Δεν απομένει ολόκληρο GOP. Μεγαλώστε το εύρος ή επιλέξτε τη λειτουργία «Ακρίβεια καρέ».',
+  'recording.error.mp4Layout':
+    'Αυτή η δομή MP4 δεν μπορεί να κοπεί χωρίς απώλειες.',
+  'recording.error.webmLayout':
+    'Αυτή η δομή WebM δεν μπορεί να κοπεί χωρίς απώλειες.',
+  'recording.error.audioDecode':
+    'Το πρόγραμμα περιήγησης δεν μπορεί να αποκωδικοποιήσει αυτό το κομμάτι ήχου.',
+  'recording.error.waveform': 'Δεν ήταν δυνατή η ανάγνωση της κυματομορφής.',
+  'recording.error.analysis':
+    'Η ανάλυση ήχου δεν είναι διαθέσιμη για αυτό το βίντεο.',
   'recording.editor.label': 'Επεξεργασία εγγραφής',
   'recording.editor.chapters': 'Κεφάλαια',
   'recording.editor.publish': 'Αποθήκευση και δημοσίευση…',
@@ -1662,6 +1692,17 @@ const texts = {
   'studio.bannerEmpty': 'Εισαγάγετε κείμενο πανό',
   'studio.sceneEmpty': 'Εισαγάγετε όνομα σκηνής',
   'studio.error.sceneDeleted': 'Αυτή η σκηνή διαγράφηκε',
+  'studio.error.storage': 'Η αποθήκευση του Στούντιο δεν είναι διαθέσιμη',
+  'studio.error.account': 'Ο λογαριασμός του Στούντιο άλλαξε',
+  'studio.error.changed': 'Οι ρυθμίσεις του Στούντιο άλλαξαν',
+  'studio.error.limit':
+    'Οι ρυθμίσεις του Στούντιο υπερβαίνουν το όριο αποθήκευσης',
+  'studio.error.busy':
+    'Η αποθήκευση του Στούντιο είναι απασχολημένη. Δοκιμάστε ξανά αργότερα.',
+  'studio.error.video': 'Μη υποστηριζόμενο ή μη αναγνώσιμο βίντεο',
+  'studio.error.clipAudio':
+    'Ο ήχος του κλιπ στο πρόγραμμα δεν είναι διαθέσιμος',
+  'studio.error.music': 'Η μουσική του προγράμματος δεν είναι διαθέσιμη',
   'stream.destinations': 'Προορισμοί',
   'stream.save': 'Αποθήκευση προορισμού',
   'stream.cancel': 'Ακύρωση',
@@ -1707,7 +1748,8 @@ const texts = {
     'επανάληψη σε {seconds} s (προσπάθεια {attempt} από {max})',
   'stream.giveUp':
     'Η μετάδοση προς {name} σταμάτησε μετά από {count} αποτυχημένες προσπάθειες',
-  'stream.limited': 'περιορισμένο από {reason}',
+  'stream.limited.bandwidth': 'περιορίζεται από το εύρος ζώνης',
+  'stream.limited.cpu': 'περιορίζεται από τον επεξεργαστή',
   'stream.loss': '{percent}% απώλεια',
   'stream.fps': '{fps} fps',
   'stream.live': 'ΖΩΝΤΑΝΑ',
@@ -1723,6 +1765,8 @@ const texts = {
   'stream.error.noAnswer': 'καμία απάντηση',
   'stream.error.unreachable': 'δεν ήταν δυνατή η πρόσβαση στο τελικό σημείο',
   'stream.error.relay': 'η αναμετάδοση απέτυχε',
+  'stream.error.refused': 'η διεύθυνση δεν επιτρέπεται',
+  'stream.error.rate': 'πάρα πολλά αιτήματα',
   'watch.title': 'Κοινόχρηστο βίντεο',
   'watch.opening': 'Άνοιγμα του βίντεο…',
   'watch.keep': 'Διατήρηση αντιγράφου',
@@ -1740,6 +1784,7 @@ const texts = {
   'watch.shareNote':
     'Αυτή η καρτέλα κοινοποιεί ελεγμένα μέρη αυτού του βίντεο όσο είναι ανοιχτή.',
   'watch.documentTitle': '{name} · xxii.chat',
+  'watch.pageTitle': 'Παρακολούθηση · xxii.chat',
   'watch.traffic.in': '↓ {peers} από θεατές, {node} από τον κόμβο',
   'watch.traffic.out': '↑ {served}',
   'watch.copy.progress': {
@@ -1779,6 +1824,7 @@ const texts = {
   'watch.library.videos': 'Βίντεο',
   'watch.library.delete': 'Διαγραφή λίστας αναπαραγωγής',
   'watch.library.deleteConfirm': 'Διαγραφή της λίστας αναπαραγωγής «{name}»;',
+  'watch.library.deleteAction': 'διαγραφή',
   'watch.library.create': 'Δημιουργία',
   'watch.import.video': 'Βίντεο',
   'watch.import.preparing': 'Προετοιμασία',
@@ -2111,10 +2157,21 @@ const texts = {
   'chat.groups.addContact': 'Προσθήκη επαφής',
   'chat.groups.addFailed': 'Δεν ήταν δυνατή η προσθήκη αυτού του ατόμου',
   'chat.groups.addPerson': 'ή άτομο με id',
-  'chat.groups.added.admin': 'έδωσε ρόλο διαχειριστή: {names}',
-  'chat.groups.added.member': 'πρόσθεσε: {names}',
-  'chat.groups.added.owner': 'έδωσε ρόλο ιδιοκτήτη: {names}',
-  'chat.groups.added.reader': 'πρόσθεσε με ρόλο αναγνώστη: {names}',
+  'chat.groups.added.admin':
+    'Ο χρήστης {who} έδωσε ρόλο διαχειριστή σε {names}',
+  'chat.groups.added.admin.byYou': 'Δώσατε ρόλο διαχειριστή σε {names}',
+  'chat.groups.added.admin.toYou': 'Ο χρήστης {who} σας έδωσε ρόλο διαχειριστή',
+  'chat.groups.added.member': 'Ο χρήστης {who} πρόσθεσε: {names}',
+  'chat.groups.added.member.byYou': 'Προσθέσατε: {names}',
+  'chat.groups.added.member.toYou': 'Ο χρήστης {who} σας πρόσθεσε',
+  'chat.groups.added.owner': 'Ο χρήστης {who} έδωσε ρόλο ιδιοκτήτη σε {names}',
+  'chat.groups.added.owner.byYou': 'Δώσατε ρόλο ιδιοκτήτη σε {names}',
+  'chat.groups.added.owner.toYou': 'Ο χρήστης {who} σας έδωσε ρόλο ιδιοκτήτη',
+  'chat.groups.added.reader':
+    'Ο χρήστης {who} πρόσθεσε με ρόλο αναγνώστη: {names}',
+  'chat.groups.added.reader.byYou': 'Προσθέσατε με ρόλο αναγνώστη: {names}',
+  'chat.groups.added.reader.toYou':
+    'Ο χρήστης {who} σας πρόσθεσε με ρόλο αναγνώστη',
   'chat.groups.addedBy': 'Προστέθηκε από {name}',
   'chat.groups.addedByOn': 'Προστέθηκε από {name} στις {date}',
   'chat.groups.already': 'Αυτό το άτομο είναι ήδη στην ομάδα',
@@ -2123,10 +2180,16 @@ const texts = {
   'chat.groups.closed': 'Κλειστή ομάδα',
   'chat.groups.conflict.chat':
     'Ο χρήστης {who} άλλαξε τις λεπτομέρειες της συνομιλίας την ίδια στιγμή: «{theirs}». Οι δικές σας δεν αποθηκεύτηκαν: «{own}»',
+  'chat.groups.conflict.chat.byYou':
+    'Αλλάξατε τις λεπτομέρειες της συνομιλίας από άλλη συσκευή την ίδια στιγμή: «{theirs}». Οι αλλαγές από αυτή τη συσκευή δεν αποθηκεύτηκαν: «{own}»',
   'chat.groups.conflict.feed':
     'Ο χρήστης {who} άλλαξε τις λεπτομέρειες της ροής την ίδια στιγμή: «{theirs}». Οι δικές σας δεν αποθηκεύτηκαν: «{own}»',
+  'chat.groups.conflict.feed.byYou':
+    'Αλλάξατε τις λεπτομέρειες της ροής από άλλη συσκευή την ίδια στιγμή: «{theirs}». Οι αλλαγές από αυτή τη συσκευή δεν αποθηκεύτηκαν: «{own}»',
   'chat.groups.conflict.group':
     'Ο χρήστης {who} άλλαξε τις λεπτομέρειες της ομάδας την ίδια στιγμή: «{theirs}». Οι δικές σας δεν αποθηκεύτηκαν: «{own}»',
+  'chat.groups.conflict.group.byYou':
+    'Αλλάξατε τις λεπτομέρειες της ομάδας από άλλη συσκευή την ίδια στιγμή: «{theirs}». Οι αλλαγές από αυτή τη συσκευή δεν αποθηκεύτηκαν: «{own}»',
   'chat.groups.create': 'Δημιουργία',
   'chat.groups.createFailed.chat':
     'Δεν ήταν δυνατή η δημιουργία της συνομιλίας',
@@ -2213,16 +2276,24 @@ const texts = {
   'chat.groups.new.chat': 'Νέα συνομιλία',
   'chat.groups.new.feed': 'Νέα ροή',
   'chat.groups.new.group': 'Νέα ομάδα',
-  'chat.groups.note.became.admin': 'έγινε διαχειριστής',
-  'chat.groups.note.became.member': 'έγινε μέλος',
-  'chat.groups.note.became.reader': 'έγινε αναγνώστης',
-  'chat.groups.note.created': 'δημιούργησε την ομάδα',
+  'chat.groups.note.became.admin': 'Ο χρήστης {who} έγινε διαχειριστής',
+  'chat.groups.note.became.admin.byYou': 'Γίνατε διαχειριστής',
+  'chat.groups.note.became.member': 'Ο χρήστης {who} έγινε μέλος',
+  'chat.groups.note.became.member.byYou': 'Γίνατε μέλος',
+  'chat.groups.note.became.reader': 'Ο χρήστης {who} έγινε αναγνώστης',
+  'chat.groups.note.became.reader.byYou': 'Γίνατε αναγνώστης',
+  'chat.groups.note.created': 'Ο χρήστης {who} δημιούργησε την ομάδα',
+  'chat.groups.note.created.byYou': 'Δημιουργήσατε την ομάδα',
   'chat.groups.note.details':
     'Ο χρήστης {who} άλλαξε τις λεπτομέρειες της ομάδας',
-  'chat.groups.note.left': 'αποχώρησε από την ομάδα',
-  'chat.groups.note.line': '{who} {parts}',
+  'chat.groups.note.details.byYou': 'Αλλάξατε τις λεπτομέρειες της ομάδας',
+  'chat.groups.note.left': 'Ο χρήστης {who} αποχώρησε από την ομάδα',
+  'chat.groups.note.left.byYou': 'Αποχωρήσατε από την ομάδα',
   'chat.groups.note.named': 'Ο χρήστης {who} ονόμασε την ομάδα «{name}»',
-  'chat.groups.note.removed': 'αφαίρεσε: {names}',
+  'chat.groups.note.named.byYou': 'Ονομάσατε την ομάδα «{name}»',
+  'chat.groups.note.removed': 'Ο χρήστης {who} αφαίρεσε: {names}',
+  'chat.groups.note.removed.byYou': 'Αφαιρέσατε: {names}',
+  'chat.groups.note.removed.toYou': 'Ο χρήστης {who} σας αφαίρεσε',
   'chat.groups.openNote':
     'Μια συνομιλία για όλους είναι αναγνώσιμη από τον διακομιστή: οποιοσδήποτε θα μπορούσε να μπει και να τη διαβάσει ούτως ή άλλως.',
   'chat.groups.own.admin':
@@ -2269,6 +2340,7 @@ const texts = {
   'chat.groups.role.reader': 'Αναγνώστης',
   'chat.groups.roleFailed': 'Δεν ήταν δυνατή η αλλαγή του ρόλου',
   'chat.groups.roleOf': 'Ρόλος του χρήστη {name}',
+  'chat.groups.roleOf.you': 'Ο ρόλος σας',
   'chat.groups.save': 'Αποθήκευση',
   'chat.groups.status.failed': ' · απορρίφθηκε',
   'chat.groups.status.pending': ' · αποστολή',
@@ -2306,6 +2378,7 @@ const texts = {
   'chat.media.exitFull': 'Έξοδος από πλήρη οθόνη',
   'chat.media.loadingVideo': 'Φόρτωση βίντεο…',
   'chat.media.loadingVoice': 'Φόρτωση φωνητικού μηνύματος…',
+  'chat.media.megabytes': '{size} MB',
   'chat.media.mute': 'Σίγαση',
   'chat.media.pause': 'Παύση',
   'chat.media.pauseVideo': 'Παύση μηνύματος βίντεο',
@@ -2465,6 +2538,8 @@ const texts = {
   'chat.timeline.delete': 'Διαγραφή',
   'chat.timeline.deleted': 'το μήνυμα διαγράφηκε',
   'chat.timeline.deletedBy': 'το μήνυμα διαγράφηκε από {name}',
+  'chat.timeline.deletedBy.moderator': 'το μήνυμα διαγράφηκε από συντονιστή',
+  'chat.timeline.deletedBy.you': 'διαγράψατε το μήνυμα',
   'chat.timeline.edit': 'Επεξεργασία (E)',
   'chat.timeline.edit.aria': 'Επεξεργασία',
   'chat.timeline.editMessage': 'Επεξεργασία μηνύματος',
@@ -2480,6 +2555,8 @@ const texts = {
   'chat.timeline.outline': 'Περίγραμμα',
   'chat.timeline.postActions': 'Ενέργειες',
   'chat.timeline.reacted': 'Αντίδραση {emoji}: {names}',
+  'chat.timeline.reacted.byYou': 'Αντίδραση {emoji}: εσείς',
+  'chat.timeline.reacted.withYou': 'Αντίδραση {emoji}: {names}, εσείς',
   'chat.timeline.read': 'Ανάγνωση δυνατά (L)',
   'chat.timeline.read.aria': 'Ανάγνωση δυνατά',
   'chat.timeline.replies': {
@@ -2869,6 +2946,11 @@ const texts = {
   'shell.switcher.chatName': 'Όνομα συνομιλίας',
   'shell.switcher.empty': 'Δεν βρέθηκε τίποτα',
   'shell.switcher.hidden': 'κρυφή',
+  'shell.switcher.kind.chat': 'συνομιλία',
+  'shell.switcher.kind.command': 'εντολή',
+  'shell.switcher.kind.contact': 'επαφή',
+  'shell.switcher.kind.feed': 'ροή',
+  'shell.switcher.kind.group': 'ομάδα',
   'shell.switcher.new': {
     one: '{count} νέο',
     other: '{count} νέα',
@@ -2880,6 +2962,7 @@ const texts = {
   'sidebar.actions': 'Ενέργειες',
   'sidebar.activity.cancel': 'Ακύρωση',
   'sidebar.activity.cancelNamed': 'Ακύρωση {title}',
+  'sidebar.activity.percent': '{percent}%',
   'sidebar.brand': 'xxii.chat',
   'sidebar.brand.leave': 'Αποχώρηση από {name}',
   'sidebar.browse.chat': 'Περιήγηση συνομιλιών',
@@ -3003,7 +3086,6 @@ const texts = {
     one: 'Διαγράφηκε {count} μήνυμα',
     other: 'Διαγράφηκαν {count} μηνύματα',
   },
-  'chat.deleted.moderator': 'συντονιστή',
   'chat.delivery.read': 'διαβάστηκε',
   'chat.delivery.readCopyFailed': 'διαβάστηκε · η αντιγραφή απέτυχε',
   'chat.empty.loading': 'Φόρτωση μηνυμάτων…',
@@ -3207,6 +3289,16 @@ const texts = {
   'access.done.accept': 'Ο λογαριασμός έγινε αποδεκτός',
   'access.done.refuse': 'Το αίτημα απορρίφθηκε',
   'access.done.withdraw': 'Η εξυπηρέτηση του λογαριασμού αποσύρθηκε',
+  'error.access.administrator':
+    'Η εξυπηρέτηση ενός διαχειριστή του κόμβου δεν μπορεί να αποσυρθεί',
+  'error.access.busy':
+    'Πάρα πολλά αιτήματα περιμένουν απόφαση. Δοκιμάστε ξανά αργότερα.',
+  'error.access.forbidden':
+    'Μόνο διαχειριστής του κόμβου μπορεί να το κάνει αυτό',
+  'error.access.rate':
+    'Πάρα πολλά αιτήματα από τη διεύθυνσή σας. Δοκιμάστε ξανά αργότερα.',
+  'error.access.state':
+    'Αυτή η απόφαση δεν ταιριάζει πλέον στην κατάσταση του λογαριασμού',
   'error.avatar.type': 'Επιλέξτε JPEG, PNG, WebP, GIF ή AVIF έως 10 MB.',
   'error.avatar.open': 'Αυτή η εικόνα δεν ήταν δυνατό να ανοίξει.',
   'error.avatar.canvas':
@@ -3243,6 +3335,19 @@ const texts = {
     'Δεν ήταν δυνατή η πρόσβαση στην υπηρεσία ομιλίας του προγράμματος περιήγησης',
   'error.speech.aborted': 'Η αναγνώριση ομιλίας διακόπηκε',
   'error.speech.failed': 'Η αναγνώριση ομιλίας απέτυχε',
+  'error.speech.timeout': 'Η αναγνώριση ομιλίας έληξε χρονικά',
+  'error.speech.slow': 'Το πολυμέσο άργησε πολύ να φορτώσει',
+  'error.speech.voice':
+    'Δεν υπάρχει διαθέσιμη φωνή του προγράμματος περιήγησης για τη γλώσσα {language}',
+  'error.speech.aloud':
+    'Δεν ήταν δυνατή η ανάγνωση του κειμένου δυνατά ({reason})',
+  'storage.part.serviceWorkers': 'service workers',
+  'storage.part.buckets': 'κάδοι αποθήκευσης',
+  'storage.part.caches': 'κρυφές μνήμες',
+  'storage.part.databases': 'βάσεις δεδομένων',
+  'storage.part.files': 'αρχεία',
+  'storage.part.local': 'τοπική αποθήκευση',
+  'storage.part.cookies': 'cookies',
   'storage.group.blobs': 'Αποθηκευμένα αρχεία και πολυμέσα',
   'storage.group.pending': 'Προσωρινά αρχεία',
   'storage.group.replica': 'Τοπικά μηνύματα και καταχωρίσεις',
@@ -3301,6 +3406,8 @@ const texts = {
   'protection.trusted.named': 'Έμπιστος διακομιστής {name}',
   'protection.trusted': 'Έμπιστος διακομιστής',
   'protection.unencrypted': 'Μη κρυπτογραφημένη σύνδεση με {name}. {readable}',
+  'protection.unencrypted.server':
+    'Μη κρυπτογραφημένη σύνδεση με τον διακομιστή. {readable}',
   'protection.notConnected': 'Χωρίς σύνδεση',
   'protection.application':
     'Κρυπτογράφηση από άκρο σε άκρο· ο διακομιστής αποθηκεύει κρυπτοκείμενο',

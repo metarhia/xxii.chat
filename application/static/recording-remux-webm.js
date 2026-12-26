@@ -15,12 +15,13 @@ import {
   SEGMENT_CHILDREN,
   durationBytesOf,
 } from './recording-webm.js';
+import { textError } from './coded-error.js';
 
 const CUES = 0x1c53bb6b;
 const OPEN_SEGMENT = Uint8Array.of(0x18, 0x53, 0x80, 0x67, 0xff);
 
 const check = (ok) => {
-  if (!ok) throw new Error('This WebM layout cannot be cut losslessly.');
+  if (!ok) throw textError('recording.error.webmLayout');
 };
 const numberBytes = (n, length) => {
   const bytes = new Uint8Array(length);

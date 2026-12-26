@@ -90,9 +90,12 @@ const register = () => {
 
     fillDevices(media) {
       if (!this.#camera) return;
-      fillDevice(this.#camera, media.cameras, media.cameraId, 'camera');
-      fillDevice(this.#mic, media.mics, media.micId, 'microphone');
-      fillDevice(this.#speaker, media.speakers, media.speakerId, 'speaker');
+      const names = ['camera', 'mic', 'speaker'].map((name) =>
+        t(`call.prejoin.${name}`),
+      );
+      fillDevice(this.#camera, media.cameras, media.cameraId, names[0]);
+      fillDevice(this.#mic, media.mics, media.micId, names[1]);
+      fillDevice(this.#speaker, media.speakers, media.speakerId, names[2]);
       this.#speakerField.classList.toggle('hidden', !media.canSink);
     }
 

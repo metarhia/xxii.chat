@@ -73,9 +73,15 @@ const report = (error) => {
 };
 
 const RECORDINGS_DELAY_MS = 30000;
+const LANGUAGE_KEY = 'xxii:language';
 const FOLLOWED = 'subscriptions';
 const FOLLOWED_PAGE = 64;
 const FOLLOWED_TARGETS = 256;
+
+const languageLook = (stored) => {
+  const languages = globalThis.navigator?.languages ?? [];
+  return ['', '', '', chosenLanguage(stored ?? '', languages)].join(',');
+};
 
 const followedChats = (items) =>
   items
@@ -209,7 +215,11 @@ const runtimeOf = (storage, files) => {
     restoreUpstream: async (server) => services().restoreUpstream(server),
     checkNode: async (peer) => services().checkNode(peer),
     serve: session.guard(() => full, 'serve'),
-    readAppearance: async () => (full ? full.readAppearance() : ''),
+    readAppearance: async () => {
+      if (full) return full.readAppearance();
+      if (ended()) return '';
+      return languageLook(await readInstallPreference(storage, LANGUAGE_KEY));
+    },
     retention,
     close: async () => {
       closed = true;
@@ -344,12 +354,10 @@ async function compose(owned) {
   async function readAppearance() {
     const languages = globalThis.navigator?.languages ?? [];
     const [installed, owner] = await Promise.all([
-      readInstallPreference(storage, 'xxii:language'),
+      readInstallPreference(storage, LANGUAGE_KEY),
       account(),
     ]);
-    if (!owner) {
-      return ['', '', '', chosenLanguage(installed ?? '', languages)].join(',');
-    }
+    if (!owner) return languageLook(installed);
     const { deviceId, userId } = owner;
     const entity = 'app-settings';
     const [local, personal] = await Promise.all([

@@ -69,7 +69,7 @@ const errorText = (error) => {
   const code = codeOf(error);
   const key = ERRORS.get(code);
   if (key) return t(key);
-  return t('error.account.failed', { code });
+  return t('error.account.failed', { code: `${code}` });
 };
 
 const createDevicesController = (options) => {

@@ -1,6 +1,6 @@
 import { generateUUID, isLoopback } from './metautil.js';
 import { readJson, writeJson } from './view.js';
-import { t } from './locale.js';
+import { formatDecimal, t } from './locale.js';
 import { preferences } from './preferences.js';
 
 const STORAGE_KEY = 'xxii:destinations';
@@ -37,6 +37,14 @@ const STATUS_TEXT = {
   409: 'stream.status.409',
   415: 'stream.status.415',
 };
+
+const RELAY_ERRORS = {
+  'stream/refused': 'stream.error.refused',
+  'stream/forbidden': 'stream.status.403',
+  'stream/rate': 'stream.error.rate',
+  'stream/failed': 'stream.error.unreachable',
+};
+const RELAY_FINAL = ['stream/refused', 'stream/forbidden'];
 
 const PROBLEMS = {
   name: () => t('stream.problem.name', { count: NAME_LENGTH }),
@@ -235,8 +243,9 @@ const verdictOf = (error) => {
     return { retry: true, reason };
   }
   const key = STATUS_TEXT[status];
-  const text = error.statusText || (key ? t(key) : t('stream.status.rejected'));
-  const reason = t('stream.status.reason', { text, status });
+  const known = key ? t(key) : error.statusText;
+  const text = known || t('stream.status.rejected');
+  const reason = t('stream.status.reason', { text, status: `${status}` });
   return { retry: isRetryStatus(status), reason };
 };
 
@@ -280,7 +289,7 @@ const healthOf = (before, after, age) => {
   const warnings = [];
   const { reason, loss, fps } = after;
   if (reason === 'bandwidth' || reason === 'cpu') {
-    warnings.push(t('stream.limited', { reason }));
+    warnings.push(t(`stream.limited.${reason}`));
   }
   if (loss > LOSS_LIMIT) {
     warnings.push(t('stream.loss', { percent: Math.round(loss) }));
@@ -288,7 +297,10 @@ const healthOf = (before, after, age) => {
   if (age > WARM_MS && fps !== null && fps < FPS_LIMIT) {
     warnings.push(t('stream.fps', { fps: Math.round(fps) }));
   }
-  const live = [t('stream.live'), t('stream.mbps', { rate: mbps.toFixed(1) })];
+  const live = [
+    t('stream.live'),
+    t('stream.mbps', { rate: formatDecimal(mbps, 1) }),
+  ];
   const text = live.concat(warnings).join(' · ');
   return { mbps, warnings, text };
 };
@@ -362,15 +374,8 @@ const directErrorOf = (error) => {
 };
 
 const relayErrorOf = (error) => {
-  const code = error?.code;
-  const message = error?.message || t('stream.error.relay');
-  if (code === 'stream/refused' || code === 'stream/forbidden') {
-    return new WhipError(message, 0, '', true);
-  }
-  if (code === 'stream/failed') {
-    return new WhipError(t('stream.error.unreachable'));
-  }
-  return new WhipError(message);
+  const text = t(RELAY_ERRORS[error?.code] ?? 'stream.error.relay');
+  return new WhipError(text, 0, '', RELAY_FINAL.includes(error?.code));
 };
 
 const within = (promise, ms) => {
@@ -563,7 +568,7 @@ class WhipStream {
     if (reply.status !== 201) {
       const { status, statusText } = reply;
       throw new WhipError(
-        t('stream.error.http', { status }),
+        t('stream.error.http', { status: `${status}` }),
         status,
         statusText,
       );

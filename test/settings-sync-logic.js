@@ -92,6 +92,137 @@ test('a write of another setting keeps the language', async () => {
   assert.equal(saved.language, 'ar');
 });
 
+test('a stale language copy follows the account', async () => {
+  const { Appearance } = await import(`${STATIC}appearance.js`);
+  const lib = await fx.load();
+  const storage = createStorage({ 'xxii:language': 'ar' });
+  const hub = await createFacade(storage);
+  const appearance = new Appearance(createWindow(storage), hub, storage);
+  const unit = fx.createUnit(lib);
+  await hub.bind(unit);
+  await hub.refresh('app-settings');
+  assert.equal(appearance.settings.language, 'system');
+  assert.equal(storage.getItem('xxii:language'), 'system');
+  hub.dispose();
+});
+
+test('the language copy stays while the account is not readable', async () => {
+  const { Appearance } = await import(`${STATIC}appearance.js`);
+  const lib = await fx.load();
+  const storage = createStorage({});
+  const hub = await createFacade(storage);
+  const appearance = new Appearance(createWindow(storage), hub, storage);
+  const unit = fx.createUnit(lib);
+  unit.device.replica.assign('app-settings', 'app-settings:main', {
+    language: 'ar',
+  });
+  await hub.bind(unit);
+  await hub.refresh('app-settings');
+  assert.equal(storage.getItem('xxii:language'), 'ar');
+  unit.events.emit('personal/state', { state: 'reading' });
+  await fx.settle();
+  assert.equal(appearance.settings.language, 'system');
+  assert.equal(storage.getItem('xxii:language'), 'ar');
+  hub.dispose();
+});
+
+test('a language is applied after the account has it', async () => {
+  const { Appearance } = await import(`${STATIC}appearance.js`);
+  const lib = await fx.load();
+  const storage = createStorage({});
+  const hub = await createFacade(storage);
+  const appearance = new Appearance(createWindow(storage), hub, storage);
+  const unit = fx.createUnit(lib);
+  const { query } = unit;
+  const gate = Promise.withResolvers();
+  const asked = Promise.withResolvers();
+  unit.query = async (args) => {
+    if (args.entity === 'contacts') {
+      asked.resolve();
+      await gate.promise;
+    }
+    return query(args);
+  };
+  await hub.bind(unit);
+  await hub.refresh('app-settings');
+  hub.read('contacts');
+  await asked.promise;
+  assert.equal(appearance.set('language', 'de'), true);
+  const saved = () =>
+    unit.device.replica.get('app-settings:main')?.language ?? '';
+  const saving = appearance.saveLanguage().then((isSaved) => {
+    assert.equal(saved(), 'de');
+    return isSaved;
+  });
+  await fx.settle();
+  assert.equal(saved(), '');
+  gate.resolve();
+  assert.equal(await saving, true);
+  assert.equal(storage.getItem('xxii:language'), 'de');
+  hub.dispose();
+});
+
+test('a language that is not stored is not applied', async () => {
+  const { Appearance } = await import(`${STATIC}appearance.js`);
+  const storage = createStorage({ 'xxii:language': 'ru' });
+  const appearance = new Appearance(createWindow(storage), null, storage);
+  assert.equal(appearance.set('language', 'de'), true);
+  assert.equal(await appearance.saveLanguage(), true);
+  assert.equal(storage.getItem('xxii:language'), 'de');
+  const write = storage.setItem;
+  storage.setItem = async (key, value) => {
+    if (key !== 'xxii:language') write(key, value);
+  };
+  assert.equal(appearance.set('language', 'fr'), true);
+  await assert.rejects(appearance.saveLanguage(), /not saved/);
+  assert.equal(storage.getItem('xxii:language'), 'de');
+  storage.setItem = async (key, value) => {
+    write(key, value);
+    if (key === 'xxii:language') appearance.set('language', 'it');
+  };
+  assert.equal(await appearance.saveLanguage(), false);
+  assert.equal(appearance.settings.language, 'it');
+});
+
+test('a refused write leaves the language and its copy', async () => {
+  const { Appearance } = await import(`${STATIC}appearance.js`);
+  const lib = await fx.load();
+  const storage = createStorage({ 'xxii:language': 'ru' });
+  const hub = await createFacade(storage);
+  const appearance = new Appearance(createWindow(storage), hub, storage);
+  const unit = fx.createUnit(lib);
+  unit.device.replica.assign('app-settings', 'app-settings:main', {
+    language: 'ru',
+  });
+  unit.view = { ...unit.view, state: 'reading' };
+  await hub.bind(unit);
+  assert.equal(appearance.set('language', 'de'), false);
+  assert.equal(appearance.settings.language, 'system');
+  assert.equal(appearance.storedLanguage, 'ru');
+  hub.dispose();
+});
+
+test('the shown language is compared with the stored choice', async (t) => {
+  const { Appearance } = await import(`${STATIC}appearance.js`);
+  const locale = await import(`${STATIC}locale.js`);
+  t.after(() => locale.setLanguage('en'));
+  const storage = createStorage({});
+  const win = createWindow(storage);
+  win.navigator = { languages: ['en-US', 'de'] };
+  const appearance = new Appearance(win, null, storage);
+  assert.equal(appearance.storedLanguage, 'system');
+  assert.equal(appearance.isLanguageShown, true);
+  win.navigator = { languages: ['en-GB', 'en'] };
+  assert.equal(appearance.isLanguageShown, true);
+  win.navigator = { languages: ['de-AT', 'en'] };
+  assert.equal(appearance.isLanguageShown, false);
+  await locale.loadLanguage('de');
+  assert.equal(appearance.isLanguageShown, true);
+  storage.setItem('xxii:language', 'en');
+  assert.equal(appearance.storedLanguage, 'en');
+  assert.equal(appearance.isLanguageShown, false);
+});
+
 test('call settings sync without hardware or retired fields', async () => {
   const calls = await import(`${STATIC}call-settings.js`);
   const lib = await fx.load();

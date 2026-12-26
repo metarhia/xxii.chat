@@ -108,6 +108,25 @@ test('the chat shows once for a default or empty title', async () => {
   assert.equal(renamed.meta, '!general · today 08:30 AM · 2 KB');
 });
 
+test('a capture without a chat has a translated name', async (t) => {
+  const { labelsOf } = await load();
+  const { titleOf, SOLO_NAME } =
+    await import('../application/static/recording-files.js');
+  const locale = await import('../application/static/locale.js');
+  t.after(() => locale.setLanguage('en'));
+  const started = new Date(2026, 10, 26, 8, 30).getTime();
+  const title = titleOf(SOLO_NAME, started);
+  const meta = { chat: '', chatName: SOLO_NAME, title, started };
+  assert.equal(labelsOf(meta, started).title, 'capture');
+  locale.setCatalogue('ru', { 'recording.capture.name': 'запись' });
+  locale.setLanguage('ru');
+  const labels = labelsOf(meta, started);
+  assert.equal(labels.title, 'запись');
+  assert.equal(labels.isRenamed, false);
+  const chat = { ...meta, chat: 'general' };
+  assert.equal(labelsOf(chat, started).title, 'capture');
+});
+
 test('formats partial metadata and storage estimates', async () => {
   const { labelsOf, storageText } = await load();
   assert.deepEqual(labelsOf({ chat: 'general' }), {

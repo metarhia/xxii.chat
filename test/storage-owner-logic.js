@@ -629,6 +629,46 @@ test('teardown removes the units that every module registered', async (t) => {
   assert.equal(control.error.code, 503);
 });
 
+test('a refusal of a unit reaches the tab with its code', async (t) => {
+  const { MetacomRouter } = require('metacom/lib/router.js');
+  const { recordingHost } = await loadLifecycle();
+  const { coded } = await import('../application/static/canonical.js');
+  const { codedError } = await import('../application/static/coded-error.js');
+  const router = new MetacomRouter({});
+  t.after(() => router.close());
+  const { port1, port2 } = new MessageChannel();
+  t.after(() => port2.close());
+  router.attach(port1, { id: 'tab' });
+  const call = routerCall(port2);
+  const host = recordingHost(router, []);
+  const refuse = (error) => async () => {
+    throw error;
+  };
+  host.register('devices', {
+    name: async ({ name }) => name,
+    rename: refuse(coded('device/name')),
+    draw: refuse(codedError('studio.error.busy', 'Busy')),
+    late: refuse(coded('ETIMEOUT')),
+    locked: refuse(coded('ELOCKED')),
+    away: refuse(Object.assign(new Error('Away'), { code: 503 })),
+    empty: refuse(null),
+    broken: async () => null.name,
+  });
+  assert.equal((await call('devices/name', { name: 'A' })).result, 'A');
+  const refused = await call('devices/rename', {});
+  assert.deepEqual(refused.error, {
+    message: 'device/name',
+    code: 'device/name',
+  });
+  const drawn = await call('devices/draw', {});
+  assert.deepEqual(drawn.error, { message: 'Busy', code: 'studio.error.busy' });
+  const codes = { late: 408, locked: 500, away: 503, empty: 500, broken: 500 };
+  for (const name in codes) {
+    const { error } = await call(`devices/${name}`, {});
+    assert.equal(error.code, codes[name], name);
+  }
+});
+
 const fakeNode = () => {
   const node = {
     relayed: [],

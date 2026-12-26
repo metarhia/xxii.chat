@@ -1,3 +1,4 @@
+import { textError } from './coded-error.js';
 import { releaseMedia } from './view.js';
 
 class StudioClip {
@@ -52,7 +53,7 @@ class StudioClip {
       if (this.media === media) this.#failed(error);
     };
     media.addEventListener('error', () =>
-      fail(new Error('Unsupported or unreadable video')),
+      fail(textError('studio.error.video')),
     );
     media.src = this.#url;
     if (position > 0) media.currentTime = position;

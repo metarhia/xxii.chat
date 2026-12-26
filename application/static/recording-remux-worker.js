@@ -36,7 +36,10 @@ const run = async (input) => {
   );
   self.postMessage({ done: true });
 };
+const failed = ({ message, code }) => {
+  self.postMessage({ error: message, code });
+};
 self.onmessage = ({ data }) => {
   if (data.next) next();
-  else run(data).catch((error) => self.postMessage({ error: error.message }));
+  else run(data).catch(failed);
 };

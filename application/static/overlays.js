@@ -1,5 +1,5 @@
 import { PHONE, isReducedMotion, placeInline } from './view.js';
-import { isRtl } from './view.js';
+import { inlineStep, isRtl } from './view.js';
 import { createIcon } from './icons.js';
 import { bare, t } from './locale.js';
 
@@ -691,7 +691,7 @@ class Menu {
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const step = KEY_STEPS[key];
-    const rowStep = rowOf(target) ? ROW_STEPS[key] : 0;
+    const rowStep = rowOf(target) ? inlineStep(target, ROW_STEPS[key]) : 0;
     if (step && this.#moveInGrid(target, step)) {
       return void event.preventDefault();
     }

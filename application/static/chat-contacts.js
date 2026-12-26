@@ -5,7 +5,7 @@ import { openCollection } from './collection-dialog.js';
 import { invitationQr, readInvitationImage } from './invitation-qr.js';
 import { qrSvg } from './qr.js';
 import { scanPhoto, startScan } from './pairing-scan.js';
-import { currentLanguage, t } from './locale.js';
+import { formatTag, t } from './locale.js';
 import { button, canCapture, element, optionOf } from './view.js';
 
 const PEER = /^[a-z0-9-]{1,64}$/i;
@@ -184,7 +184,7 @@ const shareContact = ({ api, expected, copy, open }) => {
           button(t('chat.contacts.copyInvitation'), () => copy(link)),
         );
       }
-      const time = new Date(expires).toLocaleString(currentLanguage());
+      const time = new Date(expires).toLocaleString(formatTag());
       const until = element('span', '', t('chat.contacts.expires', { time }));
       const withdraw = button(t('chat.contacts.withdraw'), async () => {
         try {

@@ -137,3 +137,13 @@ To list them from the code:
 grep -rhoE "(fail|coded|deny)\(\s*'[a-z-]+/[a-z0-9-]+'" \
   application/static/*.js application/domain/*.js | sort -u
 ```
+
+The worker passes these codes to its tabs as they are, see the
+[worker API](worker.md). The devices page has texts for the refusals of
+accounts, devices, transfers and recovery and shows any other code as it is.
+
+An error made with `textError` in a tab, or a refusal of the recording store
+and the studio store of the worker, has a catalogue key such as
+`recording.error.empty` as its code. `shownError` of `coded-error.js`
+shows the text of that key, see
+[texts](../../docs/development/texts.md).

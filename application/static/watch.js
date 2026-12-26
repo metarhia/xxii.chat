@@ -154,7 +154,7 @@ class WatchView extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#controls) {
       this.innerHTML = markup;
-      fill(this);
+      fill(this.ownerDocument);
     }
     this.#controls ??= Object.fromEntries(
       WATCH_CONTROLS.map((name) => [

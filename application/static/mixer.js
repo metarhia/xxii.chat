@@ -3,6 +3,7 @@ import { idOf } from './members.js';
 import { tickOn } from './clock.js';
 import { disconnectNode } from './call-volume.js';
 import { isHashObject } from './metautil.js';
+import { textError } from './coded-error.js';
 import { releaseMedia } from './view.js';
 
 const CLOCK_FPS = 30;
@@ -80,7 +81,7 @@ const audioSourcesOf = (members, options, onScreen) => {
 
 const createContext = () => {
   const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
-  if (!Context) throw new Error('Audio mixing is unavailable');
+  if (!Context) throw textError('recording.error.mixing');
   return new Context({ sampleRate: SAMPLE_RATE });
 };
 
@@ -200,7 +201,7 @@ class Mixer {
     try {
       const { context } = this;
       if (typeof context.createMediaElementSource !== 'function') {
-        throw new Error('Program clip audio is unavailable');
+        throw textError('studio.error.clipAudio');
       }
       this.#clip = clip.route((media) => {
         const source = context.createMediaElementSource(media);
@@ -269,7 +270,7 @@ class Mixer {
   #attachMusic(music, studio) {
     const context = this.#context;
     if (typeof context.createMediaElementSource !== 'function') {
-      throw new Error('Program music is unavailable');
+      throw textError('studio.error.music');
     }
     const media = document.createElement('audio');
     const source = context.createMediaElementSource(media);

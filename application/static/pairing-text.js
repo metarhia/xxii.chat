@@ -1,4 +1,4 @@
-import { t } from './locale.js';
+import { formatList, t } from './locale.js';
 
 const ERRORS = new Map([
   ['pairing/sas', 'error.pairing.sas'],
@@ -41,7 +41,7 @@ const ERRORS = new Map([
 const errorText = (code) => {
   const key = ERRORS.get(code);
   if (key) return t(key);
-  return t('error.pairing.failed', { code });
+  return t('error.pairing.failed', { code: `${code}` });
 };
 
 const STATUS = new Map([
@@ -81,10 +81,12 @@ const LABELS = [
 ];
 
 const mergeSummary = (counts) =>
-  LABELS.flatMap(([key, text]) => {
-    const count = counts?.[key] ?? 0;
-    return count > 0 ? [t(text, { count })] : [];
-  }).join(', ');
+  formatList(
+    LABELS.flatMap(([key, text]) => {
+      const count = counts?.[key] ?? 0;
+      return count > 0 ? [t(text, { count })] : [];
+    }),
+  );
 
 const policyLines = (policy, counts) => {
   if (policy === 'replace') {

@@ -1,12 +1,12 @@
 import { createIcon } from './icons.js';
-import { t } from './locale.js';
+import { formatNumber, t } from './locale.js';
 import { Menu, dismissMenu } from './overlays.js';
 import { REACTIONS } from './call-hands.js';
 import { helpOf } from './call-keys.js';
 import { CALL_LAYOUTS, STRIP_POSITIONS } from './call-layout.js';
 import { tone } from './call-preferences.js';
 import { readDevices } from './media.js';
-import { element, emit, placeInline } from './view.js';
+import { element, emit, inlineStep, isRtl, placeInline } from './view.js';
 import { preferences } from './preferences.js';
 import { timeText } from './recording-files.js';
 import { CAMERA_FIELDS, labelOf } from './record-panel.js';
@@ -449,7 +449,9 @@ const recordText = (recording) => {
 const peopleText = (stage) => {
   const waiting = stage.isAdmin ? stage.lobby.length : 0;
   const count = stage.people.length;
-  if (waiting > 0) return t('call.people.menu.waiting', { count, waiting });
+  if (waiting > 0) {
+    return t('call.people.menu.waiting', { count: waiting, people: count });
+  }
   return t('call.people.menu', { count });
 };
 
@@ -646,8 +648,8 @@ const placeDialog = (dialog, trigger) => {
   const width = dialog.offsetWidth;
   const height = dialog.offsetHeight;
   const room = window.innerWidth - width - MARGIN;
-  const rtl = dialog.ownerDocument.documentElement.dir === 'rtl';
-  const start = rtl ? window.innerWidth - rect.left : rect.right - width;
+  const end = window.innerWidth - rect.left - width;
+  const start = isRtl(dialog) ? end : rect.right - width;
   const left = Math.max(MARGIN, Math.min(start, room));
   const top = Math.max(MARGIN, rect.top - height - MARGIN);
   placeInline(dialog, left);
@@ -747,7 +749,7 @@ const paintShare = (root, media, isPhone) => {
 const paintMore = (root, count) => {
   const more = root.querySelector('.call-more');
   const badge = more.querySelector('.call-badge');
-  badge.textContent = count > 0 ? `${count}` : '';
+  badge.textContent = count > 0 ? formatNumber(count) : '';
   badge.classList.toggle('hidden', count === 0);
   more.classList.toggle('alert', count > 0);
   const name =
@@ -840,7 +842,7 @@ const createToolbar = () => {
         emit(this, TOOLBAR_MENU, detail);
         return;
       }
-      const step = ARROWS[key];
+      const step = inlineStep(target, ARROWS[key]);
       const isEdge = key === 'Home' || key === 'End';
       if (!step && !isEdge) return;
       const stops = this.#stops();
@@ -894,14 +896,15 @@ const createToolbar = () => {
       const { footer } = this;
       const people = footer.querySelector('[data-action="people"]');
       const chat = footer.querySelector('[data-action="chat"]');
-      paintPanel(people, isPeople, `${peopleCount}`, t('call.controls.people'));
+      const total = formatNumber(peopleCount);
+      paintPanel(people, isPeople, total, t('call.controls.people'));
       const peopleName =
         waiting > 0
           ? t('call.controls.people.waiting', { count: waiting })
           : t('call.controls.people');
       people.setAttribute('aria-label', peopleName);
       people.classList.toggle('alert', waiting > 0);
-      const count = unread > 0 ? `${unread}` : '';
+      const count = unread > 0 ? formatNumber(unread) : '';
       paintPanel(chat, isChat, count, t('call.controls.chat'));
       const chatName =
         unread > 0

@@ -1,4 +1,4 @@
-import { t } from './locale.js';
+import { formatNumber, t } from './locale.js';
 import { userName } from './names.js';
 import { createSideBar, createSideBody } from './call-side.js';
 import { rosterOf } from './call-hands.js';
@@ -151,7 +151,7 @@ const register = () => {
       if (order) {
         const hand = doc.createElement('span');
         hand.className = 'roster-hand';
-        hand.textContent = `✋ ${order}`;
+        hand.textContent = `✋ ${formatNumber(order)}`;
         hand.setAttribute('aria-label', t('call.tile.handRaised', { order }));
         item.append(hand);
         if (view.isAdmin) {

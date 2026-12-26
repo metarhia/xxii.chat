@@ -5,6 +5,7 @@ import {
   dayKey,
   dayOf,
   dayLabel,
+  formatNumber,
   formatSize,
 } from './locale.js';
 
@@ -69,6 +70,8 @@ const writeJson = (storage, key, value) => {
 };
 
 const isRtl = (node) => node.ownerDocument.documentElement.dir === 'rtl';
+
+const inlineStep = (node, step) => (step && isRtl(node) ? -step : step);
 
 const placeInline = (node, start) => {
   const rtl = isRtl(node);
@@ -158,7 +161,7 @@ const paintRange = (input) => {
 };
 
 const setBadge = (badge, count) => {
-  badge.textContent = count;
+  badge.textContent = formatNumber(count);
   badge.classList.toggle('hidden', count === 0);
 };
 
@@ -206,7 +209,7 @@ export { formatSize, fitSize, readSetting, writeSetting };
 export { readJson, writeJson };
 export { element, button, actionButton, showHosted, cloneTemplate };
 export { optionOf, labeled };
-export { placeInline, isRtl };
+export { placeInline, isRtl, inlineStep };
 export { syncChildren, setBadge, fillText, paintRange };
 export { PHONE, isEditable, isReducedMotion, canCapture, releaseMedia };
 

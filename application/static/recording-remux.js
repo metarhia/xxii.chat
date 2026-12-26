@@ -1,5 +1,6 @@
 import { mp4Index } from './recording-remux-mp4.js';
 import { webmIndex } from './recording-remux-webm.js';
+import { textError } from './coded-error.js';
 
 const BLOCK = 4 * 1024 * 1024;
 const COPY_BLOCK = 16 * 1024 * 1024;
@@ -50,9 +51,7 @@ const planRemux = async (file, extension, timeline, duration, signal) => {
     output += end - start;
   }
   if (!kept.length) {
-    throw new Error(
-      'No complete GOP remains. Widen the range or select frame-accurate mode.',
-    );
+    throw textError('recording.error.noGop');
   }
   const actual = { kept, duration: output };
   const parts = build(actual, duration);

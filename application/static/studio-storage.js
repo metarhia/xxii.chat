@@ -2,6 +2,7 @@ import { UPLOAD_BLOCK, assetFields, groupOf } from './studio-assets.js';
 import { beginActivity, eachPercent } from './activity.js';
 import { sendBlob } from './files.js';
 import { t } from './locale.js';
+import { textError } from './coded-error.js';
 
 const RETRIES = 3;
 const UPLOAD_SHARE = 0.9;
@@ -15,7 +16,7 @@ const bindStudioStore = (metacom) => {
 
 const studioApi = () => {
   const api = connection?.api.studiostore;
-  if (!api) throw new Error('Studio storage is unavailable');
+  if (!api) throw textError('studio.error.storage');
   return api;
 };
 
@@ -34,7 +35,7 @@ const readStudio = async ({ owner = null, assets = true } = {}) => {
   const api = studioApi();
   const settings = await api.settings();
   if (owner !== null && settings.owner !== owner) {
-    throw new Error('Studio account changed');
+    throw textError('studio.error.account');
   }
   return {
     ...settings,
@@ -68,7 +69,8 @@ const updateStudio = async (owner, change, options) => {
         values: { ...snapshot.values, ...values },
       };
     } catch (error) {
-      if (error.code !== 409 || attempt === RETRIES) throw error;
+      if (error.code !== 409) throw error;
+      if (attempt === RETRIES) throw textError('studio.error.changed');
     }
   }
 };
@@ -84,7 +86,7 @@ const addAsset = async (owner, file) => {
   const { upload } = await api.begin({ owner, ...fields });
   const control = new AbortController();
   const task = beginActivity({
-    title: file.name || 'File',
+    title: file.name || t('chat.files.default'),
     detail: t('chat.files.uploading'),
     progress: 0,
     cancel: () => control.abort(),

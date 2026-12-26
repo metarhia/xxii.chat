@@ -4,6 +4,7 @@ import {
   readBytes,
   stopStream,
 } from './binary-io.js';
+import { codedError } from './coded-error.js';
 import { serveMedia } from './globalstorage.js';
 import { sha256Hex } from './hash.js';
 import { isDeviceId, isHex64, isUserId } from './ids.js';
@@ -31,6 +32,8 @@ const MAX_SETTINGS = 128 * 1024;
 const MAX_QUEUE = 32;
 const PAGE = 64;
 const UPLOAD_IDLE = 120000;
+const BUSY = 'studio.error.busy';
+const ACCOUNT = 'studio.error.account';
 const encoder = new TextEncoder();
 
 const keyOf = (text) => sha256Hex(encoder.encode(text));
@@ -46,7 +49,10 @@ const valuesOf = (values) => {
     throw new Error('Invalid Studio settings');
   }
   if (encoder.encode(JSON.stringify(values)).length > MAX_SETTINGS) {
-    throw new Error('Studio settings exceed the storage limit');
+    throw codedError(
+      'studio.error.limit',
+      'Studio settings exceed the storage limit',
+    );
   }
   return values;
 };
@@ -76,7 +82,7 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
   const readers = binaryReaders();
   const commit = queueLock({
     limit: MAX_QUEUE,
-    busy: () => new Error('Studio storage is busy'),
+    busy: () => codedError(BUSY, 'Studio storage is busy'),
   });
 
   const leaseOf = async (expected = null) => {
@@ -89,14 +95,14 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
     const { userId, deviceId } = own;
     const owner = `${userId}/${deviceId}`;
     if (expected !== null && expected !== owner) {
-      throw new Error('Studio account changed');
+      throw codedError(ACCOUNT, 'Studio account changed');
     }
     const scope = `local:studio:${userId}`;
     const key = await keyOf(scope);
     const check = async () => {
       const current = await account();
       if (current?.userId !== userId || current.deviceId !== deviceId) {
-        throw new Error('Studio account changed');
+        throw codedError(ACCOUNT, 'Studio account changed');
       }
     };
     return {
@@ -250,7 +256,7 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
       const signal = anySignal(abort.signal, lease.signal);
       signal.throwIfAborted();
       const slot = uploads.indexOf(null);
-      if (slot === -1) throw new Error('Studio uploads are busy');
+      if (slot === -1) throw codedError(BUSY, 'Studio uploads are busy');
       const { namespace } = lease;
       const id = crypto.randomUUID();
       const check = async () => {
@@ -404,7 +410,7 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
     };
   };
 
-  proxy.register('studiostore', {
+  const api = {
     settings: async () => settingsOf(await leaseOf()),
     assets: list,
     save,
@@ -415,7 +421,8 @@ const createStudioStore = ({ storage, proxy, account, report }) => {
       await uploadOf(input, context)?.stop();
       return true;
     },
-  });
+  };
+  proxy.register('studiostore', api);
   const close = async () => {
     await Promise.allSettled(uploads.map((upload) => upload?.stop()));
   };

@@ -253,6 +253,8 @@ test('retries: which statuses retry and which stop', async () => {
   const unauthorized = verdictOf({ status: 401, statusText: 'Unauthorized' });
   assert.equal(unauthorized.retry, false);
   assert.equal(plain(unauthorized.reason), 'Unauthorized (401)');
+  const forbidden = verdictOf({ status: 403, statusText: 'No key' });
+  assert.equal(plain(forbidden.reason), 'Forbidden (403)');
   const missing = verdictOf({ status: 404, statusText: '' });
   assert.equal(missing.retry, false);
   assert.equal(plain(missing.reason), 'Not Found (404)');
@@ -530,6 +532,28 @@ test('relay: a refusal fails the destination without retrying', async () => {
     await stream.start();
     assert.equal(stream.state, 'failed');
     assert.equal(plain(stream.text), 'failed: The address is not allowed');
+  });
+});
+
+test('relay: a refusal is told in the interface language', async (t) => {
+  const locale = await import('../application/static/locale.js');
+  t.after(() => locale.setLanguage('en'));
+  await locale.loadLanguage('de');
+  const refusal = Object.assign(new Error('Forbidden'), {
+    code: 'stream/forbidden',
+  });
+  const relay = async () => {
+    throw refusal;
+  };
+  const fetchFake = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  const german = (await import('../application/static/locale-de.js')).default;
+  await withFakes(fetchFake, async () => {
+    const stream = await makeStream(relay);
+    await stream.start();
+    assert.equal(stream.state, 'failed');
+    assert.ok(plain(stream.text).endsWith(german['stream.status.403']));
   });
 });
 

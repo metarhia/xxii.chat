@@ -427,6 +427,8 @@ class ChatComposer extends globalThis.HTMLElement {
       const label = t('chat.composer.voiceBoth');
       voiceBtn.title = label;
       voiceBtn.setAttribute('aria-label', label);
+      voiceBtn.dataset.tTitle = 'chat.composer.voiceBoth';
+      voiceBtn.dataset.tAria = 'chat.composer.voiceBoth';
     }
     voiceBtn.hidden = videoNoteBtn.hidden = !canRecord;
     speechInput.hidden = combined || !canRecognize();

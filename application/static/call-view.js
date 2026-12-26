@@ -109,7 +109,8 @@ const register = () => {
         note.classList.add('hidden');
         return;
       }
-      const sign = view.state === 'paused' ? 'paused ' : '';
+      const isPaused = view.state === 'paused';
+      const sign = isPaused ? `${t('recording.state.paused')} ` : '';
       note.dataset.own = '';
       note.textContent = `● ${sign}${view.text}`;
       note.classList.remove('hidden');

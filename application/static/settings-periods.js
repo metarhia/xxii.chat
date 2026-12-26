@@ -1,5 +1,5 @@
 import { askConfirm } from './confirm-dialog.js';
-import { t, dateOf } from './locale.js';
+import { t, dateOf, formatList } from './locale.js';
 import { fill } from './locale-view.js';
 import { element, emit } from './view.js';
 
@@ -187,12 +187,12 @@ const closedText = ({ closed, end }) =>
 
 const recordText = (record) =>
   record > 0
-    ? t('settings.periods.number', { record })
+    ? t('settings.periods.number', { record: `${record}` })
     : t('settings.periods.none');
 
 const failureText = (error) => {
-  const key = FAILURES[error?.code];
-  return key ? t(key) : error.message;
+  const { code } = error;
+  return t(FAILURES[code] ?? 'error.app.request');
 };
 
 const noteRow = (label, note = '') => {
@@ -209,14 +209,14 @@ const findingRow = (finding, node) => {
   if (finding.node !== node) notes.push(finding.node);
   if (finding.record > 0) {
     notes.push(
-      t('settings.periods.finding.record', { record: finding.record }),
+      t('settings.periods.finding.record', { record: `${finding.record}` }),
     );
   }
   if (finding.start >= 0) notes.push(periodText(finding.start));
   if (finding.seq > 0) {
     notes.push(
       t('settings.periods.finding.message', {
-        seq: finding.seq,
+        seq: `${finding.seq}`,
         chat: finding.chat,
       }),
     );
@@ -248,11 +248,13 @@ const confirmationRow = ({ userId, deviceId, at, from, to }) =>
     }),
   );
 
-const problemNote = ({ period, scope, seq, reason }) => {
+const problemNote = ({ period, scope, seq }) => {
   const when = period >= 0 ? periodText(period) : '';
   const entry =
-    seq > 0 ? t('settings.periods.problem.entry', { scope, seq }) : scope;
-  return [when, entry, reasonText(reason)].filter(Boolean).join(' · ');
+    seq > 0
+      ? t('settings.periods.problem.entry', { scope, seq: `${seq}` })
+      : scope;
+  return [when, entry].filter(Boolean).join(' · ');
 };
 
 const runRows = (run, label) => {
@@ -272,11 +274,11 @@ const runRows = (run, label) => {
   const rows = [
     noteRow(
       t('settings.periods.run.label', { label, result }),
-      notes.join(', '),
+      formatList(notes),
     ),
   ];
   for (const problem of run.problems) {
-    rows.push(noteRow(problem.reason, problemNote(problem)));
+    rows.push(noteRow(reasonText(problem.reason), problemNote(problem)));
   }
   return rows;
 };
@@ -292,7 +294,7 @@ const checkText = (checked) => {
     return t('settings.periods.check.valid', { what, period });
   }
   if (result === 'invalid') {
-    return t('settings.periods.check.invalid', { reason });
+    return t('settings.periods.check.invalid', { reason: reasonText(reason) });
   }
   return CHECKS[result] ? t(CHECKS[result]) : t('settings.periods.check.none');
 };
@@ -383,7 +385,7 @@ class PeriodsPage extends globalThis.HTMLElement {
       t('settings.periods.clock.trusted', { time: timeText(clock.trusted) }),
     ];
     this.#text('#periods-held', held);
-    this.#text('#periods-times', times.join(', '));
+    this.#text('#periods-times', formatList(times));
     this.querySelector('#periods-confirm').hidden = !clock.held;
     this.querySelector('#periods-stopped').hidden = !clock.stopped;
     const list = this.querySelector('#periods-confirmations');

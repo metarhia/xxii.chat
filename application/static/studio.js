@@ -154,7 +154,7 @@ class Studio {
   }
 
   musicFailed(error) {
-    this.#notice = t('studio.musicFailed', { reason: error.message });
+    this.#notice = t('studio.musicFailed', { reason: shownError(error) });
     this.paint();
   }
 
@@ -163,7 +163,7 @@ class Studio {
   }
 
   clipFailed(error) {
-    this.#notice = t('studio.clipFailed', { reason: error.message });
+    this.#notice = t('studio.clipFailed', { reason: shownError(error) });
     this.#stopClip();
     this.paint();
   }

@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { stubProperty } = require('./fakes.js');
 const fx = require('./fixtures/multi-device/personal-state-fixture.js');
 
 const STATIC = '../application/static/';
@@ -112,5 +113,36 @@ test('saved items beyond the first page are found by key', async () => {
   assert.equal(saved.has('general/m1'), true);
   assert.equal(await saved.more(), false);
   assert.equal(collections.readSaved().size, 300);
+  hub.dispose();
+});
+
+test('a saved record without text names its files', async (t) => {
+  const lib = await fx.load();
+  const { collections, hub } = await setup();
+  // The module only declares its elements and templates here
+  const document = { createElement: () => ({}) };
+  stubProperty(t, globalThis, 'document', document);
+  stubProperty(t, globalThis, 'HTMLElement', class {});
+  stubProperty(t, globalThis, 'customElements', { define: () => {} });
+  const { saveRecord } = await import(`${STATIC}chat-collections.js`);
+  const locale = await import(`${STATIC}locale.js`);
+  t.after(() => locale.setLanguage('en'));
+  await hub.bind(fx.createUnit(lib));
+  await fx.settle();
+  await hub.refresh('saved-messages');
+  const files = [{ name: 'a.png' }, { name: 'b.png' }, { name: 'c.png' }];
+  const expected = {
+    en: 'a.png, b.png, c.png',
+    ja: 'a.png、b.png、c.png',
+    ar: 'a.png، b.png، c.png',
+    he: 'a.png, b.png, c.png',
+  };
+  for (const [tag, text] of Object.entries(expected)) {
+    await locale.loadLanguage(tag);
+    const record = { id: `files-${tag}`, nick: 'ann', content: '' };
+    assert.equal(await saveRecord('general', record, files), true);
+    const key = `general/files-${tag}`;
+    assert.equal(collections.readSaved().get(key).text, text, tag);
+  }
   hub.dispose();
 });

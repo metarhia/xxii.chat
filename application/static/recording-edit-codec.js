@@ -10,6 +10,7 @@ import {
 } from './recording-edit-demux.js';
 import { createMuxer } from './recording-edit-mux.js';
 import { TRANSFER_BYTES } from './recorder.js';
+import { textError } from './coded-error.js';
 
 const KEY_FRAME_US = 2000000;
 const AUDIO_PRE_ROLL_US = 100000;
@@ -317,7 +318,7 @@ const planOf = async (options) => {
   if (audioOnly && !hasAudio) return null;
   const frame = outputFrameOf(segments[0].part, edit);
   const encoding = encodingOf(frame, timeline.duration, edit, hasAudio);
-  if (encoding.error) throw new Error(encoding.error);
+  if (encoding.error) throw textError(encoding.error);
   const inputs = await openInputs(segments, source, signal);
   const used = segments.map(({ part }) => inputs.get(part.index));
   const { VideoDecoder, AudioDecoder } = globalThis;

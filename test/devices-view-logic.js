@@ -2,9 +2,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
+
+const { MetacomRouter } = require('metacom/lib/router.js');
 
 const view = () => import('../application/static/devices-view.js');
 const events = () => import('../application/static/devices-events.js');
+const controller = () => import('../application/static/devices-controller.js');
 const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
 
 const USER = 'u'.repeat(64);
@@ -117,6 +121,64 @@ test('labels replace names and presence is not sync', async () => {
   assert.equal(row.isRenamed, true);
   assert.equal(row.isLinked, true);
   assert.equal(model.sync.text, 'Personal data is up to date');
+});
+
+test('the page explains a refusal of the worker in words', async (t) => {
+  const { createDevicesController } = await controller();
+  const { recordingHost } =
+    await import('../application/static/owner-lifecycle.js');
+  const { coded } = await import('../application/static/canonical.js');
+  const router = new MetacomRouter({});
+  t.after(() => router.close());
+  const { port1, port2 } = new MessageChannel();
+  t.after(() => port2.close());
+  router.attach(port1, { id: 'tab' });
+  const refusals = [
+    ['device/name', 'Use a name of 1 to 32 characters.'],
+    ['admin/not-admin', 'Only the managing device can do this.'],
+    ['transfer/head-moved', 'The device list changed. Start again.'],
+    ['device/no-identity', 'Could not do that (device/no-identity)'],
+  ];
+  let code = '';
+  recordingHost(router, []).register('devices', {
+    rename: async () => {
+      throw coded(code);
+    },
+  });
+  const rename = async (args) => {
+    const call = { type: 'call', id: code, method: 'devices/rename', args };
+    port2.postMessage(JSON.stringify(call));
+    const [data] = await once(port2, 'message');
+    const { error } = JSON.parse(data);
+    throw Object.assign(new Error(error.message), { code: error.code });
+  };
+  const input = inputOf('a');
+  const api = {
+    link: { state: async () => ({ peers: [] }) },
+    personal: { state: async () => input.personal },
+    devices: { overview: async () => ({ labels: {}, leaves: [] }), rename },
+    identity: { upstream: async () => null },
+  };
+  const identity = {
+    identity: async () => input.identity,
+    membership: async () => input.membership,
+  };
+  const options = { api, identity, storage: storageOf(), notify: () => {} };
+  const page = Object.assign(new EventTarget(), { update: () => {} });
+  const profile = { paintDeviceName: () => {} };
+  const controls = createDevicesController(options);
+  controls.show(page, profile);
+  for (const refusal of refusals) {
+    code = refusal[0];
+    const { promise, resolve } = Promise.withResolvers();
+    Object.defineProperty(page, 'notice', { configurable: true, set: resolve });
+    const detail = { deviceId: idOf('b'), name: 'Tablet' };
+    const event = Object.assign(new Event('xxii-devices-rename'), { detail });
+    page.dispatchEvent(event);
+    const { text, kind } = await promise;
+    assert.equal(plain(text), refusal[1]);
+    assert.equal(kind, 'error');
+  }
 });
 
 test('unavailable membership gives an unavailable model', async () => {

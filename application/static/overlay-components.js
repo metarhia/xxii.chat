@@ -2,6 +2,7 @@ import { createIcon } from './icons.js';
 import { Menu } from './overlays.js';
 import { t } from './locale.js';
 import { fill } from './locale-view.js';
+import { inlineStep } from './view.js';
 
 const SWIPE_PX = 50;
 const SWITCHER_LIMIT = 12;
@@ -76,7 +77,8 @@ class Lightbox extends globalThis.HTMLElement {
         const distance = event.clientX - this.#startX;
         const isTouch = event.pointerType !== 'mouse';
         this.#isSwiped = isTouch && Math.abs(distance) > SWIPE_PX;
-        if (this.#isSwiped) this.step(distance < 0 ? 1 : -1);
+        const step = inlineStep(this, distance < 0 ? 1 : -1);
+        if (this.#isSwiped) this.step(step);
       },
       { signal },
     );
@@ -270,7 +272,7 @@ class Switcher extends globalThis.HTMLElement {
       kind.textContent =
         entry.unread > 0
           ? t('shell.switcher.new', { count: entry.unread })
-          : entry.kind;
+          : t(`shell.switcher.kind.${entry.kind}`);
       item.append(icon, label);
       if (entry.hidden) item.append(createMark());
       item.append(kind);

@@ -1,4 +1,4 @@
-import { t } from './locale.js';
+import { formatDecimal, t } from './locale.js';
 
 const finite = (value) => Number.isFinite(value) && value >= 0;
 
@@ -89,7 +89,7 @@ const statsText = (sample) => {
   if (!sample) return t('call.stats.wait');
   const missing = t('call.stats.unavailable');
   const rtt = finite(sample.rtt) ? `${Math.round(sample.rtt)}` : '';
-  const loss = finite(sample.loss) ? (sample.loss * 100).toFixed(1) : '';
+  const loss = finite(sample.loss) ? formatDecimal(sample.loss * 100, 1) : '';
   const route = [sample.local, sample.remote].filter(Boolean).join(' / ');
   const lines = [
     t('call.stats.line', {

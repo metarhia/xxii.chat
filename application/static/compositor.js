@@ -516,6 +516,7 @@ class Compositor {
     this.#options = options ?? (() => ({}));
     this.#shared = clock;
     this.#context = canvas.getContext('2d');
+    this.#context.direction = 'ltr';
     this.#query = globalThis.matchMedia?.(REDUCED_MOTION) ?? null;
     const stream = canvas.captureStream(0);
     this.track = stream.getVideoTracks()[0];
@@ -659,6 +660,7 @@ class Compositor {
     canvas.width = this.width;
     canvas.height = this.height;
     this.#fadeContext = canvas.getContext('2d');
+    this.#fadeContext.direction = 'ltr';
     return this.#fadeContext;
   }
 

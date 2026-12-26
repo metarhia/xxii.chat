@@ -151,6 +151,21 @@ test('a database that fails to delete is reported', async () => {
   assert.deepEqual(state.files, []);
 });
 
+test('every part of the site data has a name', async () => {
+  const { clearSiteData, partText, partsText } = await siteData;
+  const broken = new Proxy({}, { get: () => assert.fail('No access') });
+  const failed = await clearSiteData(broken);
+  assert.equal(failed.length, 7);
+  assert.deepEqual(
+    failed.map(({ part }) => partText(part)),
+    failed.map(({ part }) => part),
+  );
+  assert.equal(
+    partsText(failed.slice(0, 2)),
+    'service workers, storage buckets',
+  );
+});
+
 test('a browser that cannot list databases is reported', async () => {
   const { clearSiteData } = await siteData;
   const { scope } = fakeSite();

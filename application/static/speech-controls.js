@@ -1,10 +1,6 @@
-import {
-  defaultLanguage,
-  languageOf,
-  preferredSpeechLanguages,
-} from './speech.js';
+import { languageOf, preferredSpeechLanguages } from './speech.js';
 import { transcribe, transcriptResult, transcriptFailure } from './speech.js';
-import { compareText, t } from './locale.js';
+import { compareText, formatTag, t } from './locale.js';
 import { button, element, optionOf } from './view.js';
 import { textError } from './coded-error.js';
 
@@ -49,9 +45,7 @@ const COMMON_LANGUAGES = [
 ];
 
 const languageOptions = (...extra) => {
-  const display = new Intl.DisplayNames([defaultLanguage()], {
-    type: 'language',
-  });
+  const display = new Intl.DisplayNames([formatTag()], { type: 'language' });
   const voices = globalThis.speechSynthesis?.getVoices() ?? [];
   const preferred = new Set(preferredSpeechLanguages(voices));
   const tags = [...preferred, ...COMMON_LANGUAGES, ...extra];

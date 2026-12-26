@@ -71,6 +71,7 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-inline-start: var(--safe-left);
   --safe-inline-end: var(--safe-right);
+  --inline-sign: 1;
   --message-size: 13px;
   --message-line: 18px;
   --message-pad: 3px;
@@ -155,7 +156,7 @@ textarea {
 
 input:focus,
 textarea:focus {
-  box-shadow: inset 2px 0 0 var(--text);
+  box-shadow: inset calc(2px * var(--inline-sign)) 0 0 var(--text);
 }
 
 input[type='range']:not(:where(.note-seek)) {
@@ -1173,8 +1174,8 @@ xxii-settings-nav {
   align-items: center;
   gap: 12px;
   padding-block: 4px;
-  padding-inline: calc(12px + var(--safe-inline-end))
-    calc(12px + var(--safe-inline-start));
+  padding-inline: calc(12px + var(--safe-inline-start))
+    calc(12px + var(--safe-inline-end));
   background: var(--field);
   color: var(--muted);
   font-size: 11px;
@@ -1219,17 +1220,18 @@ xxii-settings-nav {
 .post-article.targeted {
   outline: none;
   background: var(--active-bg);
-  box-shadow: inset 3px 0 0 var(--active);
+  box-shadow: inset calc(3px * var(--inline-sign)) 0 0 var(--active);
 }
 
 .message.threaded {
   border-start-start-radius: 0;
   border-end-start-radius: 0;
-  box-shadow: inset 6px 0 0 var(--thread);
+  box-shadow: inset calc(6px * var(--inline-sign)) 0 0 var(--thread);
 }
 
 .selecting .message.threaded.dim {
-  box-shadow: inset 6px 0 0 color-mix(in srgb, var(--thread) 45%, var(--bg));
+  box-shadow: inset calc(6px * var(--inline-sign)) 0 0
+    color-mix(in srgb, var(--thread) 45%, var(--bg));
 }
 
 .selecting .message.inside {
@@ -2500,8 +2502,8 @@ xxii-chat-composer {
   overflow: auto;
   overscroll-behavior: contain;
   padding-block: 8px max(8px, var(--safe-bottom));
-  padding-inline: max(12px, var(--safe-inline-end))
-    max(12px, var(--safe-inline-start));
+  padding-inline: max(12px, var(--safe-inline-start))
+    max(12px, var(--safe-inline-end));
 }
 
 .recording-editor [hidden] {
@@ -2947,6 +2949,12 @@ xxii-chat-composer {
   .recording-editor .recording-preview-speed select:not([multiple], [size]) {
     padding-inline: 4px 18px;
     background-position: right 5px center;
+  }
+
+  .recording-editor
+    .recording-preview-speed
+    select:not([multiple], [size]):dir(rtl) {
+    background-position: left 5px center;
   }
 }
 
@@ -3893,7 +3901,7 @@ xxii-chat-composer {
 
 .switcher-list li.active {
   background: var(--active-bg);
-  box-shadow: inset 3px 0 0 var(--active);
+  box-shadow: inset calc(3px * var(--inline-sign)) 0 0 var(--active);
   color: var(--light);
 }
 
@@ -4016,7 +4024,10 @@ xxii-chat-composer {
   z-index: 35;
   padding: 6px 12px;
   border-inline-start: 3px solid var(--text);
-  border-radius: 0 4px 4px 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 4px;
+  border-end-end-radius: 4px;
+  border-end-start-radius: 0;
   background: var(--raised);
   box-shadow: var(--shadow);
   color: var(--light);
@@ -4221,7 +4232,7 @@ xxii-chat-composer {
     content: '↩';
     position: absolute;
     top: 50%;
-    inset-inline-start: -40px;
+    left: -40px;
     color: var(--muted);
     font-size: 18px;
     transform: translateY(-50%);
@@ -5084,7 +5095,7 @@ xxii-stream-destinations {
 
 .link-btn.warn,
 .call-field.warn select {
-  box-shadow: inset 3px 0 0 var(--away);
+  box-shadow: inset calc(3px * var(--inline-sign)) 0 0 var(--away);
 }
 
 [data-action='join'] {
@@ -5422,7 +5433,7 @@ xxii-stream-destinations {
 }
 
 .call-split.warn {
-  box-shadow: inset 3px 0 0 var(--away);
+  box-shadow: inset calc(3px * var(--inline-sign)) 0 0 var(--away);
 }
 
 .call-split.off,
@@ -5702,7 +5713,7 @@ button.call-hand-badge:hover {
 }
 
 .call-icon.warn {
-  box-shadow: inset 3px 0 0 var(--away);
+  box-shadow: inset calc(3px * var(--inline-sign)) 0 0 var(--away);
 }
 
 .call-icon.off,
@@ -6252,7 +6263,7 @@ xxii-settings-profile.settings-page {
     input:is([type='text'], [type='url'], [type='password'], [type='number']),
     textarea
   ):focus {
-  box-shadow: inset 3px 0 0 var(--text);
+  box-shadow: inset calc(3px * var(--inline-sign)) 0 0 var(--text);
 }
 
 .row select,
@@ -6386,7 +6397,7 @@ input[role='switch']:focus-visible {
 }
 
 .segmented > .segment + .segment {
-  box-shadow: inset 1px 0 0 var(--surface);
+  box-shadow: inset calc(1px * var(--inline-sign)) 0 0 var(--surface);
 }
 
 .segmented > .segment span {
@@ -6853,7 +6864,7 @@ xxii-settings-media select:disabled + :is(.settings-meter, .device-preview) {
   border-end-end-radius: 4px;
   border-end-start-radius: 0;
   background: var(--panel);
-  box-shadow: inset 3px 0 0 var(--offline);
+  box-shadow: inset calc(3px * var(--inline-sign)) 0 0 var(--offline);
 }
 
 .danger-zone .row {
@@ -6873,7 +6884,7 @@ xxii-settings-media select:disabled + :is(.settings-meter, .device-preview) {
 }
 
 .devices-notice.error {
-  box-shadow: inset 3px 0 0 var(--offline);
+  box-shadow: inset calc(3px * var(--inline-sign)) 0 0 var(--offline);
 }
 
 .devices-revoked {
@@ -8222,7 +8233,8 @@ body[data-locked] > :not(.lock-screen, xxii-confirm) {
   display: grid;
   gap: 6px;
   margin: 0;
-  padding: 8px 0 8px 18px;
+  padding-block: 8px;
+  padding-inline: 18px 0;
 }
 
 .access-panel,
@@ -8372,12 +8384,48 @@ xxii-protection[data-view='notice'] .protection-warning {
 :root[dir='rtl'] {
   --safe-inline-start: var(--safe-right);
   --safe-inline-end: var(--safe-left);
+  --inline-sign: -1;
 }
 
 :root[dir='rtl'] .recording-timeline-viewport,
 :root[dir='rtl'] .recording-edit-track,
-:root[dir='rtl'] .call-grid {
+:root[dir='rtl'] .call-grid,
+:root[dir='rtl'] .note-timeline,
+:root[dir='rtl'] input[type='range'] {
   direction: ltr;
+}
+
+[translate='no'] {
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+
+input[translate='no'] {
+  direction: ltr;
+}
+
+pre,
+code {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+pre {
+  text-align: left;
+}
+
+.author,
+.nick,
+.file-name,
+.call-name,
+.quote-author,
+.quote-text,
+.call-roster li > span:first-child,
+.lobby-row > span:first-child {
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 :root[dir='rtl'] [data-icon='back'],
@@ -8387,10 +8435,6 @@ xxii-protection[data-view='notice'] .protection-warning {
 
 :root[dir='rtl'] input[role='switch']:checked::before {
   transform: translateX(-16px);
-}
-
-:root[dir='rtl'] .danger-zone {
-  box-shadow: inset -3px 0 0 var(--offline);
 }
 
 @media (max-width: 900px) {
