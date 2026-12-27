@@ -383,8 +383,8 @@ const codedFailure = (code, message) =>
   // at most a share of the memory, and others wait
   // Readers without an account: each address has its own places, and all
   // of them together as many as one account
-  anonymous(source) {
-    return `${ANONYMOUS}:${source ?? ''}`;
+  anonymous(client) {
+    return `${ANONYMOUS}:${lib.shared.sourceOf(client)}`;
   },
 
   fits(userId, cost) {

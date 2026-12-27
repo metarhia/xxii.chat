@@ -294,6 +294,16 @@
         await domain.pairing.join(fresh, { code: '33333333' }),
         'pairing/limit',
       );
+      const network = [1, 2, 3, 4].map((n) => `2001:db8:0:1::${n}`);
+      const codes = [];
+      for (const source of network.concat('2001:db8:0:2::1')) {
+        const client = createClient(source);
+        const reply = await domain.pairing.join(client, { code: '33333333' });
+        codes.push(reply.code);
+      }
+      const open = Array(3).fill('pairing/unavailable');
+      const expected = [...open, 'pairing/limit', 'pairing/unavailable'];
+      node.assert.deepStrictEqual(codes, expected);
       restoreLimit();
       const elsewhere = createClient('10.0.0.10');
       isCode(

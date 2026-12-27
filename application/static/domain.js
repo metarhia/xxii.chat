@@ -46,8 +46,7 @@ import './chat-scroll.js';
 import './contact-request.js';
 import './access-notice.js';
 import './recovery-notice.js';
-import { REMINDER_KEY, reminderOf, putOff } from './devices-view.js';
-import { needsRecovery } from './devices-view.js';
+import { createRecoveryReminder } from './recovery-reminder.js';
 import { AccessView } from './access.js';
 import { NodeHistoryView } from './settings-periods.js';
 import { createReactionButtons } from './emoji-palette.js';
@@ -977,9 +976,14 @@ class ChatApplication extends Application {
       copy: (userId) => this.writeClipboard(userId, t('app.copy.person')),
     });
     const recovery = this.app.recovery;
-    recovery.addEventListener('xxii-recovery-later', () => {
-      this.saveReminder(putOff(this.reminder(), Date.now()));
+    const isOpen = (item) => item.state === 'open';
+    this.reminder = createRecoveryReminder({
+      storage: () => (this.userId ? preferencesFor(this.userId) : null),
+      model: () => this.devicesController?.model() ?? null,
+      hasContact: () => [...this.directList.values()].some(isOpen),
+      paint: (state) => recovery.paint(state),
     });
+    recovery.addEventListener('xxii-recovery-later', this.reminder.later);
     recovery.addEventListener('xxii-recovery-setup', () => this.openRecovery());
     const library = this.recordingsView;
     library.addEventListener('xxii-recordings-capture', () => {
@@ -1736,7 +1740,7 @@ class ChatApplication extends Application {
       this.showNotification(t('account.keyChanged', { name }), 'warning');
     }
     this.directUser = this.userId;
-    this.paintRecovery();
+    this.reminder.refresh();
     for (const [scope, opened] of this.windows) {
       const place = placeOf(scope);
       if (place?.kind !== 'direct' || this.scopeOf(place.chat)) continue;
@@ -3293,35 +3297,9 @@ class ChatApplication extends Application {
       ask: askConfirm,
       openPairing: (mode) => this.openPairing(mode),
       resetIdentity: () => this.deviceActions.resetIdentity(),
-      changed: () => this.paintRecovery(),
+      changed: this.reminder.refresh,
     });
     return this.devicesController;
-  }
-
-  reminder() {
-    if (!this.userId) return reminderOf(null);
-    return reminderOf(readJson(preferencesFor(this.userId), REMINDER_KEY));
-  }
-
-  saveReminder(change) {
-    if (!this.userId) return;
-    const reminder = { ...this.reminder(), ...change };
-    writeJson(preferencesFor(this.userId), REMINDER_KEY, reminder);
-    this.paintRecovery();
-  }
-
-  paintRecovery() {
-    const reminder = this.reminder();
-    const isOpen = (item) => item.state === 'open';
-    const hasContact = [...this.directList.values()].some(isOpen);
-    const started = { ...reminder, started: reminder.started || hasContact };
-    if (started.started !== reminder.started && this.userId) {
-      writeJson(preferencesFor(this.userId), REMINDER_KEY, started);
-    }
-    const model = this.devicesController?.model() ?? null;
-    const isNeeded = needsRecovery(model, started, Date.now());
-    const state = isNeeded ? 'recovery' : '';
-    this.app.recovery.paint(model?.status === 'revoked' ? 'removed' : state);
   }
 
   openRecovery() {
@@ -5164,7 +5142,7 @@ class ChatApplication extends Application {
     }
     if (this.drafts.get(chat) === draft) this.storeDraft(chat);
     if (!sent) return;
-    if (!this.reminder().started) this.saveReminder({ started: true });
+    this.reminder.start();
     for (const file of taken.files) this.speech.stopNote(file);
     this.showSent(outgoing, sent.opId);
     this.logger.log('Stored to send:', sent.opId);

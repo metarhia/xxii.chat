@@ -534,10 +534,13 @@ const byPriority = (left, right) => {
       const text = reason.trim();
       const at = Date.now();
       const record = changeOf(previous, decision.state, by, at, text);
+      const isWithdrawal = decision.state === 'withdrawn';
       if (decision.state === 'accepted') await self.found(userId);
+      if (isWithdrawal) await domain.ice.remember(await self.ended(userId));
       await self.save(userId, record);
       if (decision.state === 'refused') await self.dropFounding(userId);
       self.apply(userId, record);
+      if (isWithdrawal) await domain.ice.revoke(await self.ended(userId));
       return itemOf(userId, record);
     });
   },
@@ -571,6 +574,14 @@ const byPriority = (left, right) => {
     if (events === null) return;
     await domain.accounts.found(userId, events);
     await domain.admission.dropFounding(userId);
+  },
+
+  // Devices whose right to TURN ends with the account
+  async ended(userId) {
+    const account = await domain.accounts.recordOf(userId);
+    const present = account?.devices.filter((device) => device.removed === 0);
+    const devices = present?.map((device) => device.deviceId) ?? [];
+    return domain.ice.endedOf(userId, devices);
   },
 
   async save(userId, record) {

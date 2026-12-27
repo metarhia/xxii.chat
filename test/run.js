@@ -173,6 +173,7 @@ const BROWSER = [
   'conflict-dialog.js',
   'stale-alert.js',
   'period-clock.js',
+  'turn-revocation.js',
   'node-history-node.js',
   'chat-delivery-node.js',
   'two-node-files.js',

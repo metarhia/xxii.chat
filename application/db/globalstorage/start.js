@@ -96,6 +96,7 @@ async () => {
     retention.start();
     domain.chats.begin();
     await domain.accounts.begin();
+    await domain.ice.begin();
     await domain.periods.loadAdmins();
     domain.periods.begin();
   } catch (error) {

@@ -147,13 +147,14 @@ Every access denial gives only `guest/unavailable`, including unknown
 accounts, strangers and blocked contacts. Guests get no service, public
 reads, presence lists, history or downloads.
 
-Sign-in limits apply. Each address has 64 evidence or introduction
-calls a minute. Guest connections number at most 4 per guest account,
-32 per destination and 1 024 per node. Disconnect or 30 minutes idle
-ends access. After authorization each guest account has 256 mesh signals
-per 10 s (`signal/rate`) and 3 rings per minute (`call/rate`). Separate
-limits per minute allow 128 appended texts, 128 `have` calls and
-128 read marks (`chats/rate`). Each destination has eight times these rates.
+Sign-in limits apply. Each [address](../../api/server.md#limits-by-address)
+has 64 evidence or introduction calls a minute. Guest connections number
+at most 4 per guest account, 32 per destination and 1 024 per node.
+Disconnect or 30 minutes idle ends access. After authorization each guest
+account has 256 mesh signals per 10 s (`signal/rate`) and 3 rings per
+minute (`call/rate`). Separate limits per minute allow 128 appended texts,
+128 `have` calls and 128 read marks (`chats/rate`). Each destination has
+eight times these rates.
 
 ## When the right ends
 

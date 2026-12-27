@@ -86,9 +86,11 @@ Code: `auth.js`, `application/domain/auth.js`.
    An account that the node does not hold sends its founding events, the genesis
    first and at most 64.
 3. The node checks signature, audience and session, and finds the device in the
-   account list: a device that is not present gets `auth/revoked`, a descriptor
-   that differs from the list `auth/descriptor`, an account without list and
-   events `auth/unknown-user`. The challenge is used once. The principal names
+   account list. An unknown account and a device never on the list both get
+   `auth/unknown-user`. The device tries once more with a fresh challenge and
+   its founding events. A device removed from the list gets `auth/revoked`,
+   a descriptor that differs from the list `auth/descriptor`.
+   The challenge is used once. The principal names
    account, device, its kind and whether it is the managing device; it belongs to
    this connection and ends with it.
 
@@ -369,7 +371,8 @@ Code: `recovery.js`, `recovery-keys.js`, `account-recovery.js`.
 - The list comes from the node: `account/challenge` gives a challenge for the origin, and
   `account/recover-read` gives the list to a request signed with the current code over the
   account, that challenge and the hash of the origin. A wrong code, a replaced one and an
-  unknown account get the same `account/denied`, and attempts are limited per address. Only
+  unknown account get the same `account/denied`, and attempts are limited per
+  [address](../../api/server.md#limits-by-address). Only
   without the node the list comes from a backup `{ v: 2, texts, periods }` that a device of the
   account exported.
 - The person sees the devices with name and kind and chooses which stay; none is chosen in

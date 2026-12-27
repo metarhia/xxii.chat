@@ -265,6 +265,19 @@
           node.assert.strictEqual(joined, null);
         }
         node.assert.strictEqual(reads, 8);
+        const codeOf = async (source) => {
+          const args = { token: tokenOf(), id: room };
+          return (await service.linked(guestOf(source), args)).code;
+        };
+        for (let i = 1; i <= 4; i++) {
+          node.assert.strictEqual(
+            await codeOf(`2001:db8:33:1::${i}`),
+            'files/unknown',
+          );
+        }
+        const [near, far] = ['2001:db8:33:1::5', '2001:db8:33:2::1'];
+        node.assert.strictEqual(await codeOf(near), 'chats/rate');
+        node.assert.strictEqual(await codeOf(far), 'files/unknown');
       } finally {
         restoreRead();
         restoreRate();
@@ -299,7 +312,10 @@
           const first = readerOf('10.0.34.1');
           await take(first);
           await busy(first);
-          for (let n = 2; n <= account / address; n++) {
+          await take(readerOf('2001:db8:34:1::1'));
+          await busy(readerOf('2001:db8:34:1::2'));
+          await take(readerOf('2001:db8:34:2::1'));
+          for (let n = 4; n <= account / address; n++) {
             await take(readerOf(`10.0.34.${n}`));
           }
           await busy(readerOf('10.0.34.250'));

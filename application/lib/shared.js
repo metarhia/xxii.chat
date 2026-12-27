@@ -1,3 +1,5 @@
+const { ipNetwork } = metarhia.metautil;
+
 const loaded = new Map();
 
 ({
@@ -36,7 +38,8 @@ const loaded = new Map();
     return true;
   },
 
+  // The address that limits count: an IPv4 address or an IPv6 /64
   sourceOf(client) {
-    return `${client?.source ?? ''}`;
+    return ipNetwork(`${client?.source ?? ''}`);
   },
 });

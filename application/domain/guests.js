@@ -93,7 +93,7 @@ const charge = (key, rate, code, count = 1, window = config.guests.window) => {
     try {
       guests.pending(client);
       charge(
-        `address:${client.source}`,
+        `address:${lib.shared.sourceOf(client)}`,
         config.guests.introductions,
         'guest/unavailable',
       );

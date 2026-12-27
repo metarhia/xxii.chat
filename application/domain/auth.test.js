@@ -385,6 +385,46 @@
       },
     );
 
+    await section('An address has its own open challenges', async () => {
+      const restore = patch({ perSource: 1 });
+      const clients = [];
+      const ask = (source) => {
+        const client = createClient(source);
+        clients.push(client);
+        return challenge(client);
+      };
+      ok(await ask('10.0.0.1'));
+      isCode(await ask('10.0.0.1'), 'auth/too-many');
+      ok(await ask('10.0.0.2'));
+      ok(await ask('2001:db8:0:1::1'));
+      isCode(await ask('2001:db8:0:1::2'), 'auth/too-many');
+      ok(await ask('2001:db8:0:2::1'));
+      restore();
+      finish(clients);
+    });
+
+    await section('An address has its own checks of responses', async () => {
+      const sources = ['2001:db8:0:1::1', '2001:db8:0:1::2', '2001:db8:0:2::1'];
+      const clients = sources.map(createClient);
+      const answers = [];
+      for (const client of clients) {
+        const given = await answerOf(client, await challenge(client), b);
+        answers.push({ response: given.text });
+      }
+      const restore = patch({ inflight: 1 });
+      const [first, near, far] = await Promise.all(
+        clients.map((client, i) =>
+          domain.auth.authenticate(client, answers[i]),
+        ),
+      );
+      restore();
+      ok(first);
+      isCode(near, 'auth/busy');
+      ok(far);
+      node.assert.strictEqual(domain.auth.inflight.size, 0);
+      finish(clients);
+    });
+
     await section(
       'Failed attempts are counted and end in a limit',
       async () => {
@@ -418,8 +458,18 @@
       node.assert.strictEqual(domain.auth.principal(client), null);
       const stranger = await build.deviceOf(lib, 'auth-stranger', 'Stranger');
       const other = createClient();
-      isCode(await login(other, stranger), 'auth/revoked');
-      finish([client, other]);
+      const absent = createClient();
+      const unknown = await login(absent, stranger, {
+        userId: 'f'.repeat(64),
+        events: undefined,
+      });
+      const present = await login(other, stranger, { events: undefined });
+      isCode(unknown, 'auth/unknown-user');
+      isCode(present, 'auth/unknown-user');
+      node.assert.strictEqual(present.message, unknown.message);
+      isCode(await login(other, stranger), 'auth/unknown-user');
+      node.assert.strictEqual(domain.auth.principal(other), null);
+      finish([client, other, absent]);
     });
 
     await section('A removed device loses its session', async () => {

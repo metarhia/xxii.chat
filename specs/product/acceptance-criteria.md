@@ -72,13 +72,13 @@ test exists.
 
 ## Node operator
 
-| Story | Criterion                                                                                                           | Test                                            |
-| ----- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| OP-01 | `npm ci && node server` serves the app on port 8000                                                                 | `startup.js`                                    |
-| OP-02 | Only a node administrator can show or hide an open chat in the catalogue                                            | `domain/catalogue.test.js`                      |
-| OP-04 | The node holds only ciphertext of closed chats and personal data, and only the reserve of free disk space limits it | `multi-device-files.js`, `domain/blobs.test.js` |
-| OP-06 | The `rtc` group answers STUN and, with a secret, TURN                                                               | `call-turn.js`, `domain/ice.test.js`            |
-| OP-07 | An interrupted or changed download keeps the current release; an active call or recording is not interrupted        | `startup.js`                                    |
+| Story | Criterion                                                                                                           | Test                                                       |
+| ----- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| OP-01 | `npm ci && node server` serves the app on port 8000                                                                 | `startup.js`                                               |
+| OP-02 | Only a node administrator can show or hide an open chat in the catalogue                                            | `domain/catalogue.test.js`                                 |
+| OP-04 | The node holds only ciphertext of closed chats and personal data, and only the reserve of free disk space limits it | `multi-device-files.js`, `domain/blobs.test.js`            |
+| OP-06 | The `rtc` group answers STUN and, with a secret, TURN                                                               | `call-turn.js`, `turn-revocation.js`, `domain/ice.test.js` |
+| OP-07 | An interrupted or changed download keeps the current release; an active call or recording is not interrupted        | `startup.js`                                               |
 
 ## Developer
 

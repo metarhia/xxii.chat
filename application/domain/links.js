@@ -40,7 +40,7 @@ const viewOf = ({ hash, digest, operation, created }) => ({
   // asked before anything is read
   limit(client) {
     const principal = domain.auth.principal(client);
-    const key = principal?.userId ?? `${GUESTS}:${client.source ?? ''}`;
+    const key = principal?.userId ?? `${GUESTS}:${lib.shared.sourceOf(client)}`;
     return domain.chats.limit(key, 1);
   },
 
@@ -214,7 +214,7 @@ const viewOf = ({ hash, digest, operation, created }) => ({
       };
       const resource = (right, candidate) =>
         right === 'read' && check(candidate);
-      const holder = principal?.userId ?? domain.blobs.anonymous(client.source);
+      const holder = principal?.userId ?? domain.blobs.anonymous(client);
       const lease = { principal, holder, call: signal ?? null };
       const options = { resource };
       return await domain.blobs.grant(client, lease, binary, 'read', options);

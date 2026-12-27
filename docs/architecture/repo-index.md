@@ -63,7 +63,7 @@ when a module has one.
 | `domain/chats.js`                             | Lists of chats: rights, founding, checks of entries, states, reading, events, sweep |
 | `domain/conversation.js`                      | Invitations, signed requests, acceptances and policies of direct conversations      |
 | `domain/links.js`                             | Links to files of the personal list; reading by token                               |
-| `domain/ice.js`                               | ICE server list from metaice                                                        |
+| `domain/ice.js`                               | ICE server list from metaice, revocation of TURN credentials                        |
 | `domain/pairing.js`                           | Pairing sessions                                                                    |
 | `domain/periods.js`                           | Hashes of periods: reading, events, clock, admin keys, the stepwise check           |
 | `domain/personal.js`                          | The personal list: rules, index of names, erasure after checkpoints                 |
@@ -72,7 +72,7 @@ when a module has one.
 | `domain/video.js`                             | Rooms of a file: who may read it now joins, by link or open chat                    |
 | `domain/*.test.js`, `lib/*.test.js`           | Backend tests beside the code                                                       |
 | `lib/limiter.js`                              | Rate limits; drops passed windows from a full table                                 |
-| `lib/shared.js`                               | Load a browser module on the server; coded refusals; emit without a throw           |
+| `lib/shared.js`                               | Browser modules on the server; coded refusals; safe emit; address for limits        |
 | `lib/signal.js`                               | Shape and bounds of a relayed RTC frame: presence, video rooms                      |
 | `schemas/`                                    | Name and types of the database for Impress. Entities: `static/storage-schema.js`    |
 | `cert/default/`                               | Script for a self-signed certificate                                                |
@@ -209,6 +209,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `contact-request.js`    | `<xxii-contact-request>`: requests, readers, removed members       |     |
 | `access-notice.js`      | `<xxii-access-notice>`: the node has not accepted the account      |     |
 | `recovery-notice.js`    | `<xxii-recovery-notice>`: a lone full device without recovery      |     |
+| `recovery-reminder.js`  | Remember deferrals and wake the notice when one expires            |     |
 | `delivery.js`           | Delivery notes of messages, file progress of sending and download  |     |
 | `access.js`             | Access to the node: state, request, decisions                      |     |
 | `timeline-cards.js`     | Cards of calls and recordings in the timeline                      |     |
@@ -567,7 +568,7 @@ Chrome. The suite of each file is in `test/run.js`.
 - **Encrypted files and transfers**: `file-manifest-logic`, `file-mesh-logic`, `file-modes-logic`, `file-playback-logic`, `file-recordings-logic`, `file-retention-logic`, `file-rights-logic`, `file-service-logic`, `file-sources-logic`, `file-swarm-logic`, `file-swarm-link-logic`, `file-links-logic`, `file-watch-logic`, `file-shares-logic`, `file-stream-logic`, `multi-device-files`, `node-blobs-logic`.
 - **Channels, nodes, conflicts**: `conflict-center-logic`, `conflict-dialog`, `conflict-recovery-logic`, `conflict-service-logic`, `contributions-logic`, `local-preferences-logic`, `node-link-logic`, `node-pin-logic`, `node-pin`, `node-session`, `node-switch`, `stale-alert`, `stale-announcer-logic`, `stale-notice-logic`, `upstream-auth-logic`.
 - **Connections**: `ice`, `mesh-auth`, `mesh-follower`, `mesh-mirror-logic`, `mesh-notes-logic`, `mesh-protection`, `mesh-rules-logic`, `peer-file-link-logic`, `peer-session-logic`, `protection-board-logic`, `protection-notice`, `relay-logic`, `transport-protection-logic`.
-- **Calls**: `activity-logic`, `call-bandwidth`, `call-controls`, `call-hands-logic`, `call-host`, `call-keys-logic`, `call-keys`, `call-layout`, `call-layouts`, `call-link`, `call-media`, `call-mirror`, `call-notifications`, `call-phone`, `call-relay`, `call-ring`, `call-scenarios`, `call-session`, `call-settings`, `call-speaker`, `call-stats`, `call-tiles`, `call-turn`, `call-volume`, `calls`, `layout-zones`, `layout`, `media-capture`, `media-policy`, `mirror-logic`, `mirror`.
+- **Calls**: `activity-logic`, `call-bandwidth`, `call-controls`, `call-hands-logic`, `call-host`, `call-keys-logic`, `call-keys`, `call-layout`, `call-layouts`, `call-link`, `call-media`, `call-mirror`, `call-notifications`, `call-phone`, `call-relay`, `call-ring`, `call-scenarios`, `call-session`, `call-settings`, `call-speaker`, `call-stats`, `call-tiles`, `call-turn`, `call-volume`, `calls`, `layout-zones`, `layout`, `media-capture`, `media-policy`, `mirror-logic`, `mirror`, `turn-revocation`.
 - **Chat screens**: `app-settings-logic`, `browser`, `chat-actions`, `chat-collections-logic`, `chat-delivery-node`, `chat-groups-browser`, `chat-groups-logic`, `chat-groups-node`, `chat-markdown`, `chat-replies`, `chat-threads-logic`, `chat-history-logic`, `chat-video-collections`, `chat-window-logic`, `delivery-logic`, `hidden-logic`, `languages`, `locale-logic`, `markdown`, `menu`, `multi-device-chat`, `notifications-logic`, `notifications-settings`, `replies`, `search`, `settings`, `sidebar-actions`, `speech-logic`.
 - **Recording, editor**: `capture-logic`, `capture`, `compositor-hidden`, `compositor-logic`, `compositor`, `mixer`, `recorder`, `recording-edit-codec`, `recording-edit-logic`, `recording-edit-render`, `recording-editor`, `recording-export-logic`, `recording-export`, `recording-hidden`, `recording-hints`, `recording-links`, `recording-logic`, `recording-remux`, `recording-repair`, `recording-route`, `recording-smart-cut`, `recording`, `recordings-library`, `recordings-logic`, `recordings-screen`, `video-edit-logic`, `video-editor`.
 - **Studio and streaming**: `stream`, `studio-layout`, `studio-stage`, `studio-store-logic`, `studio`, `whip-logic`.

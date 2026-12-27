@@ -161,11 +161,15 @@ test('events in a response are bounded', async () => {
   }
 });
 
-test('a removed or foreign device is refused', async () => {
+test('a removed device is distinct from one never in the list', async () => {
   const ctx = await setup();
   const { x, n } = ctx.devices;
   assert.equal(await codeOf(run(ctx, x)), 'auth/revoked');
-  assert.equal(await codeOf(run(ctx, n)), 'auth/revoked');
+  assert.equal(await codeOf(run(ctx, n)), 'auth/unknown-user');
+  const events = ctx.user.texts();
+  assert.equal(await codeOf(run(ctx, n, { events })), 'auth/unknown-user');
+  ctx.known.clear();
+  assert.equal(await codeOf(run(ctx, n)), 'auth/unknown-user');
 });
 
 test('forged identities do not authenticate', async () => {

@@ -5,6 +5,7 @@
   async run(t) {
     const open = node.module.createRequire(`${process.cwd()}/`);
     const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
+    const { patch } = open('./test/fixtures/multi-device/session-client.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.30', isRefused });
     const { ok, isCode } = kit;
@@ -203,6 +204,27 @@
       node.assert.ok(Date.parse(refused.cause) > before);
       const record = await service.recordOf(user.userId);
       node.assert.strictEqual(record.pace.stock, 0);
+    });
+
+    await t.test('An address asks up to its rate', async () => {
+      const { userId } = await fresh();
+      const origin = 'https://chat.example';
+      const ask = (source) => service.challenge({ source }, { userId, origin });
+      const restore = patch(config.accounts, { rate: 2 });
+      const [first, second] = ['10.0.29.1', '10.0.29.2'];
+      const network = [1, 2, 3].map((n) => `2001:db8:29:1::${n}`);
+      try {
+        ok(await ask(first));
+        ok(await ask(first));
+        isCode(await ask(first), 'account/rate');
+        ok(await ask(second));
+        ok(await ask(network[0]));
+        ok(await ask(network[1]));
+        isCode(await ask(network[2]), 'account/rate');
+        ok(await ask('2001:db8:29:2::1'));
+      } finally {
+        restore();
+      }
     });
 
     await t.test('A recovery passes eight times a day', async () => {

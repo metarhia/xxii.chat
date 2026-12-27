@@ -342,3 +342,38 @@ test('recovery is suggested to a lone full device until put off', async () => {
   const safe = buildDevicesModel({ ...inputOf(), membership: registered });
   assert.equal(needsRecovery(safe, started, 0), false);
 });
+
+test('a reminder wakes once and stops after three deferrals', async (t) => {
+  const { createRecoveryReminder } =
+    await import('../application/static/recovery-reminder.js');
+  const { buildDevicesModel } = await view();
+  const membership = accountOf({ devices: [deviceOf('a', 'full', 1)] });
+  const model = buildDevicesModel({ ...inputOf(), membership });
+  const store = storageOf();
+  const states = [];
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const reminder = createRecoveryReminder({
+    storage: () => store,
+    model: () => model,
+    hasContact: () => false,
+    paint: (state) => states.push(state),
+  });
+  const week = 7 * 24 * 60 * 60 * 1000;
+  reminder.start();
+  assert.equal(states.at(-1), 'recovery');
+  for (let i = 0; i < 2; i++) {
+    reminder.later();
+    reminder.refresh();
+    const count = states.length;
+    t.mock.timers.tick(week - 1);
+    assert.equal(states.at(-1), '');
+    t.mock.timers.tick(1);
+    assert.equal(states.at(-1), 'recovery');
+    assert.equal(states.length, count + 1);
+  }
+  reminder.later();
+  const count = states.length;
+  t.mock.timers.tick(week);
+  assert.equal(states.at(-1), '');
+  assert.equal(states.length, count);
+});

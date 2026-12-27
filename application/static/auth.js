@@ -249,6 +249,7 @@ const verifySignature = async (descriptor, record) => {
 
 const checkMember = (state, record, descriptor) => {
   const device = deviceOf(state, record.deviceId);
+  if (device === null) fail('auth/unknown-user');
   if (!isPresent(device)) fail('auth/revoked');
   if (device.sign !== descriptor.body.sign) fail('auth/descriptor');
   return device;

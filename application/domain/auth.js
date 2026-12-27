@@ -19,7 +19,7 @@ const ERRORS = {
   'auth/descriptor': 'Device descriptor does not match the account',
   'auth/signature': 'Invalid signature',
   'auth/revoked': 'Device is revoked',
-  'auth/unknown-user': 'Account is unknown',
+  'auth/unknown-user': 'Account or device is unknown',
   'auth/response-shape': 'Invalid response',
   'auth/invalid': 'Invalid authentication data',
 };

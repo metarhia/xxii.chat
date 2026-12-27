@@ -19,6 +19,19 @@ The node uses the defaults of Metacom and Impress:
 | Calls at once of an account over all its devices, or an address | 64      | 429                                    |
 | Silence of a client                                             | 10 s    | A ping, without an answer it is closed |
 
+### Limits by address
+
+Service limits count by account when signed in and by address otherwise.
+Some count by address for everyone: sign-in, account events and recovery
+reads, admission requests, joins of a pairing, and the connections,
+video places and relays of accounts that the node does not serve. An
+address is one IPv4 address or one IPv6 /64, because one visitor usually
+holds a whole /64. An IPv4 address written as IPv6 counts as that IPv4
+address, and all clients of an unknown address count as one. Behind a
+proxy it is the address that a
+[trusted proxy](../../docs/operations/configuration.md#ports-host-and-tls)
+reports.
+
 ## auth: sign-in
 
 | Method         | Arguments                                                   | Result                                                                                           |
@@ -34,12 +47,11 @@ node role. `session` returns the same fields on an ordinary connection.
 The node gives `ttl` in milliseconds. The device signs a response bound
 to this connection's Metacom session. It may carry up to 64 membership
 events the node has not seen. The node allows 4 open challenges per
-connection, 8 per address and 256 in all.
+connection, 8 per [address](#limits-by-address) and 256 in all.
 A connection can obtain 16 challenges and make 8 failed attempts before
 `auth/limit`. At most eight responses can be verified at once, both per
 address and in total (`auth/busy`). The node allows 4 096 sessions
 including guests. Ordinary sessions expire after 30 minutes idle.
-Service limits count by account when signed in and by address otherwise.
 
 ### A guest of one direct chat
 
@@ -74,13 +86,13 @@ also checks its own operation. Handlers without guest support refuse it.
 - `call/start`, `join`, `signal`, `update`, `ping`, `leave` and `end` for the
   guest's own call and endpoint
 
-There are 64 evidence and introduction calls together per address per
-minute. Guest sessions have limits of 4 per account, 32 per destination
-and 1 024 in all. Disconnect, 30 minutes idle, loss of service or device
-membership, blocking and removal end access and revoke grants. A guest
-account gets 256 signals per 10 s and 128 appended texts, 128 `have`
-calls, 128 marks and 3 rings per minute. Destination limits are eight
-times these.
+There are 64 evidence and introduction calls together per
+[address](#limits-by-address) per minute. Guest sessions have limits of 4
+per account, 32 per destination and 1 024 in all. Disconnect, 30 minutes
+idle, loss of service or device membership, blocking and removal end
+access and revoke grants. A guest account gets 256 signals per 10 s and
+128 appended texts, 128 `have` calls, 128 marks and 3 rings per minute.
+Destination limits are eight times these.
 See [A direct chat on two nodes](../features/chat/two-nodes.md).
 
 ## account: the list of devices
@@ -124,8 +136,9 @@ account is accepted; `record` is its state without the pace.
   challenge or wrong signature gives `account/denied`.
 
 Each event is at most 8 KiB. Appended events, recovery challenges and
-recovery page requests share a source address limit of 64 per minute
-(`account/rate`). Both read methods default to `after: 0, limit: 256`.
+recovery page requests share a limit of 64 per minute and
+[address](#limits-by-address) (`account/rate`). Both read methods default
+to `after: 0, limit: 256`.
 
 ## admission: whom the node serves
 
@@ -142,15 +155,16 @@ recovery page requests share a source address limit of 64 per minute
 A decision's `reason` is limited to 500 characters (`admission/invalid`).
 `state` is `unknown`, `requested`, `accepted`, `refused` or `withdrawn`.
 `access` is `public` or `private`. `until` is the end of the 30 days after a
-withdrawal while the download right lasts, otherwise 0. An address may
-ask 20 times an hour. After that `admission/rate` gives the next time in
-`cause`. Up to 1 024 requests wait, at most 256 from one address.
-Further requests give `admission/busy`. Accounts in `XXII_NODE_ADMINS`
-are always `accepted`. Only their managing device gets
-`administrator: true`. Refused and withdrawn accounts cannot ask again.
-An administrator can accept them. Every decision
-closes all sessions of the account with `auth/closed { reason: 'admission' }`,
-then sends `admission/changed`; the device signs in again at once.
+withdrawal while the download right lasts, otherwise 0. An
+[address](#limits-by-address) may ask 20 times an hour. After that
+`admission/rate` gives the next time in `cause`. Up to 1 024 requests
+wait, at most 256 from one address. Further requests give
+`admission/busy`. Accounts in `XXII_NODE_ADMINS` are always `accepted`.
+Only their managing device gets `administrator: true`. Refused and
+withdrawn accounts cannot ask again. An administrator can accept them.
+Every decision closes all sessions of the account with
+`auth/closed { reason: 'admission' }`, then sends `admission/changed`; the
+device signs in again at once.
 
 `domain.admission.check` is the guard of the application
 (`application.setGuard`). Impress calls it for every call of a client,
@@ -176,8 +190,9 @@ An account without sign-in gets
 | admin    | administrators                                            | `admission/list`, `accept`, `refuse`, `withdraw`, `chats/list`, `periods/clock`, `confirm`, `confirmations`, `endorse`, `restart`, `check`            |
 
 On a public node, readers awaiting acceptance, link visitors and video
-room visitors share 16 connections per address. A guest connection for
-a direct chat has no public reads, history, presence list or downloads.
+room visitors share 16 connections per [address](#limits-by-address). A
+guest connection for a direct chat has no public reads, history, presence
+list or downloads.
 
 `domain.auth.require` takes a present device of the account list: `write`
 needs a full device of an account the node serves, `read` takes a storage
@@ -307,12 +322,13 @@ issued for `code`, `fingerprint` and `link` with `withCode: true`, otherwise
 `code` is null. Only `link` accepts `withCode: true`.
 
 The node allows 256 sessions, four per inviting account and two per
-creating connection. A join needs a free connection. Each address may
-try 30 joins a minute. After eight misses the connection cannot join
-again (`pairing/limit`). Each side numbers messages independently
-(`pairing/sequence`). A message has at most 16 384 UTF-16 code units
-(`pairing/size`). Both sides together have 64 messages and 196 608 code
-units (`pairing/limit`). `status.messages` is the count.
+creating connection. A join needs a free connection. Each
+[address](#limits-by-address) may try 30 joins a minute. After eight
+misses the connection cannot join again (`pairing/limit`). Each side
+numbers messages independently (`pairing/sequence`). A message has at most
+16 384 UTF-16 code units (`pairing/size`). Both sides together have 64
+messages and 196 608 code units (`pairing/limit`). `status.messages` is
+the count.
 
 ## chats: the lists of chats
 
@@ -739,8 +755,8 @@ in the part of the link after `#`.
   same operation, such as a chunk. The link is checked again on every
   range. An unknown, withdrawn or foreign token or id gives
   `files/unknown` alike. A public node answers without sign-in. The rate
-  of the account, or of the address without one, is asked before
-  anything is read (`chats/rate`).
+  of the account, or of the [address](#limits-by-address) without one, is
+  asked before anything is read (`chats/rate`).
 
 ## periods: hashes of periods
 
@@ -858,17 +874,17 @@ for the binary and range formats.
 
 ## Other units
 
-| Method              | Arguments                                                | Result                                              |
-| ------------------- | -------------------------------------------------------- | --------------------------------------------------- |
-| `ice/servers`       | `{ host }`                                               | `RTCIceServer[]`; TURN only for an announced device |
-| `stream/whip`       | `{ call, endpoint, action: 'offer', url, token?, sdp }`  | `{ status, sdp, location, links }`; 30 per minute   |
-| `stream/whip`       | `{ call, endpoint, action: 'delete', location, token? }` | `{ status }`                                        |
-| `video/announce`    | `{ room, peer, host?, source?, token }`                  | `{ peers, iceServers? }` or `null`                  |
-| `video/announce`    | `{ room, peer, host?, source?, chat, operation }`        | the same                                            |
-| `video/signal`      | `{ room, from, to, message }`                            | `true` or `false`                                   |
-| `video/leave`       | `{ room, peer }`                                         | `true` or `false`                                   |
-| `nodeinfo/describe` | `{ endpoint, nonce? }`, signed in                        | `{ endpoint }` or a signed description              |
-| `system/introspect` | array of unit names with optional `.version`             | signatures by requested name, unknown units omitted |
+| Method              | Arguments                                                | Result                                                                  |
+| ------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `ice/servers`       | `{ host }`                                               | `RTCIceServer[]`; TURN only for an announced device of a served account |
+| `stream/whip`       | `{ call, endpoint, action: 'offer', url, token?, sdp }`  | `{ status, sdp, location, links }`; 30 per minute                       |
+| `stream/whip`       | `{ call, endpoint, action: 'delete', location, token? }` | `{ status }`                                                            |
+| `video/announce`    | `{ room, peer, host?, source?, token }`                  | `{ peers, iceServers? }` or `null`                                      |
+| `video/announce`    | `{ room, peer, host?, source?, chat, operation }`        | the same                                                                |
+| `video/signal`      | `{ room, from, to, message }`                            | `true` or `false`                                                       |
+| `video/leave`       | `{ room, peer }`                                         | `true` or `false`                                                       |
+| `nodeinfo/describe` | `{ endpoint, nonce? }`, signed in                        | `{ endpoint }` or a signed description                                  |
+| `system/introspect` | array of unit names with optional `.version`             | signatures by requested name, unknown units omitted                     |
 
 Without a nonce, `nodeinfo/describe` returns the normalized endpoint
 (`nodeinfo/unavailable` for an unusable address). A device sends a fresh
@@ -885,8 +901,13 @@ A video room is a file: `room` is its digest, and the viewers pass its
 chunks to each other. Whoever may read the file now joins: by the token of
 a link, or by an entry of an open chat or feed that holds it. The right is
 checked at joining and at every announce, which renews the place within
-45 s. Only the first reply includes `iceServers`. A withdrawn link or
-an erased entry ends the place at once with `video/peers` and no peers.
+45 s. Only the first reply includes `iceServers`. Their TURN credential names
+the device of a served account. For anyone else, a guest, the node derives the
+name from the [address](#limits-by-address) of the connection, which the name
+does not show. A withdrawn link or an erased entry
+ends the place at once with `video/peers` and no peers. When this leaves no
+guest from an address in any room, the credentials of that address end too.
+Leaving a room by itself ends no credential.
 A refused announce gives `null`.
 A peer id is a lowercase UUID. Each peer may send 120 signals per 10 s
 inside its group. `message` is a Metacom RTC frame within the bounds of
@@ -900,9 +921,9 @@ also take one of 2 more places of a group, so waiting viewers cannot lock it
 out. The node holds up to 2 048 groups, about 750 bytes a viewer. An
 accepted account holds places in up to 32 rooms, together on all its
 connections. A guest holds up to 4 places, one per room, and at most 2
-guests from one address are in all groups of a room. Every announce counts
-against the rate of the account, or of the address without one, before the
-node reads anything.
+guests from one [address](#limits-by-address) are in all groups of a room.
+Every announce counts against the rate of the account, or of the address
+without one, before the node reads anything.
 
 `stream/whip` requires a joined endpoint (`stream/forbidden`) and allows
 30 calls per minute per account (`stream/rate`). The timeout is 10 s and

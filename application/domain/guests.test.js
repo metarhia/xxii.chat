@@ -1471,6 +1471,16 @@
             }),
             true,
           );
+          const introduce = async (source) => {
+            const { client } = await challenge(ORIGIN, source);
+            return talks.introduce(client, {
+              token: p.token,
+              text: p.request.text,
+            });
+          };
+          equal(await introduce('2001:db8:64:1::1'), true);
+          refused(await introduce('2001:db8:64:1::2'));
+          equal(await introduce('2001:db8:64:2::1'), true);
         } finally {
           restore();
         }
