@@ -2130,7 +2130,8 @@ const texts = {
   'chat.groups.readable.no.note': 'חברים חדשים אינם רואים הודעות קודמות.',
   'chat.groups.readable.yes': 'כן',
   'chat.groups.readable.yes.note': 'חברים חדשים רואים הודעות קודמות.',
-  'chat.groups.refuse.admission': 'אדם זה עדיין לא התקבל בצומת זה',
+  'chat.groups.refuse.admission':
+    'אדם זה לא התקבל בצומת זה או שעדיין לא נכנס אליו',
   'chat.groups.refuse.member': 'אדם זה אינו חבר בקבוצה',
   'chat.groups.refuse.other': 'הצומת דחה את השינוי {code}',
   'chat.groups.refuse.owner': 'לקבוצה תמיד יש בעלים. קבעו קודם בעלים נוסף',

@@ -2325,7 +2325,8 @@ const texts = {
   'chat.groups.readable.yes.note':
     'Los miembros nuevos ven los mensajes anteriores.',
   'chat.groups.refuse.admission':
-    'Esta persona aún no está aceptada en este nodo',
+    'Esta persona no está aceptada en este nodo o aún no ha iniciado sesión ' +
+    'aquí',
   'chat.groups.refuse.member': 'Esta persona no es miembro del grupo',
   'chat.groups.refuse.other': 'El nodo rechazó el cambio {code}',
   'chat.groups.refuse.owner':

@@ -11,17 +11,22 @@ const isMember = (head) =>
 // contact, one the account founded or joined, or one it accepted reads as
 // any other
 const createChatRequests = (options) => {
-  const { acceptedOf, isContact, learnBy, storedAt } = options;
+  const { acceptedOf, isContact, learnBy, storedAt, changeHead } = options;
   const { limit = MAX_REQUESTS } = options;
 
   const isRequest = async (current, head) => {
     const accepted = await acceptedOf(head.chat).catch(() => 0);
     if (accepted > 0 && accepted === head.since) return false;
+    if (head.waiting) return true;
     const by = head.by === '' ? await learnBy(current, head) : head.by;
     if (by === current.userId) return false;
     if (by === '') return true;
-    const isKnown = await isContact(by).catch(() => false);
-    return !isKnown;
+    const isKnown = await isContact(by);
+    const kept = await changeHead(current, head.chat, (known) => {
+      if (known.since !== head.since || known.waiting || isKnown) return known;
+      return { ...known, waiting: true };
+    });
+    return kept.since !== head.since || kept.waiting === true;
   };
 
   const holdOf = (head) => ({ since: head.since, about: head.about?.seq ?? 0 });

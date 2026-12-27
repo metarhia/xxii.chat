@@ -50,7 +50,8 @@ age or entry count limit. Allow for the full lists and monitor free space.
 | `XXII_NODE_ADMINS` | empty     | Account ids of administrators, separated by commas                                              |
 
 Before opening a node, [sign in each administrator](README.md#first-start).
-Listed accounts are served automatically. Only their managing devices can
+Listed accounts are served automatically, but nobody can add one to a chat
+or group before its first sign-in here. Only their managing devices can
 decide requests, list chats in the catalogue, endorse period keys and
 sign a restart of history. A private node logs a warning if the list is
 empty. Other accounts request service under **Settings → Node access**.

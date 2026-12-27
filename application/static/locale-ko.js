@@ -2114,7 +2114,7 @@ const texts = {
   'chat.groups.readable.yes': '예',
   'chat.groups.readable.yes.note': '새 멤버는 이전 메시지를 봅니다.',
   'chat.groups.refuse.admission':
-    '이 사람은 아직 이 노드에서 수락되지 않았습니다',
+    '이 사람은 이 노드에서 수락되지 않았거나 아직 여기에 로그인하지 않았습니다',
   'chat.groups.refuse.member': '이 사람은 그룹 멤버가 아닙니다',
   'chat.groups.refuse.other': '노드가 변경을 거절했습니다 {code}',
   'chat.groups.refuse.owner':

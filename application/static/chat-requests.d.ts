@@ -1,5 +1,5 @@
 import type { ChatSession } from './chat-lists.js';
-import type { LocalHead } from './chat-heads.js';
+import type { ChatHeadsOptions, LocalHead } from './chat-heads.js';
 
 /** What the worker knows of acceptance and contacts. */
 interface ChatRequestsHooks {
@@ -12,6 +12,7 @@ interface ChatRequestsHooks {
 }
 
 interface ChatRequestsOptions extends ChatRequestsHooks {
+  changeHead: ChatHeadsOptions['changeHead'];
   /** The adder from the entry at `since`, `''` when it is not known. */
   learnBy(current: ChatSession, head: LocalHead): Promise<string>;
   /** The entry at `seq` if this device stores it. */

@@ -2342,7 +2342,8 @@ const texts = {
   'chat.groups.readable.yes.note':
     'Les nouveaux membres voient les messages antérieurs.',
   'chat.groups.refuse.admission':
-    'Cette personne n’est pas encore acceptée sur ce nœud',
+    'Cette personne n’est pas acceptée sur ce nœud ou ne s’y est pas encore ' +
+    'connectée',
   'chat.groups.refuse.member': 'Cette personne n’est pas membre du groupe',
   'chat.groups.refuse.other': 'Le nœud a refusé la modification {code}',
   'chat.groups.refuse.owner':

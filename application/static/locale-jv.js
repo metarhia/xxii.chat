@@ -2139,7 +2139,8 @@ const texts = {
   'chat.groups.readable.no.note': 'Anggota anyar ora ndeleng pesen sadurunge.',
   'chat.groups.readable.yes': 'Iya',
   'chat.groups.readable.yes.note': 'Anggota anyar ndeleng pesen sadurunge.',
-  'chat.groups.refuse.admission': 'Wong iki durung ditampa ing simpul iki',
+  'chat.groups.refuse.admission':
+    'Wong iki ora ditampa ing simpul iki utawa durung tau mlebu ing kene',
   'chat.groups.refuse.member': 'Wong iki dudu anggota klompok',
   'chat.groups.refuse.other': 'Simpul nolak owahan {code}',
   'chat.groups.refuse.owner':

@@ -51,6 +51,10 @@ a rule is refused.
   membership) can decide on requests, withdraw access and manage the
   catalogue of open chats. **Settings → Node access** shows the Person ID
   to list.
+- An account signs in on the node before anybody can
+  [add it to a chat](../../api/server.md#chats-with-members). An accepted
+  account can still lack its list here: an administrator who never signed
+  in, or an account accepted after a refusal, until its next sign-in.
 - A private node gives nothing else before acceptance: no chats, names,
   presence, calls, videos, relay or TURN credentials.
 - Withdrawing an account and removing a device also revoke their

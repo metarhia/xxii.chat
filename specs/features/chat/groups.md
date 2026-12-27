@@ -79,6 +79,11 @@ key for each of them. Its members panel says so only from 900 people on:
 "950 of 1,000 people: a closed group takes no more", and at 1,000 "The group
 is full" without the form to add people.
 
+When sending in a closed group the device saves the message and shows it
+as pending immediately. If the current roster or a member's key is missing
+the message stays on the sending device. It goes out once the device knows
+the roster and keys of all current members. Other people can be offline.
+
 ## Who can read
 
 The members panel of every chat starts with its mode in words: open chats
@@ -102,25 +107,27 @@ entry appears in the loaded part of the chat.
 | Reader   | Leave                                                           |
 
 The controls follow `membersRule` of `chat-states.js`. A person is added
-from the contacts or by the account id. Saving the details without a new
-picture keeps the old one: the `about` entry names it in `picture` and sends
-no file, so it works also when the picture is not on this device. Leaving
-asks first. The last owner is told to name another owner first when all
-members are loaded; otherwise the node refuses with `entry/owner`.
+from the contacts or by the account id. The node must have accepted the
+person and [hold their account list](../../api/server.md#chats-with-members).
+Saving the details without a new picture keeps the old one: the `about` entry
+names it in `picture` and sends no file, so it works also when the picture is
+not on this device. Leaving asks first. The last owner is told to name
+another owner first when all members are loaded; otherwise the node refuses
+with `entry/owner`.
 
 A refused `members` or `about` entry is shown as a notification and dropped
 from the outbox. When two membership changes coincide, the tab retries
 the refused `members` entry once with the newest `prior`. Saving group
 details can replace a change made while the dialog was open.
 
-| Code              | Text                                             |
-| ----------------- | ------------------------------------------------ |
-| `entry/admission` | This person is not accepted on this node yet     |
-| `entry/role`      | Your role in the group does not allow this       |
-| `entry/member`    | This person is not a member of the group         |
-| `entry/owner`     | A group keeps an owner. Name another owner first |
-| `entry/prior`     | The members changed at the same time. Try again  |
-| `chats/unknown`   | The group is not on the node yet. Try again      |
+| Code              | Text                                                                   |
+| ----------------- | ---------------------------------------------------------------------- |
+| `entry/admission` | This person is not accepted on this node or has not signed in here yet |
+| `entry/role`      | Your role in the group does not allow this                             |
+| `entry/member`    | This person is not a member of the group                               |
+| `entry/owner`     | A group keeps an owner. Name another owner first                       |
+| `entry/prior`     | The members changed at the same time. Try again                        |
+| `chats/unknown`   | The group is not on the node yet. Try again                            |
 
 ## In the chat
 
@@ -154,7 +161,12 @@ and that collection are loaded, the tab decides each new membership once: a
 group added by a contact who is not blocked is accepted without asking and
 opens as usual. A contact is a person in the personal collection `contacts`
 or with an open direct chat; an author known only from chats is not one.
-After that only `since` decides, so removing or blocking that person later
+For an invitation from a stranger the worker remembers `waiting` on this
+device's group head. Adding that person as a contact, closing the tab or
+restarting the worker cannot open that membership. **Accept** writes
+`since` to the shared collection and overrides the local wait. A different
+`since` clears the old wait and the old adder.
+After acceptance only `since` decides, so removing or blocking that person later
 changes nothing. Who leaves and is added again sees a request again, because
 the new membership has another `since`.
 

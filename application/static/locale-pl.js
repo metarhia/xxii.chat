@@ -2316,7 +2316,7 @@ const texts = {
   'chat.groups.readable.yes.note':
     'Nowi członkowie widzą wcześniejsze wiadomości.',
   'chat.groups.refuse.admission':
-    'Ta osoba nie jest jeszcze przyjęta na tym węźle',
+    'Ta osoba nie jest przyjęta na tym węźle lub jeszcze się tu nie zalogowała',
   'chat.groups.refuse.member': 'Ta osoba nie należy do grupy',
   'chat.groups.refuse.other': 'Węzeł odrzucił zmianę {code}',
   'chat.groups.refuse.owner':

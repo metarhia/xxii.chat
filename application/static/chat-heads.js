@@ -108,7 +108,13 @@ const createChatHeads = (options) => {
     if (isNewer) moved.shown = item.head.shown;
     const next = { ...known, ...moved };
     if (item.peer !== undefined) next.peer = item.peer;
-    if (item.role !== undefined) Object.assign(next, groupOf(item));
+    if (item.role !== undefined) {
+      Object.assign(next, groupOf(item));
+      if (known.since !== next.since) {
+        next.by = '';
+        next.waiting = false;
+      }
+    }
     if (item.read === null) return next;
     return moveRead(item.read.seq, item.read.shown)(next);
   };
@@ -124,6 +130,7 @@ const createChatHeads = (options) => {
     const isShown = withLast && !isRequest;
     const last = isShown ? await lastOf(current, head) : null;
     const group = await groupSummary(current, head, isRequest);
+    if (isRequest) group.waiting = true;
     let mentions = head.mentions.length;
     let replies = head.replies.length;
     if (kindOf(head.chat) === 'direct' && !current.storageOnly) {

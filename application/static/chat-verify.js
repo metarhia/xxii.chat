@@ -1,3 +1,4 @@
+import { trimOldest } from './metautil.js';
 import { codeOf, fail } from './canonical.js';
 import { isShown } from './chat-entry.js';
 import { openEntry, readEntry } from './chat-entry.js';
@@ -375,10 +376,8 @@ const createChatVerify = (options) => {
 
   const askKeys = (current, chat, commits, seqs) => {
     const waiting = current.unopened.get(chat) ?? new Set();
-    for (const seq of seqs) {
-      if (waiting.size >= 500) waiting.delete(waiting.values().next().value);
-      waiting.add(seq);
-    }
+    for (const seq of seqs) waiting.add(seq);
+    trimOldest(waiting, 500);
     current.unopened.set(chat, waiting);
     if (!isOnline()) return;
     const { askedKeys } = current;

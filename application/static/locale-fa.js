@@ -2146,7 +2146,8 @@ const texts = {
   'chat.groups.readable.no.note': 'اعضای تازه پیام‌های پیشین را نمی‌بینند.',
   'chat.groups.readable.yes': 'بله',
   'chat.groups.readable.yes.note': 'اعضای تازه پیام‌های پیشین را می‌بینند.',
-  'chat.groups.refuse.admission': 'این شخص هنوز روی این گره پذیرفته نشده است',
+  'chat.groups.refuse.admission':
+    'این شخص روی این گره پذیرفته نشده یا هنوز وارد آن نشده است',
   'chat.groups.refuse.member': 'این شخص عضو گروه نیست',
   'chat.groups.refuse.other': 'گره تغییر را رد کرد {code}',
   'chat.groups.refuse.owner':

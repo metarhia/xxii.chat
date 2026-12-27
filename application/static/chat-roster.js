@@ -29,6 +29,7 @@ const createChatRoster = (options) => {
   const { dropRecord, dropScope, epochOf } = options;
   const { parsedOf, checkEntry, openBody, verifiedAt } = options;
   const { fetchFound, tell, files, notedMembers = () => {} } = options;
+  const { rostered = () => {} } = options;
 
   const memberScope = (chat) => `local:${MEMBER}:${chat}`;
 
@@ -165,8 +166,8 @@ const createChatRoster = (options) => {
   const isForgotten = (current, chat, epoch) =>
     epochOf(current, chat) !== epoch;
 
-  // A hint that leads to no chain waits for the next one
-  const dropHint = (current, chat, newest, epoch) =>
+  // How a walk without a chain ended, unless a newer number came meanwhile
+  const endWalk = (current, chat, newest, epoch, change) =>
     lockOf(
       current.groups,
       chat,
@@ -174,8 +175,9 @@ const createChatRoster = (options) => {
       if (isForgotten(current, chat, epoch)) return;
       const group = await readGroup(chat);
       if (group.newest !== newest) return;
-      const next = { ...group, newest: group.roster };
+      const next = { ...group, ...change };
       await products.set(GROUP, groupScope(chat), chat, next);
+      if (next.problem !== group.problem) rostered(current, chat);
     });
 
   // An entry whose author is not known yet becomes a hint for the walk
@@ -225,7 +227,8 @@ const createChatRoster = (options) => {
     return checkEntry(current, chat, entry).catch(() => null);
   };
 
-  // Only positions are kept on the walk back, entries are read again
+  // Only positions are kept on the walk back, entries are read again; null
+  // when an entry names no earlier one, so no chain leads to the founding
   const rosterChain = async (current, chat, from, known, epoch) => {
     const seqs = [];
     let seq = from;
@@ -233,8 +236,10 @@ const createChatRoster = (options) => {
       if (isForgotten(current, chat, epoch)) return [];
       const parsed = await memberEntry(current, chat, seq, known);
       if (parsed?.header.type !== 'members') return [];
+      const { prior } = parsed.body;
+      if (prior >= seq) return null;
       seqs.push(seq);
-      seq = parsed.body.prior;
+      seq = prior;
     }
     return seq === known ? seqs.reverse() : [];
   };
@@ -304,7 +309,7 @@ const createChatRoster = (options) => {
     )(async () => {
       let group = await readGroup(chat);
       if (isForgotten(current, chat, epoch)) return group;
-      const { roster: before } = group;
+      const { roster: before, problem } = group;
       let isAdded = false;
       for (const { parsed, seq } of found.sort(bySeq)) {
         if (group.problem !== '' || seq <= group.roster) continue;
@@ -321,6 +326,9 @@ const createChatRoster = (options) => {
         changed(chat);
         tell(current, chat);
       }
+      const isWhole = group.newest <= group.roster;
+      const isLearned = group.roster !== before && isWhole;
+      if (isLearned || group.problem !== problem) rostered(current, chat);
       if (isAdded) quietly(repairAbout(current, chat));
       return group;
     });
@@ -347,8 +355,14 @@ const createChatRoster = (options) => {
       if (group.newest <= group.roster || group.problem !== '') return;
       const { newest, roster } = group;
       const seqs = await rosterChain(current, chat, newest, roster, epoch);
-      if (seqs.length > 0) await applyChain(current, chat, seqs, roster, epoch);
-      else await dropHint(current, chat, newest, epoch);
+      if (seqs?.length > 0) {
+        await applyChain(current, chat, seqs, roster, epoch);
+        return;
+      }
+      // A number that leads to no chain waits for the next one
+      const change =
+        seqs === null ? { problem: 'entry/founding' } : { newest: roster };
+      await endWalk(current, chat, newest, epoch, change);
     });
 
   const noteRoster = (current, chat, newest) =>
@@ -413,7 +427,9 @@ const createChatRoster = (options) => {
     const isOwn = (item) => item.userId === current.userId;
     if (!parsed.body.add.some(isOwn)) return '';
     const by = parsed.header.userId;
-    await changeHead(current, head.chat, (known) => ({ ...known, by }));
+    await changeHead(current, head.chat, (known) =>
+      known.since === head.since ? { ...known, by } : known,
+    );
     return by;
   };
 
@@ -432,7 +448,7 @@ const createChatRoster = (options) => {
 
   const groupSummary = async (current, head, isRequest = false) => {
     if (!isListed(head.chat)) return noGroup;
-    const own = await readMember(head.chat, current.userId);
+    const own = isRequest ? null : await readMember(head.chat, current.userId);
     const kept = own?.role ?? head.role;
     const role = head.removed ? null : kept;
     const since = own?.since ?? head.since;

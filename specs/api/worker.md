@@ -209,8 +209,12 @@ stays, and the next save, with the new `prior`, drops it. An `about`
 takes a new picture as the only file of `send` or keeps the current one
 in `body.picture` without files. The summary of a group carries the own
 `role`, the opened `about`, `prior`, `by`, the
-account that added this one, and `since`, the position of that entry; the
-mode is in the scope. The summary of every chat with a roster, open chats
+account that added this one, and `since`, the position of that entry.
+The mode is in the scope. `waiting: true` means that this invitation
+needs an explicit acceptance even if the inviter is now a contact.
+The worker keeps that decision with the local head until `since` changes
+and honors acceptance in the personal collection on any device.
+The summary of every chat with a roster, open chats
 and feeds included, carries `writers` from the verified founding (`all`
 until it is read) and the newest `about` of an owner or admin. After
 `chats/removed` the role is null and the copy stays until `forget`. In a
@@ -259,22 +263,34 @@ waiting for a key at sign-in.
 
 The device keeps its own roster of a group, derived from verified
 `members` entries in the order of `prior` (`membersRule`); a newcomer
-walks them back from the newest. An open chat also has a roster, but
-readers need no membership. The first `members` entry must be the
-founding whose hash is the chat id, or the roster stops with `entry/founding`.
-The roster of a closed group or the two accounts of a direct chat and
-their account lists decide who gets a key (`list-key-chain.js`). In a
-closed group the device seals with the newest key for the current
-roster and account key numbers. In a direct chat it uses
-the smallest current unbroken `commit` in ASCII order. It opens each
-entry by the commit it names. If a new key is needed the device first
-writes a `keys` entry with an envelope for each account.
-A `members` entry changes the roster for the next key. After an addition
-the sealed entries wait until that entry is stored. Once a day and after
-a refusal, the device asks `chats/keys` for the preferred key and the
-account key numbers. A refused key is dropped and made again. Every
-full device of the account opens every key its account got. The key of
-an entry from before joining is not asked for.
+walks them back from the newest. The node can tell the role, or store the
+founding, before the device has verified the roster. Only the founding
+goes with `prior` 0: every other `members` item and the key of a closed
+group wait for the verified roster, on the founder's device too, and
+`waits` is `sync/offline` while it cannot be read. Each time new entries
+make the verified roster whole, however they came, the worker at once
+tries the items of the chat whose `waits` is `sync/offline` or
+`keys/none`, and once when the roster stops with a problem. Otherwise they
+are tried when their retry time comes, after 1 s and up to 5 min apart,
+and after a reconnect. After the account was removed they fail with
+`chats/forbidden`. Leaving a request that is not accepted takes `prior`
+from the node's head and reads no roster. An open chat also has a roster,
+but readers need no membership. The first `members` entry must be the
+founding whose hash is the chat id, and each later one names an earlier
+position in `prior`, or the roster stops with `entry/founding`; without a
+verified roster the items fail with it. The roster of a closed group or
+the two accounts of a direct chat and their account lists decide who gets
+a key (`list-key-chain.js`). In a closed group the device seals with the
+newest key for the current roster and account key numbers. In a direct
+chat it uses the smallest current unbroken `commit` in ASCII order. It
+opens each entry by the commit it names. If a new key is needed the device
+first writes a `keys` entry with an envelope for each account. A `members`
+entry changes the roster for the next key. After an addition the sealed
+entries wait until that entry is stored. Once a day and after a refusal,
+the device asks `chats/keys` for the preferred key and the account key
+numbers. A refused key is dropped and made again. Every full device of the
+account opens every key its account got. The key of an entry from before
+joining is not asked for.
 
 ### Personal data, preferences and conflicts
 

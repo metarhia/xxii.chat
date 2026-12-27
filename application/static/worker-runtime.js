@@ -910,6 +910,8 @@ async function compose(owned) {
     };
     const isContact = async (userId) => {
       const own = await account();
+      await unit.readBlock(userId, own?.userId);
+      if (unit.isBlocked(userId, own?.userId)) return false;
       const pair = pairFor(own?.userId ?? '', userId);
       const isDirect =
         pair !== '' && direct.mode(directScope(pair)) !== 'blocked';

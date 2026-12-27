@@ -2169,7 +2169,8 @@ const texts = {
   'chat.groups.readable.no.note': 'Yeni üyeler önceki mesajları görmez.',
   'chat.groups.readable.yes': 'Evet',
   'chat.groups.readable.yes.note': 'Yeni üyeler önceki mesajları görür.',
-  'chat.groups.refuse.admission': 'Bu kişi bu düğümde henüz kabul edilmedi',
+  'chat.groups.refuse.admission':
+    'Bu kişi bu düğümde kabul edilmedi veya burada henüz oturum açmadı',
   'chat.groups.refuse.member': 'Bu kişi grubun üyesi değil',
   'chat.groups.refuse.other': 'Düğüm değişikliği reddetti {code}',
   'chat.groups.refuse.owner':

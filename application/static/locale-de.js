@@ -2298,7 +2298,8 @@ const texts = {
   'chat.groups.readable.yes': 'Ja',
   'chat.groups.readable.yes.note': 'Neue Mitglieder sehen frühere Nachrichten.',
   'chat.groups.refuse.admission':
-    'Diese Person ist auf diesem Knoten noch nicht angenommen',
+    'Diese Person ist auf diesem Knoten nicht angenommen oder hat sich hier ' +
+    'noch nicht angemeldet',
   'chat.groups.refuse.member': 'Diese Person ist kein Mitglied der Gruppe',
   'chat.groups.refuse.other': 'Der Knoten hat die Änderung {code} abgelehnt',
   'chat.groups.refuse.owner':

@@ -2257,7 +2257,8 @@ const texts = {
   'chat.groups.readable.yes': 'Ja',
   'chat.groups.readable.yes.note': 'Nieuwe leden zien eerdere berichten.',
   'chat.groups.refuse.admission':
-    'Deze persoon is nog niet geaccepteerd op dit knooppunt',
+    'Deze persoon is niet geaccepteerd op dit knooppunt of heeft zich hier ' +
+    'nog niet aangemeld',
   'chat.groups.refuse.member': 'Deze persoon is geen lid van de groep',
   'chat.groups.refuse.other': 'Het knooppunt weigerde de wijziging {code}',
   'chat.groups.refuse.owner':

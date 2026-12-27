@@ -2128,7 +2128,8 @@ const texts = {
   'chat.groups.readable.yes': 'Có',
   'chat.groups.readable.yes.note': 'Thành viên mới thấy tin nhắn trước đó.',
   'chat.groups.refuse.admission':
-    'Người này chưa được chấp nhận trên nút mạng này',
+    'Người này chưa được chấp nhận trên nút mạng này hoặc chưa đăng nhập ' +
+    'tại đây',
   'chat.groups.refuse.member': 'Người này không phải thành viên của nhóm',
   'chat.groups.refuse.other': 'Nút mạng từ chối thay đổi {code}',
   'chat.groups.refuse.owner':

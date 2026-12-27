@@ -127,7 +127,8 @@ can survive a restart without using the new configuration.
    and open **Settings → Node history**. The configuration names accounts.
    For an account without a local list, the node checks the signed events
    its device brings and uses them to found that list. The list identifies
-   the managing device. Later sign-ins use the stored list.
+   the managing device. Later sign-ins use the stored list. Until the
+   first sign-in nobody can add the administrator to a chat or group.
 4. Compare the node identity fingerprint using the
    [operator instructions](../../README.md#sync) with the server stopped.
    Publish it where members can check it.

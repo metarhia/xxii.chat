@@ -2010,7 +2010,7 @@ const texts = {
   'chat.groups.readable.no.note': '新成员看不到更早的消息。',
   'chat.groups.readable.yes': '是',
   'chat.groups.readable.yes.note': '新成员可以看到更早的消息。',
-  'chat.groups.refuse.admission': '此人尚未被此节点接受',
+  'chat.groups.refuse.admission': '此人未被此节点接受，或尚未在此登录',
   'chat.groups.refuse.member': '此人不是该群组的成员',
   'chat.groups.refuse.other': '节点拒绝了更改 {code}',
   'chat.groups.refuse.owner': '群组必须保留一位所有者。请先指定另一位所有者',

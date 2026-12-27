@@ -186,6 +186,17 @@ test('a group of a stranger is a request without their content', async () => {
   assert.equal(groups.rows().group[0].unread, 4);
 });
 
+test('an unanswered invitation still needs Accept after reload', async () => {
+  const room = await setup(['ann']);
+  room.ready();
+  room.add(ORDINARY, { waiting: true });
+  assert.equal(room.groups.isRequest(ORDINARY), true);
+  assert.deepEqual(room.writes, []);
+  room.groups.accept(ORDINARY);
+  assert.deepEqual(room.writes, [acceptance(3)]);
+  assert.equal(room.groups.isRequest(ORDINARY), false);
+});
+
 test('a group of a contact is accepted once and stays so', async () => {
   const room = await setup(['ann']);
   room.add(ORDINARY);

@@ -899,11 +899,21 @@ const resultOf = (item) => {
     const { membersRule } = self.library().states;
     const { code } = membersRule({ roles, owners }, header.userId, body);
     if (code !== '') return code;
-    const served = ({ userId }) => domain.admission.serves({ userId });
-    if (!body.add.every(served)) return 'entry/admission';
+    for (const { userId } of body.add) {
+      const isAddable = await self.isAddable(userId);
+      if (!isAddable) return 'entry/admission';
+    }
     const isNew = body.add.some(({ userId }) => !roles.has(userId));
     const isSealed = ctx.chat.mode === 'closed';
     return isSealed && isNew ? self.sizeRule(ctx, body) : '';
+  },
+
+  // An account signs in here before it is added to any chat: its list
+  // proves its entries and gives its public key
+  async isAddable(userId) {
+    if (!domain.admission.serves({ userId })) return false;
+    const record = await domain.accounts.recordOf(userId);
+    return record !== null;
   },
 
   // A sealed group has one envelope per account in a `keys` entry

@@ -2169,7 +2169,8 @@ const texts = {
   'chat.groups.readable.no.note': 'Ahli baharu tidak melihat mesej terdahulu.',
   'chat.groups.readable.yes': 'Ya',
   'chat.groups.readable.yes.note': 'Ahli baharu melihat mesej terdahulu.',
-  'chat.groups.refuse.admission': 'Orang ini belum diterima pada nod ini',
+  'chat.groups.refuse.admission':
+    'Orang ini tidak diterima pada nod ini atau belum mendaftar masuk di sini',
   'chat.groups.refuse.member': 'Orang ini bukan ahli kumpulan',
   'chat.groups.refuse.other': 'Nod menolak perubahan {code}',
   'chat.groups.refuse.owner':

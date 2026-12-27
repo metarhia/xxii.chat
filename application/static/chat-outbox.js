@@ -52,6 +52,8 @@ const WAITS = new Map([
   ['chat/blocked', 'chat/blocked'],
 ]);
 
+const ROSTER_WAITS = ['sync/offline', 'keys/none'];
+
 const waitOf = (code) => WAITS.get(code) ?? '';
 
 const isRefusal = (code) =>
@@ -1451,6 +1453,15 @@ const createChatOutbox = (options) => {
     kick();
   };
 
+  // The roster of the chat is whole or stopped with a problem: what
+  // waited for it or for the key of a member is tried now
+  const wake = (chat) => {
+    for (const item of queuedIn(chat)) {
+      if (ROSTER_WAITS.includes(item.waits)) holds.delete(item.opId);
+    }
+    kick();
+  };
+
   const reconnected = () => {
     waits.clear();
     holds.clear();
@@ -1493,6 +1504,7 @@ const createChatOutbox = (options) => {
     offers,
     kick,
     renew,
+    wake,
     reconnected,
     close,
   };

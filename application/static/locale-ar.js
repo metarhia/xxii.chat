@@ -2251,7 +2251,8 @@ const texts = {
   'chat.groups.readable.no.note': 'الأعضاء الجدد لا يرون الرسائل السابقة.',
   'chat.groups.readable.yes': 'نعم',
   'chat.groups.readable.yes.note': 'الأعضاء الجدد يرون الرسائل السابقة.',
-  'chat.groups.refuse.admission': 'هذا الشخص غير مقبول على هذه العقدة بعد',
+  'chat.groups.refuse.admission':
+    'لم تقبل هذه العقدة هذا الشخص أو لم يسجّل الدخول إليها بعد',
   'chat.groups.refuse.member': 'هذا الشخص ليس عضوًا في المجموعة',
   'chat.groups.refuse.other': 'رفضت العقدة التغيير {code}',
   'chat.groups.refuse.owner': 'يجب أن يبقى للمجموعة مالك. عيّن مالكًا آخر أولًا',

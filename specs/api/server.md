@@ -536,11 +536,16 @@ file transfers and links also draw on this budget.
   admins add and remove members and readers; only owners add, remove or
   change owners and admins; everybody may remove themselves; an owner
   always remains (`entry/role`, `entry/member`, `entry/owner`;
-  `membersRule` of `chat-states.js`). Only accounts the node accepted are
-  added (`entry/admission`). The node keeps one record per member, so a
-  change writes only the accounts it names. An open or ordinary chat has
-  no limit of members; a closed one takes at most 1 000 accounts, one
-  envelope each in a `keys` entry (`entry/accounts`).
+  `membersRule` of `chat-states.js`). Only accounts that the node
+  accepted and whose account list it has are added, in every mode
+  (`entry/admission`): the node checks each entry of a member against
+  that list, and a closed chat takes the member's public key from it. An
+  accepted account without a list is an administrator from
+  `XXII_NODE_ADMINS` before the first sign-in here, or an account
+  accepted after a refusal before its next one. The node keeps one record
+  per member, so a change writes only the accounts it names. An open or
+  ordinary chat has no limit of members; a closed one takes at most
+  1 000 accounts, one envelope each in a `keys` entry (`entry/accounts`).
 - `about` holds the name, description and picture, by an owner or admin;
   sealed in a closed chat, so the node never learns the name. Its header
   `target` names the chat's newest `about`, `''` for the first; another

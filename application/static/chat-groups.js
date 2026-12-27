@@ -604,11 +604,13 @@ class ChatGroups {
   #consent() {
     if (!this.#isLoaded()) return;
     for (const chat of this.#groups()) {
-      const { by, since } = this.summaryOf(chat);
+      const { by, since, waiting } = this.summaryOf(chat);
       const key = `${chat}/${since}`;
       if (!this.isRequest(chat) || this.#decided.has(key)) continue;
       this.#decided.add(key);
-      if (this.#isContact(by) && !isBlocked(by)) this.#write(chat, since);
+      if (!waiting && this.#isContact(by) && !isBlocked(by)) {
+        this.#write(chat, since);
+      }
     }
   }
 

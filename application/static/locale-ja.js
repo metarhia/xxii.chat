@@ -2156,7 +2156,8 @@ const texts = {
   'chat.groups.readable.yes.note':
     '新しいメンバーにも以前のメッセージが見えます。',
   'chat.groups.refuse.admission':
-    'この人はまだこのノードで受け入れられていません',
+    'この人はこのノードで受け入れられていないか、' +
+    'まだここにサインインしていません',
   'chat.groups.refuse.member': 'この人はグループのメンバーではありません',
   'chat.groups.refuse.other': 'ノードが変更を拒否しました {code}',
   'chat.groups.refuse.owner':

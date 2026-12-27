@@ -2234,7 +2234,7 @@ const texts = {
   'chat.groups.readable.yes': 'Yes',
   'chat.groups.readable.yes.note': 'New members see earlier messages.',
   'chat.groups.refuse.admission':
-    'This person is not accepted on this node yet',
+    'This person is not accepted on this node or has not signed in here yet',
   'chat.groups.refuse.member': 'This person is not a member of the group',
   'chat.groups.refuse.other': 'The node refused the change {code}',
   'chat.groups.refuse.owner':

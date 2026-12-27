@@ -2254,7 +2254,8 @@ const texts = {
   'chat.groups.readable.no.note': 'Noví členové nevidí dřívější zprávy.',
   'chat.groups.readable.yes': 'Ano',
   'chat.groups.readable.yes.note': 'Noví členové vidí dřívější zprávy.',
-  'chat.groups.refuse.admission': 'Tato osoba na tomto uzlu ještě není přijata',
+  'chat.groups.refuse.admission':
+    'Tato osoba na tomto uzlu není přijata nebo se zde ještě nepřihlásila',
   'chat.groups.refuse.member': 'Tato osoba není členem skupiny',
   'chat.groups.refuse.other': 'Uzel změnu odmítl {code}',
   'chat.groups.refuse.owner':

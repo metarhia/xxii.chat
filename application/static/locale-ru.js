@@ -2269,7 +2269,8 @@ const texts = {
   'chat.groups.readable.no.note': 'Новые участники не видят прежние сообщения.',
   'chat.groups.readable.yes': 'Да',
   'chat.groups.readable.yes.note': 'Новые участники видят прежние сообщения.',
-  'chat.groups.refuse.admission': 'Этот человек ещё не принят на этом узле',
+  'chat.groups.refuse.admission':
+    'Этот человек не принят на этом узле или ещё не входил на него',
   'chat.groups.refuse.member': 'Этот человек не участник группы',
   'chat.groups.refuse.other': 'Узел отклонил изменение {code}',
   'chat.groups.refuse.owner':

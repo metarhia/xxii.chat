@@ -348,6 +348,7 @@ interface ChatSummary {
   since: number;
   /** Node time of that entry, ms; 0 while the device does not hold it. */
   addedAt: number;
+  waiting?: boolean;
   /**
    * Accounts in the verified roster: of an open chat only its owners and
    * admins; 0 in direct chats.

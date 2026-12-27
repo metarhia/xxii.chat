@@ -2109,7 +2109,8 @@ const texts = {
   'chat.groups.readable.no.note': 'নতুন সদস্যরা আগের বার্তা দেখে না।',
   'chat.groups.readable.yes': 'হ্যাঁ',
   'chat.groups.readable.yes.note': 'নতুন সদস্যরা আগের বার্তা দেখে।',
-  'chat.groups.refuse.admission': 'এই ব্যক্তি এখনও এই নোডে গৃহীত নন',
+  'chat.groups.refuse.admission':
+    'এই ব্যক্তি এই নোডে গৃহীত নন অথবা এখনও এখানে সাইন ইন করেননি',
   'chat.groups.refuse.member': 'এই ব্যক্তি গ্রুপের সদস্য নন',
   'chat.groups.refuse.other': 'নোড পরিবর্তন প্রত্যাখ্যান করেছে {code}',
   'chat.groups.refuse.owner':

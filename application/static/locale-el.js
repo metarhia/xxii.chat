@@ -2328,7 +2328,8 @@ const texts = {
   'chat.groups.readable.yes': 'Ναι',
   'chat.groups.readable.yes.note': 'Τα νέα μέλη βλέπουν προηγούμενα μηνύματα.',
   'chat.groups.refuse.admission':
-    'Αυτό το άτομο δεν έχει γίνει ακόμη αποδεκτό σε αυτόν τον κόμβο',
+    'Αυτό το άτομο δεν έχει γίνει αποδεκτό σε αυτόν τον κόμβο ή δεν έχει ' +
+    'συνδεθεί ακόμη εδώ',
   'chat.groups.refuse.member': 'Αυτό το άτομο δεν είναι μέλος της ομάδας',
   'chat.groups.refuse.other': 'Ο κόμβος απέρριψε την αλλαγή {code}',
   'chat.groups.refuse.owner':

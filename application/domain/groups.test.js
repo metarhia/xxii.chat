@@ -147,6 +147,51 @@
       node.assert.strictEqual(gone, 'chats/forbidden');
     });
 
+    await t.test('A listed administrator signs in before joining', async () => {
+      const chief = await kit.user('group-chief');
+      const { administrators } = config.admission;
+      administrators.push(chief.userId);
+      try {
+        const self = await clientOf(owner);
+        const scope = await create('closed', [[member, 'member']]);
+        const code = (text) => one(self, scope, text);
+        const joining = [[chief, 'member']];
+        node.assert.ok(domain.admission.serves({ userId: chief.userId }));
+        for (const mode of ['open', 'ordinary', 'closed']) {
+          const chat = await scopeOf(mode);
+          const add = [[owner, 'owner'], ...joining];
+          const founding = await roster(owner, chat, 0, add);
+          const refused = await one(self, chat, founding);
+          node.assert.strictEqual(refused, 'entry/admission');
+        }
+        const added = await roster(owner, scope, 1, joining);
+        node.assert.strictEqual(await code(added), 'entry/admission');
+        const swap = await roster(owner, scope, 1, joining, [member]);
+        node.assert.strictEqual(await code(swap), 'entry/admission');
+        const both = [[outsider, 'member'], ...joining];
+        const several = await roster(owner, scope, 1, both);
+        node.assert.strictEqual(await code(several), 'entry/admission');
+        const before = await keysFor(owner, 'a', scope, [owner, member]);
+        const early = await sealed(owner, scope, before.key, 'goes out');
+        same(await outcomes(self, scope, [before.text, early]), [
+          'stored',
+          'stored',
+        ]);
+        await kit.login(chief, 'a');
+        const later = await roster(owner, scope, 1, joining);
+        node.assert.strictEqual(await code(later), 'stored');
+        const everyone = [owner, member, chief];
+        const after = await keysFor(owner, 'a', scope, everyone);
+        const next = await sealed(owner, scope, after.key, 'for all');
+        same(await outcomes(self, scope, [after.text, next]), [
+          'stored',
+          'stored',
+        ]);
+      } finally {
+        administrators.splice(administrators.indexOf(chief.userId), 1);
+      }
+    });
+
     await t.test('Readers read; only leaders name the group', async () => {
       const scope = await create('ordinary', [
         [member, 'member'],
