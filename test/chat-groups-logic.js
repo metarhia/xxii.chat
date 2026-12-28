@@ -197,13 +197,16 @@ test('an unanswered invitation still needs Accept after reload', async () => {
   assert.equal(room.groups.isRequest(ORDINARY), false);
 });
 
-test('a group of a contact is accepted once and stays so', async () => {
+test('a contact invitation waits for Accept and stays accepted', async () => {
   const room = await setup(['ann']);
   room.add(ORDINARY);
   assert.deepEqual(room.writes, []);
   assert.equal(room.groups.isConcealed(ORDINARY), true);
   assert.deepEqual(room.groups.rows().group, []);
   room.ready();
+  assert.equal(room.groups.isRequest(ORDINARY), true);
+  assert.deepEqual(room.writes, []);
+  room.groups.accept(ORDINARY);
   assert.deepEqual(room.writes, [acceptance(3)]);
   room.emit('accepted-groups', [{ key: ORDINARY, since: 3 }]);
   room.groups.settle();
@@ -226,10 +229,11 @@ test('nothing is written before all four lists are loaded', async () => {
   room.groups.settle();
   assert.deepEqual(room.writes, []);
   room.emit('contacts', []);
-  assert.deepEqual(room.writes, [acceptance(3)]);
+  assert.equal(room.groups.isRequest(ORDINARY), true);
+  assert.deepEqual(room.writes, []);
 });
 
-test('only a contact of the account skips the request', async () => {
+test('an open direct chat does not accept a closed group', async () => {
   const { pairFor } = await loadPair();
   const room = await setup();
   const [me, ann, eve] = ['b', 'a', 'e'].map((digit) => digit.repeat(64));
@@ -242,7 +246,9 @@ test('only a contact of the account skips the request', async () => {
   assert.deepEqual(room.writes, []);
   room.app.directList.set(pairFor(me, ann), { state: 'open' });
   room.add(CLOSED, { by: ann });
-  assert.equal(room.groups.isRequest(CLOSED), false);
+  assert.equal(room.groups.isRequest(CLOSED), true);
+  assert.deepEqual(room.writes, []);
+  room.groups.accept(CLOSED);
   assert.deepEqual(room.writes, [acceptance(3, CLOSED)]);
 });
 
@@ -255,6 +261,9 @@ test('added again, the new membership asks again', async () => {
   assert.equal(room.groups.isRequest(ORDINARY), true);
   assert.deepEqual(room.writes, []);
   room.add(ORDINARY, { by: 'ann', since: 12 });
+  assert.equal(room.groups.isRequest(ORDINARY), true);
+  assert.deepEqual(room.writes, []);
+  room.groups.accept(ORDINARY);
   assert.deepEqual(room.writes, [acceptance(12)]);
 });
 

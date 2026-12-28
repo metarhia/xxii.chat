@@ -49,9 +49,8 @@ import { createNodeBlobs } from './node-blobs.js';
 import { isProtectedFileUrl, serveProtectedFile } from './file-playback.js';
 import { isWatchFileUrl, serveWatchFile } from './file-watch.js';
 import { createPending, createShares } from './file-shares.js';
-import { directScope, personalScope } from './scopes.js';
+import { personalScope } from './scopes.js';
 import { isDirectScope, pairOfScope } from './scopes.js';
-import { pairFor } from './pair.js';
 import { exportAccount, recoverAccount } from './account-recovery.js';
 import { reviewBackup } from './account-recovery.js';
 
@@ -602,12 +601,7 @@ async function compose(owned) {
         await chatWiring.peers?.recheck();
       },
       transport: protectedRelay,
-      broadcast: (name, data) => {
-        proxy.broadcast(name, data);
-        if (name === 'direct/state') {
-          chatWiring.lists?.requestsChanged().catch(report);
-        }
-      },
+      broadcast: (name, data) => proxy.broadcast(name, data),
       report,
     });
     chatWiring.direct = service;
@@ -695,7 +689,7 @@ async function compose(owned) {
         const isReady = isState && data?.state === 'ready';
         const has = (entity) => data?.entities?.includes(entity) ?? false;
         resumeMerge();
-        if (isState || has('accepted-groups') || has('contacts')) {
+        if (isState || has('accepted-groups')) {
           chatWiring.lists?.requestsChanged().catch(report);
         }
         if (isState || has('blocked-contacts')) {
@@ -896,31 +890,15 @@ async function compose(owned) {
     return { state, deviceId: own.deviceId, signPrivate: keys.signPrivate };
   };
 
-  // R1: groups of strangers wait for `accepted-groups`; a contact is an
-  // open direct chat or a kept contact
-  const requestsOf = (direct, unit) => {
-    const valueIn = async (entity, key) => {
-      const target = targetOf(entity, key);
+  const requestsOf = (unit) => ({
+    acceptedOf: async (chat) => {
+      const entity = 'accepted-groups';
+      const target = targetOf(entity, chat);
       const page = await unit.api.query({ entity, target });
-      return page.items[0]?.value ?? null;
-    };
-    const acceptedOf = async (chat) => {
-      const value = await valueIn('accepted-groups', chat);
+      const value = page.items[0]?.value;
       return value?.on === true ? value.since : 0;
-    };
-    const isContact = async (userId) => {
-      const own = await account();
-      await unit.readBlock(userId, own?.userId);
-      if (unit.isBlocked(userId, own?.userId)) return false;
-      const pair = pairFor(own?.userId ?? '', userId);
-      const isDirect =
-        pair !== '' && direct.mode(directScope(pair)) !== 'blocked';
-      if (isDirect) return true;
-      const value = await valueIn('contacts', userId);
-      return value?.on === true;
-    };
-    return { acceptedOf, isContact };
-  };
+    },
+  });
 
   // A block holds only the direct chat: a group key leaves no member out
   // The own picture for `profile` entries, from the personal list; none
@@ -1060,7 +1038,7 @@ async function compose(owned) {
   });
   const { files, links, nodeBlobs } = startFiles(direct, personal);
   startRecordings(personal, files);
-  const requests = requestsOf(direct, personal);
+  const requests = requestsOf(personal);
   const chatLists = startChats(direct, files, requests, personal, nodeBlobs);
   async function recoverLists(name, progress, save) {
     if (!progress.personal) {

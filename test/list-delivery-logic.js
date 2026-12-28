@@ -558,11 +558,10 @@ const foundFor = async (ctx, alice, chat, name) => {
   await until(isStored, `the founding of ${name}`);
 };
 
-const askersOf = (contacts = new Set(), limit = undefined) => {
+const askersOf = (limit = undefined) => {
   const accepted = new Map();
   const acceptedOf = async (chat) => accepted.get(chat) ?? 0;
-  const isContact = async (userId) => contacts.has(userId);
-  return { accepted, requests: { acceptedOf, isContact, limit } };
+  return { accepted, requests: { acceptedOf, limit } };
 };
 
 const listedOf = async (device, chat) => {
@@ -597,20 +596,28 @@ test('a group of a stranger is read only after it is accepted', async (t) => {
   assert.deepEqual(codes, []);
 });
 
-test('a group of a contact is read at once', async (t) => {
+test('an old acceptance cannot open a new membership', async (t) => {
   const ctx = await setup(t, ['alice', 'bob']);
   const alice = await deviceOf(t, ctx, 'alice');
-  const contacts = new Set([ctx.users.alice.userId]);
-  const bob = await deviceOf(t, ctx, 'bob', null, askersOf(contacts).requests);
-  await foundFor(ctx, alice, ctx.chat.ordinary, 'Square');
+  const asked = askersOf();
+  const bob = await deviceOf(t, ctx, 'bob', null, asked.requests);
+  const chat = ctx.chat.ordinary;
+  await foundFor(ctx, alice, chat, 'Square');
+  asked.accepted.set(chat, 1);
   await bob.lists.reconnected();
-  await shown(bob, ctx.chat.ordinary, 'in Square');
+  const request = await listedOf(bob, chat);
+  assert.ok(request.since > 1);
+  assert.equal(request.waiting, true);
+  assert.deepEqual((await bob.lists.api.page({ chat })).items, []);
+  asked.accepted.set(chat, request.since);
+  await bob.lists.requestsChanged();
+  await shown(bob, chat, 'in Square');
 });
 
 test('requests beyond the limit wait until one is decided', async (t) => {
   const ctx = await setup(t, ['alice', 'bob']);
   const alice = await deviceOf(t, ctx, 'alice');
-  const asked = askersOf(new Set(), 1);
+  const asked = askersOf(1);
   const bob = await deviceOf(t, ctx, 'bob', null, asked.requests);
   await foundFor(ctx, alice, ctx.chat.ordinary, 'Square');
   await foundFor(ctx, alice, ctx.chat.second, 'Second');
@@ -640,7 +647,6 @@ test('a group whose adder is stored here is not held', async () => {
     });
   const requests = createChatRequests({
     acceptedOf: async () => 0,
-    isContact: async () => false,
     learnBy,
     storedAt: async (chat, seq) => (stored.has(seq) ? { seq } : null),
   });

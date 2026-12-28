@@ -316,7 +316,6 @@ const createChatLists = (options) => {
           ...askers,
           learnBy: roster.learnBy,
           storedAt,
-          changeHead,
         });
 
   function isAllowedCall(current, method, args) {
@@ -908,9 +907,6 @@ const createChatLists = (options) => {
     return learnAndFollow(current, item);
   }
 
-  // An accepted request, or one whose adder became a contact, is read as
-  // any other group, and a request beyond the limit takes its place. The
-  // cost grows with the held groups
   async function requestsChanged() {
     const current = active;
     if (current === null || current.closed) return;

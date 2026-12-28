@@ -327,39 +327,39 @@ test('members goes with the verified prior', async (t) => {
   assert.deepEqual(roles, ['admin', 'owner']);
 });
 
-test('adding the inviter as a contact never opens a held group', async (t) => {
+test('two devices wait for the same explicit group acceptance', async (t) => {
   const ctx = await setup(t, ['alice', 'bob']);
+  await ctx.users.bob.add('b');
   const { chat } = await found(ctx, 'alice', 'ordinary', { bob: 'member' });
   await write(ctx, 'alice', chat, 'message', text('before acceptance'));
   let accepted = 0;
-  let known = false;
-  const requests = {
-    acceptedOf: async () => accepted,
-    isContact: async () => known,
-  };
+  const requests = { acceptedOf: async () => accepted };
+  const summary = async (lists) => (await lists.api.summary({})).items[0];
   const first = await deviceOf(t, ctx, 'bob', 'a', { requests });
   await first.lists.reconnected();
-  const summary = async (lists) => (await lists.api.summary({})).items[0];
-  assert.equal((await summary(first.lists)).waiting, true);
-  known = true;
-  await first.lists.requestsChanged();
-  assert.equal((await summary(first.lists)).waiting, true);
-  assert.deepEqual((await first.lists.api.page({ chat })).items, []);
+  const item = await summary(first.lists);
+  assert.equal(item.waiting, true);
   await first.lists.close();
 
   const reuse = first.storage;
-  const { lists } = await deviceOf(t, ctx, 'bob', 'a', { reuse, requests });
-  await lists.reconnected();
-  const item = await summary(lists);
-  assert.equal(item.waiting, true);
-  assert.deepEqual((await lists.api.page({ chat })).items, []);
+  const phone = await deviceOf(t, ctx, 'bob', 'a', { reuse, requests });
+  const laptop = await deviceOf(t, ctx, 'bob', 'b', { requests });
+  for (const { lists } of [phone, laptop]) {
+    await lists.reconnected();
+    const held = await summary(lists);
+    assert.equal(held.waiting, true);
+    assert.equal(held.since, item.since);
+    assert.deepEqual((await lists.api.page({ chat })).items, []);
+  }
   accepted = item.since;
-  await lists.requestsChanged();
-  assert.equal(Boolean((await summary(lists)).waiting), false);
-  await until(
-    async () => (await lists.api.page({ chat })).items.length > 0,
-    'accepted group page',
-  );
+  for (const { lists } of [phone, laptop]) {
+    await lists.requestsChanged();
+    assert.equal(Boolean((await summary(lists)).waiting), false);
+    await until(
+      async () => (await lists.api.page({ chat })).items.length > 0,
+      'accepted group page',
+    );
+  }
 });
 
 test('leaving a request needs no group history', async (t) => {
@@ -372,7 +372,6 @@ test('leaving a request needs no group history', async (t) => {
   const next = await found(ctx, 'carol', 'ordinary', { bob: 'member' });
   const requests = {
     acceptedOf: async () => 0,
-    isContact: async () => false,
     limit: 1,
   };
   const device = await deviceOf(t, ctx, 'bob', 'a', { requests });

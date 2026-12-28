@@ -586,7 +586,7 @@ interface ChatListsOptions {
    */
   ownProfile?(): Promise<OwnProfile | null>;
   /**
-   * R1: a group that a stranger added is not read before it is accepted.
+   * Require acceptance before reading any group invitation.
    * Without it every group is read.
    */
   requests?: ChatRequestsHooks | null;
@@ -616,8 +616,8 @@ interface ChatLists {
   /** A change of own devices renews the session and its subscriptions. */
   membershipChanged(): Promise<void>;
   /**
-   * `accepted-groups`, contacts or direct chats changed: an accepted
-   * request is read, and a waiting one is shown in its place.
+   * When `accepted-groups` changes, read accepted groups and show more
+   * requests up to the limit.
    */
   requestsChanged(): Promise<void>;
   /** Reopens entries that waited for a key. */

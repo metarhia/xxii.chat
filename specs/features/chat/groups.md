@@ -154,26 +154,21 @@ details can replace a change made while the dialog was open.
 
 ## Requests
 
-A group added by somebody else is a request until its membership is
-accepted: `{ since }` under the scope in the personal collection
-`accepted-groups`, so all own devices know it. Once contacts, blocked people
-and that collection are loaded, the tab decides each new membership once: a
-group added by a contact who is not blocked is accepted without asking and
-opens as usual. A contact is a person in the personal collection `contacts`
-or with an open direct chat; an author known only from chats is not one.
-For an invitation from a stranger the worker remembers `waiting` on this
-device's group head. Adding that person as a contact, closing the tab or
-restarting the worker cannot open that membership. **Accept** writes
-`since` to the shared collection and overrides the local wait. A different
-`since` clears the old wait and the old adder.
-After acceptance only `since` decides, so removing or blocking that person later
-changes nothing. Who leaves and is added again sees a request again, because
-the new membership has another `since`.
+Every invitation to an ordinary or closed group waits for **Accept** or
+**Leave**, including invitations from contacts and people with an open
+direct chat. Only **Accept** writes `{ since }` under the group scope in
+the personal collection `accepted-groups`. All devices use that record
+for this membership. Neither a new contact nor another device can accept
+an invitation automatically.
+
+Removing or blocking the inviter after acceptance leaves the group open.
+Leaving and being added again creates a new membership with a different
+`since`, so the account must accept again.
 
 A request shows the name as text with initials, who added the account and
 when ("Added by @eve on 2026-12-01 09:05"), **Accept** and **Leave**, and no
-messages, picture or description: they come from a stranger. The tab opens
-no window of a request, so nothing of it is read before it is accepted. It gives no notifications, rings or unread counts.
+messages, picture or description. The tab opens no message window for a
+request. It gives no notifications, rings or unread counts.
 
 The worker reads nothing more of a request either. It asks the node only
 for the `members` entry that added the account and for the `about` entry,
@@ -181,8 +176,8 @@ and takes the name only when the adder wrote it; a closed group's name
 needs its key and stays unknown. It asks for no pages, keys, files or
 member accounts beyond the adder, and its page shows no entries. It shows
 at most 32 requests; the others are neither read nor shown until one is
-accepted or left. A group whose adder is a contact, one the account
-founded or joined itself, or one it accepted reads as usual at once.
+accepted or left. A group that the account founded, joined itself or
+already accepted opens as usual.
 After acceptance the open tab shows the first available page even if no
 new messages arrive.
 

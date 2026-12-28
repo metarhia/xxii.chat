@@ -3,7 +3,6 @@ import { shownAs, ROLES } from './chat-entry.js';
 import { NAME_LENGTH, MESSAGE_LENGTH } from './chat-entry.js';
 import { membersRule } from './chat-states.js';
 import { isUserId } from './ids.js';
-import { pairFor } from './pair.js';
 import { avatarOf, colorOf, initialsOf, showPhoto } from './avatar.js';
 import { PHOTO_NAME, PHOTO_SIDE } from './avatar.js';
 import { holdFile } from './file-client.js';
@@ -354,7 +353,6 @@ class ChatGroups {
   #acceptedScope = '';
   #blockedScope = '';
   #contactsScope = '';
-  #decided = new Set();
   #dropping = new Set();
   #handled = new Set();
   #retried = new Set();
@@ -445,17 +443,10 @@ class ChatGroups {
     return isPersonal && isAccepted && isListed && this.#blockedScope === scope;
   }
 
-  #isContact(peer) {
-    const { app } = this;
-    const pair = pairFor(app.userId, peer);
-    if (app.directList.get(pair)?.state === 'open') return true;
-    return app.personal.lookup(CONTACTS, peer)?.on === true;
-  }
-
   isRequest(chat) {
     const summary = isRostered(chat) ? this.summaryOf(chat) : null;
     const by = summary?.by ?? '';
-    const isAdded = by !== '' && by !== this.app.userId;
+    const isAdded = by === '' ? summary?.waiting : by !== this.app.userId;
     if (!isAdded || summary.role === null) return false;
     return this.#accepted.get(chat) !== summary.since;
   }
@@ -526,10 +517,6 @@ class ChatGroups {
     return fileUrlOf(blob, name, chat, mime, size, about.op ?? '');
   }
 
-  #groups() {
-    return [...this.app.summaries.keys()].filter(isRostered);
-  }
-
   listed() {
     const chats = new Set([...this.app.summaries.keys(), ...this.#following]);
     return [...chats].filter((chat) => this.isShown(chat));
@@ -579,39 +566,16 @@ class ChatGroups {
 
   accept(chat) {
     const since = this.summaryOf(chat)?.since ?? 0;
-    if (since === 0 || !this.#write(chat, since)) {
+    const action = { type: 'put', key: chat, fields: { since } };
+    if (since === 0 || !this.app.personal.write(ACCEPTED, action)) {
       return void this.app.showNotification(
         t('chat.groups.acceptFailed'),
         'warning',
       );
     }
+    this.#accepted.set(chat, since);
     this.app.countUnread();
     this.app.render();
-  }
-
-  #write(chat, since) {
-    const action = { type: 'put', key: chat, fields: { since } };
-    if (!this.app.personal.write(ACCEPTED, action)) return false;
-    this.#accepted.set(chat, since);
-    return true;
-  }
-
-  settle() {
-    this.#consent();
-    this.#dropLeft();
-  }
-
-  #consent() {
-    if (!this.#isLoaded()) return;
-    for (const chat of this.#groups()) {
-      const { by, since, waiting } = this.summaryOf(chat);
-      const key = `${chat}/${since}`;
-      if (!this.isRequest(chat) || this.#decided.has(key)) continue;
-      this.#decided.add(key);
-      if (!waiting && this.#isContact(by) && !isBlocked(by)) {
-        this.#write(chat, since);
-      }
-    }
   }
 
   #leavingKey() {
@@ -629,7 +593,7 @@ class ChatGroups {
     writeJson(globalThis.localStorage, this.#leavingKey(), list);
   }
 
-  #dropLeft() {
+  settle() {
     if (!this.app.userId) return;
     for (const chat of this.#leaving()) {
       const summary = this.summaryOf(chat);

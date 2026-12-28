@@ -99,8 +99,8 @@ Each device keeps each live record and its pending change in
 
 `accepted-groups` records acceptance by group scope (`chat:ordinary:<id>`
 or `chat:closed:<id>`). The `since` field gives the starting position.
-The tab records acceptance automatically for invitations from unblocked
-contacts. Other invitations require a decision.
+Only **Accept** records an invitation as accepted, including one from a
+contact. Each device checks that the record matches the current membership.
 
 `direct-pairs` keeps one record per direct conversation with the hex
 SHA-256 digests of its `request`, `accept` and present `policy` (`''`

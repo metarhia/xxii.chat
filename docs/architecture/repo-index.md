@@ -135,7 +135,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `chat-roster.js`       | Roster of a chat as the device verified it: founding, leaders and `about`              |     |
 | `chat-profiles.js`     | Pictures of authors by their `profile` entries; the own one written before a message   |     |
 | `chat-following.js`    | The node's catalogue as verified here; followed open chats read after each sign-in     |     |
-| `chat-requests.js`     | Groups of strangers wait for acceptance: what the worker reads of them                 |     |
+| `chat-requests.js`     | What the worker reads of a group before acceptance                                     |     |
 | `chat-changes.js`      | States of targets: edits, deletions, pins, held changes, due erasures                  |     |
 | `chat-heads.js`        | Local heads: summaries, read marks, mentions, replies, heads of the node               |     |
 | `chat-outbox.js`       | Operations that wait for the node, sealed once, in order; entries linked devices offer |     |

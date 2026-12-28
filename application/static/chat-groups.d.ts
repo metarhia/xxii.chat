@@ -12,11 +12,9 @@ type ChatKind = 'chat' | 'group' | 'feed';
 
 /**
  * `invited`: added by somebody else, until the membership since `since` is
- * accepted in the personal collection `accepted-groups`. Once contacts,
- * blocked people and that collection are loaded, each membership is
- * decided once a session: added by a contact who is not blocked, it is
- * accepted without asking. `reader`: no composer. `removed`: writing is
- * over, the copy stays until it is deleted.
+ * explicitly accepted in the personal collection `accepted-groups`.
+ * `reader`: no composer. `removed`: writing is over, the copy stays until
+ * it is deleted.
  */
 type GroupState = '' | 'invited' | 'reader' | 'removed';
 
@@ -35,12 +33,8 @@ interface GroupsHost {
   personal: {
     subscribe(id: string, listener: (items: unknown[]) => void): unknown;
     write(id: string, action: object): boolean;
-    /** A stored item, null when absent, undefined until the worker knows. */
-    lookup(id: string, key: string): { on?: boolean } | null | undefined;
     scope(): string;
   };
-  /** Direct chats by conversation; an open one makes a contact. */
-  directList: Map<string, { state: string }>;
   unread: Map<string, number>;
   canUsePersonal(): boolean;
   /** Direct chats of the account are loaded, so contacts are known. */
@@ -129,9 +123,9 @@ declare class ChatGroups {
   /** A reader joins a running call and starts none. */
   canCall(chat: string, isLive: boolean): boolean;
   nameOf(chat: string): string;
-  /** `''` for a request: it comes from a stranger. */
+  /** `''` for a pending invitation. */
   descriptionOf(chat: string): string;
-  /** `''` for a request: it comes from a stranger. */
+  /** `''` for a pending invitation. */
   pictureOf(chat: string): string;
   /** The shown chats, groups and feeds, as they are listed. */
   listed(): string[];
@@ -146,8 +140,7 @@ declare class ChatGroups {
   act(chat: string, action: string): void;
   accept(chat: string): void;
   /**
-   * After summaries, contacts or personal records change: accepts groups
-   * added by contacts, and removes from the device a group left from a
+   * After summaries change, removes from the device a group left from a
    * request once the node has the leaving (`xxii:leaving-groups:<user>`).
    */
   settle(): void;

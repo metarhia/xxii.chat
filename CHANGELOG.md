@@ -68,8 +68,8 @@ To be released as 0.2.0. Changes since 0.1.74.
   publish and delete posts. You can delete a post from its card or the
   open article. Readers can still open the comments on a deleted post.
 - Groups have owners, admins, members and readers. Closed groups support
-  up to 1,000 accounts. Invitations from people outside your contacts
-  appear as requests. After leaving, you can keep or delete your copy.
+  up to 1,000 accounts. Every invitation needs your acceptance, including
+  one from a contact. After leaving, you can keep or delete your copy.
 - Owners and admins can moderate open chats, feeds, ordinary groups and
   their comments. Node administrators can moderate open chats from their
   managing device. **Undo** cancels a pending deletion.

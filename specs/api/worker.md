@@ -210,10 +210,10 @@ takes a new picture as the only file of `send` or keeps the current one
 in `body.picture` without files. The summary of a group carries the own
 `role`, the opened `about`, `prior`, `by`, the
 account that added this one, and `since`, the position of that entry.
-The mode is in the scope. `waiting: true` means that this invitation
-needs an explicit acceptance even if the inviter is now a contact.
-The worker keeps that decision with the local head until `since` changes
-and honors acceptance in the personal collection on any device.
+The mode is in the scope. The worker sets `waiting: true` for every
+invitation until the account accepts that membership. All devices check
+`since` in the personal collection `accepted-groups`. Only **Accept**
+writes it, including for invitations from contacts.
 The summary of every chat with a roster, open chats
 and feeds included, carries `writers` from the verified founding (`all`
 until it is read) and the newest `about` of an owner or admin. After

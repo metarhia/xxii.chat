@@ -101,8 +101,8 @@ to change it: [docs/](docs/README.md). What it must do, APIs and decisions:
   members, and newcomers do not see its earlier messages. The members panel
   of every chat starts with who can read it; in a group it lists the
   members with their roles and offers what the own role allows: adding a
-  contact or a person by id, changing roles, removing, leaving. A group
-  added by somebody who is not a contact waits as a request with
+  contact or a person by id, changing roles, removing, leaving. Every
+  invitation, including one from a contact, waits as a request with
   **Accept** and **Leave**, silent and without unread counts. Accepting opens
   the group's available history immediately. Leaving a request removes it
   from this device once the node confirms the change. If you leave a group

@@ -5,28 +5,15 @@ const MAX_REQUESTS = 32;
 const isMember = (head) =>
   isRostered(head.chat) && head.role !== null && !head.removed;
 
-// R1: a group that a stranger added is not read before it is accepted.
-// Of such a request the device reads only the entry that added it and the
-// adder's `about`, and it shows at most `limit` of them; a group of a
-// contact, one the account founded or joined, or one it accepted reads as
-// any other
 const createChatRequests = (options) => {
-  const { acceptedOf, isContact, learnBy, storedAt, changeHead } = options;
+  const { acceptedOf, learnBy, storedAt } = options;
   const { limit = MAX_REQUESTS } = options;
 
   const isRequest = async (current, head) => {
     const accepted = await acceptedOf(head.chat).catch(() => 0);
     if (accepted > 0 && accepted === head.since) return false;
-    if (head.waiting) return true;
     const by = head.by === '' ? await learnBy(current, head) : head.by;
-    if (by === current.userId) return false;
-    if (by === '') return true;
-    const isKnown = await isContact(by);
-    const kept = await changeHead(current, head.chat, (known) => {
-      if (known.since !== head.since || known.waiting || isKnown) return known;
-      return { ...known, waiting: true };
-    });
-    return kept.since !== head.since || kept.waiting === true;
+    return by !== current.userId;
   };
 
   const holdOf = (head) => ({ since: head.since, about: head.about?.seq ?? 0 });

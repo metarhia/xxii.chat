@@ -28,7 +28,6 @@ interface LocalHead {
   roster: number;
   about: { op: string; seq: number } | null;
   by: string;
-  waiting?: boolean;
   removed: boolean;
 }
 

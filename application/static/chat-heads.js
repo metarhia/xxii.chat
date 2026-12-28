@@ -110,10 +110,7 @@ const createChatHeads = (options) => {
     if (item.peer !== undefined) next.peer = item.peer;
     if (item.role !== undefined) {
       Object.assign(next, groupOf(item));
-      if (known.since !== next.since) {
-        next.by = '';
-        next.waiting = false;
-      }
+      if (known.since !== next.since) next.by = '';
     }
     if (item.read === null) return next;
     return moveRead(item.read.seq, item.read.shown)(next);
