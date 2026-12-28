@@ -67,8 +67,10 @@ from the lockfile.
 commit in `package-lock.json`. All libraries share the
 [one Metautil](../libs/metautil.md#one-copy) of `overrides`.
 
-1. Merge the library change into its main branch first, as a fast-forward, so
-   the commit id stays the same.
+1. Merge the library change into its main branch first, as a fast-forward or
+   with "Rebase and merge". Both keep the history free of merge commits.
+   "Rebase and merge" creates new commit ids, so take `<commit>` below from
+   the main branch.
 2. `npm install globalstorage@git+https://github.com/metarhia/globalstorage.git#<commit>`,
    then put the branch name back in `package.json` and run `npm install`.
    Check that `package-lock.json` names the commit.
