@@ -1635,6 +1635,37 @@ test('the link delivers offline and both copies survive restart', async (t) => {
   assert.deepEqual(a.errors.concat(b.errors), []);
 });
 
+test('the contact read mark retires only covered receipts', async (t) => {
+  const { ctx, chat, a, b, send } = await directPair(t);
+  const first = await send('message', text('read'));
+  const second = await send('message', text('unread'));
+  const page = await loaded(a, chat, (page) =>
+    page.items.some((item) => item.opId === second.opId && item.seq > 0),
+  );
+  const seq = page.items.find((item) => item.opId === first.opId).seq;
+  const scope = `local:delivered:${a.user.userId}:${chat}`;
+  const receipt = (opId) => {
+    const id = ctx.m.schema.productId('chat-outbox', scope, opId);
+    return a.storage.metadata(id);
+  };
+  const ops = [first.opId, second.opId];
+  await a.lists.peer.delivered(chat, ops);
+  assert.ok(await receipt(first.opId));
+  ctx.node.tellMark(chat, a.user, 'a', a.user.userId, seq);
+  await until(() => summaryOf(a, chat)?.read.seq === seq, 'own mark');
+  assert.ok(await receipt(first.opId));
+  ctx.node.tellMark(chat, a.user, 'a', b.user.userId, seq);
+  const gone = async () => {
+    const value = await receipt(first.opId);
+    return value === null;
+  };
+  await until(gone, 'retire receipt');
+  await a.lists.peer.delivered(chat, ops);
+  assert.equal(await receipt(first.opId), null);
+  assert.ok(await receipt(second.opId));
+  assert.deepEqual(a.errors, []);
+});
+
 test('a file opens from the direct copy before confirmation', async (t) => {
   const { ctx, chat, a, b, send } = await directPair(t);
   a.client.active = false;

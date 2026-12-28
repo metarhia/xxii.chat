@@ -5,6 +5,7 @@ import { applyEntry, blankState, changeAllowed } from './chat-states.js';
 import { settleDirect } from './direct-changes.js';
 import { isErasing } from './chat-states.js';
 import { positionsOf } from './chat-states.js';
+import { savePast, dropPast } from './chat-past.js';
 import { queryPage } from './query-pages.js';
 import { productRecord } from './storage-schema.js';
 import { isDirectScope } from './scopes.js';
@@ -33,7 +34,7 @@ const bySeq = (a, b) => a.seq - b.seq;
 // Applies changes by `changeAllowed`; an undecided one waits in `held`
 // until its target's author or the deletion is known. True when the
 // state shows otherwise
-const settleChanges = (info, state, changes) => {
+const settleChanges = (info, state, changes, past) => {
   if (info.kind === 'direct') return settleDirect(state, changes);
   let pending = changes.concat(state.held ?? []);
   let isChanged = false;
@@ -45,11 +46,14 @@ const settleChanges = (info, state, changes) => {
       const allowed = changeAllowed(info, state, change);
       if (allowed === null) {
         waiting.push(change);
-      } else if (allowed && applyEntry(state, change, change.seq).changed) {
-        if (change.type === 'delete') state.kept = !isErasing(state, change);
-        isChanged = true;
-        isMoving = true;
       }
+      if (!allowed) continue;
+      const applied = applyEntry(state, change, change.seq);
+      if (applied.past) past.push(applied.past);
+      if (!applied.changed) continue;
+      if (change.type === 'delete') state.kept = !isErasing(state, change);
+      isChanged = true;
+      isMoving = true;
     }
     pending = waiting;
   }
@@ -87,7 +91,7 @@ const createChatChanges = (options) => {
     if (isErased && state.due === 0) state.due = dueOf(period);
     state.pin = state.pinned && state.deleted === 0 ? state.pinAt : 0;
     await writeState(chat, state);
-    if (state.deleted === deleted) return;
+    if (!isErased && state.deleted === deleted) return;
     const { target, due } = state;
     if (!isErased) await dropRecord(DUE, dueScope(chat), target);
     else await products.set(DUE, dueScope(chat), target, { chat, target, due });
@@ -116,13 +120,16 @@ const createChatChanges = (options) => {
     const held = state.held ?? [];
     const isFilled = base !== null && state.userId === '';
     if (isFilled) Object.assign(state, base);
-    const isChanged = settleChanges(chatOf(chat), state, changes);
+    const past = [];
+    const isChanged = settleChanges(chatOf(chat), state, changes, past);
+    if (past.length) await savePast(products, stateScope(chat), target, past);
     const removal = changes
       .concat(held)
       .find((change) => change.seq === state.deleted);
     const period = removal?.period;
     const isHeld = !sameHeld(held, state.held);
-    if (isChanged || isHeld || isFilled) {
+    const late = state.deleted > 0 && !state.kept && changes.length > 0;
+    if (isChanged || isHeld || isFilled || late) {
       await saveState(chat, state, deleted, period);
     }
     return isChanged;
@@ -321,6 +328,9 @@ const createChatChanges = (options) => {
       } else {
         const positions = positionsOf({ ...state, seq }, state.deleted);
         for (const position of positions) await eraseAt(copy, position);
+        const scope = stateScope(chat);
+        const erase = (at) => eraseAt(copy, at);
+        await dropPast(storage, products, scope, target, state.deleted, erase);
       }
     }
     await dropRecord(DUE, dueScope(chat), target);
@@ -330,14 +340,21 @@ const createChatChanges = (options) => {
   const sweepOne = async (current, item) => {
     const row = productRecord(item);
     if (row === null) return;
-    try {
-      await eraseTarget(current, row.data);
-    } catch (error) {
-      report(error);
-      const due = Date.now() + SWEEP_MS;
-      const { chat, target } = row.data;
-      await products.set(DUE, dueScope(chat), target, { chat, target, due });
-    }
+    const { chat, target } = row.data;
+    await stateLock(
+      current,
+      chat,
+    )(async () => {
+      try {
+        const due = await products.data(DUE, dueScope(chat), target);
+        if (!due || due.due > Date.now()) return;
+        await eraseTarget(current, row.data);
+      } catch (error) {
+        report(error);
+        const due = Date.now() + SWEEP_MS;
+        await products.set(DUE, dueScope(chat), target, { chat, target, due });
+      }
+    });
   };
 
   // Deleted content leaves the copy after its hour closed: by the records
@@ -354,6 +371,7 @@ const createChatChanges = (options) => {
   };
 
   const forget = async (chat) => {
+    await dropScope('chat-change', stateScope(chat));
     await dropScope(STATE, stateScope(chat));
     await dropScope(DUE, dueScope(chat));
   };

@@ -26,6 +26,7 @@ const ACTIONS = new Map([
 const MODULES = [
   ['entry', 'chat-entry.js'],
   ['states', 'chat-states.js'],
+  ['past', 'chat-past.js'],
   ['ids', 'ids.js'],
   ['keys', 'list-keys.js'],
 ];
@@ -1136,7 +1137,7 @@ const resultOf = (item) => {
       const { products } = db.globalstorage;
       const data = await products.data('chat-state', ctx.chat.scope, target);
       ctx.check();
-      slot = { data, changed: false, deletion: false };
+      slot = { data, changed: false, deletion: false, past: [] };
       ctx.states.set(target, slot);
     }
     if (info) {
@@ -1255,13 +1256,16 @@ const resultOf = (item) => {
       return;
     }
     const { applyEntry } = self.library().states;
-    const { changed, positions } = applyEntry(slot.data, header, seq);
+    const { deleted } = slot.data;
+    const { changed, positions, past } = applyEntry(slot.data, header, seq);
+    if (past) slot.past.push(past);
     if (!changed) return;
     slot.changed = true;
     const kind = ACTIONS.get(type);
     if (kind === undefined) return;
     const mark = kind === 'erase' ? seq : 0;
-    ctx.actions.push({ kind, seqs: positions, mark });
+    const below = mark || deleted;
+    ctx.actions.push({ kind, target, seqs: positions, mark, below });
     slot.deletion = true;
     if (info.type !== 'profile') return;
     await self.pictureEffect(ctx, info, target, kind === 'restore');
@@ -1440,20 +1444,34 @@ const resultOf = (item) => {
     group.changed = true;
   },
 
-  // Order: marks in the list, blobs, files, states, keys, groups, then
-  // `applied`
-  async commit(ctx, applied) {
-    const self = domain.chats;
-    const { chat, log, check } = ctx;
-    const scope = chat.scope;
-    const { products } = db.globalstorage;
-    for (const { kind, seqs, mark } of ctx.actions) {
-      for (const seq of seqs) {
-        if (kind === 'erase') await log.erase(seq, { mark });
-        else await log.restore(seq);
-        check();
+  async markChanges(ctx, { kind, target, seqs, mark, below }) {
+    const { storage } = db.globalstorage;
+    const { pastOf } = domain.chats.library().past;
+    const apply = async (seq) => {
+      if (kind === 'erase') await ctx.log.erase(seq, { mark });
+      else await ctx.log.restore(seq);
+      ctx.check();
+    };
+    for (const seq of seqs) await apply(seq);
+    const named = new Set(seqs);
+    for await (const row of pastOf(storage, ctx.chat.scope, target)) {
+      for (const seq of row.seqs) {
+        if (seq < below && !named.has(seq)) await apply(seq);
       }
     }
+  },
+
+  async commit(ctx, applied) {
+    const self = domain.chats;
+    const { chat, check } = ctx;
+    const scope = chat.scope;
+    const { products } = db.globalstorage;
+    for (const [target, slot] of ctx.states) {
+      if (!slot.past.length) continue;
+      await self.library().past.savePast(products, scope, target, slot.past);
+      check();
+    }
+    for (const action of ctx.actions) await self.markChanges(ctx, action);
     const files = [];
     for (const { operation, seq } of ctx.filed) {
       files.push({ operation, content: { seq } });
@@ -1542,15 +1560,21 @@ const resultOf = (item) => {
     const state = slot.data;
     const scope = ctx.chat.scope;
     const { products } = db.globalstorage;
-    await products.set('chat-state', scope, target, state, LOCAL);
-    if (state.waiting || !slot.deletion) return;
-    ctx.check();
-    if (!state.deleted || (!state.blobs.length && state.deleted > state.seq)) {
-      await products.drop('erase-due', scope, target);
-      return;
+    if (slot.deletion && !state.waiting) {
+      const queued =
+        state.deleted < state.seq ||
+        state.blobs.length > 0 ||
+        Object.keys(state.react).length > 0 ||
+        Object.keys(state.vote).length > 0;
+      if (state.deleted && queued) {
+        const data = { chat: scope, target, due: state.due };
+        await products.set('erase-due', scope, target, data, LOCAL);
+      } else {
+        await products.drop('erase-due', scope, target);
+      }
+      ctx.check();
     }
-    const data = { chat: scope, target, due: state.due };
-    await products.set('erase-due', scope, target, data, LOCAL);
+    await products.set('chat-state', scope, target, state, LOCAL);
   },
 
   async periodAt(ctx, seq) {
@@ -2469,6 +2493,9 @@ const resultOf = (item) => {
       await products.set('erase-due', scope, target, data, LOCAL);
       return false;
     }
+    const { storage } = db.globalstorage;
+    const { dropPast } = self.library().past;
+    await dropPast(storage, products, scope, target, Infinity);
     domain.video.ended(scope, target);
     const isLeft = await domain.blobs.dropPage(scope, target);
     if (!isLeft) await products.drop('erase-due', scope, target);

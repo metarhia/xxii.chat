@@ -483,6 +483,11 @@ const createChatNode = async ({ accounts = null }) => {
     handler?.({ chat: scope });
   };
 
+  node.tellMark = (chat, user, label, userId, seq) => {
+    const handler = listeners.get(`${user.devices[label].deviceId} mark`);
+    handler?.({ chat, userId, seq });
+  };
+
   node.store = store;
   node.entries = (scope) => allEntries(chatOf(scope));
   node.parsed = parsedOf;

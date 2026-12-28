@@ -203,6 +203,15 @@ author for the period the node gave the entry verifies its device.
   then the greater id; the node keeps the id. `chat-author` uses the
   same signed order for each profile. States name every edit and end so
   a device can compare the encrypted times.
+- A message state keeps only the current reaction and vote per account.
+  On the node and in non-direct copies, `chat-change` indexes the exact
+  positions of superseded reactions and votes by target and block of 256
+  list positions. A late entry joins its block once. The node writes the
+  blocks before marking or restoring entries and keeps them through the
+  restore window. Both operations include only positions below the
+  deletion. The node drops the blocks once the target is erased. A device
+  drops positions after erasing its copy and schedules another pass when
+  an older change arrives late.
 - Members of a group: `members` entries add accounts with a role (`owner`,
   `admin`, `member`, `reader`) and remove them, at most 256 each per entry;
   `prior` names the previous `members` entry. The first one, with `prior`
@@ -257,7 +266,11 @@ changes, and it is cleared when the item goes on.
 
 Direct receipts live in encrypted `chat-outbox` records by opId under
 `local:delivered:<userId>:<chat>`. They survive removal of the pending
-item on confirmation. Forgetting the chat removes these records.
+item on confirmation. A contact's read mark supersedes receipts up to
+that position in the local copy. The worker evicts those records and
+ignores late acknowledgements for the same entries. A waiting receipt
+stays until the entry gets a position. Forgetting the chat removes all
+remaining receipts.
 
 `chat-delivery.js` uses the same encrypted entity for the contact's
 copy, under `local:guest:<side>:<chat>:<own replica>:<contact replica>`.

@@ -120,7 +120,7 @@ const createChatPages = (options) => {
   // Only the same signed text confirms an item: another one under its id
   // leaves a failed copy. An erased entry confirms only what the node
   // said it stored, as its text is gone
-  const confirmOutbox = async (current, chat, entries) => {
+  const confirmOutbox = async (current, chat, entries, peer) => {
     const operations = new Map(entries.map((e) => [e.operation, e]));
     const confirmed = [];
     const seqs = [];
@@ -136,6 +136,9 @@ const createChatPages = (options) => {
         ? item.state === 'stored'
         : found.content?.op === item.text;
       if (isSame) {
+        if (!current.closed && peer && found.seq <= peer && !item.received) {
+          await options.dropReceipt(current, chat, item.opId);
+        }
         confirmed.push(item.opId);
         seqs.push(found.seq);
       } else if (!found.erased) {
@@ -224,7 +227,7 @@ const createChatPages = (options) => {
     const counted = await countNew(current, chat, entries, head);
     await changeHead(current, chat, countInto(counted, stored));
     if (current.storageOnly) return { targets: [] };
-    await confirmOutbox(current, chat, entries);
+    await confirmOutbox(current, chat, entries, head.peer);
     if (counted.files.length > 0) files.want(chat, counted.files).catch(report);
     const targets = await learnChanges(current, chat, entries);
     return { targets, repeat: counted.repeat };

@@ -54,9 +54,7 @@ const apply = (state, choice) => {
     const current = state.order?.[type]?.[choice.userId];
     if (!later(choice, current)) return false;
   }
-  const { changed } = applyEntry(state, choice, seq);
-  state.past.length = 0;
-  return changed;
+  return applyEntry(state, choice, seq).changed;
 };
 
 const settleDirect = (state, changes) => {

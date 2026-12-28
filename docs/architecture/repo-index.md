@@ -126,6 +126,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `chat-lists.js`        | Unit `chat` for sending, reading and following list heads                              |     |
 | `chat-history.js`      | Background loading of direct copies, saved cursors and progress                        |     |
 | `chat-order.js`        | Direct time index, positions of mentions and replies, profile references               |     |
+| `chat-past.js`         | Index of superseded reactions and votes for erasure and restore                        | S   |
 | `direct-key-index.js`  | Current direct keys by account key numbers and commit                                  |     |
 | `direct-pages.js`      | Direct windows, searchable text and consecutive verified positions                     |     |
 | `direct-changes.js`    | Direct changes held and selected on devices and in tabs                                |     |

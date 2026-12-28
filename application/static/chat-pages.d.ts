@@ -30,6 +30,11 @@ interface ChatPagesOptions {
   tell: ChatHeads['tell'];
   /** Loads while the head is ahead of the copy, again later on failure. */
   follow(current: ChatSession, chat: string): Promise<void>;
+  dropReceipt(
+    current: ChatSession,
+    chat: string,
+    opId: string,
+  ): Promise<boolean>;
   nodeHead: ChatHeads['nodeHead'];
   learnComments: ChatHeads['learnComments'];
   learnGroup: ChatRoster['learnGroup'];

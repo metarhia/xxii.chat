@@ -221,6 +221,90 @@
       node.assert.strictEqual(result.code || result.status, 'stored');
     });
 
+    await t.test(
+      'Delete and restore include every changed choice',
+      async () => {
+        const client = await kit.login(alice, 'a');
+        const target = randomId();
+        const base = await say(alice, 'my poll', { opId: target });
+        const react = (name) =>
+          change(alice, 'react', target, {
+            reactions: [name],
+          });
+        const vote = (label) =>
+          change(alice, 'vote', target, {
+            choices: [{ label, occurrence: 1 }],
+          });
+        const batch = async (...ops) => {
+          const result = ok(
+            await append(client, general, await Promise.all(ops)),
+          );
+          const positions = [];
+          for (const item of result.results) {
+            node.assert.strictEqual(item.code || item.status, 'stored');
+            positions.push(item.seq);
+          }
+          return positions;
+        };
+        const [first, up, left, other] = await batch(
+          base,
+          react('up'),
+          vote('left'),
+          say(alice, 'unrelated'),
+        );
+        const { products } = db.globalstorage;
+        const { set } = products;
+        const undo = patch(products, {
+          async set(entity, scope, id, ...rest) {
+            if (entity === 'chat-state' && id === target) {
+              throw new Error('Stopped after indexing the changes');
+            }
+            return set(entity, scope, id, ...rest);
+          },
+        });
+        const replaced = await Promise.all([vote('right'), react('down')]);
+        try {
+          isCode(await append(client, general, replaced), 'chats/invalid');
+        } finally {
+          undo();
+        }
+        const view = await domain.chats.state(client, {
+          chat: general,
+          targets: [target],
+        });
+        const [state] = ok(view).states;
+        const right = state.vote[alice.userId];
+        const down = state.react[alice.userId];
+        node.assert.ok(right > other && down > right);
+        codes(await outcomes(client, general, replaced), [
+          'duplicate',
+          'duplicate',
+        ]);
+        const stored = await products.data('chat-state', general, target);
+        node.assert.strictEqual(Object.hasOwn(stored, 'past'), false);
+        const log = domain.chats.logOf(general);
+        const marked = async (positions, expected) => {
+          for (const seq of positions) {
+            const until = await log.restoreUntil(seq);
+            node.assert.strictEqual(until !== null, expected, String(seq));
+          }
+          node.assert.strictEqual(await log.restoreUntil(other), null);
+        };
+        const remove = (at) => change(alice, 'delete', target, { at });
+        const restore = (at) => change(alice, 'restore', target, { at });
+        const all = [first, up, left, right, down];
+        await batch(remove(1));
+        await marked(all, true);
+        const [, last] = await batch(restore(2), vote('again'));
+        all.push(last);
+        await marked(all, false);
+        await batch(remove(3), restore(4));
+        await marked(all, false);
+        await batch(remove(5));
+        await marked(all, true);
+      },
+    );
+
     await t.test('A retried change of a gone target is deleted', async () => {
       const own = await kit.login(alice, 'a');
       const other = await kit.login(bob, 'a');

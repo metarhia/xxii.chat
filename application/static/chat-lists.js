@@ -139,6 +139,9 @@ const createChatLists = (options) => {
       const next = change(head);
       if (next === head || current.closed) return head;
       await products.set(HEAD, headScope(current), chat, next);
+      if (next.peer > (head.peer ?? 0) && isDirectScope(chat)) {
+        pruneReceipts(current, chat);
+      }
       const isMoved = next.seq !== head.seq || next.stored !== head.stored;
       if (isMoved) changed(chat);
       return next;
@@ -323,6 +326,29 @@ const createChatLists = (options) => {
   const receipts = (current, chat) =>
     `local:delivered:${current.userId}:${chat}`;
 
+  const dropReceipt = (current, chat, opId) =>
+    products.drop(OUTBOX, receipts(current, chat), opId);
+
+  function pruneReceipts(current, chat) {
+    const epoch = epochOf(current, chat);
+    const task = writing(current, chat, epoch, async () => {
+      const { peer } = await readHead(current, chat);
+      if (!peer || current.closed) return;
+      const scope = receipts(current, chat);
+      const copy = copyOf(chat);
+      for await (const row of products.scan(OUTBOX, scope)) {
+        if (current.closed) return;
+        if (!row) continue;
+        const entry = await copy.find(row.id);
+        if (current.closed) return;
+        if (entry && entry.seq <= peer) {
+          await dropReceipt(current, chat, row.id);
+        }
+      }
+    });
+    quietly(task);
+  }
+
   const isDelivered = async (current, item) => {
     if (item.deviceId !== current.deviceId) return false;
     if (!isDirectScope(item.chat)) return false;
@@ -388,6 +414,7 @@ const createChatLists = (options) => {
     eachHead,
     tell,
     follow: followChat,
+    dropReceipt,
     nodeHead,
     learnComments,
     learnGroup,
@@ -707,7 +734,7 @@ const createChatLists = (options) => {
     if (!isRandomId(opId)) fail('chat/invalid');
     const cancelled = await current.outbox.cancel(chat, opId);
     if (cancelled && isDirectScope(chat)) {
-      await dropRecord(OUTBOX, receipts(current, chat), opId);
+      await dropReceipt(current, chat, opId);
     }
     return cancelled;
   };
@@ -1232,9 +1259,11 @@ const createChatLists = (options) => {
       const own = (item) => !item.received && item.state !== 'failed';
       const waiting = current.outbox.list(chat).filter(own);
       const pending = new Set(waiting.map((item) => item.opId));
+      const { peer } = await readHead(current, chat);
       let added = false;
       for (const opId of ops) {
         const found = await copyOf(chat).find(opId);
+        if (found && found.seq <= peer) continue;
         const isOwn = found
           ? authorOf(found) === current.userId
           : pending.has(opId);
@@ -1400,6 +1429,9 @@ const createChatLists = (options) => {
     active = current;
     for await (const head of eachHead(current)) {
       await current.history.add(head.chat, head.seq, head.problem);
+      if (head.peer && isDirectScope(head.chat)) {
+        pruneReceipts(current, head.chat);
+      }
       if (!head.problem) current.delivery?.kick(head.chat);
     }
     if (storageOnly) return;
