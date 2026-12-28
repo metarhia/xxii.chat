@@ -4,11 +4,14 @@
 
 To be released as 0.2.0. Changes since 0.1.74.
 
-### Upgrading from 0.1.74
+### Breaking changes in 0.2.0
 
-- The storage, identity and network formats have changed. There is no
-  migration. Start the node with an empty `XXII_DATA` directory and clear
-  the site's data in each browser. Contacts now use account ids.
+- Start the node with an empty `XXII_DATA` directory and clear the site's
+  data in each browser. This applies to both 0.1.74 and prerelease builds
+  of 0.2.0. Storage, identity and network formats have changed. There is
+  no migration. Contacts now use account ids.
+- Upgrade the built-in TURN relay and its credential issuer together.
+  The new username includes the lifetime. Browsers need fresh credentials.
 - Set `XXII_NODE_ADMINS` to the account ids of the node administrators.
   Only the device that manages an administrator's account can decide
   requests for service.
@@ -87,7 +90,7 @@ To be released as 0.2.0. Changes since 0.1.74.
 
 - The signed `end` entry of a call carries an array of participant names.
   Commas in a name stay on one label. This requires worker contract 11.
-
+  The single string used in earlier prerelease builds is unsupported.
 - If you cancel a voice message before the browser grants microphone
   access, the app releases the microphone as soon as access arrives.
 - Direct calls ring across nodes. Answering on one device stops the other

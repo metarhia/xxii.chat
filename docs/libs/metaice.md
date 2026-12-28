@@ -32,9 +32,10 @@ account names its device. A guest's names its
 valid host supplied by the browser, then adds `external` servers. Without
 a host it returns just the external list. STUN needs no credential.
 Built-in TURN requires both a secret and a peer id. The username
-contains the expiry and peer id. Its password is an HMAC of that name.
-The credential lasts 24 hours. Each person in a call across nodes asks
-their own node for ICE servers.
+begins with the expiry and peer id. MetaIce now also includes the issued
+lifetime in seconds. The password is an HMAC of the whole username.
+Update the issuer and relay together. The credential lasts 24 hours.
+Each person in a call across nodes asks their own node for ICE servers.
 
 `revoke` takes a list of `{ peer, time }` and adds it to the earlier ones. The
 latest time of a peer counts. A credential issued in the second of `time` or

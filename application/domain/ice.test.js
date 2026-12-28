@@ -42,11 +42,9 @@
 
     const expectTurn = (entry, peer, urls) => {
       sameUrls(entry.urls, urls);
-      const separator = entry.username.indexOf(':');
-      const expiryText = entry.username.slice(0, separator);
-      const peerName = entry.username.slice(separator + 1);
-      node.assert.strictEqual(peerName, peer);
-      const expiry = Number(expiryText);
+      const fields = entry.username.split(':');
+      const expiry = Number(fields[0]);
+      node.assert.strictEqual(fields[1], peer);
       const { secret, credentialTtl } = ice;
       const now = (expiry - credentialTtl) * 1000;
       const expected = npm.metaice.credentials({

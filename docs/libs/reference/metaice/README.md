@@ -110,7 +110,7 @@ which RFC 8656 tells the client to treat as success.
 | `realm`                 | `'metaice'`          | Long-term authentication realm                                                              |
 | `secret`                | `''`                 | Shared TURN REST secret; empty disables TURN                                                |
 | `software`              | `'metaice'`          | SOFTWARE response attribute                                                                 |
-| `credentialTtl`         | `86400`              | Credential lifetime in seconds, the same as for `credentials`                               |
+| `credentialTtl`         | `86400`              | Maximum lifetime of a TURN credential in seconds                                            |
 | `allocationsPerPeer`    | `10`                 | Simultaneous allocations per credential peer                                                |
 | `allocationLifetime`    | `[600, 3600]`        | Default/minimum and maximum allocation lifetime in seconds                                  |
 | `permissionLifetime`    | `300`                | Peer IP permission lifetime in seconds                                                      |
@@ -215,15 +215,16 @@ new one. The username holds whole seconds: a credential issued in the second of
 the revocation is refused too. To issue one at once, call `credentials` with
 `now: Math.max(Date.now(), time + 1000)`.
 
-The server finds the time of issue from the expiry and its own `credentialTtl`,
-so issue credentials with the same value:
+The server rejects any credential whose original lifetime exceeds its
+`credentialTtl`, even when less than that time remains. It subtracts the
+lifetime in the username from the expiry to find the time of issue. A
+credential issued after a revocation can have the same expiry as one
+issued before it. Only the earlier one is revoked.
 
-| `credentialTtl` of the issuer | Effect of a revocation                                                                                     |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Longer than the server's      | Credentials issued within the difference before `time` stay valid until they expire, and their relays stay |
-| Shorter than the server's     | New credentials of the peer are refused too, until the difference after `time` has passed                  |
-
-After a change of `credentialTtl`, change the secret too.
+Upgrade the issuer and server together. Usernames without the lifetime
+are refused. Have clients request fresh credentials after the upgrade.
+Rotate the secret when changing the maximum lifetime so a subsequent
+increase cannot bring back old credentials.
 
 Stop issuing credentials to the peer first, then take `time` from the clock
 that issues them. A credential issued while that clock was ahead of `time`
@@ -358,11 +359,13 @@ const identity = credentials(options);
 ```
 
 `credentials({ secret, peer, credentialTtl, now })` returns
-`{ username, credential, expiry }`. The username is `expiry:peer`, the
-credential is base64 HMAC-SHA1 of that username, and `expiry` is Unix
-seconds. `credentialTtl` defaults to 86400 seconds; `now` defaults to
-`Date.now()` in milliseconds. Issue credentials in a trusted application
-and pass only the returned username and credential to the browser.
+`{ username, credential, expiry }`. The username is `expiry:peer:ttl`.
+`expiry` is the Unix time in seconds. `ttl` is the issued lifetime,
+`credentialTtl`, from 1 to 4294967295 seconds (default 86400).
+The password is the base64 HMAC-SHA1 of the entire username.
+`now` defaults to `Date.now()` in milliseconds. Issue credentials in a
+trusted application and pass only the returned username and credential to
+the browser.
 
 `peer` must be a string of 1 to 128 characters from `A-Z`, `a-z`, `0-9`,
 `_` and `-`. `credentials` throws for any other value, for an empty

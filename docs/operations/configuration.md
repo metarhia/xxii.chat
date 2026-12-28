@@ -115,6 +115,13 @@ served device gets TURN credentials after `presence/announce`. The node
 stores revocations of credentials and sends them to these threads. Each
 participant uses their own node for ICE. **Force relay** needs TURN.
 
+The node and its TURN threads share `credentialTtl` in
+`application/config/metaice.js` (86,400 seconds). Upgrade the issuer and
+relay together when moving to MetaIce's `expiry:peer:ttl` usernames.
+The new relay refuses older usernames and lifetimes above its maximum.
+Browsers need fresh credentials after the upgrade. If you change the
+maximum, rotate `XXII_TURN_SECRET` on all servers together.
+
 A group call link is for an eligible reader of that chat. Under `link`,
 a token skips the lobby. Under `approval`, even a token holder waits.
 Under `open`, eligible readers can join directly. Call administrators

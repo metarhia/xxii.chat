@@ -114,7 +114,7 @@ interface IceServerOptions {
   /** UDP relay ports must be integers with `1 <= first <= last <= 65535`. */
   relayPorts?: [first: number, last: number];
   secret?: string;
-  /** The same as for `credentials`, the times of revocations rely on it. */
+  /** Maximum accepted credential lifetime in seconds. Default 86400. */
   credentialTtl?: number;
   allocationsPerPeer?: number;
   allocationLifetime?: [number, number];
@@ -229,6 +229,7 @@ interface CredentialsOptions {
 }
 
 interface TurnCredentials {
+  /** `expiry:peer:ttl`, both times in seconds. */
   username: string;
   credential: string;
   expiry: number;

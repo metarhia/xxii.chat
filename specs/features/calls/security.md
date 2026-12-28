@@ -31,6 +31,11 @@ A call controls who gets media. It does not change who can read the chat.
   their [address](../../api/server.md#limits-by-address). The name is `guest-`
   and an HMAC of the address with the TURN secret, so it does not show the
   address and is never a device id.
+- The node issues the temporary username and password to the browser.
+  The browser keeps them in memory. The TURN secret stays on the node.
+  The username includes the expiry, peer id and original lifetime in
+  seconds. The relay rejects lifetimes above its maximum, even when less
+  time remains. It uses the issue time to check revocations.
 - Each name has at most 40 allocations on each listener, each with a limit of
   5 Mbit/s. Guests behind one address share them.
 - When a device is removed from its account, or an administrator withdraws the
