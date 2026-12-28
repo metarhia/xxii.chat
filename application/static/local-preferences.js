@@ -286,9 +286,9 @@ const createLocalPreferences = (options) => {
           const scope = entry.group === 'install' ? INSTALL : lease.scope;
           await saveRecord(lease, ENTITY, scope, key, value, previous);
         }
-      } catch (error) {
-        if (!lease.signal.aborted) report(error);
-        throw new Error('Could not save local preference');
+      } catch (cause) {
+        if (!lease.signal.aborted) report(cause);
+        throw new Error('Could not save local preference', { cause });
       }
       await lease.check();
       version++;

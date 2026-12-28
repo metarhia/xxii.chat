@@ -622,9 +622,10 @@ const spawnServer = async (t, dataPath, environment) => {
     const origin = `http://127.0.0.1:${apiText}`;
     await foundGeneral(await openDesk(server, origin));
     return server;
-  } catch (error) {
+  } catch (cause) {
     await stopServer(server);
-    throw new Error(`${error.message}:\n${output.slice(-4000)}`);
+    const message = `${cause.message}:\n${output.slice(-4000)}`;
+    throw new Error(message, { cause });
   }
 };
 

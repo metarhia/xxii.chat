@@ -363,7 +363,9 @@ to `page({ binding, group, after?, watch? })` with `install` or `account`,
 or to `privatePage` without `group`. Both give `{ items, next }` with up
 to 16 key and value pairs. `write` and `writePrivate` take `{ binding,
 key, value, previous? }` and return `{ version }`. A null value removes
-the preference. A stale binding fails the call.
+the preference. A stale binding fails the call. If saving a record fails,
+the worker keeps the original error as `cause` and sends the tab the
+message `Could not save local preference`.
 
 `conflicts/list({ cursor? })` gives `{ items, cursor }`, up to 100 at a
 time. `describe({ id })` returns `{ conflict, offered, saved, refused }`

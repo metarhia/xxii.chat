@@ -513,7 +513,7 @@ test(
       const failure = trustFailure(error, browser);
       if (!failure) {
         const stderr = browser.stderrText().slice(-1500);
-        throw new Error(`${error.message}\n${stderr}`);
+        throw new Error(`${error.message}\n${stderr}`, { cause: error });
       }
       await browser.stopChrome();
       const home = await trustHome(t, cert);
@@ -524,7 +524,7 @@ test(
         const again = trustFailure(retryError, retry);
         const detail = again || retryError.message;
         const message = `SPKI list failed:\n${failure}\nNSS failed:\n${detail}`;
-        throw new Error(message);
+        throw new Error(message, { cause: retryError });
       }
     }
   },

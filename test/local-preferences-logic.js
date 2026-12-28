@@ -130,7 +130,11 @@ test('stale contact verification leaves newer evidence intact', async (t) => {
     unit.writePrivate({ binding, key, value, previous });
   await save(null, 'observed');
   await save('observed', 'changed');
-  await assert.rejects(save('observed', 'verified'), /Could not save/);
+  await assert.rejects(save('observed', 'verified'), (error) => {
+    assert.equal(error.message, 'Could not save local preference');
+    assert.equal(error.cause, reports[0]);
+    return true;
+  });
   assert.match(reports[0].message, /verification changed/);
   assert.deepEqual((await unit.privatePage({ binding })).items, [
     [key, 'changed'],
