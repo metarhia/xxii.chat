@@ -271,6 +271,12 @@ async function compose(owned) {
   };
   const afterLogin = { run: () => {} };
   const routes = createGuestRoutes();
+  register('call', {
+    leave: (args, { server }) => {
+      if (!server?.active) throw coded('sync/offline');
+      return server.call('call', 'leave', args);
+    },
+  });
   const chatWiring = { lists: null, peers: null, direct: null };
   let announce = false;
   let clock = null;

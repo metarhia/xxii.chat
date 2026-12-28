@@ -14,8 +14,9 @@
   `receive-call` permission.
 - `host`, `cohosts` and `admins` are account ids. So the admin rights of a
   person hold on each of their devices.
-- A reload makes a new endpoint. The old one leaves with `pagehide`, or after
-  30 s of silence.
+- On reload the tab sends `call/leave` during `pagehide`. The Service Worker
+  finishes the request even after the tab disconnects. If the node never
+  receives it, the endpoint expires after 30 s of silence.
 
 ## Admission
 

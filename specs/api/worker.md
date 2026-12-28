@@ -29,6 +29,11 @@ gone, is answered at once with 503 `Service Unavailable`, as when the
 worker is not reachable, and the uploads it lists end with the same error.
 Introspection does not list the node's other methods.
 
+The worker takes responsibility for `call/leave` as soon as the tab sends
+it. It calls the node on the current connection, so closing the tab cannot
+cancel the departure. If the connection is down it returns `sync/offline`
+and never queues a departure for a later connection.
+
 A refusal of a unit of the account services reaches the tab with its own
 `code`: `family/reason`, or the catalogue key of a text. Any other failure
 has code 500, or 408 after a time limit, and a reply of the node keeps its

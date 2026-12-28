@@ -118,8 +118,12 @@ const GONE = `const session = app.callSession;
   if (!session) throw new Error('no session');
   const phase = session.phase;
   const links = session.linkCount;
-  if (phase === 'joined' && links === 0) return true;
-  throw new Error(phase + ' links ' + links);`;
+  if (phase !== 'joined' || links !== 0) {
+    throw new Error(phase + ' links ' + links);
+  }
+  const [live] = await app.api.call.active({ call: session.call });
+  if (live?.count !== 1) throw new Error('participants ' + live?.count);
+  return true;`;
 
 const boot = async (t, environment = { XXII_TURN_SECRET: '' }) => {
   const server = await startCallServer(t, environment);
