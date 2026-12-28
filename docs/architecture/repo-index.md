@@ -468,74 +468,81 @@ rate once. The handler checks ownership of the operation or endpoint.
 
 ### Recording and program
 
-| File                    | Purpose                                           | S   |
-| ----------------------- | ------------------------------------------------- | --- |
-| `capture.js`            | Recording without a call                          |     |
-| `capture-panel.js`      | Panel of a recording without a call               |     |
-| `record-panel.js`       | Panel of program fields                           |     |
-| `recorder.js`           | MediaRecorder, formats, queue of writes           |     |
-| `recording-session.js`  | One recording: compositor, mixer, recorder, files |     |
-| `compositor.js`         | Draw the program on a canvas                      |     |
-| `layout.js`             | Geometry of program layouts                       |     |
-| `mixer.js`              | Mix of sounds                                     |     |
-| `clock.js`              | Frame clock that does not stop in hidden tabs     |     |
-| `clock-worker.js`       | Worker of the clock                               |     |
-| `recording-store.js`    | Unit `recordingstore`                             |     |
-| `recording-client.js`   | Recordings in a tab                               |     |
-| `recording-route.js`    | Serve a recording with ranges                     |     |
-| `recording-files.js`    | Names, types, limits of recordings                |     |
-| `recording-links.js`    | Links of recordings to calls and messages         |     |
-| `recording-export.js`   | Save as, export to a folder                       |     |
-| `recordings.js`         | List, labels and measurement of recordings        |     |
-| `recordings-screen.js`  | `<xxii-recordings-screen>`                        |     |
-| `recordings-library.js` | List of recordings in the screen                  |     |
+| File                      | Purpose                                           | S   |
+| ------------------------- | ------------------------------------------------- | --- |
+| `capture.js`              | Solo recording with no hand or call panels        |     |
+| `capture-panel.js`        | Panel of a recording without a call               |     |
+| `record-panel.js`         | Panel of program fields                           |     |
+| `recorder.js`             | MediaRecorder, formats, queue of writes           |     |
+| `recording-sound-fill.js` | Sound of a recording on an even clock             |     |
+| `steady-sound.js`         | Holes in live sound, for a recording and a stream |     |
+| `recording-session.js`    | One recording: compositor, mixer, recorder, files |     |
+| `compositor.js`           | Draw the program on a canvas                      |     |
+| `layout.js`               | Geometry of program layouts                       |     |
+| `mixer.js`                | Mix of sounds                                     |     |
+| `clock.js`                | Frame clock that does not stop in hidden tabs     |     |
+| `clock-worker.js`         | Worker of the clock                               |     |
+| `recording-store.js`      | Unit `recordingstore`                             |     |
+| `recording-client.js`     | Recordings in a tab                               |     |
+| `recording-route.js`      | Serve a recording with ranges                     |     |
+| `recording-files.js`      | Names, types, limits of recordings                |     |
+| `recording-links.js`      | Links of recordings to calls and messages         |     |
+| `recording-export.js`     | Save as, export to a folder                       |     |
+| `recordings.js`           | List, labels and measurement of recordings        |     |
+| `recordings-screen.js`    | `<xxii-recordings-screen>`                        |     |
+| `recordings-library.js`   | List of recordings in the screen                  |     |
 
 ### Recording editor
 
-| File                           | Purpose                        | S   |
-| ------------------------------ | ------------------------------ | --- |
-| `recording-editor.js`          | Editor                         |     |
-| `recording-editor-view.js`     | Markup of the editor           |     |
-| `recording-edit-logic.js`      | Cuts, parts, undo              |     |
-| `recording-edit-media.js`      | Play parts                     |     |
-| `recording-timeline.js`        | Timeline                       |     |
-| `recording-edit-save.js`       | Choose how to save             |     |
-| `recording-edit-codec.js`      | Save by decoding and encoding  |     |
-| `recording-edit-demux.js`      | Read samples of a file         |     |
-| `recording-edit-mux.js`        | Write MP4 and WebM             |     |
-| `recording-edit-render.js`     | Render in real time            |     |
-| `recording-remux.js`           | Copy without encoding          |     |
-| `recording-remux-client.js`    | The same: start of the worker  |     |
-| `recording-remux-worker.js`    | The same: worker               |     |
-| `recording-remux-mp4.js`       | MP4 index and tracks           |     |
-| `recording-remux-webm.js`      | WebM index and elements        |     |
-| `recording-smart-cut.js`       | Encode only the edges of a cut |     |
-| `recording-mp4.js`             | MP4 boxes                      |     |
-| `recording-mp4-audio.js`       | Audio samples of MP4           |     |
-| `recording-mp4-fragments.js`   | Fragmented MP4                 |     |
-| `recording-webm.js`            | WebM elements and duration     |     |
-| `recording-webm-audio.js`      | Audio samples of WebM          |     |
-| `recording-audio-reader.js`    | Read audio for the waveform    |     |
-| `recording-audio-cache.js`     | Saved waveforms                |     |
-| `recording-waveform-worker.js` | Worker of the waveform         |     |
-| `video-edit-options.js`        | Crop, speed, size, quality     |     |
-| `video-edit-silence.js`        | Find silence                   |     |
+| File                           | Purpose                              | S   |
+| ------------------------------ | ------------------------------------ | --- |
+| `recording-editor.js`          | Editor                               |     |
+| `recording-editor-view.js`     | Markup of the editor                 |     |
+| `recording-edit-logic.js`      | Cuts, parts, undo                    |     |
+| `recording-edit-media.js`      | Play parts                           |     |
+| `recording-timeline.js`        | Timeline                             |     |
+| `recording-edit-save.js`       | Choose how to save                   |     |
+| `recording-edit-codec.js`      | Save by decoding and encoding        |     |
+| `recording-edit-demux.js`      | Read samples of a file               |     |
+| `recording-edit-mux.js`        | Write MP4 and WebM                   |     |
+| `recording-edit-render.js`     | Render in real time                  |     |
+| `recording-remux.js`           | Copy without encoding                |     |
+| `recording-remux-client.js`    | The same: start of the worker        |     |
+| `recording-remux-worker.js`    | The same: worker                     |     |
+| `recording-remux-mp4.js`       | MP4 index and tracks                 |     |
+| `recording-remux-webm.js`      | WebM index and elements              |     |
+| `recording-smart-cut.js`       | Encode only the edges of a cut       |     |
+| `recording-sound-cut.js`       | Choose sound packets of a cut        |     |
+| `recording-resample.js`        | Change the rate or length of samples |     |
+| `recording-tempo.js`           | Play samples at a changed speed      |     |
+| `recording-mp4.js`             | MP4 boxes                            |     |
+| `recording-mp4-audio.js`       | Audio samples of MP4                 |     |
+| `recording-mp4-fragments.js`   | Fragmented MP4                       |     |
+| `recording-webm.js`            | WebM elements and duration           |     |
+| `recording-webm-audio.js`      | Audio samples of WebM                |     |
+| `recording-audio-reader.js`    | Read audio for the waveform          |     |
+| `recording-audio-cache.js`     | Saved waveforms                      |     |
+| `recording-waveform-worker.js` | Worker of the waveform               |     |
+| `video-edit-options.js`        | Crop, speed, size, quality           |     |
+| `video-edit-silence.js`        | Find silence                         |     |
 
 ### Studio and streaming
 
-| File                | Purpose                             | S   |
-| ------------------- | ----------------------------------- | --- |
-| `studio.js`         | Scenes, clips, music, titles on air |     |
-| `studio-view.js`    | Stage list                          |     |
-| `studio-panel.js`   | Studio panel                        |     |
-| `studio-layout.js`  | Values and rules of scenes          |     |
-| `studio-assets.js`  | Types and addresses of assets       |     |
-| `studio-storage.js` | Studio data in a tab                |     |
-| `studio-store.js`   | Unit `studiostore`                  |     |
-| `studio-clip.js`    | Play a clip                         |     |
-| `stream-panel.js`   | Destinations panel                  |     |
-| `streaming.js`      | Send the program to destinations    |     |
-| `whip.js`           | WHIP client and destinations        |     |
+| File                   | Purpose                             | S   |
+| ---------------------- | ----------------------------------- | --- |
+| `studio.js`            | Scenes, clips, music, titles on air |     |
+| `studio-view.js`       | Stage list                          |     |
+| `studio-panel.js`      | Studio panel                        |     |
+| `studio-layout.js`     | Values and rules of scenes          |     |
+| `studio-assets.js`     | Types and addresses of assets       |     |
+| `studio-storage.js`    | Studio data in a tab                |     |
+| `studio-store.js`      | Unit `studiostore`                  |     |
+| `studio-clip.js`       | Play a clip                         |     |
+| `stream-panel.js`      | Destinations panel                  |     |
+| `streaming.js`         | Send the program to destinations    |     |
+| `whip.js`              | WHIP client and destinations        |     |
+| `live-sound.js`        | Fill holes in the sound of a stream |     |
+| `live-sound-worker.js` | The same: worker                    |     |
 
 ### Shared video
 
@@ -572,12 +579,13 @@ Chrome. The suite of each file is in `test/run.js`.
 - **Connections**: `ice`, `mesh-auth`, `mesh-follower`, `mesh-mirror-logic`, `mesh-notes-logic`, `mesh-protection`, `mesh-rules-logic`, `peer-file-link-logic`, `peer-session-logic`, `protection-board-logic`, `protection-notice`, `relay-logic`, `transport-protection-logic`.
 - **Calls**: `activity-logic`, `call-bandwidth`, `call-controls`, `call-hands-logic`, `call-host`, `call-keys-logic`, `call-keys`, `call-layout`, `call-layouts`, `call-link`, `call-media`, `call-mirror`, `call-notifications`, `call-phone`, `call-relay`, `call-ring`, `call-scenarios`, `call-session`, `call-settings`, `call-speaker`, `call-stats`, `call-tiles`, `call-turn`, `call-volume`, `calls`, `layout-zones`, `layout`, `media-capture`, `media-policy`, `mirror-logic`, `mirror`, `turn-revocation`.
 - **Chat screens**: `app-settings-logic`, `browser`, `chat-actions`, `chat-collections-logic`, `chat-delivery-node`, `chat-groups-browser`, `chat-groups-logic`, `chat-groups-node`, `chat-markdown`, `chat-replies`, `chat-threads-logic`, `chat-history-logic`, `chat-video-collections`, `chat-window-logic`, `delivery-logic`, `hidden-logic`, `languages`, `locale-logic`, `markdown`, `menu`, `multi-device-chat`, `notifications-logic`, `notifications-settings`, `replies`, `search`, `settings`, `sidebar-actions`, `speech-logic`.
-- **Recording, editor**: `capture-logic`, `capture`, `compositor-hidden`, `compositor-logic`, `compositor`, `mixer`, `recorder`, `recording-edit-codec`, `recording-edit-logic`, `recording-edit-render`, `recording-editor`, `recording-export-logic`, `recording-export`, `recording-hidden`, `recording-hints`, `recording-links`, `recording-logic`, `recording-remux`, `recording-repair`, `recording-route`, `recording-smart-cut`, `recording`, `recordings-library`, `recordings-logic`, `recordings-screen`, `video-edit-logic`, `video-editor`.
-- **Studio and streaming**: `stream`, `studio-layout`, `studio-stage`, `studio-store-logic`, `studio`, `whip-logic`.
+- **Recording, editor**: `capture-logic`, `capture`, `compositor-hidden`, `compositor-logic`, `compositor`, `mixer`, `recorder`, `recording-aac`, `recording-edit-codec`, `recording-edit-logic`, `recording-edit-render`, `recording-editor`, `recording-export-logic`, `recording-export`, `recording-hidden`, `recording-hints`, `recording-links`, `recording-logic`, `recording-remux`, `recording-repair`, `recording-route`, `recording-smart-cut`, `recording-sound-cut`, `recording-sound-fill`, `recording-tempo`, `recording`, `recordings-library`, `recordings-logic`, `recordings-screen`, `video-edit-logic`, `video-editor`.
+- **Studio and streaming**: `live-sound`, `live-sound-logic`, `stream`, `streaming-logic`, `studio-layout`, `studio-stage`, `studio-store-logic`, `studio`, `whip-logic`.
 
 | Fixtures                                               | Purpose                                                     |
 | ------------------------------------------------------ | ----------------------------------------------------------- |
 | `test/fixtures/multi-device/*.json`                    | Fixed examples of signed and hashed formats                 |
+| `test/fixtures/tones.aac`                              | Five tones in AAC for the editor                            |
 | `test/fixtures/multi-device/generate*.js`              | Scripts that write them                                     |
 | `test/fixtures/multi-device/*-kit.js`, `*-build.js`    | Ready accounts, devices, files for tests                    |
 | `test/fixtures/storage.js`, `rtc-mock.js`              | Storage in memory, WebRTC                                   |

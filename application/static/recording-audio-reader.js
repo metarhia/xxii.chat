@@ -1,10 +1,10 @@
 const READ_BYTES = 4 * 1024 * 1024;
 
-const audioReader = (file) => {
+const audioReader = (file, window = READ_BYTES) => {
   let start = 0;
   let block = new Uint8Array();
   const fill = async (at, size) => {
-    const end = Math.min(file.size, at + Math.max(size, READ_BYTES));
+    const end = Math.min(file.size, at + Math.max(size, window));
     block = new Uint8Array(await file.slice(at, end).arrayBuffer());
     start = at;
     if (block.length < size) throw new Error('Incomplete audio data.');

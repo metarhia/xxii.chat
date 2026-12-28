@@ -1,10 +1,12 @@
 import { textError } from './coded-error.js';
 import { t } from './locale.js';
+import { delay } from './metautil.js';
 import { releaseMedia } from './view.js';
 
 const MEDIA_TIMEOUT = 12000;
 
 const CHECK_MS = 5;
+const HELD_S = 0.1;
 
 const waitForMedia = (video, type, signal, action) => {
   signal.throwIfAborted();
@@ -145,6 +147,24 @@ const playUntil = async (video, end, signal, onStart, onTime) => {
   }
 };
 
+const dropHeldSound = async (video, audio, signal) => {
+  video.muted = true;
+  try {
+    await waitForMedia(video, 'playing', signal, () => video.play());
+    const until = audio.currentTime + HELD_S;
+    const deadline = performance.now() + MEDIA_TIMEOUT;
+    while (audio.currentTime < until) {
+      if (performance.now() > deadline) {
+        throw textError('recording.error.mediaStall');
+      }
+      await delay(CHECK_MS, signal);
+    }
+  } finally {
+    video.pause();
+    video.muted = false;
+  }
+};
+
 const readPart = async (player, part, signal, allowAudio = false) => {
   await player.open(part, signal);
   const video = player.video;
@@ -168,4 +188,4 @@ const readPart = async (player, part, signal, allowAudio = false) => {
   return { ...part, duration, width, height, audio };
 };
 
-export { PartPlayer, playUntil, readPart };
+export { PartPlayer, playUntil, dropHeldSound, readPart };

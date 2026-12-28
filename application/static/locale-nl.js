@@ -1198,6 +1198,8 @@ const texts = {
   'recording.state.recording': 'aan het opnemen',
   'recording.state.idle': 'niet aan het opnemen',
   'recording.follows': 'Programma volgt de Studio-scène {name}',
+  'recording.sound.lost':
+    'Dit apparaat is te traag voor de opname: een deel van het geluid gaat verloren',
   'recording.space.low':
     'Minder dan 2 GB vrije ruimte, de opname kan voortijdig stoppen',
   'recording.space.full':
@@ -1340,6 +1342,8 @@ const texts = {
     'Opnemen is niet beschikbaar in deze browser',
   'recording.error.cannotRecord': 'Deze browser kan geen video opnemen',
   'recording.error.recorderFailed': 'De recorder gaf een fout',
+  'recording.error.stoodStill':
+    'Dit apparaat heeft langer dan 5 minuten geslapen of niet gereageerd',
   'recording.error.storageUnavailable': 'Opnameopslag is niet beschikbaar',
   'recording.error.bytesUnavailable': 'Opnamebytes zijn niet beschikbaar',
   'recording.error.rangeLength': 'Opnamebereik heeft een onverwachte lengte',
@@ -1406,6 +1410,8 @@ const texts = {
     'Deze MP4-structuur kan niet verliesloos worden geknipt.',
   'recording.error.webmLayout':
     'Deze WebM-structuur kan niet verliesloos worden geknipt.',
+  'recording.error.needsEncoding':
+    'Dit bestand kan niet worden geknipt zonder opnieuw te encoderen. Kies “{mode}”.',
   'recording.error.audioDecode':
     'De browser kan dit audiospoor niet decoderen.',
   'recording.error.waveform': 'De golfvorm kon niet worden gelezen.',

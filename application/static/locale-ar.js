@@ -1184,6 +1184,7 @@ const texts = {
   'recording.state.recording': 'جارٍ التسجيل',
   'recording.state.idle': 'لا تسجيل',
   'recording.follows': 'يتبع البرنامج مشهد الاستوديو {name}',
+  'recording.sound.lost': 'هذا الجهاز بطيء جدًا للتسجيل: يُفقد جزء من الصوت',
   'recording.space.low': 'أقل من 2 GB مساحة حرة، قد يتوقف التسجيل مبكرًا',
   'recording.space.full': 'أقل من 500 MB مساحة حرة. حرّر بعض المساحة أولًا',
   'recording.space.stopped': 'توقف التسجيل: {reason}',
@@ -1337,6 +1338,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'التسجيل غير متاح في هذا المتصفح',
   'recording.error.cannotRecord': 'هذا المتصفح لا يمكنه تسجيل الفيديو',
   'recording.error.recorderFailed': 'فشل المسجِّل',
+  'recording.error.stoodStill':
+    'كان هذا الجهاز في وضع السكون أو لم يستجب لمدة تزيد على 5 دقائق',
   'recording.error.storageUnavailable': 'تخزين التسجيل غير متاح',
   'recording.error.bytesUnavailable': 'بايتات التسجيل غير متاحة',
   'recording.error.rangeLength': 'نطاق التسجيل بطول غير متوقع',
@@ -1393,6 +1396,8 @@ const texts = {
     'لا تبقى أي مجموعة GOP كاملة. وسّع النطاق أو اختر وضع «بدقة الإطار».',
   'recording.error.mp4Layout': 'لا يمكن قطع ملف MP4 بهذه البنية بلا فقد.',
   'recording.error.webmLayout': 'لا يمكن قطع ملف WebM بهذه البنية بلا فقد.',
+  'recording.error.needsEncoding':
+    'لا يمكن قطع هذا الملف من دون إعادة ترميز. اختر «{mode}».',
   'recording.error.audioDecode': 'لا يمكن للمتصفح فك ترميز مسار الصوت هذا.',
   'recording.error.waveform': 'تعذّرت قراءة الشكل الموجي للصوت.',
   'recording.error.analysis': 'تحليل الصوت غير متاح لهذا الفيديو.',

@@ -1118,6 +1118,8 @@ const texts = {
   'recording.state.recording': 'রেকর্ডিং',
   'recording.state.idle': 'রেকর্ড হচ্ছে না',
   'recording.follows': 'প্রোগ্রাম স্টুডিও দৃশ্য {name} অনুসরণ করে',
+  'recording.sound.lost':
+    'রেকর্ডিংয়ের জন্য এই ডিভাইসটি খুব ধীর: কিছু শব্দ হারিয়ে যাচ্ছে',
   'recording.space.low': '২ GB-এর কম খালি জায়গা, রেকর্ডিং আগে থেমে যেতে পারে',
   'recording.space.full': '৫০০ MB-এর কম খালি জায়গা। আগে কিছু জায়গা খালি করুন',
   'recording.space.stopped': 'রেকর্ডিং থেমেছে: {reason}',
@@ -1251,6 +1253,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'এই ব্রাউজারে রেকর্ডিং পাওয়া যায় না',
   'recording.error.cannotRecord': 'এই ব্রাউজার ভিডিও রেকর্ড করতে পারে না',
   'recording.error.recorderFailed': 'রেকর্ডার ব্যর্থ হয়েছে',
+  'recording.error.stoodStill':
+    'এই ডিভাইসটি ৫ মিনিটের বেশি সময় ঘুমন্ত ছিল বা সাড়া দেয়নি',
   'recording.error.storageUnavailable': 'রেকর্ডিং স্টোরেজ পাওয়া যায় না',
   'recording.error.bytesUnavailable': 'রেকর্ডিংয়ের বাইট পাওয়া যায় না',
   'recording.error.rangeLength': 'রেকর্ডিং পরিসরের দৈর্ঘ্য অপ্রত্যাশিত',
@@ -1309,6 +1313,8 @@ const texts = {
     'কোনো পুরো GOP বাকি নেই। পরিসর বাড়ান অথবা ফ্রেম-সঠিক মোড বেছে নিন।',
   'recording.error.mp4Layout': 'এই MP4 বিন্যাস ক্ষতিহীনভাবে কাটা যায় না।',
   'recording.error.webmLayout': 'এই WebM বিন্যাস ক্ষতিহীনভাবে কাটা যায় না।',
+  'recording.error.needsEncoding':
+    'আবার এনকোড না করে এই ফাইল কাটা যায় না। “{mode}” বেছে নিন।',
   'recording.error.audioDecode': 'ব্রাউজার এই অডিও ট্র্যাক ডিকোড করতে পারে না।',
   'recording.error.waveform': 'তরঙ্গরূপ পড়া যায়নি।',
   'recording.error.analysis': 'এই ভিডিওর জন্য অডিও বিশ্লেষণ পাওয়া যায় না।',

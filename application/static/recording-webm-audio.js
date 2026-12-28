@@ -12,6 +12,7 @@ import {
   unsignedOf,
   scaleOf,
   readElement,
+  readNext,
   readSize,
 } from './recording-webm.js';
 
@@ -73,6 +74,7 @@ const opusTrack = (bytes) => {
     description[10] = description[11] = 0;
     if (!description[9]) throw invalid();
     track = {
+      isOpen: false,
       number: unsignedOf(bytes, number),
       delay: delay ? unsignedOf(bytes, delay) / 1000 : (preSkip * 1000) / 48,
       config: {
@@ -176,9 +178,16 @@ const paddingOf = (data) => {
   return value;
 };
 
+const nextOf = async (read, at, end, isOpen) => {
+  const { element, isOver } = await readNext(read, at, end, isOpen);
+  if (!element && !isOver) throw invalid();
+  return element;
+};
+
 const blocksOf = async function* (read, at, end, scale, track) {
   while (at < end) {
-    const cluster = await elementOf(read, at, end);
+    const cluster = await nextOf(read, at, end, track.isOpen);
+    if (!cluster) return;
     if (cluster.id !== CLUSTER) {
       if (cluster.end < 0) throw invalid();
       at = cluster.end;
@@ -188,9 +197,12 @@ const blocksOf = async function* (read, at, end, scale, track) {
     let clock = 0;
     at = cluster.start;
     while (at < limit) {
-      const box = await elementOf(read, at, limit);
-      if (cluster.end < 0 && SEGMENT_CHILDREN.has(box.id)) break;
-      if (box.end < 0) throw invalid();
+      const isOpen = track.isOpen && (cluster.end < 0 || cluster.isTorn);
+      const box = await nextOf(read, at, limit, isOpen);
+      if (!box) return;
+      const isNext = SEGMENT_CHILDREN.has(box.id);
+      if (cluster.end < 0 && isNext) break;
+      if (isNext || box.end < 0) throw invalid();
       at = box.end;
       if (box.id === TIMECODE) {
         if (box.end - box.start > 8) throw invalid();
@@ -224,13 +236,16 @@ const webmAudioOf = async (file, read) => {
   if (head.id !== EBML_HEADER || head.end < 0) throw invalid();
   const segment = await elementOf(read, head.end, file.size);
   if (segment.id !== SEGMENT) throw invalid();
-  const end = segment.end < 0 ? file.size : segment.end;
+  const isOpen = segment.end < 0;
+  const end = isOpen ? file.size : segment.end;
   let scale;
   let track;
   let at = segment.start;
   while (at < end) {
-    const box = await elementOf(read, at, end);
+    const box = await nextOf(read, at, end, isOpen);
+    if (!box) break;
     if (box.id === CLUSTER && track) {
+      track.isOpen = isOpen;
       return {
         config: track.config,
         edit: { delay: 0, end: Infinity },

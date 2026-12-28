@@ -1130,6 +1130,8 @@ const texts = {
   'recording.state.recording': 'đang ghi',
   'recording.state.idle': 'không ghi',
   'recording.follows': 'Chương trình theo cảnh Studio {name}',
+  'recording.sound.lost':
+    'Thiết bị này quá chậm để ghi: một phần âm thanh bị mất',
   'recording.space.low': 'Còn dưới 2 GB chỗ trống, việc ghi có thể dừng sớm',
   'recording.space.full': 'Còn dưới 500 MB chỗ trống. Hãy giải phóng chỗ trước',
   'recording.space.stopped': 'Đã dừng ghi: {reason}',
@@ -1258,6 +1260,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'Trình duyệt này không ghi được',
   'recording.error.cannotRecord': 'Trình duyệt này không ghi được video',
   'recording.error.recorderFailed': 'Bộ ghi thất bại',
+  'recording.error.stoodStill':
+    'Thiết bị này đã ngủ hoặc không phản hồi hơn 5 phút',
   'recording.error.storageUnavailable': 'Lưu trữ bản ghi không dùng được',
   'recording.error.bytesUnavailable': 'Byte của bản ghi không dùng được',
   'recording.error.rangeLength': 'Phạm vi bản ghi có độ dài bất ngờ',
@@ -1319,6 +1323,8 @@ const texts = {
     'Cấu trúc tệp MP4 này không cho phép cắt không suy hao.',
   'recording.error.webmLayout':
     'Cấu trúc tệp WebM này không cho phép cắt không suy hao.',
+  'recording.error.needsEncoding':
+    'Không thể cắt tệp này nếu không mã hóa lại. Hãy chọn “{mode}”.',
   'recording.error.audioDecode':
     'Trình duyệt không giải mã được rãnh âm thanh này.',
   'recording.error.waveform': 'Không đọc được dạng sóng.',

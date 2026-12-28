@@ -1209,6 +1209,8 @@ const texts = {
   'recording.state.recording': 'gravando',
   'recording.state.idle': 'sem gravar',
   'recording.follows': 'O programa segue a cena do Estúdio {name}',
+  'recording.sound.lost':
+    'Este dispositivo é lento demais para a gravação: parte do som se perde',
   'recording.space.low':
     'Menos de 2 GB de espaço livre, a gravação pode parar cedo',
   'recording.space.full':
@@ -1358,6 +1360,8 @@ const texts = {
     'A gravação não está disponível neste navegador',
   'recording.error.cannotRecord': 'Este navegador não consegue gravar vídeo',
   'recording.error.recorderFailed': 'O gravador falhou',
+  'recording.error.stoodStill':
+    'Este dispositivo ficou em suspensão ou sem responder por mais de 5 minutos',
   'recording.error.storageUnavailable':
     'O armazenamento da gravação não está disponível',
   'recording.error.bytesUnavailable':
@@ -1430,6 +1434,8 @@ const texts = {
     'Esta estrutura MP4 não pode ser cortada sem perda.',
   'recording.error.webmLayout':
     'Esta estrutura WebM não pode ser cortada sem perda.',
+  'recording.error.needsEncoding':
+    'Este arquivo não pode ser cortado sem recodificar. Escolha “{mode}”.',
   'recording.error.audioDecode':
     'O navegador não consegue decodificar esta faixa de áudio.',
   'recording.error.waveform': 'Não foi possível ler a forma de onda.',

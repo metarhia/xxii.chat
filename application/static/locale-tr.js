@@ -1158,6 +1158,8 @@ const texts = {
   'recording.state.recording': 'kaydediliyor',
   'recording.state.idle': 'kayıt yok',
   'recording.follows': 'Program, {name} Stüdyo sahnesini izler',
+  'recording.sound.lost':
+    'Bu cihaz kayıt için çok yavaş: sesin bir kısmı kayboluyor',
   'recording.space.low': '2 GB’den az boş yer var, kayıt erken durabilir',
   'recording.space.full': '500 MB’den az boş yer var. Önce yer açın',
   'recording.space.stopped': 'Kayıt durdu: {reason}',
@@ -1292,6 +1294,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'Bu tarayıcıda kayıt kullanılamıyor',
   'recording.error.cannotRecord': 'Bu tarayıcı video kaydedemez',
   'recording.error.recorderFailed': 'Kaydedici başarısız oldu',
+  'recording.error.stoodStill':
+    'Bu cihaz 5 dakikadan uzun süre uykudaydı veya yanıt vermedi',
   'recording.error.storageUnavailable': 'Kayıt depolaması kullanılamıyor',
   'recording.error.bytesUnavailable': 'Kayıt baytları kullanılamıyor',
   'recording.error.rangeLength': 'Kayıt aralığının uzunluğu beklenmedik',
@@ -1351,6 +1355,8 @@ const texts = {
     'Tam GOP kalmadı. Aralığı genişletin veya “Kare hassasiyetinde” kipini seçin.',
   'recording.error.mp4Layout': 'Bu MP4 yapısı kayıpsız kesilemez.',
   'recording.error.webmLayout': 'Bu WebM yapısı kayıpsız kesilemez.',
+  'recording.error.needsEncoding':
+    'Bu dosya yeniden kodlanmadan kesilemez. “{mode}” seçin.',
   'recording.error.audioDecode': 'Tarayıcı bu ses izini çözemiyor.',
   'recording.error.waveform': 'Dalga biçimi okunamadı.',
   'recording.error.analysis': 'Bu video için ses analizi kullanılamıyor.',

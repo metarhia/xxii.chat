@@ -70,7 +70,10 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       assert.equal(
         await run(`const screen =
         document.querySelector('${PANEL} xxii-call-view');
-      return app.capture.media.cameraOn === true &&
+      return !app.capture.isHandRaised() &&
+      !app.capture.isPanelShown('people') &&
+      !app.capture.isPanelShown('chat') &&
+      app.capture.media.cameraOn === true &&
       app.capture.media.micOn === true &&
       app.capture.options.screenAudio === false &&
       screen.dataset.mode === 'capture' &&
@@ -120,6 +123,14 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       await wait(`const meta = document.getElementById('panel-meta');
         return !meta.hidden && /^\\d\\d:\\d\\d · [\\d.]+ \\w+$/.test(
           meta.textContent);`);
+      const isWarned = `const text = 'This device is too slow for the ' +
+          'recording: some sound is lost';
+        const notes = document.querySelectorAll('${PANEL} .call-note');
+        return [...notes].some((note) => note.textContent === text);`;
+      await run('await app.capture.mixer.context.suspend();');
+      await wait(isWarned);
+      await run('await app.capture.mixer.context.resume();');
+      await wait(isWarned.replace('return ', 'return !'), 20000);
       await click(PAUSE);
       await wait(`return app.capture.recorder.state === 'paused';`);
       await click(PAUSE);

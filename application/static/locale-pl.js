@@ -1228,6 +1228,8 @@ const texts = {
   'recording.state.recording': 'nagrywanie',
   'recording.state.idle': 'bez nagrywania',
   'recording.follows': 'Program podąża za sceną Studio {name}',
+  'recording.sound.lost':
+    'To urządzenie jest zbyt wolne do nagrywania: część dźwięku przepada',
   'recording.space.low':
     'Mniej niż 2 GB wolnego miejsca, nagranie może zakończyć się wcześniej',
   'recording.space.full':
@@ -1379,6 +1381,8 @@ const texts = {
     'Nagrywanie jest niedostępne w tej przeglądarce',
   'recording.error.cannotRecord': 'Ta przeglądarka nie może nagrywać obrazu',
   'recording.error.recorderFailed': 'Błąd rejestratora',
+  'recording.error.stoodStill':
+    'To urządzenie było uśpione lub nie odpowiadało przez ponad 5 minut',
   'recording.error.storageUnavailable': 'Pamięć nagrań jest niedostępna',
   'recording.error.bytesUnavailable': 'Bajty nagrania są niedostępne',
   'recording.error.rangeLength': 'Zakres nagrania ma nieoczekiwaną długość',
@@ -1441,6 +1445,8 @@ const texts = {
     'Pliku MP4 o takim układzie nie da się ciąć bezstratnie.',
   'recording.error.webmLayout':
     'Pliku WebM o takim układzie nie da się ciąć bezstratnie.',
+  'recording.error.needsEncoding':
+    'Tego pliku nie da się ciąć bez ponownego kodowania. Proszę wybrać „{mode}”.',
   'recording.error.audioDecode':
     'Przeglądarka nie może zdekodować tej ścieżki dźwiękowej.',
   'recording.error.waveform':

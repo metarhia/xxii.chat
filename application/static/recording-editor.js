@@ -15,7 +15,7 @@ import {
   timeFromInput,
 } from './recording-edit-logic.js';
 import { PartPlayer, readPart, playUntil } from './recording-edit-media.js';
-import { editFormatOf } from './recording-edit-render.js';
+import { editFormatOf, sameFormatOf } from './recording-edit-render.js';
 import { openRemux } from './recording-remux-client.js';
 import { saveEdit } from './recording-edit-save.js';
 import {
@@ -54,6 +54,7 @@ const KEY_STEP_MS = 100;
 const WAVEFORM_REFRESH_MS = 500;
 const SAVE_SHARE = 0.9;
 const SEAL_PROGRESS = 0.96;
+const SOUND_REFUSED = 'recording.error.soundLayout';
 
 const shown = (error) => {
   if (typeof error !== 'string') return shownError(error);
@@ -1113,6 +1114,7 @@ class RecordingEditor {
           mime: entry.extension === 'webm' ? 'video/webm' : 'video/mp4',
         }
       : encodeFormat;
+    const smartFormat = smart ? sameFormatOf(audio, format.extension) : null;
     const validation = shown(optionsError(this.options));
     const frame =
       !validation && segments.length
@@ -1140,7 +1142,7 @@ class RecordingEditor {
       cutOnly,
       smart,
       lossless,
-      encodeFormat,
+      smartFormat,
       format,
       frame,
       canRender,
@@ -1245,8 +1247,9 @@ class RecordingEditor {
 
   async saveCopy({ title, timeline, output, span }, signal, events) {
     let { format } = output;
-    const { lossless, smart, encodeFormat, canEncode } = output;
-    const exactSpan = span && smart && canEncode;
+    const { lossless, smart, smartFormat, canEncode } = output;
+    const canReencode = Boolean(smartFormat && canEncode);
+    const exactSpan = span && canReencode;
     let remux;
     try {
       if (lossless) {
@@ -1271,19 +1274,18 @@ class RecordingEditor {
           );
         } catch (error) {
           signal.throwIfAborted();
-          if (
-            !smart ||
-            (!exactSpan && encodeFormat?.extension !== format.extension)
-          ) {
-            throw error;
+          if (!canReencode) {
+            if (!canEncode || error.code !== SOUND_REFUSED) throw error;
+            const mode = t('recording.editor.cut.encode');
+            throw textError('recording.error.needsEncoding', { mode });
           }
-          format = encodeFormat;
+          format = smartFormat;
         }
       }
       if (exactSpan && remux && remux.timeline.duration !== timeline.duration) {
         remux.close();
         remux = null;
-        format = encodeFormat;
+        format = smartFormat;
       }
       if (remux) {
         if (remux.timeline.duration !== timeline.duration) {

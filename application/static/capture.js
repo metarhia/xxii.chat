@@ -13,6 +13,8 @@ const LAYOUTS = {
   screen: { screen: 'screen' },
 };
 
+const alwaysOff = () => false;
+
 const ACTIONS = {
   mic: (capture) => capture.toggleKind('mic'),
   camera: (capture) => capture.toggleKind('camera'),
@@ -91,6 +93,8 @@ class SoloCapture extends RecordingSession {
     this.media = media;
     this.people = [];
     this.lobby = [];
+    this.isHandRaised = alwaysOff;
+    this.isPanelShown = alwaysOff;
     this.isAdmin = false;
     this.chat = context.chat;
     this.phone = globalThis.matchMedia(PHONE);
@@ -148,14 +152,6 @@ class SoloCapture extends RecordingSession {
     const members = membersOf(member);
     if (this.options.captureLayout === 'screen') members[0].camera = null;
     return members;
-  }
-
-  isHandRaised() {
-    return this.lobby.includes('hand');
-  }
-
-  isPanelShown(name) {
-    return this.people.includes(name);
   }
 
   paint() {

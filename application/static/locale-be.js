@@ -1192,6 +1192,8 @@ const texts = {
   'recording.state.recording': 'ідзе запіс',
   'recording.state.idle': 'запіс не ідзе',
   'recording.follows': 'Праграма паўтарае сцэну Студыі {name}',
+  'recording.sound.lost':
+    'Гэтая прылада занадта павольная для запісу: частка гуку губляецца',
   'recording.space.low':
     'Менш за 2 GB вольнага месца, запіс можа спыніцца раней',
   'recording.space.full':
@@ -1338,6 +1340,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'Запіс недаступны ў гэтым браўзеры',
   'recording.error.cannotRecord': 'Гэты браўзер не можа запісваць відэа',
   'recording.error.recorderFailed': 'Запісвальнік не спрацаваў',
+  'recording.error.stoodStill':
+    'Гэтая прылада спала або не адказвала больш за 5 хвілін',
   'recording.error.storageUnavailable': 'Сховішча запісаў недаступнае',
   'recording.error.bytesUnavailable': 'Байты запісу недаступныя',
   'recording.error.rangeLength': 'Дыяпазон запісу мае нечаканую даўжыню',
@@ -1400,6 +1404,8 @@ const texts = {
     'Файл MP4 з такой структурай нельга абрэзаць без страт.',
   'recording.error.webmLayout':
     'Файл WebM з такой структурай нельга абрэзаць без страт.',
+  'recording.error.needsEncoding':
+    'Гэты файл нельга абрэзаць без перакадавання. Выберыце «{mode}».',
   'recording.error.audioDecode':
     'Браўзер не можа дэкадаваць гэтую гукавую дарожку.',
   'recording.error.waveform': 'Не ўдалося прачытаць форму гукавой хвалі.',

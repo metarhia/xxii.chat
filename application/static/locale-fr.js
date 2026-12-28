@@ -1238,6 +1238,8 @@ const texts = {
   'recording.state.recording': 'enregistrement',
   'recording.state.idle': 'pas d’enregistrement',
   'recording.follows': 'Le programme suit la scène Studio {name}',
+  'recording.sound.lost':
+    'Cet appareil est trop lent pour l’enregistrement : une partie du son est perdue',
   'recording.space.low':
     'Moins de 2 Go d’espace libre, l’enregistrement peut s’arrêter tôt',
   'recording.space.full':
@@ -1391,6 +1393,8 @@ const texts = {
   'recording.error.cannotRecord':
     'Ce navigateur ne peut pas enregistrer de vidéo',
   'recording.error.recorderFailed': 'L’enregistreur a échoué',
+  'recording.error.stoodStill':
+    'Cet appareil a été en veille ou n’a pas répondu pendant plus de 5 minutes',
   'recording.error.storageUnavailable':
     'Le stockage des enregistrements n’est pas disponible',
   'recording.error.bytesUnavailable':
@@ -1468,6 +1472,8 @@ const texts = {
     'Cette structure MP4 ne peut pas être coupée sans perte.',
   'recording.error.webmLayout':
     'Cette structure WebM ne peut pas être coupée sans perte.',
+  'recording.error.needsEncoding':
+    'Ce fichier ne peut pas être coupé sans réencodage. Choisissez « {mode} ».',
   'recording.error.audioDecode':
     'Le navigateur ne peut pas décoder cette piste audio.',
   'recording.error.waveform': 'Impossible de lire la forme d’onde.',

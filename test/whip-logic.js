@@ -383,13 +383,21 @@ class FakeConnection {
   constructor(iceGatheringState) {
     const getParameters = () => ({ encodings: [{}] });
     const sender = { getParameters, setParameters: async () => undefined };
+    const senders = [];
+    const send = (track) => {
+      const added = { ...sender, track };
+      added.replaceTrack = async (next) => void (added.track = next);
+      senders.push(added);
+      return { sender: added };
+    };
     const connection = Object.assign(new EventTarget(), {
       iceGatheringState,
       connectionState: 'new',
       localDescription: null,
       remoteDescription: null,
       isClosed: false,
-      addTransceiver: () => ({ sender }),
+      addTransceiver: send,
+      getSenders: () => senders,
       createOffer: async () => ({ type: 'offer', sdp: 'v=0 offer' }),
       setLocalDescription: async (description) => {
         connection.localDescription = description;
@@ -431,6 +439,50 @@ const makeStream = async (relay) => {
     relay,
   });
 };
+
+test('another sound track goes to this and the next connection', async () => {
+  const created = { status: 201, headers: new Headers(), url: '' };
+  const fetchFake = async () => ({ ...created, text: async () => 'v=0' });
+  await withFakes(fetchFake, async () => {
+    const stream = await makeStream(null);
+    await stream.start();
+    const plain = { kind: 'audio', name: 'plain' };
+    stream.replaceSound(plain);
+    const [video, audio] = fakes.connection.getSenders();
+    assert.equal(video.track.kind, 'video');
+    assert.equal(audio.track, plain);
+    await stream.start();
+    const [, next] = fakes.connection.getSenders();
+    assert.equal(next.track, plain);
+    await stream.stop();
+  });
+});
+
+test('a sound track that is refused starts the stream again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const created = { status: 201, headers: new Headers(), url: '' };
+  const fetchFake = async () => ({ ...created, text: async () => 'v=0' });
+  await withFakes(fetchFake, async () => {
+    const stream = await makeStream(null);
+    await stream.start();
+    const first = fakes.connection;
+    const [, audio] = first.getSenders();
+    audio.replaceTrack = async () => {
+      throw new Error('refused');
+    };
+    const plain = { kind: 'audio', name: 'plain' };
+    stream.replaceSound(plain);
+    await new Promise((resolve) => void setImmediate(resolve));
+    assert.equal(stream.state, 'retrying');
+    assert.equal(first.isClosed, true);
+    t.mock.timers.tick(2000);
+    await new Promise((resolve) => void setImmediate(resolve));
+    assert.notEqual(fakes.connection, first);
+    const [, next] = fakes.connection.getSenders();
+    assert.equal(next.track, plain);
+    await stream.stop();
+  });
+});
 
 test('relay: a rejected fetch moves the stream to the relay', async () => {
   const calls = [];

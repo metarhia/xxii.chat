@@ -1198,6 +1198,8 @@ const texts = {
   'recording.state.recording': 'recording',
   'recording.state.idle': 'not recording',
   'recording.follows': 'Program follows the Studio scene {name}',
+  'recording.sound.lost':
+    'This device is too slow for the recording: some sound is lost',
   'recording.space.low':
     'Less than 2 GB of free space, the recording may stop early',
   'recording.space.full':
@@ -1336,6 +1338,8 @@ const texts = {
     'Recording is unavailable in this browser',
   'recording.error.cannotRecord': 'This browser cannot record video',
   'recording.error.recorderFailed': 'The recorder failed',
+  'recording.error.stoodStill':
+    'This device was asleep or did not respond for more than 5 minutes',
   'recording.error.storageUnavailable': 'Recording storage is unavailable',
   'recording.error.bytesUnavailable': 'Recording bytes are unavailable',
   'recording.error.rangeLength': 'Recording range has an unexpected length',
@@ -1396,6 +1400,8 @@ const texts = {
     'No complete GOP remains. Widen the range or select frame-accurate mode.',
   'recording.error.mp4Layout': 'This MP4 layout cannot be cut losslessly.',
   'recording.error.webmLayout': 'This WebM layout cannot be cut losslessly.',
+  'recording.error.needsEncoding':
+    'This file cannot be cut without encoding. Choose “{mode}”.',
   'recording.error.audioDecode': 'The browser cannot decode this audio track.',
   'recording.error.waveform': 'Could not read the waveform.',
   'recording.error.analysis': 'Audio analysis is unavailable for this video.',

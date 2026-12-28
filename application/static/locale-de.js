@@ -1219,6 +1219,8 @@ const texts = {
   'recording.state.recording': 'Aufnahme',
   'recording.state.idle': 'keine Aufnahme',
   'recording.follows': 'Das Programm folgt der Studio-Szene {name}',
+  'recording.sound.lost':
+    'Dieses Gerät ist zu langsam für die Aufnahme: Ein Teil des Tons geht verloren',
   'recording.space.low':
     'Weniger als 2 GB freier Speicher, die Aufnahme kann vorzeitig stoppen',
   'recording.space.full':
@@ -1362,6 +1364,8 @@ const texts = {
     'Aufnahme ist in diesem Browser nicht verfügbar',
   'recording.error.cannotRecord': 'Dieser Browser kann kein Video aufnehmen',
   'recording.error.recorderFailed': 'Der Rekorder ist ausgefallen',
+  'recording.error.stoodStill':
+    'Dieses Gerät war länger als 5 Minuten im Ruhezustand oder nicht ansprechbar',
   'recording.error.storageUnavailable': 'Aufnahmespeicher ist nicht verfügbar',
   'recording.error.bytesUnavailable': 'Aufnahmebytes sind nicht verfügbar',
   'recording.error.rangeLength': 'Aufnahmebereich hat eine unerwartete Länge',
@@ -1430,6 +1434,8 @@ const texts = {
     'Diese MP4-Struktur lässt sich nicht verlustfrei schneiden.',
   'recording.error.webmLayout':
     'Diese WebM-Struktur lässt sich nicht verlustfrei schneiden.',
+  'recording.error.needsEncoding':
+    'Diese Datei lässt sich nicht ohne Neukodierung schneiden. Wählen Sie „{mode}“.',
   'recording.error.audioDecode':
     'Der Browser kann diese Audiospur nicht dekodieren.',
   'recording.error.waveform': 'Die Wellenform konnte nicht gelesen werden.',

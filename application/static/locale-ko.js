@@ -1117,6 +1117,8 @@ const texts = {
   'recording.state.recording': '녹화 중',
   'recording.state.idle': '녹화하지 않음',
   'recording.follows': '프로그램이 스튜디오의 {name} 장면을 따릅니다',
+  'recording.sound.lost':
+    '이 기기는 녹화하기에 너무 느려 소리 일부가 사라지고 있습니다',
   'recording.space.low':
     '남은 공간이 2 GB 미만이라 녹화가 일찍 멈출 수 있습니다',
   'recording.space.full':
@@ -1251,6 +1253,8 @@ const texts = {
     '이 브라우저에서는 녹화를 사용할 수 없습니다',
   'recording.error.cannotRecord': '이 브라우저는 비디오를 녹화할 수 없습니다',
   'recording.error.recorderFailed': '녹화기가 실패했습니다',
+  'recording.error.stoodStill':
+    '이 기기가 5분 넘게 절전 상태였거나 응답하지 않았습니다',
   'recording.error.storageUnavailable': '녹화 저장 공간을 사용할 수 없습니다',
   'recording.error.bytesUnavailable': '녹화 바이트를 사용할 수 없습니다',
   'recording.error.rangeLength': '녹화 범위 길이가 예상과 다릅니다',
@@ -1312,6 +1316,8 @@ const texts = {
     '완전한 GOP가 남지 않습니다. 구간을 넓히거나 ‘프레임 단위’ 모드를 선택하세요.',
   'recording.error.mp4Layout': '이 MP4 구조는 무손실로 자를 수 없습니다.',
   'recording.error.webmLayout': '이 WebM 구조는 무손실로 자를 수 없습니다.',
+  'recording.error.needsEncoding':
+    '이 파일은 다시 인코딩하지 않으면 자를 수 없습니다. ‘{mode}’을(를) 선택하세요.',
   'recording.error.audioDecode':
     '브라우저가 이 오디오 트랙을 디코딩할 수 없습니다.',
   'recording.error.waveform': '파형을 읽지 못했습니다.',

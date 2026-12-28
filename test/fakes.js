@@ -86,6 +86,42 @@ const createLocks = () => {
   return locks;
 };
 
+const installLive = (t, fields = {}) => {
+  const workers = [];
+  const tracks = [];
+  const installed = {
+    MediaStreamTrackProcessor: class {},
+    MediaStreamTrackGenerator: class {
+      constructor() {
+        tracks.push(this);
+      }
+
+      stop() {
+        this.isStopped = true;
+      }
+    },
+    Worker: class {
+      constructor() {
+        workers.push(this);
+      }
+
+      postMessage(message) {
+        this.message = message;
+      }
+
+      terminate() {
+        this.isEnded = true;
+      }
+    },
+    ...fields,
+  };
+  Object.assign(globalThis, installed);
+  t.after(() => {
+    for (const name of Object.keys(installed)) delete globalThis[name];
+  });
+  return { workers, tracks };
+};
+
 module.exports = {
   flush,
   codeOf,
@@ -95,4 +131,5 @@ module.exports = {
   createUntil,
   createStorage,
   createLocks,
+  installLive,
 };

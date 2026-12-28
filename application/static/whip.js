@@ -452,6 +452,21 @@ class WhipStream {
     await gone;
   }
 
+  replaceSound(track) {
+    const isOther = ({ kind }) => kind !== track.kind;
+    this.#tracks = [...this.#tracks.filter(isOther), track];
+    const connection = this.#connection;
+    const run = this.#run;
+    const fail = () => {
+      if (!this.#isCurrent(run) || connection !== this.#connection) return;
+      this.#fail(run, new WhipError(t('stream.error.failed')));
+    };
+    for (const sender of connection?.getSenders() ?? []) {
+      if (sender.track?.kind !== track.kind) continue;
+      sender.replaceTrack(track).catch(fail);
+    }
+  }
+
   abandon() {
     if (this.#isStopped) return;
     this.#isStopped = true;

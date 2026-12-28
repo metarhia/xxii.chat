@@ -1135,6 +1135,8 @@ const texts = {
   'recording.state.recording': 'ngrekam',
   'recording.state.idle': 'ora ngrekam',
   'recording.follows': 'Program ngetutake adegan Studio {name}',
+  'recording.sound.lost':
+    'Piranti iki alon banget kanggo rekaman: sebagian swara ilang',
   'recording.space.low':
     'Papan luwih sithik saka 2 GB, rekaman bisa mandheg luwih awal',
   'recording.space.full':
@@ -1269,6 +1271,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'Rekaman ora kasedhiya ing browser iki',
   'recording.error.cannotRecord': 'Browser iki ora bisa ngrekam video',
   'recording.error.recorderFailed': 'Pangrekam gagal',
+  'recording.error.stoodStill':
+    'Piranti iki turu utawa ora nanggapi luwih saka 5 menit',
   'recording.error.storageUnavailable': 'Panyimpenan rekaman ora kasedhiya',
   'recording.error.bytesUnavailable': 'Byte rekaman ora kasedhiya',
   'recording.error.rangeLength': 'Jangkah rekaman duwe dawa sing ora dinyana',
@@ -1331,6 +1335,8 @@ const texts = {
   'recording.error.mp4Layout': 'Susunan MP4 iki ora bisa dipotong tanpa rugi.',
   'recording.error.webmLayout':
     'Susunan WebM iki ora bisa dipotong tanpa rugi.',
+  'recording.error.needsEncoding':
+    'Berkas iki ora bisa dipotong tanpa enkode maneh. Pilih “{mode}”.',
   'recording.error.audioDecode': 'Browser ora bisa ngurai trek audio iki.',
   'recording.error.waveform': 'Wangun gelombang swara ora bisa diwaca.',
   'recording.error.analysis': 'Analisis audio ora kasedhiya kanggo video iki.',

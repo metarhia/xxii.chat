@@ -1,17 +1,24 @@
-import { readerOf } from './recording-remux.js';
+import { readerOf, sizeOf } from './recording-remux.js';
 import {
   mp4Tracks,
   mp4Layout,
-  selectTrack,
+  readSound,
+  selectSound,
   movieScaleOf,
 } from './recording-remux-mp4.js';
-import { head, element, join, layoutWebm } from './recording-remux-webm.js';
+import {
+  blockHead,
+  clustersOf,
+  element,
+  layoutWebm,
+} from './recording-remux-webm.js';
+import { cutSound, isOrdered } from './recording-sound-cut.js';
 import {
   demuxFile,
   blockReaderOf,
   mp4VideoConfig,
 } from './recording-edit-demux.js';
-import { encodeSize, TRACKS } from './recording-webm.js';
+import { TRACKS } from './recording-webm.js';
 import { avcOf } from './recording-edit-logic.js';
 import { delay, partitionPoint } from './metautil.js';
 
@@ -20,7 +27,6 @@ const WAIT_MS = 5;
 const MIN_RATE = 1000000;
 const MAX_RATE = 60000000;
 const RATE_FACTOR = 1.5;
-const MAX_CLUSTER_TICKS = 30000;
 
 class SmartCutError extends Error {}
 
@@ -282,11 +288,14 @@ const framed = (nals, size) => {
 };
 
 const sampleSource = async (file, signal, extension) => {
-  const read = readerOf(file, signal);
   if (extension === 'webm') {
     const media = await demuxFile(file, signal);
     const frames = media.video.samples.map((s) => ({ ...s, pts: s.time }));
     for (const frame of frames) frame.us = frame.pts;
+    if (media.audio) {
+      const { sound, samples } = media.audio;
+      check(sound.silence && isOrdered(samples.map(({ time }) => time)));
+    }
     return {
       kind: 'webm',
       media,
@@ -295,7 +304,9 @@ const sampleSource = async (file, signal, extension) => {
       unit: 1000,
     };
   }
+  const read = readerOf(file, signal);
   const { tracks, mvhd } = await mp4Tracks(file, read, signal);
+  await readSound(file, tracks, signal);
   const video = tracks.find((t) => t.kind === 'vide');
   const type = String.fromCharCode(...video.stsd.subarray(12, 16));
   check(['avc1', 'avc3', 'vp09'].includes(type));
@@ -419,12 +430,12 @@ const smartMp4 = async (source, plans, encoded, timeline, sourceDuration) => {
     video.stsd = stsd;
   }
   for (const track of tracks) {
-    if (track !== video) selectTrack(track, timeline, sourceDuration, scale);
+    if (track !== video) selectSound(track, timeline, sourceDuration, scale);
   }
   return mp4Layout(tracks, mvhd, timeline);
 };
 
-const smartWebm = (source, plans, encoded, timeline) => {
+const smartWebm = (source, plans, encoded, timeline, sourceDuration) => {
   const { media, frames } = source;
   const { webm, video, audio } = media;
   const ticksOf = (us) => Math.round((us * 1000) / webm.scale);
@@ -441,45 +452,23 @@ const smartWebm = (source, plans, encoded, timeline) => {
         };
   });
   if (audio) {
-    for (const range of timeline.kept) {
-      const low = range.start * 1000;
-      const high = range.end * 1000;
-      const shift = (range.output - range.start) * 1000;
-      const list = audio.samples;
-      const from = partitionPoint(list, (s) => s.time < low);
-      for (let i = from; i < list.length && list[i].time < high; i++) {
-        const { time, at, size } = list[i];
-        items.push({ q: time + shift, key: true, at, size, track: audio });
-      }
+    const packets = cutSound(audio.sound, timeline, sourceDuration, 1000);
+    for (const { index, time, data } of packets) {
+      const { at, size } = audio.samples[index];
+      items.push({ q: time, key: true, at, size, data, track: audio });
     }
   }
   items.sort((a, b) => a.q - b.q || (a.track === video ? -1 : 1));
-  const clusters = [];
-  let cluster = null;
   for (const item of items) {
-    const ticks = ticksOf(item.q);
-    const isKey = item.track === video && item.key;
-    if (
-      !cluster ||
-      (isKey && cluster.parts.length) ||
-      ticks - cluster.ticks > MAX_CLUSTER_TICKS
-    ) {
-      cluster = { ticks, parts: [], size: 0, key: isKey };
-      clusters.push(cluster);
-    }
-    const relative = new Uint8Array(2);
-    new DataView(relative.buffer).setInt16(0, ticks - cluster.ticks);
-    const body = join(
-      encodeSize(item.track.number),
-      relative,
-      Uint8Array.of(item.key ? 0x80 : 0),
-    );
-    const length = item.data ? item.data.length : item.size;
-    const header = join(head(0xa3, body.length + length), body);
-    const { at, size } = item;
-    cluster.parts.push(header, item.data ?? { start: at, end: at + size });
-    cluster.size += header.length + length;
+    item.ticks = ticksOf(item.q);
+    item.opens = item.track === video && item.key;
   }
+  const clusters = clustersOf(items, (item, relative) => {
+    const { at, size, data, key, track } = item;
+    const length = data?.length ?? size;
+    const header = blockHead(track.number, relative, key, length);
+    return [header, data ?? { start: at, end: at + size }];
+  });
   const { ebml, info, scale } = webm;
   const tracks = element(TRACKS, webm.tracks);
   const movie = { ebml, info, tracks, scale, video: video.number };
@@ -515,10 +504,9 @@ const smartRemux = async (
   const encoded = await encodedOf(source, plans, sourceDuration, signal);
   const parts =
     source.kind === 'webm'
-      ? smartWebm(source, plans, encoded, timeline)
+      ? smartWebm(source, plans, encoded, timeline, sourceDuration)
       : await smartMp4(source, plans, encoded, timeline, sourceDuration);
-  const size = parts.reduce((n, p) => n + (p.byteLength ?? p.end - p.start), 0);
-  return { timeline, size, parts, smart: true };
+  return { timeline, size: sizeOf(parts), parts, smart: true };
 };
 
 export { SmartCutError, smartRemux, planCuts, cleanKeys };

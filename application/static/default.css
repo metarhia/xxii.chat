@@ -2985,6 +2985,7 @@ xxii-chat-composer {
 
 .recording-timeline-strip {
   width: 100%;
+  overflow-x: clip;
   padding: 0 16px 18px;
 }
 

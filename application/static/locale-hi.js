@@ -1114,6 +1114,8 @@ const texts = {
   'recording.state.recording': 'रिकॉर्डिंग',
   'recording.state.idle': 'रिकॉर्ड नहीं हो रही',
   'recording.follows': 'प्रोग्राम स्टूडियो दृश्य {name} का अनुसरण करता है',
+  'recording.sound.lost':
+    'यह डिवाइस रिकॉर्डिंग के लिए बहुत धीमा है: ऑडियो का कुछ हिस्सा खो रहा है',
   'recording.space.low': '2 GB से कम खाली जगह, रिकॉर्डिंग जल्दी रुक सकती है',
   'recording.space.full': '500 MB से कम खाली जगह। पहले कुछ जगह खाली करें',
   'recording.space.stopped': 'रिकॉर्डिंग रुकी: {reason}',
@@ -1247,6 +1249,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'इस ब्राउज़र में रिकॉर्डिंग उपलब्ध नहीं है',
   'recording.error.cannotRecord': 'यह ब्राउज़र वीडियो रिकॉर्ड नहीं कर सकता',
   'recording.error.recorderFailed': 'रिकॉर्डर विफल हुआ',
+  'recording.error.stoodStill':
+    'यह डिवाइस 5 मिनट से ज़्यादा समय तक स्लीप में था या जवाब नहीं दे रहा था',
   'recording.error.storageUnavailable': 'रिकॉर्डिंग स्टोरेज उपलब्ध नहीं है',
   'recording.error.bytesUnavailable': 'रिकॉर्डिंग बाइट उपलब्ध नहीं हैं',
   'recording.error.rangeLength': 'रिकॉर्डिंग सीमा की लंबाई अप्रत्याशित है',
@@ -1305,6 +1309,8 @@ const texts = {
     'इस MP4 संरचना को बिना गुणवत्ता हानि के नहीं काटा जा सकता।',
   'recording.error.webmLayout':
     'इस WebM संरचना को बिना गुणवत्ता हानि के नहीं काटा जा सकता।',
+  'recording.error.needsEncoding':
+    'इस फ़ाइल को फिर एन्कोड किए बिना नहीं काटा जा सकता। “{mode}” चुनें।',
   'recording.error.audioDecode': 'ब्राउज़र इस ऑडियो ट्रैक को डिकोड नहीं कर सकता।',
   'recording.error.waveform': 'वेवफ़ॉर्म पढ़ा नहीं जा सका।',
   'recording.error.analysis': 'इस वीडियो के लिए ऑडियो विश्लेषण उपलब्ध नहीं है।',

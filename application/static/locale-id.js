@@ -1154,6 +1154,8 @@ const texts = {
   'recording.state.recording': 'merekam',
   'recording.state.idle': 'tidak merekam',
   'recording.follows': 'Program mengikuti adegan Studio {name}',
+  'recording.sound.lost':
+    'Perangkat ini terlalu lambat untuk rekaman: sebagian suara hilang',
   'recording.space.low':
     'Ruang kosong kurang dari 2 GB, rekaman dapat berhenti lebih awal',
   'recording.space.full':
@@ -1290,6 +1292,8 @@ const texts = {
     'Perekaman tidak tersedia di peramban ini',
   'recording.error.cannotRecord': 'Peramban ini tidak dapat merekam video',
   'recording.error.recorderFailed': 'Perekam gagal',
+  'recording.error.stoodStill':
+    'Perangkat ini tidur atau tidak merespons selama lebih dari 5 menit',
   'recording.error.storageUnavailable': 'Penyimpanan rekaman tidak tersedia',
   'recording.error.bytesUnavailable': 'Byte rekaman tidak tersedia',
   'recording.error.rangeLength': 'Rentang rekaman memiliki panjang tak terduga',
@@ -1354,6 +1358,8 @@ const texts = {
     'Tata letak MP4 ini tidak dapat dipotong tanpa penurunan kualitas.',
   'recording.error.webmLayout':
     'Tata letak WebM ini tidak dapat dipotong tanpa penurunan kualitas.',
+  'recording.error.needsEncoding':
+    'Berkas ini tidak dapat dipotong tanpa enkode ulang. Pilih “{mode}”.',
   'recording.error.audioDecode':
     'Peramban tidak dapat mendekode trek audio ini.',
   'recording.error.waveform': 'Bentuk gelombang tidak dapat dibaca.',

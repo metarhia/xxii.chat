@@ -1224,6 +1224,8 @@ const texts = {
   'recording.state.recording': 'εγγραφή',
   'recording.state.idle': 'χωρίς εγγραφή',
   'recording.follows': 'Το πρόγραμμα ακολουθεί τη σκηνή Στούντιο {name}',
+  'recording.sound.lost':
+    'Αυτή η συσκευή είναι πολύ αργή για την εγγραφή: χάνεται μέρος του ήχου',
   'recording.space.low':
     'Λιγότερα από 2 GB ελεύθερου χώρου, η εγγραφή μπορεί να σταματήσει νωρίς',
   'recording.space.full':
@@ -1374,6 +1376,8 @@ const texts = {
   'recording.error.cannotRecord':
     'Αυτό το πρόγραμμα περιήγησης δεν μπορεί να καταγράψει βίντεο',
   'recording.error.recorderFailed': 'Ο καταγραφέας απέτυχε',
+  'recording.error.stoodStill':
+    'Αυτή η συσκευή κοιμόταν ή δεν ανταποκρινόταν για πάνω από 5 λεπτά',
   'recording.error.storageUnavailable':
     'Η αποθήκευση εγγραφών δεν είναι διαθέσιμη',
   'recording.error.bytesUnavailable':
@@ -1448,6 +1452,8 @@ const texts = {
     'Αυτή η δομή MP4 δεν μπορεί να κοπεί χωρίς απώλειες.',
   'recording.error.webmLayout':
     'Αυτή η δομή WebM δεν μπορεί να κοπεί χωρίς απώλειες.',
+  'recording.error.needsEncoding':
+    'Αυτό το αρχείο δεν μπορεί να κοπεί χωρίς επανακωδικοποίηση. Επιλέξτε «{mode}».',
   'recording.error.audioDecode':
     'Το πρόγραμμα περιήγησης δεν μπορεί να αποκωδικοποιήσει αυτό το κομμάτι ήχου.',
   'recording.error.waveform': 'Δεν ήταν δυνατή η ανάγνωση της κυματομορφής.',

@@ -191,6 +191,24 @@ test('lists take the comma of the language', async (t) => {
   }
 });
 
+test('storage and recording errors use the tab language', async (t) => {
+  const locale = await load();
+  t.after(() => locale.setLanguage('en'));
+  const { conflictText } =
+    await import('../application/static/conflict-strategies.js');
+  const { readerOf } = await import('../application/static/recording-remux.js');
+  const russian = (await import('../application/static/locale-ru.js')).default;
+  await locale.loadLanguage('ru');
+  const refused = { code: 'EINVALID', message: 'Not offered' };
+  assert.equal(conflictText(refused), russian['error.conflict.strategy']);
+  const unknown = { message: 'Storage failure' };
+  assert.equal(conflictText(unknown), russian['error.conflict.failed']);
+  const file = { size: 10, slice: () => new Blob(['x']) };
+  const read = readerOf(file, new AbortController().signal);
+  const code = 'recording.error.rangeLength';
+  await assert.rejects(read(0, 10), { code, message: russian[code] });
+});
+
 test('a refusal of the node is shown in the language of the tab', async (t) => {
   const locale = await load();
   t.after(() => locale.setLanguage('en'));

@@ -2,6 +2,7 @@ import { limitText, emptyDestination, canEnable } from './whip.js';
 import { putDestination } from './whip.js';
 import { WhipStream, problemOf, destinationOf } from './whip.js';
 import { STORAGE_KEY, DESTINATIONS_EVENT } from './whip.js';
+import { fillLive } from './live-sound.js';
 import { queueLock } from './queue-lock.js';
 import { shownError } from './coded-error.js';
 import { t } from './locale.js';
@@ -28,6 +29,7 @@ class Streaming {
   #starting = null;
   #isFlagged = false;
   #isHolding = false;
+  #sound = null;
   #isDisposed = false;
   #reload = () => {
     if (this.isActive || this.#isDisposed) return;
@@ -109,7 +111,10 @@ class Streaming {
     const stage = this.#stage;
     const { call, endpoint } = session;
     const relay = (args) => stage.hooks.stream({ call, endpoint, ...args });
-    const tracks = [program.compositor.track, program.mixer.track];
+    this.#sound = fillLive(program.mixer.track, (track) => {
+      for (const stream of this.#streams.values()) stream.replaceSound(track);
+    });
+    const tracks = [program.compositor.track, this.#sound.track];
     const chosen = this.destinations.filter((item) => item.enabled);
     for (const destination of chosen) {
       const stream = new WhipStream({
@@ -143,6 +148,7 @@ class Streaming {
     for (const stream of this.#streams.values()) {
       stream.stop().catch((error) => this.#stage.hooks.fail(error));
     }
+    this.#endSound();
   }
 
   abandon() {
@@ -256,10 +262,16 @@ class Streaming {
     }
     if (!isActive && this.#isHolding) {
       this.#isHolding = false;
+      this.#endSound();
       stage.recording?.unhold(OWNER);
     }
     stage.paintLive?.();
     stage.recording?.paint();
+  }
+
+  #endSound() {
+    this.#sound?.stop();
+    this.#sound = null;
   }
 
   #send(live) {

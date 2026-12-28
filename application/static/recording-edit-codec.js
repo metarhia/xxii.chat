@@ -9,8 +9,13 @@ import {
   blockReaderOf,
 } from './recording-edit-demux.js';
 import { createMuxer } from './recording-edit-mux.js';
+import { keptOf } from './recording-sound-cut.js';
+import { HOLE_MS } from './steady-sound.js';
+import { resamplerOf, stretched } from './recording-resample.js';
+import { tempoSinkOf } from './recording-tempo.js';
 import { TRANSFER_BYTES } from './recorder.js';
 import { textError } from './coded-error.js';
+import { t } from './locale.js';
 
 const KEY_FRAME_US = 2000000;
 const AUDIO_PRE_ROLL_US = 100000;
@@ -22,7 +27,12 @@ const WAKE_MS = 50;
 const ENCODERS = { vp8: 'vp8', vp9: 'vp09.00.10.08' };
 const POSTER_SIZE = 480;
 
-class CodecError extends Error {}
+class CodecError extends Error {
+  constructor(code, cause) {
+    super(t(code), { cause });
+    this.code = code;
+  }
+}
 
 const codecsOf = (mime) =>
   (/codecs=([^;]+)/.exec(mime)?.[1] ?? '')
@@ -121,7 +131,11 @@ const samplesOf = (samples, spans) => {
   for (const [first, last] of spans) {
     const from = Math.max(first, cursor);
     for (let i = from; i < last; i++) {
-      list.push({ sample: samples[i], jump: i === first && i > cursor });
+      list.push({
+        sample: samples[i],
+        index: i,
+        jump: i === first && i > cursor,
+      });
     }
     cursor = Math.max(cursor, last);
   }
@@ -168,32 +182,6 @@ const channelsOf = (planes, count) => {
     { length: count },
     (_, i) => planes[Math.min(i, planes.length - 1)],
   );
-};
-
-const resamplerOf = (from, to) => {
-  if (from === to) return (planes) => planes;
-  const step = from / to;
-  let position = 0;
-  let last = null;
-  return (planes) => {
-    const size = planes[0].length;
-    if (!size) return planes;
-    const count = Math.max(0, Math.floor((size - 1 - position) / step) + 1);
-    const output = planes.map((plane, channel) => {
-      const result = new Float32Array(count);
-      for (let i = 0; i < count; i++) {
-        const point = position + i * step;
-        const index = Math.floor(point);
-        const left = index < 0 ? last[channel] : plane[index];
-        const right = plane[Math.min(index + 1, size - 1)];
-        result[i] = left + (right - left) * (point - index);
-      }
-      return result;
-    });
-    position += count * step - size;
-    last = planes.map((plane) => plane[size - 1]);
-    return output;
-  };
 };
 
 const audioSinkOf = (encoder, { sampleRate, channels }, size) => {
@@ -295,7 +283,7 @@ const openInputs = async (segments, source, signal) => {
     if (inputs.has(part.index)) continue;
     const file = await source(part, signal, true);
     if (typeof file?.slice !== 'function') {
-      throw new DemuxError('The video bytes are unavailable.');
+      throw new DemuxError('recording.error.bytesUnavailable');
     }
     const media = await demuxFile(file, signal);
     inputs.set(part.index, { ...media, read: blockReaderOf(file, signal) });
@@ -314,7 +302,6 @@ const planOf = async (options) => {
   const segments = segmentsOf(parts, timeline.kept, edit.speed);
   const hasAudio =
     edit.output !== 'mute' && segments.some(({ part }) => part.audio);
-  if (hasAudio && edit.speed !== 1) return null;
   if (audioOnly && !hasAudio) return null;
   const frame = outputFrameOf(segments[0].part, edit);
   const encoding = encodingOf(frame, timeline.duration, edit, hasAudio);
@@ -381,18 +368,17 @@ const runPlan = async (plan, options) => {
   const { EncodedVideoChunk, EncodedAudioChunk } = globalThis;
   const tracks = [video?.track, audio?.track].filter(Boolean);
   let failure = null;
-  let wake = null;
+  let waiting = [];
   const nudge = () => {
-    const resolve = wake;
-    wake = null;
-    resolve?.();
+    const list = waiting;
+    waiting = [];
+    for (const resolve of list) resolve();
   };
   const fail = (error) => {
     failure ??= error;
     nudge();
   };
-  const codecFail = (message) => (error) =>
-    fail(new CodecError(`${message}: ${error?.message ?? error}`));
+  const codecFail = (code) => (error) => fail(new CodecError(code, error));
   const onAbort = () => fail(signal.reason);
   signal.addEventListener('abort', onAbort, { once: true });
   const bytes = byteSinkOf(write, fail, nudge);
@@ -411,13 +397,13 @@ const runPlan = async (plan, options) => {
   const videoEncoder = video
     ? new VideoEncoder({
         output: pushChunk('video'),
-        error: codecFail('The video encoder failed'),
+        error: codecFail('recording.error.encoderFailed'),
       })
     : null;
   const audioEncoder = audio
     ? new AudioEncoder({
         output: pushChunk('audio'),
-        error: codecFail('The audio encoder failed'),
+        error: codecFail('recording.error.audioEncode'),
       })
     : null;
   videoEncoder?.configure(video.config);
@@ -428,7 +414,7 @@ const runPlan = async (plan, options) => {
     : null;
   const canvas = video ? new OffscreenCanvas(width, height) : null;
   const context = canvas?.getContext('2d');
-  if (video && !context) throw new CodecError('No 2D canvas is available.');
+  if (video && !context) throw new CodecError('recording.error.cannotRender');
   const identity =
     !edit.mirror &&
     !edit.rotation &&
@@ -476,7 +462,7 @@ const runPlan = async (plan, options) => {
     const videoDecoder = video
       ? new VideoDecoder({
           output: (frame) => onVideo(frame),
-          error: codecFail('The video decoder failed'),
+          error: codecFail('recording.error.videoDecode'),
         })
       : null;
     videoDecoder?.configure(input.video.config);
@@ -484,7 +470,7 @@ const runPlan = async (plan, options) => {
       audio && input.audio
         ? new AudioDecoder({
             output: (data) => onAudio(data),
-            error: codecFail('The audio decoder failed'),
+            error: codecFail('recording.error.audioDecode'),
           })
         : null;
     audioDecoder?.configure(input.audio?.config);
@@ -498,7 +484,7 @@ const runPlan = async (plan, options) => {
   for (const codec of encoders) codec?.addEventListener('dequeue', nudge);
   const sleep = () =>
     new Promise((resolve) => {
-      wake = resolve;
+      waiting.push(resolve);
       setTimeout(nudge, WAKE_MS);
     });
   const until = async (ready) => {
@@ -512,31 +498,36 @@ const runPlan = async (plan, options) => {
     try {
       await promise;
     } catch (error) {
-      fail(failure ? error : new CodecError(error.message));
+      if (error instanceof CodecError) fail(error);
+      else fail(new CodecError('recording.error.cannotRender', error));
     }
     if (failure) throw failure;
   };
-  const windowOf = (segment) => {
+  const windowOf = (part, segment) => {
     const speed = segment.speed ?? 1;
     const outMs = segment.output + (segment.end - segment.start) / speed;
     const rate = audio?.track.sampleRate ?? 0;
     const samplesAt = (ms) => Math.round((ms * rate) / 1000);
+    const need = samplesAt(outMs) - samplesAt(segment.output);
+    const isPlain = speed === 1 || !sink;
     return {
+      sink: isPlain ? sink : tempoSinkOf(sink, audio.track, speed, need),
       speed,
       outMs,
-      startUs: segment.start * 1000,
-      endUs: segment.end * 1000,
+      start: segment.start * 1000,
+      end: segment.end * 1000,
+      isLast: segment.end >= part.duration,
       outUs: Math.round(segment.output * 1000),
-      need: samplesAt(outMs) - samplesAt(segment.output),
+      need: isPlain ? need : samplesAt(segment.end - segment.start),
       first: true,
       held: null,
       produced: 0,
-      started: false,
+      rate: 0,
       resample: null,
     };
   };
   const emit = (win, source, time) => {
-    const offset = win.first ? 0 : Math.round((time - win.startUs) / win.speed);
+    const offset = win.first ? 0 : Math.round((time - win.start) / win.speed);
     win.first = false;
     encodeFrame(source, win.outUs + offset);
   };
@@ -545,17 +536,28 @@ const runPlan = async (plan, options) => {
     if (!held) return;
     win.held = null;
     try {
-      emit(win, held, win.startUs);
+      emit(win, held, win.start);
     } finally {
       held.close();
     }
   };
-  const fill = (win) => {
-    if (win.produced < win.need) sink.silence(win.need - win.produced);
-    win.produced = win.need;
+  const isAudioReady = () =>
+    (audioEncoder?.encodeQueueSize ?? 0) < MAX_AUDIO_QUEUE;
+  const silence = async (win, count) => {
+    for (let left = count; left > 0;) {
+      await until(isAudioReady);
+      const step = Math.min(left, audio.track.sampleRate);
+      win.sink.silence(step);
+      win.produced += step;
+      left -= step;
+    }
   };
-  const slicePlanes = (planes, from) =>
-    planes.map((plane) => plane.subarray(from));
+  const fill = async (win) => {
+    await silence(win, win.need - win.produced);
+    win.sink.finish?.();
+  };
+  const slicePlanes = (planes, from, to) =>
+    planes.map((plane) => plane.subarray(from, to));
   const planesOf = (data) =>
     Array.from({ length: data.numberOfChannels }, (_, i) => {
       const plane = new Float32Array(data.numberOfFrames);
@@ -571,20 +573,20 @@ const runPlan = async (plan, options) => {
         if (failure) return;
         const time = frame.timestamp;
         const ends = (win) =>
-          time >= win.endUs ||
-          (!win.first && (win.endUs - time) / win.speed < sliver);
+          time >= win.end ||
+          (!win.first && (win.end - time) / win.speed < sliver);
         while (index < windows.length && ends(windows[index])) {
           release(windows[index++]);
         }
         const win = windows[index];
         if (!win) return;
-        if (time <= win.startUs) {
+        if (time <= win.start) {
           win.held?.close();
           win.held = frame;
           kept = true;
           return;
         }
-        if ((time - win.startUs) / win.speed < sliver) {
+        if ((time - win.start) / win.speed < sliver) {
           win.held?.close();
           win.held = null;
         }
@@ -597,64 +599,80 @@ const runPlan = async (plan, options) => {
       }
     };
   };
-  const audioHandler = (windows) => {
+  const place = async (win, planes, time) => {
+    const { sampleRate, channels } = audio.track;
+    const at = Math.round(((time - win.start) * sampleRate) / 1000000);
+    const gap = Math.min(at, win.need) - win.produced;
+    if (!win.produced || gap >= (HOLE_MS * sampleRate) / 2000) {
+      await silence(win, gap);
+      win.resample = null;
+    }
+    win.resample ??= resamplerOf(win.rate, sampleRate);
+    let output = win.resample(channelsOf(planes, channels));
+    const behind = at - win.produced;
+    if (behind > 1 && output[0].length) output = stretched(output, behind);
+    const take = Math.min(output[0].length, win.need - win.produced);
+    win.sink.push(output, take);
+    win.produced += take;
+  };
+  let sounding = Promise.resolve();
+  let sounds = 0;
+  const audioHandler = (windows, sound, decoding) => {
     let index = 0;
-    return (data) => {
+    const take = async (data) => {
       try {
         if (failure) return;
-        const { numberOfFrames: count, sampleRate: rate, timestamp } = data;
-        const planes = planesOf(data);
-        let from = 0;
-        while (index < windows.length) {
+        const packet = decoding.shift();
+        if (packet === undefined) {
+          throw new CodecError('recording.error.audioDecode');
+        }
+        const { numberOfFrames: count, sampleRate: rate } = data;
+        const end = sound.last[packet] + sound.spans[packet];
+        let planes = null;
+        for (; index < windows.length; index++) {
           const win = windows[index];
-          if (win.produced >= win.need) {
-            index++;
-            continue;
+          const kept = keptOf(sound, packet, win);
+          const from = Math.round((kept.from * rate) / 1000000);
+          const to = Math.min(count, Math.round((kept.to * rate) / 1000000));
+          if (from < to) {
+            planes ??= planesOf(data);
+            win.rate = rate;
+            const time = sound.placed[packet] + (from * 1000000) / rate;
+            await place(win, slicePlanes(planes, from, to), time);
           }
-          if (!win.started) {
-            const offset = Math.round(((win.startUs - timestamp) * rate) / 1e6);
-            if (offset >= count) break;
-            win.started = true;
-            win.resample = resamplerOf(rate, audio.track.sampleRate);
-            if (offset < from) {
-              const gap = ((from - offset) * audio.track.sampleRate) / rate;
-              const pad = Math.min(win.need, Math.round(gap));
-              sink.silence(pad);
-              win.produced += pad;
-            }
-            from = Math.max(from, offset);
-          } else if (from === 0 && timestamp >= win.endUs) {
-            fill(win);
-            index++;
-            continue;
-          }
-          const part = slicePlanes(planes, from);
-          const output = win.resample(channelsOf(part, audio.track.channels));
-          const take = Math.min(output[0].length, win.need - win.produced);
-          sink.push(output, take);
-          win.produced += take;
-          if (win.produced < win.need) break;
-          index++;
-          from = 0;
+          if (win.isLast || end < win.end) break;
+          await fill(win);
         }
       } catch (error) {
         fail(error);
       } finally {
         data.close();
+        sounds--;
+        nudge();
       }
+    };
+    return (data) => {
+      sounds++;
+      sounding = sounding.then(() => take(data));
     };
   };
   const runPart = async ({ part, segments: list }) => {
     const input = inputs.get(part.index);
     const { videoDecoder, audioDecoder } = decodersOf(input);
-    const windows = list.map(windowOf);
+    const windows = list.map((segment) => windowOf(part, segment));
+    const decoding = [];
     partWindows = windows;
     onVideo = videoHandler(windows);
-    onAudio = audioHandler(windows);
+    onAudio = audioHandler(windows, input.audio?.sound, decoding);
+    const flushAudio = async () => {
+      await audioDecoder.flush();
+      await sounding;
+      if (decoding.length) throw new CodecError('recording.error.audioDecode');
+    };
     const spans = (spanOf, samples) =>
       samplesOf(
         samples,
-        windows.map((win) => spanOf(samples, win.startUs, win.endUs)),
+        windows.map((win) => spanOf(samples, win.start, win.end)),
       );
     const videoSamples = video ? spans(videoSpanOf, input.video.samples) : [];
     const audioSamples = audioDecoder
@@ -664,12 +682,13 @@ const runPlan = async (plan, options) => {
       (videoDecoder?.decodeQueueSize ?? 0) < MAX_VIDEO_QUEUE &&
       (videoEncoder?.encodeQueueSize ?? 0) < MAX_VIDEO_QUEUE &&
       (audioDecoder?.decodeQueueSize ?? 0) < MAX_AUDIO_QUEUE &&
-      (audioEncoder?.encodeQueueSize ?? 0) < MAX_AUDIO_QUEUE &&
+      sounds < MAX_AUDIO_QUEUE &&
+      isAudioReady() &&
       bytes.pending < MAX_PENDING_BYTES;
     const jobs = mergeByOffset(videoSamples, audioSamples);
-    for (const { kind, sample, jump } of jobs) {
+    for (const { kind, sample, index, jump } of jobs) {
       await until(ready);
-      if (kind === 'audio' && jump) await settle(audioDecoder.flush());
+      if (kind === 'audio' && jump) await settle(flushAudio());
       const data = await input.read(sample.at, sample.size);
       if (failure) throw failure;
       const { time: timestamp } = sample;
@@ -679,21 +698,26 @@ const runPlan = async (plan, options) => {
           videoDecoder.decode(new EncodedVideoChunk({ type, timestamp, data }));
         } else {
           const chunk = new EncodedAudioChunk({ type: 'key', timestamp, data });
+          decoding.push(index);
           audioDecoder.decode(chunk);
         }
       } catch (error) {
-        throw new CodecError(error.message);
+        const code =
+          kind === 'video'
+            ? 'recording.error.videoDecode'
+            : 'recording.error.audioDecode';
+        throw new CodecError(code, error);
       }
     }
     await settle(
       Promise.all([
         videoSamples.length && videoDecoder.flush(),
-        audioSamples.length && audioDecoder.flush(),
+        audioSamples.length && flushAudio(),
       ]),
     );
     for (const win of windows) {
       release(win);
-      if (sink) fill(win);
+      if (sink) await fill(win);
     }
     if (!video) {
       const ms = Math.floor(windows.at(-1).outMs);
@@ -724,6 +748,7 @@ const runPlan = async (plan, options) => {
     for (const codec of encoders) {
       if (codec && codec.state !== 'closed') codec.close();
     }
+    await sounding;
     await bytes.idle();
   }
 };

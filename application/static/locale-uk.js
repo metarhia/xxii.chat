@@ -1199,6 +1199,8 @@ const texts = {
   'recording.state.recording': 'запис',
   'recording.state.idle': 'запис не триває',
   'recording.follows': 'Програма повторює сцену Студії {name}',
+  'recording.sound.lost':
+    'Цей пристрій надто повільний для запису: частина звуку втрачається',
   'recording.space.low':
     'Менше ніж 2 ГБ вільного місця, запис може зупинитися раніше',
   'recording.space.full':
@@ -1345,6 +1347,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'Запис недоступний у цьому браузері',
   'recording.error.cannotRecord': 'Цей браузер не може записувати відео',
   'recording.error.recorderFailed': 'Записувач відмовив',
+  'recording.error.stoodStill':
+    'Цей пристрій спав або не відповідав понад 5 хвилин',
   'recording.error.storageUnavailable': 'Сховище записів недоступне',
   'recording.error.bytesUnavailable': 'Байти запису недоступні',
   'recording.error.rangeLength': 'Діапазон запису має неочікувану довжину',
@@ -1410,6 +1414,8 @@ const texts = {
     'Відео MP4 з такою структурою не можна обрізати без втрат.',
   'recording.error.webmLayout':
     'Відео WebM з такою структурою не можна обрізати без втрат.',
+  'recording.error.needsEncoding':
+    'Цей файл не можна обрізати без перекодування. Виберіть «{mode}».',
   'recording.error.audioDecode':
     'Браузер не може декодувати цю звукову доріжку.',
   'recording.error.waveform': 'Не вдалося прочитати форму звукової хвилі.',

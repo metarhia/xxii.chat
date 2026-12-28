@@ -1122,6 +1122,7 @@ const texts = {
   'recording.state.recording': 'מקליט',
   'recording.state.idle': 'לא מקליט',
   'recording.follows': 'התוכנית עוקבת אחר סצנת האולפן {name}',
+  'recording.sound.lost': 'מכשיר זה איטי מדי להקלטה: חלק מהשמע הולך לאיבוד',
   'recording.space.low': 'פחות מ־2 GB פנויים, ההקלטה עלולה להיעצר מוקדם',
   'recording.space.full': 'פחות מ־500 MB פנויים. פנו מקום קודם',
   'recording.space.stopped': 'ההקלטה נעצרה: {reason}',
@@ -1259,6 +1260,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'ההקלטה אינה זמינה בדפדפן זה',
   'recording.error.cannotRecord': 'דפדפן זה אינו יכול להקליט וידאו',
   'recording.error.recorderFailed': 'המקליט נכשל',
+  'recording.error.stoodStill':
+    'מכשיר זה היה במצב שינה או לא הגיב במשך יותר מ־5 דקות',
   'recording.error.storageUnavailable': 'אחסון ההקלטות אינו זמין',
   'recording.error.bytesUnavailable': 'נתוני ההקלטה אינם זמינים',
   'recording.error.rangeLength': 'לטווח ההקלטה אורך בלתי צפוי',
@@ -1316,6 +1319,8 @@ const texts = {
     'לא נשאר אף GOP שלם. הרחיבו את הטווח או בחרו במצב ״מדויק לפריים״.',
   'recording.error.mp4Layout': 'לא ניתן לחתוך מבנה MP4 זה ללא אובדן.',
   'recording.error.webmLayout': 'לא ניתן לחתוך מבנה WebM זה ללא אובדן.',
+  'recording.error.needsEncoding':
+    'לא ניתן לחתוך קובץ זה בלי קידוד מחדש. בחרו ״{mode}״.',
   'recording.error.audioDecode': 'הדפדפן אינו יכול לפענח רצועת שמע זו.',
   'recording.error.waveform': 'לא ניתן לקרוא את צורת הגל.',
   'recording.error.analysis': 'ניתוח השמע אינו זמין לסרטון זה.',

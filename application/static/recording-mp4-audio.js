@@ -291,8 +291,8 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
       header && afterDates(read, header),
     );
     if (!config.sampleRate || !config.numberOfChannels) throw unsupported();
-    if (!edits) edit.trim = trim;
-    else if (trim) edit.lead = trim;
+    if (edits && trim) edit.lead = trim;
+    edit.trim = Math.max(edit.trim, trim);
     const extendsBox = child(movie, 'mvex');
     if (extendsBox && edit.end === edit.delay) edit.end = Infinity;
     if (extendsBox && (!sizeBox || !view.getUint32(sizeBox.start + 8))) {
@@ -340,4 +340,4 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
   return chosen;
 };
 
-export { mp4AudioOf };
+export { mp4AudioOf, aacTiming, aacDescription };

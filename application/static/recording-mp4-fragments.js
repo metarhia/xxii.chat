@@ -58,7 +58,11 @@ const runsOf = function* (fileSize, bytes, fragment, defaults, audio) {
       const decode = cursorOf(bytes, clock);
       const version = decode() >>> 24;
       if (version > 1) throw invalid();
-      audio.ticks = decode(version === 1 ? 8 : 4);
+      const ticks = decode(version === 1 ? 8 : 4);
+      const behind = audio.last - ticks;
+      const isAhead = behind >= 0 && behind < audio.ahead;
+      audio.ticks = isAhead ? audio.last + 1 : ticks;
+      audio.ahead = audio.ticks - ticks;
     }
     let at = base;
     for (const run of children) {
@@ -84,7 +88,7 @@ const runsOf = function* (fileSize, bytes, fragment, defaults, audio) {
         const isInside = size > 0 && at >= 0 && at + size <= fileSize;
         if (!isInside || audio.left < 0) throw invalid();
         if (match) {
-          if (!span) throw invalid();
+          if (!Number.isInteger(span)) throw invalid();
           const { scale, edit, ticks } = audio;
           const time = (ticks + composition) / scale - edit.trim + edit.delay;
           if (time < edit.end) {
@@ -95,7 +99,9 @@ const runsOf = function* (fileSize, bytes, fragment, defaults, audio) {
               duration: Math.round((span * MICROSECONDS) / scale),
             };
           }
-          audio.ticks += span;
+          audio.last = ticks;
+          audio.ticks += Math.max(1, span);
+          if (!span) audio.ahead++;
         }
         at += size;
       }
@@ -138,7 +144,8 @@ const fragmentSamples = async function* (
   defaults,
   track,
 ) {
-  const audio = { ...track, ticks: 0, dataEnd: 0, left: fileSize };
+  const clock = { ticks: 0, last: -1, ahead: 0 };
+  const audio = { ...track, ...clock, dataEnd: 0, left: fileSize };
   let at = start;
   while (at < fileSize) {
     const box = await fileBoxAt(read, fileSize, at);

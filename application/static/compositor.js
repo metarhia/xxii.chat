@@ -534,11 +534,15 @@ class Compositor {
     this.draw();
   }
 
+  hold() {
+    this.#untick?.();
+    this.#untick = null;
+  }
+
   stop() {
     if (this.#isStopped) return;
     this.#isStopped = true;
-    this.#untick?.();
-    this.#untick = null;
+    this.hold();
     for (const entry of this.#videos.values()) releaseVideo(entry.video);
     this.#videos.clear();
     this.#motion.clear();

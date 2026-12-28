@@ -1137,6 +1137,8 @@ const texts = {
   'recording.state.recording': 'در حال ضبط',
   'recording.state.idle': 'ضبط نمی‌شود',
   'recording.follows': 'برنامه از صحنه استودیو {name} پیروی می‌کند',
+  'recording.sound.lost':
+    'این دستگاه برای ضبط خیلی کند است: بخشی از صدا از دست می‌رود',
   'recording.space.low': 'کمتر از ۲ GB فضای آزاد، ضبط ممکن است زود متوقف شود',
   'recording.space.full': 'کمتر از ۵۰۰ MB فضای آزاد. اول کمی فضا آزاد کنید',
   'recording.space.stopped': 'ضبط متوقف شد: {reason}',
@@ -1271,6 +1273,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'ضبط در این مرورگر در دسترس نیست',
   'recording.error.cannotRecord': 'این مرورگر نمی‌تواند ویدیو ضبط کند',
   'recording.error.recorderFailed': 'ضبط‌کننده ناموفق بود',
+  'recording.error.stoodStill':
+    'این دستگاه بیش از ۵ دقیقه در حالت خواب بود یا پاسخ نمی‌داد',
   'recording.error.storageUnavailable': 'ذخیره‌سازی ضبط‌ها در دسترس نیست',
   'recording.error.bytesUnavailable': 'بایت‌های ضبط در دسترس نیستند',
   'recording.error.rangeLength': 'بازه ضبط طول غیرمنتظره دارد',
@@ -1331,6 +1335,8 @@ const texts = {
     'هیچ GOP کاملی نمی‌ماند. بازه را بزرگ‌تر کنید یا حالت «دقیق تا فریم» را انتخاب کنید.',
   'recording.error.mp4Layout': 'این ساختار MP4 را نمی‌توان بدون افت برش داد.',
   'recording.error.webmLayout': 'این ساختار WebM را نمی‌توان بدون افت برش داد.',
+  'recording.error.needsEncoding':
+    'این پرونده را نمی‌توان بدون کدگذاری دوباره برش داد. «{mode}» را انتخاب کنید.',
   'recording.error.audioDecode':
     'مرورگر نمی‌تواند این تراک صدا را کدگشایی کند.',
   'recording.error.waveform': 'خواندن شکل موج ممکن نشد.',

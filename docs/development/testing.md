@@ -19,6 +19,14 @@ The browser suite runs ordinary files two at a time by default and
 runs the files selected by `liveFile` one at a time. Media defaults to
 one file at a time. FFmpeg is used for remux and studio checks.
 
+Chrome on Linux cannot encode AAC, so `recording-aac.js` puts the sound of
+`test/fixtures/tones.aac` into an MP4 of its own. The tones change at the edges of
+the cuts in the test. FFmpeg 9 made the file:
+
+```sh
+ffmpeg -f lavfi -i "aevalsrc='0.8*sin(2*PI*t*if(lt(t,1.113),375,if(lt(t,1.907),1875,if(lt(t,2.463),750,if(lt(t,3.257),2250,1125)))))':s=48000:d=4.2" -c:a aac -b:a 64k -f adts test/fixtures/tones.aac
+```
+
 For unit, smoke, browser and media, each file has 15 minutes from
 startup to process exit, including cleanup. A file that exceeds the
 limit fails by name, even if all its tests passed. The runner stops the

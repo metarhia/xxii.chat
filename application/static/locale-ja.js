@@ -1136,6 +1136,8 @@ const texts = {
   'recording.state.recording': '録画中',
   'recording.state.idle': '録画していません',
   'recording.follows': '番組はスタジオのシーン {name} に従います',
+  'recording.sound.lost':
+    'このデバイスは録画には遅すぎるため、音声の一部が失われています',
   'recording.space.low':
     '空き容量が 2 GB 未満です。録画が途中で止まることがあります',
   'recording.space.full':
@@ -1268,6 +1270,8 @@ const texts = {
   'recording.error.unavailableBrowser': 'このブラウザでは録画を使えません',
   'recording.error.cannotRecord': 'このブラウザは映像を録画できません',
   'recording.error.recorderFailed': 'レコーダーが失敗しました',
+  'recording.error.stoodStill':
+    'このデバイスは5分以上スリープ状態だったか、応答していませんでした',
   'recording.error.storageUnavailable': '録画のストレージを使えません',
   'recording.error.bytesUnavailable': '録画のデータを使えません',
   'recording.error.rangeLength': '録画の範囲の長さが想定と違います',
@@ -1330,6 +1334,8 @@ const texts = {
   'recording.error.mp4Layout': 'この MP4 の構造は劣化なしでカットできません。',
   'recording.error.webmLayout':
     'この WebM の構造は劣化なしでカットできません。',
+  'recording.error.needsEncoding':
+    'このファイルは再エンコードなしではカットできません。「{mode}」を選んでください。',
   'recording.error.audioDecode':
     'ブラウザがこの音声トラックをデコードできません。',
   'recording.error.waveform': '波形を読めませんでした。',

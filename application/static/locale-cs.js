@@ -1192,6 +1192,8 @@ const texts = {
   'recording.state.recording': 'nahrává se',
   'recording.state.idle': 'nenahrává se',
   'recording.follows': 'Program se řídí scénou Studia {name}',
+  'recording.sound.lost':
+    'Toto zařízení je na nahrávání příliš pomalé: část zvuku se ztrácí',
   'recording.space.low':
     'Méně než 2 GB volného místa, nahrávání se může předčasně zastavit',
   'recording.space.full':
@@ -1343,6 +1345,8 @@ const texts = {
     'Nahrávání není v tomto prohlížeči k dispozici',
   'recording.error.cannotRecord': 'Tento prohlížeč nemůže nahrávat video',
   'recording.error.recorderFailed': 'Nahrávač selhal',
+  'recording.error.stoodStill':
+    'Toto zařízení spalo nebo neodpovídalo déle než 5 minut',
   'recording.error.storageUnavailable': 'Úložiště nahrávek není k dispozici',
   'recording.error.bytesUnavailable': 'Bajty nahrávky nejsou k dispozici',
   'recording.error.rangeLength': 'Rozsah nahrávky má neočekávanou délku',
@@ -1405,6 +1409,8 @@ const texts = {
     'Toto uspořádání MP4 nelze stříhat bezeztrátově.',
   'recording.error.webmLayout':
     'Toto uspořádání WebM nelze stříhat bezeztrátově.',
+  'recording.error.needsEncoding':
+    'Tento soubor nelze stříhat bez nového kódování. Zvolte „{mode}“.',
   'recording.error.audioDecode':
     'Prohlížeč nemůže dekódovat tuto zvukovou stopu.',
   'recording.error.waveform': 'Zvukovou křivku se nepodařilo přečíst.',

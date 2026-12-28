@@ -25,6 +25,8 @@ const MAX_VINT = 8;
 const BYTE_BITS = 8;
 const BYTE_RANGE = 256;
 const ELEMENT_HEADER = 4 + MAX_VINT;
+const MAX_TORN = 4 * 1024 * 1024;
+const CLUSTER_HEAD = [0x1f, 0x43, 0xb6, 0x75];
 const SEGMENT_CHILDREN = new Set([
   INFO,
   SEEK_HEAD,
@@ -34,6 +36,15 @@ const SEGMENT_CHILDREN = new Set([
   ATTACHMENTS,
   CHAPTERS,
   TAGS,
+]);
+const CLUSTER_CHILDREN = new Set([
+  TIMECODE,
+  0xa3,
+  0xa0,
+  0xa7,
+  0xab,
+  0xbf,
+  0xec,
 ]);
 
 const isWebm = (head) => EBML_MAGIC.every((byte, i) => head[i] === byte);
@@ -189,6 +200,52 @@ const readElement = async (read, at, limit) => {
   return storedElementAt(part, at, limit);
 };
 
+const hasCluster = (bytes) => {
+  const [first, ...rest] = CLUSTER_HEAD;
+  for (let at = bytes.indexOf(first, 1); at > 0;) {
+    if (rest.every((byte, i) => bytes[at + i + 1] === byte)) return true;
+    at = bytes.indexOf(first, at + 1);
+  }
+  return false;
+};
+
+const isEmpty = async (read, at, size) => {
+  const bytes = await read(at, size - at);
+  return bytes.every((byte) => byte === 0);
+};
+
+const isTorn = async (read, at, size) => {
+  if (size - at > MAX_TORN) return false;
+  const head = await read(at, Math.min(ELEMENT_HEADER, size - at));
+  const idLength = lengthOf(head[0]);
+  if (!idLength) return isEmpty(read, at, size);
+  if (idLength > 4) return false;
+  if (idLength > head.length) return true;
+  const { value: id } = readId(head, 0);
+  if (!SEGMENT_CHILDREN.has(id) && !CLUSTER_CHILDREN.has(id)) return false;
+  if (idLength === head.length) return true;
+  const sizeLength = lengthOf(head[idLength]);
+  if (!sizeLength) return isEmpty(read, at + idLength, size);
+  if (idLength + sizeLength > head.length) return true;
+  const { end } = elementAt(head, 0);
+  if (at + end <= size) return false;
+  return !hasCluster(await read(at, size - at));
+};
+
+const readNext = async (read, at, size, isOpen) => {
+  const element = await readElement(read, at, size);
+  const isHere = element?.start <= size;
+  if (isHere && element.end <= size) return { element, isOver: false };
+  if (!isOpen) return { element: null, isOver: false };
+  if (isHere && element.id === CLUSTER) {
+    const cluster = { ...element, end: size, isTorn: true };
+    return { element: cluster, isOver: false };
+  }
+  const isOver = await isTorn(read, at, size);
+  return { element: null, isOver };
+};
+
+export { readNext };
 export { encodeSize, durationSlotOf, durationBytesOf, EBML_HEADER, SEGMENT };
 export { INFO, CLUSTER, TRACKS, TIMECODE, SEGMENT_CHILDREN, childrenOf };
 export { isWebm, unsignedOf, scaleOf, readElement, readSize };
