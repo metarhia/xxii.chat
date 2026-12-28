@@ -490,7 +490,7 @@ npm test
 The codec tests cover RFC 5769 request and IPv4/IPv6 response vectors,
 space padding, unknown attributes, integrity and fingerprints, message
 types, address round trips, and non-STUN inputs. CI runs on Node.js 22,
-24, 25, and 26 on Linux, Windows, and macOS.
+24, 25, and 26 on Linux and Windows. On macOS it runs on the latest Node.js.
 
 Binding tests cover IPv4 and IPv6 responses, required and optional
 attributes, malformed input, fragmented and coalesced TCP requests,
