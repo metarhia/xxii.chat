@@ -60,7 +60,7 @@ const records = `${CARDS}
     const timestamp = now - 600000 + index * 1000;
     await send('call', { call, title: '', nick: 'alex', timestamp });
     const at = now - 300000 + index * 1000;
-    await end(call, { at, peak: 2, names: 'alex, sam' });
+    await end(call, { at, peak: 2, names: ['alex', 'sam'] });
     ids['call-' + name] = call;
   }
   const recorded = [

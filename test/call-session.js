@@ -154,6 +154,10 @@ test('ICE diagnostics show relay policy and TURN setup', async (t) => {
     plain(session.iceState('bob')),
     'ICE checking\nTURN configured · relay only',
   );
+  const locale = await import('../application/static/locale.js');
+  t.after(() => locale.setLanguage('en'));
+  await locale.loadLanguage('ru');
+  assert.match(plain(session.iceState('bob')), /^ICE проверка\n/);
 });
 
 test('router replays, drops, expires, and unsubscribes', async () => {

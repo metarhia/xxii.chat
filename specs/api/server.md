@@ -432,7 +432,9 @@ file transfers and links also draw on this budget.
   administrator can also delete in open chats and comments on open feeds.
   A feed post still requires a leader of the feed. Only the deleting
   account can restore. Changes must fit the target type. A call card uses its
-  operation id as `body.call` (`entry/call`). Outside direct chats a
+  operation id as `body.call` (`entry/call`). Its `end` body may include
+  `names`, an array of nonempty names of up to 4 096 UTF-16 code units
+  in total. Outside direct chats a
   second `end` gives `entry/ended`. Reactions and votes each allow up
   to 1 024 accounts per message (`entry/authors`).
 - The node checks each digest in `blobs` and requires exactly `parts`
@@ -944,7 +946,7 @@ a nonempty answer.
 | `/`                 | The shell page                                |
 | `/watch.html`       | The page for shared videos                    |
 | `/manifest.json`    | Version and PWA manifest; a good health check |
-| `/release-v10.json` | Release id and SHA-256 of each shell file     |
+| `/release-v11.json` | Release id and SHA-256 of each shell file     |
 | `/api`              | RPC over HTTP POST and the WebSocket upgrade  |
 
 Inside the browser the worker also answers `/recordings/<id>/<file>`, protected

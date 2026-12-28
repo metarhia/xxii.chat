@@ -376,7 +376,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       const body = { call, title: '', nick: 'bob', timestamp };
       await app.api.chat.send({ chat, type: 'call', body });
       const at = timestamp + 3 * 60 * 1000;
-      const end = { at, peak: 2, names: 'bob, ada' };
+      const end = { at, peak: 2, names: ['bob', 'Smith, Anna'] };
       await app.api.chat.send({ chat, type: 'end', target: call, body: end });
       return true;`,
     );
@@ -391,7 +391,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
     );
     assert.equal(
       info[0].replace(/[\u2068\u2069]/g, ''),
-      '📞 @bob · 3 min · @bob, @ada',
+      '📞 @bob · 3 min · @bob, @Smith, Anna',
     );
     assert.ok(info[1] < info[2] / 2, 'the card fits its text');
   });

@@ -136,6 +136,11 @@ JSON on the data channel of a link, at most 4 KiB. Unknown types are ignored.
 They count as unread like messages. A recording record says only that somebody
 recorded; it has no link to the file.
 
+The host signs one `end` entry with the end time, the peak number of
+participants and an array of names. Names follow the order in which the
+host saw the participants. Two people can share a name. A comma in a
+name stays part of that name. Only the screen formats the list.
+
 ## Limits
 
 | Limit                     | Value                        |

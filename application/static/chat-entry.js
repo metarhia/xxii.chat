@@ -198,6 +198,16 @@ const isMention = (pair) =>
 const isOpId = isRandomId;
 const isDigest = isMatch(DIGEST);
 const isNick = isText(MESSAGE_LENGTH);
+const isCallNames = (value) => {
+  if (!Array.isArray(value)) return false;
+  let length = 0;
+  for (const name of value) {
+    if (!isNick(name) || !name) return false;
+    length += name.length;
+    if (length > MESSAGE_LENGTH) return false;
+  }
+  return true;
+};
 const isTitle = isText(MESSAGE_LENGTH);
 const isName = (value) => isText(NAME_LENGTH)(value) && value.length > 0;
 const isMentions = isListOf(isMention, MAX_MENTIONS, (pair) => pair[0]);
@@ -262,7 +272,7 @@ const BODIES = {
   unpin: isShape(AT),
   call: isShape({ call: isText(CALL_LENGTH), title: isTitle, ...CARD }),
   recording: isShape({ call: isText(CALL_LENGTH), ...CARD }),
-  end: isShape(AT, { peak: isCount, names: isText(MESSAGE_LENGTH) }),
+  end: isShape(AT, { peak: isCount, names: isCallNames }),
   members: isShape(
     {
       prior: isCount,

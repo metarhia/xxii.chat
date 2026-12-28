@@ -29,7 +29,7 @@ Each has its own number and changes only when the format does.
 | Account events and sign-in                | 2            | `account-list.js`, `auth.js`              | Check signed formats and fixtures                 |
 | Chat entries and contact records          | 3            | `chat-entry.js`, `conversation-record.js` | Check signed formats and fixtures                 |
 | Personal entries                          | 1            | `personal-list.js`                        | Check signed formats and fixtures                 |
-| Contract between worker and tabs          | 10           | `release-contract.js`                     | Old tabs must close before the new worker starts  |
+| Contract between worker and tabs          | 11           | `release-contract.js`                     | Old tabs must close before the new worker starts  |
 | GlobalStorage formats (`gs:…:<n>`)        | per format   | GlobalStorage                             | Check the exact diagnostic. Preserve damaged data |
 | Metacom endpoint session and wire records | per format   | Metacom                                   | Required sessions fail closed                     |
 

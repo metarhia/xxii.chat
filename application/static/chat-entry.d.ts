@@ -183,7 +183,7 @@ interface EntryBodies {
    */
   call: { call: string; title: string; nick: string; timestamp: number };
   recording: { call: string; nick: string; timestamp: number };
-  end: { at: number; peak?: number; names?: string };
+  end: { at: number; peak?: number; names?: string[] };
   keys: KeysBody;
   members: MembersBody;
   about: AboutBody;

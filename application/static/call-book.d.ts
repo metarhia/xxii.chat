@@ -6,7 +6,7 @@ interface RosterState {
 interface CallSummary {
   ended: number;
   peak: number;
-  names: string;
+  names: string[];
 }
 
 declare class CallBook {
@@ -18,8 +18,13 @@ declare class CallBook {
   closed: boolean;
   phase: string;
   peak: number;
-  names: string[];
-  constructor(id: string, chat: string, isHost: boolean, nick: string);
+  constructor(
+    id: string,
+    chat: string,
+    isHost: boolean,
+    nick: string,
+    peer: string,
+  );
   raise(call: string, count: number): void;
   noteRoster(state: RosterState | null): void;
   follow(phase: string): void;

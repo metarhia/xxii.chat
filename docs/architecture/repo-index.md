@@ -454,6 +454,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `call-volume.js`      | Volume of each participant                                     |     |
 | `live-calls.js`       | Calls going on now; reload after a reconnect                   |     |
 | `call-book.js`        | Own call: peak, names, its card and end                        |     |
+| `call-card.js`        | Call and recording labels, actions and links in a chat         |     |
 | `incoming-call.js`    | Incoming call window                                           |     |
 | `mini-call.js`        | Small call window inside the app                               |     |
 | `pip-call.js`         | Picture in picture                                             |     |

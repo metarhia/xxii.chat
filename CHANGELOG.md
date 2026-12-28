@@ -85,6 +85,9 @@ To be released as 0.2.0. Changes since 0.1.74.
 
 ### Calls, recordings and video
 
+- The signed `end` entry of a call carries an array of participant names.
+  Commas in a name stay on one label. This requires worker contract 11.
+
 - If you cancel a voice message before the browser grants microphone
   access, the app releases the microphone as soon as access arrives.
 - Direct calls ring across nodes. Answering on one device stops the other

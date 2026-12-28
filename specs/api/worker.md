@@ -18,7 +18,7 @@ and the fallback `session/error`.
 `cache/current` gives `{ id, version, contract }` or null before the first
 install. `cache/check` checks for a release and returns the installed
 one. `cache/features` returns `{ contract, protocol }`. The current worker
-contract is 10 and the sign-in protocol is 1.
+contract is 11 and the sign-in protocol is 1.
 
 A call of a method the worker has not registered goes on to the node only
 for the node's units `admission`, `call`, `ice`, `presence`, `signal`,

@@ -191,7 +191,7 @@ There is no metrics endpoint. Useful signs:
 | Check                     | What to look for                                       |
 | ------------------------- | ------------------------------------------------------ |
 | `GET /manifest.json`      | 200 and the expected `version`                         |
-| `GET /release-v10.json`   | 200 with an id                                         |
+| `GET /release-v11.json`   | 200 with an id                                         |
 | Log at start              | the storage opens, ports are listening, no stack trace |
 | Disk under `XXII_DATA`    | keep space above the 1 GiB reserve                     |
 | `chats/disk`, `blob/busy` | investigate free space or transfer load                |

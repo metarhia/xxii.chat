@@ -188,7 +188,7 @@ test('lineageOf stops at a cycle or a missing ancestor', async () => {
 
 test('an end sets ended, peak and names, only from the host', async () => {
   const call = { call: 'c1', nick: 'Ada', timestamp: 10 };
-  const end = { at: 80, peak: 4, names: 'Ada, Bob' };
+  const end = { at: 80, peak: 4, names: ['Smith, Ada', 'Bob'] };
   const ended = await windowOf([
     entry(1, 'call', 'ada', call),
     change(2, 'end', 'ada', 1, end),
@@ -196,7 +196,13 @@ test('an end sets ended, peak and names, only from the host', async () => {
   const record = ended.get('op1');
   assert.equal(record.ended, 80);
   assert.equal(record.peak, 4);
-  assert.equal(record.names, 'Ada, Bob');
+  assert.deepEqual(record.names, ['Smith, Ada', 'Bob']);
+  const { callCard } = await import('../application/static/call-card.js');
+  const card = callCard(record, undefined, []);
+  assert.ok(card.label.includes('@Smith, Ada'));
+  assert.ok(card.label.includes('@Bob'));
+  assert.equal(card.action, null);
+  assert.equal(card.watch, null);
   const pending = { seq: 0, status: 'pending' };
   const foreign = await windowOf([
     entry(1, 'call', 'ada', call),

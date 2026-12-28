@@ -53,6 +53,33 @@ test('have uses the exact signed UTF-8 text', async () => {
   assert.notEqual(await entry.entryDigest(`${text} `), expected);
 });
 
+test('a call end keeps each participant name intact and bounded', async () => {
+  const ctx = await setup();
+  const { CallBook } = await import(`${STATIC}call-book.js`);
+  const book = new CallBook('c', ORDINARY, true, 'Ann', 'a');
+  const participants = [
+    { peer: 'a', nick: 'Ann' },
+    { peer: 'b', nick: 'Smith, Anna' },
+    { peer: 'c', nick: 'Ann' },
+  ];
+  book.noteRoster({ call: 'c', participants });
+  book.noteRoster({ call: 'c', participants });
+  book.end('c');
+  const { peak, names } = book.close(true);
+  assert.deepEqual(names, ['Ann', 'Smith, Anna', 'Ann']);
+  const body = { at: 1, peak, names };
+  const options = { scope: ORDINARY, type: 'end', target: CHAT_ID, body };
+  const made = await create(ctx, options);
+  const parsed = ctx.entry.readEntry(made.text);
+  assert.deepEqual(parsed.body, body);
+  await ctx.entry.verifyListEntry(parsed, ctx.alice.state());
+  const long = 'x'.repeat(ctx.entry.MESSAGE_LENGTH);
+  for (const bad of ['Ann, Bob', [''], [0], [long, 'x']]) {
+    const task = () => ctx.entry.checkBody('end', { at: 1, names: bad });
+    assert.throws(task, { code: 'entry/body' });
+  }
+});
+
 test('a members change names each account once', async () => {
   const ctx = await setup();
   const { entry, alice, bob } = ctx;

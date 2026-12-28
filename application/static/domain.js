@@ -16,7 +16,7 @@ import { bindAttachments, isImage, readFile } from './files.js';
 import { imageSize } from './files.js';
 import { hasFileWork, withFileWork } from './files.js';
 import { isVideoFile, importVideo } from './video-library.js';
-import { timeOf, dayKey, dayOf, formatSize } from './view.js';
+import { dayKey, dayOf, formatSize } from './view.js';
 import { formatList, t } from './locale.js';
 import { codedError, shownError as codedText } from './coded-error.js';
 import { readSetting, writeSetting } from './view.js';
@@ -57,6 +57,7 @@ import { ChatThreads } from './chat-thread.js';
 import { Draft } from './chat-draft.js';
 import { LiveCalls } from './live-calls.js';
 import { CallBook } from './call-book.js';
+import { cardKey, callCard, recordingCard } from './call-card.js';
 import { dismissMenu } from './overlays.js';
 import { ChatGroups, isClosed, modeText } from './chat-groups.js';
 import { isListed, isRostered } from './chat-entry.js';
@@ -79,7 +80,7 @@ import { holdFile } from './file-client.js';
 import { fileUrlOf } from './file-playback.js';
 import { MAX_LENGTH as MAX_PROTECTED_FILE } from './file-manifest.js';
 import { localIdsOf, sameIds } from './recording-links.js';
-import { linksOf, callLinkText } from './recording-links.js';
+import { linksOf } from './recording-links.js';
 import { onCleared } from './site-data.js';
 import { SoloCapture } from './capture.js';
 import { SettingsView } from './settings.js';
@@ -551,7 +552,6 @@ const NARROW = '(max-width: 900px)';
 const COARSE = '(pointer: coarse)';
 const FLASH_COLOR = 'rgba(255, 97, 0, 0.25)';
 const GROUP_MS = 5 * 60 * 1000;
-const MINUTE_MS = 60 * 1000;
 const UNDO_MS = 5000;
 const DELETE_DELAY_MS = UNDO_MS + 2000;
 const QUEUED = ['pending', 'failed'];
@@ -747,63 +747,14 @@ const isGrouped = (previous, message, isSameThread) => {
   return isSameAuthor && isClose;
 };
 
-const minutesBetween = (start, end) => {
-  const rounded = Math.round((end - start) / MINUTE_MS);
-  if (rounded < 1) return 1;
-  return rounded;
-};
-
-const minutesOf = (record) => minutesBetween(record.timestamp, record.ended);
-
-const recordingLabel = (record, isLive) => {
-  const nick = userName(record.nick) || t('chat.guest');
-  if (typeof record.stopped === 'number') {
-    const minutes = minutesBetween(record.timestamp, record.stopped);
-    const key =
-      record.call === '' ? 'call.card.captured' : 'call.card.recordedMin';
-    return t(key, { nick, minutes });
-  }
-  const key = isLive ? 'call.card.recording' : 'call.card.recorded';
-  return t(key, { nick });
-};
-
 const isInCall = (session) =>
   session?.phase === 'joined' || session?.phase === 'reconnecting';
-
-const isMissed = (record) => record.peak === 1 && isPair(record.chat);
-
-const callLabel = (record, live) => {
-  const nick = userName(record.nick) || t('chat.guest');
-  if (typeof record.ended === 'number') {
-    const missed = isMissed(record);
-    if (missed) return t('call.card.missed', { nick });
-    const minutes = minutesOf(record);
-    const people = (record.names || '').split(', ').map(userName);
-    const names = formatList(people);
-    return t('call.card.ended', { nick, minutes, names });
-  }
-  const time = timeOf(record.timestamp);
-  if (!live) return t('call.card.started', { nick, time });
-  return t('call.card.live', { nick, time, count: live.count });
-};
-
-const callAction = (record, live) => {
-  if (typeof record.ended !== 'number') {
-    if (!live) return null;
-    return { action: 'join-call', label: t('call.join.audio') };
-  }
-  const missed = isMissed(record);
-  if (!missed) return null;
-  return { action: 'call-back', label: t('call.card.callBack') };
-};
 
 const isNarrow = () => matchMedia(NARROW).matches;
 
 const scrollBehavior = () => (isReducedMotion() ? 'auto' : 'smooth');
 
 const isItem = (element) => element?.matches?.(ITEMS) === true;
-
-const cardKey = (view) => JSON.stringify([view.label, view.action, view.watch]);
 
 const existingCall = async (error, chat, callApi) => {
   if (error?.code !== 'call/exists') return '';
@@ -2694,17 +2645,7 @@ class ChatApplication extends Application {
   }
 
   callCardView(record, recorded = []) {
-    const live = this.liveCalls.get(record.call);
-    const watch =
-      recorded.length === 0
-        ? null
-        : { label: callLinkText(recorded.length), ids: recorded.join(',') };
-    return {
-      id: record.id,
-      label: callLabel(record, live),
-      action: callAction(record, live),
-      watch,
-    };
+    return callCard(record, this.liveCalls.get(record.call), recorded);
   }
 
   localOf(card) {
@@ -2722,14 +2663,8 @@ class ChatApplication extends Application {
 
   recordingCardView(record) {
     const local = this.localOf(record.id);
-    const watch = this.localRecordings.has(local)
-      ? { label: t('call.card.watch'), ids: local }
-      : null;
-    return {
-      id: record.id,
-      label: recordingLabel(record, this.liveCalls.has(record.call)),
-      watch,
-    };
+    const id = this.localRecordings.has(local) ? local : '';
+    return recordingCard(record, this.liveCalls.has(record.call), id);
   }
 
   renderComposer() {
@@ -6338,12 +6273,12 @@ class ChatApplication extends Application {
     const title = this.storedTitle(chat);
     const body = { call: id, title, nick: nfc(nick), timestamp };
     this.sendCard(chat, 'call', body);
-    this.callBook = new CallBook(id, chat, true, nick);
+    this.callBook = new CallBook(id, chat, true, nick, this.userId);
     this.callBook.noteRoster(state);
   }
 
   prepareJoinedCall(chat, id) {
-    const book = new CallBook(id, chat, false, this.username);
+    const book = new CallBook(id, chat, false, this.username, this.userId);
     const live = this.liveCalls.get(id);
     if (live?.chat === chat) book.raise(id, live.count);
     this.callBook = book;
@@ -6368,7 +6303,7 @@ class ChatApplication extends Application {
   writeCallEnd(book, hasJoined = book.joined) {
     const summary = book.close(hasJoined);
     if (!summary || !book.isHost) return;
-    const names = nfc(summary.names.slice(0, MAX_LENGTH));
+    const { names } = summary;
     const body = { at: summary.ended, peak: summary.peak, names };
     this.sendCard(book.chat, 'end', body, book.id);
   }
