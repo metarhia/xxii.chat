@@ -119,6 +119,9 @@ or publish its contents or machine-specific paths in this repository.
 ## Git history and pushes
 
 - Never run `git push` or its equivalent. Leave all pushes to the user.
+- Never open, merge or close a pull request. Leave these to the user. An
+  open pull request may get more commits. When work needs a new pull
+  request, name the branch and give a title and a description for it.
 - Never create merge commits. Use `git pull --ff-only` when pulling.
 - Rewrite only commits in the current pull request. Before amending,
   rebasing, squashing or dropping commits, verify that every commit to be
