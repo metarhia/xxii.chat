@@ -15,6 +15,12 @@ list belongs to exactly one suite. `npm run test:all` runs smoke, unit,
 backend, browser and media in that order. `npm test` runs lint, format
 and type checks.
 
+The smoke test for a release upgrade checks that the previous worker
+still serves its client while the new worker waits. After leaving the
+site, the test waits for Chrome to activate that specific worker before
+opening the app again. Reaching a blank page alone does not guarantee
+that Chrome has released the old client.
+
 The browser suite runs ordinary files two at a time by default and
 runs the files selected by `liveFile` one at a time. Media defaults to
 one file at a time. FFmpeg is used for remux and studio checks.

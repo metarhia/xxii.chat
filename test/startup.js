@@ -842,8 +842,21 @@ test(
         .then(({ contract }) => contract)
     `);
     assert.equal(previousContract, legacyContract);
+    const activated = Promise.withResolvers();
+    let waiting;
+    browser.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+      for (const { scriptURL, status, versionId } of versions) {
+        if (scriptURL !== `${ORIGIN}/worker.js`) continue;
+        if (status === 'installed') waiting = versionId;
+        if (versionId === waiting && status === 'activated') {
+          activated.resolve();
+        }
+      }
+    });
+    await page.send('ServiceWorker.enable', {});
     await page.send('Page.navigate', { url: 'about:blank' });
     await until(`location.href === 'about:blank'`, 15000);
+    await activated.promise;
     await page.navigate('/');
     const ready = await until(
       `(async () => {
