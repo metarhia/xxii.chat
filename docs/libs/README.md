@@ -23,7 +23,7 @@ XXII.chat            product: people, devices, chats, calls, recording
 
 | Library                                   | Version       | Lockfile source                                                                   | Runs in         | Types in `reference/`                                        |
 | ----------------------------------------- | ------------- | --------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------ |
-| [Impress](impress.md)                     | 3.1.2         | Git `5c89a50` [metarhia/impress](https://github.com/metarhia/impress)             | server          | `impress.d.ts`, `config.d.ts`, `core.d.ts`, `procedure.d.ts` |
+| [Impress](impress.md)                     | 3.1.2         | Git `ca0bef2` [metarhia/impress](https://github.com/metarhia/impress)             | server          | `impress.d.ts`, `config.d.ts`, `core.d.ts`, `procedure.d.ts` |
 | [Metacom](metacom.md)                     | 3.2.6         | Git `e0f421b` [metarhia/metacom](https://github.com/metarhia/metacom)             | server, browser | `metacom.d.ts`                                               |
 | [GlobalStorage](globalstorage.md)         | 1.0.0         | Git `4d58cca` [metarhia/globalstorage](https://github.com/metarhia/globalstorage) | server, browser | `globalstorage.d.ts`                                         |
 | [metaice](metaice.md)                     | 0.0.1         | Git `65bdaad` [metarhia/metaice](https://github.com/metarhia/metaice)             | server          | `metaice.d.ts`                                               |
