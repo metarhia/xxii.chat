@@ -33,11 +33,11 @@
     "node": ">=24"
   },
   "devDependencies": {
-    "@types/node": "^25.0.10",
-    "eslint": "^9.39.1",
-    "eslint-config-metarhia": "^9.1.5",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "eslint-config-metarhia": "^10.0.1",
     "prettier": "^3.8.1",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "globalstorage": "git+https://github.com/metarhia/globalstorage.git#xxii-unified",
