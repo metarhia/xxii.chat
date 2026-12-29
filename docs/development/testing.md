@@ -206,6 +206,9 @@ reverse order and cleanup continues if a step throws.
   `openChat(browser, session, chat)` opens another chat, and `foundChat` of
   `test/fixtures/chat-found.js` founds a chat, group, closed group or feed
   with a name and opens it.
+- In `test/call-scenarios.js`, wait for `app.groups.roleOf(chat)` to return
+  `'owner'` in the caller's tab before starting the group call. Invitees can
+  accept before the caller's tab learns its role.
 - `startCall(t, browser)` from `test/fixtures/media-call.js` joins two
   accounts in the node's general chat and waits for both media links.
   It returns the tabs as `first` and `second` and their session IDs as

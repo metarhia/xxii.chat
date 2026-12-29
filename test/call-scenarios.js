@@ -364,6 +364,9 @@ const acceptGroup = (chat) => `const chat = ${JSON.stringify(chat)};
   app.groups.accept(chat);
   return !app.groups.isRequest(chat);`;
 
+const ownsGroup = (chat) =>
+  `return app.groups.roleOf(${JSON.stringify(chat)}) === 'owner';`;
+
 const joinGroupCall = (chat, call, token) => {
   const options = JSON.stringify({ call, token });
   return `app.selectChat(${JSON.stringify(chat)});
@@ -402,7 +405,7 @@ test('a group call: a reader listens, others see nothing', async (t) => {
   for (const person of [member, second, reader]) {
     await waitFor(browser, person.sessionId, acceptGroup(chat), 30000);
   }
-  await front(browser, owner.sessionId);
+  await waitFront(browser, owner.sessionId, ownsGroup(chat));
   await run(
     owner.sessionId,
     `app.selectChat(${JSON.stringify(chat)});
