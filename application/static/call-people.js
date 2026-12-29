@@ -1,9 +1,9 @@
+import { formatNumber, t } from './locale.js';
 import { userName } from './names.js';
-import { createButton } from './record-panel.js';
 import { createSideBar, createSideBody } from './call-side.js';
 import { rosterOf } from './call-hands.js';
 import { createStageLists } from './studio-view.js';
-import { labeled, optionOf } from './view.js';
+import { actionButton, labeled, optionOf } from './view.js';
 
 const TAG = 'xxii-call-people';
 const POLICIES = ['open', 'link', 'approval'];
@@ -11,8 +11,10 @@ const POLICIES = ['open', 'link', 'approval'];
 const field = (doc) => {
   const select = doc.createElement('select');
   select.id = 'call-policy';
-  for (const value of POLICIES) select.append(optionOf(value, value));
-  return labeled(select, 'policy');
+  for (const value of POLICIES) {
+    select.append(optionOf(value, t(`call.people.policy.${value}`)));
+  }
+  return labeled(select, t('call.people.policy'));
 };
 
 const register = () => {
@@ -41,8 +43,8 @@ const register = () => {
       this.#copy.classList.toggle('hidden', !showCopy);
       const opted = view.optedOut === true;
       this.#optOut.textContent = opted
-        ? 'opted out of recordings · undo'
-        : 'opt out of recordings';
+        ? t('call.people.optOut.undo')
+        : t('call.people.optOut');
       this.#optOut.setAttribute('aria-pressed', `${opted}`);
     }
 
@@ -56,13 +58,13 @@ const register = () => {
       const host = doc.createElement('div');
       host.className = 'call-host hidden';
       const policy = field(doc);
-      const muteAll = createButton('mute-all', 'Mute all');
-      const lock = createButton('lock', 'Lock');
-      const lower = createButton('lower-hands', 'Lower all hands');
+      const muteAll = actionButton('mute-all', t('call.people.muteAll'));
+      const lock = actionButton('lock', t('call.people.lock'));
+      const lower = actionButton('lower-hands', t('call.people.lowerHands'));
       host.append(muteAll, lower, lock, policy);
-      const copy = createButton('copy-link', 'copy link');
+      const copy = actionButton('copy-link', t('call.people.copy'));
       copy.classList.add('hidden');
-      const optOut = createButton('opt-out', 'opt out of recordings');
+      const optOut = actionButton('opt-out', t('call.people.optOut'));
       optOut.classList.add('people-opt-out');
       optOut.setAttribute('aria-pressed', 'false');
       const body = createSideBody(lobby, roster, host);
@@ -79,7 +81,9 @@ const register = () => {
     #paintHost(view) {
       this.#host.classList.toggle('hidden', !view.isAdmin);
       if (!view.isAdmin) return;
-      this.#lock.textContent = view.locked ? 'Unlock' : 'Lock';
+      this.#lock.textContent = view.locked
+        ? t('call.people.unlock')
+        : t('call.people.lock');
       const select = this.#policy;
       const current = POLICIES.includes(view.policy) ? view.policy : 'link';
       const active = this.ownerDocument.activeElement;
@@ -92,17 +96,17 @@ const register = () => {
       const show = view.isAdmin && view.lobby.length > 0;
       box.classList.toggle('hidden', !show);
       if (!show) return;
-      box.append(createButton('admit-all', 'admit all'));
+      box.append(actionButton('admit-all', t('call.people.admitAll')));
       for (const item of view.lobby) {
         const row = this.ownerDocument.createElement('div');
         row.className = 'lobby-row';
         row.dataset.endpoint = item.endpoint;
         const name = this.ownerDocument.createElement('span');
-        name.textContent = userName(item.nick) || 'someone';
+        name.textContent = userName(item.nick) || t('call.someone.low');
         row.append(
           name,
-          createButton('admit', 'admit'),
-          createButton('deny', 'deny'),
+          actionButton('admit', t('call.people.admit')),
+          actionButton('deny', t('call.people.deny')),
         );
         box.append(row);
       }
@@ -147,20 +151,25 @@ const register = () => {
       if (order) {
         const hand = doc.createElement('span');
         hand.className = 'roster-hand';
-        hand.textContent = `✋ ${order}`;
-        hand.setAttribute('aria-label', `hand raised, number ${order}`);
+        hand.textContent = `✋ ${formatNumber(order)}`;
+        hand.setAttribute('aria-label', t('call.tile.handRaised', { order }));
         item.append(hand);
-        if (view.isAdmin) item.append(createButton('lower-hand', 'lower'));
+        if (view.isAdmin) {
+          item.append(actionButton('lower-hand', t('call.people.lower')));
+        }
       }
       if (person.optOut) {
         const opted = doc.createElement('span');
         opted.className = 'roster-opted';
-        opted.textContent = 'opted out';
+        opted.textContent = t('call.people.optedOut');
         item.append(opted);
       }
-      const menu = createButton('roster-menu', '⋯');
+      const menu = actionButton('roster-menu', '⋯');
       menu.classList.add('roster-menu');
-      menu.setAttribute('aria-label', `Options for ${name.textContent}`);
+      menu.setAttribute(
+        'aria-label',
+        t('call.people.options', { name: name.textContent }),
+      );
       menu.setAttribute('aria-haspopup', 'menu');
       menu.setAttribute('aria-expanded', 'false');
       item.append(menu);

@@ -1,5 +1,12 @@
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
+import { delay } from './metautil.js';
+import { releaseMedia } from './view.js';
+
 const MEDIA_TIMEOUT = 12000;
+
 const CHECK_MS = 5;
+const HELD_S = 0.1;
 
 const waitForMedia = (video, type, signal, action) => {
   signal.throwIfAborted();
@@ -14,14 +21,14 @@ const waitForMedia = (video, type, signal, action) => {
       else resolve();
     };
     timer = setTimeout(
-      () => finish(new Error('The recording took too long to load or seek.')),
+      () => finish(textError('recording.error.mediaTimeout')),
       MEDIA_TIMEOUT,
     );
     video.addEventListener(type, () => finish(), options);
     video.addEventListener(
       'error',
       () => {
-        finish(new Error('The recording could not be decoded.'));
+        finish(textError('recording.error.mediaDecode'));
       },
       options,
     );
@@ -81,9 +88,7 @@ class PartPlayer {
 
   clear() {
     const video = this.video;
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
+    releaseMedia(video);
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = '';
     this.part = null;
@@ -118,7 +123,7 @@ const playUntil = async (video, end, signal, onStart, onTime) => {
         onTime?.(Math.min(end, time));
         if (time >= end || video.ended) return void finish();
         if (performance.now() - advancedAt > MEDIA_TIMEOUT) {
-          finish(new Error('Playback stopped advancing.'));
+          finish(textError('recording.error.mediaStall'));
         }
       };
       timer = setInterval(check, CHECK_MS);
@@ -126,7 +131,7 @@ const playUntil = async (video, end, signal, onStart, onTime) => {
       video.addEventListener(
         'error',
         () => {
-          finish(new Error('The recording could not be played.'));
+          finish(textError('recording.error.mediaPlay'));
         },
         options,
       );
@@ -142,6 +147,24 @@ const playUntil = async (video, end, signal, onStart, onTime) => {
   }
 };
 
+const dropHeldSound = async (video, audio, signal) => {
+  video.muted = true;
+  try {
+    await waitForMedia(video, 'playing', signal, () => video.play());
+    const until = audio.currentTime + HELD_S;
+    const deadline = performance.now() + MEDIA_TIMEOUT;
+    while (audio.currentTime < until) {
+      if (performance.now() > deadline) {
+        throw textError('recording.error.mediaStall');
+      }
+      await delay(CHECK_MS, signal);
+    }
+  } finally {
+    video.pause();
+    video.muted = false;
+  }
+};
+
 const readPart = async (player, part, signal, allowAudio = false) => {
   await player.open(part, signal);
   const video = player.video;
@@ -152,7 +175,9 @@ const readPart = async (player, part, signal, allowAudio = false) => {
     !Number.isSafeInteger(duration) ||
     duration <= 0
   ) {
-    throw new Error(`${part.name || 'The video'} has no playable duration.`);
+    throw textError('recording.error.noDuration', {
+      name: part.name || t('chat.video'),
+    });
   }
   const stream = video.captureStream?.() ?? video.mozCaptureStream?.();
   const noStream = Boolean(stream) && stream.getAudioTracks().length === 0;
@@ -163,4 +188,4 @@ const readPart = async (player, part, signal, allowAudio = false) => {
   return { ...part, duration, width, height, audio };
 };
 
-export { PartPlayer, playUntil, readPart };
+export { PartPlayer, playUntil, dropHeldSound, readPart };

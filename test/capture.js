@@ -70,7 +70,10 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       assert.equal(
         await run(`const screen =
         document.querySelector('${PANEL} xxii-call-view');
-      return app.capture.media.cameraOn === true &&
+      return !app.capture.isHandRaised() &&
+      !app.capture.isPanelShown('people') &&
+      !app.capture.isPanelShown('chat') &&
+      app.capture.media.cameraOn === true &&
       app.capture.media.micOn === true &&
       app.capture.options.screenAudio === false &&
       screen.dataset.mode === 'capture' &&
@@ -84,17 +87,11 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       app.capture.media.screenTrack?.readyState === 'live' &&
       app.capture.media.cameraTrack?.readyState === 'live';`);
       await wait(picture(['screen', 'camera']));
-      assert.equal(
-        await run(`
-      const tiles = app.capture.compositor.tiles;
-      const screen = tiles[0];
-      const camera = tiles[1];
-      return camera.x > screen.x && camera.y > screen.y &&
-        camera.x + camera.width < screen.x + screen.width &&
-        camera.y + camera.height < screen.y + screen.height;
-    `),
-        true,
-      );
+      // The camera moves from the full picture into the corner
+      await wait(`const [screen, camera] = app.capture.compositor.tiles;
+        return camera.x > screen.x && camera.y > screen.y &&
+          camera.x + camera.width < screen.x + screen.width &&
+          camera.y + camera.height < screen.y + screen.height;`);
       await click(CAMERA);
       await wait(picture(['screen']));
       await click(CAMERA);
@@ -126,6 +123,14 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       await wait(`const meta = document.getElementById('panel-meta');
         return !meta.hidden && /^\\d\\d:\\d\\d · [\\d.]+ \\w+$/.test(
           meta.textContent);`);
+      const isWarned = `const text = 'This device is too slow for the ' +
+          'recording: some sound is lost';
+        const notes = document.querySelectorAll('${PANEL} .call-note');
+        return [...notes].some((note) => note.textContent === text);`;
+      await run('await app.capture.mixer.context.suspend();');
+      await wait(isWarned);
+      await run('await app.capture.mixer.context.resume();');
+      await wait(isWarned.replace('return ', 'return !'), 20000);
       await click(PAUSE);
       await wait(`return app.capture.recorder.state === 'paused';`);
       await click(PAUSE);
@@ -234,7 +239,10 @@ test('solo capture', { timeout: 180000 }, async (t) => {
       assert.equal(saved.meta.call, '');
       assert.equal(saved.meta.chat, saved.chat);
       assert.ok(saved.meta.stopped >= saved.meta.timestamp);
-      assert.match(saved.text, /^● @alex captured \d+ min▶ watch$/);
+      assert.match(
+        saved.text.replace(/[\u2068\u2069]/g, ''),
+        /^● @alex captured \d+ min▶ watch$/,
+      );
       assert.equal(saved.confirms.length, 2);
       assert.match(saved.confirms[0], /Stop the recording/);
       assert.deepEqual(saved.general, []);

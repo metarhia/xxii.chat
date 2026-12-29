@@ -1,5 +1,5 @@
 import { plainInline } from './markdown.js';
-import { plural } from './view.js';
+import { t } from './locale.js';
 import { settle } from './contributions.js';
 
 const choiceKey = ({ label, occurrence }) =>
@@ -58,7 +58,7 @@ const votesOf = (replica, chat, me) => {
   return results;
 };
 
-const countOf = (count) => plural(count, 'vote', 'votes');
+const countOf = (count) => t('chat.vote.count', { count });
 
 const voteControls = (blocks, results, cast) => {
   const previous = new Map(results.map((result) => [result.key, result]));
@@ -73,7 +73,10 @@ const voteControls = (blocks, results, cast) => {
       tally.textContent = countOf(count);
       box.className = 'vote-choice';
       box.dataset.choice = key;
-      box.setAttribute('aria-label', `Vote for ${label}, ${tally.textContent}`);
+      box.setAttribute(
+        'aria-label',
+        t('chat.vote.aria', { label, tally: tally.textContent }),
+      );
       box.checked = checked;
       box.disabled = false;
       box.onchange = async () => {
@@ -97,11 +100,14 @@ const showPreviousVotes = (container, votes) => {
   const details = document.createElement('details');
   details.className = 'previous-votes';
   const summary = document.createElement('summary');
-  summary.textContent = 'Votes for previous options';
+  summary.textContent = t('chat.vote.previous');
   const list = document.createElement('ul');
   for (const { label, count } of votes) {
     const item = document.createElement('li');
-    item.textContent = `${label} · ${countOf(count)}`;
+    item.textContent = t('chat.vote.previousItem', {
+      label,
+      tally: countOf(count),
+    });
     list.append(item);
   }
   details.append(summary, list);

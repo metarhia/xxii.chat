@@ -127,8 +127,12 @@ const action = (name, id = '') =>
   `[data-studio-action="${name}"]${id ? `[data-id="${id}"]` : ''}`;
 const buttonId = (selector) =>
   `return document.querySelector(${quote(selector)})?.dataset.id;`;
-const assetId = (name) =>
-  buttonId(`${action('delete-asset')}[aria-label="Delete ${name}"]`);
+const assetId = (name) => `
+  const label = ${quote(`Delete ${name}`)};
+  const plain = (node) =>
+    node.getAttribute('aria-label').replace(/[\\u2068\\u2069]/g, '');
+  const buttons = document.querySelectorAll(${quote(action('delete-asset'))});
+  return [...buttons].find((node) => plain(node) === label)?.dataset.id;`;
 const chosen = (id) =>
   `return document.querySelector(${quote(action('switch-scene', id))})
     ?.getAttribute('aria-pressed') === 'true';`;
@@ -499,7 +503,8 @@ test(
         [...panel.querySelectorAll('[data-record]')]
           .filter((control) => control !== quality)
           .every((control) => control.disabled) &&
-        panel.querySelector('.record-follows').textContent ===
+        panel.querySelector('.record-follows').textContent
+          .replace(/[\\u2068\\u2069]/g, '') ===
           'Program follows the Studio scene Warm';
     `),
       true,
@@ -599,7 +604,8 @@ test(
     );
     await wait(`
       const notice = document.querySelector('.studio-status');
-      return notice.textContent.includes('10 MB');
+      const text = notice.textContent.replace(/[\\u2068\\u2069]/g, '');
+      return text.includes('10 MB');
     `);
     await upload(page, assetFile);
     const image = await wait(assetId('Green.svg'));

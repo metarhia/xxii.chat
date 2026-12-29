@@ -199,7 +199,7 @@ for (const failPage of [false, true]) {
     if (failPage) {
       assert.deepEqual(posted[0], {
         type: 'xxii:ring',
-        title: '@Ada is calling',
+        title: '\u2068@Ada\u2069 is calling',
         tag: 'call:tab',
       });
     }

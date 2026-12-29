@@ -224,6 +224,7 @@ const createDevice = async (lib, options = {}) => {
     storage,
     account,
     keyOf,
+    isStored: options.isStored,
     nodeBlobs: node?.blobsFor() ?? null,
     peers: mesh ? mesh.peers : undefined,
     broadcast: (name, data) => events.push({ name, data }),

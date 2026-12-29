@@ -3,36 +3,19 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
-    const { patch } = open('test/fixtures/multi-device/session-client.js');
-    const { connectGuest } = open('test/fixtures/multi-device/node-client.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
+    const { patch } = open('./test/fixtures/multi-device/session-client.js');
+    const { connectGuest } = open(
+      './test/fixtures/multi-device/node-client.js',
+    );
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.33', isRefused });
+    const { ok, isCode } = kit;
     const service = domain.links;
     const { storage } = db.globalstorage;
 
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code} ${value?.cause}`);
-      return value;
-    };
-    const isCode = (value, code) => {
-      node.assert.ok(isRefused(value), `${code} expected`);
-      node.assert.strictEqual(value.code, code);
-    };
-
-    const store = async (bytes) => {
-      const size = bytes.length;
-      const draft = await storage.binary.open({ namespace: 'files', size });
-      await draft.write(bytes, 0);
-      const binary = await draft.seal();
-      await draft.close();
-      return binary;
-    };
+    const store = (bytes) => kit.store(storage, bytes);
     const tokenOf = () => node.crypto.randomBytes(32).toString('base64url');
     const hashOf = (token) =>
       node.crypto.hash('sha256', Buffer.from(token, 'base64url'), 'base64url');
@@ -282,6 +265,19 @@
           node.assert.strictEqual(joined, null);
         }
         node.assert.strictEqual(reads, 8);
+        const codeOf = async (source) => {
+          const args = { token: tokenOf(), id: room };
+          return (await service.linked(guestOf(source), args)).code;
+        };
+        for (let i = 1; i <= 4; i++) {
+          node.assert.strictEqual(
+            await codeOf(`2001:db8:33:1::${i}`),
+            'files/unknown',
+          );
+        }
+        const [near, far] = ['2001:db8:33:1::5', '2001:db8:33:2::1'];
+        node.assert.strictEqual(await codeOf(near), 'chats/rate');
+        node.assert.strictEqual(await codeOf(far), 'files/unknown');
       } finally {
         restoreRead();
         restoreRate();
@@ -316,7 +312,10 @@
           const first = readerOf('10.0.34.1');
           await take(first);
           await busy(first);
-          for (let n = 2; n <= account / address; n++) {
+          await take(readerOf('2001:db8:34:1::1'));
+          await busy(readerOf('2001:db8:34:1::2'));
+          await take(readerOf('2001:db8:34:2::1'));
+          for (let n = 4; n <= account / address; n++) {
             await take(readerOf(`10.0.34.${n}`));
           }
           await busy(readerOf('10.0.34.250'));

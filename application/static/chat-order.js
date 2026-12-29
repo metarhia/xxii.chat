@@ -2,7 +2,7 @@ import { fail } from './canonical.js';
 import { isShown } from './chat-entry.js';
 import { boundedTime, later } from './chat-states.js';
 import { queryPage } from './query-pages.js';
-import { productId, productRecord } from './storage-schema.js';
+import { productRecord } from './storage-schema.js';
 import { storageProducts } from './storage-products.js';
 
 const ORDER = 'chat-order';
@@ -48,9 +48,7 @@ const createChatOrder = (storage, replica) => {
   };
 
   const drop = async (chat, opId) => {
-    const scope = scopeOf(chat);
-    const id = productId(ORDER, scope, opId);
-    await storage.delete(id, { entity: ORDER, scope });
+    await products.delete(ORDER, scopeOf(chat), opId);
   };
 
   const change = (chat, { type, target, seq }) => {

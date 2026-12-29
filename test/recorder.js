@@ -116,6 +116,8 @@ const createWriter = (extra = {}) => {
   return writer;
 };
 
+const WEBM = 'video/webm;codecs=vp9,opus';
+
 const posterBlob = { arrayBuffer: async () => new ArrayBuffer(8) };
 
 const createSetup = async (supported, extra = {}) => {
@@ -286,12 +288,14 @@ test('pause stops the clock and resume continues it', async () => {
   time.now = 3000;
   recorder.pause();
   assert.equal(recorder.state, 'paused');
+  await flush();
   assert.equal(created[0].state, 'paused');
   time.now = 9000;
   assert.equal(recorder.activeMs, 2000);
   recorder.pause();
   recorder.resume();
   assert.equal(recorder.state, 'recording');
+  await flush();
   assert.equal(created[0].state, 'recording');
   time.now = 10000;
   assert.equal(recorder.activeMs, 3000);
@@ -311,6 +315,7 @@ test('a paused recording can stop and counts only recorded time', async () => {
   await recorder.start({ ...info, id: 'r-3' });
   time.now = 2500;
   recorder.pause();
+  await flush();
   time.now = 8000;
   await recorder.stop();
   const close = writer.calls.find((call) => call[0] === 'close');
@@ -343,6 +348,235 @@ test('a writer failure aborts the recording and reports it', async () => {
     ['ok', 'bad'],
   );
   assert.equal(recorder.meta.state, 'interrupted');
+});
+
+test('a long freeze ends the recording where it began', async () => {
+  const { recorder, writer, time, created } = await createSetup([WEBM]);
+  const failures = [];
+  recorder.on('failure', ({ code }) => failures.push(code));
+  await recorder.start({ ...info, id: 'r-5' });
+  const [source] = created;
+  time.now = 2000;
+  source.emit('dataavailable', { data: slowBlob('before', 1) });
+  time.now = 2000 + 299000;
+  source.emit('dataavailable', { data: slowBlob('kept', 1) });
+  assert.deepEqual(failures, []);
+  time.now += 300000;
+  source.emit('dataavailable', { data: slowBlob('after', 1) });
+  source.emit('dataavailable', { data: slowBlob('later', 1) });
+  const meta = await recorder.stop();
+  assert.deepEqual(failures, ['recording.error.stoodStill']);
+  assert.equal(meta.state, 'done');
+  assert.equal(meta.duration, 300000);
+  const writes = writer.calls.filter(([name]) => name === 'write');
+  assert.deepEqual(
+    writes.map(([, text]) => text),
+    ['before', 'kept'],
+  );
+});
+
+test('a freeze during a pause does not end the recording', async () => {
+  const { recorder, time, created } = await createSetup([WEBM]);
+  recorder.on('failure', assert.fail);
+  await recorder.start({ ...info, id: 'r-6' });
+  recorder.pause();
+  await flush();
+  time.now += 3600000;
+  recorder.resume();
+  await flush();
+  time.now += 1000;
+  created[0].emit('dataavailable', { data: slowBlob('after', 1) });
+  const meta = await recorder.stop();
+  assert.equal(meta.duration, 1000);
+});
+
+const installSound = (t, createReadable) => {
+  const events = [];
+  globalThis.MediaStreamTrackProcessor = class {
+    constructor() {
+      this.readable = createReadable();
+    }
+  };
+  globalThis.MediaStreamTrackGenerator = class {
+    constructor() {
+      const write = ({ timestamp }) => void events.push(timestamp / 1000);
+      this.writable = new WritableStream({ write });
+      this.stop = () => void events.push('end');
+    }
+  };
+  globalThis.AudioData = class {
+    constructor(fields) {
+      Object.assign(this, fields);
+    }
+  };
+  t.after(() => {
+    delete globalThis.MediaStreamTrackProcessor;
+    delete globalThis.MediaStreamTrackGenerator;
+    delete globalThis.AudioData;
+  });
+  return events;
+};
+
+const slowSound = (t) => {
+  installSound(t, () => new ReadableStream({}));
+  const gate = Promise.withResolvers();
+  const Generator = globalThis.MediaStreamTrackGenerator;
+  globalThis.MediaStreamTrackGenerator = class extends Generator {
+    constructor() {
+      super();
+      this.writable = new WritableStream({ write: () => gate.promise });
+    }
+  };
+  return gate;
+};
+
+const SLEEPS = [
+  { action: 'pause', hasChunk: true },
+  { action: 'pause', hasChunk: false },
+  { action: 'stop', hasChunk: true },
+  { action: 'stop', hasChunk: false },
+];
+
+for (const { action, hasChunk } of SLEEPS) {
+  const rest = hasChunk ? 'a chunk' : 'nothing';
+  test(`an hour asleep as a ${action} ends, then ${rest}`, async (t) => {
+    const gate = slowSound(t);
+    const { recorder, writer, time, created } = await createSetup([WEBM]);
+    const failures = [];
+    recorder.on('failure', ({ code }) => failures.push(code));
+    await recorder.start({ ...info, id: 'r-7' });
+    const [source] = created;
+    time.now += 2000;
+    source.emit('dataavailable', { data: slowBlob('before', 1) });
+    time.now += 500;
+    const ended = recorder[action]();
+    await flush();
+    time.now += 3600000;
+    gate.resolve();
+    const data = slowBlob('after', 1);
+    if (hasChunk) source.emit('dataavailable', { data });
+    await ended;
+    for (let i = 0; i < 200 && source.state === 'recording'; i++) {
+      await delay(10);
+    }
+    const meta = await recorder.stop();
+    assert.equal(meta.state, 'done');
+    assert.equal(meta.duration, 2000);
+    const isPause = action === 'pause';
+    assert.deepEqual(failures, isPause ? ['recording.error.stoodStill'] : []);
+    const writes = writer.calls.filter(([name]) => name === 'write');
+    assert.deepEqual(
+      writes.map(([, text]) => text),
+      ['before'],
+    );
+  });
+}
+
+test('an hour asleep in a pause that is over soon ends it all', async (t) => {
+  const gate = slowSound(t);
+  const { recorder, time, created } = await createSetup([WEBM]);
+  const failures = [];
+  recorder.on('failure', ({ code }) => failures.push(code));
+  await recorder.start({ ...info, id: 'r-7' });
+  const [source] = created;
+  time.now += 2000;
+  source.emit('dataavailable', { data: slowBlob('before', 1) });
+  time.now += 500;
+  recorder.pause();
+  recorder.resume();
+  await flush();
+  time.now += 3600000;
+  gate.resolve();
+  for (let i = 0; i < 200 && !failures.length; i++) await delay(10);
+  time.now += 7000;
+  const meta = await recorder.stop();
+  assert.deepEqual(failures, ['recording.error.stoodStill']);
+  assert.equal(meta.duration, 2000);
+  assert.equal(recorder.activeMs, 2000);
+});
+
+test('a failure at the start aborts the recording', async (t) => {
+  const { recorder, writer, created } = await createSetup([WEBM]);
+  const events = installSound(t, () => {
+    throw new Error('no samples');
+  });
+  await assert.rejects(recorder.start(info), { message: 'no samples' });
+  assert.equal(created[0].state, 'inactive');
+  assert.equal(recorder.state, 'idle');
+  assert.equal(writer.calls.at(-1)[0], 'abort');
+  assert.deepEqual(events, ['end']);
+});
+
+test('a failure of the sound keeps what is recorded', async (t) => {
+  const { recorder, writer, created } = await createSetup([WEBM]);
+  let source = null;
+  const start = (controller) => void (source = controller);
+  installSound(t, () => new ReadableStream({ start }));
+  const failure = new Promise((resolve) => {
+    recorder.on('failure', resolve);
+  });
+  await recorder.start(info);
+  created[0].emit('dataavailable', { data: slowBlob('kept', 1) });
+  source.error(new Error('sound broke'));
+  assert.equal((await failure).message, 'sound broke');
+  const meta = await recorder.stop();
+  assert.equal(meta.state, 'done');
+  const kinds = writer.calls.map((call) => call[0]);
+  assert.deepEqual(kinds, ['open', 'write', 'poster', 'close']);
+});
+
+test('a recorder pauses and stops only after its sound', async (t) => {
+  const { recorder, created } = await createSetup([WEBM]);
+  const now = { at: 1000 };
+  t.mock.method(performance, 'now', () => now.at);
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  let source = null;
+  const events = installSound(t, () => {
+    const start = (controller) => void (source = controller);
+    const cancel = () => void (source = null);
+    return new ReadableStream({ start, cancel });
+  });
+  const pass = async (ms) => {
+    for (let spent = 0; spent < ms; spent += 10) {
+      source?.enqueue({
+        sampleRate: 48000,
+        numberOfChannels: 1,
+        timestamp: now.at * 1000,
+        numberOfFrames: 480,
+        copyTo: () => undefined,
+        close: () => undefined,
+      });
+      now.at += 10;
+      t.mock.timers.tick(10);
+      await new Promise((resolve) => void setImmediate(resolve));
+    }
+  };
+  await recorder.start(info);
+  const [part] = created;
+  for (const name of ['pause', 'resume', 'stop']) {
+    const act = part[name].bind(part);
+    part[name] = () => {
+      events.push([name, now.at]);
+      act();
+    };
+  }
+  for (const action of ['pause', 'resume', 'stop']) {
+    await pass(200);
+    events.push([`${action} asked`, now.at]);
+    recorder[action]();
+  }
+  await pass(200);
+  await recorder.stop();
+  const names = events.map((event) => event[0] ?? event);
+  const timeOf = (name) => events[names.indexOf(name)][1];
+  for (const name of ['pause', 'stop']) {
+    const last = events.slice(0, names.indexOf(name)).findLast(Number);
+    const short = timeOf(`${name} asked`) - (last + 10 - 80);
+    assert.ok(short >= 0 && short <= 10, `${name}: ${short} ms`);
+    assert.ok(timeOf(name) >= last + 10);
+  }
+  const between = events.slice(names.indexOf('pause'), names.indexOf('resume'));
+  assert.equal(between.some(Number), false);
 });
 
 test('recorder refuses to start without a supported format', async () => {

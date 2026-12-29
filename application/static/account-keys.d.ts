@@ -61,6 +61,9 @@ declare function personalKey(
 ): Promise<Uint8Array>;
 declare function nameKey(seed: Uint8Array, userId: string): Promise<Uint8Array>;
 declare function nameOf(key: Uint8Array, clear: string): Promise<string>;
+/** The text of a public key that a seed can be sealed for. */
+declare function isPublicText(text: unknown): boolean;
+declare function isSeal(pair: unknown): pair is Seal;
 
 export {
   Seal,
@@ -80,4 +83,6 @@ export {
   personalKey,
   nameKey,
   nameOf,
+  isPublicText,
+  isSeal,
 };

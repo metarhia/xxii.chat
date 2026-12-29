@@ -9,11 +9,12 @@ const SCOPE = `personal:${'U'.repeat(21)}A`;
 const KEY = `${'K'.repeat(42)}A`;
 
 const load = async () => {
-  const [shares, links] = await Promise.all([
+  const [shares, links, ids] = await Promise.all([
     import('../application/static/file-shares.js'),
     import('../application/static/file-links.js'),
+    import('../application/static/ids.js'),
   ]);
-  return { ...shares, ...links };
+  return { ...shares, ...links, ...ids };
 };
 
 const opId = () => randomBytes(16).toString('base64url').slice(0, 22);

@@ -1,7 +1,7 @@
+import { t } from './locale.js';
 import { userName } from './names.js';
 import { createIcon } from './icons.js';
-import { createButton } from './record-panel.js';
-import { emit } from './view.js';
+import { actionButton, emit } from './view.js';
 
 const TAG = 'xxii-incoming-call';
 
@@ -29,7 +29,8 @@ const register = () => {
 
     prepare(nick) {
       this.#mount();
-      this.#text.textContent = `${userName(nick) || 'Someone'} is calling`;
+      const name = userName(nick) || t('call.someone');
+      this.#text.textContent = t('call.incoming.calling', { name });
     }
 
     setNotice(text) {
@@ -47,13 +48,17 @@ const register = () => {
       note.className = 'incoming-note hidden';
       const actions = doc.createElement('div');
       actions.className = 'incoming-actions';
-      const audio = createButton('audio', 'Audio');
-      const video = createButton('video', 'Video');
+      const audio = actionButton('audio', t('call.incoming.audio'));
+      const video = actionButton('video', t('call.incoming.video'));
       audio.prepend(createIcon('phone', doc));
       video.prepend(createIcon('camera', doc));
-      audio.setAttribute('aria-label', 'Answer with audio');
-      video.setAttribute('aria-label', 'Answer with video');
-      actions.append(audio, video, createButton('decline', 'Decline'));
+      audio.setAttribute('aria-label', t('call.incoming.audio.aria'));
+      video.setAttribute('aria-label', t('call.incoming.video.aria'));
+      actions.append(
+        audio,
+        video,
+        actionButton('decline', t('call.incoming.decline')),
+      );
       this.append(text, note, actions);
       this.#text = text;
       this.#note = note;

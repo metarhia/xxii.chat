@@ -30,6 +30,11 @@ interface ChatPagesOptions {
   tell: ChatHeads['tell'];
   /** Loads while the head is ahead of the copy, again later on failure. */
   follow(current: ChatSession, chat: string): Promise<void>;
+  dropReceipt(
+    current: ChatSession,
+    chat: string,
+    opId: string,
+  ): Promise<boolean>;
   nodeHead: ChatHeads['nodeHead'];
   learnComments: ChatHeads['learnComments'];
   learnGroup: ChatRoster['learnGroup'];
@@ -86,8 +91,6 @@ declare const PAGE: number;
 /** Most targets or operations asked or learned at once. */
 declare const MAX_TARGETS: number;
 
-declare function chunksOf<T>(list: T[], size: number): T[][];
-
 /**
  * The entries of chats: fetched from the node in pages and kept in the
  * copy, verified and learned, read back as windows, pins, search results
@@ -95,11 +98,4 @@ declare function chunksOf<T>(list: T[], size: number): T[][];
  */
 declare function createChatPages(options: ChatPagesOptions): ChatPages;
 
-export {
-  ChatPagesOptions,
-  ChatPages,
-  PAGE,
-  MAX_TARGETS,
-  chunksOf,
-  createChatPages,
-};
+export { ChatPagesOptions, ChatPages, PAGE, MAX_TARGETS, createChatPages };

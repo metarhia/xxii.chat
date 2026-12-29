@@ -181,7 +181,8 @@ test(
       side.run(`
       const chat = 'direct:${pair}';
       const mime = 'video/mp4';
-      const clip = await (${fixture})(mime, true);
+      const keys = ${nick === 'ada' ? 2000 : 1000};
+      const clip = await (${fixture})(mime, true, false, keys);
       const file = new File([clip], '${nick}.mp4', { type: mime });
       const files = [await app.holdOne(file, chat)];
       const nick = '${nick}';

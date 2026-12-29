@@ -1,6 +1,7 @@
 import { createIconButton, paintDeviceToggles } from './call-controls.js';
-import { paintReaction, REACT_HINT } from './call-controls.js';
-import { MIC_HINT, CAMERA_HINT } from './call-controls.js';
+import { paintReaction, reactHint } from './call-controls.js';
+import { micHint, cameraHint } from './call-controls.js';
+import { t } from './locale.js';
 import { createVideo, createAvatar, paintPerson } from './call-tile.js';
 import { showTrack, paintSpeaking, floatReaction } from './call-tile.js';
 import { clearReactions, textButton } from './call-tile.js';
@@ -15,19 +16,37 @@ const pipControls = (doc) => {
   name.className = 'pip-name';
   const controls = doc.createElement('div');
   controls.className = 'pip-controls';
-  const back = 'Back to the call';
-  const react = icon(doc, 'reactions', 'react', 'Reactions', REACT_HINT);
+  const back = t('call.pip.back');
+  const react = icon(
+    doc,
+    'reactions',
+    'react',
+    t('call.pip.reactions'),
+    reactHint(),
+  );
   react.setAttribute('aria-haspopup', 'menu');
   react.setAttribute('aria-expanded', 'false');
-  const mic = icon(doc, 'mic', 'mic', 'Microphone', MIC_HINT);
-  const camera = icon(doc, 'camera', 'camera', 'Camera', CAMERA_HINT);
-  const sound = textButton(doc, 'enable-sound', 'enable sound');
+  const mic = icon(doc, 'mic', 'mic', t('call.mini.mic'), micHint());
+  const camera = icon(
+    doc,
+    'camera',
+    'camera',
+    t('call.mini.camera'),
+    cameraHint(),
+  );
+  const sound = textButton(doc, 'enable-sound', t('call.mini.sound'));
   controls.append(
     icon(doc, 'pip-back', 'back', back, back),
     mic,
     camera,
     react,
-    icon(doc, 'leave', 'leave', 'Leave call', 'Leave'),
+    icon(
+      doc,
+      'leave',
+      'leave',
+      t('call.mini.leave'),
+      t('call.mini.leave.hint'),
+    ),
     sound,
   );
   return { nodes: [name, controls], name, mic, camera, react, sound };

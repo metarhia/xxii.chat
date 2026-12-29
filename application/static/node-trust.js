@@ -141,11 +141,7 @@ const verifyNodeIdentity = async (options) => {
   const previous = record?.data.fingerprint;
   const review = { endpoint, previous, fingerprint, userId, deviceId };
   if (previous && previous !== fingerprint) {
-    const approved = options.approval;
-    if (
-      !approved ||
-      Object.keys(review).some((name) => approved[name] !== review[name])
-    ) {
+    if (!isApproved(review, options.approval)) {
       options.onReview(review);
       throw Object.assign(new Error('The selected node identity changed'), {
         code: 'node/identity-changed',

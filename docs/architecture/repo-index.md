@@ -63,17 +63,18 @@ when a module has one.
 | `domain/chats.js`                             | Lists of chats: rights, founding, checks of entries, states, reading, events, sweep |
 | `domain/conversation.js`                      | Invitations, signed requests, acceptances and policies of direct conversations      |
 | `domain/links.js`                             | Links to files of the personal list; reading by token                               |
-| `domain/ice.js`                               | ICE server list from metaice                                                        |
+| `domain/ice.js`                               | ICE server list from metaice, revocation of TURN credentials                        |
 | `domain/pairing.js`                           | Pairing sessions                                                                    |
 | `domain/periods.js`                           | Hashes of periods: reading, events, clock, admin keys, the stepwise check           |
 | `domain/personal.js`                          | The personal list: rules, index of names, erasure after checkpoints                 |
 | `domain/presence.js`                          | Who is online in a shared scope; delivery of signals                                |
 | `domain/stream.js`                            | WHIP relay with address checks                                                      |
 | `domain/video.js`                             | Rooms of a file: who may read it now joins, by link or open chat                    |
-| `domain/*.test.js`, `lib/limiter.test.js`     | Backend tests beside the code                                                       |
-| `lib/limiter.js`                              | Rate limits                                                                         |
-| `lib/shared.js`                               | Load a browser module on the server; coded refusals                                 |
-| `schemas/`                                    | Impress schemas. Storage uses `static/storage-schema.js`                            |
+| `domain/*.test.js`, `lib/*.test.js`           | Backend tests beside the code                                                       |
+| `lib/limiter.js`                              | Rate limits; drops passed windows from a full table                                 |
+| `lib/shared.js`                               | Browser modules on the server; coded refusals; safe emit; address for limits        |
+| `lib/signal.js`                               | Shape and bounds of a relayed RTC frame: presence, video rooms                      |
+| `schemas/`                                    | Name and types of the database for Impress. Entities: `static/storage-schema.js`    |
 | `cert/default/`                               | Script for a self-signed certificate                                                |
 | `bus/`, `doc/`, `resources/`, `test/`, `tmp/` | Empty folders that Impress expects                                                  |
 
@@ -88,31 +89,32 @@ rate once. The handler checks ownership of the operation or endpoint.
 
 ### Start, shell and application object
 
-| File                  | Purpose                                                                              | S   |
-| --------------------- | ------------------------------------------------------------------------------------ | --- |
-| `index.html`          | Page of the chat; loads `bootstrap.js` on the first visit                            |     |
-| `chat-shell.html`     | Page of the chat after the worker is installed; loads `app-shell.js` and `domain.js` |     |
-| `watch.html`          | Page of a shared video; first visit                                                  |     |
-| `watch-shell.html`    | Page of a shared video after the worker is installed                                 |     |
-| `.404.html`           | Page for unknown addresses                                                           |     |
-| `default.css`         | All styles of the application                                                        |     |
-| `markdown.css`        | Styles of formatted messages                                                         |     |
-| `manifest.json`       | Web app manifest; holds the displayed version                                        |     |
-| `package.json`        | Marks the folder as ES modules for Node.js                                           |     |
-| `favicon.ico`         | Icon                                                                                 |     |
-| `favicon.png`         | Icon                                                                                 |     |
-| `icon.svg`            | Icon of the installed app                                                            |     |
-| `metarhia.png`        | Logo                                                                                 |     |
-| `metarhia.svg`        | Logo                                                                                 |     |
-| `bootstrap.js`        | Register the Service Worker, wait for it, reload; show and log a failed start        |     |
-| `theme.js`            | Apply theme, text size and density before the first paint                            |     |
-| `app-shell.js`        | Markup of the main screen made of custom elements                                    |     |
-| `application.js`      | `Application`: connection to the worker, storage errors, units, start of the tab     |     |
-| `domain.js`           | `app`, the main object of a tab: chats, messages, calls, navigation                  |     |
-| `domain-logical.js`   | Part of `app` for direct conversations and contact trust                             |     |
-| `domain-sync.js`      | Part of `app` for data shared between devices: drafts, read marks                    |     |
-| `protocol.js`         | Protocol version shared by browser and server                                        | S   |
-| `release-contract.js` | Worker contract number, release file and channel names                               |     |
+| File                  | Purpose                                                                          | S   |
+| --------------------- | -------------------------------------------------------------------------------- | --- |
+| `index.html`          | Page of the chat; loads `bootstrap.js` on the first visit                        |     |
+| `chat-shell.html`     | Page of the chat after the worker is installed; loads `boot.js` then `domain.js` |     |
+| `watch.html`          | Page of a shared video; first visit                                              |     |
+| `watch-shell.html`    | Page of a shared video after the worker is installed                             |     |
+| `.404.html`           | Page for unknown addresses                                                       |     |
+| `default.css`         | All styles of the application                                                    |     |
+| `markdown.css`        | Styles of formatted messages                                                     |     |
+| `manifest.json`       | Web app manifest; holds the displayed version                                    |     |
+| `package.json`        | Marks the folder as ES modules for Node.js                                       |     |
+| `favicon.ico`         | Icon                                                                             |     |
+| `favicon.png`         | Icon                                                                             |     |
+| `icon.svg`            | Icon of the installed app                                                        |     |
+| `metarhia.png`        | Logo                                                                             |     |
+| `metarhia.svg`        | Logo                                                                             |     |
+| `bootstrap.js`        | Register the Service Worker, wait for it, reload; show and log a failed start    |     |
+| `theme.js`            | Apply theme, text size, density, language and direction before paint             |     |
+| `app-shell.js`        | Markup of the main screen made of custom elements                                |     |
+| `application.js`      | `Application`: connection to the worker, storage errors, units, start of the tab |     |
+| `domain.js`           | `app`, the main object of a tab: chats, messages, calls, navigation              |     |
+| `domain-logical.js`   | Part of `app` for direct conversations and contact trust                         |     |
+| `domain-sync.js`      | Part of `app` for data shared between devices: drafts, read marks                |     |
+| `protocol.js`         | Protocol version shared by browser and server                                    | S   |
+| `release-contract.js` | Worker contract number, release file and channel names                           |     |
+| `release-download.js` | Download and verify release files with an idle timeout                           |     |
 
 ### Service Worker and storage ownership
 
@@ -124,6 +126,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `chat-lists.js`        | Unit `chat` for sending, reading and following list heads                              |     |
 | `chat-history.js`      | Background loading of direct copies, saved cursors and progress                        |     |
 | `chat-order.js`        | Direct time index, positions of mentions and replies, profile references               |     |
+| `chat-past.js`         | Index of superseded reactions and votes for erasure and restore                        | S   |
 | `direct-key-index.js`  | Current direct keys by account key numbers and commit                                  |     |
 | `direct-pages.js`      | Direct windows, searchable text and consecutive verified positions                     |     |
 | `direct-changes.js`    | Direct changes held and selected on devices and in tabs                                |     |
@@ -132,7 +135,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `chat-roster.js`       | Roster of a chat as the device verified it: founding, leaders and `about`              |     |
 | `chat-profiles.js`     | Pictures of authors by their `profile` entries; the own one written before a message   |     |
 | `chat-following.js`    | The node's catalogue as verified here; followed open chats read after each sign-in     |     |
-| `chat-requests.js`     | Groups of strangers wait for acceptance: what the worker reads of them                 |     |
+| `chat-requests.js`     | What the worker reads of a group before acceptance                                     |     |
 | `chat-changes.js`      | States of targets: edits, deletions, pins, held changes, due erasures                  |     |
 | `chat-heads.js`        | Local heads: summaries, read marks, mentions, replies, heads of the node               |     |
 | `chat-outbox.js`       | Operations that wait for the node, sealed once, in order; entries linked devices offer |     |
@@ -148,7 +151,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `storage-owner.js`     | Choose the owning context and attach the tab's storage worker                          |     |
 | `storage-io-worker.js` | Dedicated worker that writes OPFS files for the owner                                  |     |
 | `storage-commands.js`  | Owner commands for recordings and binary writes                                        |     |
-| `storage-products.js`  | Create, read, change and list typed records                                            | S   |
+| `storage-products.js`  | Create, read, change, delete, evict and list typed records                             | S   |
 | `storage-schema.js`    | Entity schemas of browser and node, record ids and references                          | S   |
 | `storage-retention.js` | Sweep of records past their time                                                       | S   |
 | `storage-usage.js`     | Used space by area, in words                                                           |     |
@@ -160,6 +163,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `site-data.js`         | Remove all local data and tell the other tabs                                          |     |
 | `entity-map.js`        | Map of records with an index by entity                                                 |     |
 | `queue-lock.js`        | In-process queue with a limit                                                          |     |
+| `rerunner.js`          | One run at a time and one more if asked meanwhile, also after a failure                |     |
 | `hash.js`              | SHA-256 of blobs and text                                                              | S   |
 
 ### Conflicts
@@ -206,6 +210,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `contact-request.js`    | `<xxii-contact-request>`: requests, readers, removed members       |     |
 | `access-notice.js`      | `<xxii-access-notice>`: the node has not accepted the account      |     |
 | `recovery-notice.js`    | `<xxii-recovery-notice>`: a lone full device without recovery      |     |
+| `recovery-reminder.js`  | Remember deferrals and wake the notice when one expires            |     |
 | `delivery.js`           | Delivery notes of messages, file progress of sending and download  |     |
 | `access.js`             | Access to the node: state, request, decisions                      |     |
 | `timeline-cards.js`     | Cards of calls and recordings in the timeline                      |     |
@@ -225,7 +230,18 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `toast.js`              | `<xxii-toast>`                                                     |     |
 | `icons.js`              | SVG icons and menu buttons                                         |     |
 | `avatar.js`             | Avatar, color and initials                                         |     |
-| `view.js`               | Small DOM helpers, dates, sizes, plurals                           |     |
+| `view.js`               | Small DOM helpers, dates, sizes                                    |     |
+| `locale.js`             | Texts, language matching, `Intl` formats                           |     |
+| `locale-view.js`        | Fill `data-t` attributes and build sentences from nodes            |     |
+| `coded-error.js`        | Errors with a code and their displayed text                        |     |
+| `locale-en.js`          | English catalogue                                                  |     |
+| `locale-<tag>.js`       | Catalogue of one interface language                                |     |
+| `locale-boot.js`        | Load the tab language and set `lang` and `dir`                     |     |
+| `boot.js`               | Load the language, then the chat or watch module                   |     |
+| `locale-worker.js`      | Set the language of the Service Worker and load its texts          |     |
+| `worker-texts.js`       | Texts the Service Worker builds itself, by language                |     |
+| `startup.js`            | Start, watch and 404 page texts                                    |     |
+| `startup-texts.js`      | Texts of the start pages, by language                              |     |
 | `markdown.js`           | Parse message Markdown                                             |     |
 | `markdown-view.js`      | Build DOM from parsed Markdown                                     |     |
 | `syntax.js`             | Highlight code blocks                                              |     |
@@ -243,7 +259,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `settings-nav.js`           | Navigation between pages                     |     |
 | `settings-rows.js`          | Form rows: switch, select, range and others  |     |
 | `settings-profile.js`       | Name, photo, account                         |     |
-| `settings-appearance.js`    | Theme, text size, density                    |     |
+| `settings-appearance.js`    | Theme, text size, density, language          |     |
 | `settings-notifications.js` | Sounds and notifications                     |     |
 | `settings-media.js`         | Camera, microphone, speaker                  |     |
 | `settings-call-fields.js`   | Call fields used in two places               |     |
@@ -269,9 +285,9 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `canonical.js`               | Canonical JSON, encodings, error helpers                             | S   |
 | `suite.js`                   | Cryptographic suite: hash, Ed25519, X25519, AES-GCM, HKDF            | S   |
 | `hpke.js`                    | HPKE base mode, RFC 9180                                             | S   |
-| `ids.js`                     | Identifier formats and derivation                                    | S   |
+| `ids.js`                     | Identifier formats and derivation, link tokens and their hashes      | S   |
 | `scopes.js`                  | Names of personal and direct scopes                                  | S   |
-| `identity-records.js`        | Descriptor and genesis records                                       | S   |
+| `identity-records.js`        | Signed descriptors of devices and their neutral names                | S   |
 | `identity-storage.js`        | Key storage of the identity                                          |     |
 | `identity.js`                | Unit `identity`                                                      |     |
 | `identity-client.js`         | Identity in a tab                                                    |     |
@@ -438,6 +454,7 @@ rate once. The handler checks ownership of the operation or endpoint.
 | `call-volume.js`      | Volume of each participant                                     |     |
 | `live-calls.js`       | Calls going on now; reload after a reconnect                   |     |
 | `call-book.js`        | Own call: peak, names, its card and end                        |     |
+| `call-card.js`        | Call and recording labels, actions and links in a chat         |     |
 | `incoming-call.js`    | Incoming call window                                           |     |
 | `mini-call.js`        | Small call window inside the app                               |     |
 | `pip-call.js`         | Picture in picture                                             |     |
@@ -451,74 +468,81 @@ rate once. The handler checks ownership of the operation or endpoint.
 
 ### Recording and program
 
-| File                    | Purpose                                           | S   |
-| ----------------------- | ------------------------------------------------- | --- |
-| `capture.js`            | Recording without a call                          |     |
-| `capture-panel.js`      | Panel of a recording without a call               |     |
-| `record-panel.js`       | Panel of program fields                           |     |
-| `recorder.js`           | MediaRecorder, formats, queue of writes           |     |
-| `recording-session.js`  | One recording: compositor, mixer, recorder, files |     |
-| `compositor.js`         | Draw the program on a canvas                      |     |
-| `layout.js`             | Geometry of program layouts                       |     |
-| `mixer.js`              | Mix of sounds                                     |     |
-| `clock.js`              | Frame clock that does not stop in hidden tabs     |     |
-| `clock-worker.js`       | Worker of the clock                               |     |
-| `recording-store.js`    | Unit `recordingstore`                             |     |
-| `recording-client.js`   | Recordings in a tab                               |     |
-| `recording-route.js`    | Serve a recording with ranges                     |     |
-| `recording-files.js`    | Names, types, limits of recordings                |     |
-| `recording-links.js`    | Links of recordings to calls and messages         |     |
-| `recording-export.js`   | Save as, export to a folder                       |     |
-| `recordings.js`         | List, labels and measurement of recordings        |     |
-| `recordings-screen.js`  | `<xxii-recordings-screen>`                        |     |
-| `recordings-library.js` | List of recordings in the screen                  |     |
+| File                      | Purpose                                           | S   |
+| ------------------------- | ------------------------------------------------- | --- |
+| `capture.js`              | Solo recording with no hand or call panels        |     |
+| `capture-panel.js`        | Panel of a recording without a call               |     |
+| `record-panel.js`         | Panel of program fields                           |     |
+| `recorder.js`             | MediaRecorder, formats, queue of writes           |     |
+| `recording-sound-fill.js` | Sound of a recording on an even clock             |     |
+| `steady-sound.js`         | Holes in live sound, for a recording and a stream |     |
+| `recording-session.js`    | One recording: compositor, mixer, recorder, files |     |
+| `compositor.js`           | Draw the program on a canvas                      |     |
+| `layout.js`               | Geometry of program layouts                       |     |
+| `mixer.js`                | Mix of sounds                                     |     |
+| `clock.js`                | Frame clock that does not stop in hidden tabs     |     |
+| `clock-worker.js`         | Worker of the clock                               |     |
+| `recording-store.js`      | Unit `recordingstore`                             |     |
+| `recording-client.js`     | Recordings in a tab                               |     |
+| `recording-route.js`      | Serve a recording with ranges                     |     |
+| `recording-files.js`      | Names, types, limits of recordings                |     |
+| `recording-links.js`      | Links of recordings to calls and messages         |     |
+| `recording-export.js`     | Save as, export to a folder                       |     |
+| `recordings.js`           | List, labels and measurement of recordings        |     |
+| `recordings-screen.js`    | `<xxii-recordings-screen>`                        |     |
+| `recordings-library.js`   | List of recordings in the screen                  |     |
 
 ### Recording editor
 
-| File                           | Purpose                        | S   |
-| ------------------------------ | ------------------------------ | --- |
-| `recording-editor.js`          | Editor                         |     |
-| `recording-editor-view.js`     | Markup of the editor           |     |
-| `recording-edit-logic.js`      | Cuts, parts, undo              |     |
-| `recording-edit-media.js`      | Play parts                     |     |
-| `recording-timeline.js`        | Timeline                       |     |
-| `recording-edit-save.js`       | Choose how to save             |     |
-| `recording-edit-codec.js`      | Save by decoding and encoding  |     |
-| `recording-edit-demux.js`      | Read samples of a file         |     |
-| `recording-edit-mux.js`        | Write MP4 and WebM             |     |
-| `recording-edit-render.js`     | Render in real time            |     |
-| `recording-remux.js`           | Copy without encoding          |     |
-| `recording-remux-client.js`    | The same: start of the worker  |     |
-| `recording-remux-worker.js`    | The same: worker               |     |
-| `recording-remux-mp4.js`       | MP4 index and tracks           |     |
-| `recording-remux-webm.js`      | WebM index and elements        |     |
-| `recording-smart-cut.js`       | Encode only the edges of a cut |     |
-| `recording-mp4.js`             | MP4 boxes                      |     |
-| `recording-mp4-audio.js`       | Audio samples of MP4           |     |
-| `recording-mp4-fragments.js`   | Fragmented MP4                 |     |
-| `recording-webm.js`            | WebM elements and duration     |     |
-| `recording-webm-audio.js`      | Audio samples of WebM          |     |
-| `recording-audio-reader.js`    | Read audio for the waveform    |     |
-| `recording-audio-cache.js`     | Saved waveforms                |     |
-| `recording-waveform-worker.js` | Worker of the waveform         |     |
-| `video-edit-options.js`        | Crop, speed, size, quality     |     |
-| `video-edit-silence.js`        | Find silence                   |     |
+| File                           | Purpose                              | S   |
+| ------------------------------ | ------------------------------------ | --- |
+| `recording-editor.js`          | Editor                               |     |
+| `recording-editor-view.js`     | Markup of the editor                 |     |
+| `recording-edit-logic.js`      | Cuts, parts, undo                    |     |
+| `recording-edit-media.js`      | Play parts                           |     |
+| `recording-timeline.js`        | Timeline                             |     |
+| `recording-edit-save.js`       | Choose how to save                   |     |
+| `recording-edit-codec.js`      | Save by decoding and encoding        |     |
+| `recording-edit-demux.js`      | Read samples of a file               |     |
+| `recording-edit-mux.js`        | Write MP4 and WebM                   |     |
+| `recording-edit-render.js`     | Render in real time                  |     |
+| `recording-remux.js`           | Copy without encoding                |     |
+| `recording-remux-client.js`    | The same: start of the worker        |     |
+| `recording-remux-worker.js`    | The same: worker                     |     |
+| `recording-remux-mp4.js`       | MP4 index and tracks                 |     |
+| `recording-remux-webm.js`      | WebM index and elements              |     |
+| `recording-smart-cut.js`       | Encode only the edges of a cut       |     |
+| `recording-sound-cut.js`       | Choose sound packets of a cut        |     |
+| `recording-resample.js`        | Change the rate or length of samples |     |
+| `recording-tempo.js`           | Play samples at a changed speed      |     |
+| `recording-mp4.js`             | MP4 boxes                            |     |
+| `recording-mp4-audio.js`       | Audio samples of MP4                 |     |
+| `recording-mp4-fragments.js`   | Fragmented MP4                       |     |
+| `recording-webm.js`            | WebM elements and duration           |     |
+| `recording-webm-audio.js`      | Audio samples of WebM                |     |
+| `recording-audio-reader.js`    | Read audio for the waveform          |     |
+| `recording-audio-cache.js`     | Saved waveforms                      |     |
+| `recording-waveform-worker.js` | Worker of the waveform               |     |
+| `video-edit-options.js`        | Crop, speed, size, quality           |     |
+| `video-edit-silence.js`        | Find silence                         |     |
 
 ### Studio and streaming
 
-| File                | Purpose                             | S   |
-| ------------------- | ----------------------------------- | --- |
-| `studio.js`         | Scenes, clips, music, titles on air |     |
-| `studio-view.js`    | Stage list                          |     |
-| `studio-panel.js`   | Studio panel                        |     |
-| `studio-layout.js`  | Values and rules of scenes          |     |
-| `studio-assets.js`  | Types and addresses of assets       |     |
-| `studio-storage.js` | Studio data in a tab                |     |
-| `studio-store.js`   | Unit `studiostore`                  |     |
-| `studio-clip.js`    | Play a clip                         |     |
-| `stream-panel.js`   | Destinations panel                  |     |
-| `streaming.js`      | Send the program to destinations    |     |
-| `whip.js`           | WHIP client and destinations        |     |
+| File                   | Purpose                             | S   |
+| ---------------------- | ----------------------------------- | --- |
+| `studio.js`            | Scenes, clips, music, titles on air |     |
+| `studio-view.js`       | Stage list                          |     |
+| `studio-panel.js`      | Studio panel                        |     |
+| `studio-layout.js`     | Values and rules of scenes          |     |
+| `studio-assets.js`     | Types and addresses of assets       |     |
+| `studio-storage.js`    | Studio data in a tab                |     |
+| `studio-store.js`      | Unit `studiostore`                  |     |
+| `studio-clip.js`       | Play a clip                         |     |
+| `stream-panel.js`      | Destinations panel                  |     |
+| `streaming.js`         | Send the program to destinations    |     |
+| `whip.js`              | WHIP client and destinations        |     |
+| `live-sound.js`        | Fill holes in the sound of a stream |     |
+| `live-sound-worker.js` | The same: worker                    |     |
 
 ### Shared video
 
@@ -545,7 +569,7 @@ Names ending in `-logic.js` run in Node.js without a browser, most others in
 Chrome. The suite of each file is in `test/run.js`.
 
 - **Runner and helpers**: `fakes`, `harness`, `recording-edit-fixture`, `run`.
-- **Start, storage, lock**: `components`, `contract-rpc`, `lock-browser`, `preview-cache`, `query-pages-logic`, `session-client-logic`, `site-data-logic`, `site-data`, `startup`, `storage-domain-logic`, `storage-owner-logic`, `storage-retention-logic`, `storage-schema-logic`, `storage-unsupported-logic`, `storage-usage-logic`, `worker-return`, `worker-session-logic`.
+- **Start, storage, lock**: `components`, `contract-rpc`, `lock-browser`, `preview-cache`, `query-pages-logic`, `rerunner-logic`, `session-client-logic`, `site-data-logic`, `site-data`, `startup`, `storage-domain-logic`, `storage-owner-logic`, `storage-retention-logic`, `storage-schema-logic`, `storage-unsupported-logic`, `storage-usage-logic`, `worker-return`, `worker-session-logic`.
 - **Account, devices, pairing**: `account-cache-logic`, `account-keys-logic`, `account-list-logic`, `account-persistence`, `account-store-logic`, `account-writer-logic`, `auth-logic`, `canonical-logic`, `contact-identity-logic`, `device-keys-logic`, `device-settings-logic`, `devices-view-logic`, `enrollment-merge-logic`, `hpke-logic`, `identity-browser`, `identity-logic`, `identity-reset-logic`, `identity-service-logic`, `identity-storage-logic`, `link-notes-logic`, `linked-devices`, `pair-logic`, `pairing-browser`, `pairing-invitation-logic`, `pairing-link-logic`, `pairing-logic`, `pairing-relay-logic`, `pairing-security`, `pairing-service-logic`, `pairing-text-logic`, `qr-logic`, `recovery-logic`, `recovery-transport`.
 - **Lists and history**: `chat-delivery-logic`, `chat-entry-logic`, `chat-lists-logic`, `chat-outbox-logic`, `chat-peers-logic`, `chat-scope-logic`, `chat-states-logic`, `list-accounts-logic`, `list-delivery-logic`, `list-delivery-node`, `list-entry-logic`, `node-history-logic`, `node-history-node`, `period-clock`, `personal-sync-node`.
 - **Admission and two nodes**: `admission-browser`, `contact-invitation-logic`, `contact-nodes-logic`, `two-node-files`, `two-nodes-browser`.
@@ -553,20 +577,22 @@ Chrome. The suite of each file is in `test/run.js`.
 - **Encrypted files and transfers**: `file-manifest-logic`, `file-mesh-logic`, `file-modes-logic`, `file-playback-logic`, `file-recordings-logic`, `file-retention-logic`, `file-rights-logic`, `file-service-logic`, `file-sources-logic`, `file-swarm-logic`, `file-swarm-link-logic`, `file-links-logic`, `file-watch-logic`, `file-shares-logic`, `file-stream-logic`, `multi-device-files`, `node-blobs-logic`.
 - **Channels, nodes, conflicts**: `conflict-center-logic`, `conflict-dialog`, `conflict-recovery-logic`, `conflict-service-logic`, `contributions-logic`, `local-preferences-logic`, `node-link-logic`, `node-pin-logic`, `node-pin`, `node-session`, `node-switch`, `stale-alert`, `stale-announcer-logic`, `stale-notice-logic`, `upstream-auth-logic`.
 - **Connections**: `ice`, `mesh-auth`, `mesh-follower`, `mesh-mirror-logic`, `mesh-notes-logic`, `mesh-protection`, `mesh-rules-logic`, `peer-file-link-logic`, `peer-session-logic`, `protection-board-logic`, `protection-notice`, `relay-logic`, `transport-protection-logic`.
-- **Calls**: `activity-logic`, `call-bandwidth`, `call-controls`, `call-hands-logic`, `call-host`, `call-keys-logic`, `call-keys`, `call-layout`, `call-layouts`, `call-link`, `call-media`, `call-mirror`, `call-notifications`, `call-phone`, `call-relay`, `call-ring`, `call-scenarios`, `call-session`, `call-settings`, `call-speaker`, `call-stats`, `call-tiles`, `call-turn`, `call-volume`, `calls`, `layout-zones`, `layout`, `media-capture`, `media-policy`, `mirror-logic`, `mirror`.
-- **Chat screens**: `app-settings-logic`, `browser`, `chat-actions`, `chat-collections-logic`, `chat-delivery-node`, `chat-groups-browser`, `chat-groups-logic`, `chat-groups-node`, `chat-markdown`, `chat-replies`, `chat-threads-logic`, `chat-history-logic`, `chat-video-collections`, `chat-window-logic`, `delivery-logic`, `hidden-logic`, `markdown`, `menu`, `multi-device-chat`, `notifications-logic`, `notifications-settings`, `replies`, `search`, `settings`, `sidebar-actions`, `speech-logic`.
-- **Recording, editor**: `capture-logic`, `capture`, `compositor-hidden`, `compositor-logic`, `compositor`, `mixer`, `recorder`, `recording-edit-codec`, `recording-edit-logic`, `recording-edit-render`, `recording-editor`, `recording-export-logic`, `recording-export`, `recording-hidden`, `recording-hints`, `recording-links`, `recording-logic`, `recording-remux`, `recording-repair`, `recording-route`, `recording-smart-cut`, `recording`, `recordings-library`, `recordings-logic`, `recordings-screen`, `video-edit-logic`, `video-editor`.
-- **Studio and streaming**: `stream`, `studio-layout`, `studio-stage`, `studio-store-logic`, `studio`, `whip-logic`.
+- **Calls**: `activity-logic`, `call-bandwidth`, `call-controls`, `call-hands-logic`, `call-host`, `call-keys-logic`, `call-keys`, `call-layout`, `call-layouts`, `call-link`, `call-media`, `call-mirror`, `call-notifications`, `call-phone`, `call-relay`, `call-ring`, `call-scenarios`, `call-session`, `call-settings`, `call-speaker`, `call-stats`, `call-tiles`, `call-turn`, `call-volume`, `calls`, `layout-zones`, `layout`, `media-capture`, `media-policy`, `mirror-logic`, `mirror`, `turn-revocation`.
+- **Chat screens**: `app-settings-logic`, `browser`, `chat-actions`, `chat-collections-logic`, `chat-delivery-node`, `chat-groups-browser`, `chat-groups-logic`, `chat-groups-node`, `chat-markdown`, `chat-replies`, `chat-threads-logic`, `chat-history-logic`, `chat-video-collections`, `chat-window-logic`, `delivery-logic`, `hidden-logic`, `languages`, `locale-logic`, `markdown`, `menu`, `multi-device-chat`, `notifications-logic`, `notifications-settings`, `replies`, `search`, `settings`, `sidebar-actions`, `speech-logic`.
+- **Recording, editor**: `capture-logic`, `capture`, `compositor-hidden`, `compositor-logic`, `compositor`, `mixer`, `recorder`, `recording-aac`, `recording-edit-codec`, `recording-edit-logic`, `recording-edit-render`, `recording-editor`, `recording-export-logic`, `recording-export`, `recording-hidden`, `recording-hints`, `recording-links`, `recording-logic`, `recording-remux`, `recording-repair`, `recording-route`, `recording-smart-cut`, `recording-sound-cut`, `recording-sound-fill`, `recording-tempo`, `recording`, `recordings-library`, `recordings-logic`, `recordings-screen`, `video-edit-logic`, `video-editor`.
+- **Studio and streaming**: `live-sound`, `live-sound-logic`, `stream`, `streaming-logic`, `studio-layout`, `studio-stage`, `studio-store-logic`, `studio`, `whip-logic`.
 
 | Fixtures                                               | Purpose                                                     |
 | ------------------------------------------------------ | ----------------------------------------------------------- |
 | `test/fixtures/multi-device/*.json`                    | Fixed examples of signed and hashed formats                 |
+| `test/fixtures/tones.aac`                              | Five tones in AAC for the editor                            |
 | `test/fixtures/multi-device/generate*.js`              | Scripts that write them                                     |
 | `test/fixtures/multi-device/*-kit.js`, `*-build.js`    | Ready accounts, devices, files for tests                    |
 | `test/fixtures/storage.js`, `rtc-mock.js`              | Storage in memory, WebRTC                                   |
 | `test/fixtures/two-nodes.js`                           | Build a guest pair and serve test nodes over HTTPS          |
 | `test/fixtures/node-clock.js`, `node-clock-preload.js` | Advance the test node's clock                               |
 | `test/fixtures/chat-node.js`, `personal-node.js`       | Exercise chat and personal lists against a node             |
+| `test/fixtures/notices.js`                             | Notifications that Chrome displayed for a tab               |
 | `test/fixtures/chat-tab.js`                            | Page scripts that send and find messages through the worker |
 | `test/fixtures/chat-found.js`                          | Found a chat, group or feed in a tab and open it            |
 

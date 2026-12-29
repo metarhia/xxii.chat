@@ -5,7 +5,8 @@ import { openIdentity, resetIdentity } from './identity-storage.js';
 import { saveEnrollment } from './identity-storage.js';
 import { describeDevice, signDescriptor } from './identity-records.js';
 import { fingerprintRows, deviceIdOf } from './ids.js';
-import { createGenesis, replay, deviceOf } from './account-list.js';
+import { createGenesis, replay } from './account-list.js';
+import { deviceOf, isPresent } from './account-list.js';
 import { openAccountStore } from './account-store.js';
 import { createAccountSource } from './account-storage.js';
 import { createCredential } from './recovery-keys.js';
@@ -151,6 +152,20 @@ const createIdentityService = (options = {}) => {
     status = next;
   };
 
+  const mountWith = async (open) => {
+    try {
+      const env = createEnv();
+      await settle(env, await open(env, makeGenesis));
+    } catch (error) {
+      clear(failureOf(error));
+    }
+  };
+
+  const openedAccount = () => {
+    if (account === null) throw coded(health.code || 'account/off');
+    return account;
+  };
+
   const boot = async () => {
     clear({ state: 'starting', code: '', reason: '', missing: [] });
     const report = await check();
@@ -159,12 +174,7 @@ const createIdentityService = (options = {}) => {
       const { missing } = report;
       return void clear({ state: 'unsupported', code, reason: '', missing });
     }
-    try {
-      const env = createEnv();
-      await settle(env, await openIdentity(env, makeGenesis));
-    } catch (error) {
-      clear(failureOf(error));
-    }
+    await mountWith(openIdentity);
   };
 
   const serial = queueLock();
@@ -179,12 +189,7 @@ const createIdentityService = (options = {}) => {
     await start();
     await serial(async () => {
       clear({ state: 'starting', code: '', reason: '', missing: [] });
-      try {
-        const env = createEnv();
-        await settle(env, await resetIdentity(env, makeGenesis));
-      } catch (error) {
-        clear(failureOf(error));
-      }
+      await mountWith(resetIdentity);
     });
     return snapshot();
   };
@@ -211,7 +216,7 @@ const createIdentityService = (options = {}) => {
       }
       if (userId === from) throw coded('enroll/same-user');
       const own = deviceOf(joined, secret.keys.deviceId);
-      if (own === null || own.removed !== 0) throw coded('enroll/not-member');
+      if (!isPresent(own)) throw coded('enroll/not-member');
       const store = await openAccount(activeEnv, userId, genesis);
       const page = texts.map((text, i) => ({
         seq: i + 1,
@@ -238,8 +243,7 @@ const createIdentityService = (options = {}) => {
 
   const useAccount = async (task) => {
     await start();
-    if (account === null) throw coded(health.code || 'account/off');
-    return task(account);
+    return task(openedAccount());
   };
 
   const membership = async () => {
@@ -282,10 +286,10 @@ const createIdentityService = (options = {}) => {
     if (judged !== null && published.userId !== judged) {
       throw coded('identity/changed');
     }
-    if (account === null) throw coded(health.code || 'account/off');
+    const opened = openedAccount();
     const { deviceId, signPrivate } = secret.keys;
     const { descriptor, userId } = published;
-    const events = withEvents ? account.founding() : undefined;
+    const events = withEvents ? opened.founding() : undefined;
     return answerChallenge({
       challenge,
       keys: { deviceId, signPrivate },
@@ -320,8 +324,7 @@ const createIdentityService = (options = {}) => {
 
   const credential = async (args) => {
     await ready();
-    if (account === null) throw coded(health.code || 'account/off');
-    const { userId, seq, head } = account.state();
+    const { userId, seq, head } = openedAccount().state();
     const state = { userId, seq, head };
     const { descriptor } = published;
     return deviceCredential({ descriptor, state, scope: args?.scope });

@@ -3,21 +3,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { codeOfTask: codeOf } = require('./fakes.js');
+
 const loadKeys = () => import('../application/static/account-keys.js');
 const loadSuite = () => import('../application/static/suite.js');
 const loadCanonical = () => import('../application/static/canonical.js');
 
 const USER = 'a'.repeat(64);
 const OTHER = 'b'.repeat(64);
-
-const codeOf = async (task) => {
-  try {
-    await task();
-    return '';
-  } catch (error) {
-    return error.code ?? error.message;
-  }
-};
 
 const setup = async () => {
   const keys = await loadKeys();

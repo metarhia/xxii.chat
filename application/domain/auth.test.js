@@ -4,31 +4,17 @@
 
   async run(t) {
     const ORIGIN = 'https://chat.example';
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const build = open('test/fixtures/multi-device/account-build.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const build = open('./test/fixtures/multi-device/account-build.js');
     const lib = await build.load();
-    const protocol = open('application/static/auth.js');
-    const session = open('test/fixtures/multi-device/session-client.js');
+    const protocol = open('./application/static/auth.js');
+    const session = open('./test/fixtures/multi-device/session-client.js');
     const w = await build.createUser(lib, 'auth-w');
     const b = await w.add('b');
     const c = await w.add('c', 'storage');
     const a = w.devices.a;
 
-    const createClient = (source = '10.0.0.1') => {
-      const seen = [];
-      const listeners = [];
-      const on = (name, listener) => listeners.push(listener);
-      const emit = (name, data) => seen.push({ name, data });
-      const close = () => {
-        for (const listener of listeners) listener();
-      };
-      const bound = session.createSession();
-      return { events: seen, source, on, emit, close, ...bound };
-    };
+    const createClient = (source = '10.0.0.1') => session.createClient(source);
 
     const ok = (value) => {
       node.assert.ok(!(value instanceof DomainError), `${value?.code}`);
@@ -39,25 +25,8 @@
       node.assert.strictEqual(error.code, code);
     };
 
-    const patch = (values) => {
-      const previous = {};
-      for (const key in values) {
-        const target = config.auth;
-        previous[key] = target[key];
-        target[key] = values[key];
-      }
-      return () => {
-        for (const key in previous) {
-          const target = config.auth;
-          target[key] = previous[key];
-        }
-      };
-    };
-
-    const wait = (ms) =>
-      new Promise((resolve) => {
-        setTimeout(resolve, ms);
-      });
+    const patch = (values) => session.patch(config.auth, values);
+    const wait = metarhia.metautil.delay;
 
     const challenge = (client, extra = {}) =>
       domain.auth.challenge(client, {
@@ -176,6 +145,11 @@
         await domain.auth.authenticate(client, { response: 'nope' }),
         'auth/invalid',
       );
+      const textOf = (code) =>
+        new DomainError(code).toError(domain.auth.errors).message;
+      node.assert.strictEqual(textOf('auth/denied'), 'Permission denied');
+      const about = 'Authentication is required';
+      node.assert.strictEqual(textOf('auth/required'), about);
       isCode(
         await domain.auth.authenticate(client, { response: 7 }),
         'auth/size',
@@ -411,6 +385,46 @@
       },
     );
 
+    await section('An address has its own open challenges', async () => {
+      const restore = patch({ perSource: 1 });
+      const clients = [];
+      const ask = (source) => {
+        const client = createClient(source);
+        clients.push(client);
+        return challenge(client);
+      };
+      ok(await ask('10.0.0.1'));
+      isCode(await ask('10.0.0.1'), 'auth/too-many');
+      ok(await ask('10.0.0.2'));
+      ok(await ask('2001:db8:0:1::1'));
+      isCode(await ask('2001:db8:0:1::2'), 'auth/too-many');
+      ok(await ask('2001:db8:0:2::1'));
+      restore();
+      finish(clients);
+    });
+
+    await section('An address has its own checks of responses', async () => {
+      const sources = ['2001:db8:0:1::1', '2001:db8:0:1::2', '2001:db8:0:2::1'];
+      const clients = sources.map(createClient);
+      const answers = [];
+      for (const client of clients) {
+        const given = await answerOf(client, await challenge(client), b);
+        answers.push({ response: given.text });
+      }
+      const restore = patch({ inflight: 1 });
+      const [first, near, far] = await Promise.all(
+        clients.map((client, i) =>
+          domain.auth.authenticate(client, answers[i]),
+        ),
+      );
+      restore();
+      ok(first);
+      isCode(near, 'auth/busy');
+      ok(far);
+      node.assert.strictEqual(domain.auth.inflight.size, 0);
+      finish(clients);
+    });
+
     await section(
       'Failed attempts are counted and end in a limit',
       async () => {
@@ -444,8 +458,18 @@
       node.assert.strictEqual(domain.auth.principal(client), null);
       const stranger = await build.deviceOf(lib, 'auth-stranger', 'Stranger');
       const other = createClient();
-      isCode(await login(other, stranger), 'auth/revoked');
-      finish([client, other]);
+      const absent = createClient();
+      const unknown = await login(absent, stranger, {
+        userId: 'f'.repeat(64),
+        events: undefined,
+      });
+      const present = await login(other, stranger, { events: undefined });
+      isCode(unknown, 'auth/unknown-user');
+      isCode(present, 'auth/unknown-user');
+      node.assert.strictEqual(present.message, unknown.message);
+      isCode(await login(other, stranger), 'auth/unknown-user');
+      node.assert.strictEqual(domain.auth.principal(other), null);
+      finish([client, other, absent]);
     });
 
     await section('A removed device loses its session', async () => {
@@ -464,6 +488,22 @@
       isCode(await domain.auth.require(gone, 'read'), 'auth/required');
       isCode(await login(gone, c), 'auth/revoked');
       finish([keep, gone]);
+    });
+
+    await section('Only a served device is known to Metacom', async () => {
+      const client = createClient();
+      ok(await login(client, a));
+      const { token } = client.session;
+      ok(await login(client, a));
+      node.assert.notStrictEqual(client.session.token, token);
+      domain.auth.close(client, 'expired');
+      node.assert.strictEqual(client.session, null);
+      const waiting = await build.createUser(lib, 'auth-waiting');
+      const as = { userId: waiting.userId, events: waiting.texts() };
+      const other = createClient();
+      ok(await login(other, waiting.devices.a, as));
+      node.assert.strictEqual(other.session, null);
+      finish([client, other]);
     });
 
     await section('A storage device only reads', async () => {

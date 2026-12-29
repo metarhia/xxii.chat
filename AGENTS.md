@@ -12,7 +12,7 @@
 
 - `application/config/` - App configs for server, ports, cache, log, sessions, etc.
 - `application/domain/` - Business logic; object-literal modules, accessed as `domain.<name>.<method>`
-- `application/schemas/` - Metarhia schema definitions (entities, types in `.types.js`)
+- `application/schemas/` - database name and custom types (`.database.js`, `.types.js`)
 - `application/static/` - Frontend: ES modules
 - `application/api/` - Server-side API accessible with Metacom RPC
 - `application/lib/` - Common backend libraries
@@ -28,7 +28,7 @@
   - Module format: Object-literal export: `({ method1() {}, method2() {} })` do not use `'use strict'` (ESLint has `strict: 'off'`), `sourceType: 'module'`
   - Domain code (e.g. `domain/pairing.js`). Use `domain.<domain>.<method>` (e.g. `domain.presence.peerOf(client)`). State lives in the same object (e.g. `peers: new Map()`)
   - Config: Pure data objects in `config/*.js` (host, ports, timeouts, cors, etc.)
-  - Schemas: Metarhia schema syntax: `'Type'`, `'?Type'` (optional), `{ many: 'Type' }`, `{ type: 'boolean', default: false }`, etc. See `application/schemas/` and `.types.js` for custom types (e.g. `datetime`, `json`, `ip`)
+  - Schemas: Metarhia schema syntax: `'Type'`, `'?Type'` (optional), `{ many: 'Type' }`, `{ type: 'boolean', default: false }`, etc. See `application/schemas/.types.js` for custom types (e.g. `datetime`, `json`, `ip`)
 - Frontend code: `application/static/*.js`
   - Module format: ES modules (`import`/`export`)
   - Worker: `worker.js`
@@ -78,7 +78,7 @@ This file and `.agents/` are the only agent setup. `CLAUDE.md`, `GEMINI.md`, `.c
 ## Instructions for AI Agents
 
 1. Match existing code style and alignment. Use the same naming/style as surrounding code.
-2. Respect boundaries. Domain logic in `domain/`, schema definitions in `schemas/`, config in `config/`, static assets and client/worker code in `static/`.
+2. Respect boundaries. Domain logic in `domain/`, database name and custom types in `schemas/`, config in `config/`, static assets and client/worker code in `static/`.
 3. Dependencies: do not add additional packages unless we directly ask you.
 4. Follow the [commit scope guidelines](#commit-scope).
 5. Ask before changing trust between devices and nodes, authorization, stored or wire formats.
@@ -119,6 +119,9 @@ or publish its contents or machine-specific paths in this repository.
 ## Git history and pushes
 
 - Never run `git push` or its equivalent. Leave all pushes to the user.
+- Never open, merge or close a pull request. Leave these to the user. An
+  open pull request may get more commits. When work needs a new pull
+  request, name the branch and give a title and a description for it.
 - Never create merge commits. Use `git pull --ff-only` when pulling.
 - Rewrite only commits in the current pull request. Before amending,
   rebasing, squashing or dropping commits, verify that every commit to be

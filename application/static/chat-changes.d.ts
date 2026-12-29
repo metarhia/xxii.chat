@@ -1,5 +1,5 @@
 import type { Storage } from 'globalstorage';
-import type { ParsedEntry } from './chat-entry.js';
+import type { EntryReader, ParsedEntry } from './chat-entry.js';
 import type { ChatSession, ChatState, WireEntry } from './chat-lists.js';
 
 type Lock = <T>(task: () => Promise<T>) => Promise<T>;
@@ -13,6 +13,7 @@ interface ChatChangesOptions {
   copyOf(chat: string): unknown;
   dropRecord(entity: string, scope: string, id: string): Promise<boolean>;
   dropScope(entity: string, scope: string): Promise<void>;
+  parsedOf: EntryReader;
   /** Verifies an entry: `null` when it is not shown. */
   checkEntry(
     current: ChatSession,

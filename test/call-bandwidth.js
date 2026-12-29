@@ -8,8 +8,7 @@ const harness = require('./harness.js');
 const { launch, startCallServer, CALL_FLAGS, JOIN, JOINED, openPerson } =
   harness;
 
-const waitFor = (browser, session, body) =>
-  harness.waitUntil(browser, session, body, { timeoutMs: 20000 });
+const waitFor = harness.waiter({ timeoutMs: 20000 });
 
 const encodingCheck = (endpoint, active) => {
   const remote = JSON.stringify(endpoint);
@@ -17,6 +16,13 @@ const encodingCheck = (endpoint, active) => {
     const encoding = sender?.getParameters().encodings?.[0];
     return encoding?.maxBitrate === 800000 && encoding.active === ${active};`;
 };
+
+// Without statistics the links keep the row of the group: how a link adapts
+// to the measured bandwidth depends on the machine, and `media-policy.js`
+// checks it
+const UNMEASURED = `const { prototype } = RTCPeerConnection;
+  prototype.getStats = async () => new Map();
+  return true;`;
 
 const tileAction = (endpoint, body) => {
   const remote = JSON.stringify(endpoint);
@@ -41,6 +47,7 @@ test(
     const people = [];
     const left = await openPerson(t, browser);
     people.push(left);
+    await run(left, UNMEASURED);
     const host = await run(
       left,
       `app.selectChat(${general});
@@ -52,6 +59,7 @@ test(
     for (let index = 1; index < 4; index++) {
       const session = await openPerson(t, browser);
       people.push(session);
+      await run(session, UNMEASURED);
       await run(
         session,
         `app.selectChat(${general});

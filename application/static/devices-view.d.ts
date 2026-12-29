@@ -91,7 +91,7 @@ type DevicesModel =
       enrolled: PublicIdentity['enrolled'];
     };
 
-declare const UNLINK_LINES: string[];
+declare function unlinkLines(): string[];
 declare function kindLabel(kind: string): string;
 declare function removeLines(name: string): string[];
 declare function lostText(changes: string[]): string;
@@ -122,7 +122,7 @@ export {
   DevicesInput,
   DevicesFlags,
   DevicesModel,
-  UNLINK_LINES,
+  unlinkLines,
   kindLabel,
   removeLines,
   lostText,

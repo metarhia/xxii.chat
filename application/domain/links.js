@@ -7,9 +7,8 @@ const MAX_LINKS = 512;
 const PAGE = 256;
 const GUESTS = 'guests';
 
-const { fail } = lib.shared;
+const { fail, isFailure } = lib.shared;
 
-const isFailure = (value) => value instanceof DomainError;
 const isHash = (value) => typeof value === 'string' && HASH.test(value);
 const isDigest = (value) => typeof value === 'string' && DIGEST.test(value);
 const isOperation = (value) =>
@@ -41,7 +40,7 @@ const viewOf = ({ hash, digest, operation, created }) => ({
   // asked before anything is read
   limit(client) {
     const principal = domain.auth.principal(client);
-    const key = principal?.userId ?? `${GUESTS}:${client.source ?? ''}`;
+    const key = principal?.userId ?? `${GUESTS}:${lib.shared.sourceOf(client)}`;
     return domain.chats.limit(key, 1);
   },
 
@@ -50,10 +49,8 @@ const viewOf = ({ hash, digest, operation, created }) => ({
     return node.crypto.hash('sha256', bytes, 'base64url');
   },
 
-  async recordOf(hash) {
-    const { products } = db.globalstorage;
-    const record = await products.read(hash, { entity: ENTITY, scope: SCOPE });
-    return record?.data ?? null;
+  recordOf(hash) {
+    return db.globalstorage.products.data(ENTITY, SCOPE, hash);
   },
 
   // The entry of the owner's personal list that names the digest
@@ -183,7 +180,7 @@ const viewOf = ({ hash, digest, operation, created }) => ({
   },
 
   async drop(hash) {
-    await domain.chats.drop(ENTITY, SCOPE, hash);
+    await db.globalstorage.products.drop(ENTITY, SCOPE, hash);
     domain.video.unlinked(hash);
   },
 
@@ -217,7 +214,7 @@ const viewOf = ({ hash, digest, operation, created }) => ({
       };
       const resource = (right, candidate) =>
         right === 'read' && check(candidate);
-      const holder = principal?.userId ?? domain.blobs.anonymous(client.source);
+      const holder = principal?.userId ?? domain.blobs.anonymous(client);
       const lease = { principal, holder, call: signal ?? null };
       const options = { resource };
       return await domain.blobs.grant(client, lease, binary, 'read', options);

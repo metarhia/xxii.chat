@@ -32,6 +32,12 @@ entries. A device keeps a verified `entryCopy` for each chat and source
 replica. The same signed operation can have different positions and proofs
 on [two nodes](../../specs/features/chat/two-nodes.md).
 
+`read` and `scan` end a page early when its contents take more than 8 MiB in
+memory. A short page is not the end of the list: go on from `next` until it
+is `null`. `store` of a copy applies the erasures of a page only with
+`{ erasures: true }`. Pass it for pages of the list's own node, never for
+entries that another device sent.
+
 The node signs one record per five-minute UTC period with entries. Its
 Merkle root covers the latest head of every list. Each node keeps one
 chain of these records. Previous and skip links let a device check a path
@@ -79,4 +85,5 @@ startup. Preserve the root for diagnosis.
 ## Work on it
 
 Repository `metarhia/globalstorage`, Node.js 22 or later. Tests run in Node.js and Chrome. The browser bundle is
-generated there and copied here by `npm run static`.
+generated there and copied here by `npm run static`, together with the
+[Metautil bundle](metautil.md#one-copy) it imports.

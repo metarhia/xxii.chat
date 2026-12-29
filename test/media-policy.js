@@ -308,6 +308,32 @@ test('audio-only keeps audio and screen, disabling both cameras', async () => {
   policy.stop();
 });
 
+test('five seconds of loss lower the camera of a link', async (t) => {
+  const { LinkMediaPolicy } = await load();
+  t.mock.timers.enable({ apis: ['Date'] });
+  const link = fakeLink();
+  const remote = { type: 'remote-inbound-rtp', kind: 'video' };
+  const reports = new Map([['in', { ...remote, fractionLost: 0.2 }]]);
+  link.peerConnection = { getStats: async () => reports };
+  const policy = new LinkMediaPolicy(link);
+  policy.participants = 4;
+  const applied = () => link.sender('camera').parameters.encodings[0];
+  await policy.refresh();
+  assert.equal(applied().maxBitrate, 800000);
+  await policy.sample();
+  t.mock.timers.tick(4999);
+  await policy.sample();
+  await policy.pending;
+  assert.equal(applied().maxBitrate, 800000);
+  t.mock.timers.tick(1);
+  await policy.sample();
+  await policy.pending;
+  assert.equal(applied().maxBitrate, 500000);
+  assert.equal(applied().maxFramerate, 24);
+  assert.equal(link.events.at(-1).data.poor, true);
+  policy.stop();
+});
+
 test('missing APIs produce deduplicated notices', async () => {
   const { LinkMediaPolicy } = await load();
   const link = fakeLink();

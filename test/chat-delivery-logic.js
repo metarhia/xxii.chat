@@ -9,8 +9,8 @@ const { productStorage } = require('./fixtures/storage.js');
 
 const digest = (text) => createHash('sha256').update(text).digest('hex');
 
-const until = async (done) => {
-  const end = Date.now() + 3000;
+const until = async (done, wait = 3000) => {
+  const end = Date.now() + wait;
   while (true) {
     if (await done()) return;
     if (Date.now() > end) assert.fail('Delivery timed out');
@@ -49,8 +49,14 @@ const setup = async (t) => {
     read: async ({ before, limit }) => {
       assert.ok(limit <= 64);
       reads.push({ before, limit });
-      const page = entries.slice(before - limit - 1, before - 1);
-      return { entries: page.filter(Boolean) };
+      const from = Math.max(1, before - limit);
+      const page = entries.slice(from - 1, before - 1);
+      const missing = [];
+      page.forEach((entry, i) => {
+        if (!entry) missing.push({ first: from + i, last: from + i });
+      });
+      const next = from > 1 ? from : null;
+      return { entries: page.filter(Boolean), missing, next };
     },
   };
   const remote = new Map();
@@ -73,6 +79,7 @@ const setup = async (t) => {
         return { ops };
       }
       assert.equal(method, 'chats/append');
+      peer.sizes?.push(Buffer.byteLength(JSON.stringify(args)));
       const results = args.ops.map((text) => {
         const { opId } = JSON.parse(text);
         const code = peer.refuse.get(opId);
@@ -93,7 +100,7 @@ const setup = async (t) => {
     storage,
     userId,
     nodes,
-    copyOf: () => copy,
+    copyOf: () => peer.copy ?? copy,
     replica: () => 'A',
     remote: () => peer.replica,
     heldOf: async () => (peer.blocked ? 'chat/blocked' : ''),
@@ -433,4 +440,32 @@ test('a pending key goes first even outside the retry page', async (t) => {
   await ctx.delivery.offer({ chat, opId });
   await until(() => remote.has(opId));
   assert.deepEqual([...remote.values()], [keys.text, text]);
+});
+
+test('large entries go in small appends and none is left', async (t) => {
+  const ctx = await setup(t);
+  const { chat, keys, message, remote, peer } = ctx;
+  const { open } = require('globalstorage');
+  const { productSchema } =
+    await import('../application/static/storage-schema.js');
+  const node = await open({ memory: true, schema: productSchema });
+  const home = await open({ memory: true, schema: productSchema });
+  t.after(() => Promise.all([node.close(), home.close()]));
+  const log = node.entryLog('chat-entry', chat);
+  const copy = home.entryCopy('chat-entry', chat);
+  const texts = [keys.text];
+  for (let i = 0; i < 80; i++) {
+    texts.push(await message(`${i} `.padEnd(65536, 'x')));
+  }
+  for (const [i, op] of texts.entries()) {
+    const operation = JSON.parse(op).opId;
+    await log.append([{ operation, content: { op, shown: i + 1 } }]);
+    await copy.store(await log.read({ limit: 1 }));
+  }
+  peer.copy = copy;
+  peer.sizes = [];
+  peer.keys = new Map([[keys.key.commit, keys.text]]);
+  ctx.delivery.kick(chat);
+  await until(() => remote.size === texts.length, 30000);
+  assert.ok(Math.max(...peer.sizes) < 530000, String(peer.sizes));
 });

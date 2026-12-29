@@ -5,7 +5,9 @@ import {
   VERSION_URL,
   WORKER_CONTRACT,
 } from './release-contract.js';
+import { downloadAssets } from './release-download.js';
 import { onNotificationMessage, onNotificationClick } from './notifications.js';
+import { applyWorkerLanguage } from './locale-worker.js';
 import { isRecordingUrl } from './recording-route.js';
 import { isStudioAssetUrl } from './studio-store.js';
 import { isProtectedFileUrl } from './file-playback.js';
@@ -28,7 +30,6 @@ const COMPLETE_KEY = '/complete';
 const CLIENTS = '/clients/';
 const BINDINGS = `${RELEASE_CACHE}-bindings`;
 const NAVIGATION_MS = 3000;
-const DOWNLOAD_MS = 30000;
 const inflight = new Set();
 
 const pin = (id) => {
@@ -45,7 +46,6 @@ const releaseSeen = async () => {
     includeUncontrolled: true,
   });
   for (const client of windows) inflight.delete(client.id);
-  return windows;
 };
 
 const PAGES = new Map([
@@ -135,15 +135,6 @@ const pruneReleases = async () => {
   await navigator.locks.request(META_CACHE, prune);
 };
 
-const storeAsset = async (cache, url, integrity, signal) => {
-  if (!/^\/[\w.-]+$/.test(url) || !/^sha256-[\w+/]{43}=$/.test(integrity)) {
-    throw new Error(`Invalid release asset: ${url}`);
-  }
-  const response = await fetch(url, { cache: 'no-store', integrity, signal });
-  if (!response.ok) throw new Error(`Asset ${url}: HTTP ${response.status}`);
-  await cache.put(url, response);
-};
-
 const installShell = async ({ id, assets }) => {
   const name = CACHE_PREFIX + id;
   let cache = await caches.open(name);
@@ -155,14 +146,7 @@ const installShell = async ({ id, assets }) => {
     cache = await caches.open(name);
   }
   try {
-    const signal = AbortSignal.timeout(DOWNLOAD_MS);
-    const stores = Object.entries(assets).map(([url, integrity]) =>
-      storeAsset(cache, url, integrity, signal),
-    );
-    const missing = (await Promise.allSettled(stores)).find(
-      (result) => result.status === 'rejected',
-    );
-    if (missing) throw missing.reason;
+    await downloadAssets(cache, assets);
     const manifest = await cache.match(VERSION_URL);
     const { version } = await manifest.json();
     const chat = await cache.match('/chat-shell.html');
@@ -202,14 +186,26 @@ const versionedPage = async (response, { id, version }, appearance = '') => {
   return new Response(body, { headers });
 };
 
+let looking = null;
+
+const lookOf = async () => {
+  const look = await readAppearance();
+  applyWorkerLanguage((look ?? '').split(',')[3] ?? '');
+  return look;
+};
+
+const readLook = () => {
+  looking ??= lookOf().finally(() => {
+    looking = null;
+  });
+  return looking;
+};
+
 const navigate = async (event, checking) => {
   const id = event.resultingClientId;
   const { request, resultingClientId } = event;
   const path = new URL(request.url).pathname;
-  const appearance =
-    path === '/watch.html'
-      ? ''
-      : withDeadline(readAppearance().catch(report), NAVIGATION_MS);
+  const appearance = withDeadline(readLook().catch(report), NAVIGATION_MS);
   pin(id);
   try {
     await withDeadline(checking, NAVIGATION_MS);
@@ -361,6 +357,7 @@ class CacheManager {
 }
 
 const cacheManager = new CacheManager();
+readLook().catch(() => applyWorkerLanguage());
 registerCache(
   () => cacheManager.recheck(),
   () => readRelease(),

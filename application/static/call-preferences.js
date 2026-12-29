@@ -1,15 +1,20 @@
+import { textError } from './coded-error.js';
+import { t } from './locale.js';
 import { SETTINGS_KEY, readSettings } from './call-settings.js';
 import { writeSettings, validateSettings } from './call-settings.js';
 import { DEFAULTS, backendOf } from './call-settings.js';
 import { readDevices, writeDevices } from './media.js';
 import { DevicePreview } from './device-preview.js';
+import { canCapture } from './view.js';
 import { preferences } from './preferences.js';
 
 const setters = { mic: 'setMic', camera: 'setCamera', speaker: 'setSpeaker' };
 
 const tone = async (speaker) => {
   const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
-  if (!Context) throw new Error('Speaker test unavailable in this browser');
+  if (!Context) {
+    throw textError('error.call.speakerTest');
+  }
   const context = new Context();
   let output = null;
   try {
@@ -44,9 +49,6 @@ const needsAccess = (list) => {
   const inputs = list.filter((item) => item.kind !== 'audiooutput');
   return inputs.length > 0 && inputs.every((item) => !item.label);
 };
-
-const canCapture = () =>
-  typeof globalThis.navigator?.mediaDevices?.getUserMedia === 'function';
 
 const requestAccess = async () => {
   const devices = globalThis.navigator.mediaDevices;
@@ -170,7 +172,7 @@ class CallPreferences {
       : writeSettings(preferences, next);
     if (!saved) {
       this.paint();
-      return void this.notice('Could not save call settings');
+      return void this.notice(t('call.prefs.save'));
     }
     this.settings = next;
     this.paint();
@@ -209,10 +211,10 @@ class CallPreferences {
       this.hasAccess = canCapture() && !isBlocked;
       this.pages.media.paintDevices({ list, saved, isBlocked, canAsk });
       if (!devices?.enumerateDevices) {
-        this.notice('Device selection unavailable in this browser');
+        this.notice(t('call.prefs.devices'));
       }
     } catch {
-      this.notice('Could not list media devices');
+      this.notice(t('call.prefs.list'));
     }
     this.syncPreview();
   }

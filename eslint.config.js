@@ -13,6 +13,14 @@ module.exports = [
   { ignores: VENDOR },
   ...init,
   {
+    files: ['test/fixtures/upload-worker.mjs'],
+    languageOptions: {
+      sourceType: 'module',
+      globals: { self: true },
+    },
+    rules: { strict: 'off' },
+  },
+  {
     files: ['application/**/*.js'],
     rules: {
       strict: 'off',
@@ -56,6 +64,12 @@ module.exports = [
         OffscreenCanvas: true,
         VideoFrame: true,
       },
+    },
+  },
+  {
+    files: ['application/static/locale-*.js', 'application/static/*-texts.js'],
+    rules: {
+      'max-len': 'off',
     },
   },
 ];

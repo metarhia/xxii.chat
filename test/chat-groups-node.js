@@ -80,6 +80,14 @@ test('groups with a node', { timeout: 300000 }, async (t) => {
   const groupRow = (chat) =>
     `document.querySelector('#group-list [data-id="${chat}"]')`;
 
+  const accept = async (session, chat) => {
+    await run(
+      session,
+      `${bar}.querySelector('[data-action="accept"]').click();`,
+    );
+    await wait(session, `return !app.groups.isRequest(${q(chat)});`);
+  };
+
   const team = await create('Team');
   const general = await harness.general();
   await t.test('a request waits for Accept', async () => {
@@ -105,13 +113,12 @@ test('groups with a node', { timeout: 300000 }, async (t) => {
     );
     const [text, detail] = request.texts;
     assert.equal(text, ACCEPT);
-    assert.match(detail, /^Added by @/);
+    assert.match(detail.replace(/[\u2068\u2069]/g, ''), /^Added by @/);
     assert.deepEqual(
       [request.hidden, request.rows, request.unread],
       [false, 0, 0],
     );
-    await run(eve, `${bar}.querySelector('[data-action="accept"]').click();`);
-    await wait(eve, `return !app.groups.isRequest(${q(team)});`);
+    await accept(eve, team);
     await shown(eve, 'hello team');
     assert.equal(
       await run(eve, `return ${bar}.classList.contains('hidden');`),
@@ -119,14 +126,20 @@ test('groups with a node', { timeout: 300000 }, async (t) => {
     );
   });
 
-  await t.test('a group of a contact opens without asking', async () => {
+  await t.test('a group of a contact waits for Accept', async () => {
     await addTo(team, bobId);
     await wait(bob, `return app.groups.roleOf(${q(team)}) === 'member';`);
     assert.equal(
       await run(bob, `return app.groups.isRequest(${q(team)});`),
-      false,
+      true,
     );
     await select(bob, team);
+    const page = await run(
+      bob,
+      `return app.api.chat.page({ chat: ${q(team)} });`,
+    );
+    assert.deepEqual(page.items, []);
+    await accept(bob, team);
     await shown(bob, 'hello team');
   });
 
@@ -158,7 +171,8 @@ test('groups with a node', { timeout: 300000 }, async (t) => {
       `app.render();
       const row = app.itemOf(${q(id)});
       return row?.classList.contains('deleted') &&
-        row.querySelector('.note').textContent === 'message deleted by @ann';`,
+        row.querySelector('.note').textContent
+          .replace(/[\\u2068\\u2069]/g, '') === 'message deleted by @ann';`,
     );
     await wait(
       ann,
@@ -177,6 +191,7 @@ test('groups with a node', { timeout: 300000 }, async (t) => {
     await addTo(vault, bobId);
     await wait(bob, `return app.groups.roleOf(${q(vault)}) === 'member';`);
     await select(bob, vault);
+    await accept(bob, vault);
     await wait(
       bob,
       `app.render();
@@ -289,7 +304,8 @@ test('groups with a node', { timeout: 300000 }, async (t) => {
     const deleted = `app.render();
       const row = ${row};
       return row?.classList.contains('deleted') && !row.querySelector('.more')
-        && row.querySelector('.note').textContent ===
+        && row.querySelector('.note').textContent
+          .replace(/[\\u2068\\u2069]/g, '') ===
           'message deleted by a moderator';`;
     await wait(bob, deleted);
     await shown(bob, 'kept');

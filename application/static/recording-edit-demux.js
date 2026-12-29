@@ -1,6 +1,13 @@
 import { readerOf } from './recording-remux.js';
-import { mp4Tracks, mp4Time } from './recording-remux-mp4.js';
+import { t } from './locale.js';
+import { mp4Tracks, mp4Time, readSound } from './recording-remux-mp4.js';
 import { boxesOf, viewOf } from './recording-mp4.js';
+import {
+  opusPacketOf,
+  opusSkip,
+  opusSound,
+  otherSound,
+} from './recording-sound-cut.js';
 import {
   EBML_HEADER,
   SEGMENT,
@@ -14,16 +21,24 @@ import {
   scaleOf,
   readElement,
   readSize,
+  isWebm,
+  readNext,
 } from './recording-webm.js';
 
 const BLOCK = 8 * 1024 * 1024;
+const BLOCK_HEAD = 16;
+const UNIT = 1000;
 const MAX_METADATA = 8 * 1024 * 1024;
-const EBML_MAGIC = [0x1a, 0x45, 0xdf, 0xa3];
 
-class DemuxError extends Error {}
+class DemuxError extends Error {
+  constructor(code, cause) {
+    super(t(code), { cause });
+    this.code = code;
+  }
+}
 
 const check = (ok) => {
-  if (!ok) throw new DemuxError('This video layout cannot be decoded here.');
+  if (!ok) throw new DemuxError('recording.error.mediaDecode');
 };
 
 const hex = (n) => n.toString(16).padStart(2, '0');
@@ -93,7 +108,6 @@ const opusHeadOf = (dOps) => {
   head.set(new TextEncoder().encode('OpusHead'));
   head[8] = 1;
   head[9] = channels;
-  out.setUint16(10, view.getUint16(2), true);
   out.setUint32(12, view.getUint32(4), true);
   out.setInt16(16, view.getInt16(8), true);
   head[18] = family;
@@ -163,10 +177,15 @@ const mp4Demux = async (file, read, signal) => {
     }));
   const video = tracks.find((t) => t.kind === 'vide');
   const audio = tracks.find((t) => t.kind === 'soun');
+  if (audio) await readSound(file, [audio], signal, UNIT);
   return {
     video: { config: mp4VideoConfig(video.stsd), samples: samplesOf(video) },
     audio: audio
-      ? { config: mp4AudioConfig(audio.stsd), samples: samplesOf(audio) }
+      ? {
+          config: mp4AudioConfig(audio.stsd),
+          samples: samplesOf(audio),
+          sound: audio.sound,
+        }
       : null,
   };
 };
@@ -210,6 +229,7 @@ const trackEntryOf = (bytes) => {
     height: uint(video, 0xba, 0),
     sampleRate: rate ? floatOf(bytes, rate) : 8000,
     channels: uint(audio, 0x9f, 1),
+    delay: uint(items, 0x56aa, null),
   };
 };
 
@@ -234,13 +254,25 @@ const webmVideoConfig = async (entry, samples, read) => {
 
 const webmAudioConfig = (entry) => {
   const numberOfChannels = entry.channels;
-  const description = entry.private ?? undefined;
   if (entry.codec === 'A_OPUS') {
+    check(entry.private?.length >= 19);
+    const description = entry.private.slice();
+    viewOf(description).setUint16(10, 0, true);
     return { codec: 'opus', sampleRate: 48000, numberOfChannels, description };
   }
+  const description = entry.private;
   check(entry.codec === 'A_AAC' && description);
   const codec = aacCodec(description);
   return { codec, sampleRate: entry.sampleRate, numberOfChannels, description };
+};
+
+const webmSoundOf = ({ codec, private: head, delay }, samples) => {
+  const times = samples.map(({ time }) => time);
+  if (codec !== 'A_OPUS') return otherSound(times, UNIT);
+  const packets = samples.map(({ toc }) => opusPacketOf(toc));
+  const lead = opusSkip(head, delay) * UNIT;
+  const isPlain = head[18] === 0;
+  return opusSound(times, packets, { unit: UNIT, lead, isPlain });
 };
 
 const webmDemux = async (file, read, signal) => {
@@ -253,6 +285,12 @@ const webmDemux = async (file, read, signal) => {
   check(header.id === EBML_HEADER && header.end > 0);
   const segment = await at(header.end);
   check(segment.id === SEGMENT);
+  const nextAt = async (pos, isOpen = true) => {
+    const isLast = isOpen && segment.end < 0;
+    const next = await readNext(read, pos, file.size, isLast);
+    check(next.element || next.isOver);
+    return next.element ?? { end: file.size, start: file.size };
+  };
   const limit = segment.end < 0 ? file.size : segment.end;
   const lists = new Map();
   const layout = { ebml: await read(0, header.end), info: [], tracks: null };
@@ -260,7 +298,8 @@ const webmDemux = async (file, read, signal) => {
   let video = null;
   let audio = null;
   const addBlock = async (block, ticks, group) => {
-    const head = await read(block.start, Math.min(12, block.end - block.start));
+    const length = Math.min(BLOCK_HEAD, block.end - block.start);
+    const head = await read(block.start, length);
     const track = readSize(head, 0);
     check(track && head.length >= track.length + 3);
     const list = lists.get(track.value);
@@ -271,20 +310,26 @@ const webmDemux = async (file, read, signal) => {
     const time = Math.round(((ticks + relative) * scale) / 1000);
     const start = block.start + track.length + 3;
     const key = group ? group.key : Boolean(flags & 128);
-    list.push({ at: start, size: block.end - start, key, time, dts: time });
+    const sample = { at: start, size: block.end - start, key, time, dts: time };
+    if (track.value === audio?.number) {
+      sample.toc = head.slice(track.length + 3, track.length + 5);
+    }
+    list.push(sample);
   };
   for (let pos = segment.start; pos < limit;) {
     signal.throwIfAborted();
-    const item = await at(pos);
+    const item = await nextAt(pos);
     if (item.id === CLUSTER) {
       check(video);
       const end = item.end < 0 ? limit : item.end;
+      const isOpen = item.end < 0 || item.isTorn;
       let ticks = 0;
       let start = item.start;
       while (start < end) {
-        const child = await at(start);
-        if (item.end < 0 && SEGMENT_CHILDREN.has(child.id)) break;
-        check(child.end >= child.start);
+        const child = await nextAt(start, isOpen);
+        const isNext = SEGMENT_CHILDREN.has(child.id);
+        if (item.end < 0 && isNext) break;
+        check(!isNext && child.end >= child.start && child.end <= end);
         if (child.id === TIMECODE) {
           check(child.end - child.start <= 8);
           const bytes = await read(child.start, child.end - child.start);
@@ -346,6 +391,7 @@ const webmDemux = async (file, read, signal) => {
     audio: audioSamples.length
       ? {
           config: webmAudioConfig(audio),
+          sound: webmSoundOf(audio, audioSamples),
           samples: audioSamples,
           number: audio.number,
         }
@@ -356,14 +402,13 @@ const webmDemux = async (file, read, signal) => {
 
 const demuxFile = async (file, signal) => {
   const read = readerOf(file, signal);
-  const magic = await read(0, Math.min(4, file.size));
-  const webm = EBML_MAGIC.every((byte, i) => magic[i] === byte);
+  const head = await read(0, Math.min(4, file.size));
   try {
-    return await (webm ? webmDemux : mp4Demux)(file, read, signal);
+    return await (isWebm(head) ? webmDemux : mp4Demux)(file, read, signal);
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof DemuxError) throw error;
-    throw new DemuxError(error.message);
+    throw new DemuxError('recording.error.mediaDecode', error);
   }
 };
 

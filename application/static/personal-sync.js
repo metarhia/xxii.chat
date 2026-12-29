@@ -1,5 +1,6 @@
-import { coded, fail, unb64u } from './canonical.js';
-import { checkRelay, createRelayUnit } from './relay-unit.js';
+import { chunksOf } from './metautil.js';
+import { codeOf, fail, unb64u } from './canonical.js';
+import { callRelay, createRelayUnit } from './relay-unit.js';
 import { randomId } from './ids.js';
 import { personalScope } from './scopes.js';
 import { productId, productRecord } from './storage-schema.js';
@@ -13,6 +14,7 @@ import { filesOf, isFileField, isFileItem } from './personal-registry.js';
 import { isPaged, newestOf } from './personal-registry.js';
 import { isBlockedValue, targetOf } from './personal-merge.js';
 import { queueLock } from './queue-lock.js';
+import { rerunner } from './rerunner.js';
 import { latestTime, merge } from './globalstorage.js';
 import {
   isRecordId,
@@ -54,8 +56,6 @@ const QUIET = ['sync/offline', 'auth/required', 'personal/off'];
 const NO_FILES = { release: async () => {} };
 const AGAIN = ['personal/broken', 'personal/erased'];
 const TEMPORARY = ['', 'ETIMEOUT', 'chats/rate', 'personal/moved'];
-
-const codeOf = (error) => (typeof error?.code === 'string' ? error.code : '');
 
 const isObject = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -399,7 +399,8 @@ const createPersonalSync = (options) => {
   const storePage = async (current, page) => {
     try {
       const head = trustedOf(page.head);
-      await current.copy.store({ entries: page.entries, head });
+      const { entries } = page;
+      await current.copy.store({ entries, head }, { erasures: true });
       return page.entries.filter((entry) => 'content' in entry);
     } catch (error) {
       const code = codeOf(error);
@@ -595,8 +596,8 @@ const createPersonalSync = (options) => {
 
   // Living entries the device lacks, 64 names a call, applied as they come
   const readLiving = async (current, wanted, head, state, told) => {
-    for (let at = 0; at < wanted.length; at += READ_NAMES) {
-      const missing = new Map(wanted.slice(at, at + READ_NAMES));
+    for (const part of chunksOf(wanted, READ_NAMES)) {
+      const missing = new Map(part);
       while (missing.size > 0) {
         const names = [...missing.keys()];
         const page = await call('personal/read', { names });
@@ -756,30 +757,19 @@ const createPersonalSync = (options) => {
     current.retry = { delay, timer: setTimeout(again, delay) };
   };
 
-  const syncing = (current) => {
-    if (active !== current || !node.online()) return Promise.resolve();
-    if (current.syncing !== null) {
-      current.again = true;
-      return current.syncing;
+  const attempt = async (current) => {
+    clearTimeout(current.retry?.timer);
+    try {
+      await sync(current);
+      stopRetry(current);
+    } catch (error) {
+      retryLater(current, codeOf(error));
+      throw error;
     }
-    const run = async () => {
-      try {
-        let isAgain = true;
-        while (isAgain) {
-          current.again = false;
-          await sync(current);
-          isAgain = current.again && active === current;
-        }
-        stopRetry(current);
-      } catch (error) {
-        retryLater(current, codeOf(error));
-        throw error;
-      }
-    };
-    current.syncing = run().finally(() => {
-      current.syncing = null;
-    });
-    return current.syncing;
+  };
+
+  const syncing = async (current) => {
+    if (active === current && node.online()) await current.syncing();
   };
 
   // PD2 after own writes: `live` of the held index at the head it was
@@ -1136,7 +1126,7 @@ const createPersonalSync = (options) => {
       }
     };
     check();
-    await current.syncing?.catch(() => {});
+    await current.syncing.flush();
     const { state } = await signer(current);
     const parse = async (entry) => {
       const parsed = await parsedOf(entry, state);
@@ -1217,12 +1207,15 @@ const createPersonalSync = (options) => {
       time: 0,
       lock: queueLock(),
       syncing: null,
-      again: false,
       retry: null,
       outbox: null,
       deferred: new Set(),
       work: new Set(),
     };
+    current.syncing = rerunner(
+      () => attempt(current),
+      () => active === current,
+    );
     current.outbox = outboxOf(current);
     await current.outbox.open();
     active = current;
@@ -1243,7 +1236,7 @@ const createPersonalSync = (options) => {
     current.outbox.close();
     while (current.work.size > 0) await Promise.all(current.work);
     await current.lock.flush();
-    await current.syncing?.catch(() => {});
+    await current.syncing.flush();
     publish({ state: 'off', code: '' });
   };
 
@@ -1289,17 +1282,11 @@ const personalNode = (connection) => {
     chats: createRelayUnit('chats', 'sync/offline'),
     personal: createRelayUnit('personal', 'sync/offline'),
   };
-  const call = async (method, args) => {
-    const server = connection();
-    if (!server?.active) throw coded('sync/offline');
+  const call = (method, args) => {
     const at = method.indexOf('/');
     const unit = units[method.slice(0, at)];
     const name = method.slice(at + 1);
-    const api = await unit(server);
-    checkRelay(connection, server);
-    const result = await api[name](args);
-    checkRelay(connection, server);
-    return result;
+    return callRelay(connection, unit, (api) => api[name](args));
   };
   const online = () => connection()?.active === true;
   return { online, call };

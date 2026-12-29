@@ -38,8 +38,8 @@ interface TimelineRecord {
 
 interface TimelineDetails {
   delivery: string;
-  /** Who deleted it when that was not the author, else empty. */
-  deleter?: string;
+  /** The note about a deletion by somebody else than the author. */
+  deletion?: string;
   deletable: boolean;
   restorable: boolean;
   cancellable?: boolean;
@@ -52,6 +52,7 @@ interface TimelineDetails {
     reaction: string;
     count: number;
     mine: boolean;
+    /** The other people who reacted. */
     names: string[];
   }[];
   votes: unknown[];

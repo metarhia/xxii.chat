@@ -1,8 +1,7 @@
 # Data model
 
 Source of truth: `application/static/storage-schema.js`, used by both the
-browser and the node. `application/schemas/*.js` describes some entities in
-Metaschema syntax, but storage does not read it.
+browser and the node.
 
 ## Identity of a record
 
@@ -37,7 +36,7 @@ derive the same key for the same record. The two preference entities and
 | Personal collections  | `contacts`, `saved-messages`, `followed-threads`, `blocked-contacts`, `accepted-groups`, `direct-pairs`, `hidden`, `sidebar-pins`, `video-playlists`, `playlist-items`, `video-history`, `drafts`, `recordings`, `shared` | mutable   | `local`                    |
 | Local media           | `local-recording`, `local-recording-poster`, `local-file`, `local-studio-asset`, `local-studio-settings`                                                                                                                  | mutable   | `local`                    |
 | Files on the device   | `file-state`, `file-cache`, `file-hold` (encrypted at rest), `file-use`, `file-unlink`, `recording-publication`                                                                                                           | mutable   | `local`                    |
-| Node and installation | `selected-uplink`, `admission`, `installation`, `storage-maintenance`, `admin-transfers`, `leave-requests`, `period-check`                                                                                                | mutable   | `local`                    |
+| Node and installation | `selected-uplink`, `admission`, `installation`, `storage-maintenance`, `admin-transfers`, `leave-requests`, `period-check`, `turn-revocation`                                                                             | mutable   | `local`                    |
 | Signed history        | `period-node`, `period-finding`                                                                                                                                                                                           | mutable   | `local`                    |
 | Lists of chats        | `chat-entry` (lists on the node, their copies on devices), `chat-files`, `period-confirmation` (the node's confirmations of its clock), `account-entry` (account lists, a ledger)                                         | log       | `local`                    |
 | Chats on the node     | `chat-state`, `chat-meta`, `chat-read`, `chat-key`, `chat-member`, `chat-group`, `chat-author`, `chat-commit`, `chat-listed`, `blob-ref`, `file-link`, `erase-due`, `personal-name`, `personal-dead`, `personal-sweep`    | mutable   | `local`                    |
@@ -100,8 +99,8 @@ Each device keeps each live record and its pending change in
 
 `accepted-groups` records acceptance by group scope (`chat:ordinary:<id>`
 or `chat:closed:<id>`). The `since` field gives the starting position.
-The tab records acceptance automatically for invitations from unblocked
-contacts. Other invitations require a decision.
+Only **Accept** records an invitation as accepted, including one from a
+contact. Each device checks that the record matches the current membership.
 
 `direct-pairs` keeps one record per direct conversation with the hex
 SHA-256 digests of its `request`, `accept` and present `policy` (`''`
@@ -204,6 +203,15 @@ author for the period the node gave the entry verifies its device.
   then the greater id; the node keeps the id. `chat-author` uses the
   same signed order for each profile. States name every edit and end so
   a device can compare the encrypted times.
+- A message state keeps only the current reaction and vote per account.
+  On the node and in non-direct copies, `chat-change` indexes the exact
+  positions of superseded reactions and votes by target and block of 256
+  list positions. A late entry joins its block once. The node writes the
+  blocks before marking or restoring entries and keeps them through the
+  restore window. Both operations include only positions below the
+  deletion. The node drops the blocks once the target is erased. A device
+  drops positions after erasing its copy and schedules another pass when
+  an older change arrives late.
 - Members of a group: `members` entries add accounts with a role (`owner`,
   `admin`, `member`, `reader`) and remove them, at most 256 each per entry;
   `prior` names the previous `members` entry. The first one, with `prior`
@@ -258,7 +266,11 @@ changes, and it is cleared when the item goes on.
 
 Direct receipts live in encrypted `chat-outbox` records by opId under
 `local:delivered:<userId>:<chat>`. They survive removal of the pending
-item on confirmation. Forgetting the chat removes these records.
+item on confirmation. A contact's read mark supersedes receipts up to
+that position in the local copy. The worker evicts those records and
+ignores late acknowledgements for the same entries. A waiting receipt
+stays until the entry gets a position. Forgetting the chat removes all
+remaining receipts.
 
 `chat-delivery.js` uses the same encrypted entity for the contact's
 copy, under `local:guest:<side>:<chat>:<own replica>:<contact replica>`.
@@ -343,7 +355,7 @@ See [node access](../operations/configuration.md#access-to-the-node).
 | ----------------------------------- | --------------------------------------------------------------------- |
 | Browser OPFS, root of GlobalStorage | records, revisions, list copies, binaries, keys, journal, metadata    |
 | Browser IndexedDB                   | storage lease and rebuildable indexes                                 |
-| Browser Cache Storage               | release caches (`xxii.release.v9-<id>`) and `xxii.release.v9.meta`    |
+| Browser Cache Storage               | release caches (`xxii.release.v11-<id>`) and `xxii.release.v11.meta`  |
 | Browser `localStorage`              | not used; the worker puts the theme into the page it serves           |
 | Node `<XXII_DATA>/globalstorage`    | records, ledgers, lists, keys, signed periods, disk indexes and files |
 | Node memory                         | presence, calls, pairings, video rooms, rate limits                   |

@@ -1,10 +1,12 @@
 import { coded, unb64u } from './canonical.js';
-import { KEY_BYTES, TAG_BYTES, chunkLength } from './file-manifest.js';
+import { KEY_BYTES, TAG_BYTES } from './file-manifest.js';
+import { chunkIdsOf, chunkLength } from './file-manifest.js';
 import { manifestProof, openManifest } from './file-manifest.js';
 import { openChunk } from './file-chunks.js';
 import { openDetails } from './file-details.js';
 import { createFileSwarm, NODE_MS, timeFor } from './file-swarm.js';
 import { watchFileUrl } from './file-watch.js';
+import { textError } from './coded-error.js';
 
 const decoder = new TextDecoder();
 
@@ -62,7 +64,7 @@ const createViewer = async (options) => {
   const details = page.details
     ? await openDetails({ fileKey, text: detailsText, id: page.details })
     : null;
-  const ids = manifest.chunks.map((entry) => entry.slice(0, 64));
+  const ids = chunkIdsOf(manifest);
   const closing = new AbortController();
   let saving = false;
   let saved = new Set();
@@ -137,7 +139,7 @@ const createViewer = async (options) => {
       saved.add(data.id);
       return void onProgress();
     }
-    if (data?.type !== 'read') throw new Error('Invalid request');
+    if (data?.type !== 'read') throw textError('error.watch.invalidRequest');
     const plaintext = await read(data.index, data.urgent === true, signal);
     if (signal.aborted) return;
     const { buffer } = plaintext.slice();

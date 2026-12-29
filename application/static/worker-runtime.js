@@ -12,6 +12,7 @@ import { createLocalPreferences } from './local-preferences.js';
 import { readInstallPreference } from './local-preferences.js';
 import { SETTINGS_KEY, targetOf } from './personal-merge.js';
 import { checkValue } from './personal-registry.js';
+import { chosenLanguage } from './locale.js';
 import { WORKER_CONTRACT } from './release-contract.js';
 import { isRecordingUrl, serveRecording } from './recording-route.js';
 import { createRecordingStore } from './recording-store.js';
@@ -48,8 +49,8 @@ import { createNodeBlobs } from './node-blobs.js';
 import { isProtectedFileUrl, serveProtectedFile } from './file-playback.js';
 import { isWatchFileUrl, serveWatchFile } from './file-watch.js';
 import { createPending, createShares } from './file-shares.js';
-import { directScope, personalScope } from './scopes.js';
-import { pairFor } from './pair.js';
+import { personalScope } from './scopes.js';
+import { isDirectScope, pairOfScope } from './scopes.js';
 import { exportAccount, recoverAccount } from './account-recovery.js';
 import { reviewBackup } from './account-recovery.js';
 
@@ -62,7 +63,7 @@ import { createRetentionMarker } from './storage-retention.js';
 import { watchStale } from './stale-notice.js';
 import { createConflictService } from './conflict-service.js';
 import { createWorkerSession } from './worker-session.js';
-import { LOCK_KEY, sessionError } from './session-rules.js';
+import { LOCK_KEY, lockedError } from './session-rules.js';
 import { createAccountSync } from './account-sync.js';
 import { createAccountWriter } from './account-writer.js';
 
@@ -71,9 +72,15 @@ const report = (error) => {
 };
 
 const RECORDINGS_DELAY_MS = 30000;
+const LANGUAGE_KEY = 'xxii:language';
 const FOLLOWED = 'subscriptions';
 const FOLLOWED_PAGE = 64;
 const FOLLOWED_TARGETS = 256;
+
+const languageLook = (stored) => {
+  const languages = globalThis.navigator?.languages ?? [];
+  return ['', '', '', chosenLanguage(stored ?? '', languages)].join(',');
+};
 
 const followedChats = (items) =>
   items
@@ -144,8 +151,6 @@ own?.addEventListener('statechange', () => {
 });
 lifecycle.start();
 
-const lockedError = () => sessionError('ELOCKED', 'Storage is locked');
-
 const runtimeOf = (storage, files) => {
   const marker = createRetentionMarker(storage);
   const retention = createRetention({ storage, report, marker });
@@ -209,7 +214,11 @@ const runtimeOf = (storage, files) => {
     restoreUpstream: async (server) => services().restoreUpstream(server),
     checkNode: async (peer) => services().checkNode(peer),
     serve: session.guard(() => full, 'serve'),
-    readAppearance: async () => (full ? full.readAppearance() : ''),
+    readAppearance: async () => {
+      if (full) return full.readAppearance();
+      if (ended()) return '';
+      return languageLook(await readInstallPreference(storage, LANGUAGE_KEY));
+    },
     retention,
     close: async () => {
       closed = true;
@@ -262,6 +271,12 @@ async function compose(owned) {
   };
   const afterLogin = { run: () => {} };
   const routes = createGuestRoutes();
+  register('call', {
+    leave: (args, { server }) => {
+      if (!server?.active) throw coded('sync/offline');
+      return server.call('call', 'leave', args);
+    },
+  });
   const chatWiring = { lists: null, peers: null, direct: null };
   let announce = false;
   let clock = null;
@@ -342,8 +357,12 @@ async function compose(owned) {
   });
   stops.push(conflicts.close);
   async function readAppearance() {
-    const owner = await account();
-    if (!owner) return '';
+    const languages = globalThis.navigator?.languages ?? [];
+    const [installed, owner] = await Promise.all([
+      readInstallPreference(storage, LANGUAGE_KEY),
+      account(),
+    ]);
+    if (!owner) return languageLook(installed);
     const { deviceId, userId } = owner;
     const entity = 'app-settings';
     const [local, personal] = await Promise.all([
@@ -359,11 +378,13 @@ async function compose(owned) {
     const latest = await account();
     if (latest?.deviceId !== deviceId || latest.userId !== userId) return '';
     const settings = { ...local, ...personal };
-    return ['theme', 'textSize', 'density']
-      .map((key) =>
-        checkValue(entity, key, settings[key]) ? settings[key] : '',
-      )
-      .join(',');
+    const look = ['theme', 'textSize', 'density'].map((key) =>
+      checkValue(entity, key, settings[key]) ? settings[key] : '',
+    );
+    const stored = [installed, settings.language].find((tag) =>
+      checkValue(entity, 'language', tag),
+    );
+    return [...look, chosenLanguage(stored ?? '', languages)].join(',');
   }
   const recordingStore = createRecordingStore({
     storage,
@@ -586,12 +607,7 @@ async function compose(owned) {
         await chatWiring.peers?.recheck();
       },
       transport: protectedRelay,
-      broadcast: (name, data) => {
-        proxy.broadcast(name, data);
-        if (name === 'direct/state') {
-          chatWiring.lists?.requestsChanged().catch(report);
-        }
-      },
+      broadcast: (name, data) => proxy.broadcast(name, data),
       report,
     });
     chatWiring.direct = service;
@@ -674,28 +690,20 @@ async function compose(owned) {
       recordOf: () => nodeHistory.newest(),
       broadcast: (name, data) => {
         proxy.broadcast(name, data);
-        const isChanged =
-          name === 'personal/changed' || name === 'personal/state';
-        if (!isChanged) return;
+        const isState = name === 'personal/state';
+        if (!isState && name !== 'personal/changed') return;
+        const isReady = isState && data?.state === 'ready';
+        const has = (entity) => data?.entities?.includes(entity) ?? false;
         resumeMerge();
-        const needsBlocks = data?.entities?.includes('blocked-contacts');
-        const isAsked = ['accepted-groups', 'contacts'].some((entity) =>
-          data?.entities?.includes(entity),
-        );
-        if (name === 'personal/state' || isAsked) {
+        if (isState || has('accepted-groups')) {
           chatWiring.lists?.requestsChanged().catch(report);
         }
-        if (name === 'personal/state' || needsBlocks) {
+        if (isState || has('blocked-contacts')) {
           direct.blocksChanged().catch(report);
         }
-        const isReady = name === 'personal/state' && data?.state === 'ready';
-        if (isReady || data?.entities?.includes(PAIRS)) {
-          direct.pairsChanged().catch(report);
-        }
-        if (data?.entities?.includes(FOLLOWED)) {
-          followedNow(service, data.ids).catch(report);
-        }
-        if (name === 'personal/state' && data?.state === 'ready') {
+        if (isReady || has(PAIRS)) direct.pairsChanged().catch(report);
+        if (has(FOLLOWED)) followedNow(service, data.ids).catch(report);
+        if (isReady) {
           chatWiring.lists?.blocksChanged().catch(report);
           chatWiring.lists?.followedChanged().catch(report);
         }
@@ -820,6 +828,11 @@ async function compose(owned) {
         if (isOwn) return own.keyOf(chat, operation, blob);
         return lists?.fileKeyOf?.(chat, operation, blob) ?? null;
       },
+      isStored: async (chat, operation) => {
+        if (chat === own.state().scope) return true;
+        const seq = await chatWiring.lists?.peer.seqOf(chat, operation);
+        return typeof seq === 'number';
+      },
       nodeBlobs,
       peers: devices,
       broadcast: (name, data) => proxy.broadcast(name, data),
@@ -883,29 +896,15 @@ async function compose(owned) {
     return { state, deviceId: own.deviceId, signPrivate: keys.signPrivate };
   };
 
-  // R1: groups of strangers wait for `accepted-groups`; a contact is an
-  // open direct chat or a kept contact
-  const requestsOf = (direct, unit) => {
-    const valueIn = async (entity, key) => {
-      const target = targetOf(entity, key);
+  const requestsOf = (unit) => ({
+    acceptedOf: async (chat) => {
+      const entity = 'accepted-groups';
+      const target = targetOf(entity, chat);
       const page = await unit.api.query({ entity, target });
-      return page.items[0]?.value ?? null;
-    };
-    const acceptedOf = async (chat) => {
-      const value = await valueIn('accepted-groups', chat);
+      const value = page.items[0]?.value;
       return value?.on === true ? value.since : 0;
-    };
-    const isContact = async (userId) => {
-      const own = await account();
-      const pair = pairFor(own?.userId ?? '', userId);
-      const isDirect =
-        pair !== '' && direct.mode(directScope(pair)) !== 'blocked';
-      if (isDirect) return true;
-      const value = await valueIn('contacts', userId);
-      return value?.on === true;
-    };
-    return { acceptedOf, isContact };
-  };
+    },
+  });
 
   // A block holds only the direct chat: a group key leaves no member out
   // The own picture for `profile` entries, from the personal list; none
@@ -928,7 +927,7 @@ async function compose(owned) {
   };
 
   const blocksOf = (direct, own) => async (chat) => {
-    if (!chat.startsWith('direct:')) return '';
+    if (!isDirectScope(chat)) return '';
     if (own.state().state !== 'ready') return 'keys/none';
     return direct.blockOfChat(chat);
   };
@@ -950,7 +949,7 @@ async function compose(owned) {
       nodes: direct.nodes,
       place: (item, guest) => {
         if (!guest) return files.place(item, nodeBlobs);
-        return direct.nodes.upload(item.chat.slice(7), (connection) => {
+        return direct.nodes.upload(pairOfScope(item.chat), (connection) => {
           const target = createNodeBlobs({ storage, connection, report });
           return files.place(item, target);
         });
@@ -1045,7 +1044,7 @@ async function compose(owned) {
   });
   const { files, links, nodeBlobs } = startFiles(direct, personal);
   startRecordings(personal, files);
-  const requests = requestsOf(direct, personal);
+  const requests = requestsOf(personal);
   const chatLists = startChats(direct, files, requests, personal, nodeBlobs);
   async function recoverLists(name, progress, save) {
     if (!progress.personal) {
@@ -1058,7 +1057,7 @@ async function compose(owned) {
 
   const page = (args, context) => {
     const chat = args?.chat;
-    if (chat?.startsWith('direct:') && !direct.has(chat)) {
+    if (isDirectScope(chat ?? '') && !direct.has(chat)) {
       throw new Error('Not a chat of this account');
     }
     nodeHistory.opened(chat);

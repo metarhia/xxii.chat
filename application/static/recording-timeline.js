@@ -1,5 +1,6 @@
 import { timeInputOf } from './recording-edit-logic.js';
-import { AUDIO_WINDOW_MS } from './video-edit-silence.js';
+import { t } from './locale.js';
+import { AUDIO_WINDOW_MS } from './recording-audio-cache.js';
 
 const MAX_ZOOM = 128;
 const MIN_TICK_WIDTH = 72;
@@ -207,7 +208,9 @@ class RecordingTimeline {
     nodes['zoom-in'].disabled = this.zoom === MAX_ZOOM;
     nodes['zoom-fit'].disabled = this.zoom === 1;
     nodes['zoom-out'].disabled = this.zoom === 1;
-    nodes['zoom-level'].textContent = `${this.zoom}×`;
+    nodes['zoom-level'].textContent = t('recording.editor.zoomLevel', {
+      zoom: this.zoom,
+    });
   }
 
   wheel(event) {

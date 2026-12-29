@@ -168,7 +168,10 @@ ends the call. See [call sessions](../../specs/features/calls/session.md).
 ### Update
 
 1. The server start changes the release id when any shell file changed.
-2. The worker downloads all files, checks each hash, then switches.
+2. The worker downloads up to six files at a time and checks each hash.
+   Each saved file restarts the 30-second timer. A stalled or failed
+   download leaves the previous release active. The worker switches only
+   when the whole release is ready.
 3. Idle tabs reload; busy tabs wait for the person.
 
 ## Key decisions

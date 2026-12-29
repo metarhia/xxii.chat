@@ -1,3 +1,5 @@
+import { answered } from './coded-error.js';
+
 const NODE_UNITS = new Set([
   'admission',
   'call',
@@ -71,7 +73,7 @@ const createOwnerLifecycle = ({ install, open, resume, report }) => {
 
 const recordingHost = (proxy, removers) => ({
   register(unit, methods, options) {
-    const remove = proxy.register(unit, methods, options);
+    const remove = proxy.register(unit, answered(methods), options);
     removers.push(remove);
     return remove;
   },
@@ -97,7 +99,7 @@ const closeServices = (owned) => {
     lifetime.abort();
     await attempt(() => host?.server?.close());
     await attempt(() => transfer?.close());
-    while (removers.length > 0) removers.pop()();
+    while (removers.length > 0) await attempt(removers.pop());
     while (stops.length > 0) await attempt(stops.pop());
     if (errors.length > 0) throw errors[0];
   };

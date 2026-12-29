@@ -1,10 +1,12 @@
-import { Emitter } from './metautil.js';
+import { Emitter, delay } from './metautil.js';
 import { createMeta, POSTER_MS } from './recording-files.js';
 import { recordingApi, recordingConnection } from './recording-client.js';
 import { sendBlob } from './files.js';
 import { isTransition, ownerRequest } from './storage-owner.js';
 import { durationSlotOf } from './recording-webm.js';
-import { pause } from './query-pages.js';
+import { fillSound } from './recording-sound-fill.js';
+import { STILL_MS } from './steady-sound.js';
+import { codedError } from './coded-error.js';
 
 const TRANSFER_BYTES = 16 * 1024 * 1024;
 const TIMESLICE_MS = 1000;
@@ -14,6 +16,7 @@ const POSTER_TYPE = 'image/jpeg';
 const POSTER_QUALITY = 0.8;
 const WRITE_RETRIES = 4;
 const RETRY_MS = 500;
+const ALIVE_MS = 1000;
 
 const FORMATS = [
   { mime: 'video/mp4;codecs=avc1.640028,mp4a.40.2', extension: 'mp4' },
@@ -129,7 +132,7 @@ class RecordingWriter {
   }
 
   async #place(recording, target, part, duration, report) {
-    if (this.#stopped) throw new Error('The recording writer is stopped');
+    this.#checkRunning();
     const signal = report?.signal ?? null;
     signal?.throwIfAborted();
     let data = part;
@@ -150,14 +153,14 @@ class RecordingWriter {
 
   async #store(recording, offset, data, signal) {
     for (let attempt = 0; ; attempt++) {
-      if (this.#stopped) throw new Error('The recording writer is stopped');
+      this.#checkRunning();
       const input = { recording, offset, data, overwrite: attempt > 0 };
       try {
         return await ownerRequest('recording/write', input, { signal });
       } catch (error) {
         if (!isTransition(error) || attempt >= WRITE_RETRIES) throw error;
         this.#replaced = true;
-        if (attempt > 0) await pause(RETRY_MS * attempt, signal);
+        if (attempt > 0) await delay(RETRY_MS * attempt, signal);
       }
     }
   }
@@ -205,6 +208,14 @@ class RecordingWriter {
     this.#stopped = true;
   }
 
+  #checkRunning() {
+    if (!this.#stopped) return;
+    throw codedError(
+      'recording.error.writerStopped',
+      'The recording writer is stopped',
+    );
+  }
+
   #forget(recording) {
     this.#drafts.delete(recording);
   }
@@ -221,12 +232,12 @@ class RecordingWriter {
   }
 
   async #request(method, args) {
-    if (this.#stopped) throw new Error('The recording writer is stopped');
+    this.#checkRunning();
     return recordingApi()[method](args);
   }
 
   async #stream(method, args, blob, report = null) {
-    if (this.#stopped) throw new Error('The recording writer is stopped');
+    this.#checkRunning();
     const call = recordingApi()[method];
     const options = {
       quiet: true,
@@ -236,7 +247,7 @@ class RecordingWriter {
     return sendBlob(
       recordingConnection(),
       blob,
-      (id) => call({ ...args, id }),
+      (id) => call({ ...args, id }, { streams: [id] }),
       options,
     );
   }
@@ -252,12 +263,18 @@ class Recorder extends Emitter {
   #streamOf = null;
   #now = null;
   #part = null;
+  #sound = null;
   #meta = null;
   #stopping = null;
+  #turn = Promise.resolve();
   #posterTimer = 0;
   #poster = null;
   #accrued = 0;
   #since = null;
+  #storedMs = 0;
+  #aliveAt = 0;
+  #aliveTimer = 0;
+  #isCut = false;
 
   constructor(options) {
     super();
@@ -282,6 +299,14 @@ class Recorder extends Emitter {
     return this.#accrued + (isRunning ? this.#now() - this.#since : 0);
   }
 
+  get lostSound() {
+    return this.#sound?.lost ?? 0;
+  }
+
+  get hasSound() {
+    return this.#sound?.hasSound ?? false;
+  }
+
   get meta() {
     return this.#meta;
   }
@@ -290,12 +315,30 @@ class Recorder extends Emitter {
     if (this.state !== 'idle') return this.#meta;
     const Recording = this.#Recording ?? globalThis.MediaRecorder;
     if (typeof Recording !== 'function') {
-      throw new Error('Recording is unavailable in this browser');
+      throw codedError(
+        'recording.error.unavailableBrowser',
+        'Recording is unavailable in this browser',
+      );
     }
     const isSupported = (mime) => Recording.isTypeSupported(mime);
     const format = formatOf(isSupported, this.#formats);
-    if (!format) throw new Error('This browser cannot record video');
-    const tracks = [this.#compositor.track, this.#mixer.track];
+    if (!format) {
+      throw codedError(
+        'recording.error.cannotRecord',
+        'This browser cannot record video',
+      );
+    }
+    this.#sound = fillSound(this.#mixer.track, (error) => this.#fail(error));
+    try {
+      return await this.#open(Recording, format, info);
+    } catch (error) {
+      this.#sound.stop();
+      throw error;
+    }
+  }
+
+  async #open(Recording, format, info) {
+    const tracks = [this.#compositor.track, this.#sound.track];
     const options = optionsOf(format, this.#quality);
     const stream = this.#streamOf(tracks);
     const recorder = new Recording(stream, options);
@@ -307,6 +350,7 @@ class Recorder extends Emitter {
     this.#meta = meta;
     this.#part = this.#listen(recorder);
     try {
+      this.#sound.start();
       recorder.start(TIMESLICE_MS);
     } catch (error) {
       unlisten(this.#part);
@@ -314,6 +358,8 @@ class Recorder extends Emitter {
       throw error;
     }
     this.#since = this.#now();
+    this.#aliveAt = this.#since;
+    this.#aliveTimer = setInterval(() => this.#checkAlive(), ALIVE_MS);
     this.#setState('recording');
     this.#posterTimer = setTimeout(() => this.#takePoster(), POSTER_MS);
     return meta;
@@ -321,17 +367,25 @@ class Recorder extends Emitter {
 
   pause() {
     if (this.state !== 'recording' || this.#stopping) return;
-    this.#freeze();
-    this.#part.recorder.pause();
+    const at = performance.now();
     this.#setState('paused');
+    this.#take(async () => {
+      await this.#endSound(at);
+      this.#part.recorder.pause();
+    });
     this.#writer.pause(this.id).catch((error) => this.#fail(error));
   }
 
   resume() {
     if (this.state !== 'paused' || this.#stopping) return;
-    this.#since = this.#now();
-    this.#part.recorder.resume();
     this.#setState('recording');
+    this.#take(() => {
+      if (this.#isCut) return;
+      this.#since = this.#now();
+      this.#aliveAt = this.#since;
+      this.#sound.start();
+      this.#part.recorder.resume();
+    });
     this.#writer.resume(this.id).catch((error) => this.#fail(error));
   }
 
@@ -351,19 +405,50 @@ class Recorder extends Emitter {
     const send = (chunk, duration) => this.#store(chunk, duration);
     const queue = new ChunkQueue(send, (error) => this.#fail(error));
     const onData = ({ data }) => {
-      if (data.size > 0) queue.push(data, this.activeMs);
+      this.#checkAlive();
+      if (this.#isCut || data.size === 0) return;
+      this.#storedMs = this.activeMs;
+      queue.push(data, this.#storedMs);
     };
     const onError = (event) => {
-      this.#fail(event.error ?? new Error('The recorder failed'));
+      this.#fail(
+        event.error ??
+          codedError('recording.error.recorderFailed', 'The recorder failed'),
+      );
     };
     recorder.addEventListener('dataavailable', onData);
     recorder.addEventListener('error', onError);
     return { recorder, queue, onData, onError };
   }
 
+  #take(step) {
+    const fail = (error) => this.#fail(error);
+    this.#turn = this.#turn.then(step).catch(fail);
+  }
+
+  async #endSound(at) {
+    await this.#sound.finish(at);
+    this.#freeze();
+  }
+
   #freeze() {
+    this.#checkAlive();
     this.#accrued = this.activeMs;
     this.#since = null;
+  }
+
+  #checkAlive() {
+    const now = this.#now();
+    const still = now - this.#aliveAt;
+    this.#aliveAt = now;
+    if (this.#isCut || this.#since === null || still < STILL_MS) return;
+    this.#isCut = true;
+    this.#accrued = this.#storedMs;
+    this.#since = null;
+    this.#sound.stop();
+    if (this.#stopping) return;
+    const text = 'The device stood still for too long';
+    this.#fail(codedError('recording.error.stoodStill', text));
   }
 
   #setState(state) {
@@ -399,9 +484,12 @@ class Recorder extends Emitter {
 
   async #finish(extra) {
     const part = this.#part;
-    this.#freeze();
+    const at = performance.now();
     clearTimeout(this.#posterTimer);
+    clearInterval(this.#aliveTimer);
+    await this.#turn;
     try {
+      await this.#endSound(at);
       await drainPart(part);
       await this.#takePoster();
       const duration = this.#accrued;
@@ -414,6 +502,7 @@ class Recorder extends Emitter {
       this.#meta = meta;
       return meta;
     } finally {
+      this.#sound.stop();
       this.#setState('stopped');
     }
   }

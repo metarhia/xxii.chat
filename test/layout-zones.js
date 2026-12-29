@@ -244,7 +244,10 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
     );
     const { height, text, teeth, hub, ...rest } = row;
     near(height, 66, 'profile row height');
-    assert.match(text, /^(online|peers only|via leader tab) · \d+ peers?$/);
+    assert.match(
+      text.replace(/[\u2068\u2069]/g, ''),
+      /^(online|peers only|via leader tab) · \d+ peers?$/,
+    );
     assert.deepEqual(rest, {
       lines: true,
       avatarSpans: true,
@@ -269,13 +272,16 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
         lineOf({ link: 'offline', isLeader: true, peers: 0 }),
       ];`,
     );
-    assert.deepEqual(lines, [
-      'online · 3 peers',
-      'online · 1 peer',
-      'peers only · 2 peers',
-      'via leader tab · 2 peers',
-      'offline',
-    ]);
+    assert.deepEqual(
+      lines.map((line) => line.replace(/[\u2068\u2069]/g, '')),
+      [
+        'online · 3 peers',
+        'online · 1 peer',
+        'peers only · 2 peers',
+        'via leader tab · 2 peers',
+        'offline',
+      ],
+    );
     const paint = await run(
       first,
       `app.profileRow.countPeers(4);
@@ -292,7 +298,7 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
       return { online, dot, glyph, connected, disconnected,
         now: document.getElementById('profile-state').textContent };`,
     );
-    assert.match(paint.online, / · 4 peers$/);
+    assert.match(paint.online.replace(/[\u2068\u2069]/g, ''), / · 4 peers$/);
     assert.equal(paint.dot, 'online');
     assert.equal(paint.glyph, '⏺');
     assert.notEqual(paint.connected, paint.disconnected);
@@ -698,10 +704,12 @@ test('layout zones and bottom bars', { timeout: 280000 }, async (t) => {
 
   await t.test('the composer placeholder has no prompt sign', async () => {
     assert.equal(
-      await run(
-        first,
-        `return document.getElementById('message-input').placeholder;`,
-      ),
+      (
+        await run(
+          first,
+          `return document.getElementById('message-input').placeholder;`,
+        )
+      ).replace(/[\u2068\u2069]/g, ''),
       'new message to !Chat',
     );
   });

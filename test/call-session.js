@@ -144,15 +144,20 @@ test('ICE diagnostics show relay policy and TURN setup', async (t) => {
     iceConnectionState: 'checking',
     getConfiguration: () => ({ iceTransportPolicy: 'relay', iceServers }),
   };
+  const plain = (text) => `${text}`.replace(/[\u2068\u2069]/g, '');
   assert.equal(
-    session.iceState('bob'),
+    plain(session.iceState('bob')),
     'ICE checking\nNo TURN server · relay only',
   );
   iceServers.push({ urls: ['turns:example.org'], credential: 'secret' });
   assert.equal(
-    session.iceState('bob'),
+    plain(session.iceState('bob')),
     'ICE checking\nTURN configured · relay only',
   );
+  const locale = await import('../application/static/locale.js');
+  t.after(() => locale.setLanguage('en'));
+  await locale.loadLanguage('ru');
+  assert.match(plain(session.iceState('bob')), /^ICE проверка\n/);
 });
 
 test('router replays, drops, expires, and unsubscribes', async () => {

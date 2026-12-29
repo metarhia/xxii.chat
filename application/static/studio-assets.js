@@ -1,4 +1,5 @@
 import { isHex64 } from './ids.js';
+import { textError } from './coded-error.js';
 
 const STUDIO_ASSET_PATH = '/studio/assets/';
 const ASSET_PREFIX = 'studio-asset-';
@@ -21,12 +22,12 @@ const assetFields = ({ name, type, size } = {}) => {
     !Number.isSafeInteger(size) ||
     size < 1
   ) {
-    throw new Error('Choose an image, audio or video file');
+    throw textError('error.studio.assetType');
   }
   const limit = LIMITS[group];
-  if (size > limit * MB) throw new Error(`File exceeds the ${limit} MB limit`);
+  if (size > limit * MB) throw textError('error.studio.assetSize', { limit });
   if (typeof name !== 'string' || !name || name.length > 4096) {
-    throw new Error('Invalid Studio asset name');
+    throw textError('error.studio.assetName');
   }
   return { name, type, size };
 };

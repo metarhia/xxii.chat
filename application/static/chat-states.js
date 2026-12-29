@@ -1,3 +1,5 @@
+import { isDirectScope } from './scopes.js';
+
 const STATE_FIELDS = [
   'target',
   'seq',
@@ -42,7 +44,6 @@ const blankState = (target, { seq, type, userId, period, blobs }) => ({
   end: 0,
   react: {},
   vote: {},
-  past: [],
 });
 
 const endsOf = (state) => state.ends ?? [state.end];
@@ -53,7 +54,6 @@ const positionsOf = (state, below) =>
     ...state.edits,
     ...Object.values(state.react),
     ...Object.values(state.vote),
-    ...state.past,
     ...endsOf(state),
   ].filter((seq) => seq > 0 && seq < below);
 
@@ -107,7 +107,7 @@ const directChange = (state, header, seq) => {
   const current = choices[userId];
   const next = { seen, opId, seq };
   if (current?.opId === opId) return false;
-  if (!later(next, current)) return !pin && addSeq(state.past, seq);
+  if (!later(next, current)) return false;
   choices[userId] = next;
   if (pin) {
     next.pinned = type === 'pin';
@@ -116,7 +116,6 @@ const directChange = (state, header, seq) => {
     state.pinned = best.pinned;
     state.pinAt = best.seq;
   } else {
-    if (current) addSeq(state.past, current.seq);
     state[type][userId] = seq;
   }
   return true;
@@ -124,9 +123,7 @@ const directChange = (state, header, seq) => {
 
 const choose = (state, field, userId, seq) => {
   const current = state[field][userId] ?? 0;
-  if (seq === current) return false;
-  if (seq < current) return addSeq(state.past, seq);
-  if (current > 0) addSeq(state.past, current);
+  if (seq <= current) return false;
   state[field][userId] = seq;
   return true;
 };
@@ -174,14 +171,18 @@ const applyEntry = (state, header, seq) => {
   const { type, userId, scope } = header;
   const change = CHANGES[type];
   if (change === undefined) return { changed: false, positions: [] };
-  if (
-    scope?.startsWith('direct:') &&
-    ['react', 'vote', 'pin', 'unpin', 'end'].includes(type)
-  ) {
-    return { changed: directChange(state, header, seq), positions: [] };
-  }
+  const choice = type === 'react' || type === 'vote';
+  const current = choice ? state[type][userId] : 0;
+  const direct =
+    isDirectScope(scope ?? '') &&
+    (choice || type === 'pin' || type === 'unpin' || type === 'end');
   const positions = LISTED[type]?.(state, seq) ?? [];
-  const changed = change(state, userId, seq);
+  const changed = direct
+    ? directChange(state, header, seq)
+    : change(state, userId, seq);
+  if (choice && current > 0 && current !== seq) {
+    return { changed, positions, past: changed ? current : seq };
+  }
   return { changed, positions: changed ? positions : [] };
 };
 

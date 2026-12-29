@@ -32,6 +32,7 @@ import { readKeysBody } from './list-keys.js';
 
 const LIST_VERSION = 3;
 const ENTRY_MAX_BYTES = 262144;
+const BATCH_BYTES = 524288;
 const HEADER_MAX_BYTES = 8192;
 const BODY_MAX_BYTES = 196608;
 const TAG_BYTES = 16;
@@ -184,11 +185,9 @@ const isChat = (scope) => {
   }
 };
 
-const isRostered = (scope) => {
-  if (!isChat(scope)) return false;
-  const { kind, mode } = chatOf(scope);
-  return kind === 'chat' && mode !== 'open';
-};
+const isListed = (scope) => isChat(scope) && chatOf(scope).kind === 'chat';
+
+const isRostered = (scope) => isListed(scope) && chatOf(scope).mode !== 'open';
 
 const isMention = (pair) =>
   Array.isArray(pair) &&
@@ -199,6 +198,16 @@ const isMention = (pair) =>
 const isOpId = isRandomId;
 const isDigest = isMatch(DIGEST);
 const isNick = isText(MESSAGE_LENGTH);
+const isCallNames = (value) => {
+  if (!Array.isArray(value)) return false;
+  let length = 0;
+  for (const name of value) {
+    if (!isNick(name) || !name) return false;
+    length += name.length;
+    if (length > MESSAGE_LENGTH) return false;
+  }
+  return true;
+};
 const isTitle = isText(MESSAGE_LENGTH);
 const isName = (value) => isText(NAME_LENGTH)(value) && value.length > 0;
 const isMentions = isListOf(isMention, MAX_MENTIONS, (pair) => pair[0]);
@@ -263,7 +272,7 @@ const BODIES = {
   unpin: isShape(AT),
   call: isShape({ call: isText(CALL_LENGTH), title: isTitle, ...CARD }),
   recording: isShape({ call: isText(CALL_LENGTH), ...CARD }),
-  end: isShape(AT, { peak: isCount, names: isText(MESSAGE_LENGTH) }),
+  end: isShape(AT, { peak: isCount, names: isCallNames }),
   members: isShape(
     {
       prior: isCount,
@@ -566,6 +575,19 @@ const readStored = (entry) => {
   return { seq, period, operation, shown: content.shown, entry: parsed };
 };
 
+const createEntryReader = () => {
+  const known = new WeakMap();
+  return (entry) => {
+    if (entry.erased) return null;
+    const found = known.get(entry);
+    if (found !== undefined) return found;
+    const parsed = readStored(entry).entry;
+    Object.freeze(parsed.header);
+    known.set(entry, Object.freeze(parsed));
+    return parsed;
+  };
+};
+
 const verifyListEntry = async (parsed, account, period = Infinity) => {
   const { header, bytes, sig } = parsed;
   if (header.v !== LIST_VERSION) fail('entry/version');
@@ -593,9 +615,13 @@ const openEntry = async (parsed, material) => {
   return checkContent(header, body);
 };
 
+// Bytes of a text in the message of a call, where JSON escapes it again
+const wireBytes = (text) => utf8(JSON.stringify(text)).length + 1;
+
 export {
   LIST_VERSION,
   ENTRY_MAX_BYTES,
+  BATCH_BYTES,
   HEADER_MAX_BYTES,
   BODY_MAX_BYTES,
   MAX_BLOBS,
@@ -617,12 +643,14 @@ export {
   TARGETS,
   chatOf,
   isChat,
+  isListed,
   isRostered,
   shownAs,
   typesOf,
   chatIdOf,
   checkFounding,
   isRecordRef,
+  isParts,
   isShown,
   isSealed,
   fitsTarget,
@@ -630,10 +658,16 @@ export {
   checkBody,
   filesOf,
   entryDigest,
+  signedOf,
+  derive,
+  finish,
   createListEntry,
   sealListEntry,
+  readCt,
   readEntry,
   readStored,
+  createEntryReader,
   verifyListEntry,
   openEntry,
+  wireBytes,
 };

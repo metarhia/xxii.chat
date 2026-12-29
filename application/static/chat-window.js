@@ -178,7 +178,7 @@ const endOf = (record, { body }) => {
   }
   record.ended = body.at;
   record.peak = body.peak ?? 0;
-  record.names = body.names ?? '';
+  record.names = body.names ?? [];
 };
 
 const CHANGE = {
@@ -677,5 +677,5 @@ class ChatWindow {
   }
 }
 
-export { ChatWindow, scopeOf, commentsOf, placeOf, dueOf, watchUrlOf, PAGE };
+export { ChatWindow, scopeOf, commentsOf, placeOf, dueOf, watchUrlOf };
 export { needsDelete };

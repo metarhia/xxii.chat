@@ -1,11 +1,12 @@
-import { element, plural } from './view.js';
+import { element } from './view.js';
 import { sizeText } from './recording-files.js';
 import { usageSize, usageTotal } from './storage-usage.js';
+import { t } from './locale.js';
 
 const SECTIONS = [
-  ['connection', 'Connection'],
-  ['messages', 'Messages'],
-  ['storage', 'Storage'],
+  ['connection', 'shell.dashboard.connection'],
+  ['messages', 'shell.dashboard.messages'],
+  ['storage', 'shell.dashboard.storage'],
 ];
 
 const fact = (label, value) => {
@@ -35,7 +36,11 @@ const partsOf = ({ rows, recordings }) => {
     }
   }
   if (recordings > 0) {
-    parts.push({ key: 'recordings', label: 'Recordings', bytes: recordings });
+    parts.push({
+      key: 'recordings',
+      label: t('shell.dashboard.recordings'),
+      bytes: recordings,
+    });
   }
   return parts;
 };
@@ -49,19 +54,23 @@ const paintBar = (bar, parts, measured) => {
     segment.style.width = `${share}%`;
     bar.append(segment);
   }
-  const label = `Local files, ${sizeText(measured)}`;
-  bar.setAttribute('aria-label', label);
+  const size = sizeText(measured);
+  bar.setAttribute('aria-label', t('shell.dashboard.files.aria', { size }));
   bar.hidden = measured === 0;
 };
 
 const storageNodes = (details) => {
-  if (!details) return [fact('Local files', 'Measuring')];
+  if (!details) {
+    return [fact(t('shell.dashboard.files'), t('shell.dashboard.measuring'))];
+  }
   const { rows, quota } = details;
   const parts = partsOf(details);
   const total = usageTotal(parts);
   const measured = total.bytes;
   if (rows === null && parts.length === 0) {
-    return [fact('Local files', 'Could not measure')];
+    return [
+      fact(t('shell.dashboard.files'), t('shell.dashboard.measureFailed')),
+    ];
   }
   const bar = element('div', 'usage-bar');
   bar.setAttribute('role', 'img');
@@ -69,12 +78,21 @@ const storageNodes = (details) => {
   const legend = element('div', 'dashboard-legend');
   legend.append(...parts.map(usageEntry));
   const nodes = [bar, legend];
-  if (rows === null) nodes.push(fact('Local files', 'Could not measure'));
-  else if (measured === 0) nodes.push(fact('Local files', 'Nothing stored'));
-  else nodes.push(fact('Local files', usageSize(total)));
+  if (rows === null) {
+    nodes.push(
+      fact(t('shell.dashboard.files'), t('shell.dashboard.measureFailed')),
+    );
+  } else if (measured === 0) {
+    nodes.push(fact(t('shell.dashboard.files'), t('shell.dashboard.empty')));
+  } else {
+    nodes.push(fact(t('shell.dashboard.files'), usageSize(total)));
+  }
   if (quota?.quota > 0) {
-    const used = `${sizeText(quota.usage)} of ${sizeText(quota.quota)}`;
-    nodes.push(fact('Browser quota', used));
+    const used = t('shell.dashboard.quota.used', {
+      used: sizeText(quota.usage),
+      quota: sizeText(quota.quota),
+    });
+    nodes.push(fact(t('shell.dashboard.quota'), used));
   }
   return nodes;
 };
@@ -93,8 +111,8 @@ class Dashboard extends globalThis.HTMLElement {
     if (this.#bodies) return;
     this.#bodies = new Map();
     const board = element('div', 'dashboard-board');
-    for (const [id, title] of SECTIONS) {
-      const section = sectionOf(title);
+    for (const [id, key] of SECTIONS) {
+      const section = sectionOf(t(key));
       board.append(section.card);
       this.#bodies.set(id, section.body);
     }
@@ -103,11 +121,18 @@ class Dashboard extends globalThis.HTMLElement {
 
   paint({ status, peers, unread }) {
     this.#fill('connection', [
-      fact('Status', status),
-      fact('Peers', plural(peers, 'peer', 'peers')),
+      fact(t('shell.dashboard.status'), status),
+      fact(
+        t('shell.dashboard.peers'),
+        t('shell.dashboard.peerCount', { count: peers }),
+      ),
     ]);
-    const messages = plural(unread, 'message', 'messages');
-    this.#fill('messages', [fact('Unread', messages)]);
+    this.#fill('messages', [
+      fact(
+        t('shell.dashboard.unread'),
+        t('shell.dashboard.messageCount', { count: unread }),
+      ),
+    ]);
   }
 
   paintStorage(details) {

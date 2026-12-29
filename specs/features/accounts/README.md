@@ -51,16 +51,22 @@ a rule is refused.
   membership) can decide on requests, withdraw access and manage the
   catalogue of open chats. **Settings → Node access** shows the Person ID
   to list.
+- An account signs in on the node before anybody can
+  [add it to a chat](../../api/server.md#chats-with-members). An accepted
+  account can still lack its list here: an administrator who never signed
+  in, or an account accepted after a refusal, until its next sign-in.
 - A private node gives nothing else before acceptance: no chats, names,
   presence, calls, videos, relay or TURN credentials.
+- Withdrawing an account and removing a device also revoke their
+  [TURN credentials](../calls/security.md#turn).
 - A public node also lets signed-in accounts that it does not serve read
   open chats and feeds.
 - On a public node anyone with a valid link may watch its video without
   signing in. A private node requires an accepted account. Viewers can
   also watch through a readable entry of an open chat or feed.
 - Before acceptance a public node allows only 16 guest connections per
-  address.
-- Requests are limited to 3 per hour and address and 1 024 waiting in all.
+  [address](../../api/server.md#limits-by-address).
+- Requests are limited to 20 per hour and address and 1 024 waiting in all.
 - A refused or withdrawn account cannot ask again; an administrator can
   accept it.
 - Each decision ends all sessions of the account at once; the devices sign
@@ -85,7 +91,8 @@ An account with one full device and no recovery code loses everything in
 closed chats when that device is lost. From the first own message or the
 first accepted contact on, the chat view shows one line about it with
 "Set up recovery" and "Later". "Later" hides it for 7 days, the third "Later"
-for good. Two full devices or a recovery code end it. The devices page always
+for good. An open tab checks again when the seven days end, even if
+the device list did not change. Two full devices or a recovery code end it. The devices page always
 keeps its own warning. On a removed device the same line says that it was
 removed and gets nothing new, with "Details" opening the devices page.
 

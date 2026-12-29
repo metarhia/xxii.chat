@@ -1,3 +1,5 @@
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 import { emit } from './view.js';
 import { threadOf } from './replies.js';
 
@@ -84,21 +86,21 @@ const markup = `
   id="selection-prev"
   class="link-btn"
   type="button"
-  title="Previous message in the thread ([)"
-  aria-label="Previous message in the thread"
+  data-t-title="chat.thread.prev"
+  data-t-aria="chat.thread.prev.aria"
 >
   ‹
 </button>
 <span aria-atomic="true">
-  <span class="visually-hidden">Thread, </span>
+  <span class="visually-hidden" data-t="chat.thread.prefix"></span>
   <span id="selection-position"></span>
 </span>
 <button
   id="selection-next"
   class="link-btn"
   type="button"
-  title="Next message in the thread (])"
-  aria-label="Next message in the thread"
+  data-t-title="chat.thread.next"
+  data-t-aria="chat.thread.next.aria"
 >
   ›
 </button>
@@ -106,8 +108,8 @@ const markup = `
   id="selection-close"
   class="link-btn selection-close"
   type="button"
-  title="Clear thread selection (Esc)"
-  aria-label="Clear thread selection"
+  data-t-title="chat.thread.close"
+  data-t-aria="chat.thread.close.aria"
 >
   ✕
 </button>
@@ -119,7 +121,10 @@ class ThreadBar extends globalThis.HTMLElement {
   #next = null;
 
   connectedCallback() {
-    if (!this.#position) this.innerHTML = markup;
+    if (!this.#position) {
+      this.innerHTML = markup;
+      fill(this);
+    }
     this.#position ??= this.querySelector('#selection-position');
     this.#prev ??= this.querySelector('#selection-prev');
     this.#next ??= this.querySelector('#selection-next');
@@ -149,7 +154,10 @@ class ThreadBar extends globalThis.HTMLElement {
       return;
     }
     const index = ids.indexOf(chosen);
-    const position = `${index + 1} of ${ids.length}`;
+    const position = t('chat.thread.position', {
+      index: index + 1,
+      total: ids.length,
+    });
     if (this.#position.textContent !== position) {
       this.#position.textContent = position;
     }

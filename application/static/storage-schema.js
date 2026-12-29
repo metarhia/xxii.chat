@@ -77,6 +77,7 @@ const CHAT_RECORDS = [
   'account-record',
   'account-founding',
   'account-marker',
+  'turn-revocation',
 ];
 const LOGS = ['chat-entry', 'chat-files', 'period-confirmation'];
 // Lists whose entries are never erased: each append names its head

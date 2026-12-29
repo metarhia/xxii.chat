@@ -43,12 +43,13 @@ const tileAction = (endpoint, action) => {
 
 const announced = (text) => `const live = document.querySelector(
     '#call-announcements[aria-live="polite"]');
-  const message = live?.textContent;
+  const message = live?.textContent.replace(/[\\u2068\\u2069]/g, '');
   if (message !== ${JSON.stringify(text)}) throw new Error(message);
   return true;`;
 
 const MUTED = `const note = document.querySelector('.notification');
-  const text = note ? note.textContent : '';
+  const shown = note ? note.textContent : '';
+  const text = shown.replace(/[\\u2068\\u2069]/g, '');
   const mic = document.querySelector('#call-view [data-action="mic"]');
   const label = mic ? mic.getAttribute('aria-pressed') : '';
   if (!text.includes('@alex muted you') || label !== 'false') {
@@ -57,7 +58,8 @@ const MUTED = `const note = document.querySelector('.notification');
   return true;`;
 
 const REMOVED = `const note = document.querySelector('.notification');
-  const text = note ? note.textContent : '';
+  const shown = note ? note.textContent : '';
+  const text = shown.replace(/[\\u2068\\u2069]/g, '');
   if (!text.includes('removed by @alex')) throw new Error(text);
   if (app.callSession) throw new Error(app.callSession.phase);
   return true;`;

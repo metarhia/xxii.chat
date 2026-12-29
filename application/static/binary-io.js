@@ -1,3 +1,4 @@
+import { anySignal, trimOldest, untilAborted } from './metautil.js';
 import { digest } from './globalstorage.js';
 
 const WRITE_BLOCK = 4 * 1024 * 1024;
@@ -9,10 +10,8 @@ const binaryNamespace = (scope) => {
   let namespace = namespaces.get(scope);
   if (namespace) return namespace;
   namespace = digest('xxii:binary:namespace:1', scope);
-  if (namespaces.size >= MAX_NAMESPACES) {
-    namespaces.delete(namespaces.keys().next().value);
-  }
   namespaces.set(scope, namespace);
+  trimOldest(namespaces, MAX_NAMESPACES);
   return namespace;
 };
 
@@ -133,6 +132,18 @@ const writeBytes = async (file, bytes, offset, options = {}) => {
   return size;
 };
 
+const sealBytes = async (binary, namespace, bytes, options = {}) => {
+  const { signal, report = () => {} } = options;
+  const draft = await binary.open({ namespace, size: bytes.length, signal });
+  try {
+    await writeBytes(draft, bytes, 0, { signal });
+    return await draft.seal({ signal });
+  } finally {
+    await draft.close();
+    await binary.discard({ namespace, id: draft.id }).catch(report);
+  }
+};
+
 const stopStream = async (stream) => {
   try {
     await stream.terminate();
@@ -141,25 +152,10 @@ const stopStream = async (stream) => {
   }
 };
 
-const waitForBinary = async (signal, work) => {
-  if (!signal) return work;
-  const stopped = Promise.withResolvers();
-  const stop = () => stopped.reject(signal.reason);
-  if (signal.aborted) stop();
-  else signal.addEventListener('abort', stop, { once: true });
-  try {
-    return await Promise.race([work, stopped.promise]);
-  } finally {
-    signal.removeEventListener('abort', stop);
-  }
-};
-
 const sendBytes = async (stream, source, options) => {
   const { length, check, finish, signal } = options;
   const closed = new AbortController();
-  const active = signal
-    ? AbortSignal.any([signal, closed.signal])
-    : closed.signal;
+  const active = anySignal(signal, closed.signal);
   const close = () => closed.abort();
   stream.on('close', close);
   let sent = 0;
@@ -169,7 +165,7 @@ const sendBytes = async (stream, source, options) => {
       await check?.(sent);
       active.throwIfAborted();
       if (!stream.write(bytes)) {
-        await waitForBinary(active, stream.toPromise('drain'));
+        await untilAborted(stream.toPromise('drain'), active);
       }
       sent += bytes.byteLength;
     }
@@ -188,7 +184,7 @@ const binaryReaders = () => {
   const readers = new Map();
   const track = (id, signals, cleanup) => {
     const abort = new AbortController();
-    const signal = AbortSignal.any([abort.signal, ...signals.filter(Boolean)]);
+    const signal = anySignal(abort.signal, ...signals);
     const active = readers.get(id) ?? new Set();
     readers.set(id, active);
     let close;
@@ -277,5 +273,6 @@ const leasedBinarySources = (binary, report) => {
 
 export { binaryNamespace, bodyKeyOf, draftKey, withDraft, binaryId };
 export { readRange, readChunks, readBlocks };
-export { readBytes, writeBytes, stopStream, sendBytes, waitForBinary };
+export { readBytes, writeBytes, sealBytes, stopStream };
+export { sendBytes };
 export { binaryReaders, leasedBinarySources };

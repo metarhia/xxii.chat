@@ -1,8 +1,5 @@
-const release = (media) => {
-  media.pause();
-  media.removeAttribute('src');
-  media.load();
-};
+import { textError } from './coded-error.js';
+import { releaseMedia } from './view.js';
 
 class StudioClip {
   #url = '';
@@ -36,7 +33,7 @@ class StudioClip {
   stop() {
     const media = this.media;
     this.media = null;
-    if (media) release(media);
+    if (media) releaseMedia(media);
     this.#url = '';
   }
 
@@ -48,7 +45,7 @@ class StudioClip {
     media.muted = !attach;
     const route = attach?.(media);
     this.media = media;
-    if (previous) release(previous);
+    if (previous) releaseMedia(previous);
     media.addEventListener('ended', () => {
       if (this.media === media) this.#ended();
     });
@@ -56,7 +53,7 @@ class StudioClip {
       if (this.media === media) this.#failed(error);
     };
     media.addEventListener('error', () =>
-      fail(new Error('Unsupported or unreadable video')),
+      fail(textError('studio.error.video')),
     );
     media.src = this.#url;
     if (position > 0) media.currentTime = position;

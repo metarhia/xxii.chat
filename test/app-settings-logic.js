@@ -56,6 +56,7 @@ test('validate keeps known values and replaces unknown ones', async () => {
     callToasts: false,
     speechLanguage: 'uk-UA',
     dictationLanguage: 'en-GB',
+    language: 'ar',
   };
   assert.deepEqual(validate(given), given);
   const unknown = {
@@ -68,6 +69,7 @@ test('validate keeps known values and replaces unknown ones', async () => {
     callToasts: null,
     speechLanguage: 'not a language',
     dictationLanguage: 5,
+    language: 'nope',
   };
   assert.deepEqual(validate(unknown), DEFAULTS);
 });
@@ -124,7 +126,11 @@ test('write stores only validated values', async () => {
 test('theme.js bootstraps the documented defaults', async () => {
   const { DEFAULTS } = await settings;
   const { document, root } = themeDocument();
-  vm.runInNewContext(readStatic('theme.js'), { document });
+  vm.runInNewContext(readStatic('theme.js'), {
+    document,
+    navigator: { language: 'en' },
+    matchMedia: () => ({ matches: false }),
+  });
   assert.deepEqual(root.dataset, {
     theme: DEFAULTS.theme,
     text: DEFAULTS.textSize,
@@ -301,7 +307,8 @@ test('neighboring light surfaces are told apart without borders', () => {
   assert.deepEqual(failures, []);
 });
 
-test('the release includes every file in the static module graph', () => {
+test('the release includes every file in the static module graph', async () => {
+  const { LANGUAGES } = await import('../application/static/locale.js');
   const { assets } = describeRelease(STATIC);
   const specifier =
     /(?:from\s+|import\s+|(?:import|new URL)\s*\(\s*)['"]([./][^'"]+)['"]/g;
@@ -339,6 +346,7 @@ test('the release includes every file in the static module graph', () => {
   visit('chat-shell.html');
   visit('watch-shell.html');
   visit('worker.js');
+  for (const tag of LANGUAGES) visit(`locale-${tag}.js`);
   const manifest = JSON.parse(readStatic('manifest.json'));
   for (const icon of manifest.icons) visit(icon.src);
   assert.deepEqual(missing, []);

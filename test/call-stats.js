@@ -47,8 +47,9 @@ test('stats use interval deltas and selected candidates', async () => {
   assert.equal(sample.bars, 2);
   assert.equal(sample.local, 'host');
   assert.equal(sample.remote, 'srflx');
-  assert.match(statsText(sample), /1280×720.*30 fps/);
-  assert.match(statsText(sample), /800 kbps/);
+  const text = statsText(sample).replace(/[\u2068\u2069]/g, '');
+  assert.match(text, /1280×720.*30 fps/);
+  assert.match(text, /800 kbps/);
 });
 
 test('stats tolerate missing fields and counter resets', async () => {

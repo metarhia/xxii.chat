@@ -1,5 +1,6 @@
 import { mp4Index } from './recording-remux-mp4.js';
 import { webmIndex } from './recording-remux-webm.js';
+import { textError } from './coded-error.js';
 
 const BLOCK = 4 * 1024 * 1024;
 const COPY_BLOCK = 16 * 1024 * 1024;
@@ -17,12 +18,18 @@ const readerOf = (file, signal) => {
       const end = Math.min(file.size, at + Math.max(window, size));
       cache = new Uint8Array(await file.slice(at, end).arrayBuffer(signal));
       if (cache.length !== end - at) {
-        throw new Error('Incomplete recording range.');
+        throw textError('recording.error.rangeLength');
       }
     }
     return cache.subarray(at - offset, at - offset + size);
   };
   return read;
+};
+
+const sizeOf = (parts) => {
+  let size = 0;
+  for (const part of parts) size += part.byteLength ?? part.end - part.start;
+  return size;
 };
 
 const planRemux = async (file, extension, timeline, duration, signal) => {
@@ -35,7 +42,11 @@ const planRemux = async (file, extension, timeline, duration, signal) => {
     duration,
   ];
   if (edges.some((t, i) => i && t < edges[i - 1])) {
-    throw new Error('Unordered keyframes.');
+    const key =
+      extension === 'webm'
+        ? 'recording.error.webmLayout'
+        : 'recording.error.mp4Layout';
+    throw textError(key);
   }
   const kept = [];
   let output = 0;
@@ -50,19 +61,17 @@ const planRemux = async (file, extension, timeline, duration, signal) => {
     output += end - start;
   }
   if (!kept.length) {
-    throw new Error(
-      'No complete GOP remains. Widen the range or select frame-accurate mode.',
-    );
+    throw textError('recording.error.noGop');
   }
   const actual = { kept, duration: output };
   const parts = build(actual, duration);
-  const size = parts.reduce((n, p) => n + (p.byteLength ?? p.end - p.start), 0);
-  return { timeline: actual, size, parts };
+  return { timeline: actual, size: sizeOf(parts), parts };
 };
 
 const copyRemux = async (file, plan, write, signal) => {
   let block = new Uint8Array(COPY_BLOCK);
   let used = 0;
+  const read = readerOf(file, signal);
   for (const part of plan.parts) {
     const size = part.byteLength ?? part.end - part.start;
     for (let at = 0; at < size;) {
@@ -71,14 +80,7 @@ const copyRemux = async (file, plan, write, signal) => {
       const bytes =
         part instanceof Uint8Array
           ? part.subarray(at, at + count)
-          : new Uint8Array(
-              await file
-                .slice(part.start + at, part.start + at + count)
-                .arrayBuffer(signal),
-            );
-      if (bytes.length !== count) {
-        throw new Error('Incomplete recording range.');
-      }
+          : await read(part.start + at, count);
       block.set(bytes, used);
       used += count;
       at += count;
@@ -92,4 +94,4 @@ const copyRemux = async (file, plan, write, signal) => {
   if (used) await write(block.subarray(0, used));
 };
 
-export { readerOf, planRemux, copyRemux };
+export { readerOf, sizeOf, planRemux, copyRemux };

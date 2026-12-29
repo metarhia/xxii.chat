@@ -18,8 +18,7 @@ const joinCall = async (page, token = '') => {
   return joined;
 };
 
-const waitFor = (browser, session, body, timeoutMs = 20000) =>
-  harness.waitUntil(browser, session, body, { timeoutMs, front: true });
+const waitFor = harness.waiter({ timeoutMs: 20000, front: true });
 
 const startCall = async (t, browser) => {
   const first = await harness.openAs(t, browser, 'alex');

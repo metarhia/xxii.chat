@@ -15,6 +15,7 @@
 6. Lists are matched by id, so rows, video elements, focus, selection and scroll position survive an update.
 7. Text of people goes through `textContent` or the Markdown view, never through HTML strings.
 8. Native controls come first: `button`, `input`, `select`, `dialog`, `video`.
+9. Adjacent segments of a control have a small gap between their backgrounds.
 
 Typings are in a `.d.ts` beside the module. All modules are listed in the
 [repository index](../../../docs/architecture/repo-index.md).

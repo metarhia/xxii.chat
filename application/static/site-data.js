@@ -1,4 +1,5 @@
 import { delay } from './metautil.js';
+import { formatList, t } from './locale.js';
 
 const CLEARED_CHANNEL = 'xxii:site-data-cleared';
 const ATTEMPTS = 5;
@@ -106,6 +107,21 @@ const STEPS = [
   ['cookies', clearCookies],
 ];
 
+const PART_KEYS = {
+  'service workers': 'storage.part.serviceWorkers',
+  'storage buckets': 'storage.part.buckets',
+  caches: 'storage.part.caches',
+  databases: 'storage.part.databases',
+  files: 'storage.part.files',
+  'local storage': 'storage.part.local',
+  cookies: 'storage.part.cookies',
+};
+
+const partText = (part) => t(PART_KEYS[part]);
+
+const partsText = (failed) =>
+  formatList(failed.map(({ part }) => partText(part)));
+
 const clearSiteData = async (scope = globalThis) => {
   const failed = [];
   for (const [part, clear] of STEPS) {
@@ -131,4 +147,5 @@ const onCleared = (run) => {
   channel.addEventListener('message', () => run());
 };
 
-export { clearSiteData, announceCleared, onCleared };
+export { clearSiteData, partText, partsText };
+export { announceCleared, onCleared };

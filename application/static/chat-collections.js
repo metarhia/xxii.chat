@@ -5,6 +5,8 @@ import { rootOf, threadOf } from './replies.js';
 import { isImage } from './files.js';
 import { plainOf } from './markdown.js';
 import { markdownLinks } from './markdown.js';
+import { textError } from './coded-error.js';
+import { formatList, t } from './locale.js';
 import { formatSize, button, element } from './view.js';
 import { filteredCollection } from './collections-screen.js';
 import { bindSendKey } from './chat-composer.js';
@@ -49,8 +51,8 @@ const descriptionOf = (record, files = []) =>
   plainOf(record.content || '')
     .trim()
     .slice(0, 240) ||
-  files.map(({ name }) => name).join(', ') ||
-  'Message';
+  formatList(files.map(({ name }) => name)) ||
+  t('chat.saved.message');
 
 const mediaOf = ({ mime }) => isImage(mime) || /^(video|audio)\//.test(mime);
 
@@ -82,7 +84,7 @@ const linksOf = (content) => {
 };
 
 const pagedList = (body, render, list, report) => {
-  const more = button('Show more');
+  const more = button(t('chat.saved.more'));
   const update = () => {
     more.hidden = !list.hasMore();
     render();
@@ -112,7 +114,7 @@ const saveRecord = async (chat, record, files) => {
     ? null
     : { chat, id, nick, text: descriptionOf(record, files) };
   if (!writeSaved(key, item)) {
-    throw new Error('Could not update Saved Messages.');
+    throw textError('error.chat.saved');
   }
   return !exists;
 };
@@ -124,11 +126,11 @@ class ChatCollections {
 
   openSaved() {
     const { app } = this;
-    app.openCollectionView('saved', 'Saved Messages', (body, footer) => {
+    app.openCollectionView('saved', t('chat.saved.title'), (body, footer) => {
       let render = () => {};
       const editor = element('form', 'composer');
       const note = element('textarea');
-      note.placeholder = 'New private note';
+      note.placeholder = t('chat.saved.note');
       note.setAttribute('aria-label', note.placeholder);
       note.maxLength = 4096;
       note.rows = 1;
@@ -137,14 +139,14 @@ class ChatCollections {
       let noteKey = '';
       const status = element('p', 'collection-status');
       status.setAttribute('role', 'status');
-      const add = element('button', 'send', 'save note');
+      const add = element('button', 'send', t('chat.saved.save'));
       add.type = 'submit';
-      const cancel = button('Cancel edit');
+      const cancel = button(t('chat.saved.cancel'));
       const reset = () => {
         noteKey = '';
         note.value = '';
         note.style.height = '';
-        add.textContent = 'save note';
+        add.textContent = t('chat.saved.save');
         cancel.hidden = true;
         status.textContent = '';
       };
@@ -154,7 +156,7 @@ class ChatCollections {
         if (!text) return void note.focus();
         const key = noteKey || `note-${crypto.randomUUID()}`;
         if (!writeSaved(key, { text })) {
-          status.textContent = 'Could not save the note.';
+          status.textContent = t('chat.saved.failed');
           return;
         }
         reset();
@@ -183,22 +185,22 @@ class ChatCollections {
           const { chat, id, text, nick } = item;
           const details = chat
             ? [userName(nick), app.chatName(chat)].filter(Boolean).join(' · ')
-            : 'Private note';
+            : t('chat.saved.private');
           const edit = () => {
             note.value = text;
             noteKey = key;
             resizeInput(note);
             note.focus();
-            add.textContent = 'update note';
+            add.textContent = t('chat.saved.update');
             cancel.hidden = false;
           };
           const open = entryOf(text, details, () => {
             if (chat) app.openLink({ chat, message: id });
             else edit();
           });
-          const remove = button('Remove', () => {
+          const remove = button(t('chat.saved.remove'), () => {
             if (!writeSaved(key, null)) {
-              status.textContent = 'Could not remove the saved item.';
+              status.textContent = t('chat.saved.removeFailed');
               return;
             }
             if (noteKey === key) reset();
@@ -208,7 +210,11 @@ class ChatCollections {
         });
       editor.append(note, bar);
       footer.append(editor);
-      render = filteredCollection(body, { Saved: rows }, 'No saved messages.');
+      render = filteredCollection(
+        body,
+        { [t('chat.saved.group')]: rows },
+        t('chat.saved.empty'),
+      );
       const report = (error) => app.report(error);
       return pagedList(body, () => render(), saved, report);
     });
@@ -237,9 +243,9 @@ class ChatCollections {
       ...records.get(id),
     }));
     withFiles.sort((a, b) => b.timestamp - a.timestamp);
-    app.openCollectionView('media', 'Shared media', (body) => {
+    app.openCollectionView('media', t('chat.mediaList.title'), (body) => {
       const origin = (id) =>
-        button('Go to message', () => {
+        button(t('chat.mediaList.go'), () => {
           app.openLink({ chat, message: id });
         });
       const files = (media) =>
@@ -247,7 +253,10 @@ class ChatCollections {
           (attachments.get(id) ?? [])
             .filter((file) => mediaOf(file) === media)
             .map((file) => {
-              const text = `${file.name} · ${formatSize(file.size)}`;
+              const text = t('chat.mediaList.file', {
+                name: file.name,
+                size: formatSize(file.size),
+              });
               const href = watchUrlOf(file);
               const open = href
                 ? linkOf(text, href)
@@ -264,11 +273,11 @@ class ChatCollections {
           });
         });
       const groups = {
-        Media: () => files(true),
-        Files: () => files(false),
-        Links: sharedLinks,
+        [t('chat.mediaList.media')]: () => files(true),
+        [t('chat.mediaList.files')]: () => files(false),
+        [t('chat.mediaList.links')]: sharedLinks,
       };
-      filteredCollection(body, groups, 'Nothing here yet.');
+      filteredCollection(body, groups, t('chat.mediaList.empty'));
     });
   }
 
@@ -287,14 +296,14 @@ class ChatCollections {
     const key = `${chat}/${root}`;
     const existed = await followed.find(key);
     if (!writeFollowed(key, existed ? null : Date.now())) {
-      throw new Error('Could not update followed threads.');
+      throw textError('error.chat.followed');
     }
     return !existed;
   }
 
   openFollowed() {
     const { app } = this;
-    app.openCollectionView('followed', 'Followed threads', (body) => {
+    app.openCollectionView('followed', t('chat.followed.title'), (body) => {
       let render = () => {};
       const report = (error) => app.report(error);
       const unfollow = (chat, id) => {
@@ -313,18 +322,27 @@ class ChatCollections {
           const root = view.records.get(id);
           if (!root) {
             const label = app.chatName(chat);
-            const open = entryOf('Thread', label, () => {
+            const open = entryOf(t('chat.followed.thread'), label, () => {
               app.openLink({ chat, message: id });
             });
-            const remove = button('Unfollow', () => unfollow(chat, id));
-            return [{ text: `Thread ${label}`, row: rowOf(open, remove) }];
+            const remove = button(t('chat.followed.unfollow'), () =>
+              unfollow(chat, id),
+            );
+            return [
+              {
+                text: t('chat.followed.search', { name: label }),
+                row: rowOf(open, remove),
+              },
+            ];
           }
           const unread = threadOf(view.replies, id).filter(
             (reply) => reply.timestamp > at && !isDeleted(reply),
           );
           const text = descriptionOf(root);
           const details = [userName(root.nick), app.chatName(chat)];
-          if (unread.length) details.push(`${unread.length} new`);
+          if (unread.length) {
+            details.push(t('chat.followed.new', { count: unread.length }));
+          }
           const label = details.filter(Boolean).join(' · ');
           const message = unread[0]?.id ?? id;
           const latest = unread.at(-1)?.timestamp ?? at;
@@ -332,14 +350,16 @@ class ChatCollections {
             writeFollowed(key, latest);
             app.openLink({ chat, message });
           });
-          const remove = button('Unfollow', () => unfollow(chat, id));
+          const remove = button(t('chat.followed.unfollow'), () =>
+            unfollow(chat, id),
+          );
           return [{ text: `${text} ${label}`, row: rowOf(open, remove) }];
         });
       };
       render = filteredCollection(
         body,
-        { Threads: rows },
-        'No followed threads.',
+        { [t('chat.followed.group')]: rows },
+        t('chat.followed.empty'),
       );
       return pagedList(body, () => render(), followed, report);
     });

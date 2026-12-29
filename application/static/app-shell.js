@@ -1,3 +1,5 @@
+import { fill } from './locale-view.js';
+
 const SHELL = `
 <xxii-chat-sidebar
   class="sidebar"
@@ -36,7 +38,7 @@ const SHELL = `
     id="contact-request"
     class="contact-request hidden"
     role="region"
-    aria-label="Message request"
+    data-t-aria="shell.request.aria"
   ></xxii-contact-request>
   <xxii-chat-composer></xxii-chat-composer>
 </main>
@@ -44,14 +46,14 @@ const SHELL = `
   id="settings-view"
   class="settings-view"
   role="region"
-  aria-label="Settings"
+  data-t-aria="shell.settings.aria"
   data-pane="list"
 ></xxii-settings>
 <xxii-recordings-screen
   id="recordings-view"
   class="recordings-view"
   role="region"
-  aria-label="Recordings"
+  data-t-aria="shell.recordings.aria"
 ></xxii-recordings-screen>
 <xxii-collections-screen
   id="collections-view"
@@ -63,7 +65,7 @@ const SHELL = `
   id="dashboard-view"
   class="dashboard-view"
   role="region"
-  aria-label="Dashboard"
+  data-t-aria="shell.dashboard.aria"
 ></xxii-dashboard>
 <xxii-chat-panel
   id="panel"
@@ -80,13 +82,13 @@ const OVERLAYS = `
   id="switcher"
   class="switcher hidden"
   role="dialog"
-  aria-label="Jump to chat"
+  data-t-aria="shell.switcher.aria"
 ></xxii-switcher>
 <xxii-lightbox
   id="lightbox"
   class="lightbox hidden"
   role="dialog"
-  aria-label="Image viewer"
+  data-t-aria="shell.lightbox.aria"
 ></xxii-lightbox>
 <xxii-emoji-palette id="palette" class="palette hidden"></xxii-emoji-palette>
 <xxii-call-status></xxii-call-status>
@@ -122,6 +124,7 @@ const register = () => {
     connectedCallback() {
       this.classList.add('app');
       if (!this.#chat) this.#mount();
+      fill(this.ownerDocument);
       this.#placeOverlays();
       this.#watchMessages();
       queueMicrotask(() => this.#watchMessages());
@@ -136,10 +139,12 @@ const register = () => {
 
     #mount() {
       this.append(stamp(this, SHELL));
+      fill(this);
       this.#chat = this.querySelector('#chat-view');
       const layers = this.ownerDocument.createElement('div');
       layers.className = 'app-overlays';
       layers.append(stamp(this, OVERLAYS));
+      fill(layers);
       this.#layers = layers;
       this.#backdrop = layers.querySelector('#backdrop');
       this.#menu = layers.querySelector('#menu');

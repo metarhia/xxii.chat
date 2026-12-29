@@ -1,5 +1,8 @@
 import { createIcon } from './icons.js';
 import { Menu } from './overlays.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
+import { inlineStep } from './view.js';
 
 const SWIPE_PX = 50;
 const SWITCHER_LIMIT = 12;
@@ -11,7 +14,7 @@ const byRelevance = (a, b) =>
 const createMark = () => {
   const mark = document.createElement('span');
   mark.className = 'hidden-mark';
-  mark.textContent = 'hidden';
+  mark.textContent = t('shell.switcher.hidden');
   return mark;
 };
 
@@ -20,18 +23,17 @@ lightboxTemplate.innerHTML = `
   <header class="lightbox-bar">
     <span class="lightbox-name"></span>
     <span class="lightbox-count"></span>
-    <button class="link-btn" type="button" data-lightbox="download">
-      download
-    </button>
+    <button class="link-btn" type="button" data-lightbox="download"
+      data-t="shell.lightbox.download"></button>
     <button class="link-btn" type="button" data-lightbox="close"
-      aria-label="Close">×</button>
+      data-t-aria="shell.lightbox.close">×</button>
   </header>
   <div class="lightbox-stage" data-lightbox="close">
     <button class="lightbox-nav" type="button" data-lightbox="prev"
-      aria-label="Previous image">‹</button>
+      data-t-aria="shell.lightbox.prev">‹</button>
     <img class="lightbox-image" alt="" />
     <button class="lightbox-nav" type="button" data-lightbox="next"
-      aria-label="Next image">›</button>
+      data-t-aria="shell.lightbox.next">›</button>
   </div>
 `;
 
@@ -54,6 +56,7 @@ class Lightbox extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#image) {
       this.append(lightboxTemplate.content.cloneNode(true));
+      fill(this);
       this.#image = this.querySelector('.lightbox-image');
       this.#name = this.querySelector('.lightbox-name');
       this.#count = this.querySelector('.lightbox-count');
@@ -74,7 +77,8 @@ class Lightbox extends globalThis.HTMLElement {
         const distance = event.clientX - this.#startX;
         const isTouch = event.pointerType !== 'mouse';
         this.#isSwiped = isTouch && Math.abs(distance) > SWIPE_PX;
-        if (this.#isSwiped) this.step(distance < 0 ? 1 : -1);
+        const step = inlineStep(this, distance < 0 ? 1 : -1);
+        if (this.#isSwiped) this.step(step);
       },
       { signal },
     );
@@ -156,8 +160,9 @@ class Lightbox extends globalThis.HTMLElement {
 
 const switcherTemplate = document.createElement('template');
 switcherTemplate.innerHTML = `
-  <input type="text" placeholder="Jump to a chat, feed, contact or command"
-    autocomplete="off" spellcheck="false" aria-label="Chat name" />
+  <input type="text" data-t-placeholder="shell.switcher.placeholder"
+    autocomplete="off" spellcheck="false"
+    data-t-aria="shell.switcher.chatName" />
   <ul class="switcher-list" role="listbox"></ul>
 `;
 
@@ -173,6 +178,7 @@ class Switcher extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#input) {
       this.append(switcherTemplate.content.cloneNode(true));
+      fill(this);
       this.#input = this.querySelector('input');
       this.#placeholder = this.#input.placeholder;
       this.#list = this.querySelector('ul');
@@ -263,7 +269,10 @@ class Switcher extends globalThis.HTMLElement {
       label.textContent = entry.label;
       const kind = document.createElement('span');
       kind.className = 'kind';
-      kind.textContent = entry.unread > 0 ? `${entry.unread} new` : entry.kind;
+      kind.textContent =
+        entry.unread > 0
+          ? t('shell.switcher.new', { count: entry.unread })
+          : t(`shell.switcher.kind.${entry.kind}`);
       item.append(icon, label);
       if (entry.hidden) item.append(createMark());
       item.append(kind);
@@ -272,7 +281,7 @@ class Switcher extends globalThis.HTMLElement {
     if (items.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'empty';
-      empty.textContent = 'Nothing found';
+      empty.textContent = t('shell.switcher.empty');
       items.push(empty);
     }
     this.#list.replaceChildren(...items);

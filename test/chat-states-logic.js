@@ -2,9 +2,18 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { open } = require('globalstorage');
 
 const STATIC = '../application/static/';
 const load = () => import(`${STATIC}chat-states.js`);
+
+const storeOf = async (t) => {
+  const { productSchema } = await import(`${STATIC}storage-schema.js`);
+  const { storageProducts } = await import(`${STATIC}storage-products.js`);
+  const storage = await open({ memory: true, schema: productSchema });
+  t.after(() => storage.close());
+  return { storage, products: storageProducts(storage) };
+};
 
 const KINDS = {
   direct: { kind: 'direct', mode: 'closed' },
@@ -137,6 +146,147 @@ test('direct changes use signed order independently of position', async () => {
   for (const order of [changes, changes.toReversed()]) {
     assert.deepEqual(apply(order), ['x', 'y', 'b', true]);
   }
+});
+
+test('only the latest choice stays on a message', async () => {
+  const lib = await load();
+  const state = target(lib);
+  const changes = [];
+  const past = new Set();
+  for (let i = 0; i < 3000; i++) {
+    const type = i % 2 ? 'react' : 'vote';
+    const userId = String(i % 3);
+    changes.push({ type, userId, seq: i * 13 + 2 });
+  }
+  const apply = (change) => {
+    const result = lib.applyEntry(state, change, change.seq);
+    if (result.past) past.add(result.past);
+  };
+  for (const change of changes) apply(change);
+  for (const change of changes.toReversed()) apply(change);
+  assert.equal(Object.hasOwn(state, 'past'), false);
+  const current = lib.namedOf(state).filter((seq) => seq > 0);
+  assert.equal(current.length, 6);
+  assert.equal(past.size, changes.length - 6);
+  assert.deepEqual(
+    [...past],
+    changes.slice(0, -6).map(({ seq }) => seq),
+  );
+});
+
+test('a late direct reaction indexes the losing signed choice', async () => {
+  const lib = await load();
+  const state = target(lib);
+  const scope = 'direct:pair';
+  const first = { scope, type: 'react', userId: 'a', seen: 7, opId: 'g' };
+  lib.applyEntry(state, first, 10);
+  const same = lib.applyEntry(state, first, 10);
+  assert.equal(same.past, undefined);
+  const loser = { ...first, seen: 5, opId: 'f' };
+  assert.equal(lib.applyEntry(state, loser, 20).past, 20);
+  const winner = { ...first, opId: 'h' };
+  assert.equal(lib.applyEntry(state, winner, 5).past, 10);
+  assert.deepEqual(state.react, { a: 5 });
+});
+
+test('sparse changes survive replay and a failed erasure', async (t) => {
+  const { storage, products } = await storeOf(t);
+  const past = await import(`${STATIC}chat-past.js`);
+  const scope = 'local:chat-state:test';
+  const positions = Array.from({ length: 200 }, (_, i) => i * 503 + 2);
+  const args = [products, scope, 'a'];
+  await past.savePast(...args, positions);
+  await past.savePast(...args, positions.toReversed());
+  await past.savePast(products, scope, 'b', [3, 7]);
+  const all = async (target) => {
+    const found = [];
+    for await (const row of past.pastOf(storage, scope, target)) {
+      found.push(...row.seqs);
+    }
+    return found.sort((a, b) => a - b);
+  };
+  assert.deepEqual(await all('a'), positions);
+  const erased = new Set();
+  const erase = async (seq) => erased.add(seq);
+  const interrupted = async (seq) => {
+    if (erased.size === 80) throw new Error('No space');
+    await erase(seq);
+  };
+  const below = positions[175];
+  await assert.rejects(past.dropPast(storage, ...args, below, interrupted));
+  await past.dropPast(storage, ...args, below, erase);
+  const sorted = [...erased].sort((a, b) => a - b);
+  assert.deepEqual(sorted, positions.slice(0, 175));
+  assert.deepEqual(await all('a'), positions.slice(175));
+  assert.deepEqual(await all('b'), [3, 7]);
+});
+
+test('a copy erases old votes and reactions, even late ones', async (t) => {
+  const { storage, products } = await storeOf(t);
+  const { createChatChanges } = await import(`${STATIC}chat-changes.js`);
+  const chat = 'chat:open:AAAAAAAAAAAAAAAAAAAAAA';
+  const node = await storeOf(t);
+  const log = node.storage.entryLog('chat-entry', chat);
+  const copy = storage.entryCopy('chat-entry', chat);
+  const listed = [];
+  const add = (type, target = '') => {
+    const operation = String(listed.length + 1);
+    const header = { type, userId: 'a', target, opId: operation };
+    listed.push({ operation, content: { header } });
+  };
+  add('message');
+  add('react', '1');
+  add('vote', '1');
+  add('message');
+  add('vote', '4');
+  add('react', '1');
+  add('vote', '1');
+  add('delete', '1');
+  add('restore', '1');
+  add('vote', '1');
+  add('react', '1');
+  add('delete', '1');
+  await log.append(listed);
+  const page = await log.read({ after: 0, limit: 12 });
+  await copy.store(page);
+  const errors = [];
+  const changes = createChatChanges({
+    storage,
+    products,
+    report: (error) => errors.push(error),
+    lockOf: () => (task) => task(),
+    copyOf: () => copy,
+    dropRecord: products.delete,
+    parsedOf: (entry) => entry.content,
+    checkEntry: async (current, scope, entry) => entry.content,
+  });
+  const current = {};
+  const learn = (...positions) => {
+    const entries = positions.map((seq) => ({
+      ...page.entries[seq - 1],
+      period: 1,
+    }));
+    return changes.learnChanges(current, chat, entries);
+  };
+  const erased = async () => {
+    const { entries } = await copy.read({ after: 0, limit: 12 });
+    return entries.filter((entry) => entry.erased).map((entry) => entry.seq);
+  };
+  await learn(1, 4, 5, 6, 7, 8, 9);
+  await learn(2, 2);
+  await changes.sweepDue(current);
+  assert.deepEqual(await erased(), []);
+  await learn(12, 10, 11, 6);
+  const state = await changes.readState(chat, '1');
+  assert.equal(Object.hasOwn(state, 'past'), false);
+  await changes.sweepDue(current);
+  assert.deepEqual(await erased(), [1, 2, 6, 7, 10, 11]);
+  await learn(3, 3);
+  await changes.sweepDue(current);
+  assert.deepEqual(await erased(), [1, 2, 3, 6, 7, 10, 11]);
+  assert.deepEqual(errors, []);
+  const left = await storage.query({ entity: 'chat-change', limit: 10 });
+  assert.equal(left.items.length, 0);
 });
 
 test('between accounts the later bounded pin time wins', async () => {

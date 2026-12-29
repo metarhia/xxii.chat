@@ -4,9 +4,6 @@ const INTERVAL_MS = 300;
 const MAX_SIDE = 1280;
 const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
 
-const canScan = () =>
-  typeof globalThis.navigator?.mediaDevices?.getUserMedia === 'function';
-
 const detectorOf = async () => {
   const Detector = globalThis.BarcodeDetector;
   if (!Detector) return null;
@@ -96,4 +93,4 @@ const startScan = async (video, onText, signal) => {
   }, INTERVAL_MS);
 };
 
-export { canScan, scanPhoto, startScan };
+export { scanPhoto, startScan };

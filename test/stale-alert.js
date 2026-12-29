@@ -105,8 +105,9 @@ test('a stale device is told so outside Settings', async (t) => {
     await run('app.conflictsRecovered(2); return true;');
     const [hidden, text] = await toast();
     assert.equal(hidden, false);
-    assert.equal(text, '2 conflicts need review');
+    const plain = (value) => `${value}`.replace(/[\u2068\u2069]/g, '');
+    assert.equal(plain(text), '2 conflicts need review');
     await run('app.conflictsRecovered(1); return true;');
-    assert.equal((await toast())[1], '1 conflict needs review');
+    assert.equal(plain((await toast())[1]), '1 conflict needs review');
   });
 });

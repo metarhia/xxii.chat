@@ -63,4 +63,8 @@ export function planFor(
   offered: readonly ConflictChoice[],
 ): ConflictChoice | null;
 export function isChanged(error: { code?: string; message?: string }): boolean;
+export function conflictText(error: {
+  code?: string;
+  changed?: boolean;
+}): string;
 export function pathText(path: readonly string[]): string;

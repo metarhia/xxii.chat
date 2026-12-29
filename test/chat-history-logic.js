@@ -303,7 +303,7 @@ test('replayed losing reactions do not announce the same state', async () => {
   assert.equal(settleDirect(state, [first, second]), true);
   assert.equal(settleDirect(state, [second]), false);
   assert.equal(state.react.b, 2);
-  assert.deepEqual(state.past, []);
+  assert.equal(Object.hasOwn(state, 'past'), false);
 });
 
 test('erasing a target takes its old changes in small batches', async (t) => {

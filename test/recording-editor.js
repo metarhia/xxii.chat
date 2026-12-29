@@ -12,8 +12,9 @@ const {
   fixture,
   loadRecording,
   inspect,
-  toneDetector,
+  tonesOf,
   assertMedia,
+  leadOf,
 } = require('./recording-edit-fixture.js');
 
 const dialog = '.recording-editor';
@@ -48,8 +49,8 @@ const seed = `
   const writer = new RecordingWriter();
   try {
     await writer.open(id, metadata);
-    await writer.write(id, source, 4210);
-    window.original = await writer.close(id, 4210);
+    await writer.write(id, source, 4200);
+    window.original = await writer.close(id, 4200);
   } finally {
     writer.stop();
   }
@@ -166,7 +167,7 @@ const savedMedia = (id, silent = false) => `
   const response = await fetch('/recordings/' + meta.id + '/' + file.name, {
     headers: { Range: 'bytes=0-15' },
   });
-  const result = await (${inspect})(file, ${silent}, ${toneDetector});
+  const result = await (${inspect})(file, ${silent}, ${tonesOf});
   return { meta, result, size: file.size, poster: (await poster.blob()).size,
     range: response.status };
 `;
@@ -420,7 +421,7 @@ test(
         await clickEdit(tab, 'zoom-in');
         await tab.wait(`
         return document.querySelector(${q(control('zoom-level'))})
-          .textContent === '4×';
+          .textContent.replace(/[\\u2068\\u2069]/g, '') === '4×';
       `);
         const viewport = q(control('viewport'));
         const wheel = await tab.run(`
@@ -496,11 +497,16 @@ test(
         );
         await clickEdit(tab, 'zoom-out');
         await clickEdit(tab, 'zoom-fit');
-        assert.equal(
+        assert.deepEqual(
           await tab.run(`
-        return document.querySelector(${q(control('viewport'))}).scrollLeft;
+        const viewport = document.querySelector(${q(control('viewport'))});
+        for (let i = 0; i < 5; i++) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        const { scrollLeft, scrollWidth, clientWidth } = viewport;
+        return { left: scrollLeft, hidden: scrollWidth - clientWidth };
       `),
-          0,
+          { left: 0, hidden: 0 },
         );
         for (let i = 0; i < 3; i++) await clickEdit(tab, 'undo');
         assert.equal(
@@ -677,7 +683,8 @@ test(
               roomForRows: list.clientHeight > 240,
               fits: list.scrollWidth === list.clientWidth,
               labels: [start, end].map((cell) =>
-                cell.getAttribute('aria-label')),
+                cell.getAttribute('aria-label')
+                  .replace(/[\\u2068\\u2069]/g, '')),
               startAligned: bounds(start).left === bounds(startHeading).left,
               endAligned: bounds(end).left === bounds(endHeading).left,
               sameHeight: bounds(start).bottom === bounds(end).bottom,
@@ -888,6 +895,57 @@ test(
       },
     );
     await t.test(
+      'a cut never changes the container and names the mode that can',
+      async () => {
+        const result = await tab.run(`
+      const editor = app.recordings.editor;
+      const [part] = editor.parts;
+      const { entry } = part;
+      const { source } = editor.hooks;
+      const mode = editor.nodes['cut-mode'];
+      const chosen = mode.value;
+      const native = MediaRecorder.isTypeSupported;
+      const { signal } = new AbortController();
+      const late = Array.from({ length: 70 }, (_, i) => i * 60);
+      [late[20], late[21]] = [late[21], late[20]];
+      const mixed = await (${fixture})(
+        'video/webm;codecs=vp9,opus', false, false, 500, { late });
+      const files = [mixed, new Blob([new Uint8Array(64)])];
+      const saved = [];
+      try {
+        part.entry = { ...entry, extension: 'webm' };
+        MediaRecorder.isTypeSupported = (type) =>
+          type.startsWith('video/mp4') && native.call(MediaRecorder, type);
+        for (const [name, file] of ['smart', 'copy'].flatMap(
+          (way) => files.map((item) => [way, item]))) {
+          editor.hooks.source = async () => file;
+          const { timeline } = editor;
+          mode.value = name;
+          const output = editor.outputOf(timeline);
+          const error = await editor
+            .saveCopy({ title: 'x', timeline, output }, signal, {})
+            .then(() => null, (reason) => reason);
+          saved.push([mode.value, output.smartFormat, error?.code]);
+        }
+        return saved;
+      } finally {
+        MediaRecorder.isTypeSupported = native;
+        mode.value = chosen;
+        editor.hooks.source = source;
+        part.entry = entry;
+      }
+    `);
+        const refused = 'recording.error.needsEncoding';
+        const broken = 'recording.error.webmLayout';
+        assert.deepEqual(result, [
+          ['smart', null, refused],
+          ['smart', null, broken],
+          ['copy', null, refused],
+          ['copy', null, broken],
+        ]);
+      },
+    );
+    await t.test(
       'an undecodable export never reaches the library',
       async () => {
         await tab.run(`
@@ -923,12 +981,17 @@ test(
         assert.equal(saved.meta.size, saved.size);
         assert.ok(saved.poster > 0);
         assert.equal(saved.range, 206);
-        assertMedia(t, saved.result, 2.12, [0.81, 1.36]);
+        const lead = await tab.run(`${library}
+          const { file } = await media('original');
+          return (${leadOf})(file);`);
+        const quiet = lead * 1000;
+        assertMedia(t, saved.result, 2.12, [0.81, 1.36], { quiet });
         assert.deepEqual(await tab.run(readOriginal), { hash, meta });
         await click(tab, `${row('original')} .recording-delete`);
-        await tab.run(
-          `document.querySelector('xxii-confirm .confirm-action').click();`,
+        await tab.wait(
+          'return Boolean(document.querySelector(".confirm[open]"));',
         );
+        await click(tab, '.confirm-action');
         await tab.wait(
           `return !document.querySelector(${q(row('original'))});`,
         );

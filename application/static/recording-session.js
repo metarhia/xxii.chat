@@ -2,19 +2,20 @@ import { Compositor } from './compositor.js';
 import { generateUUID } from './metautil.js';
 import { Mixer } from './mixer.js';
 import { Recorder, RecordingWriter } from './recorder.js';
+import { LostSound } from './recording-sound-fill.js';
 import { qualityOf } from './layout.js';
 import { titleOf, spaceOf, timeText, sizeText } from './recording-files.js';
 import { defaultsOf, valueOf, paintRecordControl } from './record-panel.js';
 import { tickOn } from './clock.js';
+import { codedError, textError, shownError } from './coded-error.js';
+import { t } from './locale.js';
 import { preferences } from './preferences.js';
 
 const TICK_FPS = 2;
 const SPACE_TICKS = 20;
+const FRESH_MS = 50;
 const PERSIST_KEY = 'xxii:storage-persist';
 const DEFAULT_SETTINGS = ['people', 'audio', 'quality'];
-const LOW_SPACE = 'Less than 2 GB of free space, the recording may stop early';
-const FULL_SPACE = 'Less than 500 MB of free space. Free some space first';
-
 const askPersistence = async (storage) => {
   try {
     if (preferences.getItem(PERSIST_KEY)) return;
@@ -47,6 +48,9 @@ class RecordingSession {
   #disposing = null;
   #isDisposed = false;
   #isWarned = false;
+  #lostSound = null;
+  #lostNotice = null;
+  #isLostTold = false;
 
   constructor(settings, hooks) {
     this.#hooks = hooks;
@@ -89,7 +93,7 @@ class RecordingSession {
       try {
         this.#ensureCompositor();
       } catch (error) {
-        this.notice = error.message;
+        this.notice = shownError(error);
       }
     } else if (!preview) {
       this.#dropCompositor();
@@ -168,8 +172,8 @@ class RecordingSession {
         this.#recorder = null;
         this.#release();
         if (this.#isDisposed) return;
-        this.notice = error.message;
-        this.#hooks.notice?.(error.message);
+        this.notice = shownError(error);
+        this.#hooks.notice?.(this.notice);
       })
       .finally(() => {
         this.#starting = null;
@@ -189,7 +193,7 @@ class RecordingSession {
     this.#stopping = recorder
       .stop({ people: Array.from(this.#names) })
       .catch((error) => {
-        this.notice = `Recording failed: ${error.message}`;
+        this.notice = t('recording.failed', { reason: shownError(error) });
         this.#hooks.fail(error);
         return null;
       })
@@ -202,7 +206,9 @@ class RecordingSession {
   }
 
   hold(owner) {
-    if (this.#isDisposed) throw new Error('The call has ended');
+    if (this.#isDisposed) {
+      throw codedError('recording.error.callEnded', 'The call has ended');
+    }
     const compositor = this.#ensureCompositor();
     const mixer = this.#ensureMixer();
     this.#holds.add(owner);
@@ -220,6 +226,7 @@ class RecordingSession {
   dispose() {
     if (this.#disposing) return this.#disposing;
     this.#isDisposed = true;
+    if (this.#recorder) this.#compositor?.hold();
     this.#holds.delete('stream');
     this.#stopClock();
     this.#settleProgram();
@@ -268,20 +275,24 @@ class RecordingSession {
 
   async #prepareStorage(isCurrent) {
     const storage = globalThis.navigator?.storage;
-    if (!storage) throw new Error('Browser storage is unavailable');
+    if (!storage) {
+      throw textError('recording.error.browserStorage');
+    }
     await askPersistence(storage);
     if (!isCurrent()) return;
     const space = spaceOf(await storage.estimate?.());
     if (!isCurrent()) return;
-    if (space === 'full') throw new Error(FULL_SPACE);
+    if (space === 'full') {
+      throw textError('recording.space.full');
+    }
     if (space === 'low') this.#warn();
   }
 
   #warn() {
     if (this.#isWarned) return;
     this.#isWarned = true;
-    this.notice = LOW_SPACE;
-    this.#hooks.notice?.(LOW_SPACE);
+    this.notice = t('recording.space.low');
+    this.#hooks.notice?.(this.notice);
   }
 
   #infoOf(context) {
@@ -305,7 +316,9 @@ class RecordingSession {
       !this.#isDisposed && (context.isCurrent?.() ?? true);
     await this.#prepareStorage(isCurrent);
     if (!isCurrent()) return;
-    this.#isWarned = this.notice === LOW_SPACE;
+    this.#isWarned = this.notice === t('recording.space.low');
+    this.#lostSound = new LostSound();
+    this.#isLostTold = false;
     this.#holds.add('record');
     const compositor = this.#ensureCompositor();
     const mixer = this.#ensureMixer();
@@ -358,7 +371,7 @@ class RecordingSession {
   }
 
   #onFailure(error) {
-    this.notice = `Recording stopped: ${error.message}`;
+    this.notice = t('recording.space.stopped', { reason: shownError(error) });
     this.#hooks.notice?.(this.notice);
   }
 
@@ -366,6 +379,7 @@ class RecordingSession {
     const recorder = this.#recorder;
     if (!recorder) return;
     this.#recorder = null;
+    this.#showLost(false);
     this.#release();
     const meta = recorder.meta;
     const current = this.#current;
@@ -378,7 +392,9 @@ class RecordingSession {
         this.#hooks.fail(error);
       }
     }
-    if (isSaved) this.notice = `Recording saved, ${sizeText(meta.size)}`;
+    if (isSaved) {
+      this.notice = t('recording.saved', { size: sizeText(meta.size) });
+    }
     this.#dropCompositor();
   }
 
@@ -398,9 +414,48 @@ class RecordingSession {
     this.tick?.();
     for (const name of this.#peopleNames()) this.#names.add(name);
     const recorder = this.#recorder;
-    if (recorder && this.#ticks % SPACE_TICKS === 0) {
-      this.#checkSpace();
+    if (!recorder) return;
+    this.#checkSoon(recorder);
+    if (this.#ticks % SPACE_TICKS === 0) this.#checkSpace();
+  }
+
+  #checkSoon(recorder, isLast = false) {
+    const due = performance.now() + FRESH_MS;
+    setTimeout(() => {
+      const isLate = performance.now() - due >= FRESH_MS;
+      if (isLate && !isLast) this.#checkSoon(recorder, true);
+      else this.#checkSound(recorder);
+    }, FRESH_MS);
+  }
+
+  #checkSound(recorder) {
+    const isOver = this.#recorder !== recorder || this.#stopping;
+    if (isOver || recorder.error) return;
+    const { state, activeMs, lostSound, hasSound } = recorder;
+    if (state !== 'recording') {
+      this.#lostSound.skip();
+      return;
     }
+    const lag = performance.now() - this.#mixer.context.currentTime * 1000;
+    const isLost = this.#lostSound.check(activeMs, lag, lostSound, hasSound);
+    if (isLost === (this.#lostNotice !== null)) return;
+    this.#showLost(isLost);
+    this.paint();
+  }
+
+  #showLost(isLost) {
+    if (isLost) {
+      const text = t('recording.sound.lost');
+      this.#lostNotice = { text, earlier: this.notice };
+      this.notice = text;
+      if (!this.#isLostTold) this.#hooks.notice?.(text);
+      this.#isLostTold = true;
+      return;
+    }
+    if (!this.#lostNotice) return;
+    const { text, earlier } = this.#lostNotice;
+    this.#lostNotice = null;
+    if (this.notice === text) this.notice = earlier;
   }
 
   async #checkSpace() {
@@ -410,7 +465,9 @@ class RecordingSession {
       if (recorder !== this.#recorder || !recorder) return;
       if (space === 'low') this.#warn();
       if (space !== 'full') return;
-      this.notice = `Recording stopped: ${FULL_SPACE}`;
+      this.notice = t('recording.space.stopped', {
+        reason: t('recording.space.full'),
+      });
       this.#hooks.notice?.(this.notice);
       await this.stop();
     } catch (error) {

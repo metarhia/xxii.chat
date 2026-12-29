@@ -12,30 +12,6 @@ const storedValue = (value, limit) => {
   return record;
 };
 
-const createWriter = (task) => {
-  let running = null;
-  let again = false;
-  const loop = async () => {
-    await null;
-    try {
-      do {
-        again = false;
-        await task();
-      } while (again);
-    } finally {
-      running = null;
-    }
-  };
-  return () => {
-    if (running !== null) {
-      again = true;
-      return running;
-    }
-    running = loop();
-    return running;
-  };
-};
-
 const createScopeState = (storage, userId, area) => {
   if (!isUserId(userId)) fail('protected/user');
   const scope = `local:scope-state:${userId}:${area}`;
@@ -86,4 +62,4 @@ const createScopeState = (storage, userId, area) => {
   };
 };
 
-export { createWriter, createScopeState };
+export { createScopeState };

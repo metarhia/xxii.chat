@@ -1,6 +1,7 @@
 import './pairing-dialog.js';
 import { errorText } from './pairing-text.js';
 import { isTerminal } from './pairing.js';
+import { t } from './locale.js';
 import { queueLock } from './queue-lock.js';
 
 const EMPTY = { flow: null, incoming: null, peers: [] };
@@ -51,7 +52,7 @@ const createPairingController = ({
 
   const call = async (method, args) => {
     try {
-      panel.message = method === 'invite' ? 'Creating invitation…' : '';
+      panel.message = method === 'invite' ? t('pairing.creating') : '';
       const approving =
         method === 'approve' &&
         current.flow?.role === 'join' &&
@@ -106,7 +107,7 @@ const createPairingController = ({
   panel.addEventListener('xxii-pairing-terms', ({ detail }) => {
     enqueue(() => call('terms', detail));
   });
-  const copyText = ({ detail }) => copy(detail.text, 'Copied');
+  const copyText = ({ detail }) => copy(detail.text, t('pairing.copied'));
   panel.addEventListener('xxii-pairing-copy-link', copyText);
   panel.addEventListener('xxii-pairing-copy-code', copyText);
   panel.addEventListener('xxii-pairing-copy-print', copyText);

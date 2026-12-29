@@ -352,7 +352,8 @@ const addDestination = async (page, url) => {
 };
 
 const mbpsOf = (page) =>
-  page.run(`const text = document.querySelector(${quote(STATUS)}).textContent;
+  page.run(`const shown = document.querySelector(${quote(STATUS)}).textContent;
+    const text = shown.replace(/[\\u2068\\u2069]/g, '');
     const match = /^LIVE · (\\d+\\.\\d) Mbps/.exec(text);
     return match ? Number(match[1]) : 0;`);
 
@@ -360,7 +361,8 @@ const hasChip = (shown, title) => `
   const chip = document.querySelector(${quote(CHIP)});
   return chip.checkVisibility() === ${shown} && ${
     shown
-      ? `chip.textContent === '● LIVE' && chip.title === ${quote(title)}`
+      ? `chip.textContent === '● LIVE' &&
+    chip.title.replace(/[\\u2068\\u2069]/g, '') === ${quote(title)}`
       : 'true'
   };`;
 
@@ -368,7 +370,8 @@ const watchAnnouncements = (page) =>
   page.run(`window.announced = [];
     const region = document.querySelector('#call-announcements');
     const options = { childList: true, subtree: true, characterData: true };
-    new MutationObserver(() => window.announced.push(region.textContent))
+    const plain = () => region.textContent.replace(/[\\u2068\\u2069]/g, '');
+    new MutationObserver(() => window.announced.push(plain()))
       .observe(region, options);`);
 
 const announced = (text) =>
@@ -455,8 +458,9 @@ test(
     await host.wait(`return document.querySelector(${quote(STATUS)}).textContent
     .startsWith('LIVE');`);
     await host.wait(
-      `const match = /^LIVE · (\\d+\\.\\d) Mbps/.exec(
-      document.querySelector(${quote(STATUS)}).textContent);
+      `const shown = document.querySelector(${quote(STATUS)}).textContent;
+    const text = shown.replace(/[\\u2068\\u2069]/g, '');
+    const match = /^LIVE · (\\d+\\.\\d) Mbps/.exec(text);
     return match && Number(match[1]) > 0;`,
     );
     const posts = endpoint.of('POST');
@@ -545,7 +549,7 @@ test(
         const status = document.querySelector(${quote(STATUS)})?.textContent;
         if (status?.startsWith('retrying') && progress.retry === 0) {
           progress.retry = performance.now();
-          progress.notice = status;
+          progress.notice = status.replace(/[\\u2068\\u2069]/g, '');
         } else if (status === 'connecting' && progress.retry > 0) {
           progress.resumed = performance.now();
           observer.disconnect();
@@ -600,8 +604,9 @@ test(
     await host.wait(`return app.callStage.streaming.isActive;`);
     await waitLive(host, endpoint);
     await host.wait(
-      `const match = /^LIVE · (\\d+\\.\\d) Mbps/.exec(
-      document.querySelector(${quote(STATUS)}).textContent);
+      `const shown = document.querySelector(${quote(STATUS)}).textContent;
+    const text = shown.replace(/[\\u2068\\u2069]/g, '');
+    const match = /^LIVE · (\\d+\\.\\d) Mbps/.exec(text);
     return match && Number(match[1]) > 0;`,
     );
     const posts = endpoint.of('POST');

@@ -1,6 +1,6 @@
 import { fail } from './canonical.js';
-import { newToken, tokenHashOf, linkUrlOf } from './file-links.js';
-import { checkLinkHash, MAX_LINKS } from './file-links.js';
+import { checkLinkHash, linkUrlOf, MAX_LINKS } from './file-links.js';
+import { newToken, tokenHashOf } from './ids.js';
 import { targetOf } from './personal-merge.js';
 import { findProductRecord, productData, productId } from './storage-schema.js';
 import { productRecord } from './storage-schema.js';

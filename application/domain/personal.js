@@ -10,9 +10,9 @@ const SWEEP_PAGE = 64;
 const SWEEP_ROUNDS = 64;
 const HOUR_MS = 3600000;
 
-const { fail } = lib.shared;
+const { fail, isFailure } = lib.shared;
+const { isIntegerInRange } = metarhia.metautil;
 
-const isFailure = (value) => value instanceof DomainError;
 const isName = (value) => typeof value === 'string' && NAME.test(value);
 
 // The personal list of an account: entries `set`, `remove` and
@@ -92,9 +92,8 @@ const isName = (value) => typeof value === 'string' && NAME.test(value);
     let slot = names.get(name);
     if (slot === undefined) {
       const { products } = db.globalstorage;
-      const options = { entity: NAMES, scope: ctx.chat.scope };
-      const record = await products.read(name, options);
-      slot = { data: record?.data ?? null, changed: false };
+      const data = await products.data(NAMES, ctx.chat.scope, name);
+      slot = { data, changed: false };
       names.set(name, slot);
     }
     return slot;
@@ -111,8 +110,8 @@ const isName = (value) => typeof value === 'string' && NAME.test(value);
 
   async sweepOf(scope) {
     const { products } = db.globalstorage;
-    const record = await products.read(scope, { entity: SWEEP, scope });
-    return record?.data ?? { chat: scope, checkpoint: 0, due: 0 };
+    const data = await products.data(SWEEP, scope, scope);
+    return data ?? { chat: scope, checkpoint: 0, due: 0 };
   },
 
   // Idempotent: `prev` names the entry a write replaces, so a replay
@@ -153,7 +152,7 @@ const isName = (value) => typeof value === 'string' && NAME.test(value);
     const names = new Map();
     for (const [name, slot] of state.names) {
       if (!slot.changed) continue;
-      if (slot.data === null) await domain.chats.drop(NAMES, scope, name);
+      if (slot.data === null) await products.drop(NAMES, scope, name);
       else names.set(name, slot.data);
     }
     await domain.chats.setAll(NAMES, scope, names);
@@ -183,10 +182,8 @@ const isName = (value) => typeof value === 'string' && NAME.test(value);
     try {
       const { after = '', limit = INDEX_PAGE } = args ?? {};
       const isAfter = after === '' || isName(after);
-      const isLimit = Number.isSafeInteger(limit) && limit > 0;
-      if (!isAfter || !isLimit || limit > INDEX_PAGE) {
-        return fail('chats/invalid');
-      }
+      const isLimit = isIntegerInRange(limit, 1, INDEX_PAGE);
+      if (!isAfter || !isLimit) return fail('chats/invalid');
       const open = await self.opening(client, args);
       if (isFailure(open)) return open;
       const { chat, log } = open;
@@ -224,11 +221,10 @@ const isName = (value) => typeof value === 'string' && NAME.test(value);
       const { chat, log } = open;
       await domain.chats.ensure(chat, log);
       const { products } = db.globalstorage;
-      const options = { entity: NAMES, scope: chat.scope };
       const seqs = [];
       for (const name of new Set(names)) {
-        const record = await products.read(name, options);
-        if (record !== null) seqs.push(record.data.seq);
+        const data = await products.data(NAMES, chat.scope, name);
+        if (data !== null) seqs.push(data.seq);
       }
       const { head, view } = await domain.chats.newest(chat, log);
       const empty = JSON.stringify({ entries: [], head: view });
@@ -287,13 +283,12 @@ const isName = (value) => typeof value === 'string' && NAME.test(value);
 
   // False until the node erased the entry
   async eraseOne(log, scope, seq, mark) {
-    const page = await log.read({ after: seq - 1, limit: 1 });
-    const entry = page.entries[0];
+    const entry = await domain.chats.entryAt(log, seq);
     if (entry && !entry.erased) {
       const result = await log.erase(seq, { mark });
       if (result !== 'erased') return false;
     }
-    let isLeft = entry !== undefined;
+    let isLeft = entry !== null;
     while (isLeft) {
       isLeft = await domain.blobs.dropPage(scope, entry.operation);
     }
@@ -301,7 +296,7 @@ const isName = (value) => typeof value === 'string' && NAME.test(value);
       const userId = scope.slice('personal:'.length);
       await domain.links.forget(userId, entry.operation);
     }
-    await domain.chats.drop(DEAD, scope, String(seq));
+    await db.globalstorage.products.drop(DEAD, scope, String(seq));
     return true;
   },
 });

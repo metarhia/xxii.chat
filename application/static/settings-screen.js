@@ -1,17 +1,19 @@
 import { menuButton } from './icons.js';
+import { fill } from './locale-view.js';
 import { emit } from './view.js';
 
 const markup = `
 <header class="settings-header">
   <h2 class="settings-title">
-    Settings / <span id="settings-section-name"></span>
+    <span data-t="settings.screen.title"></span> / <span
+      id="settings-section-name"></span>
   </h2>
   <button
     id="settings-close"
     class="link-btn"
     type="button"
-    title="Close settings (Esc)"
-    aria-label="Close settings"
+    data-t-title="settings.screen.close"
+    data-t-aria="settings.screen.close.aria"
   >
     ×
   </button>
@@ -85,6 +87,7 @@ class SettingsScreen extends globalThis.HTMLElement {
   connectedCallback() {
     if (!this.#pages) {
       this.innerHTML = markup;
+      fill(this);
       const menu = menuButton(this.ownerDocument);
       menu.id = 'settings-menu';
       this.querySelector('header').prepend(menu);

@@ -3,24 +3,13 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.8', isRefused });
+    const { ok, isCode } = kit;
     const { write, seal, message, keysFor, randomId } = kit;
 
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code}`);
-      return value;
-    };
-    const isCode = (value, code) => {
-      node.assert.ok(isRefused(value), `${code} expected`);
-      node.assert.strictEqual(value.code, code);
-    };
     const same = (actual, expected) => {
       const text = (value) => JSON.stringify(value);
       node.assert.strictEqual(text(actual), text(expected));
@@ -156,6 +145,51 @@
       const text = await say(reader, scope, 'gone reader');
       const gone = await one(await clientOf(reader), scope, text);
       node.assert.strictEqual(gone, 'chats/forbidden');
+    });
+
+    await t.test('A listed administrator signs in before joining', async () => {
+      const chief = await kit.user('group-chief');
+      const { administrators } = config.admission;
+      administrators.push(chief.userId);
+      try {
+        const self = await clientOf(owner);
+        const scope = await create('closed', [[member, 'member']]);
+        const code = (text) => one(self, scope, text);
+        const joining = [[chief, 'member']];
+        node.assert.ok(domain.admission.serves({ userId: chief.userId }));
+        for (const mode of ['open', 'ordinary', 'closed']) {
+          const chat = await scopeOf(mode);
+          const add = [[owner, 'owner'], ...joining];
+          const founding = await roster(owner, chat, 0, add);
+          const refused = await one(self, chat, founding);
+          node.assert.strictEqual(refused, 'entry/admission');
+        }
+        const added = await roster(owner, scope, 1, joining);
+        node.assert.strictEqual(await code(added), 'entry/admission');
+        const swap = await roster(owner, scope, 1, joining, [member]);
+        node.assert.strictEqual(await code(swap), 'entry/admission');
+        const both = [[outsider, 'member'], ...joining];
+        const several = await roster(owner, scope, 1, both);
+        node.assert.strictEqual(await code(several), 'entry/admission');
+        const before = await keysFor(owner, 'a', scope, [owner, member]);
+        const early = await sealed(owner, scope, before.key, 'goes out');
+        same(await outcomes(self, scope, [before.text, early]), [
+          'stored',
+          'stored',
+        ]);
+        await kit.login(chief, 'a');
+        const later = await roster(owner, scope, 1, joining);
+        node.assert.strictEqual(await code(later), 'stored');
+        const everyone = [owner, member, chief];
+        const after = await keysFor(owner, 'a', scope, everyone);
+        const next = await sealed(owner, scope, after.key, 'for all');
+        same(await outcomes(self, scope, [after.text, next]), [
+          'stored',
+          'stored',
+        ]);
+      } finally {
+        administrators.splice(administrators.indexOf(chief.userId), 1);
+      }
     });
 
     await t.test('Readers read; only leaders name the group', async () => {

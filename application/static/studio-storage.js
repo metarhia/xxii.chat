@@ -1,6 +1,8 @@
 import { UPLOAD_BLOCK, assetFields, groupOf } from './studio-assets.js';
-import { beginActivity } from './activity.js';
+import { beginActivity, eachPercent } from './activity.js';
 import { sendBlob } from './files.js';
+import { t } from './locale.js';
+import { textError } from './coded-error.js';
 
 const RETRIES = 3;
 const UPLOAD_SHARE = 0.9;
@@ -14,7 +16,7 @@ const bindStudioStore = (metacom) => {
 
 const studioApi = () => {
   const api = connection?.api.studiostore;
-  if (!api) throw new Error('Studio storage is unavailable');
+  if (!api) throw textError('studio.error.storage');
   return api;
 };
 
@@ -33,7 +35,7 @@ const readStudio = async ({ owner = null, assets = true } = {}) => {
   const api = studioApi();
   const settings = await api.settings();
   if (owner !== null && settings.owner !== owner) {
-    throw new Error('Studio account changed');
+    throw textError('studio.error.account');
   }
   return {
     ...settings,
@@ -67,22 +69,10 @@ const updateStudio = async (owner, change, options) => {
         values: { ...snapshot.values, ...values },
       };
     } catch (error) {
-      if (error.code !== 409 || attempt === RETRIES) throw error;
+      if (error.code !== 409) throw error;
+      if (attempt === RETRIES) throw textError('studio.error.changed');
     }
   }
-};
-
-const reportChunk = (task, progress, total, offset, count) => {
-  const ratio = total > 0 ? (offset + count) / total : 1;
-  const scaled = Math.min(UPLOAD_SHARE, ratio * UPLOAD_SHARE);
-  const percent = Math.floor(scaled * 100);
-  if (percent === progress.shown) return;
-  progress.shown = percent;
-  task.update({ progress: scaled });
-};
-
-const chunkProgress = (task, progress, total, offset) => (count) => {
-  reportChunk(task, progress, total, offset, count);
 };
 
 const addAsset = async (owner, file) => {
@@ -96,26 +86,32 @@ const addAsset = async (owner, file) => {
   const { upload } = await api.begin({ owner, ...fields });
   const control = new AbortController();
   const task = beginActivity({
-    title: file.name || 'File',
-    detail: 'Uploading',
+    title: file.name || t('chat.files.default'),
+    detail: t('chat.files.uploading'),
     progress: 0,
     cancel: () => control.abort(),
   });
-  const progress = { shown: -1 };
+  const report = eachPercent((progress) => task.update({ progress }));
   try {
     for (let offset = 0; offset < file.size; offset += UPLOAD_BLOCK) {
       control.signal.throwIfAborted();
       const chunk = file.slice(offset, offset + UPLOAD_BLOCK);
-      const onBytes = chunkProgress(task, progress, file.size, offset);
+      const onBytes = (count) => {
+        const ratio = (offset + count) / file.size;
+        report(Math.min(UPLOAD_SHARE, ratio * UPLOAD_SHARE));
+      };
       await sendBlob(
         metacom,
         chunk,
-        (id) => api.append({ owner, upload, id, offset }),
+        (id) => {
+          const args = { owner, upload, id, offset };
+          return api.append(args, { streams: [id] });
+        },
         { quiet: true, signal: control.signal, onBytes },
       );
     }
     task.update({
-      detail: 'Sealing the file and opening it',
+      detail: t('studio.upload.sealing'),
       progress: UPLOAD_SHARE,
     });
     await api.finish({ owner, upload });

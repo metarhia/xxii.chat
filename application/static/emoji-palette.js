@@ -1,11 +1,12 @@
 import { REACTIONS } from './chat.js';
-import { element, emit } from './view.js';
+import { t } from './locale.js';
+import { element, emit, placeInline } from './view.js';
 
 const createReactionButtons = () =>
   Object.entries(REACTIONS).map(([reaction, emoji]) => {
     const button = element('button', '', emoji);
     button.type = 'button';
-    button.title = reaction;
+    button.title = t(`chat.reaction.${reaction}`);
     button.dataset.action = 'react';
     button.dataset.reaction = reaction;
     return button;
@@ -49,9 +50,11 @@ class EmojiPalette extends globalThis.HTMLElement {
     const rect = anchor.getBoundingClientRect();
     this.classList.remove('hidden');
     const width = this.ownerDocument.defaultView.innerWidth;
-    const left = Math.min(rect.left, width - this.offsetWidth - 8);
+    const rtl = this.ownerDocument.documentElement.dir === 'rtl';
+    const start = rtl ? width - rect.right : rect.left;
+    const left = Math.min(start, width - this.offsetWidth - 8);
     const top = rect.top - this.offsetHeight - 4;
-    this.style.left = `${Math.max(8, left)}px`;
+    placeInline(this, Math.max(8, left));
     this.style.top = `${Math.max(8, top)}px`;
   }
 

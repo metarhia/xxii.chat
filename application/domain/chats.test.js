@@ -3,25 +3,14 @@
   options: {},
 
   async run(t) {
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const { createKit } = open('test/fixtures/multi-device/chats-kit.js');
-    const { patch } = open('test/fixtures/multi-device/session-client.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const { createKit } = open('./test/fixtures/multi-device/chats-kit.js');
+    const { patch } = open('./test/fixtures/multi-device/session-client.js');
     const isRefused = (value) => value instanceof DomainError;
     const kit = await createKit({ domain, network: '10.0.7', isRefused });
+    const { ok, isCode } = kit;
     const { write, seal, message, keysFor, randomId } = kit;
 
-    const ok = (value) => {
-      node.assert.ok(!isRefused(value), `${value?.code}`);
-      return value;
-    };
-    const isCode = (value, code) => {
-      node.assert.ok(isRefused(value), `${code} expected`);
-      node.assert.strictEqual(value.code, code);
-    };
     const append = (client, chat, ops) =>
       domain.chats.append(client, { chat, ops });
     const outcomes = async (client, chat, ops) => {
@@ -231,6 +220,90 @@
       const result = await one(own, general, restore);
       node.assert.strictEqual(result.code || result.status, 'stored');
     });
+
+    await t.test(
+      'Delete and restore include every changed choice',
+      async () => {
+        const client = await kit.login(alice, 'a');
+        const target = randomId();
+        const base = await say(alice, 'my poll', { opId: target });
+        const react = (name) =>
+          change(alice, 'react', target, {
+            reactions: [name],
+          });
+        const vote = (label) =>
+          change(alice, 'vote', target, {
+            choices: [{ label, occurrence: 1 }],
+          });
+        const batch = async (...ops) => {
+          const result = ok(
+            await append(client, general, await Promise.all(ops)),
+          );
+          const positions = [];
+          for (const item of result.results) {
+            node.assert.strictEqual(item.code || item.status, 'stored');
+            positions.push(item.seq);
+          }
+          return positions;
+        };
+        const [first, up, left, other] = await batch(
+          base,
+          react('up'),
+          vote('left'),
+          say(alice, 'unrelated'),
+        );
+        const { products } = db.globalstorage;
+        const { set } = products;
+        const undo = patch(products, {
+          async set(entity, scope, id, ...rest) {
+            if (entity === 'chat-state' && id === target) {
+              throw new Error('Stopped after indexing the changes');
+            }
+            return set(entity, scope, id, ...rest);
+          },
+        });
+        const replaced = await Promise.all([vote('right'), react('down')]);
+        try {
+          isCode(await append(client, general, replaced), 'chats/invalid');
+        } finally {
+          undo();
+        }
+        const view = await domain.chats.state(client, {
+          chat: general,
+          targets: [target],
+        });
+        const [state] = ok(view).states;
+        const right = state.vote[alice.userId];
+        const down = state.react[alice.userId];
+        node.assert.ok(right > other && down > right);
+        codes(await outcomes(client, general, replaced), [
+          'duplicate',
+          'duplicate',
+        ]);
+        const stored = await products.data('chat-state', general, target);
+        node.assert.strictEqual(Object.hasOwn(stored, 'past'), false);
+        const log = domain.chats.logOf(general);
+        const marked = async (positions, expected) => {
+          for (const seq of positions) {
+            const until = await log.restoreUntil(seq);
+            node.assert.strictEqual(until !== null, expected, String(seq));
+          }
+          node.assert.strictEqual(await log.restoreUntil(other), null);
+        };
+        const remove = (at) => change(alice, 'delete', target, { at });
+        const restore = (at) => change(alice, 'restore', target, { at });
+        const all = [first, up, left, right, down];
+        await batch(remove(1));
+        await marked(all, true);
+        const [, last] = await batch(restore(2), vote('again'));
+        all.push(last);
+        await marked(all, false);
+        await batch(remove(3), restore(4));
+        await marked(all, false);
+        await batch(remove(5));
+        await marked(all, true);
+      },
+    );
 
     await t.test('A retried change of a gone target is deleted', async () => {
       const own = await kit.login(alice, 'a');
@@ -475,6 +548,79 @@
         await domain.chats.find(client, { chat: scope, commits: ['x'] }),
         'chats/invalid',
       );
+    });
+
+    // One read parses a whole file of the list: up to 15 large entries
+    await t.test('Reads of a page do not overlap', async () => {
+      const { chats } = domain;
+      const { headItem, logOf } = chats;
+      let active = 0;
+      let most = 0;
+      let count = 0;
+      const alone = async (read) => {
+        count++;
+        most = Math.max(most, ++active);
+        try {
+          await metarhia.metautil.delay(1);
+          return await read();
+        } finally {
+          active--;
+        }
+      };
+      const check = (calls) => {
+        node.assert.ok(count >= calls, `${count} reads`);
+        node.assert.strictEqual(most, 1);
+        most = 0;
+        count = 0;
+      };
+      const reader = await kit.user('chats-reads');
+      const client = await kit.login(reader, 'a');
+      const scopes = [];
+      for (let i = 0; i < 3; i++) {
+        const { scope, text } = await kit.found(reader, 'a', { mode: 'open' });
+        ok(await append(client, scope, [text]));
+        scopes.push(scope);
+      }
+      try {
+        chats.headItem = (...args) => alone(() => headItem(...args));
+        const { items } = ok(await chats.heads(client, {}));
+        const found = Array.from(items, ({ chat }) => chat);
+        const expected = scopes.toSorted();
+        codes(found.toSorted(), expected);
+        check(3);
+        chats.logOf = (scope) => {
+          const log = logOf(scope);
+          const find = (id) => alone(() => log.find(id));
+          return new Proxy(log, {
+            get(target, name) {
+              if (name === 'find') return find;
+              const value = target[name];
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        };
+        const texts = [];
+        for (const word of ['one', 'two', 'three']) {
+          texts.push(await say(reader, word));
+        }
+        const stored = ['stored', 'stored', 'stored'];
+        codes(await outcomes(client, general, texts), stored);
+        check(3);
+      } finally {
+        Object.assign(chats, { headItem, logOf });
+      }
+    });
+
+    await t.test('A find without arguments is refused quietly', async () => {
+      const client = await kit.login(alice, 'a');
+      const faults = [];
+      const restore = patch(console, { error: (error) => faults.push(error) });
+      try {
+        isCode(await domain.chats.find(client, null), 'chats/invalid');
+      } finally {
+        restore();
+      }
+      node.assert.deepStrictEqual(faults, []);
     });
 
     await t.test('Direct keys coexist until broken or rotated', async () => {
@@ -912,6 +1058,32 @@
       });
       codes(await outcomes(client, scope, [gone]), ['entry/target']);
       await kept(scope);
+    });
+
+    await t.test('Records saved together end before a failure', async () => {
+      const { products } = db.globalstorage;
+      const { set } = products;
+      let ended = 0;
+      const restore = patch(products, {
+        async set(...args) {
+          if (args[2] === 'broken') throw new Error('No space');
+          await node.timers.promises.setTimeout(50);
+          ended++;
+          return set(...args);
+        },
+      });
+      const scope = `chat:open:${randomId()}`;
+      const names = ['first', 'broken', 'last'];
+      const records = names.map((id) => [id, { seq: 1 }]);
+      try {
+        await node.assert.rejects(
+          domain.chats.setAll('chat-commit', scope, records),
+          { message: 'No space' },
+        );
+        node.assert.strictEqual(ended, 2);
+      } finally {
+        restore();
+      }
     });
 
     await t.test(

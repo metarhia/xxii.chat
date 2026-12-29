@@ -53,6 +53,12 @@ const openTab = async (t, browser, browserContextId, url) => {
   return sessionId;
 };
 
+const signIn = async (browser, tab) => {
+  await wait(browser, tab, READY, 60000);
+  await harness.acceptPerson(browser, tab);
+  await wait(browser, tab, READY, 60000);
+};
+
 const fixturesWith = (sealed) => ({
   ids,
   primitives,
@@ -122,31 +128,19 @@ const crossScript = (sealed) => `(async () => {
     };
   };
   const a = await keysOf(data.ids.keys.deviceA);
-  const recovery = await keysOf(data.ids.keys.recovery);
   const device = await records.describeDevice({
     signPublic: a.signPublic,
     encPublic: a.encPublic,
     name: 'Laptop',
     kind: 'desktop',
   });
-  const source = JSON.parse(data.ids.genesis.text);
-  const created = await records.createGenesis({
-    device,
-    signPrivate: a.signPrivate,
-    recovery: { sign: recovery.signPublic, enc: recovery.encPublic },
-    created: source.created,
-    nonce: canonical.unb64u(source.nonce, 16),
-  });
-  check('genesis bytes', created.text === data.ids.genesis.text);
-  check('genesis user', created.userId === data.ids.genesis.userId);
-  const read = await records.readGenesis(data.ids.genesis.text);
-  check('genesis read', read.userId === data.ids.genesis.userId);
+  const made = await records.signDescriptor(device, a.signPrivate);
+  const madeText = canonical.canonicalText(made);
+  check('descriptor bytes', madeText === data.ids.deviceA.descriptor);
   const descriptor = await records.readDescriptor(data.ids.deviceA.descriptor);
   check('descriptor', descriptor.deviceId === data.ids.deviceA.deviceId);
   for (const item of data.negatives) {
-    const isGenesis = item.kind === 'genesis';
-    const reader = isGenesis ? records.readGenesis : records.readDescriptor;
-    const code = await codeOf(reader(item.input));
+    const code = await codeOf(records.readDescriptor(item.input));
     check('negative ' + item.name + ' got ' + code, code === item.error);
   }
   const info = new Uint8Array([1, 2, 3]);
@@ -406,8 +400,7 @@ test('the worker authenticates to the selected node', async (t) => {
   const probe = await openTab(t, browser, context, `${ORIGIN}/icon.svg`);
   await browser.evaluate(probe, REGISTER);
   const tab = await openTab(t, browser, context, `${ORIGIN}/`);
-  await wait(browser, tab, READY, 60000);
-  await harness.acceptPerson(browser, tab);
+  await signIn(browser, tab);
   await harness.openChat(browser, tab, await harness.general());
   const { state, identity, hidden, endpoint } = await run(
     browser,
@@ -452,7 +445,7 @@ test('the managing device verifies a replacement node key', async (t) => {
   const browser = await launch(t, []);
   const context = await newContext(t, browser);
   const tab = await openTab(t, browser, context, `${ORIGIN}/`);
-  await wait(browser, tab, READY, 60000);
+  await signIn(browser, tab);
   const before = await run(browser, tab, 'return app.api.identity.upstream();');
   assert.match(before.node.fingerprint, /^[0-9a-f]{64}$/);
   await harness.stopServer(server);

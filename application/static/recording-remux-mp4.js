@@ -1,9 +1,26 @@
 import { concat } from './canonical.js';
 import { fileBoxAt } from './recording-mp4-fragments.js';
 import { boxesOf, viewOf } from './recording-mp4.js';
+import { aacDescription, aacTiming } from './recording-mp4-audio.js';
+import { audioReader } from './recording-audio-reader.js';
+import {
+  aacSound,
+  checkSound,
+  cutSound,
+  opusPackets,
+  opusSound,
+  otherSound,
+} from './recording-sound-cut.js';
+import { textError } from './coded-error.js';
+
+const AAC_FRAME = 1024;
+const AAC_LC = 2;
+const ENTRY = 16;
+const EDGE_MS = 2;
+const SOUND_WINDOW = 64 * 1024;
 
 const invalid = () => {
-  throw new Error('This MP4 layout cannot be cut losslessly.');
+  throw textError('recording.error.mp4Layout');
 };
 const check = (ok) => {
   if (!ok) invalid();
@@ -37,6 +54,7 @@ const children = (data) => {
 const child = (items, type) => items.find((item) => item.type === type)?.data;
 const field = (bytes, at) => viewOf(bytes).getUint32(at);
 const stamp = (bytes) => (bytes[0] === 1 ? 20 : 12);
+const movieScaleOf = (mvhd) => field(mvhd, stamp(mvhd));
 const wide = (bytes, at) => {
   const n = Number(viewOf(bytes).getBigUint64(at));
   check(Number.isSafeInteger(n));
@@ -53,6 +71,63 @@ const durationBox = (type, data, offset, duration) => {
   return box(type, bytes);
 };
 
+const entryTypeOf = (stsd) => String.fromCharCode(...stsd.subarray(12, ENTRY));
+
+const entryBox = (stsd, type) => {
+  const read = (at, size) => stsd.subarray(at, at + size);
+  const start = ENTRY + (viewOf(stsd).getUint16(ENTRY + 8) ? 44 : 28);
+  for (const item of boxesOf(read, start, 8 + field(stsd, 8))) {
+    if (item.type === type) return stsd.subarray(item.start, item.end);
+  }
+  return null;
+};
+
+const withoutPreSkip = (stsd) => {
+  if (entryTypeOf(stsd) !== 'Opus') return stsd;
+  const bytes = stsd.slice();
+  const dOps = entryBox(bytes, 'dOps');
+  if (dOps) viewOf(dOps).setUint16(2, 0);
+  return bytes;
+};
+
+const aacOf = (stsd) => {
+  const esds = entryBox(stsd, 'esds');
+  if (!esds) return null;
+  try {
+    const box = { start: 0, end: esds.length };
+    const description = aacDescription(esds, viewOf(esds), box);
+    const hasRate = (description[0] & 7) === 7 && description[1] >> 7 === 1;
+    const isShort = (description[1] & 4) !== 0;
+    const isPlain = description[0] >> 3 === AAC_LC && !hasRate && !isShort;
+    if (!isPlain) return null;
+    const timing = aacTiming(description);
+    return timing.sampleRate ? timing : null;
+  } catch {
+    return null;
+  }
+};
+
+const mp4Time = (t, s, cts = s.cts) =>
+  ((s.dts + cts - t.trim) / t.scale + t.delay) * 1000;
+
+const soundOf = async (track, unit, read, signal) => {
+  const { samples, stsd, trim, scale } = track;
+  const times = samples.map((s) => mp4Time(track, s) * unit);
+  if (entryTypeOf(stsd) === 'Opus') {
+    const dOps = entryBox(stsd, 'dOps');
+    check(dOps);
+    const priming = (viewOf(dOps).getUint16(2) / 48) * unit;
+    const lead = Math.max(0, priming - ((trim * 1000) / scale) * unit);
+    const packets = await opusPackets(read, samples, signal);
+    const isPlain = dOps[10] === 0;
+    return opusSound(times, packets, { unit, lead, priming, isPlain });
+  }
+  const aac = aacOf(stsd);
+  if (!aac) return otherSound(times, unit);
+  const held = (AAC_FRAME * 1000 * unit) / aac.sampleRate;
+  return aacSound(times, held, { unit, channels: aac.numberOfChannels });
+};
+
 const trackOf = (data, movieScale) => {
   const trak = children(data);
   const tkhd = child(trak, 'tkhd');
@@ -67,7 +142,7 @@ const trackOf = (data, movieScale) => {
   const tables = children(child(minf, 'stbl'));
   const stsd = child(tables, 'stsd');
   check(field(stsd, 4) === 1);
-  const codec = String.fromCharCode(...stsd.subarray(12, 16));
+  const codec = entryTypeOf(stsd);
   check(
     ['avc1', 'avc3', 'vp09', 'av01', 'hvc1', 'hev1', 'mp4a', 'Opus'].includes(
       codec,
@@ -110,6 +185,7 @@ const trackOf = (data, movieScale) => {
     delay,
     samples: [],
     ticks: 0,
+    ahead: 0,
   };
 };
 
@@ -201,14 +277,18 @@ const fragmented = (bytes, offset, tracks, defaults, budget) => {
     const sampleFlags = flags & 32 ? take() : field(def, 20);
     const clock = child(items, 'tfdt');
     if (clock) {
-      const ticks = clock[0] === 1 ? wide(clock, 4) : field(clock, 4);
+      const given = clock[0] === 1 ? wide(clock, 4) : field(clock, 4);
+      let ticks = given;
       const previous = track.samples.at(-1);
       if (previous && ticks !== track.ticks) {
         const span = ticks - previous.dts;
-        check(span > 0 && Math.abs(ticks - track.ticks) <= track.scale);
-        previous.duration = span;
+        const least = Math.min(previous.dts, track.ticks - track.ahead);
+        check(ticks >= least && span <= 0xffffffff);
+        previous.duration = Math.max(1, span);
+        ticks = previous.dts + previous.duration;
       }
       track.ticks = ticks;
+      track.ahead = ticks - given;
     }
     let at = base;
     for (const { type, data } of items) {
@@ -219,7 +299,9 @@ const fragmented = (bytes, offset, tracks, defaults, budget) => {
       if (opts & 1) at = base + (next() | 0);
       const first = opts & 4 ? next() : sampleFlags;
       for (let i = 0; i < field(data, 4); i++) {
-        const span = opts & 256 ? next() : duration;
+        const given = opts & 256 ? next() : duration;
+        const span = Math.max(1, given);
+        track.ahead += span - given;
         const length = opts & 512 ? next() : size;
         let bits = i === 0 ? first : sampleFlags;
         if (opts & 1024) bits = next();
@@ -279,7 +361,7 @@ const trackBox = (track, movieDuration) => {
   check(scale && selected.length && lead >= 0 && lead <= 0x7fffffff);
   const sampleTable = box(
     'stbl',
-    box('stsd', stsd),
+    box('stsd', withoutPreSkip(stsd)),
     table('stts', runs(selected, 'duration'), 2),
     hasCts
       ? table(
@@ -332,7 +414,7 @@ const mp4Tracks = async (file, read, signal) => {
         check(!movie);
         movie = children(bytes);
         mvhd = child(movie, 'mvhd');
-        const scale = field(mvhd, stamp(mvhd));
+        const scale = movieScaleOf(mvhd);
         tracks = movie
           .filter((b) => b.type === 'trak')
           .map((b) => trackOf(b.data, scale));
@@ -357,23 +439,27 @@ const mp4Tracks = async (file, read, signal) => {
   return { tracks, mvhd };
 };
 
-const movieScaleOf = (mvhd) => field(mvhd, stamp(mvhd));
+const moveEnd = (pictures, ticks, slack) => {
+  const isShort = pictures.at(-1).duration + ticks <= 0;
+  check(!isShort || -ticks <= slack);
+  let rest = ticks;
+  for (let i = pictures.length - 1; i >= 0 && rest; i--) {
+    const step = Math.max(1 - pictures[i].duration, rest);
+    pictures[i].duration += step;
+    rest -= step;
+  }
+  check(!rest);
+};
 
-const mp4Time = (t, s, cts = s.cts) =>
-  ((s.dts + cts - t.trim) / t.scale + t.delay) * 1000;
-
-const selectTrack = (track, timeline, sourceDuration, scale) => {
+const selectPictures = (track, timeline, sourceDuration, scale) => {
   const time = mp4Time;
   track.selected = [];
   let cursor = 0;
   let sum = 0;
+  const before = (s, edge) => !(s.key && Math.round(time(track, s)) >= edge);
   for (const range of timeline.kept) {
     const first = range.start === 0;
     const last = range.end === sourceDuration;
-    const before = (s, edge) =>
-      track.kind === 'vide'
-        ? !(s.key && Math.round(time(track, s)) >= edge)
-        : time(track, s) < edge;
     if (!first) {
       while (
         cursor < track.samples.length &&
@@ -417,19 +503,37 @@ const selectTrack = (track, timeline, sourceDuration, scale) => {
         ) +
         track.lead -
         Math.round((track.delayTicks * track.scale) / scale);
-      const composition = track.samples[cursor]?.cts ?? 0;
-      const nextCts = track.kind === 'vide' ? composition : 0;
-      const adjust = desired - nextCts - sum;
-      const tail = track.selected.at(-1);
-      check(tail.duration + adjust > 0 && Math.abs(adjust) <= track.scale);
-      tail.duration += adjust;
+      const adjust = desired - (track.samples[cursor]?.cts ?? 0) - sum;
+      check(Math.abs(adjust) <= track.scale);
+      const slack = (EDGE_MS * track.scale) / 1000;
+      moveEnd(track.samples.slice(from, cursor), adjust, slack);
       sum += adjust;
     }
   }
 };
 
+const selectSound = (track, timeline, sourceDuration, scale) => {
+  const { samples, sound } = track;
+  const unit = track.scale / 1000;
+  checkSound(sound.silence, 'recording.error.mp4Layout');
+  const packets = cutSound(sound, timeline, sourceDuration, unit);
+  const first = packets[0].time;
+  const ticks = packets.map(({ time }) => Math.round(time - first));
+  track.lead = Math.max(0, Math.round(-first));
+  track.delayTicks = Math.max(0, Math.round((first * scale) / track.scale));
+  track.selected = packets.map(({ index, span, data }, i) => {
+    const sample = samples[index];
+    const isEnd = !data && index === samples.length - 1;
+    const rest = isEnd ? Math.min(span, sample.duration) : span;
+    const next = ticks[i + 1] ?? ticks[i] + Math.round(rest);
+    const duration = Math.max(1, next - ticks[i]);
+    const size = data?.length ?? sample.size;
+    return { at: sample.at, size, data, cts: 0, duration };
+  });
+};
+
 const mp4Layout = (tracks, mvhd, timeline) => {
-  const scale = field(mvhd, stamp(mvhd));
+  const scale = movieScaleOf(mvhd);
   const ftyp = box('ftyp', ascii('isom'), words(512), ascii('isomiso2mp41'));
   const duration = Math.round((timeline.duration * scale) / 1000);
   check(duration <= 0xffffffff);
@@ -463,16 +567,27 @@ const mp4Layout = (tracks, mvhd, timeline) => {
   return [ftyp, header, ...parts, moov];
 };
 
+const readSound = async (file, tracks, signal, unit = null) => {
+  const read = audioReader(file, SOUND_WINDOW);
+  for (const track of tracks) {
+    if (track.kind !== 'soun') continue;
+    const scale = unit ?? track.scale / 1000;
+    track.sound = await soundOf(track, scale, read, signal);
+  }
+};
+
 const mp4Index = async (file, read, signal) => {
   const { tracks, mvhd } = await mp4Tracks(file, read, signal);
+  await readSound(file, tracks, signal);
   const video = tracks.find((t) => t.kind === 'vide');
   const keys = video.samples
     .filter((s) => s.key)
     .map((s) => Math.round(mp4Time(video, s)));
-  const scale = field(mvhd, stamp(mvhd));
+  const scale = movieScaleOf(mvhd);
   const build = (timeline, sourceDuration) => {
     for (const track of tracks) {
-      selectTrack(track, timeline, sourceDuration, scale);
+      const select = track.kind === 'vide' ? selectPictures : selectSound;
+      select(track, timeline, sourceDuration, scale);
     }
     return mp4Layout(tracks, mvhd, timeline);
   };
@@ -480,4 +595,5 @@ const mp4Index = async (file, read, signal) => {
 };
 
 export { join, words, ascii, box };
-export { mp4Index, mp4Tracks, mp4Time, mp4Layout, selectTrack, movieScaleOf };
+export { mp4Index, mp4Tracks, mp4Time, mp4Layout, movieScaleOf };
+export { readSound, selectSound };

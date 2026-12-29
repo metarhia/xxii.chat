@@ -370,7 +370,8 @@ test(
       const page = await startupPage(t, browser, '');
       const failure = await failureOf(browser, page);
       const installed = 'The service worker could not be installed.';
-      assert.match(failure, new RegExp(`could not start: Error: ${installed}`));
+      const prefix = 'could not start: Error \\[error.shell.workerInstall\\]: ';
+      assert.match(failure, new RegExp(`${prefix}${installed}`));
       assert.match(failure, /Service Worker: Release check: HTTP 500/);
     });
   },
@@ -841,8 +842,21 @@ test(
         .then(({ contract }) => contract)
     `);
     assert.equal(previousContract, legacyContract);
+    const activated = Promise.withResolvers();
+    let waiting;
+    browser.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+      for (const { scriptURL, status, versionId } of versions) {
+        if (scriptURL !== `${ORIGIN}/worker.js`) continue;
+        if (status === 'installed') waiting = versionId;
+        if (versionId === waiting && status === 'activated') {
+          activated.resolve();
+        }
+      }
+    });
+    await page.send('ServiceWorker.enable', {});
     await page.send('Page.navigate', { url: 'about:blank' });
     await until(`location.href === 'about:blank'`, 15000);
+    await activated.promise;
     await page.navigate('/');
     const ready = await until(
       `(async () => {

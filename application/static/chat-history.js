@@ -1,5 +1,5 @@
 import { storageProducts } from './storage-products.js';
-import { productId } from './storage-schema.js';
+import { isDirectScope } from './scopes.js';
 
 const HISTORY = 'chat-history';
 const PAGE = 50;
@@ -68,7 +68,7 @@ const createChatHistory = (options) => {
   };
 
   const add = async (chat, seq, problem = '') => {
-    if (closed || !chat.startsWith('direct:')) return;
+    if (closed || !isDirectScope(chat)) return;
     let state = chats.get(chat);
     if (!state) {
       const row = await products.read(chat, { entity: HISTORY, scope });
@@ -151,10 +151,7 @@ const createChatHistory = (options) => {
     chats.delete(chat);
     cancel(chat);
     rewritten.delete(chat);
-    await storage.delete(productId(HISTORY, scope, chat), {
-      entity: HISTORY,
-      scope,
-    });
+    await products.delete(HISTORY, scope, chat);
     announce();
   };
 

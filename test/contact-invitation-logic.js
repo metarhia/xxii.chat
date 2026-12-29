@@ -142,6 +142,33 @@ test('the token leaves the address and history at once', async () => {
   assert.deepEqual(replaced, [[{ step: 1 }, '', '/?a=1']]);
 });
 
+test('a node on this computer needs no certificate', async () => {
+  const { originOf, isHome } =
+    await import('../application/static/node-home.js');
+  const local = [
+    'http://localhost:8000',
+    'http://chat.localhost',
+    'http://127.0.0.1:8000',
+    'http://127.0.0.2:8000',
+    'http://[::1]:8000',
+  ];
+  for (const endpoint of local) {
+    assert.equal(originOf(`${endpoint}/`), endpoint);
+    assert.equal(isHome({ ...home, endpoint }), true, endpoint);
+  }
+  const remote = [
+    'http://10.0.0.2',
+    'http://0.0.0.0',
+    'http://localhost.example',
+    'http://127.0.0.1.example',
+    'ws://localhost',
+  ];
+  for (const endpoint of remote) {
+    assert.throws(() => originOf(endpoint), /Use the HTTPS origin/, endpoint);
+    assert.equal(isHome({ ...home, endpoint }), false, endpoint);
+  }
+});
+
 test('a home in the own network is reached only from there', async () => {
   const { isReachable } = await import('../application/static/node-home.js');
   const inner = [

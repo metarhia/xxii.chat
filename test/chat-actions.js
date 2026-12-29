@@ -376,7 +376,7 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       const body = { call, title: '', nick: 'bob', timestamp };
       await app.api.chat.send({ chat, type: 'call', body });
       const at = timestamp + 3 * 60 * 1000;
-      const end = { at, peak: 2, names: 'bob, ada' };
+      const end = { at, peak: 2, names: ['bob', 'Smith, Anna'] };
       await app.api.chat.send({ chat, type: 'end', target: call, body: end });
       return true;`,
     );
@@ -389,7 +389,10 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       const width = app.messageList.getBoundingClientRect().width;
       return [card.textContent, card.getBoundingClientRect().width, width];`,
     );
-    assert.equal(info[0], '📞 @bob · 3 min · @bob, @ada');
+    assert.equal(
+      info[0].replace(/[\u2068\u2069]/g, ''),
+      '📞 @bob · 3 min · @bob, @Smith, Anna',
+    );
     assert.ok(info[1] < info[2] / 2, 'the card fits its text');
   });
 
@@ -546,7 +549,10 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       `return [${toast}.matches('.hidden'),
         document.querySelector('#undo-text').textContent];`,
     );
-    assert.deepEqual(notice, [false, 'Deleted 1 message']);
+    assert.deepEqual(
+      [notice[0], notice[1].replace(/[\u2068\u2069]/g, '')],
+      [false, 'Deleted 1 message'],
+    );
     await run(ada, `document.querySelector('#undo-btn').click(); return 1;`);
     const kept = `app.render();
       return app.itemOf('${id}') === ${rowOf('undo me')};`;
@@ -620,7 +626,10 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         names.map((name) => name.textContent)];`,
       );
       assert.equal(picker[0], true);
-      assert.equal(picker[1], 'Forward 1 message to');
+      assert.equal(
+        picker[1].replace(/[\u2068\u2069]/g, ''),
+        'Forward 1 message to',
+      );
       assert.deepEqual(picker[2], ['dev']);
       await run(
         ada,
@@ -654,7 +663,8 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
         ada,
         `app.render();
       return ${rowOf('a line from bob')}
-        ?.querySelector('.origin').textContent === 'from @bob, says @ada';`,
+        ?.querySelector('.origin').textContent
+          .replace(/[\\u2068\\u2069]/g, '') === 'from @bob, says @ada';`,
       );
       await run(
         ada,
@@ -675,7 +685,8 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       run(
         ada,
         `return [document.querySelector('#pick-bar').matches('.hidden'),
-          document.querySelector('#pick-count').textContent,
+          document.querySelector('#pick-count').textContent
+            .replace(/[\\u2068\\u2069]/g, ''),
           document.querySelector('#pick-delete').disabled,
           app.messageList.querySelectorAll('.picked').length];`,
       );
@@ -731,7 +742,10 @@ test('Message actions in Chrome', { timeout: 180000 }, async (t) => {
       `const input = document.querySelector('#switcher input');
       return [app.room.picked, input.placeholder, app.forwarding.length];`,
     );
-    assert.deepEqual(forward, [null, 'Forward 2 messages to', 2]);
+    assert.deepEqual(
+      [forward[0], forward[1].replace(/[\u2068\u2069]/g, ''), forward[2]],
+      [null, 'Forward 2 messages to', 2],
+    );
     await press(ada, 'Escape', 'document');
     await wait(ada, 'return !app.switcher.isOpen && app.pops === 0;');
     assert.equal(await run(ada, 'return app.forwarding.length;'), 0);

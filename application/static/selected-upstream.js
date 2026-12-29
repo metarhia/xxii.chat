@@ -1,3 +1,4 @@
+import { trimOldest } from './metautil.js';
 import { Metacom } from './metacom.js';
 import { createUpstreamAuth } from './upstream-auth.js';
 import { checkNodeKey, originOf, verifyNodeIdentity } from './node-trust.js';
@@ -56,13 +57,13 @@ const createSelectedUpstream = (options) => {
       const judgment = judgmentOf(userId, endpoint, peer.fingerprint);
       judged.delete(judgment);
       judged.add(judgment);
-      if (judged.size > MAX_MATCHED) judged.delete(judged.keys().next().value);
+      trimOldest(judged, MAX_MATCHED);
     }
     const key = keyOf(userId, endpoint);
     account = userId;
     matched.delete(key);
     if (pinned) matched.set(key, pinned);
-    if (matched.size > MAX_MATCHED) matched.delete(matched.keys().next().value);
+    trimOldest(matched, MAX_MATCHED);
     if (pinned && review?.endpoint === endpoint) review = null;
     publish();
     return accept;
@@ -268,15 +269,6 @@ const createSelectedUpstream = (options) => {
     if (!activated && open) await open();
   };
 
-  const syncState = (result) => {
-    if (result.status === 'suspended' && state.reason !== result.reason) {
-      state = { ...state, status: 'suspended', reason: result.reason };
-      publish();
-    } else if (result.status === 'active' && state.status === 'suspended') {
-      state = { ...state, status: 'ready', reason: '' };
-      publish();
-    }
-  };
   const markStale = (next) => {
     if (sameStale(stale, next)) return;
     stale = next;
@@ -297,7 +289,7 @@ const createSelectedUpstream = (options) => {
   const api = { restore, state: snapshot, verifyNode, checkNode };
   api.signIn = signIn;
   api.accountChanged = accountChanged;
-  return { ...api, syncState, markStale };
+  return { ...api, markStale };
 };
 
 export { createSelectedUpstream };

@@ -1,5 +1,6 @@
+import { anySignal, untilAborted } from './metautil.js';
 import { Permissions, registerStorage } from './globalstorage.js';
-import { binaryId, stopStream, waitForBinary } from './binary-io.js';
+import { binaryId, stopStream } from './binary-io.js';
 
 const UNIT = 'peerbinary';
 const CONTROL = 'peertransfer';
@@ -53,7 +54,7 @@ const createPeerTransfer = (storage, proxy) => {
   const offer = (client, reference, { signal, authorize, dispose } = {}) => {
     if (grants >= MAX_ACTIVE) return null;
     const timeout = AbortSignal.timeout(TRANSFER_MS);
-    const lifetime = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const lifetime = anySignal(signal, timeout);
     const { namespace } = reference;
     const ids = [binaryId(reference)];
     const rules = [{ namespace, ids, read: true }];
@@ -123,7 +124,7 @@ const createPeerTransfer = (storage, proxy) => {
         method,
         args,
       });
-      return await waitForBinary(signal, entry.promise);
+      return await untilAborted(entry.promise, signal);
     } finally {
       pending.delete(request);
       signal.removeEventListener('abort', cancel);
@@ -143,7 +144,7 @@ const createPeerTransfer = (storage, proxy) => {
   }) => {
     if (transfers >= MAX_ACTIVE) throw peerError('Peer is busy', 423);
     const timeout = AbortSignal.timeout(TRANSFER_MS);
-    const signal = abort ? AbortSignal.any([abort, timeout]) : timeout;
+    const signal = anySignal(abort, timeout);
     transfers++;
     let opened;
     try {

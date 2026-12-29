@@ -4,15 +4,11 @@
 
   async run(t) {
     const ORIGIN = 'https://chat.example';
-    const root = process.cwd();
-    const open = (file) => {
-      const path = node.path.join(root, file);
-      return node.module.createRequire(path)(path);
-    };
-    const build = open('test/fixtures/multi-device/account-build.js');
+    const open = node.module.createRequire(`${process.cwd()}/`);
+    const build = open('./test/fixtures/multi-device/account-build.js');
     const lib = await build.load();
-    const protocol = open('application/static/auth.js');
-    const session = open('test/fixtures/multi-device/session-client.js');
+    const protocol = open('./application/static/auth.js');
+    const session = open('./test/fixtures/multi-device/session-client.js');
     const w = await build.createUser(lib, 'pairing');
     const b = await w.add('b');
     const descriptor = await session.descriptorOf(b);
@@ -33,7 +29,7 @@
       const close = () => {
         for (const listener of listeners) listener();
       };
-      const bound = session.createSession();
+      const bound = { ...session.SESSION, ...session.createSession() };
       return { events: seen, source, on, emit, close, ...bound };
     };
 
@@ -42,21 +38,8 @@
       node.assert.strictEqual(error.code, code);
     };
 
-    const patch = (target, values) => {
-      const previous = {};
-      for (const key in values) {
-        previous[key] = target[key];
-        target[key] = values[key];
-      }
-      return () => {
-        for (const key in previous) target[key] = previous[key];
-      };
-    };
-
-    const wait = (ms) =>
-      new Promise((resolve) => {
-        setTimeout(resolve, ms);
-      });
+    const { patch } = session;
+    const wait = metarhia.metautil.delay;
 
     const login = async (client) => {
       const issued = await domain.auth.challenge(client, {
@@ -311,6 +294,16 @@
         await domain.pairing.join(fresh, { code: '33333333' }),
         'pairing/limit',
       );
+      const network = [1, 2, 3, 4].map((n) => `2001:db8:0:1::${n}`);
+      const codes = [];
+      for (const source of network.concat('2001:db8:0:2::1')) {
+        const client = createClient(source);
+        const reply = await domain.pairing.join(client, { code: '33333333' });
+        codes.push(reply.code);
+      }
+      const open = Array(3).fill('pairing/unavailable');
+      const expected = [...open, 'pairing/limit', 'pairing/unavailable'];
+      node.assert.deepStrictEqual(codes, expected);
       restoreLimit();
       const elsewhere = createClient('10.0.0.10');
       isCode(

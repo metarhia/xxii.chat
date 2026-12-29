@@ -82,5 +82,20 @@ installation; the token never goes to other people in the call.
 | Another status, a refused address or token                            | Stop at once with the reason                           |
 | Little bandwidth or CPU, loss above 5 %, below 20 frames per second   | A warning beside the bitrate                           |
 
+When the mixer stops for a moment on a slow device, `live-sound.js` sends silence while
+the hole lasts, in a worker, so that a busy page does not disturb the stream. Without
+it a viewer hears the sound up to the length of the hole later than its picture, for
+about 20 s.
+
+- A hole is measured as in a [recording](recording.md#sound), but only 100 ms are waited
+  for late sound. An audio device that delivers in larger batches makes this longer, up
+  to 200 ms: the usual time between batches is learned while the stream runs.
+- Sound that comes after its silence was sent is dropped, also when it comes in parts.
+- After a sleep one second of silence is sent at most.
+- In browsers without `MediaStreamTrackProcessor` and `MediaStreamTrackGenerator` for
+  sound, and if the worker does not start or fails, the sound of the mixer is sent as it
+  is. If the connection refuses that track, the stream starts again as after a lost
+  connection.
+
 While somebody streams, everyone in the call sees `● LIVE` and can opt out as with a
 recording. Limits of the relay: [security.md](security.md#relay-of-whip-signaling).

@@ -14,8 +14,9 @@
   `receive-call` permission.
 - `host`, `cohosts` and `admins` are account ids. So the admin rights of a
   person hold on each of their devices.
-- A reload makes a new endpoint. The old one leaves with `pagehide`, or after
-  30 s of silence.
+- On reload the tab sends `call/leave` during `pagehide`. The Service Worker
+  finishes the request even after the tab disconnects. If the node never
+  receives it, the endpoint expires after 30 s of silence.
 
 ## Admission
 
@@ -135,6 +136,11 @@ JSON on the data channel of a link, at most 4 KiB. Unknown types are ignored.
 
 They count as unread like messages. A recording record says only that somebody
 recorded; it has no link to the file.
+
+The host signs one `end` entry with the end time, the peak number of
+participants and an array of names. Names follow the order in which the
+host saw the participants. Two people can share a name. A comma in a
+name stays part of that name. Only the screen formats the list.
 
 ## Limits
 

@@ -1,5 +1,6 @@
 import { Menu, Press } from './overlays.js';
 import { tileId } from './call-layout.js';
+import { t } from './locale.js';
 import { stageMove } from './studio.js';
 import { paintRange } from './view.js';
 
@@ -9,28 +10,35 @@ const adminItems = (stage, endpoint) => {
   if (!person) return [];
   const move = stageMove(person);
   if (endpoint === stage.session?.endpoint) return [move];
-  const mute = person.mic ? 'Ask to mute' : 'Ask to unmute';
+  const mute = person.mic ? t('call.menu.askMute') : t('call.menu.askUnmute');
   const items = [{ action: 'ask-mute', label: mute }];
   if (person.camera) {
-    items.push({ action: 'stop-camera', label: 'Stop camera' });
+    items.push({ action: 'stop-camera', label: t('call.menu.stopCamera') });
   }
   if (person.screen) {
-    items.push({ action: 'stop-remote-screen', label: 'Stop screen' });
+    items.push({
+      action: 'stop-remote-screen',
+      label: t('call.menu.stopScreen'),
+    });
   }
   if (person.hand > 0) {
-    items.push({ action: 'lower-hand', label: 'Lower hand' });
+    items.push({ action: 'lower-hand', label: t('call.menu.lowerHand') });
   }
   const lit = stage.spotlight === endpoint;
-  const spotlight = lit ? 'Clear spotlight' : 'Spotlight';
+  const spotlight = lit
+    ? t('call.menu.spotlight.clear')
+    : t('call.menu.spotlight');
   items.push({ action: 'spotlight', label: spotlight });
   items.push(move);
   const host = person.peer !== '' && person.peer === stage.hostPeer;
   if (!host) {
-    const label = person.admin ? 'Remove co-host' : 'Make co-host';
+    const label = person.admin
+      ? t('call.menu.cohost.remove')
+      : t('call.menu.cohost');
     const action = person.admin ? 'demote' : 'promote';
     items.push({ action, label });
   }
-  items.push({ action: 'remove', label: 'Remove' });
+  items.push({ action: 'remove', label: t('call.menu.remove') });
   return items;
 };
 
@@ -39,23 +47,28 @@ const audioItem = (stage, endpoint) => {
   const enabled = session?.isAudioOnly(endpoint);
   const requested = session?.requestedAudioOnly(endpoint);
   const poor = stage.quality.get(endpoint)?.poor;
-  const label = enabled ? 'Audio only on' : 'Audio only';
-  const offer = poor && !enabled ? 'Poor connection · try audio only' : label;
+  const label = enabled
+    ? t('call.menu.audioOnly.on')
+    : t('call.menu.audioOnly');
+  const offer = poor && !enabled ? t('call.menu.audioOnly.poor') : label;
   const item = { action: 'audio-only', label: offer };
   if (!enabled || requested) return item;
-  return { ...item, disabled: true, reason: 'Peer chose audio only' };
+  return { ...item, disabled: true, reason: t('call.menu.audioOnly.peer') };
 };
 
 const personItems = (stage, endpoint, slot) => {
   const local = endpoint === stage.session?.endpoint;
   const pinned = stage.pin === tileId(endpoint, slot);
   const items = [
-    { action: 'pin', label: pinned ? 'Unpin' : 'Pin' },
-    { action: 'tile-fullscreen', label: 'Full screen tile' },
+    {
+      action: 'pin',
+      label: pinned ? t('call.menu.unpin') : t('call.menu.pin'),
+    },
+    { action: 'tile-fullscreen', label: t('call.menu.fullscreen') },
   ];
   if (!local) {
     const shown = stage.statsVisible(endpoint);
-    const label = shown ? 'Hide stats' : 'Show stats';
+    const label = shown ? t('call.menu.stats.hide') : t('call.menu.stats.show');
     items.push({ action: 'tile-stats', label });
     items.push(audioItem(stage, endpoint));
   }
@@ -74,10 +87,12 @@ const createVolume = (stage, endpoint) => {
   input.max = '200';
   input.step = '1';
   input.value = `${stage.volume.get(peer)}`;
-  input.setAttribute('aria-label', 'Local participant volume');
+  input.setAttribute('aria-label', t('call.menu.volume'));
   const paint = () => {
     paintRange(input);
-    caption.textContent = `Local volume ${input.value}%`;
+    caption.textContent = t('call.menu.volume.local', {
+      value: input.value,
+    });
   };
   input.addEventListener('input', () => {
     stage.volume.set(peer, Number(input.value));
@@ -88,7 +103,7 @@ const createVolume = (stage, endpoint) => {
   const reset = document.createElement('button');
   reset.type = 'button';
   reset.className = 'menu-item';
-  reset.textContent = 'Reset volume to 100%';
+  reset.textContent = t('call.menu.volume.reset');
   reset.addEventListener('click', () => {
     input.value = '100';
     stage.volume.set(peer, 100);
@@ -107,7 +122,7 @@ class TileMenu {
     this.trigger = null;
     this.element = document.createElement('div');
     this.element.className = 'menu call-tile-menu hidden';
-    this.element.setAttribute('aria-label', 'Participant options');
+    this.element.setAttribute('aria-label', t('call.tile.menu'));
     const hooks = stage.hooks;
     const layers = {
       push: (name) => hooks.pushLayer?.(name),

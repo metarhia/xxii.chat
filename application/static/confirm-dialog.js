@@ -1,4 +1,6 @@
 import { cloneTemplate, optionOf, showHosted } from './view.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
 
 const TAG = 'xxii-confirm';
 const CONFIRMED = 'confirm';
@@ -14,9 +16,8 @@ const markup = `
           type="submit"
           value="cancel"
           autofocus
-        >
-          cancel
-        </button>
+          data-t="shell.confirm.cancel"
+        ></button>
         <button
           class="link-btn confirm-action"
           type="submit"
@@ -39,7 +40,7 @@ const createLine = (text) => {
 const picker = (choices) => {
   const label = document.createElement('label');
   label.className = 'confirm-choice';
-  label.append(choices.label ?? 'Reason');
+  label.append(choices.label ?? t('shell.confirm.reason'));
   const select = document.createElement('select');
   select.className = 'confirm-select';
   for (const item of choices.items) {
@@ -55,6 +56,7 @@ const build = ({ title, lines = [], action, choices }) => {
   const template = document.createElement('template');
   template.innerHTML = markup;
   const dialog = cloneTemplate(template, 'dialog');
+  fill(dialog);
   dialog.setAttribute('aria-label', title);
   dialog.querySelector('.confirm-title').textContent = title;
   dialog.querySelector('.confirm-body').append(...lines.map(createLine));

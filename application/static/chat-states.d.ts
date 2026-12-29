@@ -35,8 +35,6 @@ interface Choice extends SignedOrder {
 interface FullState extends ChatState, Omit<TargetInfo, 'seq'> {
   order?: Record<string, Record<string, Choice>>;
   endId?: string;
-  /** Positions of `react` and `vote` entries a later one replaced. */
-  past: number[];
   /** Shown as deleted, but the content is not erased: see `isErasing`. */
   kept: boolean;
 }
@@ -53,6 +51,8 @@ interface ChangeInfo extends Pick<EntryHeader, 'type' | 'userId'> {
 
 interface Applied {
   changed: boolean;
+  /** Replaced reaction or vote to index separately, even on late arrival. */
+  past?: number;
   /** Positions a `delete` marks for erasure or a `restore` takes back. */
   positions: number[];
 }

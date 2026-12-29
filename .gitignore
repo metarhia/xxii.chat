@@ -5,7 +5,9 @@ node_modules
 /application/data
 /application/static/.release.json
 /application/static/.release-v*.json
+/application/static/release-v*.json
 *.log
 *.done
 *.pem
 .DS_Store
+.reslop

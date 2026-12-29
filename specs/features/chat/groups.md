@@ -50,8 +50,10 @@ Each `about` names in `target` the one it replaces: the summary's `prior`,
 read when the dialog or the header editor opens. When another leader
 saved meanwhile, the node refuses with `entry/prior`. The tab then names
 who and shows both texts: "@eve changed the group details at the same time:
-"Team: Plans". Yours were not saved: "Team: Mine"". The refused entry
-stays failed until the next save, which names the newer one.
+"Team: Plans". Yours were not saved: "Team: Mine"". When the newer one comes
+from another own device it says "You changed the group details on another
+device at the same time" and "The changes from this device were not saved".
+The refused entry stays failed until the next save, which names the newer one.
 
 ## Following and the catalogue
 
@@ -77,6 +79,11 @@ key for each of them. Its members panel says so only from 900 people on:
 "950 of 1,000 people: a closed group takes no more", and at 1,000 "The group
 is full" without the form to add people.
 
+When sending in a closed group the device saves the message and shows it
+as pending immediately. If the current roster or a member's key is missing
+the message stays on the sending device. It goes out once the device knows
+the roster and keys of all current members. Other people can be offline.
+
 ## Who can read
 
 The members panel of every chat starts with its mode in words: open chats
@@ -100,31 +107,37 @@ entry appears in the loaded part of the chat.
 | Reader   | Leave                                                           |
 
 The controls follow `membersRule` of `chat-states.js`. A person is added
-from the contacts or by the account id. Saving the details without a new
-picture keeps the old one: the `about` entry names it in `picture` and sends
-no file, so it works also when the picture is not on this device. Leaving
-asks first. The last owner is told to name another owner first when all
-members are loaded; otherwise the node refuses with `entry/owner`.
+from the contacts or by the account id. The node must have accepted the
+person and [hold their account list](../../api/server.md#chats-with-members).
+Saving the details without a new picture keeps the old one: the `about` entry
+names it in `picture` and sends no file, so it works also when the picture is
+not on this device. Leaving asks first. The last owner is told to name
+another owner first when all members are loaded; otherwise the node refuses
+with `entry/owner`.
 
 A refused `members` or `about` entry is shown as a notification and dropped
 from the outbox. When two membership changes coincide, the tab retries
 the refused `members` entry once with the newest `prior`. Saving group
 details can replace a change made while the dialog was open.
 
-| Code              | Text                                             |
-| ----------------- | ------------------------------------------------ |
-| `entry/admission` | This person is not accepted on this node yet     |
-| `entry/role`      | Your role in the group does not allow this       |
-| `entry/member`    | This person is not a member of the group         |
-| `entry/owner`     | A group keeps an owner. Name another owner first |
-| `entry/prior`     | The members changed at the same time. Try again  |
-| `chats/unknown`   | The group is not on the node yet. Try again      |
+| Code              | Text                                                                   |
+| ----------------- | ---------------------------------------------------------------------- |
+| `entry/admission` | This person is not accepted on this node or has not signed in here yet |
+| `entry/role`      | Your role in the group does not allow this                             |
+| `entry/member`    | This person is not a member of the group                               |
+| `entry/owner`     | A group keeps an owner. Name another owner first                       |
+| `entry/prior`     | The members changed at the same time. Try again                        |
+| `chats/unknown`   | The group is not on the node yet. Try again                            |
 
 ## In the chat
 
 - `members` and `about` entries are short notes in the timeline, such as
   "@anna added @boris" or "You created the group". They are not messages
-  and do not count as unread.
+  and do not count as unread. Each change is a whole sentence with three
+  forms: about other people, by the reader ("You added @boris") and about
+  the reader ("@anna added you"). An entry with several changes joins
+  their sentences with " · ". The reader is never listed among the names:
+  "@anna added you · @anna added @boris".
 - In a closed group the entries from before joining have the code
   `chat/before-joining`. Each run of them is one note: "Messages from before
   you joined are not available".
@@ -141,21 +154,21 @@ details can replace a change made while the dialog was open.
 
 ## Requests
 
-A group added by somebody else is a request until its membership is
-accepted: `{ since }` under the scope in the personal collection
-`accepted-groups`, so all own devices know it. Once contacts, blocked people
-and that collection are loaded, the tab decides each new membership once: a
-group added by a contact who is not blocked is accepted without asking and
-opens as usual. A contact is a person in the personal collection `contacts`
-or with an open direct chat; an author known only from chats is not one.
-After that only `since` decides, so removing or blocking that person later
-changes nothing. Who leaves and is added again sees a request again, because
-the new membership has another `since`.
+Every invitation to an ordinary or closed group waits for **Accept** or
+**Leave**, including invitations from contacts and people with an open
+direct chat. Only **Accept** writes `{ since }` under the group scope in
+the personal collection `accepted-groups`. All devices use that record
+for this membership. Neither a new contact nor another device can accept
+an invitation automatically.
+
+Removing or blocking the inviter after acceptance leaves the group open.
+Leaving and being added again creates a new membership with a different
+`since`, so the account must accept again.
 
 A request shows the name as text with initials, who added the account and
 when ("Added by @eve on 2026-12-01 09:05"), **Accept** and **Leave**, and no
-messages, picture or description: they come from a stranger. The tab opens
-no window of a request, so nothing of it is read before it is accepted. It gives no notifications, rings or unread counts.
+messages, picture or description. The tab opens no message window for a
+request. It gives no notifications, rings or unread counts.
 
 The worker reads nothing more of a request either. It asks the node only
 for the `members` entry that added the account and for the `about` entry,
@@ -163,8 +176,8 @@ and takes the name only when the adder wrote it; a closed group's name
 needs its key and stays unknown. It asks for no pages, keys, files or
 member accounts beyond the adder, and its page shows no entries. It shows
 at most 32 requests; the others are neither read nor shown until one is
-accepted or left. A group whose adder is a contact, one the account
-founded or joined itself, or one it accepted reads as usual at once.
+accepted or left. A group that the account founded, joined itself or
+already accepted opens as usual.
 After acceptance the open tab shows the first available page even if no
 new messages arrive.
 

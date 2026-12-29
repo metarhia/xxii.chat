@@ -1,5 +1,5 @@
 import { boxAt, boxesOf, viewOf } from './recording-mp4.js';
-import { afterDates, fieldAt } from './recording-mp4.js';
+import { AAC_RATES, afterDates, fieldAt } from './recording-mp4.js';
 import { audioReader } from './recording-audio-reader.js';
 import { trackDefaults, fragmentSamples } from './recording-mp4-fragments.js';
 
@@ -9,10 +9,6 @@ const MICROSECONDS = 1000000;
 
 const unsupported = () => new Error('Unsupported MP4 audio layout.');
 
-const AAC_RATES = Object.freeze([
-  96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025,
-  8000, 7350,
-]);
 const AAC_CHANNELS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 8]);
 
 const aacTiming = (description) => {
@@ -295,8 +291,8 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
       header && afterDates(read, header),
     );
     if (!config.sampleRate || !config.numberOfChannels) throw unsupported();
-    if (!edits) edit.trim = trim;
-    else if (trim) edit.lead = trim;
+    if (edits && trim) edit.lead = trim;
+    edit.trim = Math.max(edit.trim, trim);
     const extendsBox = child(movie, 'mvex');
     if (extendsBox && edit.end === edit.delay) edit.end = Infinity;
     if (extendsBox && (!sizeBox || !view.getUint32(sizeBox.start + 8))) {
@@ -344,4 +340,4 @@ const mp4AudioOf = async (file, source = audioReader(file)) => {
   return chosen;
 };
 
-export { mp4AudioOf };
+export { mp4AudioOf, aacTiming, aacDescription };

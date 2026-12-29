@@ -1,12 +1,14 @@
+import { codeOf } from './canonical.js';
 import { chatOf, isShown } from './chat-entry.js';
 import { TARGETS } from './chat-entry.js';
-import { readStored } from './chat-entry.js';
 import { applyEntry, blankState, changeAllowed } from './chat-states.js';
 import { settleDirect } from './direct-changes.js';
 import { isErasing } from './chat-states.js';
 import { positionsOf } from './chat-states.js';
+import { savePast, dropPast } from './chat-past.js';
 import { queryPage } from './query-pages.js';
 import { productRecord } from './storage-schema.js';
+import { isDirectScope } from './scopes.js';
 
 const STATE = 'chat-state';
 const SWEEP_PAGE = 128;
@@ -16,8 +18,6 @@ const HOUR_MS = 60 * 60 * 1000;
 const SWEEP_MS = 5 * 60 * 1000;
 const SWEEP_ROUNDS = 16;
 const OPENED = ['edit', 'end', 'pin', 'unpin'];
-
-const codeOf = (error) => (typeof error?.code === 'string' ? error.code : '');
 
 const unknownTarget = () => ({
   seq: 0,
@@ -34,7 +34,7 @@ const bySeq = (a, b) => a.seq - b.seq;
 // Applies changes by `changeAllowed`; an undecided one waits in `held`
 // until its target's author or the deletion is known. True when the
 // state shows otherwise
-const settleChanges = (info, state, changes) => {
+const settleChanges = (info, state, changes, past) => {
   if (info.kind === 'direct') return settleDirect(state, changes);
   let pending = changes.concat(state.held ?? []);
   let isChanged = false;
@@ -46,11 +46,14 @@ const settleChanges = (info, state, changes) => {
       const allowed = changeAllowed(info, state, change);
       if (allowed === null) {
         waiting.push(change);
-      } else if (allowed && applyEntry(state, change, change.seq).changed) {
-        if (change.type === 'delete') state.kept = !isErasing(state, change);
-        isChanged = true;
-        isMoving = true;
       }
+      if (!allowed) continue;
+      const applied = applyEntry(state, change, change.seq);
+      if (applied.past) past.push(applied.past);
+      if (!applied.changed) continue;
+      if (change.type === 'delete') state.kept = !isErasing(state, change);
+      isChanged = true;
+      isMoving = true;
     }
     pending = waiting;
   }
@@ -63,7 +66,7 @@ const settleChanges = (info, state, changes) => {
 // content when it is due
 const createChatChanges = (options) => {
   const { storage, products, report, lockOf, copyOf } = options;
-  const { dropRecord, dropScope, checkEntry, leadsAt } = options;
+  const { dropRecord, dropScope, parsedOf, checkEntry, leadsAt } = options;
 
   const stateScope = (chat) => `local:${STATE}:${chat}`;
 
@@ -88,7 +91,7 @@ const createChatChanges = (options) => {
     if (isErased && state.due === 0) state.due = dueOf(period);
     state.pin = state.pinned && state.deleted === 0 ? state.pinAt : 0;
     await writeState(chat, state);
-    if (state.deleted === deleted) return;
+    if (!isErased && state.deleted === deleted) return;
     const { target, due } = state;
     if (!isErased) await dropRecord(DUE, dueScope(chat), target);
     else await products.set(DUE, dueScope(chat), target, { chat, target, due });
@@ -103,7 +106,7 @@ const createChatChanges = (options) => {
     if (found === null || found.erased) {
       return blankState(target, unknownTarget());
     }
-    const { type, userId } = readStored(found).entry.header;
+    const { type, userId } = parsedOf(found).header;
     const { seq, period } = found;
     return blankState(target, { seq, type, userId, period, blobs: [] });
   };
@@ -117,13 +120,16 @@ const createChatChanges = (options) => {
     const held = state.held ?? [];
     const isFilled = base !== null && state.userId === '';
     if (isFilled) Object.assign(state, base);
-    const isChanged = settleChanges(chatOf(chat), state, changes);
+    const past = [];
+    const isChanged = settleChanges(chatOf(chat), state, changes, past);
+    if (past.length) await savePast(products, stateScope(chat), target, past);
     const removal = changes
       .concat(held)
       .find((change) => change.seq === state.deleted);
     const period = removal?.period;
     const isHeld = !sameHeld(held, state.held);
-    if (isChanged || isHeld || isFilled) {
+    const late = state.deleted > 0 && !state.kept && changes.length > 0;
+    if (isChanged || isHeld || isFilled || late) {
       await saveState(chat, state, deleted, period);
     }
     return isChanged;
@@ -159,7 +165,7 @@ const createChatChanges = (options) => {
           const base = bases.get(target) ?? null;
           if (await settleOne(chat, target, list, base)) targets.push(target);
         } catch (error) {
-          if (chat.startsWith('direct:')) throw error;
+          if (isDirectScope(chat)) throw error;
           if (!codeOf(error).startsWith('entry/')) report(error);
         }
       }
@@ -178,7 +184,7 @@ const createChatChanges = (options) => {
     if (parsed === null) return null;
     const { type, userId, target } = parsed.header;
     const { seq, period } = entry;
-    if (chat.startsWith('direct:')) {
+    if (isDirectScope(chat)) {
       const { scope, seen, opId } = parsed.header;
       const item = { scope, target, opId, seen, type, userId, seq, period };
       await current.order.change(chat, item);
@@ -209,8 +215,8 @@ const createChatChanges = (options) => {
   });
 
   const noteChange = async (current, chat, entry, found) => {
-    const { header } = readStored(entry).entry;
-    const direct = chat.startsWith('direct:');
+    const { header } = parsedOf(entry);
+    const direct = isDirectScope(chat);
     if (isShown(header.type) || (direct && header.type === 'profile')) {
       if (direct) await checkEntry(current, chat, entry);
       found.bases.set(header.opId, baseOf(entry, header));
@@ -313,7 +319,7 @@ const createChatChanges = (options) => {
       const found = state.seq > 0 ? null : await copy.find(target);
       const foundSeq = found?.seq ?? 0;
       const seq = state.seq > 0 ? state.seq : foundSeq;
-      if (chat.startsWith('direct:')) {
+      if (isDirectScope(chat)) {
         if (seq > 0) await eraseAt(copy, seq);
         await current.order.drop(chat, target);
         const erase = (at) => eraseAt(copy, at);
@@ -322,6 +328,9 @@ const createChatChanges = (options) => {
       } else {
         const positions = positionsOf({ ...state, seq }, state.deleted);
         for (const position of positions) await eraseAt(copy, position);
+        const scope = stateScope(chat);
+        const erase = (at) => eraseAt(copy, at);
+        await dropPast(storage, products, scope, target, state.deleted, erase);
       }
     }
     await dropRecord(DUE, dueScope(chat), target);
@@ -331,14 +340,21 @@ const createChatChanges = (options) => {
   const sweepOne = async (current, item) => {
     const row = productRecord(item);
     if (row === null) return;
-    try {
-      await eraseTarget(current, row.data);
-    } catch (error) {
-      report(error);
-      const due = Date.now() + SWEEP_MS;
-      const { chat, target } = row.data;
-      await products.set(DUE, dueScope(chat), target, { chat, target, due });
-    }
+    const { chat, target } = row.data;
+    await stateLock(
+      current,
+      chat,
+    )(async () => {
+      try {
+        const due = await products.data(DUE, dueScope(chat), target);
+        if (!due || due.due > Date.now()) return;
+        await eraseTarget(current, row.data);
+      } catch (error) {
+        report(error);
+        const due = Date.now() + SWEEP_MS;
+        await products.set(DUE, dueScope(chat), target, { chat, target, due });
+      }
+    });
   };
 
   // Deleted content leaves the copy after its hour closed: by the records
@@ -355,6 +371,7 @@ const createChatChanges = (options) => {
   };
 
   const forget = async (chat) => {
+    await dropScope('chat-change', stateScope(chat));
     await dropScope(STATE, stateScope(chat));
     await dropScope(DUE, dueScope(chat));
   };

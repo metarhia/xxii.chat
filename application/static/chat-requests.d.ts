@@ -1,12 +1,10 @@
 import type { ChatSession } from './chat-lists.js';
 import type { LocalHead } from './chat-heads.js';
 
-/** What the worker knows of acceptance and contacts. */
+/** What the worker knows of group acceptance. */
 interface ChatRequestsHooks {
   /** `since` of the group in `accepted-groups`, 0 when not accepted. */
   acceptedOf(chat: string): Promise<number>;
-  /** An open direct chat with the account, or a kept contact. */
-  isContact(userId: string): Promise<boolean>;
   /** How many requests are shown at once; 32. */
   limit?: number;
 }
@@ -28,7 +26,7 @@ type RequestState = 'open' | 'request' | 'over';
 
 interface ChatRequests {
   /**
-   * R1: `request` for a group of a stranger that was not accepted at its
+   * `request` for an invitation that was not accepted at its
    * `since`, `over` beyond the limit. A group is held while this is
    * decided; `isReading` lets it go when it is open.
    */

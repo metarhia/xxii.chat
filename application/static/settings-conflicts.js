@@ -1,15 +1,13 @@
 import { LABELS, labelOf } from './conflict-strategies.js';
-import { element, emit, optionOf } from './view.js';
+import { t } from './locale.js';
+import { fill } from './locale-view.js';
+import { actionButton, element, emit, optionOf } from './view.js';
 
 const markup = `
-<h3 class="settings-group">REMEMBERED CHOICES</h3>
-<p class="row-note conflicts-note">
-  A remembered choice settles new conflicts of one collection without asking.
-  It never overrides the collection's authority, rules or access: a conflict
-  that choice cannot settle is shown to you.
-</p>
+<h3 class="settings-group" data-t="settings.conflicts.group"></h3>
+<p class="row-note conflicts-note" data-t="settings.conflicts.note"></p>
 <div class="settings-rows" id="conflict-rows"></div>
-<p class="row-note" id="conflict-empty">No choice is remembered yet</p>
+<p class="row-note" id="conflict-empty" data-t="settings.conflicts.empty"></p>
 `;
 
 const MENU = ['manual', 'prefer-local', 'prefer-remote', 'keep-both'];
@@ -21,18 +19,16 @@ const createRow = ({ entity, saved }) => {
   text.append(element('span', 'row-label', entity));
   const field = element('span', 'row-field');
   const select = element('select');
-  select.setAttribute('aria-label', `Choice for ${entity}`);
-  select.append(optionOf('manual', 'Ask me each time'));
+  select.setAttribute('aria-label', t('settings.conflicts.choice', { entity }));
+  select.append(optionOf('manual', t('settings.conflicts.manual')));
   for (const strategy of MENU.slice(1)) {
-    select.append(optionOf(strategy, LABELS[strategy]));
+    select.append(optionOf(strategy, t(LABELS[strategy])));
   }
   if (!MENU.includes(saved.strategy)) {
     select.append(optionOf(saved.strategy, labelOf(saved)));
   }
   select.value = saved.strategy;
-  const forget = element('button', 'link-btn', 'Forget');
-  forget.type = 'button';
-  forget.dataset.action = 'forget';
+  const forget = actionButton('forget', t('settings.conflicts.forget'));
   field.append(select, forget);
   row.append(text, field);
   return row;
@@ -42,7 +38,10 @@ class ConflictsPage extends globalThis.HTMLElement {
   #rows = [];
 
   connectedCallback() {
-    if (!this.querySelector('#conflict-rows')) this.innerHTML = markup;
+    if (!this.querySelector('#conflict-rows')) {
+      this.innerHTML = markup;
+      fill(this);
+    }
     this.addEventListener('change', this.#change);
     this.addEventListener('click', this.#click);
     this.#paint();

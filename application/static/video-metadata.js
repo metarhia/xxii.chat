@@ -2,10 +2,13 @@ import { timeFromInput, timeInputOf } from './recording-edit-logic.js';
 import { timeText } from './recording-files.js';
 import { openCollection } from './collection-dialog.js';
 import { button, element, isText, optionOf } from './view.js';
+import { isCount } from './canonical.js';
+import { isHex64 } from './ids.js';
+import { textError, shownError } from './coded-error.js';
+import { t } from './locale.js';
 
 const MAX_DETAILS = 64 * 1024;
 const MAX_POSTER = 24 * 1024;
-const CHECKSUM = /^[0-9a-f]{64}$/;
 const MAX_CHAPTERS = 100;
 const MAX_CUES = 10000;
 const MAX_TIME = 1000 * 60 * 60 * 48;
@@ -13,8 +16,7 @@ const MAX_TITLE = 160;
 const MAX_DESCRIPTION = 2000;
 const encoder = new TextEncoder();
 
-const isTime = (time) =>
-  Number.isSafeInteger(time) && time >= 0 && time <= MAX_TIME;
+const isTime = (time) => isCount(time, MAX_TIME);
 
 const cleanTracks = ({ chapters = [], cues = [] }) => {
   if (!Array.isArray(chapters) || !Array.isArray(cues)) return null;
@@ -59,8 +61,7 @@ const posterDescriptor = (value) => {
     !Number.isSafeInteger(size) ||
     size < 3 ||
     size > MAX_POSTER ||
-    typeof checksum !== 'string' ||
-    !CHECKSUM.test(checksum)
+    !isHex64(checksum)
   ) {
     return null;
   }
@@ -89,9 +90,7 @@ const readChapters = (text) =>
       const match = /^(\S+)\s+(.+)$/.exec(line.trim());
       const at = match ? timeFromInput(match[1]) : null;
       if (!match || !isTime(at)) {
-        throw new Error(
-          'Use one chapter per line, for example 02:30 Introduction.',
-        );
+        throw textError('error.watch.chaptersFormat');
       }
       return { at, title: match[2].trim() };
     });
@@ -126,7 +125,7 @@ const captionCues = (text) => {
     }
   }
   if (cues.length === 0) {
-    throw new Error('No timed captions found in this WebVTT or SRT file.');
+    throw textError('error.watch.captionsMissing');
   }
   return cues;
 };
@@ -184,12 +183,12 @@ const chapterField = (body, chapters, at) => {
   const field = element('textarea');
   field.rows = 4;
   field.maxLength = 20000;
-  field.placeholder = '02:30 Introduction';
+  field.placeholder = t('watch.chapters.example');
   field.value = chapters.map(chapterText).join('\n');
-  addLabel(body, 'Chapters', field);
+  addLabel(body, t('watch.chapters.label'), field);
   if (Number.isFinite(at)) {
     body.append(
-      button('Add chapter at playhead', () => {
+      button(t('watch.chapters.add'), () => {
         field.value += `${field.value.trim() ? '\n' : ''}${timeInputOf(at)} `;
         field.focus();
         field.setSelectionRange(field.value.length, field.value.length);
@@ -208,31 +207,31 @@ const checkedChapters = (text, duration) => {
         !title || title.length > MAX_TITLE || (duration > 0 && at >= duration),
     )
   ) {
-    throw new Error('Use up to 100 titled chapters within the video.');
+    throw textError('error.watch.chaptersLimit');
   }
   return chapters;
 };
 
 const editChapters = (chapters, at, duration, save) =>
-  openCollection('Video chapters', (body, close) => {
+  openCollection(t('watch.chapters.dialog'), (body, close) => {
     const field = chapterField(body, chapters, at);
     const status = element('p', 'muted');
     status.setAttribute('role', 'status');
     body.append(
       status,
-      button('Apply chapters', () => {
+      button(t('watch.chapters.apply'), () => {
         try {
           save(checkedChapters(field.value, duration));
           close();
         } catch (error) {
-          status.textContent = error.message;
+          status.textContent = shownError(error);
         }
       }),
     );
   });
 
 const publishDetails = ({ name, media, destinations, current }, publish) =>
-  openCollection('Publish video', (body, close) => {
+  openCollection(t('watch.publish.dialog'), (body, close) => {
     const title = element('input');
     title.value = name.slice(0, MAX_TITLE);
     title.maxLength = MAX_TITLE;
@@ -245,23 +244,23 @@ const publishDetails = ({ name, media, destinations, current }, publish) =>
     description.rows = 2;
     description.maxLength = MAX_DESCRIPTION;
     description.value = media.description || '';
-    addLabel(body, 'Post to', targets);
-    addLabel(body, 'Video title', title);
-    addLabel(body, 'Description', description);
+    addLabel(body, t('watch.publish.postTo'), targets);
+    addLabel(body, t('watch.publish.title'), title);
+    addLabel(body, t('watch.publish.description'), description);
     const chapters = chapterField(body, media.chapters ?? []);
     const captions = element('input');
     captions.type = 'file';
     captions.accept = '.vtt,.srt,text/vtt';
-    addLabel(body, 'Captions (.vtt or .srt)', captions);
+    addLabel(body, t('watch.publish.captions'), captions);
     const status = element('p', 'muted');
     status.setAttribute('role', 'status');
     let cues = media.cues ?? [];
     let reading = 0;
-    const submit = button('Publish', () => {
+    const submit = button(t('watch.publish.submit'), () => {
       try {
         const target = targets.value;
         if (!target || !title.value.trim()) {
-          throw new Error('Choose a destination and enter a title.');
+          throw textError('error.watch.publishMissing');
         }
         const details = detailsOf({
           ...media,
@@ -269,18 +268,18 @@ const publishDetails = ({ name, media, destinations, current }, publish) =>
           cues,
           chapters: checkedChapters(chapters.value, media.duration),
         });
-        if (!details) throw new Error('Video details exceed the 64 KB limit.');
+        if (!details) throw textError('error.watch.detailsLimit');
         close();
         publish({ target, name: title.value.trim(), details });
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = shownError(error);
       }
     });
-    const remove = button('Remove captions', () => {
+    const remove = button(t('watch.publish.removeCaptions'), () => {
       reading++;
       cues = [];
       captions.value = '';
-      status.textContent = 'Captions removed.';
+      status.textContent = t('watch.publish.captionsRemoved');
       remove.hidden = true;
       submit.disabled = false;
     });
@@ -292,18 +291,20 @@ const publishDetails = ({ name, media, destinations, current }, publish) =>
       submit.disabled = true;
       try {
         if (file.size > MAX_DETAILS) {
-          throw new Error('Choose a caption file up to 64 KB.');
+          throw textError('error.watch.captionSize');
         }
         const loaded = captionCues(await file.text());
         if (revision !== reading) return;
         if (!detailsOf({ cues: loaded })) {
-          throw new Error('Caption data exceeds the 64 KB limit.');
+          throw textError('error.watch.captionLimit');
         }
         cues = loaded;
-        status.textContent = `${cues.length} captions loaded`;
+        status.textContent = t('watch.publish.captionsLoaded', {
+          count: cues.length,
+        });
         remove.hidden = false;
       } catch (error) {
-        if (revision === reading) status.textContent = error.message;
+        if (revision === reading) status.textContent = shownError(error);
       } finally {
         if (revision === reading) submit.disabled = false;
       }
@@ -323,8 +324,8 @@ const renderTracks = (video, body, details) => {
     button(`${timeText(time)} ${title}`, () => seek(time));
   if (chapters.length) {
     const section = element('section', 'video-chapters');
-    section.setAttribute('aria-label', 'Chapters');
-    section.append(element('h2', '', 'Chapters'));
+    section.setAttribute('aria-label', t('watch.chapters.label'));
+    section.append(element('h2', '', t('watch.chapters.label')));
     for (const { at, title } of chapters) section.append(timeButton(at, title));
     body.append(section);
   }
@@ -334,14 +335,14 @@ const renderTracks = (video, body, details) => {
   );
   const track = element('track');
   track.kind = 'captions';
-  track.label = 'Captions';
+  track.label = t('watch.track.captions');
   track.src = source;
   video.append(track);
   const panel = element('section', 'video-transcript');
-  panel.append(element('h2', '', 'Transcript'));
+  panel.append(element('h2', '', t('watch.track.transcript')));
   const search = element('input');
   search.type = 'search';
-  search.placeholder = 'Search transcript';
+  search.placeholder = t('watch.track.search');
   search.setAttribute('aria-label', search.placeholder);
   const list = element('div', 'video-transcript-list');
   const paint = () => {
@@ -353,7 +354,7 @@ const renderTracks = (video, body, details) => {
       ...matches.map(({ start, text }) => timeButton(start, text)),
     );
     if (!matches.length) {
-      list.append(element('p', 'muted', 'No matching captions.'));
+      list.append(element('p', 'muted', t('watch.track.none')));
     }
   };
   search.oninput = paint;

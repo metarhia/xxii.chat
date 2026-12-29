@@ -75,3 +75,32 @@ test('a server refusal of a changed conflict presents it again', async () => {
   assert.equal(state.resolved.length, 1);
   assert.equal(state.shown[1][1], 'The conflict changed. Review it again.');
 });
+
+test('a change during a failed check is shown at once', async () => {
+  const { createConflictCenter } = await load();
+  const reading = Promise.withResolvers();
+  const reports = [];
+  const shown = [];
+  const item = { id: 'a', key: 'k1', kept: false };
+  const answers = [reading.promise, { items: [item], cursor: null }];
+  const center = createConflictCenter({
+    unit: {
+      list: async () => answers.shift(),
+      describe: async () => ({ conflict: { key: 'k1', entity: 'doc' } }),
+    },
+    createDialog: () =>
+      Object.assign(new EventTarget(), {
+        show: (found) => shown.push(found.conflict.key),
+        close() {},
+      }),
+    preferences: { setItem() {} },
+    report: (error) => reports.push(error.message),
+  });
+  const checked = center.check();
+  await until(() => answers.length === 1);
+  center.check();
+  reading.reject(new Error('Storage is locked'));
+  await checked;
+  assert.deepEqual(reports, ['Storage is locked']);
+  assert.deepEqual(shown, ['k1']);
+});

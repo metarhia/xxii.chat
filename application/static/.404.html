@@ -1,21 +1,22 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>XXII Chat - Error 404</title>
-  <link rel="stylesheet" href="/default.css" />
-</head>
-<body>
-  <div class="app-container">
-    <header class="app-header">
-      <h1>XXII Chat</h1>
-    </header>
-    <main class="app-main" style="text-align: center;">
-      <h2 style="color: #009933; margin-bottom: 1rem;">Error 404</h2>
-      <p>Page not found</p>
-      <p><a href="/" style="color: #009933;">Go back to home</a></p>
-    </main>
-  </div>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>XXII Chat - Error 404</title>
+    <link rel="stylesheet" href="/default.css" />
+    <script type="module" src="/startup.js"></script>
+  </head>
+  <body>
+    <div class="app-container">
+      <header class="app-header">
+        <h1>XXII Chat</h1>
+      </header>
+      <main class="app-main" style="text-align: center" data-missing>
+        <h2 style="color: #009933; margin-bottom: 1rem">Error 404</h2>
+        <p data-missing-text>Page not found</p>
+        <p><a href="/" style="color: #009933">Go back to home</a></p>
+      </main>
+    </div>
+  </body>
 </html>

@@ -1,5 +1,8 @@
 'use strict';
 
+const assert = require('node:assert/strict');
+const { setTimeout: pause } = require('node:timers/promises');
+
 const flush = () =>
   new Promise((resolve) => {
     setImmediate(resolve);
@@ -13,6 +16,8 @@ const codeOf = async (promise) => {
   }
   return '';
 };
+
+const codeOfTask = (task) => codeOf(Promise.try(task));
 
 const codeOfSync = (task) => {
   try {
@@ -30,6 +35,18 @@ const stubProperty = (t, owner, name, value) => {
     if (saved) Object.defineProperty(owner, name, saved);
     else Reflect.deleteProperty(owner, name);
   });
+};
+
+const createUntil = ({ waitMs, stepMs }) => {
+  const until = async (check, what, ms = waitMs) => {
+    const started = Date.now();
+    for (;;) {
+      if (await check()) return;
+      if (Date.now() - started > ms) assert.fail(`waited for ${what}`);
+      await pause(stepMs);
+    }
+  };
+  return until;
 };
 
 const createStorage = (entries = {}) => {
@@ -69,11 +86,50 @@ const createLocks = () => {
   return locks;
 };
 
+const installLive = (t, fields = {}) => {
+  const workers = [];
+  const tracks = [];
+  const installed = {
+    MediaStreamTrackProcessor: class {},
+    MediaStreamTrackGenerator: class {
+      constructor() {
+        tracks.push(this);
+      }
+
+      stop() {
+        this.isStopped = true;
+      }
+    },
+    Worker: class {
+      constructor() {
+        workers.push(this);
+      }
+
+      postMessage(message) {
+        this.message = message;
+      }
+
+      terminate() {
+        this.isEnded = true;
+      }
+    },
+    ...fields,
+  };
+  Object.assign(globalThis, installed);
+  t.after(() => {
+    for (const name of Object.keys(installed)) delete globalThis[name];
+  });
+  return { workers, tracks };
+};
+
 module.exports = {
   flush,
   codeOf,
+  codeOfTask,
   codeOfSync,
   stubProperty,
+  createUntil,
   createStorage,
   createLocks,
+  installLive,
 };

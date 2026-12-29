@@ -13,7 +13,7 @@ xxii.chat/
 │   ├── lib/                      small helpers for the server
 │   ├── db/globalstorage/         open and close the server storage
 │   ├── config/                   settings, `<name>.<MODE>.js` overrides
-│   ├── schemas/                  entity descriptions loaded by Impress
+│   ├── schemas/                  database name and custom types for Impress
 │   ├── cert/<name>/              TLS certificates, not in Git
 │   ├── data/                     server data, not in Git
 │   └── static/                   everything the browser loads
@@ -67,5 +67,5 @@ screens (xxii-*)  →  app, controllers  →  worker units  →  services  →  
 
 ## Not in Git
 
-`application/data`, `*.pem`, `application/static/.release-v*.json`,
+`application/data`, `*.pem`, `application/static/release-v*.json`,
 `log/`, `node_modules/`. See `.gitignore` for the exact list.

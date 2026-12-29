@@ -1,4 +1,5 @@
-import { fail, hasExactKeys, isB64u, utf8 } from './canonical.js';
+import { anySignal, chunksOf } from './metautil.js';
+import { coded, fail, hasExactKeys, isB64u, utf8 } from './canonical.js';
 import {
   draftKey,
   binaryNamespace,
@@ -13,11 +14,11 @@ import { isChat } from './chat-entry.js';
 import { createCatalog } from './file-catalog.js';
 import { openChunk, sealChunk } from './file-chunks.js';
 import { createDetails, sealDetails } from './file-details.js';
-import { TOKEN_BYTES } from './file-links.js';
 import {
   MAX_CHUNK,
   MAX_LENGTH,
   TAG_BYTES,
+  chunkIdsOf,
   chunkLength,
   chunkSizeOf,
   createManifest,
@@ -35,7 +36,8 @@ import { readFile } from './file-stream.js';
 import { readWatchBlob } from './file-watch.js';
 import { serveMedia } from './globalstorage.js';
 import { sha256Hex } from './hash.js';
-import { isHex64, isRandomId, isUserId, randomId } from './ids.js';
+import { TOKEN_BYTES, isHex64, isRandomId } from './ids.js';
+import { isUserId, randomId } from './ids.js';
 import { queueLock } from './queue-lock.js';
 import { isScope, parseScope } from './scopes.js';
 import {
@@ -141,6 +143,7 @@ const outcomeOf = (error, signal, report) => {
 
 const createFileService = (options) => {
   const { storage, account, keyOf, nodeBlobs = null } = options;
+  const { isStored = async () => false } = options;
   const { peers = () => [], broadcast = () => {} } = options;
   const { report = () => {}, now = Date.now } = options;
   const { binary } = storage;
@@ -377,15 +380,14 @@ const createFileService = (options) => {
     if (removed) await dropUnused(lease, record.data.blob);
   };
 
-  const limitOf = async (lease) => {
-    const state = await stateOf(lease).ready;
+  const limitOf = async (state) => {
     const estimate = await binary.estimate().catch(() => null);
     return cacheLimit(state.settings.limits.total, estimate);
   };
 
   const evict = async (lease) => {
     const state = await stateOf(lease).ready;
-    const limit = await limitOf(lease);
+    const limit = await limitOf(state);
     while (state.bytes > limit) {
       const query = { entity: CACHE, scope: lease.scope, sort: 'used' };
       const { items } = await storage.query({ ...query, limit: PAGE });
@@ -512,11 +514,12 @@ const createFileService = (options) => {
     await collectDrafts(lease, before);
   };
 
+  const heldRecord = async (lease, local) =>
+    isRandomId(local) ? recordOf(lease, HOLD, local) : null;
+
   const holdOf = async (lease, chat, file) => {
     const { local, size } = file ?? {};
-    const record = isRandomId(local)
-      ? await recordOf(lease, HOLD, local)
-      : null;
+    const record = await heldRecord(lease, local);
     const data = record?.data;
     const isOwn = data?.chat === chat && data.size === size;
     if (isOwn && data.from) return record;
@@ -594,9 +597,7 @@ const createFileService = (options) => {
     checkScope(lease, chat);
     if (!isRandomId(to)) fail('files/operation');
     for (const { local } of files) {
-      const record = isRandomId(local)
-        ? await recordOf(lease, HOLD, local)
-        : null;
+      const record = await heldRecord(lease, local);
       const isOwn = record?.data.chat === chat && record.data.opId === from;
       if (isOwn) await mark(lease, record.id, { opId: to });
     }
@@ -710,8 +711,8 @@ const createFileService = (options) => {
     const progress = { opId, state, size, done: 0 };
     const controller = new AbortController();
     const upload = { chat, controller, progress, shown: 0 };
-    const signals = [controller.signal, owned.signal].filter(Boolean);
-    const lease = { ...owned, signal: AbortSignal.any(signals) };
+    const signal = anySignal(controller.signal, owned.signal);
+    const lease = { ...owned, signal };
     uploads.add(upload);
     try {
       return await task(lease, upload);
@@ -730,7 +731,9 @@ const createFileService = (options) => {
   };
 
   const nodeOf = (route, id, options) => {
-    if (!nodeBlobs?.available()) return null;
+    if (!nodeBlobs?.available()) {
+      throw Object.assign(coded('sync/offline'), { away: true });
+    }
     const { chat, operation } = route;
     const { signal, onWait } = options;
     const asked = { operation, limit: MAX_BLOB, signal, onWait };
@@ -764,8 +767,7 @@ const createFileService = (options) => {
   };
 
   const idsOf = (opened, route) => {
-    const { manifest } = opened;
-    const ids = manifest.chunks.map((entry) => entry.slice(0, 64));
+    const ids = chunkIdsOf(opened.manifest);
     return [route.blob, route.details, ...ids].filter(Boolean);
   };
 
@@ -825,8 +827,7 @@ const createFileService = (options) => {
     const source = { ...from, blob };
     const opened = await manifestOf(lease, source, signal, 0);
     const ids = idsOf(opened, { blob, details });
-    for (let at = 0; at < ids.length; at += COPY_PAGE) {
-      const page = ids.slice(at, at + COPY_PAGE);
+    for (const page of chunksOf(ids, COPY_PAGE)) {
       await nodeBlobs
         .copy(chat, opId, from, page, { signal })
         .catch((error) => {
@@ -890,9 +891,7 @@ const createFileService = (options) => {
       if (isOwn) upload.controller.abort();
     }
     for (const { local } of files) {
-      const record = isRandomId(local)
-        ? await recordOf(lease, HOLD, local)
-        : null;
+      const record = await heldRecord(lease, local);
       const isOwn = record?.data.chat === chat && record.data.opId === opId;
       if (isOwn) await dropHold(lease, record);
     }
@@ -991,7 +990,7 @@ const createFileService = (options) => {
         await touch(lease, found);
         return;
       }
-      const limit = await limitOf(lease);
+      const limit = await limitOf(await stateOf(lease).ready);
       if (job.size > limit) fail('file/too-large');
       await fetchChunks(lease, job, key, signal, onProgress);
       await useOf(lease, job.chat, job.blob);
@@ -1084,8 +1083,7 @@ const createFileService = (options) => {
       return { state: 'unavailable', code: 'file/busy' };
     }
     const controller = new AbortController();
-    const signals = [controller.signal, lease.signal].filter(Boolean);
-    const signal = AbortSignal.any(signals);
+    const signal = anySignal(controller.signal, lease.signal);
     const job = {
       chat,
       blob,
@@ -1245,6 +1243,12 @@ const createFileService = (options) => {
     return { name, mime, length: manifest.length };
   };
 
+  // The node takes an entry with all its files: what it lacks then is gone
+  const isGone = async ({ chat, operation }, error) => {
+    if (error?.code !== 'file/unavailable' || error.away) return false;
+    return isStored(chat, operation).catch(() => false);
+  };
+
   const serveCached = async (lease, key, record, request, options) => {
     enter(key);
     touch(lease, record).catch(report);
@@ -1293,8 +1297,7 @@ const createFileService = (options) => {
   const range = async function* (route, start, end, requested) {
     const lease = await owner();
     checkRoute(lease, route);
-    const signals = [lease.signal, requested].filter(Boolean);
-    const signal = AbortSignal.any(signals);
+    const signal = anySignal(lease.signal, requested);
     const opened = await manifestOf(lease, route, signal);
     const record = await cachedOf(lease, route.blob);
     const isGone = record?.data.body ? await isLost(lease, record) : true;
@@ -1367,10 +1370,8 @@ const createFileService = (options) => {
   };
 
   // The order on a node: chunks, details, the manifest last
-  const orderOf = (opened, { blob, details }) => {
-    const chunks = opened.manifest.chunks.map((entry) => entry.slice(0, 64));
-    return chunks.concat(details || [], blob);
-  };
+  const orderOf = (opened, { blob, details }) =>
+    chunkIdsOf(opened.manifest).concat(details || [], blob);
 
   const heldDetails = async (lease, route, id) => {
     const held = await heldOf(lease, route.chat, route.operation);
@@ -1426,8 +1427,7 @@ const createFileService = (options) => {
     const lease = await owner().catch(() => null);
     if (!lease) return { state: 'no-access', settings: DEFAULTS };
     const state = await stateOf(lease).ready;
-    const estimate = await binary.estimate().catch(() => null);
-    const limit = cacheLimit(state.settings.limits.total, estimate);
+    const limit = await limitOf(state);
     const active = [...jobs.values()].map(({ chat, blob, progress }) => ({
       chat,
       blob,
@@ -1493,6 +1493,7 @@ const createFileService = (options) => {
     want,
     fetch: fetchFile,
     describe,
+    isGone,
     serveLocal,
     range,
   };

@@ -1,22 +1,31 @@
-const CHAT_SHORTCUTS = [
-  { keys: 'Ctrl K', label: 'jump to a chat, feed, contact, or command' },
-  { keys: 'Ctrl F', label: 'search messages in this chat' },
-  { keys: 'Ctrl P', label: 'pinned messages' },
-  { keys: 'Ctrl ,', label: 'settings' },
-  { keys: 'Alt ↑ / Alt ↓', label: 'previous and next chat' },
-  { keys: 'Enter', label: 'send, Shift Enter for a new line' },
-  { keys: 'Ctrl Enter', label: 'send a post in a feed' },
-  { keys: 'Ctrl B / Ctrl I', label: 'bold and italic in the composer' },
-  { keys: '↑', label: 'select the last message, in an empty composer' },
-  { keys: '↑ / ↓', label: 'move between messages' },
-  { keys: 'Enter', label: 'open the menu of the selected message' },
-  { keys: 'R', label: 'reply to the selected message' },
-  { keys: 'L', label: 'start or stop reading the selected message aloud' },
-  { keys: 'E', label: 'edit the selected message, if it is yours' },
-  { keys: 'F', label: 'follow the thread of the selected message' },
-  { keys: '[ / ]', label: 'previous and next message of the thread' },
-  { keys: 'Esc', label: 'close, go back, or show and hide the sidebar' },
+import { t } from './locale.js';
+
+const SHORTCUTS = [
+  { keys: 'Ctrl K', label: 'chat.keys.jump' },
+  { keys: 'Ctrl F', label: 'chat.keys.search' },
+  { keys: 'Ctrl P', label: 'chat.keys.pins' },
+  { keys: 'Ctrl ,', label: 'chat.keys.settings' },
+  { keys: 'Alt ↑ / Alt ↓', label: 'chat.keys.step' },
+  { keys: 'Enter', label: 'chat.keys.send' },
+  { keys: 'Ctrl Enter', label: 'chat.keys.post' },
+  { keys: 'Ctrl B / Ctrl I', label: 'chat.keys.format' },
+  { keys: '↑', label: 'chat.keys.last' },
+  { keys: '↑ / ↓', label: 'chat.keys.move' },
+  { keys: 'Enter', label: 'chat.keys.menu' },
+  { keys: 'R', label: 'chat.keys.reply' },
+  { keys: 'L', label: 'chat.keys.read' },
+  { keys: 'E', label: 'chat.keys.edit' },
+  { keys: 'F', label: 'chat.keys.follow' },
+  { keys: '[ / ]', label: 'chat.keys.thread' },
+  { keys: 'Esc', label: 'chat.keys.escape' },
 ];
+
+const CHAT_SHORTCUTS = SHORTCUTS.map(({ keys, label }) => ({
+  keys,
+  get label() {
+    return t(label);
+  },
+}));
 
 const isApple = () => {
   const platform = globalThis.navigator?.userAgentData?.platform;

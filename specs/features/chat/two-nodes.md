@@ -147,13 +147,14 @@ Every access denial gives only `guest/unavailable`, including unknown
 accounts, strangers and blocked contacts. Guests get no service, public
 reads, presence lists, history or downloads.
 
-Sign-in limits apply. Each address has 64 evidence or introduction
-calls a minute. Guest connections number at most 4 per guest account,
-32 per destination and 1 024 per node. Disconnect or 30 minutes idle
-ends access. After authorization each guest account has 256 mesh signals
-per 10 s (`signal/rate`) and 3 rings per minute (`call/rate`). Separate
-limits per minute allow 128 appended texts, 128 `have` calls and
-128 read marks (`chats/rate`). Each destination has eight times these rates.
+Sign-in limits apply. Each [address](../../api/server.md#limits-by-address)
+has 64 evidence or introduction calls a minute. Guest connections number
+at most 4 per guest account, 32 per destination and 1 024 per node.
+Disconnect or 30 minutes idle ends access. After authorization each guest
+account has 256 mesh signals per 10 s (`signal/rate`) and 3 rings per
+minute (`call/rate`). Separate limits per minute allow 128 appended texts,
+128 `have` calls and 128 read marks (`chats/rate`). Each destination has
+eight times these rates.
 
 ## When the right ends
 
@@ -253,12 +254,14 @@ replicas, initially zero. Reconnection or `chats/head` resumes an
 unfinished pass. Whenever idle with A's head above `checked`, it sets
 `through` to that head position and `before` to `through + 1`.
 
-- It scans up to 64 consecutive positions below `before` down to
+- It scans up to 64 consecutive positions, fewer when their texts are
+  large, below `before` down to
   `checked + 1`, waiting at gaps. For Alice's unerased entries it asks B
   `chats/have({ chat, ops })` with 1 to 64 pairs `[opId, digest]`, using
   lowercase hex SHA-256 of the signed UTF-8 text. Only exact matches by
   this account in this chat return in `{ ops: [opId] }`.
-- It sends missing texts, starting with keys and targets. It saves the
+- It sends missing texts, starting with keys and targets, in batches of at
+  most 64 texts and 512 KiB of JSON, with one text at least. It saves the
   lowest scanned position as `before` only after confirmation or saving
   outstanding ids locally. It repeats a step on a lost reply and scans
   to the bottom even after a full match. Then `checked` becomes `through`.

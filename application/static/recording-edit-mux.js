@@ -1,3 +1,4 @@
+import { AAC_RATES } from './recording-mp4.js';
 import { ascii, box, join, words } from './recording-remux-mp4.js';
 import { encodeSize, durationBytesOf } from './recording-webm.js';
 
@@ -45,11 +46,6 @@ const opusHeadOf = (track, description) => {
     v.setUint32(12, track.sampleRate, true);
   });
 };
-
-const AAC_RATES = [
-  96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025,
-  8000, 7350,
-];
 
 const aacConfigOf = (track, description) => {
   if (description?.byteLength) return new Uint8Array(description);

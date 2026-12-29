@@ -8,7 +8,7 @@ declare function serveProtectedFile(
   url: URL,
   service:
     | (Pick<FileService, 'describe' | 'range'> &
-        Partial<Pick<FileService, 'serveLocal'>>)
+        Partial<Pick<FileService, 'serveLocal' | 'isGone'>>)
     | null,
   options?: { waitUntil?: (lifetime: Promise<void>) => void },
 ): Promise<Response>;

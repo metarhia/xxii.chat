@@ -10,9 +10,11 @@ import {
   retryDelay,
   isDerivation,
   sessionError,
+  lockedError,
   lockedResponse,
   MAX_DELAY_MS,
 } from './session-rules.js';
+import { isCount } from './canonical.js';
 import { productId } from './storage-schema.js';
 import { WORKER_CONTRACT } from './release-contract.js';
 
@@ -25,13 +27,9 @@ const isTime = (value, now) =>
 
 const wrong = () => sessionError('session/wrong', 'Wrong password');
 
-const lockedError = () => sessionError('ELOCKED', 'Storage is locked');
-
 const ATTEMPTS = { entity: 'installation', scope: 'local:installation' };
 
 const ATTEMPTS_ID = productId(ATTEMPTS.entity, ATTEMPTS.scope, 'unlock');
-
-const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 const attemptsOf = (record) => {
   const { entity, scope } = record ?? {};

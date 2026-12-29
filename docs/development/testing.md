@@ -15,9 +15,23 @@ list belongs to exactly one suite. `npm run test:all` runs smoke, unit,
 backend, browser and media in that order. `npm test` runs lint, format
 and type checks.
 
+The smoke test for a release upgrade checks that the previous worker
+still serves its client while the new worker waits. After leaving the
+site, the test waits for Chrome to activate that specific worker before
+opening the app again. Reaching a blank page alone does not guarantee
+that Chrome has released the old client.
+
 The browser suite runs ordinary files two at a time by default and
 runs the files selected by `liveFile` one at a time. Media defaults to
 one file at a time. FFmpeg is used for remux and studio checks.
+
+Chrome on Linux cannot encode AAC, so `recording-aac.js` puts the sound of
+`test/fixtures/tones.aac` into an MP4 of its own. The tones change at the edges of
+the cuts in the test. FFmpeg 9 made the file:
+
+```sh
+ffmpeg -f lavfi -i "aevalsrc='0.8*sin(2*PI*t*if(lt(t,1.113),375,if(lt(t,1.907),1875,if(lt(t,2.463),750,if(lt(t,3.257),2250,1125)))))':s=48000:d=4.2" -c:a aac -b:a 64k -f adts test/fixtures/tones.aac
+```
 
 For unit, smoke, browser and media, each file has 15 minutes from
 startup to process exit, including cleanup. A file that exceeds the
@@ -47,6 +61,9 @@ their own Chrome profile. Your running server and browser are not touched.
 `chat-groups-browser.js` needs no node: it serves `application/static` from
 a small server of its own and tries the components alone;
 `chat-groups-node.js` tries the same groups with a node and three accounts.
+`worker-uploads.js` runs the real tab and worker bundles against a local
+Metacom server. It checks a failed restore, a locked file store, uploads by
+all three tab clients and the bytes of a GlobalStorage upload to the node.
 `openAs` follows and opens the node's general chat. It asks to follow
 again only after the last ask ended: each ask is a personal write, and
 later writes of the tab wait behind it. Use `app.chat` in the
@@ -189,6 +206,9 @@ reverse order and cleanup continues if a step throws.
   `openChat(browser, session, chat)` opens another chat, and `foundChat` of
   `test/fixtures/chat-found.js` founds a chat, group, closed group or feed
   with a name and opens it.
+- In `test/call-scenarios.js`, wait for `app.groups.roleOf(chat)` to return
+  `'owner'` in the caller's tab before starting the group call. Invitees can
+  accept before the caller's tab learns its role.
 - `startCall(t, browser)` from `test/fixtures/media-call.js` joins two
   accounts in the node's general chat and waits for both media links.
   It returns the tabs as `first` and `second` and their session IDs as

@@ -109,7 +109,8 @@ test(
         return true;`);
       await follower.wait(
         `return document.querySelector('#probe-devices')
-          .textContent.includes('Connection blocked (EUNTRUSTED)');`,
+          .textContent.replace(/[\\u2068\\u2069]/g, '')
+          .includes('Connection blocked (EUNTRUSTED)');`,
       );
       const row = await follower.run(rowOf(other));
       assert.match(row.text, /Automatic retry at /);

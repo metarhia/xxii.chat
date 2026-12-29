@@ -1,3 +1,12 @@
+import {
+  base64urlToBytes,
+  bytesToBase64url as b64u,
+  bytesToHex as hex,
+  concatBytes as concat,
+  hasExactKeys as hasKeys,
+  hexToBytes,
+} from './metautil.js';
+
 const PURPOSES = new Set([
   'user-id',
   'device-id',
@@ -18,7 +27,6 @@ const PURPOSES = new Set([
   'pair-sas',
   'pair-sig',
   'pair-commit',
-  'pair-enc-pop',
   'checkpoint',
   'keyset',
   'recover-pop',
@@ -45,7 +53,6 @@ const PURPOSES = new Set([
 
 const KEY = /^[a-z][A-Za-z0-9]{0,31}$/;
 const B64U = /^[A-Za-z0-9_-]*$/;
-const HEX = /^(?:[0-9a-f]{2})*$/;
 const BIDI = new Set([
   0x061c, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d,
   0x202e, 0x2066, 0x2067, 0x2068, 0x2069,
@@ -53,7 +60,6 @@ const BIDI = new Set([
 
 const MAX_DEPTH = 6;
 const DEFAULT_MAX_BYTES = 128 * 1024;
-const CHUNK = 8192;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -68,78 +74,37 @@ const fail = (code) => {
   throw coded(code);
 };
 
+const codeOf = (error) => (typeof error?.code === 'string' ? error.code : '');
+
 const utf8 = (text) => encoder.encode(text);
 
-const concat = (...parts) => {
-  let size = 0;
-  for (const part of parts) size += part.length;
-  const result = new Uint8Array(size);
-  let offset = 0;
-  for (const part of parts) {
-    result.set(part, offset);
-    offset += part.length;
-  }
-  return result;
-};
-
-const b64u = (bytes) => {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    const chunk = bytes.subarray(i, i + CHUNK);
-    binary += String.fromCharCode.apply(null, chunk);
-  }
-  const plain = btoa(binary);
-  return plain.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-};
+const isOtherLength = (bytes, length) => length >= 0 && bytes.length !== length;
 
 const unb64u = (text, length = -1) => {
   if (typeof text !== 'string') fail('base64url/type');
   if (!B64U.test(text) || text.length % 4 === 1) fail('base64url/invalid');
-  const padded = text.padEnd(Math.ceil(text.length / 4) * 4, '=');
-  const plain = padded.replace(/-/g, '+').replace(/_/g, '/');
-  const binary = atob(plain);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  if (b64u(bytes) !== text) fail('base64url/non-canonical');
-  if (length >= 0 && bytes.length !== length) fail('base64url/length');
+  const bytes = base64urlToBytes(text);
+  if (bytes === null) fail('base64url/non-canonical');
+  if (isOtherLength(bytes, length)) fail('base64url/length');
   return bytes;
-};
-
-const hex = (bytes) => {
-  let text = '';
-  for (let i = 0; i < bytes.length; i++) {
-    text += bytes[i].toString(16).padStart(2, '0');
-  }
-  return text;
 };
 
 const unhex = (text, length = -1) => {
   if (typeof text !== 'string') fail('hex/type');
-  if (!HEX.test(text)) fail('hex/invalid');
-  const bytes = new Uint8Array(text.length / 2);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = parseInt(text.slice(i * 2, i * 2 + 2), 16);
-  }
-  if (length >= 0 && bytes.length !== length) fail('hex/length');
+  const bytes = hexToBytes(text);
+  if (bytes === null) fail('hex/invalid');
+  if (isOtherLength(bytes, length)) fail('hex/length');
   return bytes;
 };
 
-const isB64u = (text, length) => {
-  try {
-    unb64u(text, length);
-    return true;
-  } catch {
-    return false;
-  }
+const isB64u = (text, length = -1) => {
+  const bytes = base64urlToBytes(text);
+  return bytes !== null && !isOtherLength(bytes, length);
 };
 
-const isHex = (text, length) => {
-  try {
-    unhex(text, length);
-    return true;
-  } catch {
-    return false;
-  }
+const isHex = (text, length = -1) => {
+  const bytes = hexToBytes(text);
+  return bytes !== null && !isOtherLength(bytes, length);
 };
 
 const escapeChar = (char) => {
@@ -151,11 +116,13 @@ const needsEscape = (code) => code < 0x20 || code === 0x22 || code === 0x5c;
 
 const escapeText = (text) => {
   let result = '';
+  let start = 0;
   for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    result += needsEscape(text.charCodeAt(i)) ? escapeChar(char) : char;
+    if (!needsEscape(text.charCodeAt(i))) continue;
+    result += text.slice(start, i) + escapeChar(text[i]);
+    start = i + 1;
   }
-  return result;
+  return start === 0 ? text : result + text.slice(start);
 };
 
 const isForbidden = (code) =>
@@ -264,15 +231,10 @@ const isPlainObject = (value) =>
 const isCount = (value, max = Number.MAX_SAFE_INTEGER) =>
   Number.isSafeInteger(value) && value >= 0 && value <= max;
 
-const hasExactKeys = (value, names) => {
-  if (!isPlainObject(value)) return false;
-  const keys = Object.keys(value).sort();
-  const expected = names.toSorted();
-  return (
-    keys.length === expected.length && keys.every((k, i) => k === expected[i])
-  );
-};
+const hasExactKeys = (value, names) =>
+  isPlainObject(value) && hasKeys(value, names);
 
-export { coded, fail, utf8, concat, b64u, unb64u, hex, unhex, isB64u, isHex };
+export { coded, fail, codeOf, utf8, concat };
+export { b64u, unb64u, hex, unhex, isB64u, isHex };
 export { canonicalText, canonical, parseCanonical, prefix, domainBytes };
 export { signedBytes, isUserText, isPlainObject, hasExactKeys, isCount };
